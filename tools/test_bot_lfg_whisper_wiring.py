@@ -32,7 +32,7 @@ class BotLfgWhisperHookWiringTest(unittest.TestCase):
         offer = "BotLfgWhisperInbox::Instance().Offer(botGuid.GetRawValue(), packet.contents(), packet.size(), CHAT_MSG_WHISPER, LANG_ADDON)"
         self.assertIn(offer, fn)
         self.assertLess(fn.index("GetBotGuid("), fn.index(offer))
-        self.assertLess(fn.index(offer), fn.index("IsBotHandledChatType(packet)"))
+        self.assertLess(fn.index(offer), fn.index("IsBotHandledChatType("))
         self.assertLess(fn.index(offer), fn.index("if (opcode != SMSG_MESSAGECHAT && OnWorldThread())"))
 
     def test_adapter_includes_the_inbox(self):
