@@ -70,6 +70,12 @@ bool CheckMailAction::Execute(Event& event)
 
 bool CheckMailAction::isUseful()
 {
+    // A player-owned character (companion or alt-bot) never processes mail on
+    // its own: what waits in its mailbox is the owner's, and only its own
+    // auction deliveries are collected, at the mailbox by MailAction.
+    if (ai->IsOwnedBot())
+        return false;
+
     MasterPlayer* master = bot->GetSession() ? bot->GetSession()->GetMasterPlayer() : nullptr;
     if (!master || ai->GetMaster() || !master->GetMailSize() || bot->InBattleGround() || bot->IsInCombat())
         return false;
