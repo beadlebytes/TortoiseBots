@@ -3277,12 +3277,6 @@ void PlayerbotAI::HandleCommand(uint32 type, const std::string& text, Player& fr
     }
     if (!IsAllowedCommand(filtered) && !GetSecurity()->CheckLevelFor(PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, type != CHAT_MSG_WHISPER, &fromPlayer))
         return;
-    if (type == CHAT_MSG_RAID_WARNING && filtered.find(bot->GetName()) != std::string::npos && filtered.find("award") == std::string::npos)
-    {
-        ChatCommandHolder cmd("warning", &fromPlayer, type);
-        chatCommands.push(cmd);
-        return;
-    }
 
     if ((filtered.size() > 2 && filtered.substr(0, 2) == "d ") || (filtered.size() > 3 && filtered.substr(0, 3) == "do "))
     {

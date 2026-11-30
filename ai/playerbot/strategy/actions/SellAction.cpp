@@ -261,7 +261,6 @@ bool SellAction::Sell(Player* requester, Item* item)
 
 bool SellAction::Sell(Player* requester, Item* item, Creature* vendor)
 {
-    bool didSell = false;
     // A dungeon run's given item is never sold: the run takes it back.
     if (item && TortoiseBots::RunGivenItems::Has(item->GetGUIDLow()))
         return false;
@@ -318,8 +317,6 @@ bool SellAction::Sell(Player* requester, Item* item, Creature* vendor)
 
     uint32 botMoney = bot->GetMoney();
 
-    sPlayerbotAIConfig.logEvent(ai, "SellAction", item->GetProto()->Name1, std::to_string(item->GetProto()->ItemId));
-
     WorldPacket p;
     p << vendorguid << itemguid << count;
     bot->GetSession()->HandleSellItemOpcode(p);
@@ -329,11 +326,18 @@ bool SellAction::Sell(Player* requester, Item* item, Creature* vendor)
         bot->SetMoney(botMoney);
     }
 
+    // A refused sale only reaches the client as an error packet, and a bot
+    // session drops it: the bags are the proof. A sold stack leaves them for
+    // the buyback slot (GetItemByGuid covers neither), a refused one stays.
+    Item* remaining = bot->GetItemByGuid(itemguid);
+    if (remaining && remaining->GetCount() >= count)
+        return false;
+
+    sPlayerbotAIConfig.logEvent(ai, "SellAction", item->GetProto()->Name1, std::to_string(item->GetProto()->ItemId));
+
     out << "Selling " << chat->formatItem(item);
     if (sPlayerbotAIConfig.globalSoundEffects)
         bot->PlayDistanceSound(120);
-
-    didSell = true;
 
     // A vendor run is autonomous AI; the per-item "Selling X" whisper
     // reaches /say or party chat when the requester is another pool bot.
@@ -341,5 +345,5 @@ bool SellAction::Sell(Player* requester, Item* item, Creature* vendor)
     if (requester && isRealPlayer_Helper(requester))
         ai->TellPlayer(requester, out, PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, false);
 
-    return didSell;
+    return true;
 }

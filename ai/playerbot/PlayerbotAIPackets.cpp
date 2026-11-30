@@ -321,9 +321,6 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                     case CHAT_MSG_GUILD:
                         recievedChatType = "guild";
                         break;
-                    case CHAT_MSG_OFFICER:
-                        recievedChatType = "officer";
-                        break;
                     case CHAT_MSG_WHISPER:
                         //Get player name for whisper and add "<whispe:" before message.
                         recievedChatType = "whispers";

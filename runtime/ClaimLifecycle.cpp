@@ -103,13 +103,23 @@ bool ClaimLifecycle::Unclaim(uint32_t botGuidLow)
 
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        auto it = m_claimedByBotGuid.find(botGuidLow);
-        if (it == m_claimedByBotGuid.end())
+        if (m_claimedByBotGuid.find(botGuidLow) == m_claimedByBotGuid.end())
             return false;
-        m_claimedByBotGuid.erase(it);
     }
 
-    CharacterDatabase.DirectPExecute("DELETE FROM `tortoise_bots_claimed` WHERE `bot_guid` = '%u'", botGuidLow);
+    // The row goes first: erasing the bot while its row survived would bring
+    // the claim back on the next restart. The DB call stays outside m_mutex.
+    if (!CharacterDatabase.DirectPExecute("DELETE FROM `tortoise_bots_claimed` WHERE `bot_guid` = '%u'", botGuidLow))
+    {
+        sLog.outError("TortoiseBots: failed to remove claim record for bot %u", botGuidLow);
+        return false;
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_claimedByBotGuid.erase(botGuidLow);
+    }
+
     TB_LOG_BASIC("TortoiseBots: bot %u unclaimed and returned to wandering pool.", botGuidLow);
     return true;
 }
