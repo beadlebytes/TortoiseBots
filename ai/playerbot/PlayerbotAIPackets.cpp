@@ -1,6 +1,7 @@
 #include "playerbot/playerbot.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIPackets.h"
+#include "../../runtime/BotChatGate.h"
 #include "../../runtime/RemoteCommanderTasks.h"
 #include "../../runtime/policy/infra/DeferredDeliveryPolicy.h"
 #include "../../runtime/policy/infra/SpeedChangeAckPolicy.h"
@@ -266,20 +267,10 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
             std::string chanName, message;
             p >> msgtype >> lang;
 
-            // filter msg type
-            switch (msgtype)
-            {
-            case CHAT_MSG_CHANNEL:
-            case CHAT_MSG_SAY:
-            case CHAT_MSG_PARTY:
-            case CHAT_MSG_YELL:
-            case CHAT_MSG_WHISPER:
-            case CHAT_MSG_GUILD:
-                break;
-            default:
+            // filter msg type; the set is shared with the packet hook's copy
+            // gate (runtime/BotChatGate.h)
+            if (!TortoiseBots::IsBotHandledChatType(msgtype))
                 return;
-                break;
-            }
 
             switch (msgtype)
             {
@@ -291,7 +282,7 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
             case CHAT_MSG_CHANNEL:
                 p >> chanName >> unused >> guid1;
                 break;
-            default:
+            default: // whisper, guild, raid: one sender guid
                 p >> guid1;
                 break;
             }
@@ -322,6 +313,10 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                         break;
                     case CHAT_MSG_PARTY:
                         recievedChatType = "party";
+                        break;
+                    case CHAT_MSG_RAID:
+                    case CHAT_MSG_RAID_LEADER:
+                        recievedChatType = "raid";
                         break;
                     case CHAT_MSG_GUILD:
                         recievedChatType = "guild";
@@ -397,8 +392,8 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                         }
                     }
                 }
-                // Dispatch party chat and whispers from authorized real players (group master / members) to HandleCommand
-                if ((msgtype == CHAT_MSG_PARTY || msgtype == CHAT_MSG_WHISPER) && lang != LANG_ADDON)
+                // Dispatch group chat and whispers from authorized real players (group master / members) to HandleCommand
+                if (TortoiseBots::IsOrderChatType(msgtype) && lang != LANG_ADDON)
                 {
                     if (Player* sender = sObjectAccessor.FindPlayer(guid1))
                     {
