@@ -415,6 +415,11 @@ static void TestLongHops()
                   Step(0, 3, PlanStepKind::Move, 50, 0, 0), Step(0, 4, PlanStepKind::MoveDirect, 130, 0, 0)};
     CHECK(CountLongHops(plan, 60.0f) == 1);
     CHECK(CountLongHops(plan, 100.0f) == 0);
+    // The bound is strict: a move exactly maxYd after the one before it is no long hop.
+    plan.steps = {Step(0, 1, PlanStepKind::Move, 0, 0, 0), Step(0, 2, PlanStepKind::Move, 60, 0, 0),
+                  Step(0, 3, PlanStepKind::Move, 120, 0, 0)};
+    CHECK(CountLongHops(plan, 60.0f) == 0);
+    CHECK(CountLongHops(plan, 59.0f) == 2);
 }
 
 // Issue #999 item 5: the plan-wide unit lists (ai_dungeon_plan cc_priority,

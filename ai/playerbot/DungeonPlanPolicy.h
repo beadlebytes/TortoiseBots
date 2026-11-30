@@ -1043,8 +1043,9 @@ namespace ai
     }
 
     // Moves that are more than maxYd from the move before them: a hop that long
-    // can pass packs the plan does not name. The loader logs them (the exporter
-    // should cut such a leg into via points).
+    // can pass packs the plan does not name. The loader notes them at debug for
+    // the plan exporter (a leg worth cutting into via points); it is no error,
+    // since every move is walked on the navmesh path.
     inline std::size_t CountLongHops(const DungeonPlan& plan, float maxYd)
     {
         std::size_t count = 0;

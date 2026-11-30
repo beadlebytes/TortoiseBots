@@ -21,8 +21,9 @@ DungeonPlanTable& ai::GetDungeonPlans()
 
 namespace
 {
-    // A move this much longer than the one before it is logged (the exporter
-    // should cut the leg into via points).
+    // A move this much longer than the one before it is noted for the plan
+    // exporter, not an error: the run leader walks every move on its navmesh
+    // path, so the straight-line gap alone breaks nothing.
     constexpr float kLongHopYd = 60.0f;
 }
 
@@ -174,7 +175,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
     {
         std::size_t const longHops = CountLongHops(*plan, kLongHopYd);
         if (longHops)
-            sLog.outError("ai_dungeon_step: plan '%s' has %u moves more than %.0f yd from the move before them",
+            sLog.outDebug("ai_dungeon_step: plan '%s' has %u moves more than %.0f yd from the move before them",
                 plan->name.c_str(), uint32(longHops), kLongHopYd);
     }
 }
