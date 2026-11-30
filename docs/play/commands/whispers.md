@@ -184,7 +184,7 @@ Bots support explicit target-assignment lists using the `+name` / `-name` parame
 | `wait <seconds>` | `<seconds>` | Tactical | Pauses AI internal updates (max 20 seconds). |
 | `wait for attack time` | None | Tactical | Holds attacks until main-hand swing timer synchronizes. |
 | `jump` | None | Tactical | Triggers an immediate jump action. |
-| `warning` | None | Tactical | Prints active combat or environmental warnings. |
+| `warning` | None | Tactical | Breaks off and runs away. |
 | `grind` | None | Owner or GM | Toggles solo autonomous grinding mode for the bot. |
 | `skill` | `[name\|unlearn <name>]` | Owner or GM | Lists skills or unlearns a primary profession. |
 | `faction` | `[name\|±atwar <name>]` | Owner or GM | Lists factions or toggles at-war status. |
