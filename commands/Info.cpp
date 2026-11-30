@@ -443,16 +443,16 @@ ClaimedRosterSnapshot BuildClaimedRoster(Player* requester, std::vector<OwnedCha
     snapshot.guids = ClaimLifecycle::Instance().GetControlledBots(requester);
     snapshot.claimedCount = snapshot.guids.size();
 
-    // Owned alts playing on their own in the player's guild take guild orders
-    // too, so they follow the claimed rows and share their snapshot.
+    // The player's own characters in the same guild follow the claimed rows,
+    // online or not: alts playing on their own take guild orders, the rest
+    // are listed so the player sees every alt the guild holds.
     if (!requester->GetGuildId())
         return snapshot;
     for (OwnedCharacter const& row : rows)
     {
-        if (!AltBotService::Instance().IsAutonomous(row.characterGuid))
-            continue;
         Player* alt = sObjectAccessor.FindPlayer(row.characterGuid);
-        if (alt && alt->GetGuildId() == requester->GetGuildId())
+        uint32 const guildId = alt ? alt->GetGuildId() : Player::GetGuildIdFromDB(row.characterGuid);
+        if (guildId == requester->GetGuildId())
             snapshot.guids.push_back(row.characterGuid.GetCounter());
     }
     return snapshot;

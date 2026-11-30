@@ -60,7 +60,7 @@ The interface is divided into functional tabs designed for different stages of g
 
 ### Guild Tab
 
-- Displays the guild bots you invited, detailing bot levels and grouping state. A member whose guild rank may edit officer notes (the rank that may give guild orders) sees and controls every claimed bot of the guild, whoever invited it.
+- Displays the guild bots you invited, detailing bot levels and grouping state. A member whose guild rank may edit officer notes (the rank that may give guild orders) sees and controls every claimed bot of the guild, whoever invited it. Your own characters in the guild show too, marked *Your alt*, online or offline.
 - **Order:** opens the order window for a bot: search an item, choose Farm, Buy or Craft, an amount and a farm time in hours (1-24, or no time limit — the default). See [Guild Orders](../guild-orders.md).
 
 ---
@@ -88,7 +88,7 @@ The module transmits structured protocol lines (prefixed with `TBM:`) to keep th
 | `TBM:ROSTER_BEGIN\|<n>` / `TBM:ROSTER_END` | Delimits the account character roster stream. |
 | `TBM:ROSTER\|<guid>\|<name>\|<class>\|<state>\|<grouped>\|<loc>\|<className>` | Emits one owned character row (`<loc>` looks like `map:<id>,zone:<id>,area:<id>`, or `-`; `<className>` is the localized `ChrClasses` name or `-`, missing on older servers). |
 | `TBM:CLAIMED_BEGIN\|<n>` / `TBM:CLAIMED_END` | Delimits the claimed guild bots snapshot. |
-| `TBM:CLAIMED\|<guid>\|<name>\|<class>\|<level>\|<state>\|<grouped>\|<loc>\|<locked>\|<profs>\|<alt>\|<className>` | Emits one claimed bot row (`<profs>` lists `skillId:value` pairs joined by `;`, or `-`; oldest servers send no field). `<alt>` is `1` for your own alt playing on its own in your guild (it takes guild orders too), `0` for a claimed bot; older servers send no field. `<className>` is the localized `ChrClasses` name or `-`; older servers send no field. |
+| `TBM:CLAIMED\|<guid>\|<name>\|<class>\|<level>\|<state>\|<grouped>\|<loc>\|<locked>\|<profs>\|<alt>\|<className>` | Emits one claimed bot row (`<profs>` lists `skillId:value` pairs joined by `;`, or `-`; oldest servers send no field). `<alt>` is `1` for your own character in your guild, online or not (it takes guild orders while it plays on its own), `0` for a claimed bot; older servers send no field. `<className>` is the localized `ChrClasses` name or `-`; older servers send no field. |
 | `TBM:BOTSTATE_BEGIN\|<n>` / `TBM:BOTSTATE_END` | Delimits live movement and toggle states for controllable party bots. |
 | `TBM:BOTSTATE\|<bot>\|<fields>` | Emits bot movement mode, the behavior toggles, the sap switch, the spec strategies and the focus mark. |
 | `TBM:CC_ASSIGN_BEGIN\|<n>` / `TBM:CC_ASSIGN_END` | Delimits active crowd control assignments. |
