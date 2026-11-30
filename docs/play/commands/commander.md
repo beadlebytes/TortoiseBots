@@ -19,7 +19,7 @@ The remote commander leads a group of up to 5 bots from anywhere. Remote binds a
 
 - **Binding authority:** a GameMaster, or anyone who controls every bot (owner account, master, claim). Even GameMasters cannot bind parties with real players (except `inparty`), raid groups, or another player's hires.
 - **Party leadership:** the party is led by the designated lead bot. Followers follow the lead bot.
-- **Suppressed behaviors:** bound bots lose `grind`, `travel`, `travel once`, `tfish`, `rpg` (including craft, player, guild, jump), and `explore`. `wander` is not stripped. Alt-bots are never moved by `.bot cmd` (order them via whisper or party chat).
+- **Suppressed behaviors:** bound bots lose `grind`, `travel`, `travel once`, `tfish`, `rpg` (including craft, player, guild, jump), and `explore`. `wander` is not stripped. Alt-bots are never moved by `.bot cmd` (order them via whisper, party chat or raid chat).
 - **Hires:** your own hires can bind within the 5-bot group. Unbinding returns them to your party if you are online, otherwise they wait for your login.
 - **Instance preservation:** when the party is kept (bot-only, all bots named) the instance bind is kept. A rebuilt group has no instance bind until `cmd enter`.
 - **Bound-state rules:** threat backoff yields on mobs hitting healer or damage bots and is never stored. The hires' share-a-group requirement is suspended while bound. A hirer's logout gives normal logout grace plus regrouping. Server restarts end active hires; disbanding ends the binding and returns hires; a restart drops the binding while stored subgroups, main tank, and assistants stay as the core left them.
@@ -80,7 +80,7 @@ Binds a bot-only party under your remote leadership.
 - **Inparty gates:** a plain member cannot take the lead (refused before anything changes); every bot must be named and controlled.
 - **Leave handling:** the commander leaving (left, kicked, logged out, lost connection) ends the binding at once, with the lead going first to an online player. An offline commander counts as gone even while holding a group slot. A bound group is found by id or through a remaining bot or the commander. Unbinding with the commander in the party leaves the bots in place and returns the lead to him.
 - **Standing rules:** a bound bot never hands the lead to, nor takes, a real player as master. Taking the lead, raid conversion, or the commander leaving still ends it; classic binding no longer ends on the commander's return.
-- **Run-bound:** another player's whispers or actions are refused, while party chat keeps chatting.
+- **Run-bound:** another player's whispers or actions are refused, while party or raid chat keeps chatting.
 - **Raid bind:** hiring into a raid places only the new bot in the layout, nobody else moves, following the lead bot.
 <details>
 <summary>Refusal codes</summary>
@@ -430,7 +430,7 @@ Needs `AiPlayerbot.DungeonSelfClear = 1` (default on), otherwise every `.bot run
 
 **Time limit:** a run ends by itself `AiPlayerbot.DungeonRunMaxMinutes` minutes (default 180, `0` = none) after `run start`, a pause counting. It lands in the done state with a note; the bots stay bound.
 
-**Any player order pauses the run:** every `.bot cmd` order except `state`, `summon`, and `revive`, every `.bot action`, and every chat command a real player gives a bot of the party sets it to `paused` until `.bot run resume`. Unbinding ends it. The pause names the order. With players in the group, the commander's orders pause but party chat does not, and another player's orders are refused. Normal play never pauses, and a player-led run never pauses on the leading player's orders.
+**Any player order pauses the run:** every `.bot cmd` order except `state`, `summon`, and `revive`, every `.bot action`, and every chat command a real player gives a bot of the party sets it to `paused` until `.bot run resume`. Unbinding ends it. The pause names the order. With players in the group, the commander's orders pause but party or raid chat does not, and another player's orders are refused. Normal play never pauses, and a player-led run never pauses on the leading player's orders.
 
 **Status line** (to the commander, whenever the step, phase, or note changes, and on `start`, `status`, `pause`, `resume`, `skip`, `stop`): seven fields naming plan, state, step count, leg, kind, phase, and note. A run that left packs alive adds an eighth field `left K`. A test run above speed 1.0 adds a trailing speed label.
 

@@ -73,26 +73,6 @@ WorldThreadQueue<DeferredPacket>& DeferredBotChat()
     return queue;
 }
 
-// The chat types PlayerbotAI::HandleBotOutgoingPacket reacts to; everything
-// else (system, monster, emote, ...) is ignored there, so it is not copied.
-bool IsBotHandledChatType(WorldPacket const& packet)
-{
-    if (packet.size() < 1)
-        return false;
-    switch (packet.contents()[0])
-    {
-        case CHAT_MSG_CHANNEL:
-        case CHAT_MSG_SAY:
-        case CHAT_MSG_PARTY:
-        case CHAT_MSG_YELL:
-        case CHAT_MSG_WHISPER:
-        case CHAT_MSG_GUILD:
-            return true;
-        default:
-            return false;
-    }
-}
-
 // Issue #844: every other packet a bot's AI reacts to (bot outgoing, master
 // outgoing and master incoming) is copied here too and handed to the AI on the
 // world thread. A packet hook may run on AsyncPackets or ChannelBroadcaster
@@ -109,6 +89,15 @@ WorldThreadQueue<DeferredPacket>& DeferredBotPackets()
     static WorldThreadQueue<DeferredPacket> queue(kMaxDeferredPacketsPerBot);
     return queue;
 }
+
+static_assert(static_cast<uint32_t>(TortoiseBots::kChatSay) == static_cast<uint32_t>(CHAT_MSG_SAY), "chat gate type drift: say");
+static_assert(static_cast<uint32_t>(TortoiseBots::kChatParty) == static_cast<uint32_t>(CHAT_MSG_PARTY), "chat gate type drift: party");
+static_assert(static_cast<uint32_t>(TortoiseBots::kChatRaid) == static_cast<uint32_t>(CHAT_MSG_RAID), "chat gate type drift: raid");
+static_assert(static_cast<uint32_t>(TortoiseBots::kChatGuild) == static_cast<uint32_t>(CHAT_MSG_GUILD), "chat gate type drift: guild");
+static_assert(static_cast<uint32_t>(TortoiseBots::kChatYell) == static_cast<uint32_t>(CHAT_MSG_YELL), "chat gate type drift: yell");
+static_assert(static_cast<uint32_t>(TortoiseBots::kChatWhisper) == static_cast<uint32_t>(CHAT_MSG_WHISPER), "chat gate type drift: whisper");
+static_assert(static_cast<uint32_t>(TortoiseBots::kChatChannel) == static_cast<uint32_t>(CHAT_MSG_CHANNEL), "chat gate type drift: channel");
+static_assert(static_cast<uint32_t>(TortoiseBots::kChatRaidLeader) == static_cast<uint32_t>(CHAT_MSG_RAID_LEADER), "chat gate type drift: raid leader");
 
 // The delivery policy names the wire values of the AI handlers that read the
 // bot's map; the build fails if they drift from the core's opcodes.
@@ -148,21 +137,6 @@ WorldThreadMark& WorldThread()
 bool OnWorldThread()
 {
     return WorldThread().IsCurrent();
-}
-
-// False when the bot's AI would drop this chat line before it does anything
-// with it (runtime/BotChatGate.h), so it is not copied.
-bool BotWantsChat(TortoiseBots::BotChatGate const& gate, WorldPacket const& packet)
-{
-    uint8 const type = packet.contents()[0];
-    // A bot that is not active still gets its whispers while AiPlayerbot.PublicWhisper is on: one
-    // may be a question any player may ask (ai/playerbot/PublicWhisperPolicy.h), and the AI is
-    // the one that can tell. (A plain bool set when the config loads; read here on any thread.)
-    if (gate.ignoreAllChat)
-        return type == CHAT_MSG_WHISPER && sPlayerbotAIConfig.publicWhisper;
-    if (!gate.onlyOrders)
-        return true;
-    return type == CHAT_MSG_PARTY || type == CHAT_MSG_WHISPER;
 }
 
 // Issue #846: drops over a queue's cap are logged at debug level, once per bot
@@ -318,7 +292,8 @@ bool BotPacketAdapter::CanPacketSend(WorldSession* session, WorldPacket const& p
         // channel cannot crowd out invites or loot.
         if (opcode == SMSG_MESSAGECHAT)
         {
-            if (IsBotHandledChatType(packet) && BotWantsChat(gate, packet))
+            uint8_t const chatType = packet.size() >= 1 ? packet.contents()[0] : 0;
+            if (TortoiseBots::IsBotHandledChatType(chatType) && TortoiseBots::BotWantsChat(gate, chatType, sPlayerbotAIConfig.publicWhisper))
                 DeferredBotChat().Enqueue(botGuid.GetRawValue(),
                     DeferredPacket{ PacketRoute::BotChat, std::make_shared<WorldPacket const>(packet) });
             return true;

@@ -18,8 +18,9 @@ namespace TortoiseBots {
 //    Whispers still go through while AiPlayerbot.PublicWhisper is on: any
 //    player may ask a bot who, where, stats or help
 //    (ai/playerbot/PublicWhisperPolicy.h).
-//  - onlyOrders: the bot reads party chat and whispers only, where its orders
-//    come from; every other line is wanted only while it records chat.
+//  - onlyOrders: the bot reads party chat, raid chat and whispers only, where
+//    its orders come from; every other line is wanted only while it records
+//    chat.
 //
 // The AI republishes on change from its world-thread update, so the gate is at
 // most one AI update old; a bot without a published gate gets every line.
@@ -28,6 +29,61 @@ struct BotChatGate
     bool ignoreAllChat = false;
     bool onlyOrders = false;
 };
+
+// Wire values of the chat types a bot parses (the core's ChatMsg;
+// host/BotPacketAdapter.cpp checks them against the core enum at compile
+// time). The raid leader line is a high value, not adjacent to raid.
+enum : uint8_t
+{
+    kChatSay = 0x00,
+    kChatParty = 0x01,
+    kChatRaid = 0x02,
+    kChatGuild = 0x03,
+    kChatYell = 0x05,
+    kChatWhisper = 0x06,
+    kChatChannel = 0x0E,
+    kChatRaidLeader = 0x57,
+};
+
+// The chat types PlayerbotAI::HandleBotOutgoingPacket parses; anything else is
+// dropped before the copy, so it never costs the world tick a per-bot run.
+inline bool IsBotHandledChatType(uint8_t type)
+{
+    switch (type)
+    {
+        case kChatChannel:
+        case kChatSay:
+        case kChatParty:
+        case kChatRaid:
+        case kChatYell:
+        case kChatWhisper:
+        case kChatGuild:
+        case kChatRaidLeader:
+            return true;
+        default:
+            return false;
+    }
+}
+
+// The open group channels a real player's orders arrive on, next to whispers:
+// party chat, raid chat and the raid leader's raid line.
+inline bool IsOrderChatType(uint8_t type)
+{
+    return type == kChatParty || type == kChatRaid || type == kChatRaidLeader ||
+        type == kChatWhisper;
+}
+
+// The packet hook's copy gate: a bot that reads only its orders wants the
+// order channels above and no other chat. A bot that is not active still gets
+// its whispers while AiPlayerbot.PublicWhisper is on (the caller passes the
+// setting: one may be a question any player may ask, and the AI is the one
+// that can tell).
+inline bool BotWantsChat(BotChatGate const& gate, uint8_t type, bool publicWhisper = false)
+{
+    if (gate.ignoreAllChat)
+        return publicWhisper && type == kChatWhisper;
+    return !gate.onlyOrders || IsOrderChatType(type);
+}
 
 // The fields of an SMSG_MESSAGECHAT CHAT_MSG_WHISPER body the inbox needs,
 // read the way ChatHandler::BuildChatPacket writes them (type, language,

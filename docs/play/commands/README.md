@@ -24,6 +24,7 @@ Players interact with bots through three distinct interfaces:
 
 - **Chat Commands (`.bot`):** Native slash commands typed directly into chat or bound to macros. Most party-wide tactical orders use `.bot action <intent>`.
 - **Whispers (`/w <BotName> <command>`):** Direct commands sent via in-game whisper, or proxied through `.bot command <BotName> <command>`.
+- **Group Chat (`/p`, `/ra`):** Bots in your party or raid take orders typed in party or raid chat from their master or any group member, under the same permissions as whispers. The reply comes back as a whisper to the player who gave the order, so a raid-wide order does not flood raid chat.
 - **Addon Interface (`/tbm`):** The [TortoiseBotsManager](addon.md) graphical interface, which transmits commands over a silent communication channel without cluttering chat frames.
 
 ### Command Chaining via `\\`
@@ -45,12 +46,12 @@ Every bot command evaluates permission gates before executing:
 | :--- | :--- | :--- |
 | **GM Only** | GameMasters with session security above player level | Diagnostics, engine cheats, AI profiles (`save/load/list/reset ai`), `.bot camp`, `.bot pool`, `.bot ah`, `.reload config`. |
 | **Owner or GM** | Account owner of the bot, or any GM | Trading, inventory, gear equipping, talent points, trainer learning, and lifecycle commands. |
-| **Group Member** | Anyone currently grouped with the bot | Tactical combat actions, movement orders, ready checks, and inspection queries sent as whispers, plus whisper `hire` (random bots only). The `.bot` chat commands need a bot you control. |
+| **Group Member** | Anyone currently grouped with the bot | Tactical combat actions, movement orders, ready checks, and inspection queries sent in party or raid chat, or as whispers, plus whisper `hire` (random bots only). The `.bot` chat commands need a bot you control. |
 | **Any Player** | Any in-game player | Companion recruitment (`.bot hire`, subject to costs, caps, and `AiPlayerbot.HireAnywhere`). |
 
 ### Alt-Bots and Pool Bots
 
-- **Autonomous Alt-Bots:** When an owned alt plays autonomously in the world, other players may invite it and issue tactical combat orders as whispers. Only the account owner (or a GM) may trade with it, equip gear, spend talents, manage quests, or log it out. Note that [`.bot cmd`](commander.md#bot-cmd-attack) orders never move autonomous alt-bots; order them with whispers or party chat instead.
+- **Autonomous Alt-Bots:** When an owned alt plays autonomously in the world, other players may invite it and issue tactical combat orders as whispers. Only the account owner (or a GM) may trade with it, equip gear, spend talents, manage quests, or log it out. Note that [`.bot cmd`](commander.md#bot-cmd-attack) orders never move autonomous alt-bots; order them with whispers, party chat or raid chat instead.
 - **Pool-Bot Trading:** By default, masterless random-pool bots refuse trade requests from players. Owned alts and hired companions trade freely with their master.
 - **Fail-Closed Security:** Unrecognized commands default to needing Owner or GM permissions. A refused `.bot action` answers with `TBM:ACTION_ERR`. A refused whisper answers in chat (plus one addon error line); other refused chat commands stay silent.
 
