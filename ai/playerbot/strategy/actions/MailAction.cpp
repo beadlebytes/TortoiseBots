@@ -174,6 +174,13 @@ public:
         if (!GetMailOwner(bot))
             return false;
 
+        // A player-owned character collects at the mailbox only its own
+        // auction deliveries; the owner's personal mail stays in the box.
+        // A whispered `mail take` keeps collecting everything.
+        if (ai->IsOwnedBot() && event.GetSource() == "rpg action" &&
+            mail->stationery != MAIL_STATIONERY_AUCTION && mail->messageType != MAIL_AUCTION)
+            return true;
+
         if (!CheckBagSpace(bot))
         {
             ai->TellError(requester, "Not enough bag space");

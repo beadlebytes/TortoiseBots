@@ -751,6 +751,10 @@ bool CanGetMailValue::Calculate() {
     if (AI_VALUE(bool, "should sell"))
         return false;
 
+    // A player-owned character walks to a mailbox only for its own auction
+    // deliveries; personal mail stays where the owner left it.
+    bool const owned = ai->IsOwnedBot();
+
     time_t cur_time = time(0);
     MasterPlayer* master = bot->GetSession() ? bot->GetSession()->GetMasterPlayer() : nullptr;
     if (!master)
@@ -759,6 +763,9 @@ bool CanGetMailValue::Calculate() {
     for (PlayerMails::iterator itr = master->GetMailBegin(); itr != master->GetMailEnd(); ++itr)
     {
         if ((*itr)->state == MAIL_STATE_DELETED || cur_time < (*itr)->deliver_time)
+            continue;
+
+        if (owned && (*itr)->stationery != MAIL_STATIONERY_AUCTION && (*itr)->messageType != MAIL_AUCTION)
             continue;
 
         if ((*itr)->has_items || (*itr)->money)
