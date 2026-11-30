@@ -9,6 +9,7 @@
 #include "playerbot/FourHorsemenRotationPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/MainTankPolicy.h"
+#include "playerbot/TankAddPickupPolicy.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
 #include "../../../../runtime/PlayerbotAIStorage.h"
@@ -77,6 +78,15 @@ namespace
         };
         return FourHorsemenRotationTargetRaw<Unit>(fromIdx, toIdx, getStacks, findHorseman,
             ai->HasStrategy("stay", BotState::BOT_STATE_COMBAT));
+    }
+
+    // Whether a loose add's victim is a healer: the healer's death ends the
+    // pull, so the tournament ranks such an add ahead of a nearer one on
+    // anybody else (TankAddPickupPolicy.h: TankLooseAddBetter).
+    bool IsHealerVictim(Unit* unit)
+    {
+        Player* victim = unit && unit->GetVictim() ? unit->GetVictim()->ToPlayer() : nullptr;
+        return victim && PlayerbotAI::IsHeal(victim);
     }
 
     // A loose add a tank_hold row lists (its own entry is the caster of a listed avoid_cast blast,
@@ -230,10 +240,11 @@ public:
         if (GetIntervalLevel(newUnit) != GetIntervalLevel(oldUnit))
             return GetIntervalLevel(newUnit) > GetIntervalLevel(oldUnit);
 
-        // Loose adds: nearest first, so the pickup is quick (a tank_hold pickup was already decided above).
+        // Loose adds: the healer's attacker first, then nearest (a tank_hold pickup was already decided above).
         if (GetIntervalLevel(newUnit) == 2)
         {
-            return bot->GetDistance(newUnit) < bot->GetDistance(oldUnit);
+            return ai::TankLooseAddBetter(IsHealerVictim(newUnit), bot->GetDistance(newUnit),
+                IsHealerVictim(oldUnit), bot->GetDistance(oldUnit));
         }
 
         // Among mobs the tank already holds, stay on the current one; lowest

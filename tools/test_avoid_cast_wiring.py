@@ -125,10 +125,11 @@ class AvoidCastWiring(unittest.TestCase):
         self.assertIn("!ai->IsTank(victimPlayer)", pickup)
         # The preference now runs above the main tank's stickiness (see
         # TankTakesTheLooseVoidwalker.test_the_pickup_check_precedes_the_main_tank_stickiness); the loose-add branch
-        # below it keeps nearest first for everything else.
-        loose = tank[tank.index("// Loose adds: nearest first"):]
-        loose = loose[:loose.index("return bot->GetDistance(newUnit) < bot->GetDistance(oldUnit)")]
+        # below it ranks a healer's attacker first, then nearest, for everything else.
+        loose = tank[tank.index("// Loose adds: the healer's attacker first"):]
+        loose = loose[:loose.index("// Among mobs the tank already holds")]
         self.assertNotIn("IsTankHoldPickup(", loose)
+        self.assertIn("TankLooseAddBetter(", loose)
 
     def test_action_walks_to_a_policy_point_outside_every_cast(self):
         spots = body(ACTIONS, "int AvoidCastSpots(")
