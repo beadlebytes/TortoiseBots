@@ -31,14 +31,36 @@ namespace ai
         return !isExplicitMainTank && victimIsTank;
     }
 
-    // The rest of the assist gate: peel only while holding the current mob,
-    // and finish a held mob at or below LowHealth first (the add waits a few
-    // seconds, a half-dead mob left behind waits forever).
-    inline bool TankPeelsToLooseAdd(bool holdsCurrent, float currentHealthPct, float lowHealthPct)
+    // The rest of the assist gate. `tankTargetHeld` is TankHoldsCurrentTarget
+    // for the tank target. A loose add on a party member is the tank's job
+    // even while its current mob stands on somebody else: it holds nothing it
+    // would give up, and waiting for that mob to die leaves the add on the
+    // healer. A candidate another tank holds keeps the donor rule (return to
+    // it only while holding the current mob); a held current mob at or below
+    // LowHealth is finished before either switch, so a half-dead mob is not
+    // left behind forever.
+    inline bool TankSwitchesToTankTarget(bool holdsCurrent, bool tankTargetHeld,
+        float currentHealthPct, float lowHealthPct)
     {
-        if (!holdsCurrent)
+        if (holdsCurrent && currentHealthPct <= lowHealthPct)
             return false;
 
-        return currentHealthPct > lowHealthPct;
+        if (!tankTargetHeld)
+            return true;
+
+        return holdsCurrent;
+    }
+
+    // Ordering inside the loose bucket (TankTargetValue's tournament): a mob
+    // on the healer outranks a nearer one on anybody else — the healer's
+    // death ends the pull — and the nearest breaks ties. Same rank as the
+    // off-target taunt (AttackerOfNonTankPolicy.h).
+    inline bool TankLooseAddBetter(bool newVictimIsHealer, float newDistance,
+        bool oldVictimIsHealer, float oldDistance)
+    {
+        if (newVictimIsHealer != oldVictimIsHealer)
+            return newVictimIsHealer;
+
+        return newDistance < oldDistance;
     }
 }

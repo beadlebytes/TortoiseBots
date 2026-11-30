@@ -1328,24 +1328,30 @@ bool TankAssistTrigger::IsActive()
     if (!tankTarget || currentTarget == tankTarget)
         return false;
 
-    // mod-playerbots TankAssistTrigger semantics: switch only while the tank
-    // still holds its current target. A loose add is picked up while the
-    // current mob is held, and the tank can switch back to finish it later.
+    // mod-playerbots TankAssistTrigger semantics: while the tank still holds
+    // its current target it may switch to any candidate; a candidate another
+    // tank holds needs that hold. A loose add (no tank holds it) is taken
+    // even when the current mob stands on another party member: waiting for
+    // that mob to die leaves the add on the healer (TankAddPickupPolicy.h).
     // The old victim check forbade returning to a mob on the tank (one-way
     // door). Holding follows the donor multi-tank rule (HasAggro: victim is
     // the bot, or — anyone but the explicit main tank — another tank), so
     // an off-tank parked on the main tank's skull still counts as holding
-    // it and peels to loose adds; the pure rule is TankAddPickupPolicy.h.
-    Unit* victim = currentTarget->GetVictim();
-    Player* victimPlayer = victim ? dynamic_cast<Player*>(victim) : nullptr;
+    // it and peels to loose adds.
     Group* group = bot->GetGroup();
     ObjectGuid const mainTank = group ? group->GetMainTankGuid() : ObjectGuid();
     bool const isExplicitMainTank = group && !mainTank.IsEmpty() && mainTank == bot->getObjectGuid();
-    bool holdsCurrent = TankHoldsCurrentTarget(victim == bot,
-        victimPlayer && ai->IsTank(victimPlayer), isExplicitMainTank);
-    // Finish a held mob that is already low before peeling a loose add; the
-    // add waits a few seconds, a half-dead mob left behind waits forever.
-    return TankPeelsToLooseAdd(holdsCurrent, currentTarget->GetHealthPercent(), sPlayerbotAIConfig.lowHealth);
+    auto holds = [&](Unit* unit) -> bool
+    {
+        Unit* victim = unit ? unit->GetVictim() : nullptr;
+        Player* victimPlayer = victim ? dynamic_cast<Player*>(victim) : nullptr;
+        return TankHoldsCurrentTarget(victim == bot,
+            victimPlayer && ai->IsTank(victimPlayer), isExplicitMainTank);
+    };
+    // Finish a held mob that is already low before switching; the add waits a
+    // few seconds, a half-dead mob left behind waits forever.
+    return TankSwitchesToTankTarget(holds(currentTarget), holds(tankTarget),
+        currentTarget->GetHealthPercent(), sPlayerbotAIConfig.lowHealth);
 }
 
 bool IsBehindTargetTrigger::IsActive()
