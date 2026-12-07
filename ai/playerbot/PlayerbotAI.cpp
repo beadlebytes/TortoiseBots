@@ -1894,9 +1894,10 @@ void PlayerbotAI::EnsureAutoToolsKit()
             bot->LearnSpell(TortoiseBots::PICK_LOCK_SPELL_ID, false);
         EnsureCheatItem(TortoiseBots::THIEVES_TOOLS_ITEM_ID, 1);
     }
+    // Pool bots only: the kit writes Survival to its cap, and a player's own alt must not keep that skill.
     if (TortoiseBots::BotWantsCampKit(
             sPlayerbotAIConfig.campEnabled,
-            sRandomBotFacade.IsFreeBot(bot),
+            sRandomBotFacade.IsRandomBot(bot),
             HasRealPlayerMaster(),
             TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid()),
             false,
@@ -1998,7 +1999,7 @@ bool PlayerbotAI::IsAutonomousCampEligible()
 
     return TortoiseBots::IsBotEligibleForCamp(
         sPlayerbotAIConfig.campEnabled,
-        sRandomBotFacade.IsFreeBot(bot),
+        sRandomBotFacade.IsRandomBot(bot),
         HasRealPlayerMaster(),
         TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid()),
         hasRealPlayerInGroup,

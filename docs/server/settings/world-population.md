@@ -1371,7 +1371,7 @@ These apply to owned non-random, non-autonomous bots. Hires and autonomous alts 
 </details>
 
 ### `AiPlayerbot.CampEnabled`
-Allows autonomous pool and alt bots from `CampMinLevel` to set up a Traveler's Tent and campfire at hand-picked camp spots.
+Allows autonomous pool bots from `CampMinLevel` to set up a Traveler's Tent and campfire at hand-picked camp spots.
 **Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
 
 <details>
