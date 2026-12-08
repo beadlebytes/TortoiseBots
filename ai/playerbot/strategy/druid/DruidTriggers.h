@@ -7,7 +7,16 @@ namespace ai
     {
     public:
         MarkOfTheWildOnPartyTrigger(PlayerbotAI* ai) : BuffOnPartyTrigger(ai, "mark of the wild", 4) {}
-        virtual bool IsActive() override { return BuffOnPartyTrigger::IsActive() && !ai->HasAura("gift of the wild", GetTarget()); }
+        virtual bool IsActive() override
+        {
+            // In-combat Mark of the Wild sits at ACTION_DEFAULT, below every
+            // combat shapeshift form trigger; shifting out for it causes an
+            // immediate shift-back livelock.
+            if (bot->IsInCombat() &&
+                ai->HasAnyAuraOf(bot, "bear form", "dire bear form", "cat form", "moonkin form", "tree of life form", NULL))
+                return false;
+            return BuffOnPartyTrigger::IsActive() && !ai->HasAura("gift of the wild", GetTarget());
+        }
     };
 
     class MarkOfTheWildTrigger : public BuffTrigger
