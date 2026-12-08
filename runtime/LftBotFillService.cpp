@@ -531,7 +531,8 @@ void LftBotFillService::AcceptPartyBotOffers()
             continue;
         bool const randomPool = BotManager::Instance().IsRandomBot(guid);
         bool const hired = HireLifecycle::Instance().IsHired(guid);
-        if (!LftPartyBotMayAccept(randomPool, hired))
+        bool const inGroup = bot->GetGroup() != nullptr;
+        if (!LftPartyBotMayAccept(randomPool, hired, inGroup))
             continue;
         if (!sLFTMgr.IsInOffer(guid))
             continue;
@@ -554,7 +555,7 @@ void LftBotFillService::AcceptPartyBotOffers()
                 continue;
             bool const anchorIsHireMaster = !hireMaster.IsEmpty() && candidate->GetObjectGuid() == hireMaster;
             bool sameOffer = false;
-            if (hired)
+            if (randomPool)
             {
                 if (!haveQueued)
                 {
