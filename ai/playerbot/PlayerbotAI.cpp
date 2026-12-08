@@ -971,7 +971,11 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         {
             bot->StopMoving();
             if (snap == ai::TransportSnapStep::Board)
+            {
+                bot->GetMap()->PlayerRelocation(bot, master->GetPositionX(), master->GetPositionY(), master->GetPositionZ(), master->GetOrientation());
                 master->GetTransport()->AddPassenger(bot);
+                bot->SendHeartBeat();
+            }
             else if (snap == ai::TransportSnapStep::Alight)
             {
                 WorldPosition botPos(bot);
@@ -1015,6 +1019,40 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     static uint16_t profUpdateAi7 = 0;
     profUpdateAi.Next(profUpdateAi7, "update ai raid hooks");
     UpdateViscidus(this);
+
+    // Core follow splines keep PathFinder's +0.5f navmesh hover in
+    // m_movementInfo.pos.z when FollowMovementGenerator stops directly.
+    // Clamp small hover offsets back to terrain once per stop so observers
+    // do not see stopped bots floating in the air.
+    if (bot->IsStopped() && bot->IsInWorld() && bot->GetMap() && !bot->GetTransport() &&
+        !bot->IsBeingTeleported() && !bot->IsInWater() && !bot->IsUnderwater() &&
+        !bot->IsHovering() && !bot->IsLevitating() && !bot->IsWaterWalking() &&
+        !bot->m_movementInfo.HasMovementFlag(MovementFlags(MOVEFLAG_SWIMMING | MOVEFLAG_JUMPING | MOVEFLAG_FALLINGFAR)))
+    {
+        uint32 const mapId = bot->GetMapId();
+        float const x = bot->GetPositionX();
+        float const y = bot->GetPositionY();
+        float const z = bot->GetPositionZ();
+        if (!m_hasGroundClampPos || m_groundClampMap != mapId ||
+            m_groundClampX != x || m_groundClampY != y || m_groundClampZ != z)
+        {
+            float groundZ = z;
+            bot->UpdateAllowedPositionZ(x, y, groundZ);
+            float const dz = z - groundZ;
+            if (dz > 0.05f && dz < 2.0f)
+            {
+                bot->Relocate(x, y, groundZ, bot->GetOrientation());
+                bot->SendHeartBeat();
+                m_groundClampZ = groundZ;
+            }
+            else
+                m_groundClampZ = z;
+            m_hasGroundClampPos = true;
+            m_groundClampMap = mapId;
+            m_groundClampX = x;
+            m_groundClampY = y;
+        }
+    }
 
     // Update facing
     SC_PHASE("UpdateAI.UpdateFaceTarget", bot ? bot->GetName() : "(null)");

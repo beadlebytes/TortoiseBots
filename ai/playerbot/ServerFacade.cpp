@@ -65,6 +65,24 @@ void ServerFacade::SetFacingTo(Unit* unit, float angle, bool force)
     if (!force && !unit->IsStopped()) unit->SetFacingTo(angle);
     else
     {
+        // Core follow splines keep PathFinder's +0.5f navmesh hover in
+        // m_movementInfo.pos.z; unlike SMSG_MONSTER_MOVE, MSG_MOVE_HEARTBEAT
+        // is not ground-clamped by the 1.12 client, so clamp small hover
+        // offsets back to terrain before broadcasting a stopped heartbeat.
+        if (unit->IsInWorld() && unit->GetMap() && !unit->GetTransport() &&
+            !unit->IsInWater() && !unit->IsUnderwater() && !unit->IsHovering() &&
+            !unit->IsLevitating() && !unit->IsWaterWalking() &&
+            !unit->m_movementInfo.HasMovementFlag(MovementFlags(MOVEFLAG_SWIMMING | MOVEFLAG_JUMPING | MOVEFLAG_FALLINGFAR)))
+        {
+            float const x = unit->GetPositionX();
+            float const y = unit->GetPositionY();
+            float const z = unit->GetPositionZ();
+            float groundZ = z;
+            unit->UpdateAllowedPositionZ(x, y, groundZ);
+            float const dz = z - groundZ;
+            if (dz > 0.05f && dz < 2.0f)
+                unit->Relocate(x, y, groundZ, angle);
+        }
         unit->SetOrientation(angle);
         unit->SendHeartBeat();
     }
