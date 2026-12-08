@@ -10,25 +10,29 @@
 namespace TortoiseBots
 {
 // Pre-filter: may this bot accept any party offer at all?
-inline bool LftPartyBotMayAccept(bool randomPool, bool hired)
+// Alts, hires, and random-pool bots currently in a party (e.g. remaining in
+// the group after a previous LFT run when the leader requeues) may accept;
+// ungrouped random-pool bots are fill candidates and never accept here.
+inline bool LftPartyBotMayAccept(bool randomPool, bool hired, bool inGroup)
 {
-    return !randomPool || hired;
+    return !randomPool || hired || inGroup;
 }
 
 // Final decision for one anchor (a live, network player in an offer that is the
 // bot's master or group leader; the caller checks those facts).
-// - An alt (not random pool) keeps the pre-#1284 rule: any such anchor will do.
-// - A random-pool bot that is not hired never accepts.
+// - An alt (not random pool) accepts with any such anchor.
 // - A hire accepts only with its own hirer as the anchor (HireLifecycle::GetMaster),
 //   and only when the two are in the same offer: a hire moved into a stranger's
 //   group must not accept the stranger's offer, nor an offer its hirer is not in.
+// - A grouped unhired random-pool bot accepts only when queued in the same offer
+//   block as the anchor.
 inline bool LftPartyOfferMayAccept(bool randomPool, bool hired, bool anchorIsHireMaster, bool sameOffer)
 {
     if (!randomPool)
         return true;
-    if (!hired)
-        return false;
-    return anchorIsHireMaster && sameOffer;
+    if (hired)
+        return anchorIsHireMaster && sameOffer;
+    return sameOffer;
 }
 
 // The core LFT module API exposes no offer id per player (IsInOffer is a bool).
