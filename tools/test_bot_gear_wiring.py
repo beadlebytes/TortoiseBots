@@ -143,6 +143,7 @@ class BotGearWiringTest(unittest.TestCase):
         self.assertIn('outcome.skip = "offline";', svc)
         self.assertIn('outcome.skip = "not-bot";', svc)
         self.assertIn('outcome.skip = "not-in-world";', svc)
+        self.assertIn('outcome.skip = "combat";', svc)
         self.assertIn('outcome.skip = "no-ai";', svc)
 
     def test_pin_survives_logout_and_ends_on_dismiss_or_delete(self):

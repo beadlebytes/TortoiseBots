@@ -298,6 +298,12 @@ void BotGearService::Update(uint32_t /*diff*/)
             m_job.result.bots.push_back(outcome);
             continue;
         }
+        if (bot->IsInCombat())
+        {
+            outcome.skip = "combat";
+            m_job.result.bots.push_back(outcome);
+            continue;
+        }
         if (bot->GetLevel() < 60)
         {
             outcome.skip = "level";
@@ -420,16 +426,28 @@ void BotGearService::FinishJob()
     }
     std::string structured = BotGear::SummaryLine(m_job.result.tier, m_job.result.ilvlCap, results);
     uint32_t geared = 0, purged = 0, kept = 0;
+    std::string skipped;
     for (BotOutcome const& o : m_job.result.bots)
     {
         geared += o.geared ? 1 : 0;
         purged += o.purged;
         kept += o.kept;
+        if (!o.geared && !o.skip.empty())
+        {
+            if (!skipped.empty())
+                skipped += ", ";
+            skipped += o.name + "(" + o.skip + ")";
+        }
     }
-    char plain[256];
-    std::snprintf(plain, sizeof(plain), "Geared %u of %u bots: tier %u, ilvl cap %u, %u bag items purged, kept %u items above the cap in the bags.",
-        geared, static_cast<uint32_t>(m_job.result.bots.size()),
-        static_cast<uint32_t>(m_job.result.tier), m_job.result.ilvlCap, purged, kept);
+    char plain[512];
+    if (skipped.empty())
+        std::snprintf(plain, sizeof(plain), "Geared %u of %u bots: tier %u, ilvl cap %u, %u bag items purged, kept %u items above the cap in the bags.",
+            geared, static_cast<uint32_t>(m_job.result.bots.size()),
+            static_cast<uint32_t>(m_job.result.tier), m_job.result.ilvlCap, purged, kept);
+    else
+        std::snprintf(plain, sizeof(plain), "Geared %u of %u bots: tier %u, ilvl cap %u, %u bag items purged, kept %u items above the cap in the bags. Skipped: %s.",
+            geared, static_cast<uint32_t>(m_job.result.bots.size()),
+            static_cast<uint32_t>(m_job.result.tier), m_job.result.ilvlCap, purged, kept, skipped.c_str());
     SendLines(m_job.requesterGuid, plain, structured);
     m_running = false;
     m_job = ActiveJob();
