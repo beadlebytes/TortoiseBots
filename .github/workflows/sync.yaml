@@ -1,0 +1,33 @@
+name: Sync the mirror
+
+on:
+  schedule:
+    - cron: 17 */3 * * *
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+# Runs one at a time, so an older clone never overwrites a newer push.
+concurrency:
+  group: sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Sync the mirror
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Mirror main and the tags
+        env:
+          SOURCE_URL: https://gitlab.com/tortoisebots/TortoiseBots.git
+          TOKEN: ${{ github.token }}
+        # `--force` carries a rewritten upstream history over, and `--prune`
+        # removes the tags that upstream deleted. Both act only on the refs
+        # that the refspecs name, so the `sync` branch is never deleted.
+        run: |
+          git clone --bare --quiet "$SOURCE_URL" source.git
+          git -C source.git push --force --prune \
+            "https://x-access-token:$TOKEN@github.com/$GITHUB_REPOSITORY.git" \
+            refs/heads/main:refs/heads/main \
+            'refs/tags/*:refs/tags/*'
