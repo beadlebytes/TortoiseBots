@@ -438,7 +438,7 @@ When AI is enabled (`AiPlayerbot.Enabled = 1`), the module outputs an AI perform
 TortoiseBots: BOTPERF passUs=812 playerBots=5 ownedBots=5 masterBots=0 poolBots=495 poolProcessed=4 due=9 budgetHit=1 maxUs=9820 ticks=62 poolBudgetUs=10000 combatBudgetUs=15000 turnLateAvgMs=180 turnLateMaxMs=1400 turns=410 usPerTurn=1900 coreMs=78 combatTurns=95 combatLateAvgMs=60 otherTurns=315 otherLateAvgMs=240
 ```
 
-The sample above predates `routeReuse`, `routeRebuild`, `keepoutScans`, and `keepoutBudgetMiss`; current log lines always append those four fields.
+The sample above predates `routeReuse`, `routeRebuild`, `keepoutScans`, `keepoutBudgetMiss` and the near/far, percentile and demand fields (`realPlayers` onward); current log lines always append them.
 
 <details>
 <summary>Field Reference & Log Interpretation</summary>
@@ -460,8 +460,16 @@ The sample above predates `routeReuse`, `routeRebuild`, `keepoutScans`, and `kee
 - `otherTurns` / `otherLateAvgMs`: Turn count and average lateness for all other pool turns.
 - `routeReuse` / `routeRebuild`: Counts of movement path lookups answered by cached route versus expensive full recalculations.
 - `keepoutScans` / `keepoutBudgetMiss`: Counts of grid visits made for shared creature-aura hazard snapshots versus lookups due a refresh after the tick's snapshot budget was spent.
+- `realPlayers`: Real (network) players in the world in the last pass of the window.
+- `nearYd`: Radius in yards used to count a pool bot as near a real player for the fields below: `PoolNearPlayerYd`, or 80 when that setting is off (the split is measured either way; only the turn order depends on the setting).
+- `lateP95Ms` / `combatLateP95Ms`: The lateness 95% of the served pool turns (all, combat) did not exceed. Read from a fixed histogram, so the value is the upper bound of its bucket, never below the true figure.
+- `nearTurns` / `nearLateAvgMs` / `nearLateP95Ms` / `nearLateMaxMs`: Count, average, 95th percentile and maximum lateness of turns served to pool bots near a real player. This is what a player sees.
+- `farTurns` / `farLateAvgMs` / `farLateP95Ms`: The same for pool bots far from every real player.
+- `dueAvg` / `unservedAvg` / `nearUnservedAvg`: Average per tick of turns wanted (bots due), turns the budget left unserved, and unserved turns of bots near a real player. `unservedAvg` near `dueAvg` means demand far exceeds what the budget serves.
+- `unservedLateMaxMs`: Longest wait among the bots a pass did not reach. Served-turn lateness never includes those bots, so read this next to `turnLateMaxMs`.
 
 **Tuning Guidance:**
+- To compare two runs over the same minutes after start, summarise their logs with `python tools/botperf_summary.py <log> --baseline <other log> --from-min 10 --to-min 15`.
 - `budgetHit = 1` with a low `passUs` indicates the budget throttle is operating normally.
 - High `turnLateAvgMs` with frequent `budgetHit = 1` indicates the pool budget is too tight for the active bot count; increase `PoolTickBudgetUs`.
 - High overall tick latency with low `passUs` and high `coreMs` indicates the bottleneck is inside core server systems rather than the bot module.

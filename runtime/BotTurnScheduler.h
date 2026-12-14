@@ -124,6 +124,9 @@ struct DueTurn
     // Within sight of a real player this pass (BotManager's per-pass cache):
     // served ahead of the rest when the budget cuts the pass.
     bool nearPlayer = false;
+    // BOTPERF only, never read by the ordering: near a real player by the
+    // telemetry radius, which is measured even when PoolNearPlayerYd is off.
+    bool nearForStats = false;
 };
 
 // Order due turns with player-visible bots first, then most overdue relative

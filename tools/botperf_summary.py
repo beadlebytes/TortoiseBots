@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Summarise BOTPERF lines from a mangosd server log into one benchmark row.
+
+BOTPERF is the bot AI pass telemetry the module logs every ~30 s of tick time
+(docs/server/settings/performance.md). This reads a window of those lines and
+prints one summary: how long bots waited for a turn (all, combat, near a real
+player, far from one), how many turns were wanted against served, what a turn
+cost and how long the world tick ran. Averages are weighted by the turns (or
+ticks) each line covers, so a quiet window does not count as much as a busy
+one. Percentile fields (p95) are per-window values; the summary reports their
+median and their worst window.
+
+The window is chosen relative to the first BOTPERF line of the log (server
+start), so two runs are compared over the same minutes after start:
+
+    python tools/botperf_summary.py logs/server_2026-12-13_23-13-35.log --from-min 10 --to-min 15
+    python tools/botperf_summary.py new.log --baseline old.log
+    python tools/botperf_summary.py run.log --label throttle-on --csv bench.csv
+
+Older logs without the near/far fields still work; those columns show "-".
+"""
+
+import argparse
+import csv
+import os
+import re
+import statistics
+import sys
+from datetime import datetime
+
+LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*?BOTPERF (.*)$")
+FIELD = re.compile(r"(\w+)=(\d+)")
+
+
+def read_windows(path):
+    """All BOTPERF lines of a log as (seconds since the first one, fields)."""
+    windows = []
+    first = None
+    with open(path, "r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if "BOTPERF" not in line:
+                continue
+            match = LINE.match(line.strip())
+            if not match:
+                continue
+            stamp = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S")
+            if first is None:
+                first = stamp
+            fields = {key: int(value) for key, value in FIELD.findall(match.group(2))}
+            windows.append(((stamp - first).total_seconds(), fields))
+    return windows
+
+
+def weighted(windows, value, weight):
+    """Mean of `value` weighted by `weight`; None when no window has both."""
+    total = 0
+    weights = 0
+    for fields in windows:
+        if value in fields and weight in fields:
+            total += fields[value] * fields[weight]
+            weights += fields[weight]
+    return total / weights if weights else None
+
+
+def total(windows, key):
+    values = [fields[key] for fields in windows if key in fields]
+    return sum(values) if values else None
+
+
+def median(windows, key, weight=None):
+    """Median over windows; windows with no samples (weight 0) are left out."""
+    values = [fields[key] for fields in windows
+              if key in fields and (weight is None or fields.get(weight, 0) > 0)]
+    return statistics.median(values) if values else None
+
+
+def worst(windows, key):
+    values = [fields[key] for fields in windows if key in fields]
+    return max(values) if values else None
+
+
+def summarise(path, from_min, to_min):
+    all_windows = read_windows(path)
+    picked = [fields for seconds, fields in all_windows
+              if seconds >= from_min * 60 and (to_min is None or seconds <= to_min * 60)]
+    if not picked:
+        return None
+    ticks = total(picked, "ticks") or 0
+    # A BOTPERF line closes after ~30 s of tick time, so the lines of a window
+    # cover about 30 s each whatever the tick length was.
+    seconds = 30.0 * len(picked)
+    turns = total(picked, "turns") or 0
+    pass_us = weighted(picked, "passUs", "ticks")
+    core_ms = weighted(picked, "coreMs", "ticks")
+    row = {
+        "windows": len(picked),
+        "pool_bots": median(picked, "poolBots"),
+        "real_players": median(picked, "realPlayers"),
+        "tick_ms": (seconds * 1000 / ticks) if ticks else None,
+        "core_ms": core_ms,
+        "bot_pass_ms": pass_us / 1000 if pass_us is not None else None,
+        "budget_hit_pct": 100.0 * sum(f.get("budgetHit", 0) for f in picked) / len(picked),
+        "turns_per_s": turns / seconds,
+        "us_per_turn": weighted(picked, "usPerTurn", "turns"),
+        "wait_avg_ms": weighted(picked, "turnLateAvgMs", "turns"),
+        "wait_p95_ms": median(picked, "lateP95Ms", "turns"),
+        "wait_max_ms": worst(picked, "turnLateMaxMs"),
+        "combat_wait_avg_ms": weighted(picked, "combatLateAvgMs", "combatTurns"),
+        "combat_wait_p95_ms": median(picked, "combatLateP95Ms", "combatTurns"),
+        "other_wait_avg_ms": weighted(picked, "otherLateAvgMs", "otherTurns"),
+        "near_turns": total(picked, "nearTurns"),
+        "near_wait_avg_ms": weighted(picked, "nearLateAvgMs", "nearTurns"),
+        "near_wait_p95_ms": median(picked, "nearLateP95Ms", "nearTurns"),
+        "near_wait_max_ms": worst(picked, "nearLateMaxMs"),
+        "far_wait_avg_ms": weighted(picked, "farLateAvgMs", "farTurns"),
+        "far_wait_p95_ms": median(picked, "farLateP95Ms", "farTurns"),
+        "due_per_tick": weighted(picked, "dueAvg", "ticks"),
+        "unserved_per_tick": weighted(picked, "unservedAvg", "ticks"),
+        "near_unserved_per_tick": weighted(picked, "nearUnservedAvg", "ticks"),
+        "unserved_wait_max_ms": worst(picked, "unservedLateMaxMs"),
+    }
+    due = row["due_per_tick"]
+    unserved = row["unserved_per_tick"]
+    row["served_pct"] = (100.0 * (due - unserved) / due) if due else (100.0 if due == 0 else None)
+    return row
+
+
+LABELS = [
+    ("windows", "BOTPERF lines in window", "{:.0f}"),
+    ("pool_bots", "Pool bots", "{:.0f}"),
+    ("real_players", "Real players in world", "{:.0f}"),
+    ("tick_ms", "World tick (ms)", "{:.0f}"),
+    ("core_ms", "  of which core (ms)", "{:.0f}"),
+    ("bot_pass_ms", "  of which bot pass (ms)", "{:.1f}"),
+    ("budget_hit_pct", "Windows ending on a budget cut (%)", "{:.0f}"),
+    ("turns_per_s", "Bot turns served per second", "{:.0f}"),
+    ("us_per_turn", "Cost per turn (us)", "{:.0f}"),
+    ("due_per_tick", "Turns wanted per tick", "{:.0f}"),
+    ("unserved_per_tick", "Turns left unserved per tick", "{:.0f}"),
+    ("served_pct", "Wanted turns served (%)", "{:.0f}"),
+    ("wait_avg_ms", "Wait for a turn, average (ms)", "{:.0f}"),
+    ("wait_p95_ms", "Wait for a turn, p95 (ms)", "{:.0f}"),
+    ("wait_max_ms", "Wait for a turn, worst served (ms)", "{:.0f}"),
+    ("unserved_wait_max_ms", "Longest wait still in the queue (ms)", "{:.0f}"),
+    ("combat_wait_avg_ms", "Combat bots: wait average (ms)", "{:.0f}"),
+    ("combat_wait_p95_ms", "Combat bots: wait p95 (ms)", "{:.0f}"),
+    ("other_wait_avg_ms", "Other bots: wait average (ms)", "{:.0f}"),
+    ("near_turns", "Near a real player: turns", "{:.0f}"),
+    ("near_wait_avg_ms", "Near a real player: wait average (ms)", "{:.0f}"),
+    ("near_wait_p95_ms", "Near a real player: wait p95 (ms)", "{:.0f}"),
+    ("near_wait_max_ms", "Near a real player: wait worst (ms)", "{:.0f}"),
+    ("near_unserved_per_tick", "Near a real player: unserved per tick", "{:.1f}"),
+    ("far_wait_avg_ms", "Far from players: wait average (ms)", "{:.0f}"),
+    ("far_wait_p95_ms", "Far from players: wait p95 (ms)", "{:.0f}"),
+]
+
+
+def show(value, pattern):
+    return "-" if value is None else pattern.format(value)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("log", help="mangosd server log holding BOTPERF lines")
+    parser.add_argument("--from-min", type=float, default=10.0,
+                        help="window start, minutes after the first BOTPERF line (default 10)")
+    parser.add_argument("--to-min", type=float, default=None,
+                        help="window end, minutes after the first BOTPERF line (default: end of log)")
+    parser.add_argument("--baseline", help="second log to compare against, same window")
+    parser.add_argument("--label", default="", help="name of this run, written to the CSV row")
+    parser.add_argument("--csv", help="append the summary as one row to this CSV file")
+    args = parser.parse_args()
+
+    row = summarise(args.log, args.from_min, args.to_min)
+    if row is None:
+        print("No BOTPERF lines in that window of %s" % args.log, file=sys.stderr)
+        return 1
+    base = summarise(args.baseline, args.from_min, args.to_min) if args.baseline else None
+    if args.baseline and base is None:
+        print("No BOTPERF lines in that window of %s" % args.baseline, file=sys.stderr)
+        return 1
+
+    window = "%g min to %s after the first BOTPERF line" % (
+        args.from_min, "end of log" if args.to_min is None else "%g min" % args.to_min)
+    print("Window: " + window)
+    if base:
+        print("| Metric | Baseline | This run |")
+        print("|---|---|---|")
+        for key, label, pattern in LABELS:
+            print("| %s | %s | %s |" % (label.strip(), show(base[key], pattern), show(row[key], pattern)))
+    else:
+        print("| Metric | Value |")
+        print("|---|---|")
+        for key, label, pattern in LABELS:
+            print("| %s | %s |" % (label.strip(), show(row[key], pattern)))
+
+    if args.csv:
+        is_new = not os.path.exists(args.csv)
+        with open(args.csv, "a", newline="", encoding="utf-8") as handle:
+            writer = csv.writer(handle)
+            if is_new:
+                writer.writerow(["label", "log", "from_min", "to_min"] + [key for key, _, _ in LABELS])
+            writer.writerow([args.label, os.path.basename(args.log), args.from_min,
+                             "" if args.to_min is None else args.to_min] +
+                            ["" if row[key] is None else round(row[key], 2) for key, _, _ in LABELS])
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

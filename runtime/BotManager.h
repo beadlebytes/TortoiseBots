@@ -10,6 +10,7 @@
 #include "ObjectGuid.h"
 #include "BotTurnScheduler.h"
 #include "AdaptiveBudget.h"
+#include "TurnWaitStats.h"
 #include "WorldThreadQueue.h"
 #ifndef MANGOS_OBJECT_GUID_H
 // Lens/build fallback — core header not on analyzer include path.
@@ -295,6 +296,21 @@ private:
     uint64_t m_perfCombatLateMsSum = 0;
     uint32_t m_perfOtherTurns = 0;
     uint64_t m_perfOtherLateMsSum = 0;
+    // Same window: how late served turns ran, with a percentile, for all
+    // pool turns, combat turns, and turns near / far from a real player
+    // (TurnWaitStats.h). Near is measured by the telemetry radius even when
+    // PoolNearPlayerYd is off, so both settings can be compared.
+    TurnWaitStats m_perfWaitAll;
+    TurnWaitStats m_perfWaitCombat;
+    TurnWaitStats m_perfWaitNear;
+    TurnWaitStats m_perfWaitFar;
+    // Same window: demand against supply. Due turns and turns left unserved
+    // summed over the passes, and the longest wait among the bots a pass
+    // did not reach (served-turn lateness alone never shows those).
+    uint64_t m_perfDueSum = 0;
+    uint64_t m_perfUnservedSum = 0;
+    uint64_t m_perfNearUnservedSum = 0;
+    uint32_t m_perfUnservedLateMsMax = 0;
     // Action-count snapshot cadence: cumulative per-(class, action) CSV dump
     // every 5 minutes of tick time (AiPlayerbot.ActionCountsLog only).
     uint32_t m_actionCountsElapsedMs = 0;

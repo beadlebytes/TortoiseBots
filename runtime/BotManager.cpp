@@ -2600,9 +2600,14 @@ void BotManager::UpdateBots(uint32_t diff)
         float y;
     };
     float const nearYd = sPlayerbotAIConfig.poolNearPlayerYd;
-    float const nearSq = nearYd * nearYd;
+    // BOTPERF splits turn waits into near / far from a real player. With
+    // near-first off the split still uses a fixed radius, so the two settings
+    // can be compared; only the ordering flag depends on the setting.
+    constexpr float kPerfNearYd = 80.0f;
+    float const statYd = nearYd > 0.0f ? nearYd : kPerfNearYd;
+    float const nearSq = statYd * statYd;
+    uint32_t realPlayers = 0;
     std::unordered_map<uint32_t, std::vector<NearPlayerSpot>> nearByMap;
-    if (nearYd > 0.0f)
     {
         for (auto const& sessionPair : sWorld.GetAllSessions())
         {
@@ -2615,6 +2620,7 @@ void BotManager::UpdateBots(uint32_t diff)
             NearPlayerSpot spot{observer->GetMapId(), observer->GetInstanceId(),
                 observer->GetPositionX(), observer->GetPositionY()};
             nearByMap[spot.mapId].push_back(spot);
+            ++realPlayers;
         }
     }
     auto BotNearRealPlayer = [&nearByMap, nearSq](::Player* bot) -> bool
@@ -2658,7 +2664,8 @@ void BotManager::UpdateBots(uint32_t diff)
         if (TurnIsDue(turnNowMs, entry.turnDueMs))
         {
             ::Player* poolBot = sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid);
-            m_dueTurns.push_back({guidLow, entry.turnDueMs, situation, BotNearRealPlayer(poolBot)});
+            bool const nearNow = BotNearRealPlayer(poolBot);
+            m_dueTurns.push_back({guidLow, entry.turnDueMs, situation, nearYd > 0.0f && nearNow, nearNow});
         }
     }
     OrderDueTurns(m_dueTurns, turnNowMs);
@@ -2693,10 +2700,26 @@ void BotManager::UpdateBots(uint32_t diff)
             m_perfOtherLateMsSum += lateMs;
             ++m_perfOtherTurns;
         }
+        m_perfWaitAll.Add(lateMs);
+        if (turn.situation == TurnSituation::Combat)
+            m_perfWaitCombat.Add(lateMs);
+        (turn.nearForStats ? m_perfWaitNear : m_perfWaitFar).Add(lateMs);
         updateOneBot(turn.guidLow);
         ++poolProcessed;
     }
     m_perfTurnLoopUsSum += nowUs() - turnLoopStartUs;
+    // Demand against supply: the queue is ordered, so the bots this pass did
+    // not reach are its tail. Their wait never shows in the served-turn
+    // lateness above, so the longest of them is kept on its own.
+    m_perfDueSum += m_dueTurns.size();
+    for (std::size_t i = poolProcessed; i < m_dueTurns.size(); ++i)
+    {
+        DueTurn const& waiting = m_dueTurns[i];
+        ++m_perfUnservedSum;
+        if (waiting.nearForStats)
+            ++m_perfNearUnservedSum;
+        m_perfUnservedLateMsMax = std::max(m_perfUnservedLateMsMax, static_cast<uint32_t>(turnNowMs - waiting.dueMs));
+    }
     // The cuttable share of this tick, fed to the controller next pass.
     m_lastPoolTurnsMs = static_cast<uint32_t>((nowUs() - turnsStartUs) / 1000);
 
@@ -2735,7 +2758,7 @@ void BotManager::UpdateBots(uint32_t diff)
         uint32_t const keepoutScans = ai::PossibleTriggersValue::hazardSnapshotRefreshCount.exchange(0, std::memory_order_relaxed);
         // Lookups due a refresh after the world update's refresh budget was spent (stale reuse or live list only).
         uint32_t const keepoutBudgetMiss = ai::PossibleTriggersValue::hazardSnapshotBudgetMissCount.exchange(0, std::memory_order_relaxed);
-        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u",
+        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u",
             static_cast<unsigned long long>(m_perfPassUsSum / m_perfPassCount),
             playerBots, ownedAccountBots, masterBots, poolBots, poolProcessed,
             static_cast<uint32_t>(m_dueTurns.size()), budgetHit ? 1u : 0u,
@@ -2747,7 +2770,15 @@ void BotManager::UpdateBots(uint32_t diff)
             static_cast<uint32_t>(coreMs),
             m_perfCombatTurns, m_perfCombatTurns ? static_cast<uint32_t>(m_perfCombatLateMsSum / m_perfCombatTurns) : 0u,
             m_perfOtherTurns, m_perfOtherTurns ? static_cast<uint32_t>(m_perfOtherLateMsSum / m_perfOtherTurns) : 0u,
-            routeReuse, routeRebuild, keepoutScans, keepoutBudgetMiss);
+            routeReuse, routeRebuild, keepoutScans, keepoutBudgetMiss,
+            realPlayers, static_cast<uint32_t>(statYd),
+            m_perfWaitAll.PercentileMs(95), m_perfWaitCombat.PercentileMs(95),
+            m_perfWaitNear.Count(), m_perfWaitNear.AvgMs(), m_perfWaitNear.PercentileMs(95), m_perfWaitNear.MaxMs(),
+            m_perfWaitFar.Count(), m_perfWaitFar.AvgMs(), m_perfWaitFar.PercentileMs(95),
+            static_cast<uint32_t>(m_perfDueSum / m_perfPassCount),
+            static_cast<uint32_t>(m_perfUnservedSum / m_perfPassCount),
+            static_cast<uint32_t>(m_perfNearUnservedSum / m_perfPassCount),
+            m_perfUnservedLateMsMax);
         m_perfPassUsSum = 0;
         m_perfPassUsMax = 0;
         m_perfPassCount = 0;
@@ -2760,6 +2791,14 @@ void BotManager::UpdateBots(uint32_t diff)
         m_perfCombatLateMsSum = 0;
         m_perfOtherTurns = 0;
         m_perfOtherLateMsSum = 0;
+        m_perfWaitAll.Reset();
+        m_perfWaitCombat.Reset();
+        m_perfWaitNear.Reset();
+        m_perfWaitFar.Reset();
+        m_perfDueSum = 0;
+        m_perfUnservedSum = 0;
+        m_perfNearUnservedSum = 0;
+        m_perfUnservedLateMsMax = 0;
     }
 
     // Cumulative action-count snapshot every 5 minutes of tick time. The dump
