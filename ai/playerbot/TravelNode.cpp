@@ -3539,12 +3539,16 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                         std::map<int, uint32> perGroup;
                         std::vector<Pair> kept;
                         for (Pair const& pair : pairs)
-                        {
-                            if (kept.size() == kSimPairsMax)
-                                break;
                             if (perGroup[group[pair.to]]++ < kSimPairs)
                                 kept.push_back(pair);
-                        }
+                        // The largest neighbour first: a big group has dozens of one-node
+                        // neighbours close by (instance doors, portals), and they used up the
+                        // pairs before the group that matters was asked (third run, 2026-12-14:
+                        // the Hinterlands group of 243 nodes never asked toward the main piece).
+                        std::stable_sort(kept.begin(), kept.end(), [&](Pair const& a, Pair const& b)
+                            { return groupSize[group[a.to]] > groupSize[group[b.to]]; });
+                        if (kept.size() > kSimPairsMax)
+                            kept.resize(kSimPairsMax);
                         pairs.swap(kept);
                     }
                     for (Pair const& pair : pairs)
@@ -3554,7 +3558,7 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                         bool const forward = ProbeTravelWalkLink(*nodes[pair.from]->getPosition(), *nodes[pair.to]->getPosition(), there);
                         bool const reverse = ProbeTravelWalkLink(*nodes[pair.to]->getPosition(), *nodes[pair.from]->getPosition(), back);
                         // A path in one direction is enough: the navmesh is the same both ways on
-                        // these maps (no off-mesh connections, climb height is symmetric), so the
+                        // maps 0 and 1 (no off-mesh connections there; Alterac Valley has three; climb height is symmetric), so the
                         // other direction is the same points reversed, as the generator takes them.
                         // A probe that arrives one way only ran out of steps the other way.
                         if (forward != reverse)
