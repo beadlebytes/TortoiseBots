@@ -3368,6 +3368,98 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
             else
                 ++piecesNoBridge;
         }
+        // What the graph would look like with the bridges in: simulated, nothing is linked. A
+        // piece joins another when one of its 8 nearest node pairs has a walk path both ways;
+        // joined pieces count as one in the next round, so a chain of islands closes up.
+        {
+            constexpr uint32 kSimPairs = 8;
+            constexpr uint32 kSimRounds = 8;
+            std::vector<int> group(pieceOf);
+            uint32 bridges = 0, probes = 0, rounds = 0;
+            bool changed = true;
+            while (changed && rounds < kSimRounds && !outOfTime)
+            {
+                changed = false;
+                ++rounds;
+                std::vector<uint32> groupSize(pieceSize.size(), 0);
+                for (int g : group)
+                    ++groupSize[g];
+                int mainGroup = 0;
+                for (size_t k = 0; k < groupSize.size(); ++k)
+                    if (groupSize[k] > groupSize[mainGroup])
+                        mainGroup = static_cast<int>(k);
+                for (int g = 0; g < static_cast<int>(groupSize.size()); ++g)
+                {
+                    if (!groupSize[g] || g == mainGroup)
+                        continue;
+                    if ((WorldTimer::getMSTime() - startMs) / 1000 >= kMaxSeconds)
+                    {
+                        outOfTime = true;
+                        break;
+                    }
+                    struct Pair { float dist; size_t from, to; };
+                    std::vector<Pair> pairs;
+                    for (size_t i = 0; i < nodes.size(); ++i)
+                    {
+                        if (group[i] != g || nodes[i]->isTransport())
+                            continue;
+                        for (size_t j = 0; j < nodes.size(); ++j)
+                        {
+                            if (group[j] == g || nodes[j]->isTransport())
+                                continue;
+                            float const dist = nodes[i]->getPosition()->distance(*nodes[j]->getPosition());
+                            if (dist <= kBridgeRadius)
+                                pairs.push_back({ dist, i, j });
+                        }
+                    }
+                    std::sort(pairs.begin(), pairs.end(), [](Pair const& a, Pair const& b) { return a.dist < b.dist; });
+                    if (pairs.size() > kSimPairs)
+                        pairs.resize(kSimPairs);
+                    for (Pair const& pair : pairs)
+                    {
+                        std::vector<WorldPosition> there, back;
+                        ++probes;
+                        if (!ProbeTravelWalkLink(*nodes[pair.from]->getPosition(), *nodes[pair.to]->getPosition(), there) ||
+                            !ProbeTravelWalkLink(*nodes[pair.to]->getPosition(), *nodes[pair.from]->getPosition(), back))
+                            continue;
+                        int const into = group[pair.to];
+                        for (int& member : group)
+                            if (member == g)
+                                member = into;
+                        ++bridges;
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+            std::vector<uint32> groupSize(pieceSize.size(), 0);
+            for (int g : group)
+                ++groupSize[g];
+            uint32 left = 0, largest = 0;
+            for (uint32 size : groupSize)
+            {
+                if (size)
+                    ++left;
+                largest = std::max(largest, size);
+            }
+            sLog.outString("TRAVELBRIDGE map=%u simulated: with %u two-way bridges (%u pairs asked, %u rounds, 8 nearest pairs a piece) the %u pieces become %u, the main piece %u of %u nodes%s",
+                mapNodes.first, bridges, probes, rounds, (uint32)pieceSize.size(), left, largest, (uint32)nodes.size(), outOfTime ? " (stopped early)" : "");
+            uint32 listed = 0;
+            for (size_t k = 0; k < groupSize.size(); ++k)
+            {
+                if (!groupSize[k] || groupSize[k] == largest)
+                    continue;
+                if (listed++ == 40)
+                {
+                    sLog.outString("TRAVELBRIDGE map=%u still apart: more than 40, list stopped", mapNodes.first);
+                    break;
+                }
+                TravelNode* first = nodes[std::find(group.begin(), group.end(), static_cast<int>(k)) - group.begin()];
+                sLog.outString("TRAVELBRIDGE map=%u still apart: %u nodes, e.g. [%s / %s] (%.0f %.0f %.0f)", mapNodes.first, groupSize[k],
+                    first->getName().c_str(), first->getPosition()->GetAreaName(true, true).c_str(),
+                    first->getPosition()->getX(), first->getPosition()->getY(), first->getPosition()->getZ());
+            }
+        }
         sLog.outString("TRAVELBRIDGE map=%u summary: %u pieces besides the main one; a walk bridge found for %u (both ways for %u), none for %u%s. "
             "A \"no\" is not final: the probe is a little stricter than the real link pass (no 20 yd allowance at doors and boats, no joining of two half paths)",
             mapNodes.first, (uint32)pieceSize.size() - 1, piecesBridged, piecesBridgedBothWays, piecesNoBridge, outOfTime ? " (stopped early)" : "");
