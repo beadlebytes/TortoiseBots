@@ -255,6 +255,12 @@ namespace
     }
 }
 
+void ai::LoadMountData()
+{
+    CollectionItemBySpell();
+    LootMountItems();
+}
+
 uint32 MountValue::GetMountItem(uint32 spellId)
 {
     auto itr = CollectionItemBySpell().find(spellId);

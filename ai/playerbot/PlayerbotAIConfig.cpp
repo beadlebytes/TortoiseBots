@@ -6,6 +6,7 @@
 #include "playerbot/BossStandMgr.h"
 #include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/CampMgr.h"
+#include "playerbot/strategy/values/MountValues.h"
 #include "../../runtime/BotNames.h"
 #include "../../runtime/HireLevelPolicy.h"
 #include "../../runtime/HireFeePolicy.h"
@@ -1597,6 +1598,11 @@ bool PlayerbotAIConfig::Initialize()
         sLog.outString("Loading Quest Detail Data...");
         sTravelMgr.LoadQuestTravelTable();
     }
+
+    // Here, not in the first bot turn that asks about a mount: the loot-mount query takes
+    // about 0.4 s (it took 24 s in its first form) and used to freeze the world thread.
+    sLog.outString("Loading mount data.");
+    ai::LoadMountData();
 
     sLog.outString("Loading guild order sources.");
     ai::BuildGuildOrderSourceIndex();

@@ -57,6 +57,11 @@ namespace ai
     // WorldDatabase and shared by the factory and the shop-mount classifier.
     std::vector<std::pair<uint32, uint32>> const& CollectionMounts();
 
+    // Reads the mount tables the values below need (the collection mounts and
+    // which of them drop as loot). Called once while the module loads, so the
+    // database queries never run inside a bot's turn; a later call does nothing.
+    void LoadMountData();
+
     class CurrentMountSpeedValue : public Uint32CalculatedValue, public Qualified
     {
     public:
