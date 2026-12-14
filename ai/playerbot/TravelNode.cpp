@@ -2185,7 +2185,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                     // vehicle, which is all the pathfinder looks at besides the two places.
                     EndWalkMemoKey const memoKey = MakeEndWalkMemoKey(endNodePosition, endPos);
                     bool const memoUsable = unit && unit->GetMapId() == endPos.getMapId() && !unit->IsFlying() &&
-                        !unit->IsTaxiFlying() && !unit->GetTransport();
+                        !unit->IsTaxiFlying() && !unit->GetTransport() && !unit->HasUnitState(UNIT_STAT_IGNORE_PATHFINDING);
                     bool memoHit = false, memoHasPath = false;
                     if (memoUsable)
                     {
