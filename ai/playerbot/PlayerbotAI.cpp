@@ -377,6 +377,11 @@ bool PlayerbotAI::HasSeatedMeal(bool drink) const
 
 void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 {
+    // Turn profile (AiPlayerbot.TurnProfile): the stretches of this function, which the run of
+    // 2026-12-14 03:39 showed as 72 us of every turn before any trigger or action runs.
+    ai::turnprof::SectionSequence profUpdateAi;
+    static uint16_t profUpdateAi1 = 0;
+    profUpdateAi.Next(profUpdateAi1, "update ai start");
     // The fight scan's one-slot cache lives for this update only: an explicit command runs outside it, on the same
     // thread and the same tick, after the maps may have despawned an add of the cached scan.
     ai::BossTacticsScanScope bossTacticsScan;
@@ -472,6 +477,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     }
 
     // Leontiesh - fix movement desync
+    static uint16_t profUpdateAi2 = 0;
+    profUpdateAi.Next(profUpdateAi2, "update ai movement and loot");
     bool botMoving = false;
     if (!bot->IsStopped() || bot->GetMotionMaster()->GetCurrentMovementGeneratorType() != IDLE_MOTION_TYPE)
         botMoving = true;
@@ -542,6 +549,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
 
     // wake up if in combat
+    static uint16_t profUpdateAi3 = 0;
+    profUpdateAi.Next(profUpdateAi3, "update ai combat state");
     bool isCasting = bot->IsNonMeleeSpellCasted(true);
     if (sServerFacade.IsInCombat(bot))
     {
@@ -642,6 +651,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     }
 
     // force stop if moving but should not
+    static uint16_t profUpdateAi4 = 0;
+    profUpdateAi.Next(profUpdateAi4, "update ai stop and jump");
     if (!bot->IsStopped() && !IsJumping() && !CanMove() && !bot->IsTaxiFlying() && !bot->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_FLEEING) && !bot->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_CONFUSED))
     {
         StopMoving();
@@ -729,6 +740,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     }
 
     // cheat options
+    static uint16_t profUpdateAi5 = 0;
+    profUpdateAi.Next(profUpdateAi5, "update ai cheats and upkeep");
     if (bot->IsAlive() && ((uint32)GetCheat() > 0 || (uint32)sPlayerbotAIConfig.botCheatMask > 0 || (uint32)sPlayerbotAIConfig.rndBotCheatMask > 0))
     {
         if (HasCheat(BotCheatMask::health))
@@ -844,6 +857,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
     // Spec/talent/profession line in the guild public note: talent changes
     // refresh at once (ApplyTalents); this picks up skill-ups, throttled.
+    static uint16_t profUpdateAi6 = 0;
+    profUpdateAi.Next(profUpdateAi6, "update ai note and transport");
     RefreshPublicNote();
 
     // Alt level sync - level up non-random bots to match master level
@@ -922,6 +937,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     }
 
     // Viscidus (opt-in "viscidus glob focus", map 531 only): sample the encounter.
+    static uint16_t profUpdateAi7 = 0;
+    profUpdateAi.Next(profUpdateAi7, "update ai raid hooks");
     UpdateViscidus(this);
 
     // Update facing
@@ -1040,6 +1057,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         }
     }
 
+    static uint16_t profUpdateAi8 = 0;
+    profUpdateAi.Next(profUpdateAi8, "update ai reaction");
     bool doMinimalReaction = minimal || !AllowActivity(REACT_ACTIVITY);
 
 #ifdef PLAYERBOT_ELUNA
@@ -1065,6 +1084,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             }
         }
 
+        profUpdateAi.Stop();
         SC_PHASE("UpdateAI.UpdateAIInternal", bot ? bot->GetName() : "(null)");
         UpdateAIInternal(elapsed, minimal);
 

@@ -225,6 +225,42 @@ private:
     bool m_entered = false;
 };
 
+// Times consecutive stretches of one long function: each Next() ends the
+// stretch before it and starts the next one; the destructor (any return) or
+// Stop() ends the last. Call Next() only at the function's top level, never
+// inside a block that holds another scope open.
+class SectionSequence
+{
+public:
+    SectionSequence() : m_active(Active()) {}
+    ~SectionSequence() { Stop(); }
+    SectionSequence(SectionSequence const&) = delete;
+    SectionSequence& operator=(SectionSequence const&) = delete;
+
+    void Next(uint16_t& slot, char const* name)
+    {
+        if (!m_active)
+            return;
+        Stop();
+        if (!slot)
+            slot = Resolve(KIND_SECTION, name);
+        m_entered = Enter(slot);
+    }
+
+    void Stop()
+    {
+        if (m_entered)
+        {
+            Leave();
+            m_entered = false;
+        }
+    }
+
+private:
+    bool m_active;
+    bool m_entered = false;
+};
+
 struct ReportLine
 {
     char kind;

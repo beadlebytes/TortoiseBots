@@ -150,6 +150,53 @@ static void TestReportIsCappedAndResets()
     CHECK(again == 0);
 }
 
+// A sequence times back-to-back stretches of one function; a timed call inside
+// a stretch is taken out of that stretch's self time, and the stretches end
+// when the sequence goes out of scope or is stopped.
+static void TestSequenceTimesConsecutiveStretches()
+{
+    Begin(true);
+    Named inner{"seq inner"};
+    static uint16_t turnSlot = 0, firstSlot = 0, secondSlot = 0;
+    {
+        SectionScope turn(turnSlot, "seq turn");
+        SectionSequence sequence;
+        sequence.Next(firstSlot, "seq first");
+        Spin(2);
+        sequence.Next(secondSlot, "seq second");
+        Spin(1);
+        { ObjectScope scope(&inner, KIND_VALUE); Spin(4); }
+        sequence.Stop();
+        sequence.Stop();
+        Spin(1);
+    }
+    uint64_t total = 0;
+    std::vector<ReportLine> const lines = TakeReport(10, total);
+    ReportLine const* first = Find(lines, 'S', "seq first");
+    ReportLine const* second = Find(lines, 'S', "seq second");
+    ReportLine const* turn = Find(lines, 'S', "seq turn");
+    ReportLine const* value = Find(lines, 'V', "seq inner");
+    CHECK(first && second && turn && value);
+    CHECK(first->calls == 1 && second->calls == 1);
+    CHECK(first->selfUs >= 2000 && first->selfUs < 4000);
+    CHECK(second->selfUs >= 1000 && second->selfUs < 3000);
+    CHECK(second->inclusiveUs >= second->selfUs + value->inclusiveUs);
+    CHECK(turn->selfUs >= 1000 && turn->selfUs < 3000);
+    CHECK(total + 4 >= turn->inclusiveUs && total <= turn->inclusiveUs + 4);
+
+    // Off: nothing is entered, and Stop on an idle sequence is harmless.
+    Begin(false);
+    {
+        SectionSequence sequence;
+        sequence.Next(firstSlot, "seq first");
+        Spin(1);
+    }
+    Begin(true);
+    uint64_t again = 0;
+    CHECK(TakeReport(10, again).empty());
+    End();
+}
+
 int main()
 {
     TestOffRecordsNothing();
@@ -157,6 +204,7 @@ int main()
     TestSameNameSharesASlotPerKind();
     TestOtherThreadIsNotTimed();
     TestReportIsCappedAndResets();
+    TestSequenceTimesConsecutiveStretches();
     std::printf("test_turn_profile: %d checks passed\n", checks);
     return 0;
 }
