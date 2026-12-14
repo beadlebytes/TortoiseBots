@@ -4104,6 +4104,16 @@ AiPlayerbot.UseKnockback = 1
 
 AiPlayerbot.PerfMonEnabled = 0
 
+# Turn profile: time every value, trigger and action the bot AI runs and log
+# the costliest names (BOTPROF lines) with each BOTPERF line, about every 30 s.
+# For finding what makes bot turns slow; summarise the log with
+# tools/botprof_summary.py. Costs about 1% of a turn while on. Needs module
+# log level 1 or higher.
+#   TurnProfile: 0 off (the default), 1 on.
+#   TurnProfileTop: how many names each window lists (1..500, default 40).
+AiPlayerbot.TurnProfile = 0
+AiPlayerbot.TurnProfileTop = 40
+
 
 ##################################################################################
 #                                                                                #

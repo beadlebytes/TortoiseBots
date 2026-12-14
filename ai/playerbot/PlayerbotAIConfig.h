@@ -1531,6 +1531,10 @@ public:
     std::vector<worldBuff> worldBuffs;
 
     bool perfMonEnabled;
+    // Turn profile (TurnProfile.h): time every value, trigger and action of the
+    // bot AI turns and log the costliest names with each BOTPERF line.
+    bool turnProfile = false;
+    uint32 turnProfileTop = 40;
     bool bExplicitDbStoreSave = false;
 
 

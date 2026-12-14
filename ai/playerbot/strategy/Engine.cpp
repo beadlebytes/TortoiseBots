@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/TurnProfile.h"
 #include <stdarg.h>
 #include <cstring>
 #include <iomanip>
@@ -953,7 +954,11 @@ void Engine::ProcessTriggers(bool minimal)
             if (minimal && node->getFirstRelevance() < 100)
                 continue;
             // E2E green: PerformanceMonitor stub
-            Event event = trigger->Check();
+            Event event = [trigger]()
+            {
+                turnprof::ObjectScope profile(trigger, turnprof::KIND_TRIGGER);
+                return trigger->Check();
+            }();
 
 #ifdef PLAYERBOT_ELUNA
             // used by eluna
@@ -1073,7 +1078,13 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
             sLog.outString("TortoiseBots AI: Engine executing Action=%s Trigger=%s bot=%s",
             action->getName().c_str(), event.getSource().c_str(), ai->GetBot()->GetName());
         }
-    actionExecuted = actionExecutionListeners.AllowExecution(action, event) ? action->Execute(event) : true;
+        if (actionExecutionListeners.AllowExecution(action, event))
+        {
+            turnprof::ObjectScope profile(action, turnprof::KIND_ACTION);
+            actionExecuted = action->Execute(event);
+        }
+        else
+            actionExecuted = true;
         if (actionExecuted)
         {
             ai->SetActionDuration(action);

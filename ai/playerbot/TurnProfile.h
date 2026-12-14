@@ -1,0 +1,265 @@
+#pragma once
+
+// Turn profile: where the time of bot AI turns goes, by value, trigger and
+// action name (AiPlayerbot.TurnProfile, off by default).
+//
+// BOTPERF says how long a turn takes; this says what the turn spent it on.
+// Each Calculate() of a value, Check() of a trigger and Execute() of an
+// action is timed and booked under its name, as *self* time (its own time
+// minus the timed calls it made, so the figures add up to the whole) and as
+// inclusive time. Everything inside a turn that is none of those (engine
+// bookkeeping, packet handlers, movement upkeep) stays in the self time of
+// the "turn" section that BotManager opens around each AI update.
+//
+// Cost: off, one branch per timed call. On, two clock reads and a few adds
+// per call; the name is looked up once per object and then kept in the
+// object (AiNamedObject::turnProfSlot).
+//
+// World-thread only: a call from any other thread is not timed. The state is
+// module-global (inline), touched only by the thread BotManager names in
+// Begin().
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <string>
+#include <thread>
+#include <unordered_map>
+#include <vector>
+
+namespace ai
+{
+namespace turnprof
+{
+
+enum Kind : uint8_t
+{
+    KIND_VALUE,
+    KIND_TRIGGER,
+    KIND_ACTION,
+    KIND_SECTION,
+};
+
+inline char KindLetter(Kind kind)
+{
+    switch (kind)
+    {
+        case KIND_VALUE:   return 'V';
+        case KIND_TRIGGER: return 'T';
+        case KIND_ACTION:  return 'A';
+        case KIND_SECTION: break;
+    }
+    return 'S';
+}
+
+struct Slot
+{
+    std::string name;
+    Kind kind = KIND_SECTION;
+    uint64_t calls = 0;
+    uint64_t selfNs = 0;
+    uint64_t inclusiveNs = 0;
+    uint64_t maxNs = 0;
+};
+
+struct Frame
+{
+    uint16_t slot = 0;
+    int64_t startNs = 0;
+    int64_t childNs = 0;
+};
+
+struct State
+{
+    bool on = false;
+    std::thread::id owner;
+    // Slot 0 is "not resolved yet"; real slots start at 1.
+    std::vector<Slot> slots = std::vector<Slot>(1);
+    std::unordered_map<std::string, uint16_t> index;
+    static constexpr int kMaxDepth = 64;
+    Frame stack[kMaxDepth];
+    int depth = 0;
+};
+
+inline State& GetState()
+{
+    static State state;
+    return state;
+}
+
+inline int64_t NowNs()
+{
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// The slot of a name, created on first use. 0 when the table is full, which
+// leaves the call untimed.
+inline uint16_t Resolve(Kind kind, std::string const& name)
+{
+    State& state = GetState();
+    std::string key;
+    key.reserve(name.size() + 2);
+    key.push_back(KindLetter(kind));
+    key.push_back(':');
+    key.append(name);
+    auto it = state.index.find(key);
+    if (it != state.index.end())
+        return it->second;
+    if (state.slots.size() >= 65535)
+        return 0;
+    uint16_t const slot = static_cast<uint16_t>(state.slots.size());
+    state.slots.emplace_back();
+    state.slots.back().name = name;
+    state.slots.back().kind = kind;
+    state.index.emplace(std::move(key), slot);
+    return slot;
+}
+
+// Called by BotManager at the start of each pass, on the world thread.
+inline void Begin(bool on)
+{
+    State& state = GetState();
+    state.on = on;
+    state.owner = std::this_thread::get_id();
+    state.depth = 0;
+}
+
+// Called by BotManager when the pass ends, so nothing outside it is timed.
+inline void End()
+{
+    GetState().on = false;
+}
+
+inline bool Enter(uint16_t slot)
+{
+    State& state = GetState();
+    if (!slot || state.depth >= State::kMaxDepth)
+        return false;
+    Frame& frame = state.stack[state.depth++];
+    frame.slot = slot;
+    frame.childNs = 0;
+    frame.startNs = NowNs();
+    return true;
+}
+
+inline void Leave()
+{
+    State& state = GetState();
+    if (state.depth <= 0)
+        return;
+    int64_t const now = NowNs();
+    Frame const frame = state.stack[--state.depth];
+    int64_t const elapsed = now > frame.startNs ? now - frame.startNs : 0;
+    int64_t const self = elapsed > frame.childNs ? elapsed - frame.childNs : 0;
+    Slot& slot = state.slots[frame.slot];
+    ++slot.calls;
+    slot.selfNs += static_cast<uint64_t>(self);
+    slot.inclusiveNs += static_cast<uint64_t>(elapsed);
+    if (static_cast<uint64_t>(elapsed) > slot.maxNs)
+        slot.maxNs = static_cast<uint64_t>(elapsed);
+    if (state.depth > 0)
+        state.stack[state.depth - 1].childNs += elapsed;
+}
+
+inline bool Active()
+{
+    State const& state = GetState();
+    return state.on && std::this_thread::get_id() == state.owner;
+}
+
+// Times one call of a named AI object (value, trigger, action). The object
+// keeps its slot in turnProfSlot, so its name is read only once.
+class ObjectScope
+{
+public:
+    template <class Object>
+    ObjectScope(Object* object, Kind kind)
+    {
+        if (!GetState().on || !Active())
+            return;
+        if (!object->turnProfSlot)
+            object->turnProfSlot = Resolve(kind, object->getName());
+        m_entered = Enter(object->turnProfSlot);
+    }
+    ~ObjectScope()
+    {
+        if (m_entered)
+            Leave();
+    }
+    ObjectScope(ObjectScope const&) = delete;
+    ObjectScope& operator=(ObjectScope const&) = delete;
+
+private:
+    bool m_entered = false;
+};
+
+// Times a named stretch of code. The caller keeps the slot (a static).
+class SectionScope
+{
+public:
+    SectionScope(uint16_t& slot, char const* name)
+    {
+        if (!GetState().on || !Active())
+            return;
+        if (!slot)
+            slot = Resolve(KIND_SECTION, name);
+        m_entered = Enter(slot);
+    }
+    ~SectionScope()
+    {
+        if (m_entered)
+            Leave();
+    }
+    SectionScope(SectionScope const&) = delete;
+    SectionScope& operator=(SectionScope const&) = delete;
+
+private:
+    bool m_entered = false;
+};
+
+struct ReportLine
+{
+    char kind;
+    std::string name;
+    uint64_t calls;
+    uint64_t selfUs;
+    uint64_t inclusiveUs;
+    uint64_t maxUs;
+};
+
+// The window's lines, largest self time first, at most `top` of them, then
+// the counters start again. totalSelfUs is the sum over every slot, listed
+// or not, so a reader can tell how much the listed lines cover.
+inline std::vector<ReportLine> TakeReport(uint32_t top, uint64_t& totalSelfUs)
+{
+    State& state = GetState();
+    std::vector<ReportLine> lines;
+    totalSelfUs = 0;
+    for (std::size_t i = 1; i < state.slots.size(); ++i)
+    {
+        Slot& slot = state.slots[i];
+        if (slot.calls)
+        {
+            totalSelfUs += slot.selfNs / 1000;
+            lines.push_back({KindLetter(slot.kind), slot.name, slot.calls,
+                slot.selfNs / 1000, slot.inclusiveNs / 1000, slot.maxNs / 1000});
+        }
+        slot.calls = 0;
+        slot.selfNs = 0;
+        slot.inclusiveNs = 0;
+        slot.maxNs = 0;
+    }
+    std::sort(lines.begin(), lines.end(), [](ReportLine const& a, ReportLine const& b)
+    {
+        if (a.selfUs != b.selfUs)
+            return a.selfUs > b.selfUs;
+        return a.name < b.name;
+    });
+    if (lines.size() > top)
+        lines.resize(top);
+    return lines;
+}
+
+} // namespace turnprof
+} // namespace ai

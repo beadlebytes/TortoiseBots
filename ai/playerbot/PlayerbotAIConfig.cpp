@@ -1205,6 +1205,10 @@ bool PlayerbotAIConfig::Initialize()
     commandSeparator = config.GetStringDefault("AiPlayerbot.CommandSeparator", "\\\\");
 
     perfMonEnabled = config.GetBoolDefault("AiPlayerbot.PerfMonEnabled", false);
+    turnProfile = config.GetBoolDefault("AiPlayerbot.TurnProfile", false);
+    turnProfileTop = (uint32)config.GetIntDefault("AiPlayerbot.TurnProfileTop", 40);
+    if (turnProfileTop < 1) turnProfileTop = 1;
+    if (turnProfileTop > 500) turnProfileTop = 500;
     bExplicitDbStoreSave = config.GetBoolDefault("AiPlayerbot.ExplicitDbStoreSave", false);
 
     randomBotLoginWithPlayer = config.GetBoolDefault("AiPlayerbot.RandomBotLoginWithPlayer", false);

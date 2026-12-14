@@ -10,6 +10,7 @@
 #include "NamedObjectContext.h"
 #include "ValueMacros.h"
 #include "ValueRefreshPolicy.h"
+#include "playerbot/TurnProfile.h"
 
 namespace ai
 {
@@ -70,6 +71,7 @@ namespace ai
             if (ValueNeedsRefresh(now, lastCheckTime, checkInterval, ValueRefreshAtIntervalEnabled(), keepLegacyRefresh))
             {
                 lastCheckTime = now;
+                turnprof::ObjectScope profile(this, turnprof::KIND_VALUE);
                 value = Calculate();
             }
         }
@@ -125,6 +127,7 @@ namespace ai
             if (!this->lastCheckTime)
             {
                 this->lastCheckTime = now;
+                turnprof::ObjectScope profile(this, turnprof::KIND_VALUE);
                 this->value = this->Calculate();
             }
         }

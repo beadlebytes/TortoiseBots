@@ -12,8 +12,9 @@
 // Such a bot asks for its passive delay itself; capping it at 3 s only made
 // it poll three times as often as it wanted. A bot on a flight path is passive too, whoever is near: the
 // core flies it, nothing can reach it, and its engine runs stunned-only
-// actions until it lands. Landing is a change of situation, so the bot is
-// due at once at the far end. A change of situation
+// actions until it lands. Landing makes it due at once when it comes down
+// as anything but passive (a bot that lands inactive with nobody near just
+// sleeps on). A change of situation
 // (pulled into combat, died, started a teleport) makes the bot due at once,
 // and so does arriving at the travel target (see TravelArrivalMakesDueAtOnce:
 // only the walk-to-work edge counts, never a failed move or a re-pick).

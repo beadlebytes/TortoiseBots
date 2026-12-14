@@ -23,6 +23,7 @@
 #include "policy/pvp/WorldPvpSeekPolicy.h"
 #include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/BotActionLog.h"
+#include "../ai/playerbot/TurnProfile.h"
 #include "../ai/playerbot/strategy/actions/MovementActions.h"
 #include "../ai/playerbot/RandomBotFacade.h"
 #include "../ai/playerbot/policy/rpg/ZoneMigratePolicy.h"
@@ -2521,7 +2522,11 @@ void BotManager::UpdateBots(uint32_t diff)
             ++entry.aiVisits;
             TravelTurnSpot const travelBefore = entry.aiAdapter->GetAI()
                 ? TravelTurnStatus(entry.aiAdapter->GetAI()) : TravelTurnSpot{};
-            entry.aiAdapter->Update(elapsed);
+            {
+                static uint16_t turnSlot = 0;
+                ai::turnprof::SectionScope profile(turnSlot, "turn");
+                entry.aiAdapter->Update(elapsed);
+            }
             // Issue #1043: a pet the AI turn just brought back (the resummon
             // after a teleport ack) is checked before the maps update, so its
             // own first update cannot unsummon it for being out of range. An
@@ -2576,6 +2581,10 @@ void BotManager::UpdateBots(uint32_t diff)
             }
         }
     };
+
+    // Turn profile (AiPlayerbot.TurnProfile): times values, triggers and
+    // actions of the turns below, on this thread only.
+    ai::turnprof::Begin(sPlayerbotAIConfig.turnProfile);
 
     // Pass 1: bots under a real player, always, first, with no budget.
     for (uint32_t guidLow : playerGuids)
@@ -2753,6 +2762,7 @@ void BotManager::UpdateBots(uint32_t diff)
             ++m_perfNearUnservedSum;
         m_perfUnservedLateMsMax = std::max(m_perfUnservedLateMsMax, static_cast<uint32_t>(turnNowMs - waiting.dueMs));
     }
+    ai::turnprof::End();
     // The cuttable share of this tick, fed to the controller next pass.
     m_lastPoolTurnsMs = static_cast<uint32_t>((nowUs() - turnsStartUs) / 1000);
 
@@ -2813,6 +2823,21 @@ void BotManager::UpdateBots(uint32_t diff)
             static_cast<uint32_t>(m_perfNearUnservedSum / m_perfPassCount),
             m_perfUnservedLateMsMax,
             passiveBots, m_perfPassiveTurns, m_perfWakeRequests);
+        // BOTPROF: what the turns of this window spent their time on, costliest
+        // self time first (AiPlayerbot.TurnProfile). The counters start again.
+        if (sPlayerbotAIConfig.turnProfile)
+        {
+            uint64_t profTotalUs = 0;
+            std::vector<ai::turnprof::ReportLine> const profLines =
+                ai::turnprof::TakeReport(sPlayerbotAIConfig.turnProfileTop, profTotalUs);
+            TB_LOG_BASIC("TortoiseBots: BOTPROF window totalSelfUs=%llu lines=%u turns=%u",
+                static_cast<unsigned long long>(profTotalUs), static_cast<uint32_t>(profLines.size()), m_perfTurns);
+            for (ai::turnprof::ReportLine const& line : profLines)
+                TB_LOG_BASIC("TortoiseBots: BOTPROF kind=%c calls=%llu selfUs=%llu inclUs=%llu maxUs=%llu name=%s",
+                    line.kind, static_cast<unsigned long long>(line.calls),
+                    static_cast<unsigned long long>(line.selfUs), static_cast<unsigned long long>(line.inclusiveUs),
+                    static_cast<unsigned long long>(line.maxUs), line.name.c_str());
+        }
         m_perfPassUsSum = 0;
         m_perfPassUsMax = 0;
         m_perfPassCount = 0;

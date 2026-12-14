@@ -1,5 +1,7 @@
 #pragma once
 #include "playerbot/PlayerbotAIAware.h"
+#include <cstdint>
+#include <string>
 
 class Player;
 class PlayerbotAI;
@@ -29,6 +31,10 @@ namespace ai
     public:
         virtual std::string getName() { return name; }
         virtual std::string GetName() { return getName(); }
+
+        // Turn profile slot of this object's name (playerbot/TurnProfile.h);
+        // 0 until its first timed call.
+        uint16_t turnProfSlot = 0;
 
     protected:
         std::string name;
