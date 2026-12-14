@@ -959,6 +959,9 @@ void Engine::ProcessTriggers(bool minimal)
     // Asked at most once per pass, by the first buff trigger that has a check interval
     // (see Trigger::needCheck).
     int rebuffBypass = -1;
+    // Turn profile: how many triggers a pass walks, how many of them are checked and how many
+    // fire. A list of what is due can only save the walked ones that are not checked.
+    uint32 profWalked = 0, profChecked = 0, profFired = 0;
     for (std::list<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
     {
         TriggerNode* node = *i;
@@ -973,11 +976,13 @@ void Engine::ProcessTriggers(bool minimal)
         }
         if (!trigger)
             continue;
+        ++profWalked;
 
         if (trigger->IsAlreadyTriggered() || trigger->needCheck(rebuffBypass))
         {
             if (minimal && node->getFirstRelevance() < 100)
                 continue;
+            ++profChecked;
             // E2E green: PerformanceMonitor stub
             Event event = [trigger]()
             {
@@ -993,6 +998,7 @@ void Engine::ProcessTriggers(bool minimal)
 
             if (!event)
                 continue;
+            ++profFired;
 
             // Force-rebuff mark on fire (donor Engine.cpp:488-489): a buff
             // trigger that produced an event this tick counts as proposed
@@ -1015,6 +1021,13 @@ void Engine::ProcessTriggers(bool minimal)
     // Turn profile: the second walk over all triggers on its own line. "engine triggers" stayed
     // at 29 us a pass with about 37 checks, so most of it is walking triggers that are not
     // checked; this walk touches each of them once more and shows what one such touch costs.
+    if (turnprof::Active())
+    {
+        static uint16_t profWalkedSlot = 0, profCheckedSlot = 0, profFiredSlot = 0;
+        turnprof::AddCount(profWalkedSlot, "count triggers walked", profWalked);
+        turnprof::AddCount(profCheckedSlot, "count triggers checked", profChecked);
+        turnprof::AddCount(profFiredSlot, "count triggers fired", profFired);
+    }
     static uint16_t profResetSlot = 0;
     turnprof::SectionScope profReset(profResetSlot, "engine triggers reset");
     for (std::list<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)

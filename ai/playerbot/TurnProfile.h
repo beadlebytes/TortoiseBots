@@ -201,6 +201,17 @@ private:
     bool m_entered = false;
 };
 
+// Adds `count` to a named line's call count without timing anything: for counting things a
+// loop already walks ("count ..." lines, only the call counts mean anything). The caller keeps
+// the slot (a static). Call only while Active().
+inline void AddCount(uint16_t& slot, char const* name, uint64_t count)
+{
+    if (!slot)
+        slot = Resolve(KIND_SECTION, name);
+    if (slot)
+        GetState().slots[slot].calls += count;
+}
+
 // Times a named stretch of code. The caller keeps the slot (a static).
 class SectionScope
 {
