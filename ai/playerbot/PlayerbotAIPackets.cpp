@@ -179,6 +179,24 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
     if (TortoiseBots::DeferredDelivery::ReadsBotMap(packet.getOpcode()) && !bot->FindMap())
         return;
 
+    // Someone wants something from this bot: an invite, a trade, a duel, a
+    // resurrection or a summon wakes a pool bot sleeping its passive delay, so
+    // it answers on the next tick instead of after its sleep
+    // (runtime/BotTurnScheduler.h).
+    switch (packet.getOpcode())
+    {
+    case SMSG_GROUP_INVITE:
+    case SMSG_GUILD_INVITE:
+    case SMSG_TRADE_STATUS:
+    case SMSG_DUEL_REQUESTED:
+    case SMSG_RESURRECT_REQUEST:
+    case SMSG_SUMMON_REQUEST:
+        RequestTurnWake();
+        break;
+    default:
+        break;
+    }
+
 	// Issue #844: a case here that does not end in botOutgoingPacketHandlers
 	// (AddPacket) must also be added to the hand-kept extras list in
 	// PlayerbotAI::HandlesBotOutgoingOpcode, or packet hooks off the world

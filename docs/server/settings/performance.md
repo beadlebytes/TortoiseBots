@@ -133,7 +133,7 @@ Lets inactive pool bots wait their own passive delay for the next turn instead o
 
 With activity throttling on (`DisableActivityPriorities = 0`), a bot the activity gate runs as inactive asks to think again after `AiPlayerbot.PassiveDelay` (10 s). The turn queue used to cap every out-of-combat bot at 3 s, so those bots took about three times the turns they asked for, and those turns came out of the same budget as fights and bots near players.
 
-With this on, such a bot is scheduled as *passive* and may wait up to 10 s. It is due at once when it is pulled into combat, dies, starts a teleport, receives a chat order (whisper, party, raid), or a real player comes within `PoolPassiveWakeYd`. A bot with a real player inside that range is never passive.
+With this on, such a bot is scheduled as *passive* and may wait up to 10 s. It is due at once when it is pulled into combat, dies, starts a teleport, receives a chat order (whisper, party, raid) or a request (group or guild invite, trade, duel, resurrection, summon), or a real player comes within `PoolPassiveWakeYd`. A bot with a real player inside that range is never passive.
 
 Has no effect while `DisableActivityPriorities = 1`, because no bot is inactive then. Compare `passiveBots`, `passiveTurns`, `otherLateAvgMs` and `combatLateAvgMs` in `BOTPERF` with the setting on and off.
 
@@ -497,7 +497,7 @@ The sample above predates `routeReuse`, `routeRebuild`, `keepoutScans`, `keepout
 - `unservedLateMaxMs`: Longest wait among the bots a pass did not reach. Served-turn lateness never includes those bots, so read this next to `turnLateMaxMs`.
 - `passiveBots`: Pool bots scheduled as passive (sleeping up to 10 s) in the last pass of the window. See `PoolPassiveSleep`.
 - `passiveTurns`: Turns served to passive bots in the window.
-- `chatWakes`: Sleeping bots made due at once by a chat order in the window.
+- `wakeRequests`: Sleeping bots made due at once in the window by a chat order or a request (group or guild invite, trade, duel, resurrection, summon).
 
 **Tuning Guidance:**
 - To compare two runs over the same minutes after start, summarise their logs with `python tools/botperf_summary.py <log> --baseline <other log> --from-min 10 --to-min 15`.

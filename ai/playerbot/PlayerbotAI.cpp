@@ -3054,8 +3054,11 @@ void PlayerbotAI::HandleCommand(uint32 type, const std::string& text, Player& fr
         return;
 
     // An order wakes a pool bot that is sleeping its passive delay, so it
-    // answers on the next tick (runtime/BotTurnScheduler.h).
-    RequestTurnWake();
+    // answers on the next tick (runtime/BotTurnScheduler.h). Not the orders a
+    // bot queues for itself (mount check, custom spell): those would wake it
+    // out of every sleep it starts.
+    if (&fromPlayer != bot)
+        RequestTurnWake();
 
     // `.bot why`: an order this bot received (whisper/party/raid chat,
     // run-leader or commander included), recorded for the trace.

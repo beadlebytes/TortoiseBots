@@ -2435,7 +2435,7 @@ void BotManager::UpdateBots(uint32_t diff)
     poolGuids.reserve(m_bots.size());
     uint32_t masterBots = 0;       // player bots with a live real-player master
     uint32_t ownedAccountBots = 0; // player bots on the owner's own account
-    for (auto const& kv : m_bots)
+    for (auto& kv : m_bots)
     {
         if (kv.second.record.lifecycle != BotLifecycle::InWorld)
             continue;
@@ -2443,6 +2443,8 @@ void BotManager::UpdateBots(uint32_t diff)
         PlayerBotClassificationInputs const classification = ClassifyBot(kv.second);
         if (IsPlayerOwnedBot(classification))
         {
+            // Out of the pool: never carry a passive verdict from its last pool scan.
+            kv.second.passiveAllowed = false;
             playerGuids.push_back(kv.first);
             if (classification.hasLiveRealPlayerMaster)
                 ++masterBots;
@@ -2680,12 +2682,13 @@ void BotManager::UpdateBots(uint32_t diff)
         }
         if (situation == TurnSituation::Passive)
             ++passiveBots;
-        // A chat order wakes a sleeping bot. Consumed every pass, so an order
-        // to a bot that was due anyway leaves nothing behind.
+        // A chat order or a request (invite, trade, duel, resurrection,
+        // summon) wakes a sleeping bot. Consumed every pass, so one to a bot
+        // that was due anyway leaves nothing behind.
         if (poolAi && poolAi->ConsumeTurnWake() && !TurnIsDue(turnNowMs, entry.turnDueMs))
         {
             entry.turnDueMs = turnNowMs;
-            ++m_perfChatWakes;
+            ++m_perfWakeRequests;
         }
         if (TurnIsDue(turnNowMs, entry.turnDueMs))
         {
@@ -2785,7 +2788,7 @@ void BotManager::UpdateBots(uint32_t diff)
         uint32_t const keepoutScans = ai::PossibleTriggersValue::hazardSnapshotRefreshCount.exchange(0, std::memory_order_relaxed);
         // Lookups due a refresh after the world update's refresh budget was spent (stale reuse or live list only).
         uint32_t const keepoutBudgetMiss = ai::PossibleTriggersValue::hazardSnapshotBudgetMissCount.exchange(0, std::memory_order_relaxed);
-        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u chatWakes=%u",
+        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u",
             static_cast<unsigned long long>(m_perfPassUsSum / m_perfPassCount),
             playerBots, ownedAccountBots, masterBots, poolBots, poolProcessed,
             static_cast<uint32_t>(m_dueTurns.size()), budgetHit ? 1u : 0u,
@@ -2806,7 +2809,7 @@ void BotManager::UpdateBots(uint32_t diff)
             static_cast<uint32_t>(m_perfUnservedSum / m_perfPassCount),
             static_cast<uint32_t>(m_perfNearUnservedSum / m_perfPassCount),
             m_perfUnservedLateMsMax,
-            passiveBots, m_perfPassiveTurns, m_perfChatWakes);
+            passiveBots, m_perfPassiveTurns, m_perfWakeRequests);
         m_perfPassUsSum = 0;
         m_perfPassUsMax = 0;
         m_perfPassCount = 0;
@@ -2828,7 +2831,7 @@ void BotManager::UpdateBots(uint32_t diff)
         m_perfNearUnservedSum = 0;
         m_perfUnservedLateMsMax = 0;
         m_perfPassiveTurns = 0;
-        m_perfChatWakes = 0;
+        m_perfWakeRequests = 0;
     }
 
     // Cumulative action-count snapshot every 5 minutes of tick time. The dump

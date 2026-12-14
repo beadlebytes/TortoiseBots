@@ -314,10 +314,12 @@ private:
     uint64_t m_perfUnservedSum = 0;
     uint64_t m_perfNearUnservedSum = 0;
     uint32_t m_perfUnservedLateMsMax = 0;
-    // Same window: turns served to passive (sleeping) bots, and wakes a chat
-    // order or a real player coming within range forced.
+    // Same window: turns served to passive (sleeping) bots, and sleeping bots
+    // made due at once by a chat order or a request (invite, trade, duel,
+    // resurrection, summon). A real player coming within range wakes through
+    // the change of situation instead and is not counted here.
     uint32_t m_perfPassiveTurns = 0;
-    uint32_t m_perfChatWakes = 0;
+    uint32_t m_perfWakeRequests = 0;
     // Action-count snapshot cadence: cumulative per-(class, action) CSV dump
     // every 5 minutes of tick time (AiPlayerbot.ActionCountsLog only).
     uint32_t m_actionCountsElapsedMs = 0;

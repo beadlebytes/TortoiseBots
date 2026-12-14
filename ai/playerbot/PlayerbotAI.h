@@ -795,8 +795,9 @@ public:
     // Pool turn scheduling (runtime/BotTurnScheduler.h). Whether the activity
     // gate ran this bot's last engine turn as a minimal one: such a bot may
     // sleep its passive delay. And a one-shot wake request, set when a chat
-    // order arrives so a sleeping bot answers on the next tick instead of
-    // after its sleep; atomic because chat can be handled off the world thread.
+    // order or a request (invite, trade, duel, resurrection, summon) arrives,
+    // so a sleeping bot answers on the next tick instead of after its sleep;
+    // atomic because packets can be handed over off the world thread.
     bool LastTurnWasMinimal() const { return lastTurnWasMinimal; }
     void RequestTurnWake() { turnWakeRequested.store(true, std::memory_order_relaxed); }
     bool ConsumeTurnWake() { return turnWakeRequested.exchange(false, std::memory_order_relaxed); }
