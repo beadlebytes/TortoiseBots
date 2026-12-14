@@ -163,6 +163,7 @@ TurnSituation TurnSituationOf(::Player* player, PlayerbotAI* ai, bool passiveAll
     facts.aiCombat = ai && ai->GetState() == BotState::BOT_STATE_COMBAT;
     facts.battleground = player->InBattleGround();
     facts.passive = passiveAllowed && ai && ai->LastTurnWasMinimal();
+    facts.cruising = passiveAllowed && ai && ai->IsCruisingLeg();
     // On a flight path the core moves the bot and its engine only runs
     // stunned-safe actions: sleep until it lands, whoever is watching.
     facts.flying = sPlayerbotAIConfig.poolPassiveSleep && player->IsTaxiFlying();
@@ -2449,6 +2450,9 @@ void BotManager::UpdateBots(uint32_t diff)
         {
             // Out of the pool: never carry a passive verdict from its last pool scan.
             kv.second.passiveAllowed = false;
+            if (kv.second.aiAdapter)
+                if (PlayerbotAI* ownedAi = kv.second.aiAdapter->GetAI())
+                    ownedAi->SetPoolSleepAllowed(false);
             playerGuids.push_back(kv.first);
             if (classification.hasLiveRealPlayerMaster)
                 ++masterBots;
@@ -2670,6 +2674,7 @@ void BotManager::UpdateBots(uint32_t diff)
 
     uint32_t const turnNowMs = WorldTimer::getMSTime();
     uint32_t passiveBots = 0;
+    uint32_t cruisingBots = 0;
     m_dueTurns.clear();
     for (uint32_t guidLow : poolGuids)
     {
@@ -2683,6 +2688,8 @@ void BotManager::UpdateBots(uint32_t diff)
         // passive: nothing is known about who can see it.
         entry.passiveAllowed = passiveSleep && poolBot && poolBot->IsInWorld() &&
             !BotNearRealPlayer(poolBot, wakeSq);
+        if (poolAi)
+            poolAi->SetPoolSleepAllowed(entry.passiveAllowed);
         TurnSituation const situation = TurnSituationOf(poolBot, poolAi, entry.passiveAllowed);
         if (situation != entry.turnSituation || entry.turnDueMs == 0)
         {
@@ -2693,7 +2700,11 @@ void BotManager::UpdateBots(uint32_t diff)
             entry.turnSituation = situation;
         }
         if (situation == TurnSituation::Passive)
+        {
             ++passiveBots;
+            if (poolAi && poolAi->IsCruisingLeg())
+                ++cruisingBots;
+        }
         // A chat order or a request (invite, trade, duel, resurrection,
         // summon) wakes a sleeping bot. Consumed every pass, so one to a bot
         // that was due anyway leaves nothing behind.
@@ -2801,7 +2812,7 @@ void BotManager::UpdateBots(uint32_t diff)
         uint32_t const keepoutScans = ai::PossibleTriggersValue::hazardSnapshotRefreshCount.exchange(0, std::memory_order_relaxed);
         // Lookups due a refresh after the world update's refresh budget was spent (stale reuse or live list only).
         uint32_t const keepoutBudgetMiss = ai::PossibleTriggersValue::hazardSnapshotBudgetMissCount.exchange(0, std::memory_order_relaxed);
-        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u",
+        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u",
             static_cast<unsigned long long>(m_perfPassUsSum / m_perfPassCount),
             playerBots, ownedAccountBots, masterBots, poolBots, poolProcessed,
             static_cast<uint32_t>(m_dueTurns.size()), budgetHit ? 1u : 0u,
@@ -2822,7 +2833,7 @@ void BotManager::UpdateBots(uint32_t diff)
             static_cast<uint32_t>(m_perfUnservedSum / m_perfPassCount),
             static_cast<uint32_t>(m_perfNearUnservedSum / m_perfPassCount),
             m_perfUnservedLateMsMax,
-            passiveBots, m_perfPassiveTurns, m_perfWakeRequests);
+            passiveBots, m_perfPassiveTurns, m_perfWakeRequests, cruisingBots);
         // BOTPROF: what the turns of this window spent their time on, costliest
         // self time first (AiPlayerbot.TurnProfile). The counters start again.
         if (sPlayerbotAIConfig.turnProfile)

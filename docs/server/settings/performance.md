@@ -26,6 +26,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.PoolNearPlayerYd`](#aiplayerbotpoolnearplayeryd) | `0` | Yards around a real player whose pool bots run first when the budget cuts (off by default). |
 | [`AiPlayerbot.PoolPassiveSleep`](#aiplayerbotpoolpassivesleep) | `1` | Inactive pool bots wait their passive delay (up to 10 s) instead of 3 s; woken by combat, orders or a nearby player. |
 | [`AiPlayerbot.PoolPassiveWakeYd`](#aiplayerbotpoolpassivewakeyd) | `200` | Yards around a real player inside which no pool bot sleeps passively. |
+| [`AiPlayerbot.PoolTravelLegSleep`](#aiplayerbotpooltravellegsleep) | `1` | Active pool bots on a long trip, far from players, wake once per travel leg instead of every 3 s. |
 | [`AiPlayerbot.PoolBudgetWhenTickOverMs`](#aiplayerbotpoolbudgetwhentickoverms) | `0` | World tick latency threshold in milliseconds where budgets engage. |
 | [`AiPlayerbot.TargetWorldTickMs`](#aiplayerbottargetworldtickms) | `100` | Target world tick duration used by the self-tuning budget controller. |
 | [`AiPlayerbot.ValueRefreshAtInterval`](#aiplayerbotvaluerefreshatinterval) | `0` | Refreshes cached AI sensory values at full intervals to reduce CPU usage. |
@@ -149,6 +150,19 @@ Yards around a real player inside which no pool bot sleeps passively.
 <summary>How it works in detail</summary>
 
 Same map and instance, 2D distance. Keep it above the distance at which a player can see a bot, so a bot in view is never on the 10 s cadence. `0` means a nearby player neither prevents nor ends passive sleep.
+
+</details>
+
+### `AiPlayerbot.PoolTravelLegSleep`
+Lets an active pool bot on a long trip wait for its travel leg to be walked instead of looking around every 3 seconds.
+**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+A trip is walked or ridden in legs of about 150 yards, each one core spline. A turn that runs while a leg is being walked finds nothing to do for the trip, yet `MaxWaitForMove` (3 s) woke the bot four to seven times per leg. With this on, a pool bot with no real player within `PoolPassiveWakeYd`, out of combat and outside battlegrounds, asks to be woken when the leg is nearly done (1.5 s before its end, so the next leg chains without a stop), at most 10 s later. An attack, a chat order, a request or a real player coming within range wakes it at once.
+
+What changes for such a bot: it looks around for things on the way (a mob to grind, a corpse to loot, a buff to renew) about every 10 s instead of every 3 s. Bots within range of a real player are untouched. Needs `PoolPassiveSleep = 1`. `cruisingBots` in `BOTPERF` counts the bots sleeping through a leg.
 
 </details>
 
@@ -499,6 +513,7 @@ The sample above predates `routeReuse`, `routeRebuild`, `keepoutScans`, `keepout
 - `unservedLateMaxMs`: Longest wait among the bots a pass did not reach. Served-turn lateness never includes those bots, so read this next to `turnLateMaxMs`.
 - `passiveBots`: Pool bots scheduled as passive (sleeping up to 10 s) in the last pass of the window. See `PoolPassiveSleep`.
 - `passiveTurns`: Turns served to passive bots in the window.
+- `cruisingBots`: Of `passiveBots`, those sleeping through a travel leg (`PoolTravelLegSleep`).
 - `wakeRequests`: Sleeping bots made due at once in the window by a chat order or a request (group or guild invite, trade, duel, resurrection, summon).
 
 **Turn profile (`BOTPROF`):** set `AiPlayerbot.TurnProfile = 1` to log, with each `BOTPERF` line, what the bot turns of that window spent their time on. One `BOTPROF window` line gives the total timed microseconds (all AI turns, player-owned bots included) and the pool turns of the window, then one `BOTPROF kind=... name=...` line per name, costliest first (`AiPlayerbot.TurnProfileTop` lines, default 40):

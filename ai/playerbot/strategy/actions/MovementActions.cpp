@@ -4,6 +4,7 @@
 #include "playerbot/playerbot.h"
 #include "playerbot/PerformanceMonitor.h"
 #include "MovementActions.h"
+#include "../../../../runtime/BotTurnScheduler.h"
 #include "playerbot/CastCancelLog.h"
 #include "BossTacticsActions.h"
 #include "playerbot/BossStandPolicy.h"
@@ -1557,7 +1558,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // the same Execute instead of standing still until a fresh turn.
     float const chainMarginDist = static_cast<float>(TRAVEL_LEG_CHAIN_REMAIN_MS) / 1000.0f * bot->GetSpeed(MOVE_RUN);
     float const chainWait = size > chainMarginDist ? size - chainMarginDist : 0.0f;
-    WaitForReach(chainWait);
+    WaitForLeg(chainWait);
     return true;
 }
 
@@ -3748,6 +3749,32 @@ void MovementAction::WaitForReach(float distance)
         duration = 0.0f;
 
     SetDuration(duration);
+}
+
+// The wait after dispatching a travel leg. A pool bot with no real player
+// within wake range, out of combat, waits for the leg itself (up to the
+// passive cap) instead of the normal move wait: the core walks the spline,
+// and a turn while it is being walked does nothing for the trip. An attack,
+// an order or a real player coming near wakes it (BotTurnScheduler.h).
+void MovementAction::WaitForLeg(float distance)
+{
+    bool const sleepAllowed = sPlayerbotAIConfig.poolTravelLegSleep && ai->PoolSleepAllowed() &&
+        !bot->IsInCombat() && ai->GetState() == BotState::BOT_STATE_NON_COMBAT &&
+        !bot->InBattleGround();
+    if (!sleepAllowed)
+    {
+        WaitForReach(distance);
+        return;
+    }
+
+    float legMs = 1000.0f * MoveDelay(distance) + sPlayerbotAIConfig.reactDelay;
+    if (legMs < 0.0f)
+        legMs = 0.0f;
+    uint32 const waitMs = TortoiseBots::TravelLegWaitMs(static_cast<uint32>(legMs),
+        sPlayerbotAIConfig.maxWaitForMove, true);
+    SetDuration(waitMs);
+    if (waitMs > sPlayerbotAIConfig.maxWaitForMove)
+        ai->SetCruisingLeg(true);
 }
 
 void MovementAction::WaitForReach(const Movement::PointsArray& path)

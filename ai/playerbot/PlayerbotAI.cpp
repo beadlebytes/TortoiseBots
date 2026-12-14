@@ -3378,6 +3378,9 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
     // `.bot why`: closes the tick line on every return path, and does nothing
     // unless this bot is the one being traced.
     TortoiseBots::WhyTraceService::TickScope whyScope(this);
+    // A new engine turn ends any travel-leg sleep; the move of this turn sets
+    // it again if it dispatches another long leg.
+    cruisingLeg = false;
     const bool previousActivityOverride = explicitActivityOverride;
     explicitActivityOverride = previousActivityOverride || forceActivity;
 

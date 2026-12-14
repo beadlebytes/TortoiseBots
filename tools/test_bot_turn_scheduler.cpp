@@ -147,6 +147,22 @@ static void TestPassiveSleepsLongerAndWakesOnChange()
     TurnFacts landed;
     CHECK(TurnSituationChangeMakesDue(TurnSituation::Passive, TurnSituationFrom(landed)));
 
+    // A travel leg: without leave to sleep the wait is the move cap; with it
+    // the bot waits for the leg, up to the passive cap; a short leg is never
+    // stretched. A cruising bot is scheduled as passive.
+    CHECK(TravelLegWaitMs(11000, 3000, false) == 3000);
+    CHECK(TravelLegWaitMs(11000, 3000, true) == 10000);
+    CHECK(TravelLegWaitMs(7000, 3000, true) == 7000);
+    CHECK(TravelLegWaitMs(1200, 3000, true) == 1200);
+    CHECK(TravelLegWaitMs(1200, 3000, false) == 1200);
+    CHECK(TravelLegWaitMs(30000, 15000, true) == 15000); // a larger configured move cap stands
+    TurnFacts cruise;
+    cruise.cruising = true;
+    CHECK(TurnSituationFrom(cruise) == TurnSituation::Passive);
+    cruise.coreCombat = true; // attacked on the road: combat wins, due at once
+    CHECK(TurnSituationFrom(cruise) == TurnSituation::Combat);
+    CHECK(TurnSituationChangeMakesDue(TurnSituation::Passive, TurnSituation::Combat));
+
     // Waking: a passive bot pulled into combat, killed, or walked up to by a
     // real player (passive -> normal) is due at once. Going passive never
     // grants a turn, and no change is no wake.

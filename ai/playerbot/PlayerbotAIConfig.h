@@ -1399,6 +1399,10 @@ public:
     // player coming within range or a chat order wake it at once.
     bool poolPassiveSleep = true;
     float poolPassiveWakeYd = 200.0f;
+    // Travel leg sleep (BotTurnScheduler.h TravelLegWaitMs): an active pool bot
+    // with no real player within poolPassiveWakeYd waits for its travel leg
+    // to be walked instead of looking around every MaxWaitForMove.
+    bool poolTravelLegSleep = true;
     uint32 poolBudgetWhenTickOverMs = 0;
     uint32 combatTickBudgetUs = 15000;
     // Self-tuning tick budget: when nonzero, a controller moves the effective

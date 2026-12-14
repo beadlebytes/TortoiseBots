@@ -799,6 +799,14 @@ public:
     // so a sleeping bot answers on the next tick instead of after its sleep;
     // atomic because packets can be handed over off the world thread.
     bool LastTurnWasMinimal() const { return lastTurnWasMinimal; }
+    // Set by the pool scan each pass: no real player within wake range, so
+    // this pool bot may sleep. False for every bot outside the pool.
+    void SetPoolSleepAllowed(bool allowed) { poolSleepAllowed = allowed; }
+    bool PoolSleepAllowed() const { return poolSleepAllowed; }
+    // Sleeping through a travel leg: set by the move that was granted more
+    // than the normal move wait, cleared when the next engine turn starts.
+    void SetCruisingLeg(bool cruising) { cruisingLeg = cruising; }
+    bool IsCruisingLeg() const { return cruisingLeg; }
     void RequestTurnWake() { turnWakeRequested.store(true, std::memory_order_relaxed); }
     bool ConsumeTurnWake() { return turnWakeRequested.exchange(false, std::memory_order_relaxed); }
 
@@ -1180,6 +1188,8 @@ protected:
     static std::set<std::string> unsecuredCommands;
     bool allowActive[MAX_ACTIVITY_TYPE];
     bool lastTurnWasMinimal = false;
+    bool poolSleepAllowed = false;
+    bool cruisingLeg = false;
     std::atomic<bool> turnWakeRequested{false};
     time_t allowActiveCheckTimer[MAX_ACTIVITY_TYPE];
     bool explicitActivityOverride = false;

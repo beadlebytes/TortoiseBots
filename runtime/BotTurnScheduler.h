@@ -14,7 +14,11 @@
 // core flies it, nothing can reach it, and its engine runs stunned-only
 // actions until it lands. Landing makes it due at once when it comes down
 // as anything but passive (a bot that lands inactive with nobody near just
-// sleeps on). A change of situation
+// sleeps on). So is an active bot walking or riding a long travel leg with
+// no real player in wake range: the core walks the leg (one spline of about
+// 150 yd), and a turn while it is being walked finds nothing to do for the
+// trip, so the bot asks to be woken when the leg is nearly done instead of
+// every 3 s (TravelLegWaitMs). A change of situation
 // (pulled into combat, died, started a teleport) makes the bot due at once,
 // and so does arriving at the travel target (see TravelArrivalMakesDueAtOnce:
 // only the walk-to-work edge counts, never a failed move or a re-pick).
@@ -63,6 +67,9 @@ struct TurnFacts
     bool passive = false;
     // On a taxi flight. Set by the caller only when passive sleep is on.
     bool flying = false;
+    // Sleeping through a travel leg (TravelLegWaitMs granted more than the
+    // normal move wait) with no real player within wake range.
+    bool cruising = false;
 };
 
 // Most urgent fact wins: teleport, then dead, then combat, then battleground.
@@ -77,7 +84,7 @@ inline TurnSituation TurnSituationFrom(TurnFacts const& facts)
         return TurnSituation::Combat;
     if (facts.battleground)
         return TurnSituation::Battleground;
-    if (facts.passive || facts.flying)
+    if (facts.passive || facts.flying || facts.cruising)
         return TurnSituation::Passive;
     return TurnSituation::Normal;
 }
@@ -95,6 +102,19 @@ inline uint32_t TurnMaxWaitMs(TurnSituation situation)
         case TurnSituation::Normal:       break;
     }
     return 3000;
+}
+
+// How long a bot may wait after dispatching a travel leg that takes legMs to
+// walk. Normally the move wait cap (MaxWaitForMove, 3 s): the bot looks
+// around while it walks. A pool bot allowed to sleep (no real player within
+// wake range, not fighting) waits for the leg itself, up to the passive cap,
+// so a mounted 150 yd leg costs one turn instead of four.
+inline uint32_t TravelLegWaitMs(uint32_t legMs, uint32_t moveWaitCapMs, bool sleepAllowed)
+{
+    uint32_t const cap = sleepAllowed
+        ? std::max(moveWaitCapMs, TurnMaxWaitMs(TurnSituation::Passive))
+        : moveWaitCapMs;
+    return std::min(legMs, cap);
 }
 
 // A change of situation makes a bot due at once, so a fight, a death or a

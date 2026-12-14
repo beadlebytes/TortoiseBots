@@ -118,6 +118,7 @@ namespace ai
         bool FollowOnTransport(Unit* target);
 
         void WaitForReach(float distance);
+        void WaitForLeg(float distance);
         void WaitForReach(const Movement::PointsArray& path);
 
         bool IsMovingAllowed(Unit* target);
