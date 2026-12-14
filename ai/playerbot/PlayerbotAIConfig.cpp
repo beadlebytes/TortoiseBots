@@ -1210,7 +1210,9 @@ bool PlayerbotAIConfig::Initialize()
     turnProfile = config.GetBoolDefault("AiPlayerbot.TurnProfile", false);
     turnProfileTop = (uint32)config.GetIntDefault("AiPlayerbot.TurnProfileTop", 40);
     if (turnProfileTop < 1) turnProfileTop = 1;
-    if (turnProfileTop > 500) turnProfileTop = 500;
+    // 5000, not 500: the module has more than 500 timed names, and the rarely called ones (the
+    // "count ..." lines) sit at the end of the report. Run of 2026-12-14 07:01 cut them off.
+    if (turnProfileTop > 5000) turnProfileTop = 5000;
     bExplicitDbStoreSave = config.GetBoolDefault("AiPlayerbot.ExplicitDbStoreSave", false);
 
     randomBotLoginWithPlayer = config.GetBoolDefault("AiPlayerbot.RandomBotLoginWithPlayer", false);
