@@ -403,7 +403,11 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     // The fight scan's one-slot cache lives for this update only: an explicit command runs outside it, on the same
     // thread and the same tick, after the maps may have despawned an add of the cached scan.
     ai::BossTacticsScanScope bossTacticsScan;
-    ai::ReleaseWalkoutPet(bot);
+    {
+        static uint16_t profPartSlot = 0;
+        ai::turnprof::SectionScope profPart(profPartSlot, "turn start walkout pet");
+        ai::ReleaseWalkoutPet(bot);
+    }
     ++aiUpdateTick;
     AiObjectContext* context = aiObjectContext;
     std::unique_ptr<PerformanceMonitorOperation> pmo;
@@ -417,12 +421,20 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
     // Before every engine and before any early return: a pet that reacted to the charmed member on its own, or kept
     // an attack from before the charm, is stood down even while this bot's AI is throttled or yielding.
-    UpdateCharmedAllyPetHold();
+    {
+        static uint16_t profPartSlot = 0;
+        ai::turnprof::SectionScope profPart(profPartSlot, "turn start charmed pet hold");
+        UpdateCharmedAllyPetHold();
+    }
 
     // Action log scope (AiPlayerbot.ActionLogScope = commanded): re-read at most
     // every 15 s per bot, here because the group, binding and hire lookups are
     // world-thread state. One branch while the log is off.
-    botdiag::BotActionLog::RefreshScope(this);
+    {
+        static uint16_t profPartSlot = 0;
+        ai::turnprof::SectionScope profPart(profPartSlot, "turn start action log scope");
+        botdiag::BotActionLog::RefreshScope(this);
+    }
 
     // A Headless bot has no client to finish a cinematic
     // (CMSG_COMPLETE_CINEMATIC), so any cinematic started mid-session - e.g.
@@ -466,12 +478,20 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     }
 
     // Issue #846: after the master check, so the gate sees the live master.
-    PublishChatGate();
+    {
+        static uint16_t profPartSlot = 0;
+        ai::turnprof::SectionScope profPart(profPartSlot, "turn start chat gate");
+        PublishChatGate();
+    }
 
     // Sample the leader's path on every AI tick, because the follow action is
     // not called while the core follow runs: a straggler needs the points from
     // before it fell behind, and a back-off needs the ground the group came from.
-    UpdateLeadTrail();
+    {
+        static uint16_t profPartSlot = 0;
+        ai::turnprof::SectionScope profPart(profPartSlot, "turn start lead trail");
+        UpdateLeadTrail();
+    }
 
     if(aiInternalUpdateDelay > elapsed)
     {
@@ -775,6 +795,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             bot->SetPower(bot->GetPowerType(), bot->GetMaxPower(bot->GetPowerType()));
         if (HasCheat(BotCheatMask::cooldown))
             bot->RemoveAllSpellCooldown();
+        {
+            static uint16_t profPartSlot = 0;
+            ai::turnprof::SectionScope profPart(profPartSlot, "upkeep repair check");
         if (HasCheat(BotCheatMask::repair))
         {
             // The "repair" cheat is meant to mean gear never actually breaks, but nothing
@@ -800,6 +823,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             if (needsRepair)
                 bot->DurabilityRepairAll(false, 0.0f);
         }
+        }
         if (HasCheat(BotCheatMask::movespeed))
         {
             bot->UpdateSpeed(MOVE_WALK, true, 10);
@@ -810,6 +834,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         {
             bot->SetWaterBreathingIntervalMultiplier(0);
         }
+        {
+            static uint16_t profPartSlot = 0;
+            ai::turnprof::SectionScope profPart(profPartSlot, "upkeep ammo");
         if (HasCheat(BotCheatMask::item) && (bot->GetClass() == CLASS_HUNTER || bot->GetClass() == CLASS_ROGUE || bot->GetClass() == CLASS_WARRIOR))
         {
             // Server-managed ammo (Issue #401): InitAmmo picks the
@@ -867,15 +894,24 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
                 PlayerbotFactory(bot, bot->GetLevel(), 0).InitAmmo();
             }
         }
+        }
         // Never-empty kit rations (owner addendum): pool-only sibling of the
         // ammo refill above. The cheat eat/drink runs on spells, so the stack
         // only shrinks through sharing/selling/destroying - top it back up
         // every tick, same as ammo. One stack each; bags fit (3x14 now).
-        RefillPoolRations();
+        {
+            static uint16_t profPartSlot = 0;
+            ai::turnprof::SectionScope profPart(profPartSlot, "upkeep rations");
+            RefillPoolRations();
+        }
         // Owner rule (auto-tools kit): same cheat block, same tick. Rogues
         // keep max lockpicking + Thieves' Tools; Bronze carriers in BWL get
         // one Hourglass Sand; MC visitors get one Quintessence.
-        EnsureAutoToolsKit();
+        {
+            static uint16_t profPartSlot = 0;
+            ai::turnprof::SectionScope profPart(profPartSlot, "upkeep tools kit");
+            EnsureAutoToolsKit();
+        }
     }
 
     // Spec/talent/profession line in the guild public note: talent changes
@@ -1082,7 +1118,13 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
     static uint16_t profUpdateAi8 = 0;
     profUpdateAi.Next(profUpdateAi8, "update ai reaction");
-    bool doMinimalReaction = minimal || !AllowActivity(REACT_ACTIVITY);
+    bool doMinimalReaction = minimal;
+    if (!doMinimalReaction)
+    {
+        static uint16_t profPartSlot = 0;
+        ai::turnprof::SectionScope profPart(profPartSlot, "turn allow reaction");
+        doMinimalReaction = !AllowActivity(REACT_ACTIVITY);
+    }
 
 #ifdef PLAYERBOT_ELUNA
     // used by eluna
@@ -1092,7 +1134,13 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
     // Only update the internal ai when no reaction is running and the internal ai can be updated
     SC_PHASE("UpdateAI.UpdateAIReaction", bot ? bot->GetName() : "(null)");
-    if(!UpdateAIReaction(elapsed, doMinimalReaction, bot->IsTaxiFlying()) && CanUpdateAIInternal())
+    bool reactionInProgress;
+    {
+        static uint16_t profPartSlot = 0;
+        ai::turnprof::SectionScope profPart(profPartSlot, "turn reaction update");
+        reactionInProgress = UpdateAIReaction(elapsed, doMinimalReaction, bot->IsTaxiFlying());
+    }
+    if(!reactionInProgress && CanUpdateAIInternal())
     {
         // Update the delay with the spell cast time
         Spell* currentSpell = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);

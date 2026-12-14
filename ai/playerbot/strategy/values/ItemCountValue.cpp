@@ -1,5 +1,6 @@
 #include "playerbot/playerbot.h"
 #include "ItemCountValue.h"
+#include "playerbot/TurnProfile.h"
 #include "Objects/Item.h"
 #include "Objects/ItemPrototype.h"
 #include "Objects/Player.h"
@@ -29,6 +30,17 @@ uint32 ItemCountValue::Calculate()
 
 std::list<Item*> InventoryItemValue::Calculate()
 {
+    // Turn profile: which question is asked. One line per qualifier (item links, which carry an
+    // item id, share one line), so the report shows who scans the bags 750 times a second
+    // (run of 2026-12-14 07:11: 3% of bot time).
+    uint16_t profSlot = 0;
+    if (ai::turnprof::Active())
+    {
+        profSlot = ai::turnprof::Resolve(ai::turnprof::KIND_SECTION,
+            qualifier.find("Hitem:") != std::string::npos ? std::string("inventory items by item link")
+                : "inventory items '" + qualifier.substr(0, 24) + "'");
+    }
+    ai::turnprof::SectionScope profSection(profSlot, "inventory items other");
     return Find(ai, qualifier);
 }
 
