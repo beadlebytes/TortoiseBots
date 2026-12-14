@@ -1174,6 +1174,11 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
 
 void Engine::LogAction(const char* format, ...)
 {
+    // Turn profile: this formats a line and appends it to lastAction on every queued action,
+    // fired trigger and executed action, whether or not any log is on.
+    static uint16_t profSlot = 0;
+    turnprof::SectionScope profSection(profSlot, "engine log action");
+
     char buf[1024];
 
     va_list ap;
