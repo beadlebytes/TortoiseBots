@@ -3120,9 +3120,11 @@ AiPlayerbot.GenerateTravelNodes = 1
 AiPlayerbot.TravelGraphBridge = 0
 
 # Road waypoint check. The path of a tab-separated file of places that might become
-# travel nodes (first line: column names; needed: map, x, y, z_ground; optional:
-# cand, zone). At startup each place is looked up on the navmesh (nearest walkable
-# ground within 25 yd above or below z_ground) and walk links are tried to its
+# travel nodes (first line: column names; needed: map, x, y and z_ground or z;
+# optional: cand, zone). z_ground is a terrain height: the highest walkable ground
+# from 65 yd above to 25 yd below it is taken, so a place on a bridge lands on the
+# deck. z is a height someone stood at: the nearest ground within 5 yd is taken.
+# At startup each place is looked up on the navmesh and walk links are tried to its
 # nearest places in the file and to the nearest travel nodes, with the same test as
 # the bridge check. The result is logged (TRAVELROAD lines: where each place came
 # to rest, every link tried, and which pieces of the graph a chain of places would

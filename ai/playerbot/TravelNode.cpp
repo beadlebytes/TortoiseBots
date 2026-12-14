@@ -3411,8 +3411,8 @@ bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& end
 // painted zone maps by a script, or a player's recorded trail), tested against the navmesh. Log
 // only: nothing is added to the graph and nothing is saved.
 // A place's height in the file is terrain height, so on a bridge or a raised road it can lie far
-// under the floor: the ground is looked for 25 yd up and down, and the height it came to rest at
-// is logged.
+// under the floor: the highest ground from 65 yd above to 25 yd below is taken, and the height it
+// came to rest at is logged. A column z instead of z_ground means heights someone stood at.
 void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::string const& fileName)
 {
     constexpr float kLinkRange = 400.0f;   // how far a neighbour or a node may be
@@ -3449,11 +3449,14 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
                 return static_cast<int>(i);
         return -1;
     };
-    int const colMap = column("map"), colX = column("x"), colY = column("y"), colZ = column("z_ground");
+    // z_ground = terrain height read off map data: the road can lie above it (a bridge), so the
+    // highest ground near it is taken. z = a height someone stood at: the nearest ground is taken.
+    bool const exactZ = column("z_ground") < 0;
+    int const colMap = column("map"), colX = column("x"), colY = column("y"), colZ = exactZ ? column("z") : column("z_ground");
     int const colName = column("cand"), colZone = column("zone");
     if (colMap < 0 || colX < 0 || colY < 0 || colZ < 0)
     {
-        sLog.outError("TRAVELROAD '%s' needs the columns map, x, y and z_ground in its first line", fileName.c_str());
+        sLog.outError("TRAVELROAD '%s' needs the columns map, x, y and z_ground (or z) in its first line", fileName.c_str());
         return;
     }
 
@@ -3464,9 +3467,20 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
         bool onMesh = false;
     };
     std::vector<Place> places;
-    uint32 badLines = 0;
-    while (std::getline(in, line) && places.size() < kMaxPlaces)
+    uint32 badLines = 0, linesOverLimit = 0;
+    auto const readNumber = [](std::string const& text, float& value)
     {
+        char* end = nullptr;
+        value = strtof(text.c_str(), &end);
+        return end != text.c_str() && *end == 0;
+    };
+    while (std::getline(in, line))
+    {
+        if (places.size() >= kMaxPlaces)
+        {
+            ++linesOverLimit;
+            continue;
+        }
         std::vector<std::string> const parts = split(line);
         int const needed = std::max(std::max(colMap, colX), std::max(colY, colZ));
         if (static_cast<int>(parts.size()) <= needed)
@@ -3479,9 +3493,14 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
         place.name = colName >= 0 && colName < static_cast<int>(parts.size()) ? "c" + parts[colName] : "c" + std::to_string(places.size());
         if (colZone >= 0 && colZone < static_cast<int>(parts.size()))
             place.name = parts[colZone] + " " + place.name;
-        uint32 const mapId = static_cast<uint32>(strtoul(parts[colMap].c_str(), nullptr, 10));
-        float const x = strtof(parts[colX].c_str(), nullptr), y = strtof(parts[colY].c_str(), nullptr);
-        float const z = strtof(parts[colZ].c_str(), nullptr);
+        float mapNumber = 0.0f, x = 0.0f, y = 0.0f, z = 0.0f;
+        if (!readNumber(parts[colMap], mapNumber) || mapNumber < 0.0f || !readNumber(parts[colX], x) ||
+            !readNumber(parts[colY], y) || !readNumber(parts[colZ], z))
+        {
+            ++badLines;
+            continue;
+        }
+        uint32 const mapId = static_cast<uint32>(mapNumber);
         place.pos = WorldPosition(mapId, x, y, z);
 
         // Where the navmesh has ground for it.
@@ -3493,11 +3512,30 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
             dtQueryFilter filter;
             filter.setIncludeFlags(NAV_GROUND | NAV_WATER);
             filter.setExcludeFlags(0);
-            float pt[VERTEX_SIZE] = { y, z, x };
-            float box[VERTEX_SIZE] = { 5.0f, 25.0f, 5.0f };
+            // The nearest polygon to a terrain height under a bridge is the gorge floor or the
+            // river, not the deck (review by the wow session). So for terrain heights the look
+            // starts 60 yd above and comes down in slices 10 yd thick: the first ground met is the
+            // highest. A height someone stood at is looked up as it is.
             float closest[VERTEX_SIZE] = { 0.0f, 0.0f, 0.0f };
             dtPolyRef poly = INVALID_POLYREF;
-            if (!dtStatusFailed(query->findNearestPoly(pt, box, &filter, &poly, closest)) && poly)
+            if (exactZ)
+            {
+                float pt[VERTEX_SIZE] = { y, z, x };
+                float box[VERTEX_SIZE] = { 5.0f, 5.0f, 5.0f };
+                if (dtStatusFailed(query->findNearestPoly(pt, box, &filter, &poly, closest)))
+                    poly = INVALID_POLYREF;
+            }
+            else
+            {
+                for (float above = 60.0f; above >= -20.0f && !poly; above -= 10.0f)
+                {
+                    float pt[VERTEX_SIZE] = { y, z + above, x };
+                    float box[VERTEX_SIZE] = { 5.0f, 5.0f, 5.0f };
+                    if (dtStatusFailed(query->findNearestPoly(pt, box, &filter, &poly, closest)))
+                        poly = INVALID_POLYREF;
+                }
+            }
+            if (poly)
             {
                 place.onMesh = true;
                 place.pos = WorldPosition(mapId, closest[2], closest[0], closest[1]);
@@ -3507,7 +3545,7 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
             }
         }
         if (!place.onMesh)
-            sLog.outString("TRAVELROAD place [%s] map=%u at %.1f %.1f z=%.1f: NO walkable ground within 5 yd sideways and 25 yd up or down",
+            sLog.outString("TRAVELROAD place [%s] map=%u at %.1f %.1f z=%.1f: NO walkable ground within 5 yd sideways (looked from 65 yd above to 25 yd below a terrain height, 5 yd up and down of a height stood at)",
                 place.name.c_str(), mapId, x, y, z);
         places.push_back(place);
     }
@@ -3662,8 +3700,8 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
     uint32 offMesh = 0;
     for (Place const& place : places)
         offMesh += place.onMesh ? 0 : 1;
-    sLog.outString("TRAVELROAD %u places read from '%s' (%u lines not understood), %u without ground on the navmesh; %u links tried, %u found; %u chains. Nothing was added or saved.",
-        uint32(places.size()), fileName.c_str(), badLines, offMesh, linksTried, linksFound, uint32(chains.size()));
+    sLog.outString("TRAVELROAD %u places read from '%s' (%u lines not understood, %u left out over the limit of %u), %u without ground on the navmesh; %u links tried, %u found; %u chains. Nothing was added or saved.",
+        uint32(places.size()), fileName.c_str(), badLines, linesOverLimit, kMaxPlaces, offMesh, linksTried, linksFound, uint32(chains.size()));
 }
 
 // save = false: the dry run. save = true (AiPlayerbot.TravelGraphBridge = 2): every link the
