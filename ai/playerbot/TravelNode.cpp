@@ -1,3 +1,4 @@
+#include <sstream>
 #include "TravelNode.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
@@ -3241,6 +3242,47 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                 open.push_back(it->second);
             }
         }
+    }
+
+    // Boats, zeppelins and trams: one line per vehicle and pair of zones it joins, with how many
+    // nodes each end reaches and is reached by over the free links (a dock that only a handful
+    // of nodes reach is a route most bots cannot use).
+    {
+        std::vector<uint32> mutual(allNodes.size(), 0);
+        for (uint32 i = 0; i < allNodes.size(); ++i)
+            for (uint32 j = 0; j < allNodes.size(); ++j)
+                if (freeReach[i][j] && freeReach[j][i])
+                    ++mutual[i];
+        struct Route { uint32 links = 0; uint32 fromReach = 0; uint32 toReach = 0; };
+        std::map<std::string, Route> routes;
+        uint32 transportLinks = 0;
+        for (uint32 i = 0; i < allNodes.size(); ++i)
+        {
+            for (auto& link : *allNodes[i]->getLinks())
+            {
+                if (link.second->getPathType() != TravelNodePathType::transport)
+                    continue;
+                auto it = indexOf.find(link.first);
+                if (it == indexOf.end())
+                    continue;
+                ++transportLinks;
+                uint32 const entry = static_cast<uint32>(link.second->getPathObject());
+                GameObjectInfo const* info = sGOStorage.LookupEntry<GameObjectInfo>(entry);
+                std::ostringstream key;
+                key << "entry=" << entry << " [" << (info ? info->name : "?") << "] map " << allNodes[i]->getMapId() << " "
+                    << allNodes[i]->getPosition()->GetAreaName(true, true) << " -> map " << link.first->getMapId() << " "
+                    << link.first->getPosition()->GetAreaName(true, true);
+                Route& route = routes[key.str()];
+                ++route.links;
+                route.fromReach = std::max(route.fromReach, mutual[i]);
+                route.toReach = std::max(route.toReach, mutual[it->second]);
+            }
+        }
+        sLog.outString("TRAVELTRANSPORT %u transport links in %u vehicle and zone pairs (reach = nodes joined both ways without flight paths and spells, of %u)",
+            transportLinks, (uint32)routes.size(), (uint32)allNodes.size());
+        for (auto& route : routes)
+            sLog.outString("TRAVELTRANSPORT %s links=%u reach from=%u to=%u", route.first.c_str(), route.second.links,
+                route.second.fromReach, route.second.toReach);
     }
     std::map<uint32, std::vector<TravelNode*>> byMap;
     for (TravelNode* node : allNodes)
