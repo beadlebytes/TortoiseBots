@@ -3725,6 +3725,9 @@ AiPlayerbot.PremadeSpecLink.11.2.60 = 5002012--5050013355213521
 #   PublicWhisperCommands: which of the four questions are on, comma separated.
 #       The list can only narrow the class: any other word is ignored, so no
 #       order can be opened to everyone here.
+# A player's whisper also clears the AFK mark of a bot that is not active, for
+# 30 s, so its answer does not carry the <AFK> tag. With PublicWhisper = 0 such
+# a bot does not read whispers and stays marked.
 # Off when a CommandPrefix is set.
 AiPlayerbot.PublicWhisper = 1
 AiPlayerbot.PublicWhisperCommands = who,where,stats,help
