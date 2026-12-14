@@ -1,5 +1,6 @@
 
 #include "playerbot/GroupMembers.h"
+#include "playerbot/TurnProfile.h"
 #include "playerbot/TaxiRouteGuard.h"
 #include "playerbot/playerbot.h"
 #include "MoveToTravelTargetAction.h"
@@ -1027,6 +1028,12 @@ static void CountGuildOrderAuctionArrival(PlayerbotAI* ai, Player* bot)
 
 bool MoveToTravelTargetAction::Execute(Event& event)
 {
+    // Turn profile: the stretches of one travel move (see MovementAction::MoveTo2 for the move itself).
+    static uint16_t profStartSlot = 0, profGroupSlot = 0, profArriveSlot = 0, profStepSlot = 0, profProgressSlot = 0,
+        profFailSlot = 0, profTailSlot = 0;
+    ai::turnprof::SectionSequence profTravel;
+    profTravel.Next(profStartSlot, "travel move start");
+
     if (rideLift)
         return ContinueMesaLiftRide();
 
@@ -1098,6 +1105,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
     if (!hasFlightPlan && TryMesaLift(location, x, y, z, liftStaged))
         return true;
 
+    profTravel.Next(profGroupSlot, "travel move group wait");
     Group* group = bot->GetGroup();
     if (ai->IsGroupLeader() && !urand(0, 1) && !bot->IsInCombat())
     {
@@ -1187,6 +1195,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         }
     }
 
+    profTravel.Next(profArriveSlot, "travel move arrival checks");
     std::string const purpose = AI_VALUE2(std::string, "manual string", "future travel purpose");
 
     // A hand-in trip that has come within range of a taker the navmesh cannot
@@ -1264,6 +1273,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
     if (bot->IsMoving() && AI_VALUE2(time_t, "manual time", "travel step until") > time(0))
         return true;
 
+    profTravel.Next(profStepSlot, "travel move step");
     TravelNodeMap::LastRouteFail().clear();
     bool canMove = MoveTo(mapId, x, y, z, false, false, false, false, "move_travel");
 
@@ -1273,6 +1283,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
     // the 6-fail drop below never fired and the bot stood until the TRAVEL
     // timeout. The drop, the purpose park and the kind blacklist then engage
     // exactly as for a refused move; nothing is re-armed.
+    profTravel.Next(profProgressSlot, "travel move progress check");
     bool const noProgress = canMove && TravelMoveMadeNoProgress();
 
     // A pool bot's hand-in trip keeps its move budget while it is getting
@@ -1284,6 +1295,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         HandInTripProgressed(target->HandInBestDistance(), botLocation.distance(location)))
         target->SetRetry(true, 0);
 
+    profTravel.Next(profFailSlot, "travel move failure handling");
     if (!canMove || noProgress)
     {
         target->IncRetry(true);
@@ -1454,6 +1466,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
     else
         target->DecRetry(true);
 
+    profTravel.Next(profTailSlot, "travel move tail");
     if (ai->HasStrategy("debug move", BotState::BOT_STATE_NON_COMBAT))
     {
         WorldPosition* pos = target->getPosition();

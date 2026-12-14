@@ -1879,6 +1879,11 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
  bool MovementAction::MoveTo2(const WorldPosition& endPos, bool idle, bool react, bool noPath, bool ignoreEnemyTargets, PackHoldResult* packHold, const char* castCancelSite)
 {
     LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
+    // Turn profile: the stretches of one move. Run U (2026-12-14 05:42) put 1.2 ms of every
+    // "move to travel target" outside the route, shortcut and clip steps timed so far.
+    static uint16_t profSetupSlot = 0, profResolveSlot = 0, profShapeSlot = 0, profPreSlot = 0, profDispatchSlot = 0;
+    ai::turnprof::SectionSequence profMove;
+    profMove.Next(profSetupSlot, "move setup");
     // A new try: its own fail reason and path type only (the FAILED line's note).
     ++lastMove.moveTries;
     lastMove.moveFailReason = MOVE_FAIL_NONE;
@@ -1990,9 +1995,11 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 
     bool isWalking = false;
 
+    profMove.Next(profResolveSlot, "move resolve path");
     WorldPosition::LastPathStepType() = 0;
     TravelPath movePath = ResolveMovePath(startPos, endPos, mover, lastMove);
     lastMove.movePathType = WorldPosition::LastPathStepType();
+    profMove.Next(profShapeSlot, "move shape path");
 
     lastMove.setPath(movePath);
 
@@ -2163,6 +2170,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         }
     }
 
+    profMove.Next(profPreSlot, "move before dispatch");
     bool masterWalking = false;
     if (sPlayerbotAIConfig.walkDistance)
     {
@@ -2263,6 +2271,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         return false;
     }
 
+    profMove.Next(profDispatchSlot, "move dispatch");
     if (!DispatchMovement(movePath, generatePath, masterWalking))
     {
         // DispatchMovement stamps its own site (dispatch-short / hazard-short).
