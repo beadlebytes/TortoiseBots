@@ -2014,7 +2014,11 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 
 
     if (!bot->GetTransport())
+    {
+        static uint16_t profSlot = 0;
+        ai::turnprof::SectionScope profSection(profSlot, "move shortcut");
         movePath.makeShortCut(startPos, sPlayerbotAIConfig.reactDistance, bot);
+    }
 
     if (movePath.empty())
     {
@@ -2060,10 +2064,22 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         lastMove.setPath(movePath);
     }
 
-    movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold);
+    {
+        static uint16_t profSlot = 0;
+        ai::turnprof::SectionScope profSection(profSlot, "move clip path");
+        movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold);
+    }
 
     WorldPosition magmaAt;
-    if (magmaGuard && !movePath.empty() && RouteEntersMagma(bot, startPos, movePath, magmaAt))
+    bool entersMagma = false;
+    if (magmaGuard && !movePath.empty())
+    {
+        static uint16_t profSlot = 0;
+        ai::turnprof::SectionScope profSection(profSlot, "move magma check");
+        entersMagma = RouteEntersMagma(bot, startPos, movePath, magmaAt);
+    }
+
+    if (entersMagma)
     {
         lastMove.setPath(TravelPath()); // not reused by the next call: the whole move is refused
         RefuseMagmaMove(bot, lastMove, endPos, magmaAt, &startPos, "route");

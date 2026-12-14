@@ -1,5 +1,6 @@
 #include "TravelNode.h"
 #include "playerbot/TravelMgr.h"
+#include "playerbot/TurnProfile.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
@@ -1411,6 +1412,9 @@ float TravelNodeRoute::getTotalDistance()
 
 TravelPath TravelNodeRoute::buildPath(std::vector<WorldPosition> pathToStart, std::vector<WorldPosition> pathToEnd, Unit* bot)
 {
+    static uint16_t profSlot = 0;
+    ai::turnprof::SectionScope profSection(profSlot, "route build path");
+
     TravelPath travelPath;
 
     Unit* botForPath = bot;
@@ -1693,6 +1697,9 @@ TravelNode* TravelNodeMap::getNode(WorldPosition pos, std::vector<WorldPosition>
 
 TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Unit* unit)
 {
+    static uint16_t profSlot = 0;
+    ai::turnprof::SectionScope profSection(profSlot, "route node search");
+
     float unitSpeed = unit ? unit->GetSpeed(MOVE_RUN) : 7.0f;
 
     if (start == goal)
@@ -1993,6 +2000,13 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
     if (unit && unit->GetTransport())
         transportEntry = unit->GetTransport()->GetEntry();
 
+    // Turn profile: where a route's time goes. The stretches follow each other at this
+    // function's top level; the node search and the end walk are timed inside the loop, so
+    // "route start walk" is what the loop itself spends, which is the walk to the first node.
+    static uint16_t profPickSlot = 0, profWalkSlot = 0, profFallbackSlot = 0;
+    ai::turnprof::SectionSequence profStretch;
+    profStretch.Next(profPickSlot, "route pick nodes");
+
     std::vector<WorldPosition> newStartPath;
     std::vector<TravelNode*> startNodes = getNodes(startPos, -1, transportEntry), endNodes = getNodes(endPos);
 
@@ -2047,6 +2061,8 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
     std::vector<TravelNode*> badStartNodes, badEndNodes;
     uint32 noRouteCombos = 0;
 
+    profStretch.Next(profWalkSlot, "route start walk");
+
     //Cycle over the combinations of these 5 nodes.
     for (auto& endNode : endNodes)
     {
@@ -2076,6 +2092,9 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
             {
                 if (endPos.mapId == startPos.mapId)
                 {
+                    static uint16_t profEndSlot = 0;
+                    ai::turnprof::SectionScope profEndSection(profEndSlot, "route end walk");
+
                     endPath = endNodePosition.GetPathTo(endPos, unit);
 
                     // 5 yd, not 1: a target a step off the mesh (npc in a doorway,
@@ -2172,6 +2191,8 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
     }
 
 
+    profStretch.Next(profFallbackSlot, "route fallback");
+
     if (sPlayerbotAIConfig.hasLog("deadzone.csv"))
     {
         for (auto& startNode : badStartNodes)
@@ -2234,7 +2255,11 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
     std::vector<WorldPosition> beginPath, endPath;
     LastRouteFail().clear();
 
-    beginPath = endPos.GetPathFromPath({ startPos }, unit, 40);
+    {
+        static uint16_t profSlot = 0;
+        ai::turnprof::SectionScope profSection(profSlot, "route direct try");
+        beginPath = endPos.GetPathFromPath({ startPos }, unit, 40);
+    }
 
     if (endPos.isPathTo(beginPath,sPlayerbotAIConfig.spellDistance)) //If we can get within spell distance a longer route won't help.
         return TravelPath(beginPath);
