@@ -3414,7 +3414,8 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
         // piece joins another when one of its 8 nearest node pairs has a walk path both ways;
         // joined pieces count as one in the next round, so a chain of islands closes up.
         {
-            constexpr uint32 kSimPairs = 8;
+            constexpr uint32 kSimPairs = 3;     // nearest pairs asked per neighbouring group
+            constexpr uint32 kSimPairsMax = 60; // and per group in one round
             constexpr uint32 kSimRounds = 8;
             std::vector<int> group(pieceOf);
             uint32 bridges = 0, probes = 0, rounds = 0;
@@ -3455,8 +3456,21 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                         }
                     }
                     std::sort(pairs.begin(), pairs.end(), [](Pair const& a, Pair const& b) { return a.dist < b.dist; });
-                    if (pairs.size() > kSimPairs)
-                        pairs.resize(kSimPairs);
+                    // The nearest pairs to each neighbouring group, not the nearest pairs overall:
+                    // a large group's nearest pairs all point at one small neighbour (first run,
+                    // 2026-12-14: the Hinterlands group of 151 nodes stayed apart that way).
+                    {
+                        std::map<int, uint32> perGroup;
+                        std::vector<Pair> kept;
+                        for (Pair const& pair : pairs)
+                        {
+                            if (kept.size() == kSimPairsMax)
+                                break;
+                            if (perGroup[group[pair.to]]++ < kSimPairs)
+                                kept.push_back(pair);
+                        }
+                        pairs.swap(kept);
+                    }
                     for (Pair const& pair : pairs)
                     {
                         std::vector<WorldPosition> there, back;
@@ -3465,6 +3479,12 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                             !ProbeTravelWalkLink(*nodes[pair.to]->getPosition(), *nodes[pair.from]->getPosition(), back))
                             continue;
                         int const into = group[pair.to];
+                        sLog.outString("TRAVELBRIDGE map=%u would link: [%s / %s] and [%s / %s] straight=%.0f (group of %u joins group of %u)", mapNodes.first,
+                            nodes[pair.from]->getName().c_str(), nodes[pair.from]->getPosition()->GetAreaName(true, true).c_str(),
+                            nodes[pair.to]->getName().c_str(), nodes[pair.to]->getPosition()->GetAreaName(true, true).c_str(),
+                            pair.dist, groupSize[g], groupSize[into]);
+                        groupSize[into] += groupSize[g];
+                        groupSize[g] = 0;
                         for (int& member : group)
                             if (member == g)
                                 member = into;
@@ -3489,7 +3509,7 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                     largestGroup = k;
                 }
             }
-            sLog.outString("TRAVELBRIDGE map=%u simulated: with %u two-way bridges (%u pairs asked, %u rounds, 8 nearest pairs a piece) the %u pieces become %u, the main piece %u of %u nodes%s",
+            sLog.outString("TRAVELBRIDGE map=%u simulated: with %u two-way bridges (%u pairs asked, %u rounds, 3 nearest pairs to each neighbouring piece) the %u pieces become %u, the main piece %u of %u nodes%s",
                 mapNodes.first, bridges, probes, rounds, (uint32)pieceSize.size(), left, largest, (uint32)nodes.size(), outOfTime ? " (stopped early)" : "");
             uint32 listed = 0;
             for (size_t k = 0; k < groupSize.size(); ++k)
