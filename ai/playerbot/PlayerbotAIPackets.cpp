@@ -404,6 +404,15 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                     {
                         if (isRealPlayer_Helper(sender))
                         {
+                            // A player's whisper clears the AFK mark of a bot that is not active, so
+                            // the answer does not read "<AFK>" (Jeff, 2026-12-14). DoNextAction leaves
+                            // it off for 30 s after the whisper, then marks the bot again.
+                            if (msgtype == CHAT_MSG_WHISPER)
+                            {
+                                playerWhisperAt = time(nullptr);
+                                if (bot->IsAFK())
+                                    bot->ToggleAFK();
+                            }
                             bool isAuthorized = (GetMaster() && GetMaster()->GetObjectGuid() == guid1) ||
                                                 (bot->GetGroup() && bot->GetGroup()->IsMember(guid1));
                             if (isAuthorized && !whisperOnly)

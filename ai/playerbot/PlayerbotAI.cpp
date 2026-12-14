@@ -3574,7 +3574,8 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
 
     if (minimal)
     {
-        if (!MovementAction::MinimalMove(this) && !bot->IsAFK() && !bot->InBattleGround() && !HasRealPlayerMaster())
+        if (!MovementAction::MinimalMove(this) && !bot->IsAFK() && !bot->InBattleGround() && !HasRealPlayerMaster() &&
+            time(nullptr) >= playerWhisperAt + 30)
             bot->ToggleAFK();
 
         SetAIInternalUpdateDelay(sPlayerbotAIConfig.passiveDelay);

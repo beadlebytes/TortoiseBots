@@ -1204,6 +1204,10 @@ protected:
     // applies, and the second it did so (see AllowActive).
     ActivePiorityType priorityTypeKept = ActivePiorityType::IS_REAL_PLAYER;
     bool priorityTypeKeptRoll = false;
+    // When a real player last whispered this bot. A bot that is not active is marked AFK
+    // (DoNextAction); a whisper clears the mark and it stays off for a short while, so the
+    // answer does not carry the AFK tag (Jeff, 2026-12-14).
+    time_t playerWhisperAt = 0;
     time_t priorityTypeKeptAt = 0;
     bool explicitActivityOverride = false;
     bool inCombat = false;
