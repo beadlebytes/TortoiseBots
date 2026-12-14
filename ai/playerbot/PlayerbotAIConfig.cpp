@@ -793,7 +793,7 @@ bool PlayerbotAIConfig::Initialize()
     poolNearPlayerYd = std::max(0.0f, config.GetFloatDefault("AiPlayerbot.PoolNearPlayerYd", 0.0f));
     poolPassiveSleep = config.GetBoolDefault("AiPlayerbot.PoolPassiveSleep", true);
     poolPassiveWakeYd = std::max(0.0f, config.GetFloatDefault("AiPlayerbot.PoolPassiveWakeYd", 200.0f));
-    poolTravelLegSleep = config.GetBoolDefault("AiPlayerbot.PoolTravelLegSleep", true);
+    poolTravelLegSleep = config.GetBoolDefault("AiPlayerbot.PoolTravelLegSleep", false);
     poolBudgetWhenTickOverMs = (uint32)config.GetIntDefault("AiPlayerbot.PoolBudgetWhenTickOverMs", 0);
     if (poolBudgetWhenTickOverMs > 10000) poolBudgetWhenTickOverMs = 10000;
     combatTickBudgetUs = (uint32)config.GetIntDefault("AiPlayerbot.CombatTickBudgetUs", 15000);

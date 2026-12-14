@@ -1407,8 +1407,9 @@ public:
     float poolPassiveWakeYd = 200.0f;
     // Travel leg sleep (BotTurnScheduler.h TravelLegWaitMs): an active pool bot
     // with no real player within poolPassiveWakeYd waits for its travel leg
-    // to be walked instead of looking around every MaxWaitForMove.
-    bool poolTravelLegSleep = true;
+    // to be walked instead of looking around every MaxWaitForMove. Off by default: measured
+    // with 1,000 bots it saved nothing and one bot waited 2.9 s for a turn.
+    bool poolTravelLegSleep = false;
     uint32 poolBudgetWhenTickOverMs = 0;
     uint32 combatTickBudgetUs = 15000;
     // Self-tuning tick budget: when nonzero, a controller moves the effective
