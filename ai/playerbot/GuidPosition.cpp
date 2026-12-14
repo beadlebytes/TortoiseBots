@@ -66,10 +66,11 @@ Creature* GuidPosition::GetCreature(uint32 instanceId) const
     if (!*this)
         return nullptr;
 
-    if (!getMap(instanceId))
+    Map* const map = getMap(instanceId);
+    if (!map)
         return nullptr;
 
-    return getMap(instanceId)->GetAnyTypeCreature(*this);
+    return map->GetAnyTypeCreature(*this);
 }
 
 Unit* GuidPosition::GetUnit(uint32 instanceId) const
@@ -88,10 +89,11 @@ GameObject* GuidPosition::GetGameObject(uint32 instanceId) const
     if (!*this)
         return nullptr;
 
-    if (!getMap(instanceId))
+    Map* const map = getMap(instanceId);
+    if (!map)
         return nullptr;
 
-    return getMap(instanceId)->GetGameObject(*this);
+    return map->GetGameObject(*this);
 }
 
 Player* GuidPosition::GetPlayer() const

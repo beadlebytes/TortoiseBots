@@ -41,7 +41,8 @@ namespace ai
         GameObjectData const* GetGameObjectData() const { return IsGameObject() ? sObjectMgr.GetGOData(GetCounter()) : nullptr; }
         GameObjectInfo const* GetGameObjectInfo() const { return IsGameObject() ? sObjectMgr.GetGameObjectInfo(GetEntry()) : nullptr; };
 
-        WorldObject* GetWorldObject(uint32 m_instanceId) const { return getMap(m_instanceId) ? getMap(m_instanceId)->GetWorldObject(*this) : nullptr; }
+        // One map lookup (see WorldPosition::getTerrain): getMap is a tile check plus a locked lookup.
+        WorldObject* GetWorldObject(uint32 m_instanceId) const { Map* const map = getMap(m_instanceId); return map ? map->GetWorldObject(*this) : nullptr; }
         Creature* GetCreature(uint32 instanceId) const;
         Unit* GetUnit(uint32 instanceId) const;
         GameObject* GetGameObject(uint32 instanceId) const;

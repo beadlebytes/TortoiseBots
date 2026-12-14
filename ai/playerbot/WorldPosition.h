@@ -235,11 +235,11 @@ namespace ai
         bool IsDungeon() { return isDungeon(); }
         // Penqle's AreaEntry uses Flags (capital F); cmangos uses flags.
         bool isCity() { return GetArea() && GetArea()->Flags & (AREA_FLAG_CITY | AREA_FLAG_SLAVE_CAPITAL); }
-        float getVisibilityDistance() { return getMap(0) ? getMap(0)->GetVisibilityDistance() : (isOverworld() ? World::GetMaxVisibleDistanceOnContinents() : World::GetMaxVisibleDistanceInInstances()); }
+        float getVisibilityDistance() { Map* const map = getMap(0); return map ? map->GetVisibilityDistance() : (isOverworld() ? World::GetMaxVisibleDistanceOnContinents() : World::GetMaxVisibleDistanceInInstances()); }
 
         bool IsInStaticLineOfSight(WorldPosition pos, float heightMod = 0.5f) const;
         // Penqle uses lowercase isInLineOfSight (cmangos uppercase IsInLineOfSight).
-        bool IsInLineOfSight(WorldPosition pos, float heightMod = 0.5f) const { return mapId == pos.mapId && getMap(getFirstInstanceId()) && getMap(getFirstInstanceId())->isInLineOfSight(x, y, z + heightMod, pos.x, pos.y, pos.z + heightMod, true); }
+        bool IsInLineOfSight(WorldPosition pos, float heightMod = 0.5f) const { if (mapId != pos.mapId) return false; Map* const map = getMap(getFirstInstanceId()); return map && map->isInLineOfSight(x, y, z + heightMod, pos.x, pos.y, pos.z + heightMod, true); }
         // Penqle's equivalent of cmangos's GetHitPosition is GetLosHitPosition (signature: srcX,Y,Z, destX,Y,Z, modifyDist).
         bool GetHitPosition(WorldPosition& pos) { return getMap(getFirstInstanceId())->GetLosHitPosition(x, y, z, pos.x, pos.y, pos.z, 0.0f);};
 
@@ -247,7 +247,7 @@ namespace ai
         bool isOutside() const { WorldPosition high(*this); high.setZ(z + 500.0f); return IsInLineOfSight(high); }
         // Penqle's Map::GetHeight signature is (x, y, z, vmap=true, maxSearchDist=...).
         // Bot's `swim` parameter doesn't map directly; pass `true` for vmap (most common bot use case is on-map height).
-        float getHeight(bool swim = false) const { return getMap(getFirstInstanceId()) ? getMap(getFirstInstanceId())->GetHeight(x, y, z, true) : z; }
+        float getHeight(bool swim = false) const { Map* const map = getMap(getFirstInstanceId()); return map ? map->GetHeight(x, y, z, true) : z; }
         float GetHeight(bool swim = false) const { return getHeight(swim); }
         // Penqle has no GetHeightInRange method. Approximate with GetHeight (loses range-search behavior).
         float GetHeightInRange(float maxSearchDist = 4.0f) const { return getMap(getFirstInstanceId()) ? getMap(getFirstInstanceId())->GetHeight(x, y, z, true, maxSearchDist) : z; }
