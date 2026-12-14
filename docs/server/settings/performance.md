@@ -135,7 +135,9 @@ With activity throttling on (`DisableActivityPriorities = 0`), a bot the activit
 
 With this on, such a bot is scheduled as *passive* and may wait up to 10 s. It is due at once when it is pulled into combat, dies, starts a teleport, receives a chat order (whisper, party, raid) or a request (group or guild invite, trade, duel, resurrection, summon), or a real player comes within `PoolPassiveWakeYd`. A bot with a real player inside that range is never passive.
 
-Has no effect while `DisableActivityPriorities = 1`, because no bot is inactive then. Compare `passiveBots`, `passiveTurns`, `otherLateAvgMs` and `combatLateAvgMs` in `BOTPERF` with the setting on and off.
+A bot on a flight path sleeps the same way, whoever is near, and is due at once when it lands: the core flies it and nothing can reach it in the air. That part works with `DisableActivityPriorities = 1` too.
+
+Apart from flights it has no effect while `DisableActivityPriorities = 1`, because no bot is inactive then. Compare `passiveBots`, `passiveTurns`, `otherLateAvgMs` and `combatLateAvgMs` in `BOTPERF` with the setting on and off.
 
 </details>
 

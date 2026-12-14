@@ -3732,7 +3732,8 @@ AiPlayerbot.PremadeSpecLink.11.2.60 = 5002012--5050013355213521
 #       forcing it active) wait its own PassiveDelay, up to 10 s, for its next
 #       turn instead of 3 s. Combat, death, a teleport, a chat order, a
 #       request (invite, trade, duel, resurrection, summon) or a real
-#       player coming within PoolPassiveWakeYd wake it at once. 0 = every bot
+#       player coming within PoolPassiveWakeYd wake it at once. A bot on a
+#       flight path sleeps the same way until it lands. 0 = every bot
 #       out of combat is looked at every 3 s at the latest, as before. Has no
 #       effect while DisableActivityPriorities = 1 (no bot is inactive then).
 #   PoolPassiveWakeYd: yards around a real player (same map and instance)

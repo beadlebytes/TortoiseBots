@@ -10,7 +10,10 @@
 // turn as a minimal one (PlayerbotAI::AllowActivity said no: nobody to see
 // it, nothing forcing it active) and no real player is within wake range.
 // Such a bot asks for its passive delay itself; capping it at 3 s only made
-// it poll three times as often as it wanted. A change of situation
+// it poll three times as often as it wanted. A bot on a flight path is passive too, whoever is near: the
+// core flies it, nothing can reach it, and its engine runs stunned-only
+// actions until it lands. Landing is a change of situation, so the bot is
+// due at once at the far end. A change of situation
 // (pulled into combat, died, started a teleport) makes the bot due at once,
 // and so does arriving at the travel target (see TravelArrivalMakesDueAtOnce:
 // only the walk-to-work edge counts, never a failed move or a re-pick).
@@ -57,6 +60,8 @@ struct TurnFacts
     // The bot's last turn ran minimal (activity gate) and no real player is
     // within wake range. Set by the caller only when passive sleep is on.
     bool passive = false;
+    // On a taxi flight. Set by the caller only when passive sleep is on.
+    bool flying = false;
 };
 
 // Most urgent fact wins: teleport, then dead, then combat, then battleground.
@@ -71,7 +76,7 @@ inline TurnSituation TurnSituationFrom(TurnFacts const& facts)
         return TurnSituation::Combat;
     if (facts.battleground)
         return TurnSituation::Battleground;
-    if (facts.passive)
+    if (facts.passive || facts.flying)
         return TurnSituation::Passive;
     return TurnSituation::Normal;
 }

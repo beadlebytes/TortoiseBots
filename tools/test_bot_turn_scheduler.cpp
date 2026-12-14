@@ -137,6 +137,16 @@ static void TestPassiveSleepsLongerAndWakesOnChange()
     facts.teleporting = true;
     CHECK(TurnSituationFrom(facts) == TurnSituation::Teleport);
 
+    // A bot on a flight path sleeps like a passive one, and landing (flying
+    // -> normal) is a change of situation, so it is due at once.
+    TurnFacts flight;
+    flight.flying = true;
+    CHECK(TurnSituationFrom(flight) == TurnSituation::Passive);
+    flight.teleporting = true; // a flight that crosses maps still acks at once
+    CHECK(TurnSituationFrom(flight) == TurnSituation::Teleport);
+    TurnFacts landed;
+    CHECK(TurnSituationChangeMakesDue(TurnSituation::Passive, TurnSituationFrom(landed)));
+
     // Waking: a passive bot pulled into combat, killed, or walked up to by a
     // real player (passive -> normal) is due at once. Going passive never
     // grants a turn, and no change is no wake.

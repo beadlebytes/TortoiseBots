@@ -162,6 +162,9 @@ TurnSituation TurnSituationOf(::Player* player, PlayerbotAI* ai, bool passiveAll
     facts.aiCombat = ai && ai->GetState() == BotState::BOT_STATE_COMBAT;
     facts.battleground = player->InBattleGround();
     facts.passive = passiveAllowed && ai && ai->LastTurnWasMinimal();
+    // On a flight path the core moves the bot and its engine only runs
+    // stunned-safe actions: sleep until it lands, whoever is watching.
+    facts.flying = sPlayerbotAIConfig.poolPassiveSleep && player->IsTaxiFlying();
     return TurnSituationFrom(facts);
 }
 
