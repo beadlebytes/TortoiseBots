@@ -14,6 +14,7 @@
 
 #include "Log.h"
 #include "Platform/Define.h"
+#include <atomic>
 #include <cstdio>
 #include <mutex>
 
@@ -43,8 +44,18 @@ public:
     bool HasLogLevelOrHigher(LogLevel /*loglvl*/) const { return true; }
     bool HasLogFilter(uint32 /*filter*/) const { return false; }
 
+    // Whether an outDetail line would be written anywhere: always when the bot log file is
+    // open, otherwise only at the server's detail log level. HasLogLevelOrHigher above cannot
+    // answer this, it says yes on purpose; code that wants to skip building a detail line
+    // asks here.
+    bool DetailWanted() const
+    {
+        return m_fileOpen.load(std::memory_order_relaxed) || Log::Instance().HasLogLevelOrHigher(LOG_LVL_DETAIL);
+    }
+
 private:
     FILE*      m_file = nullptr;
+    std::atomic<bool> m_fileOpen{false};   // m_file != nullptr, readable without the mutex
     bool       m_debugEnabled = false;
     std::mutex m_mutex;
 };

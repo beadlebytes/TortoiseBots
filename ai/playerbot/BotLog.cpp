@@ -33,6 +33,7 @@ void BotLog::Initialize(const char* logFile, const char* logsDir, bool debugEnab
         m_file = nullptr;
     }
     m_file = fopen(path.c_str(), "a");
+    m_fileOpen.store(m_file != nullptr, std::memory_order_relaxed);
     if (!m_file)
     {
         Log::Instance().outError("[BotLog] Failed to open bot log file: %s", path.c_str());

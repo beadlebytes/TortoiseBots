@@ -1175,7 +1175,8 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
 // LogAction is called for every queued action, fired trigger and executed action: 11,000
 // times a second with 1000 pool bots, 2.9% of all bot time (profile of 2026-12-14 04:32),
 // nearly always for nobody. The line is wanted when one of these can read it:
-//  - the server's detail log level is on (every line goes there),
+//  - detail lines are written somewhere: the bot log file is open, or the server's detail log
+//    level is on,
 //  - something asked for lastAction in the last minute: PlayerbotAI::ArmActionLog. That is the
 //    "action" debug command and a run trace, which samples its bots every 500 ms and so keeps
 //    them armed for as long as it runs (its first sample of a bot is empty),
@@ -1184,7 +1185,10 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
 // A change in any of these is seen at the bot's next turn.
 bool Engine::ComputeActionLogWanted(uint32 nowMs) const
 {
-    if (sLog.HasLogLevelOrHigher(LOG_LVL_DETAIL))
+    // Not sLog.HasLogLevelOrHigher: in the bot module sLog is BotLog, whose answer is always
+    // yes, so the first form of this gate let every line through (run V, 2026-12-14 06:19:
+    // 2.4 million lines built out of 2.4 million).
+    if (sLog.DetailWanted())
         return true;
 
     if (ai->ActionLogArmed(nowMs))
