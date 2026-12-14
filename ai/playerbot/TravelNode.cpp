@@ -2087,6 +2087,14 @@ std::mutex& EndWalkMemoMutex()
     static std::mutex mutex;
     return mutex;
 }
+// The same for the walk from where a bot stands to a route's first node: only the path the
+// navmesh gave, before any retry. It pays when a bot plans again from the very spot it planned
+// from before (one that stands still, or whose last plan failed). Under the same mutex.
+std::unordered_map<EndWalkMemoKey, std::vector<WorldPosition>, EndWalkMemoKeyHash>& StartWalkMemo()
+{
+    static std::unordered_map<EndWalkMemoKey, std::vector<WorldPosition>, EndWalkMemoKeyHash> memo;
+    return memo;
+}
 EndWalkMemoKey MakeEndWalkMemoKey(WorldPosition const& from, WorldPosition const& to)
 {
     auto const tenth = [](float value) { return static_cast<int32>(std::lround(value * 10.0f)); };
@@ -2340,7 +2348,38 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
             {
                 static uint16_t profStartAskSlot = 0;
                 ai::turnprof::SectionScope profStartAsk(profStartAskSlot, "route start walk asked");
-                newStartPath = startPos.GetPathTo(startNodePosition, unit);
+                // Kept by the two places like the end walk, and by the same rule: a bot on the
+                // ground and off a vehicle, for which the path depends on nothing else.
+                EndWalkMemoKey const startKey = MakeEndWalkMemoKey(startPos, startNodePosition);
+                bool const startMemoUsable = unit && unit->GetMapId() == startPos.getMapId() && !unit->IsFlying() &&
+                    !unit->IsTaxiFlying() && !unit->GetTransport() && !unit->HasUnitState(UNIT_STAT_IGNORE_PATHFINDING);
+                bool startMemoHit = false;
+                if (startMemoUsable)
+                {
+                    std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
+                    auto found = StartWalkMemo().find(startKey);
+                    if (found != StartWalkMemo().end())
+                    {
+                        newStartPath = found->second;
+                        startMemoHit = true;
+                    }
+                }
+                {
+                    static uint16_t profStartMemoSlots[2] = { 0, 0 };
+                    ai::turnprof::SectionScope profCount(profStartMemoSlots[startMemoHit ? 1 : 0],
+                        startMemoHit ? "count start walk memo hit" : "count start walk memo miss");
+                }
+                if (!startMemoHit)
+                {
+                    newStartPath = startPos.GetPathTo(startNodePosition, unit);
+                    if (startMemoUsable)
+                    {
+                        std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
+                        if (StartWalkMemo().size() >= kEndWalkMemoMax)
+                            StartWalkMemo().clear();
+                        StartWalkMemo()[startKey] = newStartPath;
+                    }
+                }
                 hasPath = startNodePosition.isPathTo(newStartPath, maxStartDistance);
                 profStartWalk = hasPath ? 1 : 2;
             }
