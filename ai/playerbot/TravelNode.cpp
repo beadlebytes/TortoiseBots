@@ -3812,6 +3812,66 @@ void TravelNodeMap::generateAll()
     sLog.outString("-Calculating coverage"); // This prevents crashes when bots from multiple maps try to calculate this on the fly.
     for (auto& node : GetNodes())
         node->hasRouteTo(node);
+
+    // Connectivity of the loaded graph, logged once at startup. In the run of 2026-12-14 09:02
+    // only 102 of 5,893 node-route plans built a path; 55% of the node searches ended because
+    // the start node's reachability set (filled just above) did not hold the goal. These lines
+    // say whether the graph itself is in pieces: per map, how many nodes there are and how they
+    // split by how many nodes each can reach, and which nodes reach far fewer than the best.
+    {
+        std::map<uint32, std::vector<TravelNode*>> byMap;
+        uint32 linkTotal = 0;
+        for (auto& node : GetNodes())
+        {
+            byMap[node->getMapId()].push_back(node);
+            linkTotal += static_cast<uint32>(node->GetLinks()->size());
+        }
+        sLog.outString("TRAVELGRAPH nodes=%u links=%u maps=%u", (uint32)GetNodes().size(), linkTotal, (uint32)byMap.size());
+        for (auto& mapNodes : byMap)
+        {
+            // reach size -> nodes with that reach (a group that can reach each other shares its size).
+            std::map<uint32, uint32, std::greater<uint32>> byReach;
+            uint32 noLinks = 0, best = 0;
+            for (TravelNode* node : mapNodes.second)
+            {
+                uint32 const reach = node->getRouteSize();
+                ++byReach[reach];
+                best = std::max(best, reach);
+                if (node->GetLinks()->empty())
+                    ++noLinks;
+            }
+            std::ostringstream groups;
+            uint32 shown = 0;
+            for (auto& group : byReach)
+            {
+                if (shown++ == 8)
+                {
+                    groups << " ...";
+                    break;
+                }
+                groups << " " << group.second << "x" << group.first;
+            }
+            sLog.outString("TRAVELGRAPH map=%u nodes=%u noLinks=%u reach (nodes x reachable):%s", mapNodes.first,
+                (uint32)mapNodes.second.size(), noLinks, groups.str().c_str());
+            if (mapNodes.second.size() < 20)
+                continue;
+            uint32 listed = 0;
+            for (TravelNode* node : mapNodes.second)
+            {
+                uint32 const reach = node->getRouteSize();
+                if (reach * 2 >= best)
+                    continue;
+                if (listed++ == 40)
+                {
+                    sLog.outString("TRAVELGRAPH map=%u cut off: more than 40, list stopped", mapNodes.first);
+                    break;
+                }
+                sLog.outString("TRAVELGRAPH map=%u cut off: reach=%u links=%u (%.0f %.0f %.0f) %s / %s", mapNodes.first, reach,
+                    (uint32)node->GetLinks()->size(), node->getPosition()->getX(), node->getPosition()->getY(), node->getPosition()->getZ(),
+                    node->getName().c_str(), node->getPosition()->GetAreaName(true, true).c_str());
+            }
+        }
+    }
 }
 
 void TravelNodeMap::printMap()
