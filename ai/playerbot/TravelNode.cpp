@@ -2422,7 +2422,12 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
 
     {
         ai::turnprof::SectionScope profSection(profTrySlots[profBand], profTryNames[profBand]);
-        beginPath = endPos.GetPathFromPath({ startPos }, unit, 40);
+        // Over 3,000 yd (or to another map) the 40 legs cost 24 ms a call and got there once in
+        // 177 calls (run R24b, 2026-12-14 14:24). Eight legs still give what the rest needs from
+        // this path: the stretch that leads to the first node of a route, and somewhere to walk
+        // to when no route is found.
+        uint8 const directLegs = profBand == 3 ? 8 : 40;
+        beginPath = endPos.GetPathFromPath({ startPos }, unit, directLegs);
     }
 
     if (endPos.isPathTo(beginPath,sPlayerbotAIConfig.spellDistance)) //If we can get within spell distance a longer route won't help.
