@@ -3692,7 +3692,10 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
         }
         else
         {
-            fprintf(bridgeFile, "node_id,to_node_id,distance,swim_distance,points,from,to\n");
+            // The file is added to when a day has more than one saving start: one header only.
+            fseek(bridgeFile, 0, SEEK_END);
+            if (ftell(bridgeFile) == 0)
+                fprintf(bridgeFile, "node_id,to_node_id,distance,swim_distance,points,from,to\n");
             sLog.outString("TRAVELBRIDGE SAVING: links are added to the graph and inserted into ai_playerbot_travelnode_link and _path (new rows only); list in %s", fileName.c_str());
         }
     }
@@ -5136,11 +5139,11 @@ void TravelNodeMap::saveNodeStore(bool force)
                 if (targetIt == saveNodes.end())
                     continue;
 
-                WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_link` (`node_id`, `to_node_id`,`type`,`object`,`distance`,`swim_distance`, `extra_cost`,`calculated`, `max_creature_0`,`max_creature_1`,`max_creature_2`) VALUES ('%d','%d', '%d', '%lu', '%f', '%f', '%f', '%d', '%d', '%d', '%d')"
+                WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_link` (`node_id`, `to_node_id`,`type`,`object`,`distance`,`swim_distance`, `extra_cost`,`calculated`, `max_creature_0`,`max_creature_1`,`max_creature_2`) VALUES ('%d','%d', '%d', '%llu', '%f', '%f', '%f', '%d', '%d', '%d', '%d')"
                     , i
                     , targetIt->second
                     , uint8(path->getPathType())
-                    , path->getPathObject()
+                    , static_cast<unsigned long long>(path->getPathObject())
                     , path->getDistance()
                     , path->GetSwimDistance()
                     , path->GetExtraCost()
