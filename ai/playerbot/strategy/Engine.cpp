@@ -955,6 +955,10 @@ void Engine::ProcessTriggers(bool minimal)
 {
     static uint16_t profSlot = 0;
     turnprof::SectionScope profSection(profSlot, "engine triggers");
+
+    // Asked at most once per pass, by the first buff trigger that has a check interval
+    // (see Trigger::needCheck).
+    int rebuffBypass = -1;
     for (std::list<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
     {
         TriggerNode* node = *i;
@@ -970,7 +974,7 @@ void Engine::ProcessTriggers(bool minimal)
         if (!trigger)
             continue;
 
-        if (trigger->IsAlreadyTriggered() || trigger->needCheck())
+        if (trigger->IsAlreadyTriggered() || trigger->needCheck(rebuffBypass))
         {
             if (minimal && node->getFirstRelevance() < 100)
                 continue;

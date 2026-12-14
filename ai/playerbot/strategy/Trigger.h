@@ -43,13 +43,23 @@ namespace ai
         virtual Value<Unit*>* GetTargetValue();
         virtual std::string GetTargetName() { return "self target"; }
 
-		bool needCheck() {
+		// rebuffBypass is the caller's answer to BypassIntervalForRebuff() for this pass over one
+		// bot's triggers: -1 while nobody has asked yet, then 0 or 1. The answer depends only on
+		// the bot (in combat or not, its "force rebuff begin ms" value), not on the trigger, and
+		// asking costs a by-name value lookup, so one pass asks at most once.
+		bool needCheck(int& rebuffBypass) {
+		    // A trigger checked every tick needs neither the bypass nor the clock.
+		    if (checkInterval < 2) return true;
 		    // During an out-of-combat force-rebuff pass, buff triggers
 		    // bypass the check interval and evaluate every tick (donor
 		    // Trigger::needCheck) via the IsBuffTrigger hook below.
-		    if (IsBuffTrigger() && !IsDebuffTrigger() && BypassIntervalForRebuff())
-		        return true;
-		    if (checkInterval < 2) return true;
+		    if (IsBuffTrigger() && !IsDebuffTrigger())
+		    {
+		        if (rebuffBypass < 0)
+		            rebuffBypass = BypassIntervalForRebuff() ? 1 : 0;
+		        if (rebuffBypass)
+		            return true;
+		    }
 
 		    time_t now = time(0);
 			if (!lastCheckTime || now - lastCheckTime >= checkInterval) {
