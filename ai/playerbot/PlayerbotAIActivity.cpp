@@ -61,6 +61,13 @@ enum ActivityType
 
 ActivePiorityType PlayerbotAI::GetPriorityType()
 {
+    bool noPathRoll = false;
+    ActivePiorityType const type = GetPriorityTypeBeforeRoll(noPathRoll);
+    return (noPathRoll && !urand(0, 5)) ? ActivePiorityType::NO_PATH : type;
+}
+
+ActivePiorityType PlayerbotAI::GetPriorityTypeBeforeRoll(bool& noPathRoll)
+{
     //First priority - priorities disabled or has player master. Always active.
     if (sPlayerbotAIConfig.disableActivityPriorities || HasRealPlayerMaster())
         return ActivePiorityType::HAS_REAL_PLAYER_MASTER;
@@ -136,8 +143,10 @@ ActivePiorityType PlayerbotAI::GetPriorityType()
     {
         AiObjectContext* context = GetAiObjectContext();
         LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
-        if (lastMove.lastPath.empty() && !urand(0, 5))
-            return ActivePiorityType::NO_PATH;
+        // The one dice roll of the priority type: 1 chance in 6 of NO_PATH. Left to the caller,
+        // so that what follows can be kept and each question still gets its own roll.
+        if (lastMove.lastPath.empty())
+            noPathRoll = true;
     }
 
     // If the native random population is empty, slow down continents without
@@ -228,13 +237,20 @@ bool PlayerbotAI::AllowActive(ActivityType activityType, bool fresh)
     // apart than that (a sleeping pool bot) misses on both, so its priority type was worked out twice
     // in every turn. The second question within the same second reuses the first one's priority type.
     // A caller that asks for a check right now (checkNow) still gets a new one.
+    //
+    // The priority type holds one dice roll (a bot with no path is NO_PATH, and so active, 1 time
+    // in 6). Only the part before the roll is kept; every question rolls for itself, as it did when
+    // each worked out its own type. Sharing the roll (run R20, 2026-12-14) allowed a bot the roll
+    // woke every activity at once, where it used to be refused grinding and travelling 5 times in 6:
+    // about 40% more bots fought and travelled.
     time_t const now = time(nullptr);
     if (fresh || priorityTypeKeptAt != now)
     {
-        priorityTypeKept = GetPriorityType();
+        priorityTypeKeptRoll = false;
+        priorityTypeKept = GetPriorityTypeBeforeRoll(priorityTypeKeptRoll);
         priorityTypeKeptAt = now;
     }
-    ActivePiorityType type = priorityTypeKept;
+    ActivePiorityType type = (priorityTypeKeptRoll && !urand(0, 5)) ? ActivePiorityType::NO_PATH : priorityTypeKept;
 
     if (activityType == DETAILED_MOVE_ACTIVITY)
     {

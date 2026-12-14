@@ -793,6 +793,10 @@ public:
 
 
     ActivePiorityType GetPriorityType();
+    // GetPriorityType without its dice roll. noPathRoll is set when the bot stands where the roll
+    // is made (minimal move on, no path): the caller then answers NO_PATH with 1 chance in 6 and
+    // the returned type otherwise. AllowActive keeps this part for a second and rolls per question.
+    ActivePiorityType GetPriorityTypeBeforeRoll(bool& noPathRoll);
     std::pair<uint32,uint32> GetPriorityBracket(ActivePiorityType type);
     bool AllowActive(ActivityType activityType, bool fresh = false);
     bool AllowActivity(ActivityType activityType = ALL_ACTIVITY, bool checkNow = false);
@@ -1196,8 +1200,10 @@ protected:
     bool cruisingLeg = false;
     std::atomic<bool> turnWakeRequested{false};
     time_t allowActiveCheckTimer[MAX_ACTIVITY_TYPE];
-    // The priority type AllowActive last worked out and the second it did so (see AllowActive).
+    // The priority type AllowActive last worked out, without its dice roll, whether the roll
+    // applies, and the second it did so (see AllowActive).
     ActivePiorityType priorityTypeKept = ActivePiorityType::IS_REAL_PLAYER;
+    bool priorityTypeKeptRoll = false;
     time_t priorityTypeKeptAt = 0;
     bool explicitActivityOverride = false;
     bool inCombat = false;
