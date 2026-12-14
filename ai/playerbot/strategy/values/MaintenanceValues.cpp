@@ -308,25 +308,35 @@ GuidPosition ai::NearbyServiceTarget(PlayerbotAI* ai)
     if (!needsTurnIn && !needsAccept && !needsVendor && !needsTrainer)
         return GuidPosition();
 
+    // Turn profile 2026-12-14: this value was 6% of all bot time. "possible rpg targets"
+    // reaches 200 yd and the service range is 50 yd, and every entry used to cost three map
+    // lookups (GuidPosition's constructor, then GetCreature, each through
+    // WorldPosition::getMap) and one read of the parks value before it was dropped for being
+    // too far. Now: one creature lookup on the bot's own map per entry, and one read of the
+    // parks for the whole walk (nothing in the loop writes them). Same candidates, same order.
+    Map* const botMap = bot->FindMap();
+    if (!botMap)
+        return GuidPosition();
+
+    WorldPosition const botPosition(bot);
+    NearbyServiceFailParks const parks = AI_VALUE(NearbyServiceFailParks, "nearby service fail parks");
+
     std::vector<GuidPosition> nearby;
     std::vector<NearbyServiceCandidate> candidates;
-
     for (ObjectGuid guid : AI_VALUE(std::list<ObjectGuid>, "possible rpg targets"))
     {
-        GuidPosition guidP(guid, bot->GetMapId(), bot->GetInstanceId());
-
-        if (!guidP.IsCreature())
+        if (!guid.IsCreature())
             continue;
 
         // A dead NPC serves nothing, and the executor refuses it every tick
         // without recording a verb fail - so without this the action fails at
         // tick speed, with no park to trip, until the corpse is gone.
-        Creature* serviceCreature = guidP.GetCreature(bot->GetInstanceId());
+        Creature* serviceCreature = botMap->GetAnyTypeCreature(guid);
         if (!serviceCreature || !serviceCreature->IsAlive())
             continue;
 
-        float const sqDistance = guidP.sqDistance(bot);
-
+        GuidPosition guidP(guid, serviceCreature);
+        float const sqDistance = guidP.sqDistance(botPosition);
         if (sqDistance > NearbyServiceRangeSq())
             continue;
 
@@ -338,7 +348,6 @@ GuidPosition ai::NearbyServiceTarget(PlayerbotAI* ai)
         //verbs - a parked hand-in never hides a vendor on the same NPC.
         NearbyServiceKind kind = NearbyServiceKind::None;
         bool const isQuestGiver = guidP.HasNpcFlag(UNIT_NPC_FLAG_QUESTGIVER);
-        NearbyServiceFailParks const parks = AI_VALUE(NearbyServiceFailParks, "nearby service fail parks");
 
         // The walk leg records here when MoveNear keeps failing out of range
         // (indoor NPC, unreachable ledge): the NPC is skipped for all verbs
@@ -351,7 +360,7 @@ GuidPosition ai::NearbyServiceTarget(PlayerbotAI* ai)
             !parks.Parked(guidP.GetRawValue(), NearbyServiceRankOf(NearbyServiceKind::TurnIn), time(0)))
             kind = NearbyServiceKind::TurnIn;
         else if (needsAccept && isQuestGiver && AI_VALUE2(bool, "can accept quest npc", guidP.GetEntry()) &&
-            AcceptAllQuestsAction::OffersAcceptableQuest(ai, bot, guidP.GetWorldObject(bot->GetInstanceId())) &&
+            AcceptAllQuestsAction::OffersAcceptableQuest(ai, bot, serviceCreature) &&
             !parks.Parked(guidP.GetRawValue(), NearbyServiceRankOf(NearbyServiceKind::Accept), time(0)))
             kind = NearbyServiceKind::Accept;
         else if (needsVendor && guidP.HasNpcFlag(UNIT_NPC_FLAG_VENDOR))

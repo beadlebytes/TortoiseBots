@@ -1258,7 +1258,9 @@ bool WorldPosition::isMmapLoaded(uint32 mapId, uint32 instanceId, int x, int y)
 
 bool WorldPosition::loadMapAndVMap(uint32 mapId, uint32 instanceId, int x, int y)
 {
-    std::string logName = "load_map_grid.csv";
+    // Static: every getMap() comes through here, and building the string on each call was a
+    // heap allocation on one of the module's hottest paths.
+    static std::string const logName = "load_map_grid.csv";
 
     bool hasMmap = false;
     if (mapId == 0 || mapId == 1)
