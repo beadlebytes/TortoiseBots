@@ -3844,15 +3844,20 @@ void TravelNodeMap::generateAll()
             uint32 shown = 0;
             for (auto& group : byReach)
             {
-                if (shown++ == 8)
-                {
-                    groups << " ...";
-                    break;
-                }
-                groups << " " << group.second << "x" << group.first;
+                if (shown++ < 8)
+                    groups << " " << group.second << "x" << group.first;
             }
+            if (shown > 8)
+                groups << " ... (" << shown << " sizes)";
+            // Nodes by how much of the map's best reach they have: the graph is one piece when
+            // nearly all are in the first band.
+            uint32 bands[4] = { 0, 0, 0, 0 };
+            for (auto& group : byReach)
+                bands[group.first * 10 >= best * 9 ? 0 : group.first * 2 >= best ? 1 : group.first >= 10 ? 2 : 3] += group.second;
             sLog.outString("TRAVELGRAPH map=%u nodes=%u noLinks=%u reach (nodes x reachable):%s", mapNodes.first,
                 (uint32)mapNodes.second.size(), noLinks, groups.str().c_str());
+            sLog.outString("TRAVELGRAPH map=%u best=%u nodes reaching 90%%+ of best=%u, 50-90%%=%u, under 50%% but 10+ nodes=%u, under 10 nodes=%u",
+                mapNodes.first, best, bands[0], bands[1], bands[2], bands[3]);
             if (mapNodes.second.size() < 20)
                 continue;
             uint32 listed = 0;
