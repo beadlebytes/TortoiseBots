@@ -163,7 +163,12 @@ TurnSituation TurnSituationOf(::Player* player, PlayerbotAI* ai, bool passiveAll
     facts.aiCombat = ai && ai->GetState() == BotState::BOT_STATE_COMBAT;
     facts.battleground = player->InBattleGround();
     facts.passive = passiveAllowed && ai && ai->LastTurnWasMinimal();
-    facts.cruising = passiveAllowed && ai && ai->IsCruisingLeg();
+    // Sleeping through a travel leg only while that leg is being walked: a
+    // spline ended early (knockback, root, a fall, arrival) or a flag left by
+    // a path that set it and never ran a turn drops the bot to Normal on this
+    // scan, and that change of situation makes it due at once.
+    facts.cruising = passiveAllowed && ai && ai->IsCruisingLeg() &&
+        player->movespline->Initialized() && !player->movespline->Finalized();
     // On a flight path the core moves the bot and its engine only runs
     // stunned-safe actions: sleep until it lands, whoever is watching.
     facts.flying = sPlayerbotAIConfig.poolPassiveSleep && player->IsTaxiFlying();
@@ -2702,7 +2707,9 @@ void BotManager::UpdateBots(uint32_t diff)
         if (situation == TurnSituation::Passive)
         {
             ++passiveBots;
-            if (poolAi && poolAi->IsCruisingLeg())
+            // Passive for the leg alone (not idle, not flying): the leg sleep.
+            if (poolAi && poolAi->IsCruisingLeg() && !poolAi->LastTurnWasMinimal() &&
+                !poolBot->IsTaxiFlying())
                 ++cruisingBots;
         }
         // A chat order or a request (invite, trade, duel, resurrection,

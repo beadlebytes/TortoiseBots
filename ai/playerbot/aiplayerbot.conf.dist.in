@@ -3739,12 +3739,12 @@ AiPlayerbot.PremadeSpecLink.11.2.60 = 5002012--5050013355213521
 #   PoolPassiveWakeYd: yards around a real player (same map and instance)
 #       inside which no pool bot sleeps passively. Default 200.
 #   PoolTravelLegSleep: 1 (the default) lets an active pool bot that walks or
-#       rides a long trip, with no real player within PoolPassiveWakeYd, wait
-#       until its current leg (about 150 yd) is nearly walked, up to 10 s,
-#       instead of looking around every MaxWaitForMove (3 s). An attack, a
-#       chat order, a request or a real player coming within range wakes it
-#       at once. 0 = it looks around every MaxWaitForMove, as before. Needs
-#       PoolPassiveSleep = 1.
+#       rides a long trip alone (not in a group), with no real player within
+#       PoolPassiveWakeYd, wait until its current leg (about 150 yd) is nearly
+#       walked, up to 10 s, instead of looking around every MaxWaitForMove
+#       (3 s). An attack, a chat order, a request, a real player coming within
+#       range or its movement being stopped wakes it at once. 0 = it looks
+#       around every MaxWaitForMove, as before. Needs PoolPassiveSleep = 1.
 #   PoolNearPlayerYd: yards around a real player whose pool bots run ahead of
 #       the rest when the budget cuts the pass (same map and instance).
 #       0 turns the preference off (the default): every bot is equally late,

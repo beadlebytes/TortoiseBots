@@ -160,7 +160,7 @@ Lets an active pool bot on a long trip wait for its travel leg to be walked inst
 <details>
 <summary>How it works in detail</summary>
 
-A trip is walked or ridden in legs of about 150 yards, each one core spline. A turn that runs while a leg is being walked finds nothing to do for the trip, yet `MaxWaitForMove` (3 s) woke the bot four to seven times per leg. With this on, a pool bot with no real player within `PoolPassiveWakeYd`, out of combat and outside battlegrounds, asks to be woken when the leg is nearly done (1.5 s before its end, so the next leg chains without a stop), at most 10 s later. An attack, a chat order, a request or a real player coming within range wakes it at once.
+A trip is walked or ridden in legs of about 150 yards, each one core spline. A turn that runs while a leg is being walked finds nothing to do for the trip, yet `MaxWaitForMove` (3 s) woke the bot four to seven times per leg. With this on, a pool bot travelling alone (not in a group), with no real player within `PoolPassiveWakeYd`, out of combat and outside battlegrounds, asks to be woken when the leg is nearly done (1.5 s before its end, so the next leg chains without a stop), at most 10 s later. An attack, a chat order, a request, a real player coming within range, or its movement being stopped (knockback, root, a fall) wakes it at once.
 
 What changes for such a bot: it looks around for things on the way (a mob to grind, a corpse to loot, a buff to renew) about every 10 s instead of every 3 s. Bots within range of a real player are untouched. Needs `PoolPassiveSleep = 1`. `cruisingBots` in `BOTPERF` counts the bots sleeping through a leg.
 

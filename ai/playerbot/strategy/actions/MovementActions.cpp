@@ -3751,8 +3751,9 @@ void MovementAction::WaitForReach(float distance)
     SetDuration(duration);
 }
 
-// The wait after dispatching a travel leg. A pool bot with no real player
-// within wake range, out of combat, waits for the leg itself (up to the
+// The wait after dispatching a travel leg. A pool bot travelling alone (no
+// group: a follower re-paths to a leader that keeps moving), with no real
+// player within wake range, out of combat, waits for the leg itself (up to the
 // passive cap) instead of the normal move wait: the core walks the spline,
 // and a turn while it is being walked does nothing for the trip. An attack,
 // an order or a real player coming near wakes it (BotTurnScheduler.h).
@@ -3760,7 +3761,7 @@ void MovementAction::WaitForLeg(float distance)
 {
     bool const sleepAllowed = sPlayerbotAIConfig.poolTravelLegSleep && ai->PoolSleepAllowed() &&
         !bot->IsInCombat() && ai->GetState() == BotState::BOT_STATE_NON_COMBAT &&
-        !bot->InBattleGround();
+        !bot->InBattleGround() && !bot->GetGroup() && !IsReaction();
     if (!sleepAllowed)
     {
         WaitForReach(distance);
