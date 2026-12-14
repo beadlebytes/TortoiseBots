@@ -3245,8 +3245,36 @@ bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& end
     return true;
 }
 
-void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
+// save = false: the dry run. save = true (AiPlayerbot.TravelGraphBridge = 2): every link the
+// simulation makes is also made in the graph and inserted into the world database, as new rows
+// only (the store is never rewritten here), and listed in LogsDir/travel_bridges_<date>.csv.
+// Returns the number of link rows added.
+uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save, std::unordered_map<TravelNode*, uint32> const& storeIds)
 {
+    constexpr float kMaxSwim = 300.0f;       // a bridge with more swimming than this is left out
+    uint32 savedRows = 0, savedPoints = 0;
+    FILE* bridgeFile = nullptr;
+    if (save)
+    {
+        std::string logsDir = sConfig.GetStringDefault("LogsDir", "");
+        if (!logsDir.empty() && logsDir.back() != '/' && logsDir.back() != '\\')
+            logsDir += '/';
+        char day[16];
+        time_t const now = time(nullptr);
+        strftime(day, sizeof(day), "%Y-%m-%d", localtime(&now));
+        std::string const fileName = logsDir + "travel_bridges_" + day + ".csv";
+        bridgeFile = fopen(fileName.c_str(), "a");
+        if (!bridgeFile)
+        {
+            sLog.outError("TRAVELBRIDGE cannot open %s: nothing is saved, this start is a dry run", fileName.c_str());
+            save = false;
+        }
+        else
+        {
+            fprintf(bridgeFile, "node_id,to_node_id,distance,swim_distance,points,from,to\n");
+            sLog.outString("TRAVELBRIDGE SAVING: links are added to the graph and inserted into ai_playerbot_travelnode_link and _path (new rows only); list in %s", fileName.c_str());
+        }
+    }
     constexpr float kBridgeRadius = 1500.0f; // straight yards between the two nodes of a bridge
     constexpr uint32 kPairsPerPiece = 3;
     constexpr uint32 kMinMapNodes = 100;     // continents; instance maps are joined by portals
@@ -3406,7 +3434,7 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
         for (size_t k = 0; k < pieceSize.size(); ++k)
             if (pieceSize[k] > pieceSize[mainPiece])
                 mainPiece = static_cast<int>(k);
-        sLog.outString("TRAVELBRIDGE map=%u nodes=%u pieces=%u without flight paths and spells (%u with every kind of link) main piece=%u nodes (dry run: nothing is added or saved)",
+        sLog.outString("TRAVELBRIDGE map=%u nodes=%u pieces=%u without flight paths and spells (%u with every kind of link) main piece=%u nodes (the listing below adds nothing)",
             mapNodes.first, (uint32)nodes.size(), (uint32)pieceSize.size(), allLinkPieces, pieceSize[mainPiece]);
 
         uint32 piecesBridged = 0, piecesBridgedBothWays = 0, piecesNoBridge = 0;
@@ -3497,7 +3525,9 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
             constexpr uint32 kSimPairsMax = 60; // and per group in one round
             constexpr uint32 kSimRounds = 8;
             std::vector<int> group(pieceOf);
-            uint32 bridges = 0, probes = 0, rounds = 0, oneWayRefusals = 0;
+            uint32 bridges = 0, probes = 0, rounds = 0, oneWayRefusals = 0, swimRefusals = 0;
+            if (save)
+                WorldDatabase.BeginTransaction(); // one transaction a map: all of its rows or none
             std::map<int, std::vector<std::string>> refused;
             bool changed = true;
             while (changed && rounds < kSimRounds && !outOfTime)
@@ -3584,6 +3614,61 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                             }
                             continue;
                         }
+                        // The points from the pair's first node to its second.
+                        std::vector<WorldPosition> points = forward ? there : std::vector<WorldPosition>(back.rbegin(), back.rend());
+                        float swim = 0.0f;
+                        for (size_t n = 1; n < points.size(); ++n)
+                            if (points[n].isInWater())
+                                swim += points[n - 1].distance(points[n]);
+                        if (swim > kMaxSwim)
+                        {
+                            std::vector<std::string>& lines = refused[g];
+                            if (lines.size() < 6)
+                            {
+                                char line[512];
+                                snprintf(line, sizeof(line), "[%s / %s] to [%s / %s] straight=%.0f has a path, left out for its swim of %.0f yd",
+                                    nodes[pair.from]->getName().c_str(), nodes[pair.from]->getPosition()->GetAreaName(true, true).c_str(),
+                                    nodes[pair.to]->getName().c_str(), nodes[pair.to]->getPosition()->GetAreaName(true, true).c_str(), pair.dist, swim);
+                                lines.push_back(line);
+                            }
+                            ++swimRefusals;
+                            continue;
+                        }
+                        if (save)
+                        {
+                            // Both directions, each only where the graph has no link yet (the store
+                            // holds one-way links). A loaded link always has its row, so a missing
+                            // link means a free key in both tables.
+                            for (int direction = 0; direction < 2; ++direction)
+                            {
+                                TravelNode* a = nodes[direction ? pair.to : pair.from];
+                                TravelNode* b = nodes[direction ? pair.from : pair.to];
+                                auto aId = storeIds.find(a);
+                                auto bId = storeIds.find(b);
+                                if (aId == storeIds.end() || bId == storeIds.end() || a->hasLinkTo(b))
+                                    continue;
+                                TravelNodePath* path = a->setPathTo(b, TravelNodePath(), true);
+                                path->setPath(direction ? std::vector<WorldPosition>(points.rbegin(), points.rend()) : points);
+                                path->calculateCost(false); // distance, swim distance and the creature levels along it
+                                path->setCalculated(true);
+                                path->setComplete(true);
+                                std::vector<uint8> const levels = path->getMaxLevelCreature();
+                                WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_link` (`node_id`, `to_node_id`, `type`, `object`, `distance`, `swim_distance`, `extra_cost`, `calculated`, `max_creature_0`, `max_creature_1`, `max_creature_2`) VALUES ('%u', '%u', '1', '0', '%f', '%f', '%f', '1', '%u', '%u', '%u')",
+                                    aId->second, bId->second, path->getDistance(), path->getSwimDistance(), path->getExtraCost(),
+                                    (uint32)levels[0], (uint32)levels[1], (uint32)levels[2]);
+                                std::vector<WorldPosition> const saved = path->getPath();
+                                for (uint32 nr = 0; nr < saved.size(); ++nr)
+                                    WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_path` (`node_id`, `to_node_id`, `nr`, `map_id`, `x`, `y`, `z`) VALUES ('%u', '%u', '%u', '%u', '%f', '%f', '%f')",
+                                        aId->second, bId->second, nr, saved[nr].GetMapId(), saved[nr].getX(), saved[nr].getY(), saved[nr].getZ());
+                                fprintf(bridgeFile, "%u,%u,%.1f,%.1f,%u,\"%s\",\"%s\"\n", aId->second, bId->second, path->getDistance(), path->getSwimDistance(),
+                                    (uint32)saved.size(), a->getName().c_str(), b->getName().c_str());
+                                sLog.outString("TRAVELBRIDGE saved: %u -> %u [%s] to [%s] distance=%.0f swim=%.0f points=%u creature levels=%u/%u/%u", aId->second, bId->second,
+                                    a->getName().c_str(), b->getName().c_str(), path->getDistance(), path->getSwimDistance(), (uint32)saved.size(),
+                                    (uint32)levels[0], (uint32)levels[1], (uint32)levels[2]);
+                                ++savedRows;
+                                savedPoints += static_cast<uint32>(saved.size());
+                            }
+                        }
                         int const into = group[pair.to];
                         sLog.outString("TRAVELBRIDGE map=%u would link: [%s / %s] and [%s / %s] straight=%.0f (group of %u joins group of %u)", mapNodes.first,
                             nodes[pair.from]->getName().c_str(), nodes[pair.from]->getPosition()->GetAreaName(true, true).c_str(),
@@ -3635,6 +3720,9 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                     for (std::string const& line : refused[static_cast<int>(k)])
                         sLog.outString("TRAVELBRIDGE map=%u   asked and refused: %s", mapNodes.first, line.c_str());
             }
+            if (save)
+                WorldDatabase.CommitTransaction();
+            sLog.outString("TRAVELBRIDGE map=%u pairs with a path left out for more than %.0f yd of swimming: %u", mapNodes.first, kMaxSwim, swimRefusals);
             sLog.outString("TRAVELBRIDGE map=%u pairs asked whose probe arrived one way only: %u (taken as links: the navmesh is the same in both directions, the other way is the same path reversed)",
                 mapNodes.first, oneWayRefusals);
         }
@@ -3642,7 +3730,12 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
             "A \"no\" is not final: the probe is a little stricter than the real link pass (no 20 yd allowance at doors and boats, no joining of two half paths)",
             mapNodes.first, (uint32)pieceSize.size() - 1, piecesBridged, piecesBridgedBothWays, piecesNoBridge, outOfTime ? " (stopped early)" : "");
     }
-    sLog.outString("TRAVELBRIDGE dry run took %u s", (WorldTimer::getMSTime() - startMs) / 1000);
+    if (bridgeFile)
+        fclose(bridgeFile);
+    if (save)
+        sLog.outString("TRAVELBRIDGE SAVED %u link rows and %u path points. Set AiPlayerbot.TravelGraphBridge back to 0.", savedRows, savedPoints);
+    sLog.outString("TRAVELBRIDGE %s took %u s", save ? "saving run" : "dry run", (WorldTimer::getMSTime() - startMs) / 1000);
+    return savedRows;
 }
 } // namespace
 
@@ -4365,9 +4458,19 @@ void TravelNodeMap::generateAll()
         }
     }
 
-    // 1 = log which walk links would join the pieces of the graph (dry run, see LogTravelBridgeDryRun).
-    if (sPlayerbotAIConfig.travelGraphBridge == 1)
-        LogTravelBridgeDryRun(GetNodes());
+    // 1 = log which walk links would join the pieces of the graph (dry run); 2 = also make and
+    // save them (see LogTravelBridgeDryRun). After a save the reach of every node is worked out
+    // again, since it was filled in above for the graph without the new links.
+    if (sPlayerbotAIConfig.travelGraphBridge >= 1)
+    {
+        if (LogTravelBridgeDryRun(GetNodes(), sPlayerbotAIConfig.travelGraphBridge == 2, storeIds))
+        {
+            for (auto& node : GetNodes())
+                node->clearRoutes();
+            for (auto& node : GetNodes())
+                node->hasRouteTo(node);
+        }
+    }
 }
 
 void TravelNodeMap::printMap()
@@ -4600,6 +4703,7 @@ void TravelNodeMap::loadNodeStore()
                     hasToGen = true;
 
                 saveNodes.insert(std::make_pair(fields[0].GetUInt32(), node));
+                storeIds.emplace(node, fields[0].GetUInt32());
 
             } while (result->NextRow());
 

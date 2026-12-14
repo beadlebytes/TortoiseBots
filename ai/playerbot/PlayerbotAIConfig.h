@@ -1453,7 +1453,8 @@ public:
     // during startup, before bots log in. Later boots just load. Opt-out.
     bool generateTravelNodes;
     // 0 off, 1 = at startup log the walk links that would join the pieces of the travel graph
-    // (dry run: nothing is added or saved).
+    // (dry run: nothing is added or saved), 2 = also add them and insert them into the world
+    // database (new rows only).
     uint32 travelGraphBridge = 0;
     bool asyncTravelPartitions;
     // Fish-location generation scans populated grids and writes the resulting

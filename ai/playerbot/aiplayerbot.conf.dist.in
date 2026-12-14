@@ -3108,6 +3108,15 @@ AiPlayerbot.GenerateTravelNodes = 1
 # and whether each direction has a path). A dry run: nothing is added to the
 # graph and nothing is saved. It makes that start slower (it asks the navmesh
 # for each candidate link). 0 = off (the default).
+#
+# 2 = the same pass, and every link it finds is added to the graph AND WRITTEN TO
+# THE WORLD DATABASE: new rows in ai_playerbot_travelnode_link and
+# ai_playerbot_travelnode_path. Existing rows are never changed or deleted. Take
+# a database snapshot first. Every added row is listed in
+# LogsDir/travel_bridges_<date>.csv (the undo list: delete those node_id,
+# to_node_id pairs from both tables) and in TRAVELBRIDGE saved lines. Use it for
+# one start, then set this back to 0: a later start with 2 finds the pieces
+# joined and adds only what is still apart.
 AiPlayerbot.TravelGraphBridge = 0
 
 # Generate and persist fish-location points when no FISH_LOCATION rows exist.

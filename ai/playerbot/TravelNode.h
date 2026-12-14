@@ -570,6 +570,9 @@ namespace ai
         std::vector<std::pair<uint32, WorldPosition>> mapOffsets;
 
         bool hasToSave = false;
+        // The id each loaded node has in ai_playerbot_travelnode (first id when two rows gave one
+        // node). Needed to insert a new link row for a pair of loaded nodes without rewriting the store.
+        std::unordered_map<TravelNode*, uint32> storeIds;
         bool hasToGen = false;
         bool hasToFullGen = false;
     };
