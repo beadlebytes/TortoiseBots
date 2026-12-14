@@ -2013,6 +2013,13 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
     if (startNodes.empty() || endNodes.empty())
     {
         LastRouteFail() = startNodes.empty() ? "nostartnode" : "noendnode";
+        {
+            // Turn profile: why routes fail (empty scopes, only the call counts mean anything).
+            static uint16_t profNoNodeSlots[2] = { 0, 0 };
+            int const profNoNode = startNodes.empty() ? 0 : 1;
+            ai::turnprof::SectionScope profCount(profNoNodeSlots[profNoNode],
+                profNoNode == 0 ? "count route failed no start node" : "count route failed no end node");
+        }
         sLog.outDetail("TortoiseBots: Travel route unreachable from (map %u, %.1f, %.1f, %.1f) to (map %u, %.1f, %.1f, %.1f): %s",
             startPos.getMapId(), startPos.getX(), startPos.getY(), startPos.getZ(),
             endPos.getMapId(), endPos.getX(), endPos.getY(), endPos.getZ(),
@@ -2235,12 +2242,27 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
 
     // Dominant cause over the tried combinations: node graph split, the last
     // walk from an end node to the target, or the first walk to a start node.
+    // Turn profile: the same verdict as a count line (an empty scope, only its call count means
+    // anything). 2148 of 2587 route plans ended here in the run of 2026-12-14 07:11.
+    static uint16_t profFailSlots[3] = { 0, 0, 0 };
+    static char const* const profFailNames[3] = { "count route failed end walk", "count route failed no link",
+        "count route failed start walk" };
+    int profFail = 2;
     if (!badEndNodes.empty() && badEndNodes.size() == endNodes.size())
+    {
         LastRouteFail() = "endwalk";
+        profFail = 0;
+    }
     else if (noRouteCombos && badStartNodes.empty())
+    {
         LastRouteFail() = "nolink";
+        profFail = 1;
+    }
     else
         LastRouteFail() = "startwalk";
+    {
+        ai::turnprof::SectionScope profCount(profFailSlots[profFail], profFailNames[profFail]);
+    }
 
     sLog.outDetail("TortoiseBots: Travel route unreachable from (map %u, %.1f, %.1f, %.1f) to (map %u, %.1f, %.1f, %.1f): no navigable node combination",
         startPos.getMapId(), startPos.getX(), startPos.getY(), startPos.getZ(),
