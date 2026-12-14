@@ -125,8 +125,11 @@ namespace ai
         bool IsOverworld() const { return isOverworld(); }
         bool isBg() const { return mapId == 27 || mapId == 30 || mapId == 489 || mapId == 529; }
         bool isInstance() const { return !isOverworld() || mapId == 609;}
-        bool isInWater() const { return getTerrain() ? getTerrain()->IsInWater(x, y, z) : false; };
-        bool isUnderWater() const { return getTerrain() ? getTerrain()->IsUnderWater(x, y, z) : false; };
+        // One getTerrain() per question. Each getTerrain() resolves the map (a navmesh tile
+        // check and a locked map lookup); asking twice per water test, with getTerrain() itself
+        // resolving the map twice, made four map lookups out of one.
+        bool isInWater() const { const TerrainInfo* terrain = getTerrain(); return terrain ? terrain->IsInWater(x, y, z) : false; };
+        bool isUnderWater() const { const TerrainInfo* terrain = getTerrain(); return terrain ? terrain->IsUnderWater(x, y, z) : false; };
         bool IsUnderWater() const { return isUnderWater(); }
         // In magma by the core's own rule (MagmaHazardPolicy.h); the overload
         // takes a terrain the caller already resolved (one lookup per route).
@@ -136,7 +139,7 @@ namespace ai
         bool isInSlime(const TerrainInfo* terrain) const;
         bool setAtWaterSurface();
         bool isUnderground() const;
-        float getWaterLevel() const { return getTerrain() ? getTerrain()->GetWaterLevel(x, y, z) : -200000.0f; };
+        float getWaterLevel() const { const TerrainInfo* terrain = getTerrain(); return terrain ? terrain->GetWaterLevel(x, y, z) : -200000.0f; };
         float getGroundLevel() const { float ground = 0.0f; getTerrain()->GetWaterLevel(x, y, z, &ground); return ground; };
 
         WorldPosition relPoint(const WorldPosition& center) const { return WorldPosition(mapId, x - center.x, y - center.y, z - center.z, o); }
@@ -226,7 +229,7 @@ namespace ai
         uint32 getFirstInstanceId() const { for (auto& map : sMapMgr.Maps()) { if (map.second->GetId() == getMapId()) return map.second->GetInstanceId(); }; return 0; }
 
         Map* getMap(uint32 instanceId) const { if (!*this) return nullptr; loadMapAndVMap(instanceId); return sMapMgr.FindMap(mapId, instanceId ? instanceId : (getMapEntry()->Instanceable() ? getFirstInstanceId() : 0)); }
-        const TerrainInfo* getTerrain() const { return getMap(getFirstInstanceId()) ? getMap(getFirstInstanceId())->GetTerrain() : sTerrainMgr.LoadTerrain(getMapId()); }
+        const TerrainInfo* getTerrain() const { Map* const map = getMap(getFirstInstanceId()); return map ? map->GetTerrain() : sTerrainMgr.LoadTerrain(getMapId()); }
         const TerrainInfo* GetTerrain() const { return getTerrain(); }
         bool isDungeon() { return getMapEntry()->IsDungeon(); }
         bool IsDungeon() { return isDungeon(); }

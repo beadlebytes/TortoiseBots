@@ -2049,7 +2049,12 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     TravelNodePathType pathType = TravelNodePathType::none;
     uint32 entry = 0;
     WorldPosition telePosition;
-    bool specialMovement = movePath.UpcommingSpecialMovement(startPos, sPlayerbotAIConfig.reactDistance,bot->GetTransport());
+    bool specialMovement = false;
+    {
+        static uint16_t profSlot = 0;
+        ai::turnprof::SectionScope profSection(profSlot, "move special check");
+        specialMovement = movePath.UpcommingSpecialMovement(startPos, sPlayerbotAIConfig.reactDistance,bot->GetTransport());
+    }
 
     if (specialMovement)
     {
@@ -2114,6 +2119,10 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 
     if (movePath.GetFront().GetMapId() == endPos.GetMapId() && !endPos.isUnderWater())
     {
+        // Turn profile: one water test per point of the route, every move. Run V (2026-12-14)
+        // put 0.9 ms of each travel move in the stretch this loop is part of.
+        static uint16_t profSlot = 0;
+        ai::turnprof::SectionScope profSection(profSlot, "move water surface");
         for (auto& p : movePath.GetPath())
         {
             if (p.point.isUnderWater())
@@ -2147,6 +2156,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 
     if (totalDistance > sPlayerbotAIConfig.reactDistance && !detailedMove)
     {
+        static uint16_t profSlot = 0;
+        ai::turnprof::SectionScope profSection(profSlot, "move far teleport");
         WorldPosition teleportPosition = movePath.GetBack();
         // Only skip the walk animation via a hard teleport if nobody is
         // watching from either end -- checking just the destination let a
