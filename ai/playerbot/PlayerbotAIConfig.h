@@ -770,6 +770,12 @@ public:
     uint32 gearProgressionSystemItemLevels[MAX_GEAR_PROGRESSION_LEVEL][2];
     int32 gearProgressionSystemItems[MAX_GEAR_PROGRESSION_LEVEL][MAX_CLASSES][4][SLOT_EMPTY];
     std::string commandPrefix, commandSeparator;
+    // Questions any player may whisper a bot, in its group or not (PublicWhisperPolicy.h).
+    // publicWhisper is false when the setting is off, the list is empty or a command prefix is
+    // set; publicWhisperWords is the list as the check reads it.
+    bool publicWhisper = false;
+    std::vector<std::string> publicWhisperWords;
+    std::string publicWhisperRefusal;
     std::string randomBotAccountPrefix;
     // AiPlayerbot.RandomBotPoolReset (issue #265): 'off', 'once:<token>' or
     // 'always'. Parsed by the reset planner during initial world startup only;

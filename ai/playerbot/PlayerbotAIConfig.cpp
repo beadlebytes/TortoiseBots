@@ -2,6 +2,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/AmmoStackPolicy.h"
+#include "playerbot/PublicWhisperPolicy.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/BossStandMgr.h"
 #include "playerbot/DungeonPlanMgr.h"
@@ -1205,6 +1206,15 @@ bool PlayerbotAIConfig::Initialize()
 
     commandPrefix = config.GetStringDefault("AiPlayerbot.CommandPrefix", "");
     commandSeparator = config.GetStringDefault("AiPlayerbot.CommandSeparator", "\\\\");
+
+    // Questions any player may whisper a bot. With a command prefix every order needs the prefix,
+    // and a plain "who" is then not a command at all, so the class is off.
+    publicWhisperWords.clear();
+    if (config.GetBoolDefault("AiPlayerbot.PublicWhisper", true) && commandPrefix.empty())
+        publicWhisperWords = ai::ParsePublicWhisperList(
+            config.GetStringDefault("AiPlayerbot.PublicWhisperCommands", "who,where,stats,help"));
+    publicWhisper = !publicWhisperWords.empty();
+    publicWhisperRefusal = ai::PublicWhisperRefusal(publicWhisperWords);
 
     perfMonEnabled = config.GetBoolDefault("AiPlayerbot.PerfMonEnabled", false);
     turnProfile = config.GetBoolDefault("AiPlayerbot.TurnProfile", false);

@@ -15,8 +15,9 @@ namespace TortoiseBots {
 //
 //  - ignoreAllChat: AllowActivity() is false, the handler drops everything but
 //    a whisper (only with activity throttling, an opt-in; never by default).
-//    Whispers still go through: any player may ask a bot who, where, stats
-//    or help (ai/playerbot/PublicWhisperPolicy.h).
+//    Whispers still go through while AiPlayerbot.PublicWhisper is on: any
+//    player may ask a bot who, where, stats or help
+//    (ai/playerbot/PublicWhisperPolicy.h).
 //  - onlyOrders: the bot reads party chat and whispers only, where its orders
 //    come from; every other line is wanted only while it records chat.
 //

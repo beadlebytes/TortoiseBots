@@ -248,11 +248,12 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
     }
     case SMSG_MESSAGECHAT: // do not react to self or if not ready to reply
     {
-        // A bot that is not active reads no chat, except a whisper: it may be one of the
-        // questions any player may ask (playerbot/PublicWhisperPolicy.h). Such a bot does
-        // nothing else with the whisper than answer that.
+        // A bot that is not active reads no chat, except a whisper while AiPlayerbot.PublicWhisper
+        // is on: it may be one of the questions any player may ask
+        // (playerbot/PublicWhisperPolicy.h), or an answer to something the bot asked (the
+        // guild-order whispers below). Such a bot takes no order from it, from anyone.
         bool const whisperOnly = !AllowActivity();
-        if (whisperOnly && (packet.size() < 1 || packet.contents()[0] != CHAT_MSG_WHISPER))
+        if (whisperOnly && (!sPlayerbotAIConfig.publicWhisper || packet.size() < 1 || packet.contents()[0] != CHAT_MSG_WHISPER))
             return;
 
         WorldPacket p(packet);
@@ -346,11 +347,14 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
 
             if (guid1 != bot->getObjectGuid())
             {
+                // True when the whisper was an answer or a request the guild-order code below was
+                // waiting for; it is then not also refused as "not an order".
+                bool whisperConsumed = false;
                 // Enchant-order replace answer: the giver's "yes" confirms the
                 // open askreplace question even when they never grouped with
                 // the bot (meet in the capital), so this runs before the
                 // master/group gate below. Giver-only, Enchanting only.
-                if (msgtype == CHAT_MSG_WHISPER && lang != LANG_ADDON && !whisperOnly)
+                if (msgtype == CHAT_MSG_WHISPER && lang != LANG_ADDON)
                 {
                     if (Player* sender = sObjectAccessor.FindPlayer(guid1))
                     {
@@ -363,6 +367,7 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                             sender->getObjectGuid() == ObjectGuid(HIGHGUID_PLAYER, enchantRow->giverGuidLow) &&
                             enchantSession.replaceAskedMs != 0 && !enchantSession.replaceConfirmed)
                         {
+                            whisperConsumed = true; // the giver's answer to the bot's question, yes or not
                             if (ai::ReplaceAnswerIsYes(message))
                                 TortoiseBots::GuildOrders::NoteEnchantReplaceConfirmed(bot->GetGUIDLow());
                         }
@@ -375,6 +380,7 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                             isRealPlayer_Helper(sender) && bot->GetGuildId() &&
                             sender->GetGuildId() == bot->GetGuildId())
                         {
+                            whisperConsumed = true;
                             if (!HasSkill(SKILL_ENCHANTING))
                             {
                                 // Telling needs the world thread (this hook
@@ -400,23 +406,25 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                         {
                             bool isAuthorized = (GetMaster() && GetMaster()->GetObjectGuid() == guid1) ||
                                                 (bot->GetGroup() && bot->GetGroup()->IsMember(guid1));
-                            if (isAuthorized)
+                            if (isAuthorized && !whisperOnly)
                             {
                                 HandleCommand(msgtype, message, *sender, lang);
                             }
-                            else if (msgtype == CHAT_MSG_WHISPER)
+                            else if (msgtype == CHAT_MSG_WHISPER && sPlayerbotAIConfig.publicWhisper && !whisperConsumed)
                             {
                                 // A player outside the group (Jeff, 2026-12-14): the questions anyone
                                 // may ask are answered, and HandleCommand wakes a sleeping bot for
                                 // them. Anything else is still not an order, and the player is told
-                                // so once per repeat delay instead of getting silence.
-                                if (ai::IsPublicWhisperQuestion(ai::StripChatColours(message)) &&
+                                // so once per repeat delay instead of getting silence. A bot that is
+                                // not active answers its own group's questions the same way and, as
+                                // before, takes no order while it is not active (and says nothing
+                                // about that to its group).
+                                if (ai::IsPublicWhisperQuestion(ai::StripChatColours(message), sPlayerbotAIConfig.publicWhisperWords) &&
                                     (sPlayerbotAIConfig.commandSeparator.empty() ||
-                                        message.find(sPlayerbotAIConfig.commandSeparator) == std::string::npos) &&
-                                    sPlayerbotAIConfig.commandPrefix.empty())
+                                        message.find(sPlayerbotAIConfig.commandSeparator) == std::string::npos))
                                     HandleCommand(msgtype, message, *sender, lang);
-                                else
-                                    TellPlayerNoFacing(sender, "I only take orders from my group. Anyone may ask me: who, where, stats, help.",
+                                else if (!isAuthorized)
+                                    TellPlayerNoFacing(sender, sPlayerbotAIConfig.publicWhisperRefusal,
                                         PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
                             }
                         }

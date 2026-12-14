@@ -3710,6 +3710,25 @@ AiPlayerbot.PremadeSpecLink.11.2.60 = 5002012--5050013355213521
 # Separator between several bot commands in one chat message
 #AiPlayerbot.CommandSeparator = \\
 
+# Questions any player may whisper a bot, in its group or not.
+# A bot takes orders (follow, attack, trade, ...) only from its master and its
+# group. These questions it answers for whoever asks, and a sleeping pool bot
+# wakes for them:
+#   who    class, spec, level, gear score, zone, who it plays with
+#   where  where it is travelling to
+#   stats  gold, bag space, repair cost, experience
+#   help   its help text
+# Any other whisper from a player outside the group gets one line saying what
+# may be asked.
+#   PublicWhisper: 1 on (the default), 0 off: a whisper from outside the group
+#       gets no answer at all, as before.
+#   PublicWhisperCommands: which of the four questions are on, comma separated.
+#       The list can only narrow the class: any other word is ignored, so no
+#       order can be opened to everyone here.
+# Off when a CommandPrefix is set.
+AiPlayerbot.PublicWhisper = 1
+AiPlayerbot.PublicWhisperCommands = who,where,stats,help
+
 # Max AI iterations per tick
 #AiPlayerbot.IterationsPerTick = 100
 

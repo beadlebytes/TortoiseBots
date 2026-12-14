@@ -57,6 +57,7 @@
 #include "strategy/values/TargetValue.h"
 #include "LootObjectStack.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/PublicWhisperPolicy.h"
 #include "PlayerbotAI.h"
 #include "BotAreaTriggers.h"
 #include "playerbot/InterruptCastingPolicy.h"
@@ -2971,9 +2972,6 @@ bool PlayerbotAI::IsAllowedCommand(std::string text)
     {
         unsecuredCommands.insert("who");
         unsecuredCommands.insert("where");
-        // With who and where, the questions any player may whisper (playerbot/PublicWhisperPolicy.h).
-        unsecuredCommands.insert("stats");
-        unsecuredCommands.insert("help");
         unsecuredCommands.insert("wts");
         unsecuredCommands.insert("sendmail");
         unsecuredCommands.insert("invite");
@@ -2991,7 +2989,10 @@ bool PlayerbotAI::IsAllowedCommand(std::string text)
             return true;
         }
     }
-
+    // The questions any player may whisper a bot (playerbot/PublicWhisperPolicy.h) pass the two
+    // security gates of HandleCommand like who and where always did. Nothing with the setting off.
+    if (sPlayerbotAIConfig.publicWhisper && ai::IsPublicWhisperQuestion(text, sPlayerbotAIConfig.publicWhisperWords))
+        return true;
     return false;
 }
 

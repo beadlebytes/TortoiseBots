@@ -9,6 +9,11 @@
 // only: each one makes the bot tell something and changes nothing about what
 // the bot does, owns or is.
 //
+// Settings: AiPlayerbot.PublicWhisper (on or off) and
+// AiPlayerbot.PublicWhisperCommands (which of the questions below). The list
+// can only narrow the class: a word that is not one of the questions below is
+// ignored, so a setting can never turn an order into something anyone may give.
+//
 //   who    class, spec, level, gear score, where it is, who it plays with
 //   where  where it is travelling to
 //   stats  gold, bag space, repair cost, experience
@@ -25,13 +30,59 @@
 
 #include <cctype>
 #include <string>
+#include <vector>
 
 namespace ai
 {
-    // `text`: the whisper as typed, colour codes already stripped. The first
-    // word decides, as in PlayerbotAI::AuthTierForCommand; what follows it is
-    // the question's own parameter (`who tailoring`, `help travel`).
-    inline bool IsPublicWhisperQuestion(std::string const& text)
+    // The questions the class may hold. Add one here only if it tells and never does.
+    inline bool IsKnownPublicWhisperQuestion(std::string const& word)
+    {
+        return word == "who" || word == "where" || word == "stats" || word == "help";
+    }
+
+    // AiPlayerbot.PublicWhisperCommands ("who,where,stats,help") as the list the check below
+    // reads: lowercased, blanks dropped, known questions only, each once.
+    inline std::vector<std::string> ParsePublicWhisperList(std::string const& listed)
+    {
+        std::vector<std::string> words;
+        std::string word;
+        auto const flush = [&]()
+        {
+            if (IsKnownPublicWhisperQuestion(word))
+            {
+                bool seen = false;
+                for (std::string const& have : words)
+                    seen = seen || have == word;
+                if (!seen)
+                    words.push_back(word);
+            }
+            word.clear();
+        };
+        for (char const c : listed)
+        {
+            if (c == ',' || c == ';')
+                flush();
+            else if (c != ' ' && c != '\t' && c != '"')
+                word += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        flush();
+        return words;
+    }
+
+    // The line a player outside the group gets for anything that is not one of the questions.
+    inline std::string PublicWhisperRefusal(std::vector<std::string> const& words)
+    {
+        std::string text = "I only take orders from my group. Anyone may ask me: ";
+        for (size_t i = 0; i < words.size(); ++i)
+            text += (i ? ", " : "") + words[i];
+        return text + ".";
+    }
+
+    // `text`: the whisper as typed, colour codes already stripped. `words`: the questions that are
+    // switched on (ParsePublicWhisperList). The first word decides, as in
+    // PlayerbotAI::AuthTierForCommand; what follows it is the question's own parameter
+    // (`who tailoring`, `help travel`).
+    inline bool IsPublicWhisperQuestion(std::string const& text, std::vector<std::string> const& words)
     {
         if (text.size() > 64)
             return false;
@@ -48,6 +99,9 @@ namespace ai
         std::string word = text.substr(begin, end == std::string::npos ? std::string::npos : end - begin);
         for (char& c : word)
             c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-        return word == "who" || word == "where" || word == "stats" || word == "help";
+        for (std::string const& allowed : words)
+            if (word == allowed)
+                return true;
+        return false;
     }
 }

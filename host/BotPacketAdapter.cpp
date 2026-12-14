@@ -155,10 +155,11 @@ bool OnWorldThread()
 bool BotWantsChat(TortoiseBots::BotChatGate const& gate, WorldPacket const& packet)
 {
     uint8 const type = packet.contents()[0];
-    // A bot that is not active still gets its whispers: one may be a question any player may
-    // ask (ai/playerbot/PublicWhisperPolicy.h), and the AI is the one that can tell.
+    // A bot that is not active still gets its whispers while AiPlayerbot.PublicWhisper is on: one
+    // may be a question any player may ask (ai/playerbot/PublicWhisperPolicy.h), and the AI is
+    // the one that can tell. (A plain bool set when the config loads; read here on any thread.)
     if (gate.ignoreAllChat)
-        return type == CHAT_MSG_WHISPER;
+        return type == CHAT_MSG_WHISPER && sPlayerbotAIConfig.publicWhisper;
     if (!gate.onlyOrders)
         return true;
     return type == CHAT_MSG_PARTY || type == CHAT_MSG_WHISPER;
