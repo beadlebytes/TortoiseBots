@@ -4988,7 +4988,7 @@ bool PlayerbotAI::AllowActivity(ActivityType activityType, bool checkNow)
     if (!checkNow && time(NULL) < (allowActiveCheckTimer[activityType] + 5))
         return allowActive[activityType];
 
-    bool allowed = AllowActive(activityType);
+    bool allowed = AllowActive(activityType, checkNow);
     allowActive[activityType] = allowed;
     allowActiveCheckTimer[activityType] = time(NULL);
     return allowed;

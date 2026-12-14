@@ -794,7 +794,7 @@ public:
 
     ActivePiorityType GetPriorityType();
     std::pair<uint32,uint32> GetPriorityBracket(ActivePiorityType type);
-    bool AllowActive(ActivityType activityType);
+    bool AllowActive(ActivityType activityType, bool fresh = false);
     bool AllowActivity(ActivityType activityType = ALL_ACTIVITY, bool checkNow = false);
     // Pool turn scheduling (runtime/BotTurnScheduler.h). Whether the activity
     // gate ran this bot's last engine turn as a minimal one: such a bot may
@@ -1196,6 +1196,9 @@ protected:
     bool cruisingLeg = false;
     std::atomic<bool> turnWakeRequested{false};
     time_t allowActiveCheckTimer[MAX_ACTIVITY_TYPE];
+    // The priority type AllowActive last worked out and the second it did so (see AllowActive).
+    ActivePiorityType priorityTypeKept = ActivePiorityType::IS_REAL_PLAYER;
+    time_t priorityTypeKeptAt = 0;
     bool explicitActivityOverride = false;
     bool inCombat = false;
     bool isMoving = false;

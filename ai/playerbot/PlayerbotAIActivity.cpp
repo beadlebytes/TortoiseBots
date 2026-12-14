@@ -221,9 +221,20 @@ std::pair<uint32, uint32> PlayerbotAI::GetPriorityBracket(ActivePiorityType type
     return { 90, 100 };
 }
 
-bool PlayerbotAI::AllowActive(ActivityType activityType)
+bool PlayerbotAI::AllowActive(ActivityType activityType, bool fresh)
 {
-    ActivePiorityType type = GetPriorityType();
+    // One turn asks about two activity types (all activity for the chat gate and the engine, reactions
+    // for the reaction pass). AllowActivity keeps each answer for 5 s, but a bot whose turns are further
+    // apart than that (a sleeping pool bot) misses on both, so its priority type was worked out twice
+    // in every turn. The second question within the same second reuses the first one's priority type.
+    // A caller that asks for a check right now (checkNow) still gets a new one.
+    time_t const now = time(nullptr);
+    if (fresh || priorityTypeKeptAt != now)
+    {
+        priorityTypeKept = GetPriorityType();
+        priorityTypeKeptAt = now;
+    }
+    ActivePiorityType type = priorityTypeKept;
 
     if (activityType == DETAILED_MOVE_ACTIVITY)
     {
