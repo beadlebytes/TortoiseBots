@@ -375,6 +375,17 @@ bool PlayerbotAI::HasSeatedMeal(bool drink) const
     return false;
 }
 
+void PlayerbotAI::ArmActionLog()
+{
+    m_actionLogArmed = true;
+    m_actionLogArmedAtMs = WorldTimer::getMSTime();
+}
+
+bool PlayerbotAI::ActionLogArmed(uint32 nowMs) const
+{
+    return m_actionLogArmed && WorldTimer::getMSTimeDiff(m_actionLogArmedAtMs, nowMs) < 60 * 1000;
+}
+
 void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 {
     // Turn profile (AiPlayerbot.TurnProfile): the stretches of this function, which the run of
@@ -5684,7 +5695,10 @@ std::string PlayerbotAI::HandleRemoteCommand(std::string command)
     }
     else if (command == "action")
     {
-        return currentEngine->GetLastAction();
+        // The engine only keeps this text while something reads it; the first ask after a quiet
+        // minute starts it.
+        std::string const lastAction = currentEngine->GetLastAction();
+        return lastAction.empty() ? "(the action log was off for this bot; it records for the next minute, ask again)" : lastAction;
     }
     else if (command == "values")
     {

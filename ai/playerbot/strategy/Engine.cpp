@@ -1172,12 +1172,72 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
     return actionExecuted;
 }
 
+// LogAction is called for every queued action, fired trigger and executed action: 11,000
+// times a second with 1000 pool bots, 2.9% of all bot time (profile of 2026-12-14 04:32),
+// nearly always for nobody. The line is wanted when one of these can read it:
+//  - the server's detail log level is on (every line goes there),
+//  - something asked for lastAction in the last minute: PlayerbotAI::ArmActionLog. That is the
+//    "action" debug command and a run trace, which samples its bots every 500 ms and so keeps
+//    them armed for as long as it runs (its first sample of a bot is empty),
+//  - the bot has a real player as master: the bots a person watches,
+//  - the bot's own action log file is open (AiPlayerbot.EnableActionLog and its scope).
+bool Engine::ComputeActionLogWanted(uint32 nowMs) const
+{
+    if (sLog.HasLogLevelOrHigher(LOG_LVL_DETAIL))
+        return true;
+
+    if (ai->ActionLogArmed(nowMs))
+        return true;
+
+    if (ai->HasRealPlayerMaster())
+        return true;
+
+    return ai::botdiag::IsActionLogEnabled() && ai::botdiag::BotActionLog::GetHandle(ai) != nullptr;
+}
+
+bool Engine::ActionLogWanted()
+{
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (actionLogCheckedMs && WorldTimer::getMSTimeDiff(actionLogCheckedMs, nowMs) < 250)
+        return actionLogOn;
+
+    actionLogCheckedMs = nowMs ? nowMs : 1;
+
+    bool const wanted = ComputeActionLogWanted(nowMs);
+    // lastAction holds text only while the log is on, so a reader never gets the history of
+    // an earlier period presented as current.
+    if (wanted != actionLogOn)
+        lastAction.clear();
+
+    actionLogOn = wanted;
+    return wanted;
+}
+
+std::string Engine::GetLastAction()
+{
+    uint32 const nowMs = WorldTimer::getMSTime();
+    // Not recording until now (this engine may also have been idle while its bot's arming
+    // ran out): what is left is old.
+    if (!actionLogOn || !ComputeActionLogWanted(nowMs))
+    {
+        lastAction.clear();
+        actionLogOn = false;
+    }
+
+    ai->ArmActionLog();
+    actionLogCheckedMs = 0;
+    return lastAction;
+}
+
 void Engine::LogAction(const char* format, ...)
 {
     // Turn profile: this formats a line and appends it to lastAction on every queued action,
     // fired trigger and executed action, whether or not any log is on.
     static uint16_t profSlot = 0;
     turnprof::SectionScope profSection(profSlot, "engine log action");
+
+    if (!ActionLogWanted())
+        return;
 
     char buf[1024];
 

@@ -754,6 +754,10 @@ public:
     Player* GetLiveMaster();
     //Bot has a master that is a player.
     bool HasRealPlayerMaster() { Player* m = GetLiveMaster(); return m && m->GetSession() && m->GetSession()->HasNetworkTransport(); }
+    // Engine::LogAction builds its text only while something can read it. A reader of
+    // Engine::GetLastAction arms the bot's engines for a minute (world thread only).
+    void ArmActionLog();
+    bool ActionLogArmed(uint32 nowMs) const;
     //Bot has a master that is actively playing.
     bool HasActivePlayerMaster() { Player* m = GetLiveMaster(); return m && m->GetSession() && m->GetSession()->HasNetworkTransport(); }
     //Checks if the bot is summoned as alt of a player
@@ -1208,6 +1212,8 @@ protected:
     // Counts UpdateAI calls: the per-tick caches (the boss tactics fight scan in BossTacticsActions.cpp) keep a value
     // for one update only.
     uint32 aiUpdateTick = 0;
+    bool m_actionLogArmed = false;
+    uint32 m_actionLogArmedAtMs = 0;
     // Issue #84 (P2): bumped by HandleTeleportAck, consumed by engines.
     uint64_t transitionGeneration = 0;
     uint32 faceTargetUpdateDelay = 0;

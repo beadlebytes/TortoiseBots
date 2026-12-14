@@ -123,7 +123,10 @@ namespace ai
 		bool ContainsStrategy(StrategyType type);
 		void ChangeStrategy(const std::string& names);
 		void PrintStrategies(Player* requester, const std::string& engineType);
-        std::string GetLastAction() { return lastAction; }
+        // The engine's recent PUSH/A/T lines, joined. The text is only built while something can
+        // read it (see ActionLogWanted); asking here arms the bot for a minute. Empty when the
+        // log was off until this call: ask again.
+        std::string GetLastAction();
         // The newest action the engine gave a verdict on, as parts (the remote commander's feed reads these
         // instead of cutting the joined lastAction text). Result letter: O ok, F failed, I impossible,
         // U useless, P prerequisites queued first, V dropped before running (veto or failure backoff),
@@ -200,6 +203,9 @@ namespace ai
 
     private:
         void LogAction(const char* format, ...);
+        // Whether LogAction should build its line at all. Looked at again every 250 ms.
+        bool ActionLogWanted();
+        bool ComputeActionLogWanted(uint32 nowMs) const;
         void LogValues();
         // Ordered join of the currently attached strategy names. A strategy
         // change that leaves this unchanged is a no-op and must not call
@@ -218,6 +224,8 @@ namespace ai
         std::unordered_map<std::string, std::unique_ptr<ActionNode>> actionNodePrototypes;
         float lastRelevance;
         std::string lastAction;
+        bool actionLogOn = false;
+        uint32 actionLogCheckedMs = 0;   // 0 = look again at the next line
         char lastOutcomeName[24] = {0};
         char lastOutcomeResult = '-';
         uint32 lastOutcomeCastFail = 0;
