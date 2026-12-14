@@ -2443,7 +2443,7 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
         // 177 calls (run R24b, 2026-12-14 14:24). Eight legs still give what the rest needs from
         // this path: the stretch that leads to the first node of a route, and somewhere to walk
         // to when no route is found.
-        uint8 const directLegs = profBand == 3 ? 8 : 40;
+        uint8 const directLegs = 40; // diag: the old 40 legs, to compare with 8 (37ed7a79c)
         beginPath = endPos.GetPathFromPath({ startPos }, unit, directLegs);
     }
 
