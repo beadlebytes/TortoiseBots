@@ -2123,9 +2123,27 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         // put 0.9 ms of each travel move in the stretch this loop is part of.
         static uint16_t profSlot = 0;
         ai::turnprof::SectionScope profSection(profSlot, "move water surface");
+        // isUnderWater() resolves the terrain for every point: a navmesh tile check under the
+        // point and a locked map lookup. Both give the same answer for all points on one tile of
+        // one map, so the terrain is asked for again only when the route crosses to another
+        // tile. Same tiles checked, same terrain, same water tests; with one lookup per water
+        // test this loop still cost 0.2 ms a move (run of 2026-12-14 07:01).
+        const TerrainInfo* terrain = nullptr;
+        bool terrainKnown = false;
+        uint32 terrainMapId = 0;
+        mGridPair terrainTile;
         for (auto& p : movePath.GetPath())
         {
-            if (p.point.isUnderWater())
+            mGridPair const tile = p.point.getmGridPair();
+            if (!terrainKnown || p.point.GetMapId() != terrainMapId || tile != terrainTile)
+            {
+                terrain = p.point.getTerrain();
+                terrainKnown = true;
+                terrainMapId = p.point.GetMapId();
+                terrainTile = tile;
+            }
+
+            if (terrain && terrain->IsUnderWater(p.point.getX(), p.point.getY(), p.point.getZ()))
             {
                 p.point.setAtWaterSurface();
             }
