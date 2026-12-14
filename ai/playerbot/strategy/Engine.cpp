@@ -959,6 +959,29 @@ void Engine::ProcessTriggers(bool minimal)
     // Asked at most once per pass, by the first buff trigger that has a check interval
     // (see Trigger::needCheck).
     int rebuffBypass = -1;
+    // DIAGNOSTIC, one run only (diag/ branch, not for keeping): is the 25 us a pass of "engine
+    // triggers" the price of memory that has gone cold since the bot's last turn? The reset walk at
+    // the end touches every trigger for 1.4 us, but by then the first walk has warmed them. This
+    // walk touches each list node, trigger node and trigger once before the real one, with a
+    // call that changes nothing. If "engine triggers first touch" takes most of the 25 us and
+    // "engine triggers" itself drops by as much, the cost is cold memory and a compact array of
+    // what is due fixes it; if this walk is cheap too, the cost is in the checks' bookkeeping.
+    static volatile uint32 profTouchSink = 0;
+    if (turnprof::Active())
+    {
+        static uint16_t profTouchSlot = 0;
+        turnprof::SectionScope profTouch(profTouchSlot, "engine triggers first touch");
+        uint32 touched = 0;
+        for (std::list<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
+        {
+            TriggerNode* node = *i;
+            if (!node)
+                continue;
+            if (Trigger* trigger = node->getTrigger())
+                touched += trigger->IsAlreadyTriggered() ? 2 : 1;
+        }
+        profTouchSink = touched;
+    }
     for (std::list<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
     {
         TriggerNode* node = *i;
