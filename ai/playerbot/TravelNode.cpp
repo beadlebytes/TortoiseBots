@@ -1,3 +1,4 @@
+#include <set>
 #include <sstream>
 #include "TravelNode.h"
 #include "playerbot/TravelMgr.h"
@@ -3249,7 +3250,7 @@ bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& end
 // simulation makes is also made in the graph and inserted into the world database, as new rows
 // only (the store is never rewritten here), and listed in LogsDir/travel_bridges_<date>.csv.
 // Returns the number of link rows added.
-uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save, std::unordered_map<TravelNode*, uint32> const& storeIds)
+uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save, std::unordered_map<TravelNode*, uint32> const& storeIds, bool storeRewritePending)
 {
     constexpr float kMaxSwim = 300.0f;       // a bridge with more swimming than this is left out
     uint32 savedRows = 0, savedPoints = 0;
@@ -3273,6 +3274,39 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
         {
             fprintf(bridgeFile, "node_id,to_node_id,distance,swim_distance,points,from,to\n");
             sLog.outString("TRAVELBRIDGE SAVING: links are added to the graph and inserted into ai_playerbot_travelnode_link and _path (new rows only); list in %s", fileName.c_str());
+        }
+    }
+    // The keys the two tables hold now. A link can leave memory after the load while its rows
+    // stay (removeLowNodes, the taxi passes), so "no link in memory" is not proof of a free key,
+    // and one failing INSERT rolls the whole map back.
+    std::set<std::pair<uint32, uint32>> storedKeys;
+    if (save)
+    {
+        if (storeRewritePending)
+        {
+            sLog.outError("TRAVELBRIDGE nothing is saved: the node store is marked for a full rewrite in this start (hasToSave), which deletes and rewrites all three tables. This start is a dry run.");
+            save = false;
+        }
+        else if (storeIds.empty())
+        {
+            sLog.outError("TRAVELBRIDGE nothing is saved: no node ids were loaded from the store (first-boot generation?). This start is a dry run.");
+            save = false;
+        }
+        else
+        {
+            for (char const* table : { "ai_playerbot_travelnode_link", "ai_playerbot_travelnode_path" })
+            {
+                auto result = WorldDatabase.PQuery("SELECT DISTINCT node_id, to_node_id FROM %s", table);
+                if (result)
+                {
+                    do
+                    {
+                        Field* fields = result->Fetch();
+                        storedKeys.insert({ fields[0].GetUInt32(), fields[1].GetUInt32() });
+                    } while (result->NextRow());
+                }
+            }
+            sLog.outString("TRAVELBRIDGE the store holds %u link keys before the save", (uint32)storedKeys.size());
         }
     }
     constexpr float kBridgeRadius = 1500.0f; // straight yards between the two nodes of a bridge
@@ -3526,8 +3560,18 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
             constexpr uint32 kSimRounds = 8;
             std::vector<int> group(pieceOf);
             uint32 bridges = 0, probes = 0, rounds = 0, oneWayRefusals = 0, swimRefusals = 0;
-            if (save)
-                WorldDatabase.BeginTransaction(); // one transaction a map: all of its rows or none
+            // One transaction a map: all of its rows or none. Startup runs before the core allows
+            // async transactions, so the commit below is synchronous and rolls back at the first
+            // failing statement. The CSV and "saved" lines are held back until it has succeeded.
+            bool saveMap = save;
+            if (saveMap && !WorldDatabase.BeginTransaction())
+            {
+                sLog.outError("TRAVELBRIDGE map=%u NOT saved: a transaction is already open on this thread. Links of this map are simulated only.", mapNodes.first);
+                saveMap = false;
+            }
+            std::vector<std::string> mapCsvLines, mapSavedLines;
+            uint32 mapRows = 0, mapPoints = 0;
+            uint32 const mapStartMs = WorldTimer::getMSTime();
             std::map<int, std::vector<std::string>> refused;
             bool changed = true;
             while (changed && rounds < kSimRounds && !outOfTime)
@@ -3634,7 +3678,7 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                             ++swimRefusals;
                             continue;
                         }
-                        if (save)
+                        if (saveMap)
                         {
                             // Both directions, each only where the graph has no link yet (the store
                             // holds one-way links). A loaded link always has its row, so a missing
@@ -3647,6 +3691,12 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                                 auto bId = storeIds.find(b);
                                 if (aId == storeIds.end() || bId == storeIds.end() || a->hasLinkTo(b))
                                     continue;
+                                if (aId->second == bId->second || !storedKeys.insert({ aId->second, bId->second }).second)
+                                {
+                                    sLog.outString("TRAVELBRIDGE not saved, the store already has rows for %u -> %u [%s] to [%s]", aId->second, bId->second,
+                                        a->getName().c_str(), b->getName().c_str());
+                                    continue;
+                                }
                                 TravelNodePath* path = a->setPathTo(b, TravelNodePath(), true);
                                 path->setPath(direction ? std::vector<WorldPosition>(points.rbegin(), points.rend()) : points);
                                 path->calculateCost(false); // distance, swim distance and the creature levels along it
@@ -3660,13 +3710,16 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                                 for (uint32 nr = 0; nr < saved.size(); ++nr)
                                     WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_path` (`node_id`, `to_node_id`, `nr`, `map_id`, `x`, `y`, `z`) VALUES ('%u', '%u', '%u', '%u', '%f', '%f', '%f')",
                                         aId->second, bId->second, nr, saved[nr].GetMapId(), saved[nr].getX(), saved[nr].getY(), saved[nr].getZ());
-                                fprintf(bridgeFile, "%u,%u,%.1f,%.1f,%u,\"%s\",\"%s\"\n", aId->second, bId->second, path->getDistance(), path->getSwimDistance(),
+                                char line[768];
+                                snprintf(line, sizeof(line), "%u,%u,%.1f,%.1f,%u,\"%s\",\"%s\"", aId->second, bId->second, path->getDistance(), path->getSwimDistance(),
                                     (uint32)saved.size(), a->getName().c_str(), b->getName().c_str());
-                                sLog.outString("TRAVELBRIDGE saved: %u -> %u [%s] to [%s] distance=%.0f swim=%.0f points=%u creature levels=%u/%u/%u", aId->second, bId->second,
+                                mapCsvLines.push_back(line);
+                                snprintf(line, sizeof(line), "%u -> %u [%s] to [%s] distance=%.0f swim=%.0f points=%u creature levels=%u/%u/%u", aId->second, bId->second,
                                     a->getName().c_str(), b->getName().c_str(), path->getDistance(), path->getSwimDistance(), (uint32)saved.size(),
                                     (uint32)levels[0], (uint32)levels[1], (uint32)levels[2]);
-                                ++savedRows;
-                                savedPoints += static_cast<uint32>(saved.size());
+                                mapSavedLines.push_back(line);
+                                ++mapRows;
+                                mapPoints += static_cast<uint32>(saved.size());
                             }
                         }
                         int const into = group[pair.to];
@@ -3720,8 +3773,24 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                     for (std::string const& line : refused[static_cast<int>(k)])
                         sLog.outString("TRAVELBRIDGE map=%u   asked and refused: %s", mapNodes.first, line.c_str());
             }
-            if (save)
-                WorldDatabase.CommitTransaction();
+            if (saveMap)
+            {
+                if (WorldDatabase.CommitTransaction())
+                {
+                    for (std::string const& line : mapCsvLines)
+                        fprintf(bridgeFile, "%s\n", line.c_str());
+                    fflush(bridgeFile);
+                    for (std::string const& line : mapSavedLines)
+                        sLog.outString("TRAVELBRIDGE saved: %s", line.c_str());
+                    savedRows += mapRows;
+                    savedPoints += mapPoints;
+                    sLog.outString("TRAVELBRIDGE map=%u SAVED %u link rows and %u path points in %u s", mapNodes.first, mapRows, mapPoints,
+                        (WorldTimer::getMSTime() - mapStartMs) / 1000);
+                }
+                else
+                    sLog.outError("TRAVELBRIDGE map=%u NOT saved: the transaction was rolled back (see the SQL error above). Its %u links exist in memory for this run only and are in no file.",
+                        mapNodes.first, mapRows);
+            }
             sLog.outString("TRAVELBRIDGE map=%u pairs with a path left out for more than %.0f yd of swimming: %u", mapNodes.first, kMaxSwim, swimRefusals);
             sLog.outString("TRAVELBRIDGE map=%u pairs asked whose probe arrived one way only: %u (taken as links: the navmesh is the same in both directions, the other way is the same path reversed)",
                 mapNodes.first, oneWayRefusals);
@@ -4463,7 +4532,7 @@ void TravelNodeMap::generateAll()
     // again, since it was filled in above for the graph without the new links.
     if (sPlayerbotAIConfig.travelGraphBridge >= 1)
     {
-        if (LogTravelBridgeDryRun(GetNodes(), sPlayerbotAIConfig.travelGraphBridge == 2, storeIds))
+        if (LogTravelBridgeDryRun(GetNodes(), sPlayerbotAIConfig.travelGraphBridge == 2, storeIds, hasToSave))
         {
             for (auto& node : GetNodes())
                 node->clearRoutes();
