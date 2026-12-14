@@ -1086,6 +1086,37 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
         static uint16_t profSlot = 0;
         ai::turnprof::SectionScope profSection(profSlot, "route by travel nodes");
         outMovePath = sTravelNodeMap.GetFullPath(startPosition, endPosition, bot); //Pathfind using nodes.
+
+        // Turn profile: what a new plan brings, by why it was made (empty scopes, only the call
+        // counts mean anything). In the run of 2026-12-14 08:17, 84% of the plans were made
+        // because the route the bot held was used up or gone ("consumed", "no last path") within
+        // seconds and yards of the last plan. These lines say whether such a plan gets the bot
+        // anywhere: nothing, a stub (ends within 10 yd of the bot), a partial path (ends short of
+        // the target) or a full path (ends within 10 yd of the target).
+        if (ai::turnprof::Active() && profCache >= 1)
+        {
+            static uint16_t profPlanSlots[7][4] = {};
+            static char const* const profPlanNames[7][4] = {
+            { "count plan after no entry gave nothing", "count plan after no entry gave a stub", "count plan after no entry gave a partial path", "count plan after no entry gave a full path" },
+            { "count plan after destination gave nothing", "count plan after destination gave a stub", "count plan after destination gave a partial path", "count plan after destination gave a full path" },
+            { "count plan after expired gave nothing", "count plan after expired gave a stub", "count plan after expired gave a partial path", "count plan after expired gave a full path" },
+            { "count plan after moved gave nothing", "count plan after moved gave a stub", "count plan after moved gave a partial path", "count plan after moved gave a full path" },
+            { "count plan after consumed gave nothing", "count plan after consumed gave a stub", "count plan after consumed gave a partial path", "count plan after consumed gave a full path" },
+            { "count plan after route swap gave nothing", "count plan after route swap gave a stub", "count plan after route swap gave a partial path", "count plan after route swap gave a full path" },
+            { "count plan after no last path gave nothing", "count plan after no last path gave a stub", "count plan after no last path gave a partial path", "count plan after no last path gave a full path" } };
+            int profResult = 0;
+            if (!outMovePath.empty())
+            {
+                WorldPosition const planBack = outMovePath.GetBack();
+                if (planBack.GetMapId() == endPosition.GetMapId() && planBack.sqDistance(endPosition) <= 10.0f * 10.0f)
+                    profResult = 3;
+                else if (planBack.GetMapId() == startPosition.GetMapId() && planBack.sqDistance(startPosition) <= 10.0f * 10.0f)
+                    profResult = 1;
+                else
+                    profResult = 2;
+            }
+            ai::turnprof::SectionScope profCount(profPlanSlots[profCache - 1][profResult], profPlanNames[profCache - 1][profResult]);
+        }
     }
     else
     {

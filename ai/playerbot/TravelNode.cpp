@@ -2153,6 +2153,23 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                         }
                     }
 
+                    {
+                        // Turn profile: the end walk by how far the last node is from the target, and
+                        // whether it got there (empty scopes, only the call counts mean anything). About
+                        // nine in ten end walks failed in the run of 2026-12-14 08:17 (2,079 walks of
+                        // 1.2 ms for 55 routes built); these lines say whether the node was simply too far.
+                        static uint16_t profEndWalkSlots[2][4] = {};
+                        static char const* const profEndWalkNames[2][4] = {
+                            { "count end walk failed under 100 yd", "count end walk failed 100 to 300 yd",
+                              "count end walk failed 300 to 1000 yd", "count end walk failed over 1000 yd" },
+                            { "count end walk reached under 100 yd", "count end walk reached 100 to 300 yd",
+                              "count end walk reached 300 to 1000 yd", "count end walk reached over 1000 yd" } };
+                        float const sqEndWalk = endNodePosition.sqDistance(endPos);
+                        int const profEndBand = sqEndWalk < 100.0f * 100.0f ? 0 : sqEndWalk < 300.0f * 300.0f ? 1 :
+                            sqEndWalk < 1000.0f * 1000.0f ? 2 : 3;
+                        ai::turnprof::SectionScope profCount(profEndWalkSlots[hasPath ? 1 : 0][profEndBand],
+                            profEndWalkNames[hasPath ? 1 : 0][profEndBand]);
+                    }
                     if (!hasPath)
                     {
                         endPath.clear();
