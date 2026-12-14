@@ -224,11 +224,18 @@ namespace
         if (!built)
         {
             built = true;
+            // One pass over each loot table. The first form of this query asked, for every
+            // collection mount, whether a loot row with that item exists; the loot tables are
+            // keyed by entry, not item, so each of those questions read a whole table. It ran
+            // on the world thread in the first bot turn that needed a mount: one 23-second
+            // freeze about 80 s after every server start (profile of 2026-12-14). Same result
+            // set: the collection mounts that appear in any of the three loot tables.
             std::unique_ptr<QueryResult> result(WorldDatabase.Query(
-                "SELECT DISTINCT c.itemId FROM collection_mount c WHERE "
-                "EXISTS (SELECT 1 FROM creature_loot_template l WHERE l.item = c.itemId) OR "
-                "EXISTS (SELECT 1 FROM gameobject_loot_template l WHERE l.item = c.itemId) OR "
-                "EXISTS (SELECT 1 FROM reference_loot_template l WHERE l.item = c.itemId)"));
+                "SELECT l.item FROM creature_loot_template l JOIN collection_mount c ON c.itemId = l.item "
+                "UNION "
+                "SELECT l.item FROM gameobject_loot_template l JOIN collection_mount c ON c.itemId = l.item "
+                "UNION "
+                "SELECT l.item FROM reference_loot_template l JOIN collection_mount c ON c.itemId = l.item"));
             if (result)
             {
                 do
