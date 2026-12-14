@@ -3101,6 +3101,15 @@ AiPlayerbot.TradeActionExcludedPrefixes = "RPLL_H_,DBMv4"
 # Default: 1 (generate once while empty)
 AiPlayerbot.GenerateTravelNodes = 1
 
+# Travel graph bridge check. The travel graph can be in pieces (zones whose nodes
+# have no link to the rest), and a bot in or bound for such a zone gets no node
+# route. 1 = at startup, log every walk link that would join a piece to another
+# (TRAVELBRIDGE lines: from and to node, straight and walked yards, swim yards,
+# and whether each direction has a path). A dry run: nothing is added to the
+# graph and nothing is saved. It makes that start slower (it asks the navmesh
+# for each candidate link). 0 = off (the default).
+AiPlayerbot.TravelGraphBridge = 0
+
 # Generate and persist fish-location points when no FISH_LOCATION rows exist.
 # This scans populated grids and writes a potentially large cache to World.
 # Leave disabled for normal startup; deploy a precomputed named-location cache

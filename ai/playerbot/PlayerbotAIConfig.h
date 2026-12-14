@@ -1452,6 +1452,9 @@ public:
     // tables are empty, node seeding + walk linking runs once, synchronously,
     // during startup, before bots log in. Later boots just load. Opt-out.
     bool generateTravelNodes;
+    // 0 off, 1 = at startup log the walk links that would join the pieces of the travel graph
+    // (dry run: nothing is added or saved).
+    uint32 travelGraphBridge = 0;
     bool asyncTravelPartitions;
     // Fish-location generation scans populated grids and writes the resulting
     // points to WorldDatabase. Keep the expensive persistent rebuild opt-in.

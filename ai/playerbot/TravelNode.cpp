@@ -3157,6 +3157,165 @@ bool LinkTravelNodesDetour(TravelNode* startNode, TravelNode* endNode)
 
     return canPath;
 }
+
+// --- Bridge dry run (AiPlayerbot.TravelGraphBridge = 1) -------------------------------------
+// The loaded graph is in pieces (TRAVELGRAPH log, 2026-12-14: on Kalimdor about 336 of 537
+// nodes are in the main piece, whole zones are islands), so a bot in or bound for an island
+// never gets a node route. The dry run says which walk links would join the pieces. It adds
+// nothing to the graph and saves nothing: every line is a proposal to read first.
+
+// The walk path from one position to another as LinkTravelNodesDetour finds it (navmesh over
+// ground and water, up to 40 chained steps), with the same refusals: it must arrive, it is not
+// a two-point jump, and its first and last step are not too steep. Touches no node.
+bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& endPos, std::vector<WorldPosition>& path)
+{
+    path = { startPos };
+    if (startPos.GetMapId() != endPos.GetMapId())
+        return false;
+    WorldPosition currentPos = startPos;
+    for (uint8 attempt = 0; attempt < 40; ++attempt)
+    {
+        TravelDetourPath step = FindTravelWalkPath(currentPos.GetMapId(), currentPos, endPos);
+        if (step.points.empty() || (step.type != PATHFIND_NORMAL && step.type != PATHFIND_INCOMPLETE))
+            break;
+        if (currentPos.distance(step.points.back()) < sPlayerbotAIConfig.targetPosRecalcDistance)
+            break;
+        path.insert(path.end(), std::next(step.points.begin()), step.points.end());
+        if (endPos.isPathTo(step.points))
+            break;
+        currentPos = step.points.back();
+    }
+    if (!endPos.isPathTo(path))
+        return false;
+    if (ai::TravelGenIsTwoPointJump(path.size(), startPos.distance(endPos)))
+        return false;
+    if (path.size() > 2)
+    {
+        if (ai::TravelGenEndpointStepTooSteep(fabsf(path[0].getZ() - path[1].getZ()), path[0].fDist(path[1])))
+            return false;
+        WorldPosition const& last = path.back();
+        WorldPosition const& prev = path[path.size() - 2];
+        if (ai::TravelGenEndpointStepTooSteep(fabsf(last.getZ() - prev.getZ()), last.fDist(prev)))
+            return false;
+    }
+    return true;
+}
+
+void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
+{
+    constexpr float kBridgeRadius = 1500.0f; // straight yards between the two nodes of a bridge
+    constexpr uint32 kPairsPerPiece = 3;
+    constexpr uint32 kMinMapNodes = 100;     // continents; instance maps are joined by portals
+    uint32 const startMs = WorldTimer::getMSTime();
+    std::map<uint32, std::vector<TravelNode*>> byMap;
+    for (TravelNode* node : allNodes)
+        byMap[node->getMapId()].push_back(node);
+    for (auto& mapNodes : byMap)
+    {
+        std::vector<TravelNode*> const& nodes = mapNodes.second;
+        if (nodes.size() < kMinMapNodes)
+            continue;
+        // Pieces: nodes that reach each other, by any kind of link (so an island joined by a
+        // boat or a portal is not a piece of its own).
+        std::vector<int> pieceOf(nodes.size(), -1);
+        std::vector<uint32> pieceSize;
+        for (size_t i = 0; i < nodes.size(); ++i)
+        {
+            if (pieceOf[i] >= 0)
+                continue;
+            int const piece = static_cast<int>(pieceSize.size());
+            pieceOf[i] = piece;
+            uint32 size = 1;
+            for (size_t j = i + 1; j < nodes.size(); ++j)
+            {
+                if (pieceOf[j] < 0 && nodes[i]->hasRouteTo(nodes[j]) && nodes[j]->hasRouteTo(nodes[i]))
+                {
+                    pieceOf[j] = piece;
+                    ++size;
+                }
+            }
+            pieceSize.push_back(size);
+        }
+        int mainPiece = 0;
+        for (size_t k = 0; k < pieceSize.size(); ++k)
+            if (pieceSize[k] > pieceSize[mainPiece])
+                mainPiece = static_cast<int>(k);
+        sLog.outString("TRAVELBRIDGE map=%u nodes=%u pieces=%u main piece=%u nodes (dry run: nothing is added or saved)",
+            mapNodes.first, (uint32)nodes.size(), (uint32)pieceSize.size(), pieceSize[mainPiece]);
+
+        uint32 piecesBridged = 0, piecesBridgedBothWays = 0, piecesNoBridge = 0;
+        for (int piece = 0; piece < static_cast<int>(pieceSize.size()); ++piece)
+        {
+            if (piece == mainPiece)
+                continue;
+            // The nearest pairs (a node of this piece, a node of another piece).
+            struct Pair { float dist; size_t from, to; };
+            std::vector<Pair> pairs;
+            for (size_t i = 0; i < nodes.size(); ++i)
+            {
+                if (pieceOf[i] != piece || nodes[i]->isTransport())
+                    continue;
+                for (size_t j = 0; j < nodes.size(); ++j)
+                {
+                    if (pieceOf[j] == piece || nodes[j]->isTransport())
+                        continue;
+                    float const dist = nodes[i]->getPosition()->distance(*nodes[j]->getPosition());
+                    if (dist <= kBridgeRadius)
+                        pairs.push_back({ dist, i, j });
+                }
+            }
+            std::sort(pairs.begin(), pairs.end(), [](Pair const& a, Pair const& b) { return a.dist < b.dist; });
+            std::string const pieceName = nodes[std::find(pieceOf.begin(), pieceOf.end(), piece) - pieceOf.begin()]->getName();
+            if (pairs.empty())
+            {
+                ++piecesNoBridge;
+                sLog.outString("TRAVELBRIDGE map=%u piece of %u (%s): no node of another piece within %.0f yd", mapNodes.first,
+                    pieceSize[piece], pieceName.c_str(), kBridgeRadius);
+                continue;
+            }
+            bool anyWay = false, bothWays = false;
+            uint32 tried = 0;
+            for (Pair const& pair : pairs)
+            {
+                if (tried++ == kPairsPerPiece)
+                    break;
+                TravelNode* from = nodes[pair.from];
+                TravelNode* to = nodes[pair.to];
+                std::vector<WorldPosition> there, back;
+                bool const forward = ProbeTravelWalkLink(*from->getPosition(), *to->getPosition(), there);
+                bool const reverse = ProbeTravelWalkLink(*to->getPosition(), *from->getPosition(), back);
+                std::vector<WorldPosition> const& shown = forward ? there : back;
+                float walked = 0.0f, swim = 0.0f;
+                if (forward || reverse)
+                {
+                    for (size_t n = 1; n < shown.size(); ++n)
+                    {
+                        float const leg = shown[n - 1].distance(shown[n]);
+                        walked += leg;
+                        if (shown[n].isInWater())
+                            swim += leg;
+                    }
+                }
+                anyWay = anyWay || forward || reverse;
+                bothWays = bothWays || (forward && reverse);
+                sLog.outString("TRAVELBRIDGE map=%u piece of %u -> piece of %u: [%s / %s] to [%s / %s] straight=%.0f walked=%.0f swim=%.0f points=%u forward=%s reverse=%s",
+                    mapNodes.first, pieceSize[piece], pieceSize[pieceOf[pair.to]],
+                    from->getName().c_str(), from->getPosition()->GetAreaName(true, true).c_str(),
+                    to->getName().c_str(), to->getPosition()->GetAreaName(true, true).c_str(),
+                    pair.dist, walked, swim, (uint32)shown.size(), forward ? "yes" : "no", reverse ? "yes" : "no");
+            }
+            if (bothWays)
+                ++piecesBridgedBothWays;
+            if (anyWay)
+                ++piecesBridged;
+            else
+                ++piecesNoBridge;
+        }
+        sLog.outString("TRAVELBRIDGE map=%u summary: %u pieces besides the main one; a walk bridge found for %u (both ways for %u), none for %u",
+            mapNodes.first, (uint32)pieceSize.size() - 1, piecesBridged, piecesBridgedBothWays, piecesNoBridge);
+    }
+    sLog.outString("TRAVELBRIDGE dry run took %u s", (WorldTimer::getMSTime() - startMs) / 1000);
+}
 } // namespace
 
 void TravelNodeMap::generateWalkPathMapSync(uint32 mapId, uint32& donePairs, uint32& linkedPairs, uint32 logEvery, uint32& sinceLog, uint32 totalPairs, uint32 startMs)
@@ -3877,6 +4036,10 @@ void TravelNodeMap::generateAll()
             }
         }
     }
+
+    // 1 = log which walk links would join the pieces of the graph (dry run, see LogTravelBridgeDryRun).
+    if (sPlayerbotAIConfig.travelGraphBridge == 1)
+        LogTravelBridgeDryRun(GetNodes());
 }
 
 void TravelNodeMap::printMap()
