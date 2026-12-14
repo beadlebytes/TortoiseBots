@@ -876,21 +876,35 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
                 }
             }
             uint32 itemId = bot->GetUInt32Value(PLAYER_AMMO_ID);
-            if (itemId && bot->GetItemCount(itemId))
+            uint32 const ammoCount = itemId ? bot->GetItemCount(itemId) : 0;
+            if (itemId && ammoCount)
             {
-                std::list<Item*> items = AI_VALUE2(std::list<Item*>, "inventory items", this->chatHelper.formatQItem(itemId));
-
-                for (auto item : items)
+                // The top-up below builds an item link, looks the value "inventory items" up by
+                // name and scans the bags, on every turn of every hunter, rogue and warrior (2%
+                // of bot time in the run of 2026-12-14 07:58). A bot that already carries a full
+                // stack or more cannot run dry before its next turn, so it is left alone; the
+                // moment it is below one full stack the first stack is filled as before.
+                ItemPrototype const* topUpProto = sObjectMgr.GetItemPrototype(itemId);
+                if (!topUpProto || ammoCount < topUpProto->GetMaxStackSize())
                 {
-                    if (bot->GetClass() == CLASS_HUNTER && item->GetProto()->SubClass == ITEM_SUBCLASS_WEAPON_THROWN) //Do not replenish thrown weapons for hunters.
-                        break;
+                    static uint16_t profTopUpSlot = 0;
+                    ai::turnprof::SectionScope profTopUp(profTopUpSlot, "upkeep ammo top-up");
+                    std::list<Item*> items = AI_VALUE2(std::list<Item*>, "inventory items", this->chatHelper.formatQItem(itemId));
 
-                    item->SetCount(item->GetProto()->GetMaxStackSize());
-                    break;
+                    for (auto item : items)
+                    {
+                        if (bot->GetClass() == CLASS_HUNTER && item->GetProto()->SubClass == ITEM_SUBCLASS_WEAPON_THROWN) //Do not replenish thrown weapons for hunters.
+                            break;
+
+                        item->SetCount(item->GetProto()->GetMaxStackSize());
+                        break;
+                    }
                 }
             }
             else
             {
+                static uint16_t profInitSlot = 0;
+                ai::turnprof::SectionScope profInit(profInitSlot, "upkeep ammo init");
                 PlayerbotFactory(bot, bot->GetLevel(), 0).InitAmmo();
             }
         }
