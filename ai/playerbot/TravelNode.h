@@ -1,5 +1,6 @@
 #pragma once
 
+#include <unordered_set>
 #include <ctime>
 #include <shared_mutex>
 #include <unordered_map>
@@ -486,7 +487,9 @@ namespace ai
         TravelNode* GetRandomNode(WorldPosition pos) { return getRandomNode(pos); }
 
         //Finds the best nodePath between two nodes
-        TravelNodeRoute getRoute(TravelNode* start, TravelNode* goal, Unit* unit = nullptr);
+        // reached: when given and the search runs out without a route, it is filled with every node
+        // the search got to, but only if that set is the same for any goal (see the function).
+        TravelNodeRoute getRoute(TravelNode* start, TravelNode* goal, Unit* unit = nullptr, std::unordered_set<TravelNode*>* reached = nullptr);
         TravelNodeRoute GetRoute(TravelNode* start, TravelNode* goal, Unit* unit = nullptr) { return getRoute(start, goal, unit); }
 
         //Find the best node between two positions
