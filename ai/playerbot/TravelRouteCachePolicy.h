@@ -54,6 +54,19 @@ namespace ai
     // within this many yards, else another movement replaced lastPath.
     constexpr float TRAVEL_ROUTE_CACHE_BACK_TOLERANCE = 1.0f;
 
+    // Stub memory. A plan that ends within TRAVEL_ROUTE_STUB_RADIUS yards of where it was
+    // planned from is a stub: it gets the bot nowhere. The route held after it has under two
+    // points on the next turn ("consumed"), which used to mean a new plan every turn. Run R20
+    // (2026-12-14): 4,180 of 4,181 such plans gave a stub again, 59% of all node-route plans.
+    // The stub is remembered and replayed while the same question is asked from the same spot
+    // (TRAVEL_ROUTE_STUB_START_RADIUS yards) and the plan is younger than TRAVEL_ROUTE_CACHE_MS.
+    // A replay does not renew the stamp, so a real plan is made at least every
+    // TRAVEL_ROUTE_CACHE_MS. The replayed stub goes through the same shortcut, clip and dispatch
+    // as a fresh one: the move fails in the same turn and the retry counting does not change.
+    // The one difference: a route that has opened since is found up to that many ms later.
+    constexpr float TRAVEL_ROUTE_STUB_RADIUS = 10.0f;
+    constexpr float TRAVEL_ROUTE_STUB_START_RADIUS = 5.0f;
+
     struct TravelRouteCacheEntry
     {
         bool valid = false;
@@ -69,6 +82,17 @@ namespace ai
         uint32_t stampMs = 0;
         // TravelNodeMap::LastRouteFail() after the rebuild ("" when none).
         std::string routeFail;
+        // The plan as the planner returned it was a stub (see TRAVEL_ROUTE_STUB_RADIUS).
+        bool stub = false;
+    };
+
+    enum class TravelRouteStubVerdict : uint8_t
+    {
+        Replay = 0,
+        NoStub,      // no entry, or the last plan was not a stub
+        Destination, // asked for another destination or map
+        Expired,     // the plan is older than TRAVEL_ROUTE_CACHE_MS
+        Moved,       // the bot left the spot the stub was planned from
     };
 
     enum class TravelRouteCacheVerdict : uint8_t
@@ -124,12 +148,38 @@ namespace ai
         return TravelRouteCacheVerdict::Reuse;
     }
 
+    // planBack*: the end of the plan as the planner returned it.
+    inline bool TravelRouteIsStub(uint32_t startMap, float startX, float startY, float startZ,
+        uint32_t planBackMap, float planBackX, float planBackY, float planBackZ)
+    {
+        return planBackMap == startMap &&
+            TravelRouteCacheDist(startX, startY, startZ, planBackX, planBackY, planBackZ) <= TRAVEL_ROUTE_STUB_RADIUS;
+    }
+
+    // Asked only where a new plan would be made because the held route is consumed.
+    inline TravelRouteStubVerdict TravelRouteStubDecide(
+        TravelRouteCacheEntry const& entry, uint32_t nowMs,
+        uint32_t startMap, float startX, float startY, float startZ,
+        uint32_t endMap, float endX, float endY, float endZ)
+    {
+        if (!entry.valid || !entry.stub)
+            return TravelRouteStubVerdict::NoStub;
+        if (entry.endMap != endMap || entry.startMap != startMap ||
+            TravelRouteCacheDist(entry.endX, entry.endY, entry.endZ, endX, endY, endZ) > TRAVEL_ROUTE_CACHE_END_TOLERANCE)
+            return TravelRouteStubVerdict::Destination;
+        if (static_cast<uint32_t>(nowMs - entry.stampMs) >= TRAVEL_ROUTE_CACHE_MS)
+            return TravelRouteStubVerdict::Expired;
+        if (TravelRouteCacheDist(entry.startX, entry.startY, entry.startZ, startX, startY, startZ) > TRAVEL_ROUTE_STUB_START_RADIUS)
+            return TravelRouteStubVerdict::Moved;
+        return TravelRouteStubVerdict::Replay;
+    }
+
     inline TravelRouteCacheEntry TravelRouteCacheStamp(
         uint32_t nowMs,
         uint32_t startMap, float startX, float startY, float startZ,
         uint32_t endMap, float endX, float endY, float endZ,
         uint32_t backMap, float backX, float backY, float backZ,
-        std::string const& routeFail)
+        std::string const& routeFail, bool stub = false)
     {
         TravelRouteCacheEntry entry;
         entry.valid = true;
@@ -141,6 +191,7 @@ namespace ai
         entry.backX = backX; entry.backY = backY; entry.backZ = backZ;
         entry.stampMs = nowMs;
         entry.routeFail = routeFail;
+        entry.stub = stub;
         return entry;
     }
 }

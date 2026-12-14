@@ -1039,6 +1039,11 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
         needsLongPath = true;
 
     TravelPath outMovePath;
+    // Stub memory: the planner's own result of this call when it was a stub (kept before the
+    // "keep the held route" swap below), and whether a remembered stub stood in for the plan.
+    bool plannedStub = false;
+    bool replayedStub = false;
+    TravelPath plannedPath;
 
     bool const useNodeRoute = needsLongPath && !sTravelNodeMap.GetNodes().empty() && !bot->InBattleGround();
 
@@ -1083,9 +1088,41 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
             ai::turnprof::SectionScope profCount(profCacheSlots[profCache], profCacheNames[profCache]);
         }
 
+        // Stub memory (TravelRouteCachePolicy.h): the held route is consumed and the last plan,
+        // made from this spot for this destination a moment ago, got the bot nowhere. The same
+        // plan again would cost a direct try and about 25 node searches to say the same.
+        if (profCache == static_cast<int>(TravelRouteCacheVerdict::MissConsumed))
+        {
+            TravelRouteStubVerdict const stubVerdict = TravelRouteStubDecide(lastMove.routeCache, WorldTimer::getMSTime(),
+                startPosition.GetMapId(), startPosition.getX(), startPosition.getY(), startPosition.getZ(),
+                endPosition.GetMapId(), endPosition.getX(), endPosition.getY(), endPosition.getZ());
+            static uint16_t profStubSlots[5] = { 0, 0, 0, 0, 0 };
+            static char const* const profStubNames[5] = { "count route stub replay", "count route stub miss no stub",
+                "count route stub miss destination", "count route stub miss expired", "count route stub miss moved" };
+            {
+                ai::turnprof::SectionScope profCount(profStubSlots[static_cast<int>(stubVerdict)], profStubNames[static_cast<int>(stubVerdict)]);
+            }
+            if (stubVerdict == TravelRouteStubVerdict::Replay && !lastMove.routeCacheStub.empty())
+            {
+                outMovePath = lastMove.routeCacheStub;
+                TravelNodeMap::LastRouteFail() = lastMove.routeCache.routeFail;
+                replayedStub = true;
+            }
+        }
+
+        if (!replayedStub)
+        {
         static uint16_t profSlot = 0;
         ai::turnprof::SectionScope profSection(profSlot, "route by travel nodes");
         outMovePath = sTravelNodeMap.GetFullPath(startPosition, endPosition, bot); //Pathfind using nodes.
+        if (!outMovePath.empty())
+        {
+            WorldPosition const planBack = outMovePath.GetBack();
+            plannedStub = TravelRouteIsStub(startPosition.GetMapId(), startPosition.getX(), startPosition.getY(), startPosition.getZ(),
+                planBack.GetMapId(), planBack.getX(), planBack.getY(), planBack.getZ());
+            if (plannedStub)
+                plannedPath = outMovePath;
+        }
 
         // Turn profile: what a new plan brings, by why it was made (empty scopes, only the call
         // counts mean anything). In the run of 2026-12-14 08:17, 84% of the plans were made
@@ -1117,6 +1154,7 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
             }
             ai::turnprof::SectionScope profCount(profPlanSlots[profCache - 1][profResult], profPlanNames[profCache - 1][profResult]);
         }
+        } // !replayedStub
     }
     else
     {
@@ -1127,23 +1165,36 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
         outMovePath.addPath(path);
     }
 
-    // A route-cache hit returned above, so reaching this line means the route was planned.
-    routeRebuildCount.fetch_add(1, std::memory_order_relaxed);
+    // A route-cache hit returned above, so reaching this line means the route was planned,
+    // or a remembered stub was replayed in place of the plan.
+    if (replayedStub)
+        routeReuseCount.fetch_add(1, std::memory_order_relaxed);
+    else
+        routeRebuildCount.fetch_add(1, std::memory_order_relaxed);
 
     if (!lastMove.lastPath.empty() && !outMovePath.empty() && lastMove.lastPath.GetBack().distance(endPosition) <= outMovePath.GetBack().distance(endPosition))
         outMovePath = lastMove.lastPath;
 
-    if (useNodeRoute && !outMovePath.empty())
+    if (replayedStub)
+    {
+        // The entry and its stub stay as the real plan left them: no new stamp, so the replay
+        // ends TRAVEL_ROUTE_CACHE_MS after that plan.
+    }
+    else if (useNodeRoute && !outMovePath.empty())
     {
         WorldPosition const back = outMovePath.GetBack();
         lastMove.routeCache = TravelRouteCacheStamp(WorldTimer::getMSTime(),
             startPosition.GetMapId(), startPosition.getX(), startPosition.getY(), startPosition.getZ(),
             endPosition.GetMapId(), endPosition.getX(), endPosition.getY(), endPosition.getZ(),
             back.GetMapId(), back.getX(), back.getY(), back.getZ(),
-            TravelNodeMap::LastRouteFail());
+            TravelNodeMap::LastRouteFail(), plannedStub);
+        lastMove.routeCacheStub = plannedPath;
     }
     else if (useNodeRoute)
+    {
         lastMove.routeCache = TravelRouteCacheEntry();
+        lastMove.routeCacheStub.clear();
+    }
 
     // A NOPATH fallback carries no route at all: tag the point so the dispatch
     // below can tell it from a clipped real path and keep failing (retry/drop)

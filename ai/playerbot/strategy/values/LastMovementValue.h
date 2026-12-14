@@ -76,6 +76,7 @@ namespace ai
             lastTransportEntry = other.lastTransportEntry;
             lastPath = other.lastPath;
             routeCache = other.routeCache;
+            routeCacheStub = other.routeCacheStub;
             lastMoveShort = other.lastMoveShort;
             nextTeleport = other.nextTeleport;
             fleeCount = other.fleeCount;
@@ -101,6 +102,7 @@ namespace ai
         {
             lastPath.clear();
             routeCache = TravelRouteCacheEntry();
+            routeCacheStub.clear();
             lastFollow = NULL;
             lastAreaTrigger = 0;
             lastTransportEntry = 0;
@@ -155,6 +157,9 @@ namespace ai
         // lets ResolveMovePath keep a partial route for a few seconds instead of rebuilding
         // it every turn. One entry per bot; cleared with the rest of the movement state.
         TravelRouteCacheEntry routeCache;
+        // The plan behind routeCache as the planner returned it, kept only when it was a stub
+        // (TravelRouteCachePolicy.h, stub memory).
+        TravelPath routeCacheStub;
         WorldPosition lastMoveShort;
         time_t nextTeleport;
         // MoveFailReason above: which return-false site fired last (0 = none
