@@ -3044,6 +3044,49 @@ TravelDetourPath FindTravelWalkPath(uint32 mapId, WorldPosition const& start, Wo
     return out;
 }
 
+// Why a node cannot start or end a walk path, by the rules of FindTravelWalkPath: 0 = it can,
+// 1 = no navmesh for the map, 2 = no tile under it, 3 = no walkable polygon within the search
+// box (5 yd sideways, 10 up and down), 4 = the nearest polygon is too far above it.
+// nearest = how far away a walkable polygon is when looked for in a wide box (40 yd sideways,
+// 60 up and down); -1 when there is none even there.
+int TravelWalkSnapClass(WorldPosition const& pos, float& nearest, float& nearestDz)
+{
+    nearest = -1.0f;
+    nearestDz = 0.0f;
+    MMAP::MMapManager* mmap = MMAP::MMapFactory::createOrGetMMapManager();
+    if (!mmap)
+        return 1;
+    pos.loadMapAndVMaps(pos, 0);
+    dtNavMesh const* navMesh = mmap->GetNavMesh(pos.GetMapId());
+    dtNavMeshQuery const* query = mmap->GetNavMeshQuery(pos.GetMapId());
+    if (!navMesh || !query)
+        return 1;
+    dtQueryFilter filter;
+    filter.setIncludeFlags(NAV_GROUND | NAV_WATER);
+    filter.setExcludeFlags(0);
+    float pt[VERTEX_SIZE] = { pos.getY(), pos.getZ(), pos.getX() };
+    float wide[VERTEX_SIZE] = { 40.0f, 60.0f, 40.0f };
+    float closest[VERTEX_SIZE] = { 0.0f, 0.0f, 0.0f };
+    dtPolyRef poly = INVALID_POLYREF;
+    if (!dtStatusFailed(query->findNearestPoly(pt, wide, &filter, &poly, closest)) && poly)
+    {
+        float const dx = closest[2] - pt[2], dy = closest[0] - pt[0];
+        nearestDz = closest[1] - pt[1];
+        nearest = sqrtf(dx * dx + dy * dy + nearestDz * nearestDz);
+    }
+    int tx = 0, ty = 0;
+    navMesh->calcTileLoc(pt, &tx, &ty);
+    if (!navMesh->getTileAt(tx, ty, 0))
+        return 2;
+    float extents[VERTEX_SIZE] = { 5.0f, 10.0f, 5.0f };
+    poly = INVALID_POLYREF;
+    if (dtStatusFailed(query->findNearestPoly(pt, extents, &filter, &poly, closest)) || !poly)
+        return 3;
+    if (!ai::TravelGenPolySnapAllowed(pt[1], closest[1]))
+        return 4;
+    return 0;
+}
+
 bool LinkTravelNodesDetour(TravelNode* startNode, TravelNode* endNode)
 {
     TravelNodePath* forward = startNode->getPathTo(endNode);
@@ -3297,6 +3340,28 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
         std::vector<uint8> skipAsEnd(nodes.size(), 0);
         for (size_t i = 0; i < nodes.size(); ++i)
             skipAsEnd[i] = nodes[i]->isTransport() || nodes[i]->getName().compare(0, 4, "[PH]") == 0;
+        // Nodes no walk path can start or end at, and why (see TravelWalkSnapClass).
+        {
+            static char const* const kWhy[] = { "ok", "no navmesh", "no tile", "no polygon within 5 yd", "polygon too far above" };
+            uint32 counts[5] = { 0, 0, 0, 0, 0 };
+            uint32 listed = 0;
+            for (size_t i = 0; i < nodes.size(); ++i)
+            {
+                if (skipAsEnd[i])
+                    continue;
+                float nearest = -1.0f, nearestDz = 0.0f;
+                int const why = TravelWalkSnapClass(*nodes[i]->getPosition(), nearest, nearestDz);
+                ++counts[why];
+                if (!why || listed++ >= 150)
+                    continue;
+                sLog.outString("TRAVELSNAP map=%u [%s / %s] (%.0f %.0f %.0f) %s; nearest walkable polygon %.1f yd away (%.1f in height), links=%u", mapNodes.first,
+                    nodes[i]->getName().c_str(), nodes[i]->getPosition()->GetAreaName(true, true).c_str(),
+                    nodes[i]->getPosition()->getX(), nodes[i]->getPosition()->getY(), nodes[i]->getPosition()->getZ(),
+                    kWhy[why], nearest, nearestDz, (uint32)nodes[i]->getLinks()->size());
+            }
+            sLog.outString("TRAVELSNAP map=%u nodes a walk path can start at=%u, cannot: no navmesh=%u, no tile=%u, no polygon within 5 yd=%u, polygon too far above=%u%s",
+                mapNodes.first, counts[0], counts[1], counts[2], counts[3], counts[4], listed > 150 ? " (list stopped at 150)" : "");
+        }
         // Pieces by every kind of link, counted only (the node search's own view).
         uint32 allLinkPieces = 0;
         {
