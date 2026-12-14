@@ -2255,14 +2255,33 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
     std::vector<WorldPosition> beginPath, endPath;
     LastRouteFail().clear();
 
+    // Turn profile: the direct try by how far the target is, and how often it gets there. It asks
+    // the navmesh for up to 40 legs towards the target before any node is looked at (2.7 ms a
+    // call in the run of 2026-12-14 06:29, worst 78 ms). The time lines and the "reached" counts
+    // (empty scopes: only their call counts mean anything) say at which distances it pays.
+    static uint16_t profTrySlots[4] = { 0, 0, 0, 0 };
+    static uint16_t profReachedSlots[4] = { 0, 0, 0, 0 };
+    static char const* const profTryNames[4] = { "route direct try under 300 yd", "route direct try 300 to 1000 yd",
+        "route direct try 1000 to 3000 yd", "route direct try over 3000 yd" };
+    static char const* const profReachedNames[4] = { "count direct reached under 300 yd", "count direct reached 300 to 1000 yd",
+        "count direct reached 1000 to 3000 yd", "count direct reached over 3000 yd" };
+    int profBand = 3;
+    if (startPos.GetMapId() == endPos.GetMapId())
     {
-        static uint16_t profSlot = 0;
-        ai::turnprof::SectionScope profSection(profSlot, "route direct try");
+        float const sqDirect = startPos.sqDistance(endPos);
+        profBand = sqDirect < 300.0f * 300.0f ? 0 : sqDirect < 1000.0f * 1000.0f ? 1 : sqDirect < 3000.0f * 3000.0f ? 2 : 3;
+    }
+
+    {
+        ai::turnprof::SectionScope profSection(profTrySlots[profBand], profTryNames[profBand]);
         beginPath = endPos.GetPathFromPath({ startPos }, unit, 40);
     }
 
     if (endPos.isPathTo(beginPath,sPlayerbotAIConfig.spellDistance)) //If we can get within spell distance a longer route won't help.
+    {
+        ai::turnprof::SectionScope profReached(profReachedSlots[profBand], profReachedNames[profBand]);
         return TravelPath(beginPath);
+    }
 
     //[[Node pathfinding system]]
                 //We try to find nodes near the bot and near the end position that have a route between them.
