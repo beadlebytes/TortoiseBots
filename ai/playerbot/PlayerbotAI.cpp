@@ -495,7 +495,12 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
         bool shouldRelease = true;
 
-        if (lootObject)
+        // Only while the bot has loot open. A GuidPosition is also "true" for a position alone,
+        // and this one always carries the bot's own position, so the plain test passed on every
+        // turn of every moving bot and ran two map lookups for an empty guid: 43 us a turn, 7% of
+        // all bot time in the profile of 2026-12-14 04:32. With an empty guid nothing below can
+        // act (no object, and sLootMgr.GetLoot returns null), so skipping it changes nothing.
+        if (!bot->GetLootGuid().IsEmpty())
         {
             if (lootObject.IsGameObject() && lootObject.GetGameObjectInfo()->type == GAMEOBJECT_TYPE_FISHINGNODE)
                 shouldRelease = false;
