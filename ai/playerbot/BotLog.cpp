@@ -123,6 +123,12 @@ void BotLog::outInfo(const char* fmt, ...)
 
 void BotLog::outDetail(const char* fmt, ...)
 {
+    // Nothing would be written (no bot log file, and the server's own outDetail would drop
+    // the line): skip the 4 KB format and the lock. The module has about 150 detail lines,
+    // some on paths that run thousands of times a minute (failed route plans).
+    if (!DetailWanted())
+        return;
+
     BOTLOG_IMPL("[DETAIL] ", outDetail)
 }
 
@@ -133,6 +139,11 @@ void BotLog::outError(const char* fmt, ...)
 
 void BotLog::outDebug(const char* fmt, ...)
 {
+    // Same early way out as outDetail: with no bot log file the line can only go to the
+    // server's outDebug, which drops it below debug level.
+    if (!m_fileOpen.load(std::memory_order_relaxed) && !Log::Instance().HasLogLevelOrHigher(LOG_LVL_DEBUG))
+        return;
+
     if (!m_debugEnabled)
     {
         // Debug suppressed by default; fall through to sLog when no file is open.
