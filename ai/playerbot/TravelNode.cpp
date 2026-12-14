@@ -3553,11 +3553,15 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                         ++probes;
                         bool const forward = ProbeTravelWalkLink(*nodes[pair.from]->getPosition(), *nodes[pair.to]->getPosition(), there);
                         bool const reverse = ProbeTravelWalkLink(*nodes[pair.to]->getPosition(), *nodes[pair.from]->getPosition(), back);
-                        if (!forward || !reverse)
+                        // A path in one direction is enough: the navmesh is the same both ways on
+                        // these maps (no off-mesh connections, climb height is symmetric), so the
+                        // other direction is the same points reversed, as the generator takes them.
+                        // A probe that arrives one way only ran out of steps the other way.
+                        if (forward != reverse)
+                            ++oneWayRefusals;
+                        if (!forward && !reverse)
                         {
                             // Kept for the "still apart" list: what this group last asked and how it ended.
-                            if (forward != reverse)
-                                ++oneWayRefusals;
                             std::vector<std::string>& lines = refused[g];
                             if (lines.size() < 6)
                             {
@@ -3602,7 +3606,7 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                     largestGroup = k;
                 }
             }
-            sLog.outString("TRAVELBRIDGE map=%u simulated: with %u two-way bridges (%u pairs asked, %u rounds, 3 nearest pairs to each neighbouring piece) the %u pieces become %u, the main piece %u of %u nodes%s",
+            sLog.outString("TRAVELBRIDGE map=%u simulated: with %u bridges (%u pairs asked, %u rounds, 3 nearest pairs to each neighbouring piece) the %u pieces become %u, the main piece %u of %u nodes%s",
                 mapNodes.first, bridges, probes, rounds, (uint32)pieceSize.size(), left, largest, (uint32)nodes.size(), outOfTime ? " (stopped early)" : "");
             uint32 listed = 0;
             for (size_t k = 0; k < groupSize.size(); ++k)
@@ -3622,7 +3626,7 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                     for (std::string const& line : refused[static_cast<int>(k)])
                         sLog.outString("TRAVELBRIDGE map=%u   asked and refused: %s", mapNodes.first, line.c_str());
             }
-            sLog.outString("TRAVELBRIDGE map=%u refused pairs with a path one way only: %u (the navmesh is the same in both directions, so these are the probe running out, not one-way ground)",
+            sLog.outString("TRAVELBRIDGE map=%u pairs asked whose probe arrived one way only: %u (taken as links: the navmesh is the same in both directions, the other way is the same path reversed)",
                 mapNodes.first, oneWayRefusals);
         }
         sLog.outString("TRAVELBRIDGE map=%u summary: %u pieces besides the main one; a walk bridge found for %u (both ways for %u), none for %u%s. "
