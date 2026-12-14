@@ -1699,14 +1699,30 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
 {
     static uint16_t profSlot = 0;
     ai::turnprof::SectionScope profSection(profSlot, "route node search");
+    // Turn profile: how a node search ends (empty scopes, only the call counts mean anything).
+    // 906 of 1099 failed route plans were "no link" in the run of 2026-12-14 07:58; these
+    // lines say which of the three ways out it is.
+    static uint16_t profEndSlots[4] = { 0, 0, 0, 0 };
+    static char const* const profEndNames[4] = { "count node search same node", "count node search not connected",
+        "count node search found", "count node search exhausted" };
 
     float unitSpeed = unit ? unit->GetSpeed(MOVE_RUN) : 7.0f;
 
     if (start == goal)
+    {
+        {
+            ai::turnprof::SectionScope profCount(profEndSlots[0], profEndNames[0]);
+        }
         return TravelNodeRoute();
+    }
 
     if(!start->hasRouteTo(goal))
+    {
+        {
+            ai::turnprof::SectionScope profCount(profEndSlots[1], profEndNames[1]);
+        }
         return TravelNodeRoute();
+    }
 
     //Basic A* algoritm
     std::unordered_map<TravelNode*, TravelNodeStub> m_stubs;
@@ -1893,6 +1909,9 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
 
             std::reverse(path.begin(), path.end());
 
+            {
+                ai::turnprof::SectionScope profCount(profEndSlots[2], profEndNames[2]);
+            }
             return TravelNodeRoute(path, portNodes);
         }
 
@@ -1944,6 +1963,9 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
         }
     }
 
+    {
+        ai::turnprof::SectionScope profCount(profEndSlots[3], profEndNames[3]);
+    }
     sLog.outDetail("TortoiseBots: Travel route unreachable from '%s' to '%s': open list exhausted",
         start->getName().c_str(), goal->getName().c_str());
 
