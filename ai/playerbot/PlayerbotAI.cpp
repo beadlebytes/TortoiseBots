@@ -1,4 +1,5 @@
 #include "playerbot/strategy/actions/ViscidusActions.h"
+#include "playerbot/TurnProfile.h"
 #include "playerbot/CastCancelLog.h"
 #include <vector>
 #include "playerbot/strategy/actions/FankrissRaidActions.h"
@@ -2557,6 +2558,8 @@ void PlayerbotAI::HandleCommands()
 
 void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
 {
+    static uint16_t profSlot = 0;
+    ai::turnprof::SectionScope profSection(profSlot, "ai update internal");
     SC_PHASE("UpdateAIInternal.entry", bot ? bot->GetName() : "(null)");
     if (bot->IsBeingTeleported() || !bot->IsInWorld())
         return;
@@ -3374,6 +3377,8 @@ void PlayerbotAI::ChangeEngine(BotState type)
 
 void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
 {
+    static uint16_t profSlot = 0;
+    ai::turnprof::SectionScope profSection(profSlot, "ai do next action");
     SC_PHASE("DoNextAction.entry", bot ? bot->GetName() : "(null)");
     // `.bot why`: closes the tick line on every return path, and does nothing
     // unless this bot is the one being traced.

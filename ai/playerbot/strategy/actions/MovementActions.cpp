@@ -1,5 +1,6 @@
 
 #include "playerbot/GroupMembers.h"
+#include "playerbot/TurnProfile.h"
 #include "playerbot/TaxiRouteGuard.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/PerformanceMonitor.h"
@@ -1066,10 +1067,14 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
             }
         }
 
+        static uint16_t profSlot = 0;
+        ai::turnprof::SectionScope profSection(profSlot, "route by travel nodes");
         outMovePath = sTravelNodeMap.GetFullPath(startPosition, endPosition, bot); //Pathfind using nodes.
     }
     else
     {
+        static uint16_t profSlot = 0;
+        ai::turnprof::SectionScope profSection(profSlot, "route by navmesh");
         std::vector<WorldPosition> path = startPosition.GetPathTo(endPosition, bot); //Navemesh pathfinding only.
 
         outMovePath.addPath(path);

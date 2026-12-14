@@ -263,6 +263,10 @@ void Engine::Init()
 
 bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
 {
+    // Turn profile sections (AiPlayerbot.TurnProfile): they split the part of a turn that is
+    // not inside a trigger, value or action. Each costs one branch when the profile is off.
+    static uint16_t profSlot = 0;
+    turnprof::SectionScope profSection(profSlot, "engine do next action");
     // Hot path: this tick line used to format + append + trim + detail-log on
     // every DoNextAction call. LogAction early-outs for groupless bots, but
     // only after that work; skip the call itself when it would be a no-op.
@@ -304,7 +308,11 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
     inDoNextAction = true;
 
     time_t currentTime = time(0);
-    aiObjectContext->Update();
+    {
+        static uint16_t profSlot = 0;
+        turnprof::SectionScope profSection(profSlot, "engine context update");
+        aiObjectContext->Update();
+    }
     // Force-rebuff cycle roll (donor RollBuffPendingCycle): the per-tick
     // "buff proposed / buff pending" flags clear at tick start so each tick
     // re-derives them from its own trigger evaluations and casts.
@@ -413,6 +421,8 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                 if (!isStunned || action->isUsefulWhenStunned())
                 {
                     // E2E green: PerformanceMonitor stub
+                    static uint16_t profSlot = 0;
+                    turnprof::SectionScope profSection(profSlot, "engine useful check");
                     isUseful = action->isUseful();
 // E2E green: pmo stub
                 }
@@ -428,6 +438,8 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                     }
                     else if (std::find(modifiedActions.begin(), modifiedActions.end(), action) == modifiedActions.end())
                     {
+                        static uint16_t profSlot = 0;
+                        turnprof::SectionScope profSection(profSlot, "engine multipliers");
                         for (std::list<Multiplier*>::iterator i = multipliers.begin(); i != multipliers.end(); i++)
                         {
                             Multiplier* multiplier = *i;
@@ -486,7 +498,12 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                     }
 
                     // E2E green: PerformanceMonitor stub
-                    bool isPossible = action->isPossible();
+                    bool isPossible = false;
+                    {
+                        static uint16_t profSlot = 0;
+                        turnprof::SectionScope profSection(profSlot, "engine possible check");
+                        isPossible = action->isPossible();
+                    }
 // E2E green: pmo stub
 
                     if (isPossible && relevance)
@@ -671,6 +688,8 @@ ActionNode* Engine::CreateActionNode(const std::string& name)
 
 bool Engine::MultiplyAndPush(NextAction** actions, float forceRelevance, bool skipPrerequisites, const Event& event, const char* pushType)
 {
+    static uint16_t profSlot = 0;
+    turnprof::SectionScope profSection(profSlot, "engine push actions");
     bool pushed = false;
     if (actions)
     {
@@ -934,6 +953,8 @@ Strategy* Engine::GetStrategy(const std::string& name) const
 
 void Engine::ProcessTriggers(bool minimal)
 {
+    static uint16_t profSlot = 0;
+    turnprof::SectionScope profSection(profSlot, "engine triggers");
     for (std::list<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
     {
         TriggerNode* node = *i;
@@ -996,6 +1017,8 @@ void Engine::ProcessTriggers(bool minimal)
 
 void Engine::PushDefaultActions()
 {
+    static uint16_t profSlot = 0;
+    turnprof::SectionScope profSection(profSlot, "engine default actions");
     for (std::map<std::string, Strategy*>::iterator i = strategies.begin(); i != strategies.end(); i++)
     {
         Strategy* strategy = i->second;
