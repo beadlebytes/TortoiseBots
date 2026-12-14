@@ -2407,13 +2407,15 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
     // the navmesh for up to 40 legs towards the target before any node is looked at (2.7 ms a
     // call in the run of 2026-12-14 06:29, worst 78 ms). The time lines and the "reached" counts
     // (empty scopes: only their call counts mean anything) say at which distances it pays.
-    static uint16_t profTrySlots[4] = { 0, 0, 0, 0 };
-    static uint16_t profReachedSlots[4] = { 0, 0, 0, 0 };
-    static char const* const profTryNames[4] = { "route direct try under 300 yd", "route direct try 300 to 1000 yd",
-        "route direct try 1000 to 3000 yd", "route direct try over 3000 yd" };
-    static char const* const profReachedNames[4] = { "count direct reached under 300 yd", "count direct reached 300 to 1000 yd",
-        "count direct reached 1000 to 3000 yd", "count direct reached over 3000 yd" };
-    int profBand = 3;
+    static uint16_t profTrySlots[5] = { 0, 0, 0, 0, 0 };
+    static uint16_t profReachedSlots[5] = { 0, 0, 0, 0, 0 };
+    static char const* const profTryNames[5] = { "route direct try under 300 yd", "route direct try 300 to 1000 yd",
+        "route direct try 1000 to 3000 yd", "route direct try over 3000 yd", "route direct try other map" };
+    static char const* const profReachedNames[5] = { "count direct reached under 300 yd", "count direct reached 300 to 1000 yd",
+        "count direct reached 1000 to 3000 yd", "count direct reached over 3000 yd", "count direct reached other map" };
+    // Another map has a line of its own: no path is asked across maps, so those calls cost nothing
+    // and used to pull the average of the over 3,000 yd line down (to run R25 they are in it).
+    int profBand = 4;
     if (startPos.GetMapId() == endPos.GetMapId())
     {
         float const sqDirect = startPos.sqDistance(endPos);
@@ -2422,7 +2424,7 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
 
     {
         ai::turnprof::SectionScope profSection(profTrySlots[profBand], profTryNames[profBand]);
-        // Over 3,000 yd (or to another map) the 40 legs cost 24 ms a call and got there once in
+        // Over 3,000 yd the 40 legs cost 24 ms a call and got there once in
         // 177 calls (run R24b, 2026-12-14 14:24). Eight legs still give what the rest needs from
         // this path: the stretch that leads to the first node of a route, and somewhere to walk
         // to when no route is found.
