@@ -1012,6 +1012,11 @@ void Engine::ProcessTriggers(bool minimal)
         }
     }
 
+    // Turn profile: the second walk over all triggers on its own line. "engine triggers" stayed
+    // at 29 us a pass with about 37 checks, so most of it is walking triggers that are not
+    // checked; this walk touches each of them once more and shows what one such touch costs.
+    static uint16_t profResetSlot = 0;
+    turnprof::SectionScope profReset(profResetSlot, "engine triggers reset");
     for (std::list<TriggerNode*>::iterator i = triggers.begin(); i != triggers.end(); i++)
     {
         Trigger* trigger = (*i)->getTrigger();
