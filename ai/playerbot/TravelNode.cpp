@@ -3340,10 +3340,14 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
         std::vector<uint8> skipAsEnd(nodes.size(), 0);
         for (size_t i = 0; i < nodes.size(); ++i)
             skipAsEnd[i] = nodes[i]->isTransport() || nodes[i]->getName().compare(0, 4, "[PH]") == 0;
-        // Nodes no walk path can start or end at, and why (see TravelWalkSnapClass).
+        // Nodes no walk path can start or end at, and why (see TravelWalkSnapClass). The
+        // simulation does not ask pairs with such a node: the probe can only fail there, and
+        // dozens of doors off the navmesh used up a group's pairs. The listing still shows them.
+        std::vector<uint8> offMesh;
         {
             static char const* const kWhy[] = { "ok", "no navmesh", "no tile", "no polygon within 5 yd", "polygon too far above" };
             uint32 counts[5] = { 0, 0, 0, 0, 0 };
+            offMesh.assign(nodes.size(), 0);
             uint32 listed = 0;
             for (size_t i = 0; i < nodes.size(); ++i)
             {
@@ -3352,6 +3356,7 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                 float nearest = -1.0f, nearestDz = 0.0f;
                 int const why = TravelWalkSnapClass(*nodes[i]->getPosition(), nearest, nearestDz);
                 ++counts[why];
+                offMesh[i] = why ? 1 : 0;
                 if (!why || listed++ >= 150)
                     continue;
                 sLog.outString("TRAVELSNAP map=%u [%s / %s] (%.0f %.0f %.0f) %s; nearest walkable polygon %.1f yd away (%.1f in height), links=%u", mapNodes.first,
@@ -3520,11 +3525,11 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                     std::vector<Pair> pairs;
                     for (size_t i = 0; i < nodes.size(); ++i)
                     {
-                        if (group[i] != g || skipAsEnd[i])
+                        if (group[i] != g || skipAsEnd[i] || offMesh[i])
                             continue;
                         for (size_t j = 0; j < nodes.size(); ++j)
                         {
-                            if (group[j] == g || skipAsEnd[j])
+                            if (group[j] == g || skipAsEnd[j] || offMesh[j])
                                 continue;
                             float const dist = nodes[i]->getPosition()->distance(*nodes[j]->getPosition());
                             if (dist <= kBridgeRadius)
