@@ -64,6 +64,8 @@
 #include "../host/ModuleLog.h"
 
 #include <algorithm>
+#include <mutex>
+#include <fstream>
 #include <cmath>
 #include <chrono>
 #include <ctime>
@@ -163,9 +165,29 @@ TurnSituation TurnSituationOf(::Player* player, PlayerbotAI* ai)
 // One-shot headless RNDBOT scatter using persisted GenericRpg destinations.
 // Fail-closed: any validation miss retains original position. No DB scan,
 // no GenerateTravelNodes, no homebind update.
+// True when the navmesh tile under the point exists on disk. Called after
+// loadMapAndVMap, so an existing tile is loaded by then. Same file name as
+// MMapManager::loadMap: mmaps/<map><gridY><gridX>.mmtile.
+bool HasNavmeshTileFile(ai::WorldPosition const& point)
+{
+    ai::mGridPair const grid = point.getmGridPair();
+    char tile[40];
+    snprintf(tile, sizeof(tile), "mmaps/%03u%02i%02i.mmtile", point.getMapId(), grid.second, grid.first);
+    std::ifstream file(sWorld.GetDataPath() + tile, std::ios::binary);
+    return file.good();
+}
+
 bool IsUsableTeleportPoint(ai::WorldPosition const& point)
 {
-    if (!point.isOverworld() || !point.isValid() || !point.loadMapAndVMap(0))
+    if (!point.isOverworld() || !point.isValid())
+        return false;
+    // Local fix 2026-12-13: MMapManager::loadMap returns false both when a
+    // tile has no navmesh and when the tile is already loaded, and
+    // loadMapAndVMap passes that through when its own "already loaded" probe
+    // misses. That rejected about 95% of otherwise good points, so only
+    // points in tiles nobody had loaded yet could pass. Accept the point when
+    // its tile file exists.
+    if (!point.loadMapAndVMap(0) && !HasNavmeshTileFile(point))
         return false;
 
     // loadMapAndVMap above validates the navmesh; getTerrain and
@@ -205,69 +227,110 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
         return nullptr;
     }
 
-    // Probe a bounded random subset. Destination points can be numerous, and
-    // loading terrain/MMAP for every point would turn login into a world stall.
-    constexpr uint32 maxDestinationAttempts = 32;
-    constexpr uint32 maxPointAttempts = 8;
-    ai::WorldPosition* chosen = nullptr;
-    uint32 destinationAttempts = std::min<uint32>(maxDestinationAttempts, dests.size());
-    // Level window rationale (both bounds, no speculative config):
-    //  Upper +5 from local RpgTravelDestination::IsPossible (destAreaLevel > botLevel+5 => reject) and
-    //   quest level gate (questLevel > botLevel+5 => reject).
-    //  Lower -5 from donor AiPlayerbot.RandomBotTeleLevel=5 window where creature avg satisfies
-    //   botLevel-5 <= creatureLevel <= botLevel (see RandomPlayerbotMgr::PrepareTeleportCache query delta in [0,5])
-    //   and local Grind lower bound approx botLevel-12. Symmetric ±5 is the minimal conservative window
-    //   that prevents both 60->Elwynn and 10->Winterspring mismatches without new config; enforced on
-    //   bounded validated levels (TryGetValidatedAreaLevel: cached + DBC AreaLevel/parent), never via lazy GetAreaLevel/IsLocationLevelValid.
-    int32 botLevel = (int32)bot->GetLevel();
-    for (uint32 destinationAttempt = 0; destinationAttempt < destinationAttempts && !chosen; ++destinationAttempt)
+    // Filter first, then pick (local fix 2026-12-13). The old picker sampled 32
+    // random destinations from the whole world (about 34 points, since most
+    // destinations have one or two). Only about 1 point in 300 fits a bot's ±5
+    // level band and its own side, so about 89% of bots found nothing.
+    // Now every point's bot-independent facts (area, level, capital, enemy-home
+    // per team) are worked out once, a bounded number per call, and cached for
+    // the server run. Each bot then picks from the cached points that fit it,
+    // and only the few picked points get the expensive terrain check.
+    struct CachedPoint
     {
-        ai::TravelDestination* destination = dests[urand(0, static_cast<uint32>(dests.size() - 1))];
-        if (!destination)
-            continue;
+        ai::WorldPosition* point = nullptr;
+        int32 areaLevel = 0;
+        bool usable = false;     // passed the static checks
+        bool capital = false;
+        bool enemyHomeForAlliance = false;
+        bool enemyHomeForHorde = false;
+    };
+    static std::mutex cacheMutex;
+    static std::vector<CachedPoint> cache;
+    static size_t nextUnchecked = 0;
+    static bool cacheBuilt = false;
+    constexpr size_t maxNewPointChecksPerCall = 256;
+    constexpr uint32 maxTerrainChecks = 8;
 
-        auto points = destination->GetPoints();
-        uint32 pointAttempts = std::min<uint32>(maxPointAttempts, points.size());
-        for (uint32 pointAttempt = 0; pointAttempt < pointAttempts; ++pointAttempt)
+    std::lock_guard<std::mutex> lock(cacheMutex);
+    if (!cacheBuilt)
+    {
+        for (ai::TravelDestination* destination : dests)
         {
-            ai::WorldPosition* point = points[urand(0, static_cast<uint32>(points.size() - 1))];
-            if (!point)
+            if (!destination)
                 continue;
-            // Reject unresolved area flag rather than silently using linkedZone fallback
-            // from GetByAreaFlagAndMap. Allow safe parent-zone cached lookup via helper.
-            if (point->getAreaFlag() == 0)
-                continue;
-            AreaTableEntry const* area = point->GetArea();
-            if (!area)
-                continue;
-            uint32 zoneId = area->ZoneId ? area->ZoneId : area->Id;
-            if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
-                (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || PlayerbotAIConfig::IsIsolatedCustomZone(area->Id)))
-                continue;
-            if (ai::IsNoLevellingZone(zoneId))
-                continue;
-            if (point->IsEnemyHomeZoneFor(info.GetTeam()))
-                continue;
-            // Never land a bot among hostile town guards: the hostile-town
-            // death-loop rescue below would otherwise move it into another one.
-            if (sPlayerbotAIConfig.avoidHostileTowns && point->IsGuardedHostileTownFor(bot, 120.0f, false))
-                continue;
-            int32 areaLevel;
-            if (!travelMgr.TryGetValidatedAreaLevel(area->Id, areaLevel))
-                continue;
-            if (!ai::LevelFittingTeleportAllowsZone(areaLevel, botLevel, point->HasAreaFlag(AREA_FLAG_CAPITAL)))
-                continue;
-            if (IsUsableTeleportPoint(*point))
-            {
-                chosen = point;
-                break;
-            }
+            for (ai::WorldPosition* point : destination->GetPoints())
+                if (point)
+                    cache.push_back(CachedPoint{ point });
         }
+        // Shuffle once so the bounded per-call checks cover the world evenly.
+        for (size_t i = cache.size(); i > 1; --i)
+            std::swap(cache[i - 1], cache[urand(0, static_cast<uint32>(i - 1))]);
+        cacheBuilt = true;
+        TB_LOG_DETAIL("TortoiseBots: random teleport point cache: %u points from %u destinations",
+            (uint32)cache.size(), (uint32)dests.size());
+    }
+
+    for (size_t checked = 0; nextUnchecked < cache.size() && checked < maxNewPointChecksPerCall; ++nextUnchecked, ++checked)
+    {
+        CachedPoint& c = cache[nextUnchecked];
+        // Reject unresolved area flag rather than silently using linkedZone fallback.
+        if (c.point->getAreaFlag() == 0)
+            continue;
+        AreaTableEntry const* area = c.point->GetArea();
+        if (!area)
+            continue;
+        uint32 zoneId = area->ZoneId ? area->ZoneId : area->Id;
+        if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
+            (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || PlayerbotAIConfig::IsIsolatedCustomZone(area->Id)))
+            continue;
+        if (ai::IsNoLevellingZone(zoneId))
+            continue;
+        if (!travelMgr.TryGetValidatedAreaLevel(area->Id, c.areaLevel))
+            continue;
+        c.capital = c.point->HasAreaFlag(AREA_FLAG_CAPITAL);
+        c.enemyHomeForAlliance = c.point->IsEnemyHomeZoneFor(ALLIANCE);
+        c.enemyHomeForHorde = c.point->IsEnemyHomeZoneFor(HORDE);
+        c.usable = true;
+    }
+
+    int32 botLevel = (int32)bot->GetLevel();
+    Team const team = info.GetTeam();
+    std::vector<ai::WorldPosition*> candidates;
+    for (size_t i = 0; i < nextUnchecked; ++i)
+    {
+        CachedPoint const& c = cache[i];
+        if (!c.usable)
+            continue;
+        if ((team == ALLIANCE && c.enemyHomeForAlliance) || (team == HORDE && c.enemyHomeForHorde))
+            continue;
+        if (!ai::LevelFittingTeleportAllowsZone(c.areaLevel, botLevel, c.capital))
+            continue;
+        candidates.push_back(c.point);
+    }
+
+    ai::WorldPosition* chosen = nullptr;
+    uint32 terrainChecks = 0;
+    while (!candidates.empty() && terrainChecks < maxTerrainChecks)
+    {
+        size_t pick = urand(0, static_cast<uint32>(candidates.size() - 1));
+        ai::WorldPosition* point = candidates[pick];
+        candidates[pick] = candidates.back();
+        candidates.pop_back();
+        // Never land a bot among hostile town guards: the hostile-town
+        // death-loop rescue below would otherwise move it into another one.
+        if (sPlayerbotAIConfig.avoidHostileTowns && point->IsGuardedHostileTownFor(bot, 120.0f, false))
+            continue;
+        ++terrainChecks;
+        if (IsUsableTeleportPoint(*point))
+            chosen = point;
+        if (chosen)
+            break;
     }
 
     if (!chosen)
     {
-        TB_LOG_DETAIL("TortoiseBots: random teleport no valid overworld point for bot %s level %u", bot->GetName(), bot->GetLevel());
+        TB_LOG_DETAIL("TortoiseBots: random teleport no valid overworld point for bot %s level %u (%u/%u points checked)",
+            bot->GetName(), bot->GetLevel(), (uint32)nextUnchecked, (uint32)cache.size());
         return nullptr;
     }
     return chosen;
@@ -304,6 +367,26 @@ bool TryRandomTeleport(::Player* bot, BotRecord const& record)
     {
         TB_LOG_DETAIL("TortoiseBots: random teleport no AI for bot %s, retaining position", bot->GetName());
         return false;
+    }
+    // Keep a bot where it logged out when that zone already fits its level, or
+    // it is in a capital (local fix 2026-12-13). The docs promise "bots resume
+    // at their saved position on login" and a scatter only for fresh bots, but
+    // this ran on every login; with the picker fixed it would move nearly every
+    // level 10+ bot to a random zone at each restart. Now only bots that are
+    // out of place (new seeds, or a bot that outlevelled its zone) are moved.
+    if (AreaTableEntry const* here = AreaEntry::GetById(bot->GetAreaId()))
+    {
+        AreaTableEntry const* hereZone = here->ZoneId ? AreaEntry::GetById(here->ZoneId) : here;
+        bool const inCapital = (here->Flags & AREA_FLAG_CAPITAL) || (hereZone && (hereZone->Flags & AREA_FLAG_CAPITAL));
+        int32 hereLevel = 0;
+        auto& travelMgr = MaNGOS::Singleton<ai::TravelMgr>::Instance();
+        if (inCapital ||
+            (travelMgr.TryGetValidatedAreaLevel(here->Id, hereLevel) &&
+             ai::LevelFittingTeleportAllowsZone(hereLevel, (int32)bot->GetLevel(), false)))
+        {
+            TB_LOG_DEBUG("TortoiseBots: random teleport skipped, bot %s level %u already fits area %u", bot->GetName(), bot->GetLevel(), here->Id);
+            return false;
+        }
     }
     ai::WorldPosition const* chosen = PickLevelFittingPoint(bot);
     if (!chosen)
