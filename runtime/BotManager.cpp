@@ -2830,7 +2830,7 @@ void BotManager::UpdateBots(uint32_t diff)
             uint64_t profTotalUs = 0;
             std::vector<ai::turnprof::ReportLine> const profLines =
                 ai::turnprof::TakeReport(sPlayerbotAIConfig.turnProfileTop, profTotalUs);
-            TB_LOG_BASIC("TortoiseBots: BOTPROF window totalSelfUs=%llu lines=%u turns=%u",
+            TB_LOG_BASIC("TortoiseBots: BOTPROF window totalSelfUs=%llu lines=%u poolTurns=%u",
                 static_cast<unsigned long long>(profTotalUs), static_cast<uint32_t>(profLines.size()), m_perfTurns);
             for (ai::turnprof::ReportLine const& line : profLines)
                 TB_LOG_BASIC("TortoiseBots: BOTPROF kind=%c calls=%llu selfUs=%llu inclUs=%llu maxUs=%llu name=%s",

@@ -4,7 +4,7 @@
 BOTPROF is the turn profile the module logs with each BOTPERF line while
 AiPlayerbot.TurnProfile = 1 (docs/server/settings/performance.md): for every
 value, trigger and action name, how often it ran and how long it took in the
-window. "Self" time is a name's own time without the timed calls it made, so
+window (all AI turns: pool bots and player-owned bots). "Self" time is a name's own time without the timed calls it made, so
 the self times add up to the whole; the "turn" section's self time is what a
 turn spends outside any value, trigger or action.
 
@@ -23,7 +23,7 @@ import sys
 from datetime import datetime
 
 STAMP = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})")
-WINDOW = re.compile(r"BOTPROF window totalSelfUs=(\d+) lines=(\d+) turns=(\d+)")
+WINDOW = re.compile(r"BOTPROF window totalSelfUs=(\d+) lines=(\d+) (?:poolTurns|turns)=(\d+)")
 LINE = re.compile(r"BOTPROF kind=(\w) calls=(\d+) selfUs=(\d+) inclUs=(\d+) maxUs=(\d+) name=(.*)$")
 KINDS = {"V": "value", "T": "trigger", "A": "action", "S": "section"}
 

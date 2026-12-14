@@ -15,11 +15,13 @@
 // per call; the name is looked up once per object and then kept in the
 // object (AiNamedObject::turnProfSlot).
 //
-// World-thread only: a call from any other thread is not timed. The state is
+// World-thread only: a call from any other thread is not timed (the on flag
+// and the owner are atomic, so such a call may safely ask). The state is
 // module-global (inline), touched only by the thread BotManager names in
 // Begin().
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <string>
@@ -71,8 +73,10 @@ struct Frame
 
 struct State
 {
-    bool on = false;
-    std::thread::id owner;
+    // Read by any thread that calculates a value (async travel planning,
+    // packets handed over off the world thread), written by the world thread.
+    std::atomic<bool> on{false};
+    std::atomic<std::thread::id> owner{std::thread::id()};
     // Slot 0 is "not resolved yet"; real slots start at 1.
     std::vector<Slot> slots = std::vector<Slot>(1);
     std::unordered_map<std::string, uint16_t> index;
@@ -120,15 +124,17 @@ inline uint16_t Resolve(Kind kind, std::string const& name)
 inline void Begin(bool on)
 {
     State& state = GetState();
-    state.on = on;
-    state.owner = std::this_thread::get_id();
+    std::thread::id const self = std::this_thread::get_id();
+    if (state.owner.load(std::memory_order_relaxed) != self)
+        state.owner.store(self, std::memory_order_relaxed);
     state.depth = 0;
+    state.on.store(on, std::memory_order_relaxed);
 }
 
 // Called by BotManager when the pass ends, so nothing outside it is timed.
 inline void End()
 {
-    GetState().on = false;
+    GetState().on.store(false, std::memory_order_relaxed);
 }
 
 inline bool Enter(uint16_t slot)
@@ -165,7 +171,8 @@ inline void Leave()
 inline bool Active()
 {
     State const& state = GetState();
-    return state.on && std::this_thread::get_id() == state.owner;
+    return state.on.load(std::memory_order_relaxed) &&
+        std::this_thread::get_id() == state.owner.load(std::memory_order_relaxed);
 }
 
 // Times one call of a named AI object (value, trigger, action). The object
@@ -176,7 +183,7 @@ public:
     template <class Object>
     ObjectScope(Object* object, Kind kind)
     {
-        if (!GetState().on || !Active())
+        if (!Active())
             return;
         if (!object->turnProfSlot)
             object->turnProfSlot = Resolve(kind, object->getName());
@@ -200,7 +207,7 @@ class SectionScope
 public:
     SectionScope(uint16_t& slot, char const* name)
     {
-        if (!GetState().on || !Active())
+        if (!Active())
             return;
         if (!slot)
             slot = Resolve(KIND_SECTION, name);

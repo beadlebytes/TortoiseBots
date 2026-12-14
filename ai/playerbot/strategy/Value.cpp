@@ -57,8 +57,12 @@ Unit* UnitCalculatedValue::Get()
     {
         lastCheckTime = now;
 
-        // E2E green: PerformanceMonitor stub
-        value = Calculate();
+        // Own refresh check, so the turn profile is hooked here as well as in
+        // CalculatedValue::Refresh (every Unit* target value comes this way).
+        {
+            turnprof::ObjectScope profile(this, turnprof::KIND_VALUE);
+            value = Calculate();
+        }
         m_guid = value ? value->GetObjectGuid() : ObjectGuid();
         return value;
     }
