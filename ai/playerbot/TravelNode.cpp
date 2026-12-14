@@ -1698,7 +1698,7 @@ TravelNode* TravelNodeMap::getNode(WorldPosition pos, std::vector<WorldPosition>
     return NULL;
 }
 
-TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Unit* unit)
+TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Unit* unit, std::unordered_set<TravelNode*>* reached)
 {
     static uint16_t profSlot = 0;
     ai::turnprof::SectionScope profSection(profSlot, "route node search");
@@ -1884,6 +1884,12 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
     std::push_heap(open.begin(), open.end(), openLess);
     startStub->open = true;
 
+    // What a link refuses a bot for is the same wherever the search comes from, with two
+    // exceptions: a flight the bot cannot pay with the gold left on the way it came, and a node
+    // with no known way to the goal's map. Only a search that met neither has got to the same
+    // nodes as a search for any other goal would.
+    uint32 goalDependentRefusals = 0;
+
     while (!open.empty())
     {
         std::pop_heap(open.begin(), open.end(), openLess); // pop the entry with minimal f
@@ -1925,7 +1931,12 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
             float linkCost = link.second->getCost(costContext, currentNode->currentGold);
 
             if (linkCost <= 0)
+            {
+                if (bot && link.second->getPathType() == TravelNodePathType::flightPath && !bot->IsTaxiCheater() &&
+                    link.second->getPrice() > currentNode->currentGold)
+                    ++goalDependentRefusals;
                 continue;
+            }
 
             if (bot)
             {
@@ -1944,7 +1955,10 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
             float distance = childNode->dataNode->fDist(goal);
 
             if (distance == FLT_MAX)
+            {
+                ++goalDependentRefusals;
                 continue;
+            }
 
             h = distance / unitSpeed;
             f = g + h; // compute f(n')
@@ -1968,6 +1982,19 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
 
     {
         ai::turnprof::SectionScope profCount(profEndSlots[3], profEndNames[3]);
+    }
+    if (reached)
+    {
+        static uint16_t profKeptSlots[2] = { 0, 0 };
+        bool const sameForAnyGoal = goalDependentRefusals == 0;
+        ai::turnprof::SectionScope profCount(profKeptSlots[sameForAnyGoal ? 1 : 0],
+            sameForAnyGoal ? "count node search reach kept" : "count node search reach not kept");
+        if (sameForAnyGoal)
+        {
+            for (auto const& stub : m_stubs)
+                if (std::find(portNodes.begin(), portNodes.end(), stub.first) == portNodes.end())
+                    reached->insert(stub.first);
+        }
     }
     sLog.outDetail("TortoiseBots: Travel route unreachable from '%s' to '%s': open list exhausted",
         start->getName().c_str(), goal->getName().c_str());
@@ -2142,6 +2169,14 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
     std::vector<TravelNode*> badStartNodes, badEndNodes;
     uint32 noRouteCombos = 0;
 
+    // A node search that runs out has been to every node this bot can get to from its start node
+    // (3,845 of 11,842 searches in run R25, 2026-12-14 14:45: the reach table counts every kind
+    // of link, the search refuses those this bot cannot use). The same start node is asked again
+    // for each end node below, so what such a search got to is kept for this one call, and an end
+    // node that is not in it is not searched for. Same bot, same moment: nothing it depends on
+    // changes in between. Kept only when the set is the same for any goal (see the search).
+    std::unordered_map<TravelNode*, std::unordered_set<TravelNode*>> knownReach;
+
     profStretch.Next(profWalkSlot, "route start walk");
 
     //Cycle over the combinations of these 5 nodes.
@@ -2158,13 +2193,28 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
 
             float maxStartDistance = startNode->IsTransport() ? 20.0f : TRAVEL_WALK_LEG_REACH_YD;
 
-            TravelNodeRoute route = getRoute(startNode, endNode, unit);
+            if (!transportEntry)
+            {
+                auto const known = knownReach.find(startNode);
+                if (known != knownReach.end() && !known->second.count(endNode))
+                {
+                    static uint16_t profSkipSlot = 0;
+                    ai::turnprof::SectionScope profCount(profSkipSlot, "count node search skipped known unreachable");
+                    ++noRouteCombos;
+                    continue;
+                }
+            }
+
+            std::unordered_set<TravelNode*> reachedNodes;
+            TravelNodeRoute route = getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes);
 
             if (transportEntry)
                 return route;
 
             if (route.isEmpty())
             {
+                if (!reachedNodes.empty())
+                    knownReach[startNode] = std::move(reachedNodes);
                 ++noRouteCombos;
                 continue;
             }
