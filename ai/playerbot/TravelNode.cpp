@@ -3253,7 +3253,7 @@ bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& end
 uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save, std::unordered_map<TravelNode*, uint32> const& storeIds, bool storeRewritePending)
 {
     constexpr float kMaxSwim = 300.0f;       // a bridge with more swimming than this is left out
-    uint32 savedRows = 0, savedPoints = 0;
+    uint32 savedRows = 0, savedPoints = 0, madeLinks = 0;
     FILE* bridgeFile = nullptr;
     if (save)
     {
@@ -3340,6 +3340,13 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                 TravelNodePathType const type = link.second->getPathType();
                 if (type == TravelNodePathType::flightPath || type == TravelNodePathType::teleportSpell)
                     continue;
+                // Not by way of another map. After the first save (2026-12-14 14:03) Arathi and the
+                // Hinterlands counted as joined to the rest of the Eastern Kingdoms, but only by the
+                // Revantusk ship to Kalimdor and a zeppelin back (119 links to Loch Modan): they
+                // were one piece, so no walk bridge to Hillsbrad or the Wetlands was ever asked.
+                // A boat or lift that stays on the map still joins (Feathermoon, Thunder Bluff).
+                if (link.first->getMapId() != allNodes[i]->getMapId())
+                    continue;
                 auto it = indexOf.find(link.first);
                 if (it == indexOf.end() || seen[it->second])
                     continue;
@@ -3383,7 +3390,7 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                 route.toReach = std::max(route.toReach, mutual[it->second]);
             }
         }
-        sLog.outString("TRAVELTRANSPORT %u transport links in %u vehicle and zone pairs (reach = nodes joined both ways without flight paths and spells, of %u)",
+        sLog.outString("TRAVELTRANSPORT %u transport links in %u vehicle and zone pairs (reach = nodes of its own map joined both ways without flight paths and spells, of %u in all)",
             transportLinks, (uint32)routes.size(), (uint32)allNodes.size());
         for (auto& route : routes)
             sLog.outString("TRAVELTRANSPORT %s links=%u reach from=%u to=%u", route.first.c_str(), route.second.links,
@@ -3468,7 +3475,7 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
         for (size_t k = 0; k < pieceSize.size(); ++k)
             if (pieceSize[k] > pieceSize[mainPiece])
                 mainPiece = static_cast<int>(k);
-        sLog.outString("TRAVELBRIDGE map=%u nodes=%u pieces=%u without flight paths and spells (%u with every kind of link) main piece=%u nodes (the listing below adds nothing)",
+        sLog.outString("TRAVELBRIDGE map=%u nodes=%u pieces=%u without flight paths, spells and ways over another map (%u with every kind of link) main piece=%u nodes (the listing below adds nothing)",
             mapNodes.first, (uint32)nodes.size(), (uint32)pieceSize.size(), allLinkPieces, pieceSize[mainPiece]);
 
         uint32 piecesBridged = 0, piecesBridgedBothWays = 0, piecesNoBridge = 0;
@@ -3719,6 +3726,7 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                                     (uint32)levels[0], (uint32)levels[1], (uint32)levels[2]);
                                 mapSavedLines.push_back(line);
                                 ++mapRows;
+                                ++madeLinks;
                                 mapPoints += static_cast<uint32>(saved.size());
                             }
                         }
@@ -3804,7 +3812,7 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
     if (save)
         sLog.outString("TRAVELBRIDGE SAVED %u link rows and %u path points. Set AiPlayerbot.TravelGraphBridge back to 0.", savedRows, savedPoints);
     sLog.outString("TRAVELBRIDGE %s took %u s", save ? "saving run" : "dry run", (WorldTimer::getMSTime() - startMs) / 1000);
-    return savedRows;
+    return madeLinks; // links now in the graph, saved or not: the caller works the reach out again
 }
 } // namespace
 
