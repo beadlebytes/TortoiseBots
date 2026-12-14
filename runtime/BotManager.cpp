@@ -149,7 +149,9 @@ TravelTurnSpot TravelTurnStatus(PlayerbotAI* ai)
 // (BotTurnScheduler.h). Takes the FindPlayerNotInWorld lookup, so a bot
 // mid-teleport is still seen; no player at all (logging in/out) waits as Normal.
 // The AI's combat state counts as combat too (one member read; ai may be null).
-TurnSituation TurnSituationOf(::Player* player, PlayerbotAI* ai)
+// passiveAllowed: passive sleep is on and no real player is within wake range;
+// the bot is then passive when the activity gate ran its last turn as minimal.
+TurnSituation TurnSituationOf(::Player* player, PlayerbotAI* ai, bool passiveAllowed)
 {
     if (!player)
         return TurnSituation::Normal;
@@ -159,6 +161,7 @@ TurnSituation TurnSituationOf(::Player* player, PlayerbotAI* ai)
     facts.coreCombat = player->IsInCombat();
     facts.aiCombat = ai && ai->GetState() == BotState::BOT_STATE_COMBAT;
     facts.battleground = player->InBattleGround();
+    facts.passive = passiveAllowed && ai && ai->LastTurnWasMinimal();
     return TurnSituationFrom(facts);
 }
 
@@ -2542,7 +2545,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         travelBefore.target == travelAfter.target,
                         travelAfter.edge == TravelTurnEdge::Expired))
                     aiDelayMs = 0;
-                entry.turnSituation = TurnSituationOf(sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid), stepAi);
+                entry.turnSituation = TurnSituationOf(sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid), stepAi, entry.passiveAllowed);
                 entry.turnDueMs = TurnNextDueMs(WorldTimer::getMSTime(), aiDelayMs, entry.turnSituation);
             }
 
@@ -2607,6 +2610,11 @@ void BotManager::UpdateBots(uint32_t diff)
     float const statYd = nearYd > 0.0f ? nearYd : kPerfNearYd;
     float const nearSq = statYd * statYd;
     uint32_t realPlayers = 0;
+    // Passive sleep: a real player within this range keeps a bot out of it,
+    // and walking into range wakes a sleeping bot at once.
+    bool const passiveSleep = sPlayerbotAIConfig.poolPassiveSleep;
+    float const wakeYd = sPlayerbotAIConfig.poolPassiveWakeYd;
+    float const wakeSq = wakeYd * wakeYd;
     std::unordered_map<uint32_t, std::vector<NearPlayerSpot>> nearByMap;
     {
         for (auto const& sessionPair : sWorld.GetAllSessions())
@@ -2623,7 +2631,7 @@ void BotManager::UpdateBots(uint32_t diff)
             ++realPlayers;
         }
     }
-    auto BotNearRealPlayer = [&nearByMap, nearSq](::Player* bot) -> bool
+    auto BotNearRealPlayer = [&nearByMap](::Player* bot, float nearSq) -> bool
     {
         if (!bot || !bot->IsInWorld() || nearSq <= 0.0f)
             return false;
@@ -2647,6 +2655,7 @@ void BotManager::UpdateBots(uint32_t diff)
 
 
     uint32_t const turnNowMs = WorldTimer::getMSTime();
+    uint32_t passiveBots = 0;
     m_dueTurns.clear();
     for (uint32_t guidLow : poolGuids)
     {
@@ -2654,17 +2663,33 @@ void BotManager::UpdateBots(uint32_t diff)
         if (it == m_bots.end() || it->second.record.lifecycle != BotLifecycle::InWorld)
             continue;
         BotEntry& entry = it->second;
-        TurnSituation const situation = TurnSituationOf(sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid),
-            entry.aiAdapter ? entry.aiAdapter->GetAI() : nullptr);
+        ::Player* poolBot = sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid);
+        PlayerbotAI* poolAi = entry.aiAdapter ? entry.aiAdapter->GetAI() : nullptr;
+        // A bot not in the world yet (logging in, mid-teleport) is never
+        // passive: nothing is known about who can see it.
+        entry.passiveAllowed = passiveSleep && poolBot && poolBot->IsInWorld() &&
+            !BotNearRealPlayer(poolBot, wakeSq);
+        TurnSituation const situation = TurnSituationOf(poolBot, poolAi, entry.passiveAllowed);
         if (situation != entry.turnSituation || entry.turnDueMs == 0)
         {
+            // Going passive only lengthens the wait; every other change
+            // (and a bot never scheduled yet) is due at once.
+            if (entry.turnDueMs == 0 || TurnSituationChangeMakesDue(entry.turnSituation, situation))
+                entry.turnDueMs = turnNowMs;
             entry.turnSituation = situation;
+        }
+        if (situation == TurnSituation::Passive)
+            ++passiveBots;
+        // A chat order wakes a sleeping bot. Consumed every pass, so an order
+        // to a bot that was due anyway leaves nothing behind.
+        if (poolAi && poolAi->ConsumeTurnWake() && !TurnIsDue(turnNowMs, entry.turnDueMs))
+        {
             entry.turnDueMs = turnNowMs;
+            ++m_perfChatWakes;
         }
         if (TurnIsDue(turnNowMs, entry.turnDueMs))
         {
-            ::Player* poolBot = sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid);
-            bool const nearNow = BotNearRealPlayer(poolBot);
+            bool const nearNow = BotNearRealPlayer(poolBot, nearSq);
             m_dueTurns.push_back({guidLow, entry.turnDueMs, situation, nearYd > 0.0f && nearNow, nearNow});
         }
     }
@@ -2703,6 +2728,8 @@ void BotManager::UpdateBots(uint32_t diff)
         m_perfWaitAll.Add(lateMs);
         if (turn.situation == TurnSituation::Combat)
             m_perfWaitCombat.Add(lateMs);
+        else if (turn.situation == TurnSituation::Passive)
+            ++m_perfPassiveTurns;
         (turn.nearForStats ? m_perfWaitNear : m_perfWaitFar).Add(lateMs);
         updateOneBot(turn.guidLow);
         ++poolProcessed;
@@ -2758,7 +2785,7 @@ void BotManager::UpdateBots(uint32_t diff)
         uint32_t const keepoutScans = ai::PossibleTriggersValue::hazardSnapshotRefreshCount.exchange(0, std::memory_order_relaxed);
         // Lookups due a refresh after the world update's refresh budget was spent (stale reuse or live list only).
         uint32_t const keepoutBudgetMiss = ai::PossibleTriggersValue::hazardSnapshotBudgetMissCount.exchange(0, std::memory_order_relaxed);
-        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u",
+        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u chatWakes=%u",
             static_cast<unsigned long long>(m_perfPassUsSum / m_perfPassCount),
             playerBots, ownedAccountBots, masterBots, poolBots, poolProcessed,
             static_cast<uint32_t>(m_dueTurns.size()), budgetHit ? 1u : 0u,
@@ -2778,7 +2805,8 @@ void BotManager::UpdateBots(uint32_t diff)
             static_cast<uint32_t>(m_perfDueSum / m_perfPassCount),
             static_cast<uint32_t>(m_perfUnservedSum / m_perfPassCount),
             static_cast<uint32_t>(m_perfNearUnservedSum / m_perfPassCount),
-            m_perfUnservedLateMsMax);
+            m_perfUnservedLateMsMax,
+            passiveBots, m_perfPassiveTurns, m_perfChatWakes);
         m_perfPassUsSum = 0;
         m_perfPassUsMax = 0;
         m_perfPassCount = 0;
@@ -2799,6 +2827,8 @@ void BotManager::UpdateBots(uint32_t diff)
         m_perfUnservedSum = 0;
         m_perfNearUnservedSum = 0;
         m_perfUnservedLateMsMax = 0;
+        m_perfPassiveTurns = 0;
+        m_perfChatWakes = 0;
     }
 
     // Cumulative action-count snapshot every 5 minutes of tick time. The dump

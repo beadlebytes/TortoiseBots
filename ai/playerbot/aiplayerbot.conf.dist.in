@@ -3727,6 +3727,15 @@ AiPlayerbot.PremadeSpecLink.11.2.60 = 5002012--5050013355213521
 #       queue, added to CombatTickBudgetUs (the two make one budget).
 #       0 = no budget at all (every due bot runs).
 #       Values below 1000 are raised to 1000; 100000 is the ceiling.
+#   PoolPassiveSleep: 1 (the default) lets a pool bot that the activity gate
+#       runs as inactive (DisableActivityPriorities = 0: nobody near, nothing
+#       forcing it active) wait its own PassiveDelay, up to 10 s, for its next
+#       turn instead of 3 s. Combat, death, a teleport, a chat order or a real
+#       player coming within PoolPassiveWakeYd wake it at once. 0 = every bot
+#       out of combat is looked at every 3 s at the latest, as before. Has no
+#       effect while DisableActivityPriorities = 1 (no bot is inactive then).
+#   PoolPassiveWakeYd: yards around a real player (same map and instance)
+#       inside which no pool bot sleeps passively. Default 200.
 #   PoolNearPlayerYd: yards around a real player whose pool bots run ahead of
 #       the rest when the budget cuts the pass (same map and instance).
 #       0 turns the preference off (the default): every bot is equally late,
@@ -3759,6 +3768,8 @@ AiPlayerbot.PremadeSpecLink.11.2.60 = 5002012--5050013355213521
 # "TortoiseBots: BOTPERF ..." log line every ~30 s (LogLevel 1 or higher).
 AiPlayerbot.PoolTickBudgetUs = 22000
 AiPlayerbot.PoolNearPlayerYd = 0
+AiPlayerbot.PoolPassiveSleep = 1
+AiPlayerbot.PoolPassiveWakeYd = 200
 AiPlayerbot.PoolBudgetWhenTickOverMs = 0
 AiPlayerbot.CombatTickBudgetUs = 15000
 AiPlayerbot.TargetWorldTickMs = 100

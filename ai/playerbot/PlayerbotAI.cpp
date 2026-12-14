@@ -3053,6 +3053,10 @@ void PlayerbotAI::HandleCommand(uint32 type, const std::string& text, Player& fr
     if (type == CHAT_MSG_SYSTEM)
         return;
 
+    // An order wakes a pool bot that is sleeping its passive delay, so it
+    // answers on the next tick (runtime/BotTurnScheduler.h).
+    RequestTurnWake();
+
     // `.bot why`: an order this bot received (whisper/party/raid chat,
     // run-leader or commander included), recorded for the trace.
     TortoiseBots::WhyTraceService::Instance().NoteOrder(this, &fromPlayer, filtered);
@@ -3419,6 +3423,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
     }
 
     bool minimal = !AllowActivity();
+    lastTurnWasMinimal = minimal;
 
     // Live attacker snapshot for the deaths.csv 'adds' column (telemetry
     // fix): the victim-filtered "all targets" loop at death time sees an

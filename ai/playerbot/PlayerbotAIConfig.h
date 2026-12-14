@@ -1392,6 +1392,13 @@ public:
     // of the rest when the budget cuts the pass. 0 (the default) keeps every bot
     // equally late.
     float poolNearPlayerYd = 0.0f;
+    // Passive sleep (BotTurnScheduler.h): a pool bot whose last turn the
+    // activity gate ran as minimal, with no real player within
+    // poolPassiveWakeYd, may wait its own passive delay (up to 10 s) for the
+    // next turn instead of the 3 s cap. Combat, death, a teleport, a real
+    // player coming within range or a chat order wake it at once.
+    bool poolPassiveSleep = true;
+    float poolPassiveWakeYd = 200.0f;
     uint32 poolBudgetWhenTickOverMs = 0;
     uint32 combatTickBudgetUs = 15000;
     // Self-tuning tick budget: when nonzero, a controller moves the effective

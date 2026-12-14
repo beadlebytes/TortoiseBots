@@ -114,6 +114,55 @@ static void TestOrderIsRelativeToTolerance()
     CHECK(wrapped[0].guidLow == 8);
 }
 
+static void TestPassiveSleepsLongerAndWakesOnChange()
+{
+    // A passive bot keeps the delay its AI asked for up to 10 s; a normal
+    // one is still capped at 3 s.
+    CHECK(TurnMaxWaitMs(TurnSituation::Passive) == 10000);
+    CHECK(TurnNextDueMs(1000, 10000, TurnSituation::Passive) == 11000);
+    CHECK(TurnNextDueMs(1000, 60000, TurnSituation::Passive) == 11000);
+    CHECK(TurnNextDueMs(1000, 500, TurnSituation::Passive) == 1500);
+    CHECK(TurnNextDueMs(1000, 10000, TurnSituation::Normal) == 4000);
+
+    // Passive is the least urgent fact: anything else overrides it.
+    TurnFacts facts;
+    facts.passive = true;
+    CHECK(TurnSituationFrom(facts) == TurnSituation::Passive);
+    facts.battleground = true;
+    CHECK(TurnSituationFrom(facts) == TurnSituation::Battleground);
+    facts.coreCombat = true;
+    CHECK(TurnSituationFrom(facts) == TurnSituation::Combat);
+    facts.alive = false;
+    CHECK(TurnSituationFrom(facts) == TurnSituation::Dead);
+    facts.teleporting = true;
+    CHECK(TurnSituationFrom(facts) == TurnSituation::Teleport);
+
+    // Waking: a passive bot pulled into combat, killed, or walked up to by a
+    // real player (passive -> normal) is due at once. Going passive never
+    // grants a turn, and no change is no wake.
+    CHECK(TurnSituationChangeMakesDue(TurnSituation::Passive, TurnSituation::Combat));
+    CHECK(TurnSituationChangeMakesDue(TurnSituation::Passive, TurnSituation::Dead));
+    CHECK(TurnSituationChangeMakesDue(TurnSituation::Passive, TurnSituation::Normal));
+    CHECK(TurnSituationChangeMakesDue(TurnSituation::Combat, TurnSituation::Normal));
+    CHECK(!TurnSituationChangeMakesDue(TurnSituation::Normal, TurnSituation::Passive));
+    CHECK(!TurnSituationChangeMakesDue(TurnSituation::Combat, TurnSituation::Passive));
+    CHECK(!TurnSituationChangeMakesDue(TurnSituation::Passive, TurnSituation::Passive));
+    CHECK(!TurnSituationChangeMakesDue(TurnSituation::Normal, TurnSituation::Normal));
+
+    // Under load a passive bot is the most patient: equally overdue in ms,
+    // the normal bot runs first, and a passive bot left waiting still climbs.
+    std::vector<DueTurn> due;
+    due.push_back({1, 1000, TurnSituation::Passive});
+    due.push_back({2, 1000, TurnSituation::Normal});
+    OrderDueTurns(due, 4000);
+    CHECK(due[0].guidLow == 2);
+    due.clear();
+    due.push_back({1, 1000, TurnSituation::Passive});   // 30 s late: 3x its cap
+    due.push_back({2, 28000, TurnSituation::Normal});   // 3 s late: 1x its cap
+    OrderDueTurns(due, 31000);
+    CHECK(due[0].guidLow == 1);
+}
+
 static void TestNearPlayerRunsFirstWithoutStarving()
 {
     // Near beats far even when the far bot is later: a just-due near bot
@@ -336,6 +385,7 @@ int main()
     TestAiCombatCountsAsCombat();
     TestDueSurvivesClockWrap();
     TestOrderIsRelativeToTolerance();
+    TestPassiveSleepsLongerAndWakesOnChange();
     TestNearPlayerRunsFirstWithoutStarving();
     TestArrivalMakesDueAtOnce();
     TestCompletionMakesDueAtOnce();

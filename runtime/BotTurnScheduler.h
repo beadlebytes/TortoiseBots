@@ -5,7 +5,12 @@
 // One rule instead of special passes. After each AI turn a bot is due again
 // when its own AI asked to think next (reaction delay, GCD, cast time, move
 // duration), but never later than its situation allows: in combat 400 ms,
-// dead or in a battleground 1 s, anything else 3 s. A change of situation
+// dead or in a battleground 1 s, anything else 3 s - except a passive bot,
+// which may sleep 10 s. Passive means the activity gate ran the bot's last
+// turn as a minimal one (PlayerbotAI::AllowActivity said no: nobody to see
+// it, nothing forcing it active) and no real player is within wake range.
+// Such a bot asks for its passive delay itself; capping it at 3 s only made
+// it poll three times as often as it wanted. A change of situation
 // (pulled into combat, died, started a teleport) makes the bot due at once,
 // and so does arriving at the travel target (see TravelArrivalMakesDueAtOnce:
 // only the walk-to-work edge counts, never a failed move or a re-pick).
@@ -30,6 +35,7 @@ namespace TortoiseBots
 // Most urgent last, so a larger value never waits longer.
 enum class TurnSituation : uint8_t
 {
+    Passive,
     Normal,
     Battleground,
     Dead,
@@ -48,9 +54,13 @@ struct TurnFacts
     bool coreCombat = false;
     bool aiCombat = false;
     bool battleground = false;
+    // The bot's last turn ran minimal (activity gate) and no real player is
+    // within wake range. Set by the caller only when passive sleep is on.
+    bool passive = false;
 };
 
 // Most urgent fact wins: teleport, then dead, then combat, then battleground.
+// Passive is the least urgent: any of the above overrides it.
 inline TurnSituation TurnSituationFrom(TurnFacts const& facts)
 {
     if (facts.teleporting)
@@ -61,6 +71,8 @@ inline TurnSituation TurnSituationFrom(TurnFacts const& facts)
         return TurnSituation::Combat;
     if (facts.battleground)
         return TurnSituation::Battleground;
+    if (facts.passive)
+        return TurnSituation::Passive;
     return TurnSituation::Normal;
 }
 
@@ -73,9 +85,19 @@ inline uint32_t TurnMaxWaitMs(TurnSituation situation)
         case TurnSituation::Combat:       return 400;  // reactions run between GCDs and casts
         case TurnSituation::Dead:         return 1000; // release, corpse run, revive steps
         case TurnSituation::Battleground: return 1000; // objectives and flags move fast
+        case TurnSituation::Passive:      return 10000; // the AI's own passive delay
         case TurnSituation::Normal:       break;
     }
     return 3000;
+}
+
+// A change of situation makes a bot due at once, so a fight, a death or a
+// real player walking up never waits out the old cap. Going passive is the
+// one change that does not: it is a reason to wait longer, and the bot's
+// due time already set stays in force.
+inline bool TurnSituationChangeMakesDue(TurnSituation before, TurnSituation now)
+{
+    return before != now && now != TurnSituation::Passive;
 }
 
 // Wrap-safe: the world clock wraps after ~49 days of uptime.

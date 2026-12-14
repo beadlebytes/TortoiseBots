@@ -105,6 +105,9 @@ struct BotEntry
     // situation makes the bot due at once.
     uint32_t turnDueMs = 0;
     TurnSituation turnSituation = TurnSituation::Normal;
+    // No real player within PoolPassiveWakeYd at this pass's scan: the bot
+    // may be scheduled as passive (read by the turn that follows the scan)
+    bool passiveAllowed = false;
     BotEntry() = default;
     ~BotEntry();
     BotEntry(BotEntry&&) = default;
@@ -311,6 +314,10 @@ private:
     uint64_t m_perfUnservedSum = 0;
     uint64_t m_perfNearUnservedSum = 0;
     uint32_t m_perfUnservedLateMsMax = 0;
+    // Same window: turns served to passive (sleeping) bots, and wakes a chat
+    // order or a real player coming within range forced.
+    uint32_t m_perfPassiveTurns = 0;
+    uint32_t m_perfChatWakes = 0;
     // Action-count snapshot cadence: cumulative per-(class, action) CSV dump
     // every 5 minutes of tick time (AiPlayerbot.ActionCountsLog only).
     uint32_t m_actionCountsElapsedMs = 0;

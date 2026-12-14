@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "PlayerbotAIBase.h"
 #include "strategy/AiObjectContext.h"
 #include "strategy/ReactionEngine.h"
@@ -791,6 +792,14 @@ public:
     std::pair<uint32,uint32> GetPriorityBracket(ActivePiorityType type);
     bool AllowActive(ActivityType activityType);
     bool AllowActivity(ActivityType activityType = ALL_ACTIVITY, bool checkNow = false);
+    // Pool turn scheduling (runtime/BotTurnScheduler.h). Whether the activity
+    // gate ran this bot's last engine turn as a minimal one: such a bot may
+    // sleep its passive delay. And a one-shot wake request, set when a chat
+    // order arrives so a sleeping bot answers on the next tick instead of
+    // after its sleep; atomic because chat can be handled off the world thread.
+    bool LastTurnWasMinimal() const { return lastTurnWasMinimal; }
+    void RequestTurnWake() { turnWakeRequested.store(true, std::memory_order_relaxed); }
+    bool ConsumeTurnWake() { return turnWakeRequested.exchange(false, std::memory_order_relaxed); }
 
     bool HasCheat(BotCheatMask mask) const;
     BotCheatMask GetCheat() { return cheatMask; }
@@ -1169,6 +1178,8 @@ protected:
     std::pair<ChatMsg, time_t> currentChat;
     static std::set<std::string> unsecuredCommands;
     bool allowActive[MAX_ACTIVITY_TYPE];
+    bool lastTurnWasMinimal = false;
+    std::atomic<bool> turnWakeRequested{false};
     time_t allowActiveCheckTimer[MAX_ACTIVITY_TYPE];
     bool explicitActivityOverride = false;
     bool inCombat = false;

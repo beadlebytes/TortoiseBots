@@ -118,6 +118,9 @@ def summarise(path, from_min, to_min):
         "unserved_per_tick": weighted(picked, "unservedAvg", "ticks"),
         "near_unserved_per_tick": weighted(picked, "nearUnservedAvg", "ticks"),
         "unserved_wait_max_ms": worst(picked, "unservedLateMaxMs"),
+        "passive_bots": median(picked, "passiveBots"),
+        "passive_turns_per_s": (total(picked, "passiveTurns") / seconds) if total(picked, "passiveTurns") is not None else None,
+        "chat_wakes": total(picked, "chatWakes"),
     }
     due = row["due_per_tick"]
     unserved = row["unserved_per_tick"]
@@ -152,6 +155,9 @@ LABELS = [
     ("near_unserved_per_tick", "Near a real player: unserved per tick", "{:.1f}"),
     ("far_wait_avg_ms", "Far from players: wait average (ms)", "{:.0f}"),
     ("far_wait_p95_ms", "Far from players: wait p95 (ms)", "{:.0f}"),
+    ("passive_bots", "Passive (sleeping) bots", "{:.0f}"),
+    ("passive_turns_per_s", "Passive bot turns per second", "{:.1f}"),
+    ("chat_wakes", "Sleeping bots woken by a chat order", "{:.0f}"),
 ]
 
 

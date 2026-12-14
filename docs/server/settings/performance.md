@@ -24,6 +24,8 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.ForceActiveWhenNearPlayer`](#aiplayerbotforceactivewhennearplayer) | `0` | Forces bots within human visibility range to remain fully active. |
 | [`AiPlayerbot.PoolTickBudgetUs`](#aiplayerbotpooltickbudgetus) | `22000` | Microsecond time budget per world tick for processing pool bots. |
 | [`AiPlayerbot.PoolNearPlayerYd`](#aiplayerbotpoolnearplayeryd) | `0` | Yards around a real player whose pool bots run first when the budget cuts (off by default). |
+| [`AiPlayerbot.PoolPassiveSleep`](#aiplayerbotpoolpassivesleep) | `1` | Inactive pool bots wait their passive delay (up to 10 s) instead of 3 s; woken by combat, orders or a nearby player. |
+| [`AiPlayerbot.PoolPassiveWakeYd`](#aiplayerbotpoolpassivewakeyd) | `200` | Yards around a real player inside which no pool bot sleeps passively. |
 | [`AiPlayerbot.PoolBudgetWhenTickOverMs`](#aiplayerbotpoolbudgetwhentickoverms) | `0` | World tick latency threshold in milliseconds where budgets engage. |
 | [`AiPlayerbot.TargetWorldTickMs`](#aiplayerbottargetworldtickms) | `100` | Target world tick duration used by the self-tuning budget controller. |
 | [`AiPlayerbot.ValueRefreshAtInterval`](#aiplayerbotvaluerefreshatinterval) | `0` | Refreshes cached AI sensory values at full intervals to reduce CPU usage. |
@@ -122,6 +124,32 @@ Costs nothing measurable: player spots per map are cached once per tick and the 
 Off by default: with it off every bot is equally late, so distant bots act as smoothly as the ones you see. Turn it on (for example `80`) only for a large pool on a machine that cannot keep up; bots outside the radius then wait longer. If bots still feel slow, raise `PoolTickBudgetUs` first or run fewer bots.
 
 </details>
+### `AiPlayerbot.PoolPassiveSleep`
+Lets inactive pool bots wait their own passive delay for the next turn instead of being looked at every 3 seconds.
+**Default:** `1` · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+With activity throttling on (`DisableActivityPriorities = 0`), a bot the activity gate runs as inactive asks to think again after `AiPlayerbot.PassiveDelay` (10 s). The turn queue used to cap every out-of-combat bot at 3 s, so those bots took about three times the turns they asked for, and those turns came out of the same budget as fights and bots near players.
+
+With this on, such a bot is scheduled as *passive* and may wait up to 10 s. It is due at once when it is pulled into combat, dies, starts a teleport, receives a chat order (whisper, party, raid), or a real player comes within `PoolPassiveWakeYd`. A bot with a real player inside that range is never passive.
+
+Has no effect while `DisableActivityPriorities = 1`, because no bot is inactive then. Compare `passiveBots`, `passiveTurns`, `otherLateAvgMs` and `combatLateAvgMs` in `BOTPERF` with the setting on and off.
+
+</details>
+
+### `AiPlayerbot.PoolPassiveWakeYd`
+Yards around a real player inside which no pool bot sleeps passively.
+**Default:** `200` · **Values:** yards (0..N) · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Same map and instance, 2D distance. Keep it above the distance at which a player can see a bot, so a bot in view is never on the 10 s cadence. `0` means a nearby player neither prevents nor ends passive sleep.
+
+</details>
+
 ### `AiPlayerbot.CombatTickBudgetUs`
 Microsecond execution budget ceiling per world tick for processing bots in combat.
 **Default:** `15000` · **Values:** microseconds (1000..100000, or 0) · **Restart:** needed
@@ -467,6 +495,9 @@ The sample above predates `routeReuse`, `routeRebuild`, `keepoutScans`, `keepout
 - `farTurns` / `farLateAvgMs` / `farLateP95Ms`: The same for pool bots far from every real player.
 - `dueAvg` / `unservedAvg` / `nearUnservedAvg`: Average per tick of turns wanted (bots due), turns the budget left unserved, and unserved turns of bots near a real player. `unservedAvg` near `dueAvg` means demand far exceeds what the budget serves.
 - `unservedLateMaxMs`: Longest wait among the bots a pass did not reach. Served-turn lateness never includes those bots, so read this next to `turnLateMaxMs`.
+- `passiveBots`: Pool bots scheduled as passive (sleeping up to 10 s) in the last pass of the window. See `PoolPassiveSleep`.
+- `passiveTurns`: Turns served to passive bots in the window.
+- `chatWakes`: Sleeping bots made due at once by a chat order in the window.
 
 **Tuning Guidance:**
 - To compare two runs over the same minutes after start, summarise their logs with `python tools/botperf_summary.py <log> --baseline <other log> --from-min 10 --to-min 15`.
