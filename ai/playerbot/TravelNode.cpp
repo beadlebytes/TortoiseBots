@@ -1,3 +1,4 @@
+#include <mutex>
 #include <set>
 #include <sstream>
 #include "TravelNode.h"
@@ -2014,6 +2015,55 @@ bool LeaveDeeprunTram(PlayerbotAI* ai, Player* bot, WorldPosition const& goal)
     return true;
 }
 
+namespace
+{
+// The kept answers of the end walk in getRoute (see there). The key is the two places to a
+// tenth of a yard, not the node: a route's temporary nodes come and go at reused addresses.
+struct EndWalkMemoKey
+{
+    uint32 mapId;
+    int32 from[3];
+    int32 to[3];
+    bool operator==(EndWalkMemoKey const& other) const
+    {
+        return mapId == other.mapId && from[0] == other.from[0] && from[1] == other.from[1] && from[2] == other.from[2] &&
+            to[0] == other.to[0] && to[1] == other.to[1] && to[2] == other.to[2];
+    }
+};
+struct EndWalkMemoKeyHash
+{
+    size_t operator()(EndWalkMemoKey const& key) const
+    {
+        uint64 hash = 1469598103934665603ull ^ key.mapId;
+        for (int32 part : { key.from[0], key.from[1], key.from[2], key.to[0], key.to[1], key.to[2] })
+            hash = (hash ^ static_cast<uint32>(part)) * 1099511628211ull;
+        return static_cast<size_t>(hash);
+    }
+};
+struct EndWalkMemoEntry
+{
+    std::vector<WorldPosition> path;
+    bool hasPath;
+};
+constexpr size_t kEndWalkMemoMax = 8192; // emptied whole when full: a path is a few hundred bytes
+std::unordered_map<EndWalkMemoKey, EndWalkMemoEntry, EndWalkMemoKeyHash>& EndWalkMemo()
+{
+    static std::unordered_map<EndWalkMemoKey, EndWalkMemoEntry, EndWalkMemoKeyHash> memo;
+    return memo;
+}
+std::mutex& EndWalkMemoMutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+EndWalkMemoKey MakeEndWalkMemoKey(WorldPosition const& from, WorldPosition const& to)
+{
+    auto const tenth = [](float value) { return static_cast<int32>(std::lround(value * 10.0f)); };
+    return EndWalkMemoKey{ to.getMapId(), { tenth(from.getX()), tenth(from.getY()), tenth(from.getZ()) },
+        { tenth(to.getX()), tenth(to.getY()), tenth(to.getZ()) } };
+}
+} // namespace
+
 TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition endPos, std::vector<WorldPosition>& startPath, std::vector<WorldPosition>& endPath, Unit* unit)
 {
     if (m_nodes.empty())
@@ -2126,15 +2176,43 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                     static uint16_t profEndSlot = 0;
                     ai::turnprof::SectionScope profEndSection(profEndSlot, "route end walk");
 
-                    endPath = endNodePosition.GetPathTo(endPos, unit);
+                    // The walk from a node to a target is the same whoever asks: both ends are
+                    // fixed places and the navmesh does not change. With the graph joined up
+                    // (bridges saved 2026-12-14) four times as many routes get this far, and the
+                    // walk became the largest single cost of a bot turn (4,452 walks of 2.8 ms in
+                    // six minutes, half of them failing). So the answer is kept by the two
+                    // places, to a tenth of a yard. Only for a bot on the ground and off a
+                    // vehicle, which is all the pathfinder looks at besides the two places.
+                    EndWalkMemoKey const memoKey = MakeEndWalkMemoKey(endNodePosition, endPos);
+                    bool const memoUsable = unit && unit->GetMapId() == endPos.getMapId() && !unit->IsFlying() &&
+                        !unit->IsTaxiFlying() && !unit->GetTransport();
+                    bool memoHit = false, memoHasPath = false;
+                    if (memoUsable)
+                    {
+                        std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
+                        auto found = EndWalkMemo().find(memoKey);
+                        if (found != EndWalkMemo().end())
+                        {
+                            endPath = found->second.path;
+                            memoHasPath = found->second.hasPath;
+                            memoHit = true;
+                        }
+                    }
+                    {
+                        static uint16_t profMemoSlots[2] = { 0, 0 };
+                        ai::turnprof::SectionScope profCount(profMemoSlots[memoHit ? 1 : 0],
+                            memoHit ? "count end walk memo hit" : "count end walk memo miss");
+                    }
+                    if (!memoHit)
+                        endPath = endNodePosition.GetPathTo(endPos, unit);
 
                     // 5 yd, not 1: a target a step off the mesh (npc in a doorway,
                     // on a bridge) refused the whole route. 395 of 453 nopath
                     // failures were these walk legs (live 2026-10-09); arrival is
                     // judged by interaction range anyway.
-                    bool hasPath = endPos.isPathTo(endPath, TRAVEL_WALK_LEG_REACH_YD);
+                    bool hasPath = memoHit ? memoHasPath : endPos.isPathTo(endPath, TRAVEL_WALK_LEG_REACH_YD);
 
-                    if (!hasPath)
+                    if (!hasPath && !memoHit)
                     {
                         WaterSurface const& endNodeSurface = nodeSurface(endNode);
                         WorldPosition surfaceNode = endNodeSurface.position;
@@ -2155,6 +2233,13 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                         }
                     }
 
+                    if (memoUsable && !memoHit)
+                    {
+                        std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
+                        if (EndWalkMemo().size() >= kEndWalkMemoMax)
+                            EndWalkMemo().clear();
+                        EndWalkMemo()[memoKey] = EndWalkMemoEntry{ endPath, hasPath };
+                    }
                     {
                         // Turn profile: the end walk by how far the last node is from the target, and
                         // whether it got there (empty scopes, only the call counts mean anything). About
