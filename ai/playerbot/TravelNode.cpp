@@ -3206,7 +3206,42 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
     constexpr float kBridgeRadius = 1500.0f; // straight yards between the two nodes of a bridge
     constexpr uint32 kPairsPerPiece = 3;
     constexpr uint32 kMinMapNodes = 100;     // continents; instance maps are joined by portals
+    constexpr uint32 kMaxSeconds = 300;      // the probing stops after this long, whatever is left
     uint32 const startMs = WorldTimer::getMSTime();
+    bool outOfTime = false;
+
+    // Reach by the links every bot can use: walking, boats and zeppelins, instance doors and
+    // fixed portals. Flight paths (known paths, gold) and teleport spells are left out, so a zone
+    // joined to the rest only by a flight master counts as cut off here. Such a zone is one piece
+    // with the rest for the node search's own "can this route exist" test (all links), which is
+    // why the pieces are counted both ways below.
+    std::unordered_map<TravelNode*, uint32> indexOf;
+    for (uint32 i = 0; i < allNodes.size(); ++i)
+        indexOf[allNodes[i]] = i;
+    std::vector<std::vector<uint8>> freeReach(allNodes.size());
+    for (uint32 i = 0; i < allNodes.size(); ++i)
+    {
+        std::vector<uint8>& seen = freeReach[i];
+        seen.assign(allNodes.size(), 0);
+        std::vector<uint32> open = { i };
+        seen[i] = 1;
+        while (!open.empty())
+        {
+            TravelNode* node = allNodes[open.back()];
+            open.pop_back();
+            for (auto& link : *node->getLinks())
+            {
+                TravelNodePathType const type = link.second->getPathType();
+                if (type == TravelNodePathType::flightPath || type == TravelNodePathType::teleportSpell)
+                    continue;
+                auto it = indexOf.find(link.first);
+                if (it == indexOf.end() || seen[it->second])
+                    continue;
+                seen[it->second] = 1;
+                open.push_back(it->second);
+            }
+        }
+    }
     std::map<uint32, std::vector<TravelNode*>> byMap;
     for (TravelNode* node : allNodes)
         byMap[node->getMapId()].push_back(node);
@@ -3215,8 +3250,22 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
         std::vector<TravelNode*> const& nodes = mapNodes.second;
         if (nodes.size() < kMinMapNodes)
             continue;
-        // Pieces: nodes that reach each other, by any kind of link (so an island joined by a
-        // boat or a portal is not a piece of its own).
+        // Pieces by every kind of link, counted only (the node search's own view).
+        uint32 allLinkPieces = 0;
+        {
+            std::vector<uint8> placed(nodes.size(), 0);
+            for (size_t i = 0; i < nodes.size(); ++i)
+            {
+                if (placed[i])
+                    continue;
+                ++allLinkPieces;
+                for (size_t j = i; j < nodes.size(); ++j)
+                    if (!placed[j] && nodes[i]->hasRouteTo(nodes[j]) && nodes[j]->hasRouteTo(nodes[i]))
+                        placed[j] = 1;
+            }
+        }
+        // Pieces: nodes that reach each other by the links every bot can use (so an island
+        // joined by a boat is not a piece of its own, one joined only by a flight path is).
         std::vector<int> pieceOf(nodes.size(), -1);
         std::vector<uint32> pieceSize;
         for (size_t i = 0; i < nodes.size(); ++i)
@@ -3228,7 +3277,7 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
             uint32 size = 1;
             for (size_t j = i + 1; j < nodes.size(); ++j)
             {
-                if (pieceOf[j] < 0 && nodes[i]->hasRouteTo(nodes[j]) && nodes[j]->hasRouteTo(nodes[i]))
+                if (pieceOf[j] < 0 && freeReach[indexOf[nodes[i]]][indexOf[nodes[j]]] && freeReach[indexOf[nodes[j]]][indexOf[nodes[i]]])
                 {
                     pieceOf[j] = piece;
                     ++size;
@@ -3240,14 +3289,22 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
         for (size_t k = 0; k < pieceSize.size(); ++k)
             if (pieceSize[k] > pieceSize[mainPiece])
                 mainPiece = static_cast<int>(k);
-        sLog.outString("TRAVELBRIDGE map=%u nodes=%u pieces=%u main piece=%u nodes (dry run: nothing is added or saved)",
-            mapNodes.first, (uint32)nodes.size(), (uint32)pieceSize.size(), pieceSize[mainPiece]);
+        sLog.outString("TRAVELBRIDGE map=%u nodes=%u pieces=%u without flight paths and spells (%u with every kind of link) main piece=%u nodes (dry run: nothing is added or saved)",
+            mapNodes.first, (uint32)nodes.size(), (uint32)pieceSize.size(), allLinkPieces, pieceSize[mainPiece]);
 
         uint32 piecesBridged = 0, piecesBridgedBothWays = 0, piecesNoBridge = 0;
         for (int piece = 0; piece < static_cast<int>(pieceSize.size()); ++piece)
         {
             if (piece == mainPiece)
                 continue;
+            if (outOfTime || (WorldTimer::getMSTime() - startMs) / 1000 >= kMaxSeconds)
+            {
+                if (!outOfTime)
+                    sLog.outString("TRAVELBRIDGE stopped after %u s at map %u, piece %d of %u: the rest was not probed",
+                        kMaxSeconds, mapNodes.first, piece, (uint32)pieceSize.size());
+                outOfTime = true;
+                break;
+            }
             // The nearest pairs (a node of this piece, a node of another piece).
             struct Pair { float dist; size_t from, to; };
             std::vector<Pair> pairs;
@@ -3311,8 +3368,9 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
             else
                 ++piecesNoBridge;
         }
-        sLog.outString("TRAVELBRIDGE map=%u summary: %u pieces besides the main one; a walk bridge found for %u (both ways for %u), none for %u",
-            mapNodes.first, (uint32)pieceSize.size() - 1, piecesBridged, piecesBridgedBothWays, piecesNoBridge);
+        sLog.outString("TRAVELBRIDGE map=%u summary: %u pieces besides the main one; a walk bridge found for %u (both ways for %u), none for %u%s. "
+            "A \"no\" is not final: the probe is a little stricter than the real link pass (no 20 yd allowance at doors and boats, no joining of two half paths)",
+            mapNodes.first, (uint32)pieceSize.size() - 1, piecesBridged, piecesBridgedBothWays, piecesNoBridge, outOfTime ? " (stopped early)" : "");
     }
     sLog.outString("TRAVELBRIDGE dry run took %u s", (WorldTimer::getMSTime() - startMs) / 1000);
 }
