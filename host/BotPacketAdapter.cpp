@@ -154,11 +154,13 @@ bool OnWorldThread()
 // with it (runtime/BotChatGate.h), so it is not copied.
 bool BotWantsChat(TortoiseBots::BotChatGate const& gate, WorldPacket const& packet)
 {
+    uint8 const type = packet.contents()[0];
+    // A bot that is not active still gets its whispers: one may be a question any player may
+    // ask (ai/playerbot/PublicWhisperPolicy.h), and the AI is the one that can tell.
     if (gate.ignoreAllChat)
-        return false;
+        return type == CHAT_MSG_WHISPER;
     if (!gate.onlyOrders)
         return true;
-    uint8 const type = packet.contents()[0];
     return type == CHAT_MSG_PARTY || type == CHAT_MSG_WHISPER;
 }
 

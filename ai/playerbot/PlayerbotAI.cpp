@@ -2971,6 +2971,9 @@ bool PlayerbotAI::IsAllowedCommand(std::string text)
     {
         unsecuredCommands.insert("who");
         unsecuredCommands.insert("where");
+        // With who and where, the questions any player may whisper (playerbot/PublicWhisperPolicy.h).
+        unsecuredCommands.insert("stats");
+        unsecuredCommands.insert("help");
         unsecuredCommands.insert("wts");
         unsecuredCommands.insert("sendmail");
         unsecuredCommands.insert("invite");

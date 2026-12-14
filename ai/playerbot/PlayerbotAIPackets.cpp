@@ -10,6 +10,7 @@
 #include "BotActionLog.h"
 #include "playerbot/WandPolicy.h"
 #include "playerbot/policy/guild/EnchantTradePolicy.h"
+#include "playerbot/PublicWhisperPolicy.h"
 #include "runtime/GuildOrderStore.h"
 #include <iomanip>
 #include <sstream>
@@ -247,7 +248,11 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
     }
     case SMSG_MESSAGECHAT: // do not react to self or if not ready to reply
     {
-        if (!AllowActivity())
+        // A bot that is not active reads no chat, except a whisper: it may be one of the
+        // questions any player may ask (playerbot/PublicWhisperPolicy.h). Such a bot does
+        // nothing else with the whisper than answer that.
+        bool const whisperOnly = !AllowActivity();
+        if (whisperOnly && (packet.size() < 1 || packet.contents()[0] != CHAT_MSG_WHISPER))
             return;
 
         WorldPacket p(packet);
@@ -295,7 +300,7 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
 
             p >> textLen >> message >> chatTag;
 
-            if (m_recordIncommingMessages)
+            if (m_recordIncommingMessages && !whisperOnly)
             {
                 std::string recievedMessage = message;
 
@@ -345,7 +350,7 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                 // open askreplace question even when they never grouped with
                 // the bot (meet in the capital), so this runs before the
                 // master/group gate below. Giver-only, Enchanting only.
-                if (msgtype == CHAT_MSG_WHISPER && lang != LANG_ADDON)
+                if (msgtype == CHAT_MSG_WHISPER && lang != LANG_ADDON && !whisperOnly)
                 {
                     if (Player* sender = sObjectAccessor.FindPlayer(guid1))
                     {
@@ -398,6 +403,21 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                             if (isAuthorized)
                             {
                                 HandleCommand(msgtype, message, *sender, lang);
+                            }
+                            else if (msgtype == CHAT_MSG_WHISPER)
+                            {
+                                // A player outside the group (Jeff, 2026-12-14): the questions anyone
+                                // may ask are answered, and HandleCommand wakes a sleeping bot for
+                                // them. Anything else is still not an order, and the player is told
+                                // so once per repeat delay instead of getting silence.
+                                if (ai::IsPublicWhisperQuestion(ai::StripChatColours(message)) &&
+                                    (sPlayerbotAIConfig.commandSeparator.empty() ||
+                                        message.find(sPlayerbotAIConfig.commandSeparator) == std::string::npos) &&
+                                    sPlayerbotAIConfig.commandPrefix.empty())
+                                    HandleCommand(msgtype, message, *sender, lang);
+                                else
+                                    TellPlayerNoFacing(sender, "I only take orders from my group. Anyone may ask me: who, where, stats, help.",
+                                        PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
                             }
                         }
                     }
