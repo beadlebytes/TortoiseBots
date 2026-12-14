@@ -69,6 +69,16 @@ namespace ai
         return words;
     }
 
+    // What `help` answers a player outside the group: the questions that are on, and nothing
+    // about the orders and strategies the full help lists, which that player cannot use.
+    inline std::string PublicWhisperHelp(std::vector<std::string> const& words)
+    {
+        std::string text = "Anyone may ask me: ";
+        for (size_t i = 0; i < words.size(); ++i)
+            text += (i ? ", " : "") + words[i];
+        return text + ". I take orders only from my group.";
+    }
+
     // The line a player outside the group gets for anything that is not one of the questions.
     inline std::string PublicWhisperRefusal(std::vector<std::string> const& words)
     {

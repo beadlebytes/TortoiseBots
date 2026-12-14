@@ -422,7 +422,16 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                                 if (ai::IsPublicWhisperQuestion(ai::StripChatColours(message), sPlayerbotAIConfig.publicWhisperWords) &&
                                     (sPlayerbotAIConfig.commandSeparator.empty() ||
                                         message.find(sPlayerbotAIConfig.commandSeparator) == std::string::npos))
-                                    HandleCommand(msgtype, message, *sender, lang);
+                                {
+                                    // `help` from outside the group: one line with the public questions,
+                                    // not the full list of orders and strategies (live test 2026-12-14).
+                                    static std::vector<std::string> const helpOnly = { "help" };
+                                    if (!isAuthorized && ai::IsPublicWhisperQuestion(ai::StripChatColours(message), helpOnly))
+                                        TellPlayerNoFacing(sender, ai::PublicWhisperHelp(sPlayerbotAIConfig.publicWhisperWords),
+                                            PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, false);
+                                    else
+                                        HandleCommand(msgtype, message, *sender, lang);
+                                }
                                 else if (!isAuthorized)
                                     TellPlayerNoFacing(sender, sPlayerbotAIConfig.publicWhisperRefusal,
                                         PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, true, true);
