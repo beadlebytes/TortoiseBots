@@ -3436,18 +3436,23 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
             for (int g : group)
                 ++groupSize[g];
             uint32 left = 0, largest = 0;
-            for (uint32 size : groupSize)
+            size_t largestGroup = 0;
+            for (size_t k = 0; k < groupSize.size(); ++k)
             {
-                if (size)
+                if (groupSize[k])
                     ++left;
-                largest = std::max(largest, size);
+                if (groupSize[k] > largest)
+                {
+                    largest = groupSize[k];
+                    largestGroup = k;
+                }
             }
             sLog.outString("TRAVELBRIDGE map=%u simulated: with %u two-way bridges (%u pairs asked, %u rounds, 8 nearest pairs a piece) the %u pieces become %u, the main piece %u of %u nodes%s",
                 mapNodes.first, bridges, probes, rounds, (uint32)pieceSize.size(), left, largest, (uint32)nodes.size(), outOfTime ? " (stopped early)" : "");
             uint32 listed = 0;
             for (size_t k = 0; k < groupSize.size(); ++k)
             {
-                if (!groupSize[k] || groupSize[k] == largest)
+                if (!groupSize[k] || k == largestGroup)
                     continue;
                 if (listed++ == 40)
                 {
