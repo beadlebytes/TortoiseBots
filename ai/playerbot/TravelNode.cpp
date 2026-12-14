@@ -3292,6 +3292,11 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
         std::vector<TravelNode*> const& nodes = mapNodes.second;
         if (nodes.size() < kMinMapNodes)
             continue;
+        // Not a bridge end: a node on a vehicle, and a placeholder ("[PH] Teleport to Booty Bay"),
+        // which is no place to walk to and only uses up the pairs asked.
+        std::vector<uint8> skipAsEnd(nodes.size(), 0);
+        for (size_t i = 0; i < nodes.size(); ++i)
+            skipAsEnd[i] = nodes[i]->isTransport() || nodes[i]->getName().compare(0, 4, "[PH]") == 0;
         // Pieces by every kind of link, counted only (the node search's own view).
         uint32 allLinkPieces = 0;
         {
@@ -3352,11 +3357,11 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
             std::vector<Pair> pairs;
             for (size_t i = 0; i < nodes.size(); ++i)
             {
-                if (pieceOf[i] != piece || nodes[i]->isTransport())
+                if (pieceOf[i] != piece || skipAsEnd[i])
                     continue;
                 for (size_t j = 0; j < nodes.size(); ++j)
                 {
-                    if (pieceOf[j] == piece || nodes[j]->isTransport())
+                    if (pieceOf[j] == piece || skipAsEnd[j])
                         continue;
                     float const dist = nodes[i]->getPosition()->distance(*nodes[j]->getPosition());
                     if (dist <= kBridgeRadius)
@@ -3395,13 +3400,17 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                             swim += leg;
                     }
                 }
+                // How far from its goal a refused path ended: a gap that grows with the straight
+                // distance means the probe ran out of steps, a fixed one a real obstacle.
+                float const gapThere = there.empty() ? pair.dist : there.back().distance(*to->getPosition());
+                float const gapBack = back.empty() ? pair.dist : back.back().distance(*from->getPosition());
                 anyWay = anyWay || forward || reverse;
                 bothWays = bothWays || (forward && reverse);
-                sLog.outString("TRAVELBRIDGE map=%u piece of %u -> piece of %u: [%s / %s] to [%s / %s] straight=%.0f walked=%.0f swim=%.0f points=%u forward=%s reverse=%s",
+                sLog.outString("TRAVELBRIDGE map=%u piece of %u -> piece of %u: [%s / %s] to [%s / %s] straight=%.0f walked=%.0f swim=%.0f points=%u forward=%s reverse=%s end gap=%.0f/%.0f",
                     mapNodes.first, pieceSize[piece], pieceSize[pieceOf[pair.to]],
                     from->getName().c_str(), from->getPosition()->GetAreaName(true, true).c_str(),
                     to->getName().c_str(), to->getPosition()->GetAreaName(true, true).c_str(),
-                    pair.dist, walked, swim, (uint32)shown.size(), forward ? "yes" : "no", reverse ? "yes" : "no");
+                    pair.dist, walked, swim, (uint32)shown.size(), forward ? "yes" : "no", reverse ? "yes" : "no", gapThere, gapBack);
             }
             if (bothWays)
                 ++piecesBridgedBothWays;
@@ -3444,11 +3453,11 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                     std::vector<Pair> pairs;
                     for (size_t i = 0; i < nodes.size(); ++i)
                     {
-                        if (group[i] != g || nodes[i]->isTransport())
+                        if (group[i] != g || skipAsEnd[i])
                             continue;
                         for (size_t j = 0; j < nodes.size(); ++j)
                         {
-                            if (group[j] == g || nodes[j]->isTransport())
+                            if (group[j] == g || skipAsEnd[j])
                                 continue;
                             float const dist = nodes[i]->getPosition()->distance(*nodes[j]->getPosition());
                             if (dist <= kBridgeRadius)
