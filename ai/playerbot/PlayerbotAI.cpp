@@ -390,6 +390,13 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 {
     // Turn profile (AiPlayerbot.TurnProfile): the stretches of this function, which the run of
     // 2026-12-14 03:39 showed as 72 us of every turn before any trigger or action runs.
+    {
+        // An empty stretch, once a turn: what timing a call costs on this machine, the floor
+        // under every profile line that is called very often.
+        static uint16_t profEmptySlot = 0;
+        ai::turnprof::SectionScope profEmpty(profEmptySlot, "profile empty scope");
+    }
+
     ai::turnprof::SectionSequence profUpdateAi;
     static uint16_t profUpdateAi1 = 0;
     profUpdateAi.Next(profUpdateAi1, "update ai start");

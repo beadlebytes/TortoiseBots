@@ -203,7 +203,7 @@ namespace ai
 
     private:
         void LogAction(const char* format, ...);
-        // Whether LogAction should build its line at all. Looked at again every 250 ms.
+        // Whether LogAction should build its line at all. Worked out once per bot turn.
         bool ActionLogWanted();
         bool ComputeActionLogWanted(uint32 nowMs) const;
         void LogValues();
@@ -225,7 +225,8 @@ namespace ai
         float lastRelevance;
         std::string lastAction;
         bool actionLogOn = false;
-        uint32 actionLogCheckedMs = 0;   // 0 = look again at the next line
+        uint32 actionLogCheckedTurn = 0; // the bot turn (PlayerbotAI::UpdateTick) the answer is from
+        bool actionLogRecheck = true;    // look again at the next line, whatever the turn
         char lastOutcomeName[24] = {0};
         char lastOutcomeResult = '-';
         uint32 lastOutcomeCastFail = 0;

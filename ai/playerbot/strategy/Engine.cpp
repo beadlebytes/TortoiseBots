@@ -1181,6 +1181,7 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
 //    them armed for as long as it runs (its first sample of a bot is empty),
 //  - the bot has a real player as master: the bots a person watches,
 //  - the bot's own action log file is open (AiPlayerbot.EnableActionLog and its scope).
+// A change in any of these is seen at the bot's next turn.
 bool Engine::ComputeActionLogWanted(uint32 nowMs) const
 {
     if (sLog.HasLogLevelOrHigher(LOG_LVL_DETAIL))
@@ -1197,13 +1198,22 @@ bool Engine::ComputeActionLogWanted(uint32 nowMs) const
 
 bool Engine::ActionLogWanted()
 {
-    uint32 const nowMs = WorldTimer::getMSTime();
-    if (actionLogCheckedMs && WorldTimer::getMSTimeDiff(actionLogCheckedMs, nowMs) < 250)
+    // The answer is kept for the rest of the bot's turn: this runs for every line, about 18
+    // times a turn, so the test between turns is two loads and a compare, with no clock read.
+    // (The first form read the clock on every line; run U, 2026-12-14 05:42, showed the line
+    // no cheaper with it than without the gate.)
+    uint32 const turn = ai->UpdateTick();
+    if (!actionLogRecheck && turn == actionLogCheckedTurn)
         return actionLogOn;
 
-    actionLogCheckedMs = nowMs ? nowMs : 1;
+    actionLogRecheck = false;
+    actionLogCheckedTurn = turn;
 
-    bool const wanted = ComputeActionLogWanted(nowMs);
+    // Turn profile: how often the answer is worked out again, and what that costs.
+    static uint16_t profSlot = 0;
+    turnprof::SectionScope profSection(profSlot, "engine log action check");
+
+    bool const wanted = ComputeActionLogWanted(WorldTimer::getMSTime());
     // lastAction holds text only while the log is on, so a reader never gets the history of
     // an earlier period presented as current.
     if (wanted != actionLogOn)
@@ -1225,7 +1235,7 @@ std::string Engine::GetLastAction()
     }
 
     ai->ArmActionLog();
-    actionLogCheckedMs = 0;
+    actionLogRecheck = true;
     return lastAction;
 }
 
@@ -1238,6 +1248,12 @@ void Engine::LogAction(const char* format, ...)
 
     if (!ActionLogWanted())
         return;
+
+    // Turn profile: the lines that are really built. Run U (2026-12-14 05:42) showed the
+    // section above no cheaper with the gate than without it; this and the check section
+    // say whether the gate lets lines through or the rest is the cost of timing a call.
+    static uint16_t profBuildSlot = 0;
+    turnprof::SectionScope profBuildSection(profBuildSlot, "engine log action build");
 
     char buf[1024];
 
