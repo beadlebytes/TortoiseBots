@@ -3492,7 +3492,8 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
             constexpr uint32 kSimPairsMax = 60; // and per group in one round
             constexpr uint32 kSimRounds = 8;
             std::vector<int> group(pieceOf);
-            uint32 bridges = 0, probes = 0, rounds = 0;
+            uint32 bridges = 0, probes = 0, rounds = 0, oneWayRefusals = 0;
+            std::map<int, std::vector<std::string>> refused;
             bool changed = true;
             while (changed && rounds < kSimRounds && !outOfTime)
             {
@@ -3514,6 +3515,7 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                         outOfTime = true;
                         break;
                     }
+                    refused[g].clear();
                     struct Pair { float dist; size_t from, to; };
                     std::vector<Pair> pairs;
                     for (size_t i = 0; i < nodes.size(); ++i)
@@ -3549,9 +3551,26 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                     {
                         std::vector<WorldPosition> there, back;
                         ++probes;
-                        if (!ProbeTravelWalkLink(*nodes[pair.from]->getPosition(), *nodes[pair.to]->getPosition(), there) ||
-                            !ProbeTravelWalkLink(*nodes[pair.to]->getPosition(), *nodes[pair.from]->getPosition(), back))
+                        bool const forward = ProbeTravelWalkLink(*nodes[pair.from]->getPosition(), *nodes[pair.to]->getPosition(), there);
+                        bool const reverse = ProbeTravelWalkLink(*nodes[pair.to]->getPosition(), *nodes[pair.from]->getPosition(), back);
+                        if (!forward || !reverse)
+                        {
+                            // Kept for the "still apart" list: what this group last asked and how it ended.
+                            if (forward != reverse)
+                                ++oneWayRefusals;
+                            std::vector<std::string>& lines = refused[g];
+                            if (lines.size() < 6)
+                            {
+                                char line[512];
+                                snprintf(line, sizeof(line), "[%s / %s] to [%s / %s] straight=%.0f points=%u/%u forward=%s reverse=%s end gap=%.0f/%.0f",
+                                    nodes[pair.from]->getName().c_str(), nodes[pair.from]->getPosition()->GetAreaName(true, true).c_str(),
+                                    nodes[pair.to]->getName().c_str(), nodes[pair.to]->getPosition()->GetAreaName(true, true).c_str(),
+                                    pair.dist, (uint32)there.size(), (uint32)back.size(), forward ? "yes" : "no", reverse ? "yes" : "no",
+                                    there.back().distance(*nodes[pair.to]->getPosition()), back.back().distance(*nodes[pair.from]->getPosition()));
+                                lines.push_back(line);
+                            }
                             continue;
+                        }
                         int const into = group[pair.to];
                         sLog.outString("TRAVELBRIDGE map=%u would link: [%s / %s] and [%s / %s] straight=%.0f (group of %u joins group of %u)", mapNodes.first,
                             nodes[pair.from]->getName().c_str(), nodes[pair.from]->getPosition()->GetAreaName(true, true).c_str(),
@@ -3599,7 +3618,12 @@ void LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes)
                 sLog.outString("TRAVELBRIDGE map=%u still apart: %u nodes, e.g. [%s / %s] (%.0f %.0f %.0f)", mapNodes.first, groupSize[k],
                     first->getName().c_str(), first->getPosition()->GetAreaName(true, true).c_str(),
                     first->getPosition()->getX(), first->getPosition()->getY(), first->getPosition()->getZ());
+                if (groupSize[k] >= 10)
+                    for (std::string const& line : refused[static_cast<int>(k)])
+                        sLog.outString("TRAVELBRIDGE map=%u   asked and refused: %s", mapNodes.first, line.c_str());
             }
+            sLog.outString("TRAVELBRIDGE map=%u refused pairs with a path one way only: %u (the navmesh is the same in both directions, so these are the probe running out, not one-way ground)",
+                mapNodes.first, oneWayRefusals);
         }
         sLog.outString("TRAVELBRIDGE map=%u summary: %u pieces besides the main one; a walk bridge found for %u (both ways for %u), none for %u%s. "
             "A \"no\" is not final: the probe is a little stricter than the real link pass (no 20 yd allowance at doors and boats, no joining of two half paths)",
