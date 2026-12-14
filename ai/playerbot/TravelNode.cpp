@@ -1,3 +1,7 @@
+#include <unordered_set>
+#include <map>
+#include <functional>
+#include <fstream>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -3403,6 +3407,265 @@ bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& end
     return true;
 }
 
+// AiPlayerbot.TravelRoadCandidateFile: places that might become travel nodes (read off the
+// painted zone maps by a script, or a player's recorded trail), tested against the navmesh. Log
+// only: nothing is added to the graph and nothing is saved.
+// A place's height in the file is terrain height, so on a bridge or a raised road it can lie far
+// under the floor: the ground is looked for 25 yd up and down, and the height it came to rest at
+// is logged.
+void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::string const& fileName)
+{
+    constexpr float kLinkRange = 400.0f;   // how far a neighbour or a node may be
+    constexpr uint32 kNeighbours = 4;      // nearest places tried from each place
+    constexpr uint32 kNodes = 3;           // nearest travel nodes tried from each place
+    constexpr uint32 kMaxPlaces = 2000;
+
+    std::ifstream in(fileName);
+    if (!in)
+    {
+        sLog.outError("TRAVELROAD cannot open '%s'", fileName.c_str());
+        return;
+    }
+    auto const split = [](std::string const& text)
+    {
+        std::vector<std::string> parts;
+        std::string part;
+        std::istringstream stream(text);
+        while (std::getline(stream, part, '\t'))
+        {
+            while (!part.empty() && (part.back() == '\r' || part.back() == ' '))
+                part.pop_back();
+            parts.push_back(part);
+        }
+        return parts;
+    };
+    std::string line;
+    std::getline(in, line);
+    std::vector<std::string> const header = split(line);
+    auto const column = [&header](char const* name)
+    {
+        for (size_t i = 0; i < header.size(); ++i)
+            if (header[i] == name)
+                return static_cast<int>(i);
+        return -1;
+    };
+    int const colMap = column("map"), colX = column("x"), colY = column("y"), colZ = column("z_ground");
+    int const colName = column("cand"), colZone = column("zone");
+    if (colMap < 0 || colX < 0 || colY < 0 || colZ < 0)
+    {
+        sLog.outError("TRAVELROAD '%s' needs the columns map, x, y and z_ground in its first line", fileName.c_str());
+        return;
+    }
+
+    struct Place
+    {
+        std::string name;
+        WorldPosition pos;
+        bool onMesh = false;
+    };
+    std::vector<Place> places;
+    uint32 badLines = 0;
+    while (std::getline(in, line) && places.size() < kMaxPlaces)
+    {
+        std::vector<std::string> const parts = split(line);
+        int const needed = std::max(std::max(colMap, colX), std::max(colY, colZ));
+        if (static_cast<int>(parts.size()) <= needed)
+        {
+            if (!line.empty())
+                ++badLines;
+            continue;
+        }
+        Place place;
+        place.name = colName >= 0 && colName < static_cast<int>(parts.size()) ? "c" + parts[colName] : "c" + std::to_string(places.size());
+        if (colZone >= 0 && colZone < static_cast<int>(parts.size()))
+            place.name = parts[colZone] + " " + place.name;
+        uint32 const mapId = static_cast<uint32>(strtoul(parts[colMap].c_str(), nullptr, 10));
+        float const x = strtof(parts[colX].c_str(), nullptr), y = strtof(parts[colY].c_str(), nullptr);
+        float const z = strtof(parts[colZ].c_str(), nullptr);
+        place.pos = WorldPosition(mapId, x, y, z);
+
+        // Where the navmesh has ground for it.
+        MMAP::MMapManager* mmap = MMAP::MMapFactory::createOrGetMMapManager();
+        place.pos.loadMapAndVMaps(place.pos, 0);
+        dtNavMeshQuery const* query = mmap ? mmap->GetNavMeshQuery(mapId) : nullptr;
+        if (query)
+        {
+            dtQueryFilter filter;
+            filter.setIncludeFlags(NAV_GROUND | NAV_WATER);
+            filter.setExcludeFlags(0);
+            float pt[VERTEX_SIZE] = { y, z, x };
+            float box[VERTEX_SIZE] = { 5.0f, 25.0f, 5.0f };
+            float closest[VERTEX_SIZE] = { 0.0f, 0.0f, 0.0f };
+            dtPolyRef poly = INVALID_POLYREF;
+            if (!dtStatusFailed(query->findNearestPoly(pt, box, &filter, &poly, closest)) && poly)
+            {
+                place.onMesh = true;
+                place.pos = WorldPosition(mapId, closest[2], closest[0], closest[1]);
+                float const dx = closest[2] - x, dy = closest[0] - y;
+                sLog.outString("TRAVELROAD place [%s] map=%u at %.1f %.1f: ground at z=%.1f (file z=%.1f, moved %.1f yd sideways)",
+                    place.name.c_str(), mapId, x, y, closest[1], z, sqrtf(dx * dx + dy * dy));
+            }
+        }
+        if (!place.onMesh)
+            sLog.outString("TRAVELROAD place [%s] map=%u at %.1f %.1f z=%.1f: NO walkable ground within 5 yd sideways and 25 yd up or down",
+                place.name.c_str(), mapId, x, y, z);
+        places.push_back(place);
+    }
+
+    auto const pathLength = [](std::vector<WorldPosition> const& path)
+    {
+        float length = 0.0f;
+        for (size_t i = 1; i < path.size(); ++i)
+            length += path[i - 1].distance(path[i]);
+        return length;
+    };
+    // One try, both ways; a link counts when either way has a path (ground is the same both
+    // ways on these maps; a one-way result is the probe giving up).
+    auto const tryLink = [&](WorldPosition const& from, WorldPosition const& to, char const* fromName, char const* toName)
+    {
+        std::vector<WorldPosition> there, back;
+        bool const forward = ProbeTravelWalkLink(from, to, there);
+        bool const reverse = ProbeTravelWalkLink(to, from, back);
+        sLog.outString("TRAVELROAD link [%s] to [%s]: straight=%.0f walked=%.0f forward=%s reverse=%s",
+            fromName, toName, from.distance(to), forward ? pathLength(there) : reverse ? pathLength(back) : 0.0f,
+            forward ? "yes" : "no", reverse ? "yes" : "no");
+        return forward || reverse;
+    };
+
+    // Chains of places joined to each other, and the travel nodes each chain reaches.
+    std::vector<uint32> chainOf(places.size());
+    for (uint32 i = 0; i < places.size(); ++i)
+        chainOf[i] = i;
+    std::function<uint32(uint32)> const chainRoot = [&](uint32 i)
+    {
+        while (chainOf[i] != i)
+            i = chainOf[i] = chainOf[chainOf[i]];
+        return i;
+    };
+    std::vector<std::vector<TravelNode*>> nodesOf(places.size());
+    uint32 linksTried = 0, linksFound = 0;
+    for (uint32 i = 0; i < places.size(); ++i)
+    {
+        if (!places[i].onMesh)
+            continue;
+        std::vector<std::pair<float, uint32>> nearPlaces;
+        for (uint32 j = i + 1; j < places.size(); ++j)
+            if (places[j].onMesh && places[j].pos.GetMapId() == places[i].pos.GetMapId() &&
+                places[i].pos.distance(places[j].pos) <= kLinkRange)
+                nearPlaces.emplace_back(places[i].pos.distance(places[j].pos), j);
+        std::sort(nearPlaces.begin(), nearPlaces.end());
+        if (nearPlaces.size() > kNeighbours)
+            nearPlaces.resize(kNeighbours);
+        for (auto const& other : nearPlaces)
+        {
+            ++linksTried;
+            if (tryLink(places[i].pos, places[other.second].pos, places[i].name.c_str(), places[other.second].name.c_str()))
+            {
+                ++linksFound;
+                chainOf[chainRoot(i)] = chainRoot(other.second);
+            }
+        }
+        std::vector<std::pair<float, TravelNode*>> nearNodes;
+        for (TravelNode* node : allNodes)
+            if (node->getMapId() == places[i].pos.GetMapId() && !node->isTransport() &&
+                places[i].pos.distance(*node->getPosition()) <= kLinkRange)
+                nearNodes.emplace_back(places[i].pos.distance(*node->getPosition()), node);
+        std::sort(nearNodes.begin(), nearNodes.end());
+        if (nearNodes.size() > kNodes)
+            nearNodes.resize(kNodes);
+        for (auto const& other : nearNodes)
+        {
+            ++linksTried;
+            if (tryLink(places[i].pos, *other.second->getPosition(), places[i].name.c_str(), other.second->getName().c_str()))
+            {
+                ++linksFound;
+                nodesOf[i].push_back(other.second);
+            }
+        }
+    }
+
+    // Which travel nodes are one piece today: joined both ways on their map without flight
+    // paths and spells (the bridge check's rule).
+    std::unordered_map<TravelNode*, std::vector<TravelNode*>> cameFrom;
+    auto const freeLink = [](TravelNode* from, TravelNode* to, TravelNodePath* path)
+    {
+        TravelNodePathType const type = path->getPathType();
+        return type != TravelNodePathType::flightPath && type != TravelNodePathType::teleportSpell &&
+            from->getMapId() == to->getMapId();
+    };
+    for (TravelNode* node : allNodes)
+        for (auto& link : *node->getLinks())
+            if (freeLink(node, link.first, link.second))
+                cameFrom[link.first].push_back(node);
+    auto const pieceOf = [&](TravelNode* start)
+    {
+        std::unordered_set<TravelNode*> forward = { start }, backward = { start };
+        std::vector<TravelNode*> open = { start };
+        while (!open.empty())
+        {
+            TravelNode* node = open.back();
+            open.pop_back();
+            for (auto& link : *node->getLinks())
+                if (freeLink(node, link.first, link.second) && forward.insert(link.first).second)
+                    open.push_back(link.first);
+        }
+        open = { start };
+        while (!open.empty())
+        {
+            TravelNode* node = open.back();
+            open.pop_back();
+            for (TravelNode* from : cameFrom[node])
+                if (backward.insert(from).second)
+                    open.push_back(from);
+        }
+        std::unordered_set<TravelNode*> piece;
+        for (TravelNode* node : forward)
+            if (backward.count(node))
+                piece.insert(node);
+        return piece;
+    };
+
+    std::map<uint32, std::vector<uint32>> chains;
+    for (uint32 i = 0; i < places.size(); ++i)
+        if (places[i].onMesh)
+            chains[chainRoot(i)].push_back(i);
+    uint32 chainNumber = 0;
+    for (auto const& chain : chains)
+    {
+        ++chainNumber;
+        std::vector<TravelNode*> reached;
+        for (uint32 i : chain.second)
+            for (TravelNode* node : nodesOf[i])
+                if (std::find(reached.begin(), reached.end(), node) == reached.end())
+                    reached.push_back(node);
+        // One line for each piece of the graph the chain touches.
+        std::vector<std::unordered_set<TravelNode*>> pieces;
+        std::vector<TravelNode*> pieceNode;
+        for (TravelNode* node : reached)
+        {
+            bool known = false;
+            for (auto const& piece : pieces)
+                known = known || piece.count(node);
+            if (known)
+                continue;
+            pieces.push_back(pieceOf(node));
+            pieceNode.push_back(node);
+        }
+        std::ostringstream names;
+        for (size_t i = 0; i < pieces.size(); ++i)
+            names << (i ? "; " : "") << "[" << pieceNode[i]->getName() << "] (piece of " << pieces[i].size() << ")";
+        sLog.outString("TRAVELROAD chain %u: %u places from [%s], linked to %u travel nodes in %u pieces%s%s%s",
+            chainNumber, uint32(chain.second.size()), places[chain.second.front()].name.c_str(), uint32(reached.size()),
+            uint32(pieces.size()), pieces.size() > 1 ? ", WOULD JOIN: " : pieces.empty() ? "" : ": ", names.str().c_str(),
+            pieces.empty() ? " (reaches no travel node)" : "");
+    }
+    uint32 offMesh = 0;
+    for (Place const& place : places)
+        offMesh += place.onMesh ? 0 : 1;
+    sLog.outString("TRAVELROAD %u places read from '%s' (%u lines not understood), %u without ground on the navmesh; %u links tried, %u found; %u chains. Nothing was added or saved.",
+        uint32(places.size()), fileName.c_str(), badLines, offMesh, linksTried, linksFound, uint32(chains.size()));
+}
+
 // save = false: the dry run. save = true (AiPlayerbot.TravelGraphBridge = 2): every link the
 // simulation makes is also made in the graph and inserted into the world database, as new rows
 // only (the store is never rewritten here), and listed in LogsDir/travel_bridges_<date>.csv.
@@ -4695,6 +4958,9 @@ void TravelNodeMap::generateAll()
     // 1 = log which walk links would join the pieces of the graph (dry run); 2 = also make and
     // save them (see LogTravelBridgeDryRun). After a save the reach of every node is worked out
     // again, since it was filled in above for the graph without the new links.
+    if (!sPlayerbotAIConfig.travelRoadCandidateFile.empty())
+        LogTravelRoadCandidates(GetNodes(), sPlayerbotAIConfig.travelRoadCandidateFile);
+
     if (sPlayerbotAIConfig.travelGraphBridge >= 1)
     {
         if (LogTravelBridgeDryRun(GetNodes(), sPlayerbotAIConfig.travelGraphBridge == 2, storeIds, hasToSave))

@@ -1456,6 +1456,11 @@ public:
     // (dry run: nothing is added or saved), 2 = also add them and insert them into the world
     // database (new rows only).
     uint32 travelGraphBridge = 0;
+    // A tab-separated list of places (columns map, x, y, z_ground; optional cand, zone). When set,
+    // the startup logs for each place whether the navmesh has ground there and which walk links to
+    // its neighbours and to the nearest travel nodes exist (TRAVELROAD lines). Nothing is added
+    // to the graph and nothing is saved.
+    std::string travelRoadCandidateFile;
     bool asyncTravelPartitions;
     // Fish-location generation scans populated grids and writes the resulting
     // points to WorldDatabase. Keep the expensive persistent rebuild opt-in.
