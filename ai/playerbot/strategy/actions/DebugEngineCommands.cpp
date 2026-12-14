@@ -428,7 +428,9 @@ bool DebugAction::HandleCombat(Event& event, Player* requester, const std::strin
 
 bool DebugAction::HandleActivity(Event& event, Player* requester, const std::string& text)
 {
-    std::string action = ai->HandleRemoteCommand("action");
+    // Straight from the engine: the remote command answers an empty log with a hint line, which
+    // would read oddly after ", Action: ".
+    std::string action = ai->GetCurrentEngine() ? ai->GetCurrentEngine()->GetLastAction() : std::string();
 
     bool isActive = ai->AllowActivity();
 
