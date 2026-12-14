@@ -986,6 +986,15 @@ void Engine::ProcessTriggers(bool minimal)
             // E2E green: PerformanceMonitor stub
             Event event = [trigger]()
             {
+                // The generic value trigger is named "val" until its first check, so every value it asks
+                // for would share one profile line (27 us a pass in the run of 2026-12-14 10:49). Name the
+                // line by the value instead. Profile only: the trigger's own name is not touched.
+                if (turnprof::Active() && !trigger->turnProfSlot)
+                {
+                    Qualified* qualified = dynamic_cast<Qualified*>(trigger);
+                    if (qualified && !qualified->getQualifier().empty() && trigger->getName() == "val")
+                        trigger->turnProfSlot = turnprof::Resolve(turnprof::KIND_TRIGGER, "val " + qualified->getQualifier());
+                }
                 turnprof::ObjectScope profile(trigger, turnprof::KIND_TRIGGER);
                 return trigger->Check();
             }();
