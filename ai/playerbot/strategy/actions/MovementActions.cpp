@@ -1050,21 +1050,37 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
         // a few seconds while the same question is asked. Nothing downstream changes:
         // the shortcut, clip and dispatch below still run each turn, so a move that
         // fails still fails (and is counted by the caller) at the same cadence.
+        // Turn profile: how often the kept route is reused, and why not when it is not (empty
+        // scopes, only the call counts mean anything). Index = TravelRouteCacheVerdict; the
+        // last one is "the bot holds no route at all", which never reaches the decision.
+        static uint16_t profCacheSlots[8] = { 0, 0, 0, 0, 0, 0, 0, 0 };
+        static char const* const profCacheNames[8] = { "count route cache reuse", "count route cache miss no entry",
+            "count route cache miss destination", "count route cache miss expired", "count route cache miss moved",
+            "count route cache miss consumed", "count route cache miss route swap", "count route cache miss no last path" };
+        int profCache = 7;
         if (!lastMove.lastPath.empty())
         {
             WorldPosition const lastBack = lastMove.lastPath.GetBack();
-            if (TravelRouteCacheDecide(lastMove.routeCache, WorldTimer::getMSTime(),
+            TravelRouteCacheVerdict const cacheVerdict = TravelRouteCacheDecide(lastMove.routeCache, WorldTimer::getMSTime(),
                     startPosition.GetMapId(), startPosition.getX(), startPosition.getY(), startPosition.getZ(),
                     endPosition.GetMapId(), endPosition.getX(), endPosition.getY(), endPosition.getZ(),
                     lastMove.lastPath.GetPath().size(),
-                    lastBack.GetMapId(), lastBack.getX(), lastBack.getY(), lastBack.getZ()) == TravelRouteCacheVerdict::Reuse)
+                    lastBack.GetMapId(), lastBack.getX(), lastBack.getY(), lastBack.getZ());
+            profCache = static_cast<int>(cacheVerdict) < 7 ? static_cast<int>(cacheVerdict) : 7;
+            if (cacheVerdict == TravelRouteCacheVerdict::Reuse)
             {
+                {
+                    ai::turnprof::SectionScope profCount(profCacheSlots[0], profCacheNames[0]);
+                }
                 // The rebuild also left its verdict for the TravelMoveFailed row and the
                 // off-graph rescue; replay it.
                 TravelNodeMap::LastRouteFail() = lastMove.routeCache.routeFail;
                 routeReuseCount.fetch_add(1, std::memory_order_relaxed);
                 return lastMove.lastPath;
             }
+        }
+        {
+            ai::turnprof::SectionScope profCount(profCacheSlots[profCache], profCacheNames[profCache]);
         }
 
         static uint16_t profSlot = 0;
