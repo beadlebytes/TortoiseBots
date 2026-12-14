@@ -2273,10 +2273,25 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
 
             bool hasPath = (startNodePosition.cropPathTo(newStartPath, maxStartDistance));
 
+            // Turn profile: how the walk to the first node is found (empty scopes, only the call
+            // counts mean anything). Taken from the direct path costs nothing; asked of the
+            // navmesh is the dear way (1.6 ms a start walk in run R26, 0.6 in R25, with nothing
+            // changed between them here but the length of the direct path over 3,000 yd).
+            static uint16_t profStartWalkSlots[3] = { 0, 0, 0 };
+            static char const* const profStartWalkNames[3] = { "count start walk from direct path",
+                "count start walk asked reached", "count start walk asked failed" };
+            int profStartWalk = 0;
+
             if (!hasPath)
             {
+                static uint16_t profStartAskSlot = 0;
+                ai::turnprof::SectionScope profStartAsk(profStartAskSlot, "route start walk asked");
                 newStartPath = startPos.GetPathTo(startNodePosition, unit);
                 hasPath = startNodePosition.isPathTo(newStartPath, maxStartDistance);
+                profStartWalk = hasPath ? 1 : 2;
+            }
+            {
+                ai::turnprof::SectionScope profCount(profStartWalkSlots[profStartWalk], profStartWalkNames[profStartWalk]);
             }
 
             if (!hasPath)
