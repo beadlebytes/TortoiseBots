@@ -1,3 +1,5 @@
+#include <atomic>
+#include <string>
 #include "../ai/playerbot/GroupMembers.h"
 #include "BotManager.h"
 #include "AbandonedInstancePolicy.h"
@@ -163,6 +165,45 @@ TurnSituation TurnSituationOf(::Player* player, PlayerbotAI* ai)
 // One-shot headless RNDBOT scatter using persisted GenericRpg destinations.
 // Fail-closed: any validation miss retains original position. No DB scan,
 // no GenerateTravelNodes, no homebind update.
+// DIAG (temporary, branch diag/teleport-reject-counters): reject reasons.
+enum DiagReject : uint32
+{
+    DR_NULL_DEST, DR_NULL_POINT, DR_AREAFLAG0, DR_NO_AREA, DR_ISOLATED, DR_NOLEVELLING, DR_ENEMY_HOME,
+    DR_HOSTILE_TOWN, DR_NO_AREALEVEL, DR_LEVEL_WINDOW, DR_NOT_OVERWORLD, DR_INVALID, DR_LOADMAP,
+    DR_NO_TERRAIN, DR_BAD_HEIGHT, DR_BELOW_GROUND, DR_ABOVE_MAX, DR_OK, DR_COUNT
+};
+static char const* const kDiagRejectNames[DR_COUNT] = {
+    "nullDest", "nullPoint", "areaFlag0", "noArea", "isolated", "noLevelling", "enemyHome",
+    "hostileTown", "noAreaLevel", "levelWindow", "notOverworld", "invalid", "loadMap",
+    "noTerrain", "badHeight", "belowGround", "aboveMax", "ok"
+};
+static std::atomic<uint64> sDiagTotals[DR_COUNT];
+
+uint32 DiagUsableTeleportPoint(ai::WorldPosition const& point, float& belowBy)
+{
+    if (!point.isOverworld())
+        return DR_NOT_OVERWORLD;
+    if (!point.isValid())
+        return DR_INVALID;
+    if (!point.loadMapAndVMap(0))
+        return DR_LOADMAP;
+    TerrainInfo const* terrain = point.getTerrain();
+    if (!terrain)
+        return DR_NO_TERRAIN;
+    float groundZ = INVALID_HEIGHT;
+    float maxZ = terrain->GetWaterOrGroundLevel(point.getX(), point.getY(), point.getZ(), &groundZ, false);
+    if (!(groundZ > INVALID_HEIGHT && maxZ > INVALID_HEIGHT))
+        return DR_BAD_HEIGHT;
+    if (point.getZ() < groundZ)
+    {
+        belowBy = groundZ - point.getZ();
+        return DR_BELOW_GROUND;
+    }
+    if (point.getZ() > maxZ + 2.0f)
+        return DR_ABOVE_MAX;
+    return DR_OK;
+}
+
 bool IsUsableTeleportPoint(ai::WorldPosition const& point)
 {
     if (!point.isOverworld() || !point.isValid() || !point.loadMapAndVMap(0))
@@ -220,11 +261,14 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
     //   that prevents both 60->Elwynn and 10->Winterspring mismatches without new config; enforced on
     //   bounded validated levels (TryGetValidatedAreaLevel: cached + DBC AreaLevel/parent), never via lazy GetAreaLevel/IsLocationLevelValid.
     int32 botLevel = (int32)bot->GetLevel();
+    uint32 diag[DR_COUNT] = {};
+    uint32 below05 = 0, below2 = 0, belowMore = 0, nonOverworldMaps = 0, map0 = 0, map1 = 0;
+#define DIAG_REJECT(r) { ++diag[r]; continue; }
     for (uint32 destinationAttempt = 0; destinationAttempt < destinationAttempts && !chosen; ++destinationAttempt)
     {
         ai::TravelDestination* destination = dests[urand(0, static_cast<uint32>(dests.size() - 1))];
         if (!destination)
-            continue;
+            DIAG_REJECT(DR_NULL_DEST)
 
         auto points = destination->GetPoints();
         uint32 pointAttempts = std::min<uint32>(maxPointAttempts, points.size());
@@ -232,38 +276,61 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
         {
             ai::WorldPosition* point = points[urand(0, static_cast<uint32>(points.size() - 1))];
             if (!point)
-                continue;
+                DIAG_REJECT(DR_NULL_POINT)
+            if (point->getMapId() == 0) ++map0; else if (point->getMapId() == 1) ++map1; else ++nonOverworldMaps;
             // Reject unresolved area flag rather than silently using linkedZone fallback
             // from GetByAreaFlagAndMap. Allow safe parent-zone cached lookup via helper.
             if (point->getAreaFlag() == 0)
-                continue;
+                DIAG_REJECT(DR_AREAFLAG0)
             AreaTableEntry const* area = point->GetArea();
             if (!area)
-                continue;
+                DIAG_REJECT(DR_NO_AREA)
             uint32 zoneId = area->ZoneId ? area->ZoneId : area->Id;
             if (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones &&
                 (PlayerbotAIConfig::IsIsolatedCustomZone(zoneId) || PlayerbotAIConfig::IsIsolatedCustomZone(area->Id)))
-                continue;
+                DIAG_REJECT(DR_ISOLATED)
             if (ai::IsNoLevellingZone(zoneId))
-                continue;
+                DIAG_REJECT(DR_NOLEVELLING)
             if (point->IsEnemyHomeZoneFor(info.GetTeam()))
-                continue;
+                DIAG_REJECT(DR_ENEMY_HOME)
             // Never land a bot among hostile town guards: the hostile-town
             // death-loop rescue below would otherwise move it into another one.
             if (sPlayerbotAIConfig.avoidHostileTowns && point->IsGuardedHostileTownFor(bot, 120.0f, false))
-                continue;
+                DIAG_REJECT(DR_HOSTILE_TOWN)
             int32 areaLevel;
             if (!travelMgr.TryGetValidatedAreaLevel(area->Id, areaLevel))
-                continue;
+                DIAG_REJECT(DR_NO_AREALEVEL)
             if (!ai::LevelFittingTeleportAllowsZone(areaLevel, botLevel, point->HasAreaFlag(AREA_FLAG_CAPITAL)))
-                continue;
-            if (IsUsableTeleportPoint(*point))
+                DIAG_REJECT(DR_LEVEL_WINDOW)
+            float belowBy = 0.0f;
+            uint32 r = DiagUsableTeleportPoint(*point, belowBy);
+            if (r == DR_BELOW_GROUND)
             {
-                chosen = point;
-                break;
+                if (belowBy < 0.5f) ++below05; else if (belowBy < 2.0f) ++below2; else ++belowMore;
             }
+            if (r != DR_OK)
+                DIAG_REJECT(r)
+            ++diag[DR_OK];
+            chosen = point;
+            break;
         }
     }
+#undef DIAG_REJECT
+
+    std::string diagLine;
+    for (uint32 i = 0; i < DR_COUNT; ++i)
+    {
+        sDiagTotals[i] += diag[i];
+        if (diag[i])
+            diagLine += std::string(" ") + kDiagRejectNames[i] + "=" + std::to_string(diag[i]);
+    }
+    std::string totalsLine;
+    for (uint32 i = 0; i < DR_COUNT; ++i)
+        if (uint64 t = sDiagTotals[i].load())
+            totalsLine += std::string(" ") + kDiagRejectNames[i] + "=" + std::to_string(t);
+    sLog.outString("TBDIAG teleport bot %s level %u team %u dests %u -> %s |%s | maps 0=%u 1=%u other=%u | belowGround <0.5=%u <2=%u >=2=%u | totals%s",
+        bot->GetName(), bot->GetLevel(), (uint32)info.GetTeam(), (uint32)dests.size(), chosen ? "OK" : "FAIL",
+        diagLine.c_str(), map0, map1, nonOverworldMaps, below05, below2, belowMore, totalsLine.c_str());
 
     if (!chosen)
     {
