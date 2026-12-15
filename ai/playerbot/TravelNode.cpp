@@ -1,3 +1,4 @@
+#include <queue>
 #include <unordered_set>
 #include <map>
 #include <functional>
@@ -3609,6 +3610,10 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
         return length;
     };
     uint32 straightLinks = 0;
+    float lastWalked = 0.0f; // walked yards of the link tryLink found last
+    // The links found, with their walked yards: place to place (both ways) and place to node.
+    std::vector<std::vector<std::pair<uint32, float>>> placeLinks(places.size());
+    std::vector<std::vector<std::pair<TravelNode*, float>>> nodeLinks(places.size());
     // One try, both ways; a link counts when either way has a path (ground is the same both
     // ways on these maps; a one-way result is the probe giving up).
     auto const tryLink = [&](WorldPosition const& from, WorldPosition const& to, char const* fromName, char const* toName)
@@ -3617,8 +3622,9 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
         bool straightThere = false, straightBack = false;
         bool const forward = ProbeTravelWalkLink(from, to, there, true, &straightThere);
         bool const reverse = ProbeTravelWalkLink(to, from, back, true, &straightBack);
-        if (forward && straightThere)
+        if ((forward && straightThere) || (reverse && straightBack))
             ++straightLinks;
+        lastWalked = forward ? pathLength(there) : reverse ? pathLength(back) : 0.0f;
         sLog.outString("TRAVELROAD link [%s] to [%s]: straight=%.0f walked=%.0f points=%u/%u forward=%s reverse=%s%s",
             fromName, toName, from.distance(to), forward ? pathLength(there) : reverse ? pathLength(back) : 0.0f,
             uint32(there.size()), uint32(back.size()), forward ? "yes" : "no", reverse ? "yes" : "no",
@@ -3656,6 +3662,8 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
             if (tryLink(places[i].pos, places[other.second].pos, places[i].name.c_str(), places[other.second].name.c_str()))
             {
                 ++linksFound;
+                placeLinks[i].emplace_back(other.second, lastWalked);
+                placeLinks[other.second].emplace_back(i, lastWalked);
                 chainOf[chainRoot(i)] = chainRoot(other.second);
             }
         }
@@ -3673,6 +3681,7 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
             if (tryLink(places[i].pos, *other.second->getPosition(), places[i].name.c_str(), other.second->getName().c_str()))
             {
                 ++linksFound;
+                nodeLinks[i].emplace_back(other.second, lastWalked);
                 nodesOf[i].push_back(other.second);
             }
         }
@@ -3753,6 +3762,119 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
             uint32(pieces.size()), pieces.size() > 1 ? ", WOULD JOIN: " : pieces.empty() ? "" : ": ", names.str().c_str(),
             pieces.empty() ? " (reaches no travel node)" : "");
     }
+    // Would the places make routes shorter? For every two travel nodes a chain touches: the
+    // walk between them over the graph's walk links as it is, against the walk along the places
+    // (node to place, place to place, place to node). Walked yards only: no flights, boats or
+    // mob cost, and a bot under 3,000 yd from its target may walk straight without the graph.
+    {
+        constexpr float kFar = 1.0e9f;
+        typedef std::pair<float, uint32> Open; // yards so far, vertex
+        std::unordered_map<TravelNode*, uint32> nodeIndex;
+        for (uint32 i = 0; i < allNodes.size(); ++i)
+            nodeIndex[allNodes[i]] = i;
+        // Over the graph: from one node to all others by walk links.
+        auto const graphWalk = [&](TravelNode* start)
+        {
+            std::vector<float> yards(allNodes.size(), kFar);
+            std::priority_queue<Open, std::vector<Open>, std::greater<Open>> open;
+            yards[nodeIndex[start]] = 0.0f;
+            open.emplace(0.0f, nodeIndex[start]);
+            while (!open.empty())
+            {
+                Open const top = open.top();
+                open.pop();
+                if (top.first > yards[top.second])
+                    continue;
+                for (auto& link : *allNodes[top.second]->getLinks())
+                {
+                    if (link.second->getPathType() != TravelNodePathType::walk)
+                        continue;
+                    auto const to = nodeIndex.find(link.first);
+                    if (to == nodeIndex.end())
+                        continue;
+                    float const next = top.first + link.second->getDistance();
+                    if (next < yards[to->second])
+                    {
+                        yards[to->second] = next;
+                        open.emplace(next, to->second);
+                    }
+                }
+            }
+            return yards;
+        };
+        // Along the places only: from one touched node to every place.
+        auto const placeWalk = [&](TravelNode* start)
+        {
+            std::vector<float> yards(places.size(), kFar);
+            std::priority_queue<Open, std::vector<Open>, std::greater<Open>> open;
+            for (uint32 i = 0; i < places.size(); ++i)
+                for (auto const& link : nodeLinks[i])
+                    if (link.first == start && link.second < yards[i])
+                    {
+                        yards[i] = link.second;
+                        open.emplace(link.second, i);
+                    }
+            while (!open.empty())
+            {
+                Open const top = open.top();
+                open.pop();
+                if (top.first > yards[top.second])
+                    continue;
+                for (auto const& link : placeLinks[top.second])
+                    if (top.first + link.second < yards[link.first])
+                    {
+                        yards[link.first] = top.first + link.second;
+                        open.emplace(yards[link.first], link.first);
+                    }
+            }
+            return yards;
+        };
+        struct Shorter { float saved, today, along; TravelNode* from; TravelNode* to; };
+        std::vector<Shorter> shorter;
+        uint32 pairsCompared = 0, pairsNoWalkToday = 0;
+        std::vector<TravelNode*> touched;
+        for (uint32 i = 0; i < places.size(); ++i)
+            for (auto const& link : nodeLinks[i])
+                if (std::find(touched.begin(), touched.end(), link.first) == touched.end())
+                    touched.push_back(link.first);
+        for (TravelNode* from : touched)
+        {
+            std::vector<float> const today = graphWalk(from);
+            std::vector<float> const toPlace = placeWalk(from);
+            for (TravelNode* to : touched)
+            {
+                if (to == from || nodeIndex[to] < nodeIndex[from])
+                    continue; // each pair once
+                float along = kFar;
+                for (uint32 i = 0; i < places.size(); ++i)
+                    for (auto const& link : nodeLinks[i])
+                        if (link.first == to && toPlace[i] < kFar)
+                            along = std::min(along, toPlace[i] + link.second);
+                if (along >= kFar)
+                    continue; // not on one chain
+                ++pairsCompared;
+                float const now = today[nodeIndex[to]];
+                if (now >= kFar)
+                    ++pairsNoWalkToday;
+                if (along < now * 0.8f) // a pair with no walk today always counts
+                    shorter.push_back({ now >= kFar ? kFar : now - along, now, along, from, to });
+            }
+        }
+        std::sort(shorter.begin(), shorter.end(), [](Shorter const& a, Shorter const& b) { return a.saved > b.saved; });
+        for (size_t i = 0; i < shorter.size() && i < 25; ++i)
+        {
+            if (shorter[i].today >= kFar)
+                sLog.outString("TRAVELROAD shorter: [%s] to [%s]: no walk over the graph today, %.0f yd along the places",
+                    shorter[i].from->getName().c_str(), shorter[i].to->getName().c_str(), shorter[i].along);
+            else
+                sLog.outString("TRAVELROAD shorter: [%s] to [%s]: %.0f yd over the graph today, %.0f yd along the places (%.0f yd or %.0f%% less)",
+                    shorter[i].from->getName().c_str(), shorter[i].to->getName().c_str(), shorter[i].today, shorter[i].along,
+                    shorter[i].saved, 100.0f * shorter[i].saved / shorter[i].today);
+        }
+        sLog.outString("TRAVELROAD route lengths: %u pairs of travel nodes joined by the places; for %u the walk along the places is over a fifth shorter than over the graph today (%u of those have no walk over the graph at all); the %u largest are listed above. Walked yards only.",
+            pairsCompared, uint32(shorter.size()), pairsNoWalkToday, uint32(std::min<size_t>(shorter.size(), 25)));
+    }
+
     uint32 offMesh = 0;
     for (Place const& place : places)
         offMesh += place.onMesh ? 0 : 1;
