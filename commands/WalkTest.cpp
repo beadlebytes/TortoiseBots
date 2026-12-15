@@ -66,6 +66,9 @@ namespace BotCommands {
 namespace
 {
     constexpr float kArriveYards = 12.0f;     // this near B (flat) counts as there
+    constexpr float kArriveHeight = 10.0f;    // ... and no more than this above or below it (2026-12-15:
+                                              // bots on the hill over Dawning Wood Catacombs counted as
+                                              // arrived at the crypt floor 40 yd below)
     constexpr float kMovedYards = 3.0f;       // less than this in kStuckMs is "stuck"
     constexpr uint32 kStuckMs = 20000;
     constexpr uint32 kSettleMs = 30000;       // a teleport that has not landed by then failed
@@ -612,7 +615,7 @@ namespace
                 Trail(test, bot, bot->IsMoving() ? "moving" : "still", now);
         }
 
-        if (bot->GetDistance2d(test.pair.bx, test.pair.by) <= kArriveYards)
+        if (bot->GetDistance2d(test.pair.bx, test.pair.by) <= kArriveYards && std::fabs(bot->GetPositionZ() - test.pair.bz) <= kArriveHeight)
             return drop(test.hops ? "arrived-with-hops" : "arrived", "");
         if (now - test.startedMs > test.allowedMs + kSettleMs)
             return drop("failed", "out of time");
