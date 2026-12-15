@@ -4182,6 +4182,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             return kFar;
         };
 
+        uint32 bigRefusals = 0;
         uint32 longWay = 0, probes = 0, noWalk = 0, walkTooLong = 0, shortcuts = 0, notProbed = 0;
         float savedYards = 0.0f;
         for (Pair const& pair : pairs)
@@ -4205,9 +4206,21 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             std::vector<WorldPosition> there, back;
             WorldPosition const from = *nodes[pair.a]->getPosition();
             WorldPosition const to = *nodes[pair.b]->getPosition();
-            if (!ProbeTravelWalkLink(from, to, there) || !ProbeTravelWalkLink(to, from, back))
+            bool const walkThere = ProbeTravelWalkLink(from, to, there);
+            bool const walkBack = walkThere && ProbeTravelWalkLink(to, from, back);
+            if (!walkThere || !walkBack)
             {
                 ++noWalk;
+                // The big gaps that stay open are worth a line: how far the navmesh got.
+                float const detour = graphWalk(pair.a, pair.b, kFar);
+                if (detour >= 5000.0f && bigRefusals++ < 60)
+                    sLog.outString("TRAVELSHORTCUT map=%u no walk: [%s / %s] and [%s / %s] straight=%.0f, %s over the graph today; %s: %u points, ends %.0f yd short",
+                        mapNodes.first, nodes[pair.a]->getName().c_str(), nodes[pair.a]->getPosition()->GetAreaName(true, true).c_str(),
+                        nodes[pair.b]->getName().c_str(), nodes[pair.b]->getPosition()->GetAreaName(true, true).c_str(), pair.straight,
+                        detour >= kFar ? "no walk" : std::to_string(static_cast<int>(detour)).append(" yd").c_str(),
+                        walkThere ? "the way back failed" : "the way there failed",
+                        uint32(walkThere ? back.size() : there.size()),
+                        walkThere ? back.back().distance(from) : there.back().distance(to));
                 continue;
             }
             float walked = 0.0f, walkedBack = 0.0f;
