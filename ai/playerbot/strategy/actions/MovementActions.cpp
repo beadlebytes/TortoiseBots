@@ -820,13 +820,17 @@ std::mutex sHopLogLock;
 uint32 sHopSummaryMs = 0;
 uint32 sHopLineMs = 0;
 
-void CountMinimalMoveHop(Player* bot, PathNodePoint const& step, size_t stepsLeft)
+// counted: the walk hop goes in the histogram; taxi and transport hops only get the far-hop line.
+void CountMinimalMoveHop(Player* bot, PathNodePoint const& step, size_t stepsLeft, bool counted = true)
 {
     float const yards = step.point.distance(WorldPosition(bot));
+    if (!counted && yards <= 60.0f)
+        return;
     uint32 bucket = 7;
     for (uint32 i = 0; i < 7; ++i)
         if (yards < kHopBucketTops[i]) { bucket = i; break; }
-    ++sHopBuckets[bucket];
+    if (counted)
+        ++sHopBuckets[bucket];
     uint32 const now = WorldTimer::getMSTime();
     std::lock_guard<std::mutex> guard(sHopLogLock);
     if (yards > 60.0f && now - sHopLineMs >= 1000)
@@ -893,6 +897,7 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
         }
         if (nextStep->point.sqDistance(bot) > INTERACTION_DISTANCE * INTERACTION_DISTANCE)
         {
+            CountMinimalMoveHop(bot, *nextStep, path.size(), false);
             bot->TeleportTo(nextStep->point);
 
             return true;
@@ -953,6 +958,7 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
 
         nextStep = path.begin();
 
+        CountMinimalMoveHop(bot, *nextStep, path.size(), false);
         bot->TeleportTo(nextStep->point);
 
         return true;
