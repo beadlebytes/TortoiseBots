@@ -497,10 +497,11 @@ namespace
             {
                 if (now - test.stageSinceMs > (test.farTeleport ? kFarSettleMs : kSettleMs))
                 {
-                    sLog.outString("TRAVELWALKTEST landing missed label=[%s]: bot=%s on map %u (A on map %u), %.0f yd from A, being teleported=%s, in world=%s, far teleport=%s",
+                    sLog.outString("TRAVELWALKTEST landing missed label=[%s]: bot=%s on map %u (A on map %u), %.0f yd from A, being teleported=%s, in world=%s, far teleport=%s; teleport destination map %u (%.1f %.1f %.1f); homebind map %u",
                         test.pair.label.c_str(), test.botName.c_str(), bot->GetMapId(), test.pair.mapId,
                         bot->GetMapId() == test.pair.mapId ? bot->GetDistance2d(test.pair.ax, test.pair.ay) : -1.0f,
-                        bot->IsBeingTeleported() ? "yes" : "no", bot->IsInWorld() ? "yes" : "no", test.farTeleport ? "yes" : "no");
+                        bot->IsBeingTeleported() ? "yes" : "no", bot->IsInWorld() ? "yes" : "no", test.farTeleport ? "yes" : "no",
+                        bot->GetTeleportDest().mapId, bot->GetTeleportDest().x, bot->GetTeleportDest().y, bot->GetTeleportDest().z, bot->GetHomeBindMap());
                     drop("failed", "the teleport to A did not land");
                 }
                 return;
