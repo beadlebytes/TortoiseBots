@@ -3971,7 +3971,7 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
 {
     constexpr float kNear = 1000.0f;
     constexpr float kWorse = 3.0f;
-    constexpr uint32 kMaxProbes = 1500; // for each map
+    constexpr uint32 kMaxProbes = 5000; // for each map (the first run asked 1,500 in 3.5 s)
     constexpr uint32 kMaxSeconds = 150; // for each map: a start must not hang on this
     constexpr size_t kMinMapNodes = 100; // continents only, as in the bridge pass: inside an
                                          // instance floors and stairs make a long walk honest
@@ -3993,9 +3993,16 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
         for (uint32 i = 0; i < nodes.size(); ++i)
             indexOf[nodes[i]] = i;
         std::vector<std::vector<Open>> walk(nodes.size()); // yards, other node
+        // A node that sends whoever stands on it somewhere else (a dungeon door's trigger, a
+        // portal) gets no shortcut: a route would then lead through it as if it were ground.
+        std::vector<bool> sendsAway(nodes.size(), false);
+        uint32 sendsAwayPairs = 0;
         for (uint32 i = 0; i < nodes.size(); ++i)
             for (auto& link : *nodes[i]->getLinks())
             {
+                if (link.second && (link.second->getPathType() == TravelNodePathType::areaTrigger ||
+                    link.second->getPathType() == TravelNodePathType::staticPortal))
+                    sendsAway[i] = true;
                 auto const other = indexOf.find(link.first);
                 if (other != indexOf.end() && link.second && link.second->getPathType() == TravelNodePathType::walk)
                     walk[i].push_back({ link.second->getDistance(), other->second });
@@ -4052,6 +4059,11 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
             if (today <= limit)
                 continue;
             ++longWay;
+            if (sendsAway[pair.a] || sendsAway[pair.b])
+            {
+                ++sendsAwayPairs;
+                continue;
+            }
             if (probes >= kMaxProbes || (WorldTimer::getMSTime() - startedMs) / 1000 >= kMaxSeconds)
             {
                 ++notProbed;
@@ -4095,9 +4107,9 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
                     whole, whole / walked);
         }
         sLog.outString("TRAVELSHORTCUT map=%u: %u nodes, %u pairs within %.0f yd; %u go over %.0f times the straight distance over the graph; "
-            "%u asked of the navmesh (%u not asked, limits %u asks and %u s): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts "
+            "%u left out for a door or portal node; %u asked of the navmesh (%u not asked, limits %u asks and %u s): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts "
             "(%.0f yd saved over those pairs alone). %u ms. Log only.",
-            mapNodes.first, uint32(nodes.size()), uint32(pairs.size()), kNear, longWay, kWorse, probes, notProbed, kMaxProbes, kMaxSeconds, noWalk, walkTooLong,
+            mapNodes.first, uint32(nodes.size()), uint32(pairs.size()), kNear, longWay, kWorse, sendsAwayPairs, probes, notProbed, kMaxProbes, kMaxSeconds, noWalk, walkTooLong,
             shortcuts, savedYards, WorldTimer::getMSTime() - startedMs);
     }
 }
