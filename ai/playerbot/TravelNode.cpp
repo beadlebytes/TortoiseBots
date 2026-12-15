@@ -3831,7 +3831,7 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
         };
         struct Shorter { float saved, today, along; TravelNode* from; TravelNode* to; };
         std::vector<Shorter> shorter;
-        uint32 pairsCompared = 0, pairsNoWalkToday = 0;
+        uint32 pairsCompared = 0, pairsNoWalkToday = 0, shorterAndFar = 0;
         std::vector<TravelNode*> touched;
         for (uint32 i = 0; i < places.size(); ++i)
             for (auto const& link : nodeLinks[i])
@@ -3857,22 +3857,30 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
                 if (now >= kFar)
                     ++pairsNoWalkToday;
                 if (along < now * 0.8f) // a pair with no walk today always counts
+                {
                     shorter.push_back({ now >= kFar ? kFar : now - along, now, along, from, to });
+                    if (from->getPosition()->distance(*to->getPosition()) >= 3000.0f)
+                        ++shorterAndFar;
+                }
             }
         }
         std::sort(shorter.begin(), shorter.end(), [](Shorter const& a, Shorter const& b) { return a.saved > b.saved; });
         for (size_t i = 0; i < shorter.size() && i < 25; ++i)
         {
+            // Under 3,000 yd straight a bot tries the walk without the graph first, so a shorter
+            // graph route there may be a saving bots already have (review by the wow session).
+            float const straight = shorter[i].from->getPosition()->distance(*shorter[i].to->getPosition());
+            char const* const directNote = straight < 3000.0f ? "; under 3,000 yd straight, a bot may already walk it direct" : "";
             if (shorter[i].today >= kFar)
-                sLog.outString("TRAVELROAD shorter: [%s] to [%s]: no walk over the graph today, %.0f yd along the places",
-                    shorter[i].from->getName().c_str(), shorter[i].to->getName().c_str(), shorter[i].along);
+                sLog.outString("TRAVELROAD shorter: [%s] to [%s] straight=%.0f: no walk over the graph today, %.0f yd along the places%s",
+                    shorter[i].from->getName().c_str(), shorter[i].to->getName().c_str(), straight, shorter[i].along, directNote);
             else
-                sLog.outString("TRAVELROAD shorter: [%s] to [%s]: %.0f yd over the graph today, %.0f yd along the places (%.0f yd or %.0f%% less)",
-                    shorter[i].from->getName().c_str(), shorter[i].to->getName().c_str(), shorter[i].today, shorter[i].along,
-                    shorter[i].saved, 100.0f * shorter[i].saved / shorter[i].today);
+                sLog.outString("TRAVELROAD shorter: [%s] to [%s] straight=%.0f: %.0f yd over the graph today, %.0f yd along the places (%.0f yd or %.0f%% less)%s",
+                    shorter[i].from->getName().c_str(), shorter[i].to->getName().c_str(), straight, shorter[i].today, shorter[i].along,
+                    shorter[i].saved, 100.0f * shorter[i].saved / shorter[i].today, directNote);
         }
-        sLog.outString("TRAVELROAD route lengths: %u pairs of travel nodes joined by the places; for %u the walk along the places is over a fifth shorter than over the graph today (%u of those have no walk over the graph at all); the %u largest are listed above. Walked yards only.",
-            pairsCompared, uint32(shorter.size()), pairsNoWalkToday, uint32(std::min<size_t>(shorter.size(), 25)));
+        sLog.outString("TRAVELROAD route lengths: %u pairs of travel nodes joined by the places; for %u the walk along the places is over a fifth shorter than over the graph today (%u pairs have no walk over the graph at all; %u of the shorter ones are 3,000 yd or more apart straight, where a bot has to use the graph); the %u largest are listed above. Walked yards only.",
+            pairsCompared, uint32(shorter.size()), pairsNoWalkToday, shorterAndFar, uint32(std::min<size_t>(shorter.size(), 25)));
     }
 
     uint32 offMesh = 0;
