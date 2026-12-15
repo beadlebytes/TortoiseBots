@@ -105,6 +105,7 @@ namespace
         uint32 hops = 0;
         bool hopLanding = false;
         bool farTeleport = false;                    // the teleport to A changes map
+        uint32 landingRetries = 0;                   // teleports to A sent again after another one overrode it
         bool castLogged = false;
         std::vector<std::pair<float, float>> stuckAt; // where this leg's hops left from
         uint32 id = 0;                               // number of the test in this run, for the trail file
@@ -312,6 +313,7 @@ namespace
         test.hopLanding = false;
         test.castLogged = false;
         test.farTeleport = bot->GetMapId() != test.pair.mapId;
+        test.landingRetries = 0;
         test.stuckAt.clear();
         test.startedMs = test.stageSinceMs = test.markMs = now;
         test.allowedMs = AllowedMs(test.pair);
@@ -493,6 +495,21 @@ namespace
         {
             bool const landed = bot->IsInWorld() && !bot->IsBeingTeleported() && bot->GetMapId() == test.pair.mapId &&
                 bot->GetDistance2d(test.pair.ax, test.pair.ay) < 40.0f;
+            // Another teleport can override ours before the bot lands (arm 2, 2026-12-15: 18 bots ended
+            // far from A with a different destination, not being teleported). Send ours again.
+            WorldLocation const& dest = bot->GetTeleportDest();
+            bool const overridden = !landed && bot->IsInWorld() && !bot->IsBeingTeleported() &&
+                (dest.mapId != test.pair.mapId || (dest.x - test.pair.ax) * (dest.x - test.pair.ax) + (dest.y - test.pair.ay) * (dest.y - test.pair.ay) > 40.0f * 40.0f);
+            if (overridden && test.landingRetries < 3)
+            {
+                ++test.landingRetries;
+                sLog.outString("TRAVELWALKTEST landing retried label=[%s]: bot=%s was sent to map %u (%.1f %.1f %.1f) instead; teleport to A again (%u of 3)",
+                    test.pair.label.c_str(), test.botName.c_str(), dest.mapId, dest.x, dest.y, dest.z, test.landingRetries);
+                test.farTeleport = bot->GetMapId() != test.pair.mapId;
+                test.stageSinceMs = now;
+                if (bot->TeleportTo(test.pair.mapId, test.pair.ax, test.pair.ay, StartHeight(test.pair), bot->GetOrientation(), 0))
+                    return;
+            }
             if (!landed)
             {
                 if (now - test.stageSinceMs > (test.farTeleport ? kFarSettleMs : kSettleMs))
