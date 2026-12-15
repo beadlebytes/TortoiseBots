@@ -5,7 +5,7 @@
 //   .bot walktest start <bots at once> <file> [zone name]
 //       (a zone name also takes that zone's "<zone> edges" rows, run after it)
 //   .bot walktest status
-//   .bot walktest speed <1 to 4>   (bots run that many times their speed; time limits shrink by it)
+//   .bot walktest speed <1 to 10>  (bots run that many times their speed; time limits shrink by it)
 //   .bot walktest stop
 //
 // The file is tab-separated with a first line of column names: map, zone, ax, ay, az, bx, by,
@@ -77,6 +77,9 @@ namespace
     // Menethil Bay for minutes, never "stuck", and timed out with no hop and no clue where).
     constexpr float kProgressYards = 10.0f;     // nearer B by this much is progress
     constexpr uint32 kNoProgressMs = 90000;
+    // At a high walk speed the scaled limits never drop below this: planning a path and the first
+    // steps take real time at any speed, and the no-progress window must stay longer than kStuckMs.
+    constexpr uint32 kScaledFloorMs = 30000;
     constexpr uint32 kSettleMs = 30000;       // a teleport that has not landed by then failed
     constexpr uint32 kFarSettleMs = 120000;   // the same for a teleport to another map: with 250 bots
                                               // borrowed at once a far teleport waits for the bot's
@@ -496,7 +499,8 @@ namespace
     uint32 AllowedMs(Pair const& pair)
     {
         float const straight = std::sqrt((pair.ax - pair.bx) * (pair.ax - pair.bx) + (pair.ay - pair.by) * (pair.ay - pair.by));
-        return static_cast<uint32>(std::max<uint32>(kMinTestMs, static_cast<uint32>(3.0f * straight / kRunYardsPerSecond * 1000.0f)) / WalkSpeed());
+        uint32 const atRunSpeed = std::max<uint32>(kMinTestMs, static_cast<uint32>(3.0f * straight / kRunYardsPerSecond * 1000.0f));
+        return std::max<uint32>(kScaledFloorMs, static_cast<uint32>(atRunSpeed / WalkSpeed()));
     }
 
     // The next leg of a chain, on the same bot. After an arrival the bot walks on from where it
@@ -826,7 +830,7 @@ namespace
             test.bestLeft = leftNow;
             test.bestMs = now;
         }
-        uint32 const noProgressMs = static_cast<uint32>(kNoProgressMs / WalkSpeed());
+        uint32 const noProgressMs = std::max<uint32>(kScaledFloorMs, static_cast<uint32>(kNoProgressMs / WalkSpeed()));
         bool const noProgress = now - test.bestMs >= noProgressMs;
         float const mx = bot->GetPositionX() - test.markX, my = bot->GetPositionY() - test.markY;
         if (!noProgress && mx * mx + my * my >= kMovedYards * kMovedYards)
@@ -1041,9 +1045,9 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
     if (sub == "speed")
     {
         float factor = 0.0f;
-        if (!(words >> factor) || factor < 1.0f || factor > 4.0f)
+        if (!(words >> factor) || factor < 1.0f || factor > 10.0f)
         {
-            handler->PSendSysMessage("Usage: bot walktest speed <1 to 4>   (now %.1f; 1 = normal speed)", WalkSpeed());
+            handler->PSendSysMessage("Usage: bot walktest speed <1 to 10>   (now %.1f; 1 = normal speed)", WalkSpeed());
             return true;
         }
         WalkSpeed() = factor;
@@ -1096,7 +1100,7 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
             static_cast<uint32>(run.zones.size()), bots);
         return true;
     }
-    handler->PSendSysMessage("Usage: bot walktest start <bots at once> <file> [zone name] | status | stop | speed <1 to 4>");
+    handler->PSendSysMessage("Usage: bot walktest start <bots at once> <file> [zone name] | status | stop | speed <1 to 10>");
     return true;
 }
 
