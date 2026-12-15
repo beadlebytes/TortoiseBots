@@ -615,10 +615,21 @@ namespace
                 Trail(test, bot, bot->IsMoving() ? "moving" : "still", now);
         }
 
-        if (bot->GetDistance2d(test.pair.bx, test.pair.by) <= kArriveYards && std::fabs(bot->GetPositionZ() - test.pair.bz) <= kArriveHeight)
+        bool const overB = bot->GetDistance2d(test.pair.bx, test.pair.by) <= kArriveYards;
+        if (overB && std::fabs(bot->GetPositionZ() - test.pair.bz) <= kArriveHeight)
             return drop(test.hops ? "arrived-with-hops" : "arrived", "");
+        // A failure at B's spot on the map but at another height says so, with the gap: a listed
+        // B height that is wrong then shows as this reason on the same row in every run.
+        std::string heightNote;
+        if (overB)
+        {
+            char note[96];
+            float const gap = bot->GetPositionZ() - test.pair.bz;
+            snprintf(note, sizeof(note), ", at B's spot but %.0f yd %s", std::fabs(gap), gap > 0.0f ? "above" : "below");
+            heightNote = note;
+        }
         if (now - test.startedMs > test.allowedMs + kSettleMs)
-            return drop("failed", "out of time");
+            return drop("failed", ("out of time" + heightNote).c_str());
 
         // The travel action drops a target it has given up on; the walk test hands it back.
         ai::TravelTarget* target = TravelTargetOf(ai);
@@ -636,7 +647,7 @@ namespace
         if (now - test.markMs < kStuckMs)
             return;
         if (test.hops >= kMaxHops)
-            return drop("failed", "stuck again after the last hop");
+            return drop("failed", ("stuck again after the last hop" + heightNote).c_str());
         if (!Hop(test, bot))
             return drop("failed", "stuck, and no place to hop to");
         test.markMs = now;
