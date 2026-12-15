@@ -5,6 +5,7 @@
 //   .bot walktest start <bots at once> <file> [zone name]
 //       (a zone name also takes that zone's "<zone> edges" rows, run after it)
 //   .bot walktest status
+//   .bot walktest speed <1 to 4>   (bots run that many times their speed; time limits shrink by it)
 //   .bot walktest stop
 //
 // The file is tab-separated with a first line of column names: map, zone, ax, ay, az, bx, by,
@@ -121,7 +122,45 @@ namespace
         uint32 id = 0;                               // number of the test in this run, for the trail file
         float trailX = 0, trailY = 0;
         uint32 trailMs = 0;
+        float appliedRun = 0, appliedSwim = 0;       // the speed rates this test last set (WalkSpeed)
     };
+
+    // Walk-test bots run this many times their normal speed (".bot walktest speed", Jeff
+    // 2026-12-15: the run is bound by walking time; the paths are the same at any speed). The
+    // time allowed and the no-progress window shrink by it. 1 = off.
+    float& WalkSpeed()
+    {
+        static float factor = 1.0f;
+        return factor;
+    }
+
+    // Keeps a walking bot at WalkSpeed times its own rate. Mounting, dismounting and any aura reset
+    // the rate (Unit::UpdateSpeed), so it is checked every look: when the rate is not the one set
+    // here, the bot's own rate is worked out again and multiplied. Not on a transport or a flight,
+    // whose timing the speed would change.
+    void ApplySpeed(Test& test, ::Player* bot)
+    {
+        float const factor = WalkSpeed();
+        bool const off = factor <= 1.0f || bot->GetTransport() || bot->IsTaxiFlying();
+        for (UnitMoveType const type : { MOVE_RUN, MOVE_SWIM })
+        {
+            float& applied = type == MOVE_RUN ? test.appliedRun : test.appliedSwim;
+            if (off)
+            {
+                if (applied > 0.0f)
+                {
+                    bot->UpdateSpeed(type, false);
+                    applied = 0.0f;
+                }
+                continue;
+            }
+            if (applied > 0.0f && std::fabs(bot->GetSpeedRate(type) - applied) < 0.001f)
+                continue;
+            bot->UpdateSpeed(type, false);
+            bot->SetSpeedRate(type, bot->GetSpeedRate(type) * factor);
+            applied = bot->GetSpeedRate(type);
+        }
+    }
 
     struct ZoneTally { uint32 clean = 0, hopped = 0, failed = 0; };
 
@@ -369,6 +408,8 @@ namespace
                 ai->ResetStrategies();
             }
             bot->SetGameMaster(false);
+            bot->UpdateSpeed(MOVE_RUN, false); // its own speed again (WalkSpeed)
+            bot->UpdateSpeed(MOVE_SWIM, false);
             bool const sent = bot->IsInWorld() && !bot->IsBeingTeleported() &&
                 bot->TeleportTo(test.originMap, test.ox, test.oy, test.oz, test.oo, 0);
             // Who sends a bot to its borrow spot, and when (2026-12-15: landings overridden by it).
@@ -448,7 +489,7 @@ namespace
     uint32 AllowedMs(Pair const& pair)
     {
         float const straight = std::sqrt((pair.ax - pair.bx) * (pair.ax - pair.bx) + (pair.ay - pair.by) * (pair.ay - pair.by));
-        return std::max<uint32>(kMinTestMs, static_cast<uint32>(3.0f * straight / kRunYardsPerSecond * 1000.0f));
+        return static_cast<uint32>(std::max<uint32>(kMinTestMs, static_cast<uint32>(3.0f * straight / kRunYardsPerSecond * 1000.0f)) / WalkSpeed());
     }
 
     // The next leg of a chain, on the same bot. After an arrival the bot walks on from where it
@@ -709,6 +750,7 @@ namespace
             return drop("failed", "the bot left the map");
         if (bot->IsInCombat())
             bot->CombatStop(true); // a walker does not fight
+        ApplySpeed(test, bot);
         // The route out of a place with no way on foot is the hearthstone (six legs of the chains
         // run left Stormwind that way). A walker does not hearth: the cast is stopped, said once
         // a leg, and the bot is then stuck where it stands, which the hop deals with.
@@ -777,7 +819,8 @@ namespace
             test.bestLeft = leftNow;
             test.bestMs = now;
         }
-        bool const noProgress = now - test.bestMs >= kNoProgressMs;
+        uint32 const noProgressMs = static_cast<uint32>(kNoProgressMs / WalkSpeed());
+        bool const noProgress = now - test.bestMs >= noProgressMs;
         float const mx = bot->GetPositionX() - test.markX, my = bot->GetPositionY() - test.markY;
         if (!noProgress && mx * mx + my * my >= kMovedYards * kMovedYards)
         {
@@ -790,7 +833,7 @@ namespace
             return;
         if (noProgress)
             sLog.outString("TRAVELWALKTEST no progress zone=[%s] label=[%s] bot=%s: no nearer B than %.0f yd for %u s, at (%.1f %.1f %.1f), in water=%s; counted as stuck",
-                test.pair.zone.c_str(), test.pair.label.c_str(), test.botName.c_str(), test.bestLeft, kNoProgressMs / 1000,
+                test.pair.zone.c_str(), test.pair.label.c_str(), test.botName.c_str(), test.bestLeft, noProgressMs / 1000,
                 bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->IsInWater() ? "yes" : "no");
         if (test.hops >= kMaxHops)
             return drop("failed", ("stuck again after the last hop" + std::string(noProgress ? " (no progress: moving, no nearer B)" : "") + heightNote).c_str());
@@ -988,6 +1031,19 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
                 run.total.clean, run.total.hopped, run.total.failed);
         return true;
     }
+    if (sub == "speed")
+    {
+        float factor = 0.0f;
+        if (!(words >> factor) || factor < 1.0f || factor > 4.0f)
+        {
+            handler->PSendSysMessage("Usage: bot walktest speed <1 to 4>   (now %.1f; 1 = normal speed)", WalkSpeed());
+            return true;
+        }
+        WalkSpeed() = factor;
+        sLog.outString("TRAVELWALKTEST speed factor %.1f (time allowed and the no-progress window divided by it)", factor);
+        handler->PSendSysMessage("Walk test bots run at %.1f times their speed from their next look; time limits are divided by it.", factor);
+        return true;
+    }
     if (sub == "stop")
     {
         if (!run.active)
@@ -1028,11 +1084,12 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
         run = fresh;
         OpenTrail();
         OpenGapFile();
+        sLog.outString("TRAVELWALKTEST run speed factor %.1f", WalkSpeed());
         handler->PSendSysMessage("Walk test started: %u zones, up to %u bots at once. Results are TRAVELWALKTEST lines in the server log.",
             static_cast<uint32>(run.zones.size()), bots);
         return true;
     }
-    handler->PSendSysMessage("Usage: bot walktest start <bots at once> <file> [zone name] | status | stop");
+    handler->PSendSysMessage("Usage: bot walktest start <bots at once> <file> [zone name] | status | stop | speed <1 to 4>");
     return true;
 }
 
