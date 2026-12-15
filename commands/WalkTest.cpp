@@ -348,7 +348,12 @@ namespace
             return false;
         }
         PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
-        ai->ChangeStrategy("-grind,-loot,-wander,-rpg,-rpg craft,-tfish,-travel", BotState::BOT_STATE_NON_COMBAT);
+        // The bot only walks: nothing but the travel move out of combat (added in GiveTarget), and
+        // nothing at all in a fight. The first run had a bot kill its way along and level up.
+        // GiveBack's ResetStrategies puts the bot's own set back.
+        ai->ClearStrategies(BotState::BOT_STATE_NON_COMBAT);
+        ai->ChangeStrategy("+passive", BotState::BOT_STATE_COMBAT);
+        ai->ChangeStrategy("+passive", BotState::BOT_STATE_REACTION);
         if (ai::TravelTarget* target = TravelTargetOf(ai))
             sTravelMgr.SetNullTravelTarget(target);
         bot->SetGameMaster(true); // creatures ignore it; taken off again in GiveBack
@@ -482,6 +487,8 @@ namespace
             return; // a hop in flight
         if (bot->GetMapId() != test.pair.mapId)
             return drop("failed", "the bot left the map");
+        if (bot->IsInCombat())
+            bot->CombatStop(true); // a walker does not fight
 
         float const dx = bot->GetPositionX() - test.lastX, dy = bot->GetPositionY() - test.lastY, dz = bot->GetPositionZ() - test.lastZ;
         float const step = std::sqrt(dx * dx + dy * dy + dz * dz);
