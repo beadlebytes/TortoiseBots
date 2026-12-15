@@ -1015,7 +1015,8 @@ namespace
                 continue;
             }
             // A zone asked for by name brings its "<zone> edges" rows with it (the walks into the
-            // neighbouring zones), which run after it when the file lists them after it.
+            // neighbouring zones), which start after it when the file lists them after it: once all
+            // of its own rows have started, beside its last walks (one queue over the zones).
             if (!zoneWanted.empty() && Lower(pair.zone) != zoneWanted && Lower(pair.zone) != zoneWanted + " edges")
                 continue;
             if (!run.waiting.count(pair.zone))
@@ -1126,10 +1127,15 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
         if (!run.active)
             handler->PSendSysMessage("Walk test: not running.");
         else
-            handler->PSendSysMessage("Walk test: zone %u of %u [%s], %u walking, %u waiting in this zone; so far %u arrived, %u with hops, %u failed.",
+        {
+            size_t waitingAll = 0;
+            for (auto const& [zone, chains] : run.waiting)
+                waitingAll += chains.size();
+            handler->PSendSysMessage("Walk test: first unfinished zone %u of %u [%s], %u walking, %u waiting in all zones; so far %u arrived, %u with hops, %u failed.",
                 static_cast<uint32>(run.zoneIndex + 1), static_cast<uint32>(run.zones.size()), run.zones[run.zoneIndex].c_str(),
-                static_cast<uint32>(run.tests.size()), static_cast<uint32>(run.waiting[run.zones[run.zoneIndex]].size()),
+                static_cast<uint32>(run.tests.size()), static_cast<uint32>(waitingAll),
                 run.total.clean, run.total.hopped, run.total.failed);
+        }
         return true;
     }
     if (sub == "speed")
