@@ -274,6 +274,15 @@ namespace
         return nullptr;
     }
 
+    // The height to put a bot at for a listed A: the ground found within a few yards of the
+    // listed z when the map knows one there (a guessed z otherwise leaves the bot in the air or
+    // under the floor), else the listed z.
+    float StartHeight(Pair const& pair)
+    {
+        float const ground = WorldPosition(pair.mapId, pair.ax, pair.ay, pair.az + 5.0f).getHeight();
+        return ground > pair.az - 15.0f && ground < pair.az + 5.5f ? ground + 0.5f : pair.az;
+    }
+
     uint32 AllowedMs(Pair const& pair)
     {
         float const straight = std::sqrt((pair.ax - pair.bx) * (pair.ax - pair.bx) + (pair.ay - pair.by) * (pair.ay - pair.by));
@@ -315,7 +324,7 @@ namespace
         }
         if (ai::TravelTarget* target = TravelTargetOf(ai))
             sTravelMgr.SetNullTravelTarget(target);
-        if (!bot->TeleportTo(test.pair.mapId, test.pair.ax, test.pair.ay, test.pair.az, bot->GetOrientation(), 0))
+        if (!bot->TeleportTo(test.pair.mapId, test.pair.ax, test.pair.ay, StartHeight(test.pair), bot->GetOrientation(), 0))
         {
             sLog.outString("TRAVELWALKTEST chain cut zone=[%s] group=[%s] at label=[%s]: the teleport to its A was refused; %u later legs not run bot=%s",
                 test.pair.zone.c_str(), test.pair.group.c_str(), test.pair.label.c_str(), static_cast<uint32>(test.rest.size()), test.botName.c_str());
@@ -363,7 +372,7 @@ namespace
         // A bot fresh from a fight, or mid cast, did not take the teleport in the chains run.
         bot->InterruptNonMeleeSpells(false);
         bot->CombatStop(true);
-        if (!bot->TeleportTo(pair.mapId, pair.ax, pair.ay, pair.az, bot->GetOrientation(), 0))
+        if (!bot->TeleportTo(pair.mapId, pair.ax, pair.ay, StartHeight(pair), bot->GetOrientation(), 0))
         {
             sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u failed hops=0 seconds=0 walked=0 straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s why=the teleport to A was refused",
                 pair.zone.c_str(), pair.label.c_str(), pair.mapId, straight, straight, pair.ax, pair.ay, pair.az, test.botName.c_str());
