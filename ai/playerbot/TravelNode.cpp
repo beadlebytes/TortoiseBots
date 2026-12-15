@@ -1934,6 +1934,22 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
         {
             TravelNode* linkNode = link.first;
 
+            // No short cut through a dungeon. A route between two points outside may not step onto
+            // a dungeon map that neither end is on: the walk test's bot went Goldshire to Stormwind
+            // City by the Stormwind Vault door (2026-12-14). The refusal depends on the goal.
+            if (linkNode->GetMapId() != currentNode->dataNode->GetMapId() && linkNode->GetMapId() != goal->GetMapId() &&
+                linkNode->GetMapId() != start->GetMapId())
+            {
+                MapEntry const* linkMap = linkNode->getPosition()->getMapEntry();
+                if (linkMap && linkMap->IsDungeon())
+                {
+                    ++goalDependentRefusals;
+                    static uint16_t profDungeonSlot = 0;
+                    ai::turnprof::SectionScope profCount(profDungeonSlot, "count node search dungeon link refused");
+                    continue;
+                }
+            }
+
             float linkCost = link.second->getCost(costContext, currentNode->currentGold);
 
             if (linkCost <= 0)
