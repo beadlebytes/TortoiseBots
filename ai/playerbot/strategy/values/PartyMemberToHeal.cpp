@@ -20,6 +20,7 @@
 #include "ObjectAccessor.h"
 #include <algorithm>
 #include "playerbot/HealingTriagePolicy.h"
+#include "playerbot/TurnProfile.h"
 #include <map>
 
 using namespace ai;
@@ -170,6 +171,14 @@ bool ai::AnotherHealerCoversAlly(PlayerbotAI* ai, Unit* ally, float maxDistance)
 
 Unit* PartyMemberToHeal::Calculate()
 {
+    // Turn profile only: where this value's time goes. Its share of bot time rose from 0.4% to
+    // 4.4% over one day's runs with no change here, so the lines say who pays: a bot in a group,
+    // in a battleground or alone, how many candidates get past Check, and the line-of-sight test.
+    static uint16_t profWhoSlots[3] = { 0, 0, 0 };
+    uint8 const profWho = bot->InBattleGround() ? 2 : (bot->GetGroup() ? 1 : 0);
+    ai::turnprof::SectionScope profWhoScope(profWhoSlots[profWho],
+        profWho == 2 ? "heal pick in battleground" : (profWho == 1 ? "heal pick in group" : "heal pick alone"));
+
     // A Patchwerk healer keeps its fixed tank seat while assigned tanks fight him.
     if (bot->GetMapId() == 533)
         if (Player* assigned = PatchwerkHealingTarget(ai))
@@ -271,6 +280,10 @@ Unit* PartyMemberToHeal::Calculate()
         // One check for every pick through this value (HoTs and Power Word: Shield included).
         if (meetHealHeld(target))
             return;
+        {
+            static uint16_t profCandidateSlot = 0;
+            ai::turnprof::SectionScope profCandidate(profCandidateSlot, "count heal pick candidate past check");
+        }
         // Issue #904: in combat an ally this healer cannot reach from where it
         // stands and another healer covers is that healer's to heal. Dropping it
         // here (not just refusing the walk) lets this healer fall back to somebody
@@ -290,10 +303,16 @@ Unit* PartyMemberToHeal::Calculate()
         auto const incoming = incomingHeals.find(target->GetObjectGuid());
         uint32 const creditedHealth = HealthWithIncoming(target->GetHealth(), target->GetMaxHealth(),
             incoming == incomingHeals.end() ? 0 : incoming->second, sPlayerbotAIConfig.lowHealth);
+        bool inSight = false;
+        {
+            static uint16_t profSightSlot = 0;
+            ai::turnprof::SectionScope profSight(profSightSlot, "heal pick line of sight");
+            inSight = sServerFacade.IsWithinLOSInMap(bot, target);
+        }
         HealingCandidate candidate{target->GetObjectGuid().GetRawValue(), creditedHealth,
             target->GetMaxHealth(), preHealing ? getIncomingdamage(target) : 0,
             tank, pet, false,
-            sServerFacade.IsWithinLOSInMap(bot, target)};
+            inSight};
         candidate.hunted = huntOn && HuntedByGatedUnit(target);
         if (!NeedsPartyHealing(candidate, bands))
             return;
