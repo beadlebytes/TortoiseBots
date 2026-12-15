@@ -852,6 +852,15 @@ void CountMinimalMoveHop(Player* bot, PathNodePoint const& step, size_t stepsLef
 }
 } // namespace
 
+// A remembered path whose next step is this far from the bot was built before something else
+// moved the bot (a walk-test, random, level-fitting or summon teleport): following it would
+// teleport the bot back. Measured 2026-12-15 (30,738 hops): 99.6% under 200 yd, with a cluster
+// at 155-160 yd from the step cap; the rest reached 939 yd.
+static constexpr float kMinimalMoveStalePathYards = 200.0f;
+static std::atomic<uint32> sStalePathsDropped{ 0 };
+static std::mutex sStalePathLogLock;
+static uint32 sStalePathLineMs = 0;
+
 bool MovementAction::MinimalMove(PlayerbotAI* ai)
 {
     if (!sPlayerbotAIConfig.enableMinimalMove)
@@ -879,6 +888,30 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
     std::vector<PathNodePoint>& path = lastMove.lastPath.GetPath();
 
     auto nextStep = path.begin();
+
+    // Stale path guard. Transport steps and a bot aboard are left alone: a boat or zeppelin exit
+    // is a real trip and far by design. Other maps are handled below (the path is dropped there).
+    if (nextStep->type != PathNodeType::NODE_TRANSPORT && !bot->GetTransport() && nextStep->point.GetMapId() == bot->GetMapId())
+    {
+        float const yards = nextStep->point.distance(WorldPosition(bot));
+        if (yards > kMinimalMoveStalePathYards)
+        {
+            uint32 const dropped = ++sStalePathsDropped;
+            uint32 const nowMs = WorldTimer::getMSTime();
+            {
+                std::lock_guard<std::mutex> guard(sStalePathLogLock);
+                if (nowMs - sStalePathLineMs >= 1000)
+                {
+                    sStalePathLineMs = nowMs;
+                    sLog.outString("MINIMALMOVE stale path dropped bot=%s: next step %.0f yd away at (%.1f %.1f %.1f) map %u, step type %u, %u steps; %u dropped since start",
+                        bot->GetName(), yards, nextStep->point.getX(), nextStep->point.getY(), nextStep->point.getZ(), bot->GetMapId(),
+                        static_cast<uint32>(nextStep->type), static_cast<uint32>(path.size()), dropped);
+                }
+            }
+            lastMove.lastPath.clear();
+            return false;
+        }
+    }
 
     bool doDelay = true;
 
@@ -955,6 +988,9 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
 
         //Ready to exit
         lastMove.lastPath.cutTo(*nextStep, true); //Removing boarding point.
+
+        if (path.empty()) // the boarding point was the last step
+            return false;
 
         nextStep = path.begin();
 
