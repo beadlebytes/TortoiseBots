@@ -73,6 +73,7 @@ bool HandleBotGear(ChatHandler* handler, char const* args);
 bool HandleHire(ChatHandler* handler, char const* args);
 bool HandlePool(ChatHandler* handler, char const* args);
 bool HandleWalkTest(ChatHandler* handler, char const* args); // WalkTest.cpp: the swarm walk test
+bool HandleNavIslands(ChatHandler* handler, char const* args); // NavIslands.cpp: unreachable navmesh pieces
 bool HandleLoot(ChatHandler* handler, char const* args);
 bool HandleOrder(ChatHandler* handler, char const* args);
 // `.bot order search`: the order command checks the requester and the bot,
