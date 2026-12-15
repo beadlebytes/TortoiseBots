@@ -236,6 +236,12 @@ bool UnstuckAction::Execute(Event& event)
     Player* bot = ai->GetBot();
     Player* master = ai->GetMaster();
 
+    // A bot in game-master mode is held by a tool (the swarm walk test): every rescue here
+    // (hearth, repop, graveyard or homebind teleport) would carry it off mid-test. Same rule as
+    // MoveToTravelTargetAction::TryRescueNoPathTrap.
+    if (bot->IsGameMaster())
+        return false;
+
     // UseHearthStoneAction records where a hearthstone cast started. A cast that gets
     // interrupted never moves the bot, and its position timer keeps running, so the
     // "long stuck" rescue below would fire the same cast again seconds later, on the
