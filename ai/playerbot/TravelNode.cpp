@@ -5101,34 +5101,44 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
         }
         std::vector<std::string> undo;
         std::unordered_map<TravelNode*, uint32> newIds;
+        std::set<TravelNode*> const keptSet(kept.begin(), kept.end());
+        uint32 const firstId = nextId;
         uint32 nodeRows = 0, linkRows = 0, pointRows = 0, skipped = 0;
-        for (TravelNode* node : kept)
+        auto oldId = [&](TravelNode* node) -> uint32
         {
+            auto old = saveIds->find(node);
+            return old != saveIds->end() ? old->second : 0;
+        };
+        // A new node's row goes in with its first link that is saved, so no saved node is a dead end.
+        auto idFor = [&](TravelNode* node) -> uint32
+        {
+            auto found = newIds.find(node);
+            if (found != newIds.end())
+                return found->second;
+            if (!keptSet.count(node))
+                return oldId(node);
             uint32 const id = nextId++;
             std::string name = node->getName();
-            name.erase(std::remove(name.begin(), name.end(), '\''), name.end());
+            WorldDatabase.escape_string(name);
             WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode` (`id`, `name`, `map_id`, `x`, `y`, `z`, `linked`) VALUES ('%u', '%s', '%u', '%f', '%f', '%f', '1')",
                 id, name.c_str(), node->GetMapId(), node->getPosition()->getX(), node->getPosition()->getY(), node->getPosition()->getZ());
             newIds[node] = id;
             undo.push_back("node," + std::to_string(id));
             ++nodeRows;
-        }
-        auto idOf = [&](TravelNode* node) -> uint32
-        {
-            auto found = newIds.find(node);
-            if (found != newIds.end())
-                return found->second;
-            auto old = saveIds->find(node);
-            return old != saveIds->end() ? old->second : 0;
+            return id;
         };
         for (auto const& [from, to] : madeLinks)
         {
-            uint32 const fromId = idOf(from), toId = idOf(to);
-            if (!fromId || !toId || fromId == toId || !storedKeys.insert({ fromId, toId }).second)
+            bool const fromNew = keptSet.count(from) > 0, toNew = keptSet.count(to) > 0;
+            uint32 const fromOld = fromNew ? 0 : oldId(from), toOld = toNew ? 0 : oldId(to);
+            if ((!fromNew && !fromOld) || (!toNew && !toOld) || from == to ||
+                (!fromNew && !toNew && (fromOld == toOld || storedKeys.count({ fromOld, toOld }))))
             {
-                ++skipped; // a node with no store id, or the store already has this key
+                ++skipped; // an end with no store id (made by another pass this start), or a key already stored
                 continue;
             }
+            uint32 const fromId = idFor(from), toId = idFor(to);
+            storedKeys.insert({ fromId, toId });
             TravelNodePath* path = from->getPathTo(to);
             std::vector<uint8> const levels = path->getMaxLevelCreature();
             WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_link` (`node_id`, `to_node_id`, `type`, `object`, `distance`, `swim_distance`, `extra_cost`, `calculated`, `max_creature_0`, `max_creature_1`, `max_creature_2`) VALUES ('%u', '%u', '1', '0', '%f', '%f', '%f', '1', '%u', '%u', '%u')",
@@ -5141,7 +5151,9 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
             ++linkRows;
             pointRows += static_cast<uint32>(saved.size());
         }
-        if (!WorldDatabase.CommitTransaction())
+        // Direct: at startup the database is not async yet, but a queued commit would report success
+        // before anything is written (wow review).
+        if (!WorldDatabase.CommitTransactionDirect())
         {
             sLog.outError("TRAVELNAVGRAPH NOT saved: the transaction was rolled back (see the SQL error above). The links are in memory for this run only.");
             return made;
@@ -5162,9 +5174,10 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
             fclose(undoFile);
         }
         else
-            sLog.outError("TRAVELNAVGRAPH the undo list %s could not be written; the rows are the nodes with id %u and up and their links", undoName.c_str(), nextId - nodeRows);
-        sLog.outString("TRAVELNAVGRAPH SAVED %u node rows, %u link rows and %u path points (%u links not saved: no store id or already stored); undo list %s. "
-            "Set AiPlayerbot.TravelGraphBridge back to 0.", nodeRows, linkRows, pointRows, skipped, undoName.c_str());
+            sLog.outError("TRAVELNAVGRAPH the undo list %s could not be written", undoName.c_str());
+        sLog.outString("TRAVELNAVGRAPH SAVED %u node rows (ids %u to %u), %u link rows and %u path points (%u links not saved: an end with no store id, or already stored); "
+            "%u made nodes left out for want of a saved link; undo list %s. Set AiPlayerbot.TravelGraphBridge back to 0.",
+            nodeRows, firstId, nextId - 1, linkRows, pointRows, skipped, (uint32)kept.size() - nodeRows, undoName.c_str());
     }
     return made;
 }
