@@ -3972,6 +3972,9 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
     constexpr float kNear = 1000.0f;
     constexpr float kWorse = 3.0f;
     constexpr uint32 kMaxProbes = 1500; // for each map
+    constexpr uint32 kMaxSeconds = 150; // for each map: a start must not hang on this
+    constexpr size_t kMinMapNodes = 100; // continents only, as in the bridge pass: inside an
+                                         // instance floors and stairs make a long walk honest
     constexpr float kFar = 1.0e9f;
     typedef std::pair<float, uint32> Open;
 
@@ -3983,7 +3986,7 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
     for (auto& mapNodes : byMap)
     {
         std::vector<TravelNode*> const& nodes = mapNodes.second;
-        if (nodes.size() < 3)
+        if (nodes.size() < kMinMapNodes)
             continue;
         uint32 const startedMs = WorldTimer::getMSTime();
         std::unordered_map<TravelNode*, uint32> indexOf;
@@ -4049,7 +4052,7 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
             if (today <= limit)
                 continue;
             ++longWay;
-            if (probes >= kMaxProbes)
+            if (probes >= kMaxProbes || (WorldTimer::getMSTime() - startedMs) / 1000 >= kMaxSeconds)
             {
                 ++notProbed;
                 continue;
@@ -4092,9 +4095,9 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
                     whole, whole / walked);
         }
         sLog.outString("TRAVELSHORTCUT map=%u: %u nodes, %u pairs within %.0f yd; %u go over %.0f times the straight distance over the graph; "
-            "%u asked of the navmesh (%u not asked, limit %u): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts "
+            "%u asked of the navmesh (%u not asked, limits %u asks and %u s): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts "
             "(%.0f yd saved over those pairs alone). %u ms. Log only.",
-            mapNodes.first, uint32(nodes.size()), uint32(pairs.size()), kNear, longWay, kWorse, probes, notProbed, kMaxProbes, noWalk, walkTooLong,
+            mapNodes.first, uint32(nodes.size()), uint32(pairs.size()), kNear, longWay, kWorse, probes, notProbed, kMaxProbes, kMaxSeconds, noWalk, walkTooLong,
             shortcuts, savedYards, WorldTimer::getMSTime() - startedMs);
     }
 }
