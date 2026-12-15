@@ -485,6 +485,11 @@ bool MoveToTravelTargetAction::TryRescueNoPathTrap(bool noPath, bool offGraph, s
 {
     if (ai->HasRealPlayerMaster() || bot->InBattleGround() || bot->IsInCombat() || !bot->IsAlive())
         return false;
+    // A bot in game-master mode is held by a tool (the swarm walk test puts its bots in it): the
+    // repop or route-node teleport would carry it off mid-test (2026-12-15: a floor-check bot
+    // left on a cut-off facility floor was sent 1,455 yd to a graveyard and failed far away).
+    if (bot->IsGameMaster())
+        return false;
 
     AiObjectContext* context = ai->GetAiObjectContext();
     time_t const now = time(0);
