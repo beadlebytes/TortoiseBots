@@ -4106,6 +4106,64 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 "the store holds %u link keys before the save; list in %s", (uint32)storedKeys.size(), fileName.c_str());
         }
     }
+    // Links the swarm walk test proved (a bot walked from one node to the other, clean and nearly
+    // straight): LogsDir/travel_proved_links.tsv, tab-separated, first line naming the columns
+    // map, ax, ay, az, bx, by, bz. A row is a pair of nodes by place (the node within 10 yd of
+    // each end). Such a pair is asked of the navmesh like any other and held to every other rule
+    // here (both ways, swimming, doors); only the bar is lower, since a bot has shown the walk:
+    // the graph need only be kProvedWorse times longer, where an unproved pair needs kWorse times
+    // the straight line and twice the walk.
+    struct ProvedRow { uint32 mapId; float ax, ay, az, bx, by, bz; };
+    std::vector<ProvedRow> provedRows;
+    {
+        std::string logsDir = sConfig.GetStringDefault("LogsDir", "");
+        if (!logsDir.empty() && logsDir.back() != '/' && logsDir.back() != '\\')
+            logsDir += '/';
+        std::ifstream in(logsDir + "travel_proved_links.tsv");
+        std::string line;
+        if (in && std::getline(in, line))
+        {
+            std::vector<std::string> names;
+            std::stringstream head(line);
+            std::string cell;
+            while (std::getline(head, cell, '\t'))
+            {
+                while (!cell.empty() && (cell.back() == '\r' || cell.back() == ' '))
+                    cell.pop_back();
+                names.push_back(cell);
+            }
+            auto column = [&](char const* name) { return static_cast<int>(std::find(names.begin(), names.end(), name) - names.begin()); };
+            int const cols[7] = { column("map"), column("ax"), column("ay"), column("az"), column("bx"), column("by"), column("bz") };
+            int const count = static_cast<int>(names.size());
+            bool const headOk = std::all_of(cols, cols + 7, [&](int c) { return c < count; });
+            uint32 bad = 0;
+            while (headOk && std::getline(in, line))
+            {
+                std::vector<std::string> cells;
+                std::stringstream row(line);
+                while (std::getline(row, cell, '\t'))
+                    cells.push_back(cell);
+                if (cells.size() < names.size())
+                {
+                    bad += line.empty() ? 0 : 1;
+                    continue;
+                }
+                try
+                {
+                    provedRows.push_back({ static_cast<uint32>(std::stoul(cells[cols[0]])), std::stof(cells[cols[1]]), std::stof(cells[cols[2]]),
+                        std::stof(cells[cols[3]]), std::stof(cells[cols[4]]), std::stof(cells[cols[5]]), std::stof(cells[cols[6]]) });
+                }
+                catch (std::exception const&)
+                {
+                    ++bad;
+                }
+            }
+            sLog.outString("TRAVELSHORTCUT proved links file: %u rows read, %u left out%s", (uint32)provedRows.size(), bad,
+                headOk ? "" : " (the first line must name the columns map, ax, ay, az, bx, by, bz)");
+        }
+    }
+    constexpr float kProvedWorse = 1.3f;
+    constexpr float kProvedNodeYards = 10.0f;
     constexpr float kNear = 1500.0f; // as the bridge pass; 1,000 missed Brackwell Pumpkin Patch to Three Corners (1,033 yd)
     constexpr float kWorse = 3.0f;
     constexpr uint32 kMaxProbes = 5000; // for each map (the first run asked 1,500 in 3.5 s)
@@ -4160,14 +4218,52 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                     walk[i].push_back({ link.second->getDistance(), other->second });
             }
 
-        struct Pair { float straight; uint32 a, b; };
+        // The proved rows of this map, as node pairs.
+        std::set<std::pair<uint32, uint32>> provedPairs;
+        uint32 provedUnmatched = 0;
+        for (ProvedRow const& row : provedRows)
+        {
+            if (row.mapId != mapNodes.first)
+                continue;
+            WorldPosition const ends[2] = { WorldPosition(row.mapId, row.ax, row.ay, row.az), WorldPosition(row.mapId, row.bx, row.by, row.bz) };
+            uint32 found[2] = { 0, 0 };
+            bool ok = true;
+            for (int e = 0; e < 2; ++e)
+            {
+                float best = kProvedNodeYards;
+                bool any = false;
+                for (uint32 i = 0; i < nodes.size(); ++i)
+                {
+                    float const d = nodes[i]->getPosition()->distance(ends[e]);
+                    if (d <= best)
+                    {
+                        best = d;
+                        found[e] = i;
+                        any = true;
+                    }
+                }
+                ok = ok && any;
+            }
+            if (!ok || found[0] == found[1])
+            {
+                ++provedUnmatched;
+                continue;
+            }
+            provedPairs.insert({ std::min(found[0], found[1]), std::max(found[0], found[1]) });
+        }
+        if (!provedRows.empty())
+            sLog.outString("TRAVELSHORTCUT map=%u: %u proved pairs from the file (%u rows of this map matched no two nodes within %.0f yd)",
+                mapNodes.first, (uint32)provedPairs.size(), provedUnmatched, kProvedNodeYards);
+
+        struct Pair { float straight; uint32 a, b; bool proved; };
         std::vector<Pair> pairs;
         for (uint32 a = 0; a < nodes.size(); ++a)
             for (uint32 b = a + 1; b < nodes.size(); ++b)
             {
                 float const straight = nodes[a]->getPosition()->distance(*nodes[b]->getPosition());
-                if (straight > 5.0f && straight <= kNear)
-                    pairs.push_back({ straight, a, b });
+                bool const proved = provedPairs.count({ a, b }) != 0;
+                if (straight > 5.0f && (straight <= kNear || proved))
+                    pairs.push_back({ straight, a, b, proved });
             }
         std::sort(pairs.begin(), pairs.end(), [](Pair const& l, Pair const& r) { return l.straight < r.straight; });
 
@@ -4208,11 +4304,17 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
         std::vector<std::vector<Open>> const stored = walk;
         uint32 bigRefusals = 0, coveredGaps = 0;
         uint32 longWay = 0, probes = 0, noWalk = 0, walkTooLong = 0, shortcuts = 0, notProbed = 0;
+        uint32 provedLinked = 0, provedCovered = 0, provedRefused = 0;
         float savedYards = 0.0f;
         for (Pair const& pair : pairs)
         {
-            float const limit = pair.straight * kWorse;
+            float const limit = pair.straight * (pair.proved ? kProvedWorse : kWorse);
             float const today = graphWalk(pair.a, pair.b, limit);
+            if (pair.proved && today <= limit)
+                ++provedCovered;
+            // Counted as refused until the link is made (the refusals below all leave by "continue").
+            if (pair.proved && today > limit)
+                ++provedRefused;
             if (today <= limit)
             {
                 if (shortcuts && limit < 5000.0f && walkOver(stored, pair.a, pair.b, 5000.0f) >= 5000.0f && coveredGaps++ < 2000)
@@ -4261,7 +4363,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             walked = std::max(walked, walkedBack);
             // The whole walk over the graph, for the line and for the half rule.
             float const whole = graphWalk(pair.a, pair.b, kFar);
-            if (walked * 2.0f > whole)
+            if (walked * (pair.proved ? kProvedWorse : 2.0f) > whole)
             {
                 ++walkTooLong;
                 continue;
@@ -4341,6 +4443,11 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 }
             }
             ++shortcuts;
+            if (pair.proved)
+            {
+                ++provedLinked;
+                --provedRefused;
+            }
             if (whole < kFar)
                 savedYards += whole - walked;
             walk[pair.a].push_back({ walked, pair.b });
@@ -4355,6 +4462,9 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                     nodes[pair.b]->getName().c_str(), nodes[pair.b]->getPosition()->GetAreaName(true, true).c_str(), pair.straight, walked,
                     whole, whole / walked);
         }
+        if (!provedPairs.empty())
+            sLog.outString("TRAVELSHORTCUT map=%u proved pairs: %u linked, %u already within %.1f times the straight line over the graph, %u refused (no walk both ways, walk too long, swimming, a door, or not asked)",
+                mapNodes.first, provedLinked, provedCovered, kProvedWorse, provedRefused);
         sLog.outString("TRAVELSHORTCUT map=%u: %u nodes, %u pairs within %.0f yd; %u go over %.0f times the straight distance over the graph; "
             "%u left out for a door, portal, vehicle or placeholder node; %u asked of the navmesh (%u not asked, limits %u asks and %u s): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts, %u gaps of 5,000 yd or more covered by an earlier shortcut "
             "(%.0f yd saved over those pairs alone); %u more left out for over %.0f yd of swimming, %u for passing within %.0f yd of a door or portal node. %u ms.%s",
