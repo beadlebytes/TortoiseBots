@@ -154,13 +154,26 @@ namespace
     // limits' own share: each look in the water adds (1 - share) of the time since the last look
     // to the time allowed. Arathi at 3x (2026-12-15): 11 of 21 failures started at an underwater
     // spawn and ran out of time swimming at 1x.
-    void CreditSwimTime(Test& test, ::Player* bot, uint32 now)
+    // The hold on the bot was taken for the time allowed when the leg began: when the credit
+    // lengthens it, the hold is taken again (the same activity re-grants and restarts its clock)
+    // to cover the rest of the leg. False when that is refused: the leg is cut, as when the hold
+    // is lost at the next leg of a chain (wow review).
+    bool CreditSwimTime(Test& test, ::Player* bot, uint32 now)
     {
         float const factor = std::max(1.0f, WalkSpeed());
         bool const inWater = bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING);
+        bool credited = false;
         if (factor > 1.0f && inWater && test.lookMs && now > test.lookMs)
+        {
             test.allowedMs += static_cast<uint32>((now - test.lookMs) * (0.5f - 0.5f / factor));
+            credited = true;
+        }
         test.lookMs = now;
+        if (!credited)
+            return true;
+        uint32 const end = test.startedMs + test.allowedMs + kSettleMs;
+        uint32 const rest = end > now ? end - now : 0;
+        return BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, rest + 60000);
     }
 
     // Keeps a walking bot at WalkSpeed times its own run and walk rate, the way the commander's run speed
@@ -817,7 +830,8 @@ namespace
         if (bot->IsInCombat())
             bot->CombatStop(true); // a walker does not fight
         ApplySpeed(test, bot);
-        CreditSwimTime(test, bot, now);
+        if (!CreditSwimTime(test, bot, now))
+            return drop("failed", "the hold on the bot was lost while swimming");
         // The route out of a place with no way on foot is the hearthstone (six legs of the chains
         // run left Stormwind that way). A walker does not hearth: the cast is stopped, said once
         // a leg, and the bot is then stuck where it stands, which the hop deals with.
