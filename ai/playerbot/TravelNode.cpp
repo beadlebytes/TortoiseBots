@@ -4143,7 +4143,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 std::stringstream row(line);
                 while (std::getline(row, cell, '\t'))
                     cells.push_back(cell);
-                if (cells.size() < names.size())
+                if (static_cast<int>(cells.size()) <= *std::max_element(cols, cols + 7)) // an empty last column is dropped by getline
                 {
                     bad += line.empty() ? 0 : 1;
                     continue;
@@ -4265,7 +4265,8 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 if (straight > 5.0f && (straight <= kNear || proved))
                     pairs.push_back({ straight, a, b, proved });
             }
-        std::sort(pairs.begin(), pairs.end(), [](Pair const& l, Pair const& r) { return l.straight < r.straight; });
+        // Proved pairs first, so that the limits on asks and seconds never leave one out; then nearest first.
+        std::sort(pairs.begin(), pairs.end(), [](Pair const& l, Pair const& r) { return l.proved != r.proved ? l.proved : l.straight < r.straight; });
 
         // The walk over the graph from one node to another, given up once it passes the limit.
         std::vector<float> yards(nodes.size());
