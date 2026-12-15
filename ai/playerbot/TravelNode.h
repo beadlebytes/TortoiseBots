@@ -470,6 +470,9 @@ namespace ai
         bool removeNodes() { if (m_nMapMtx.try_lock_for(std::chrono::seconds(10))) { while (!m_nodes.empty()) removeNode(m_nodes.back()); m_nMapMtx.unlock(); return true; } return false; };
         void fullLinkNode(TravelNode* startNode, Unit* bot);
 
+        // The loaded node with this ai_playerbot_travelnode id, or null (.bot repathlink).
+        TravelNode* GetNodeByStoreId(uint32 id) { for (auto const& [node, storeId] : storeIds) if (storeId == id) return node; return nullptr; }
+
         //Get all nodes
         std::vector<TravelNode*> getNodes() { return m_nodes; }
         std::vector<TravelNode*> GetNodes() { return getNodes(); }

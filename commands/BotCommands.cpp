@@ -659,6 +659,7 @@ static BotCommandEntry const botCommands[] = {
     {"walktest", HandleWalkTest, "walktest start <bots at once> <file> [zone] | status | stop", {}, AlwaysVisible},
     {"navislands", HandleNavIslands, "navislands <map id> [all]", {}, AlwaysVisible},
     {"travelroute", HandleTravelRoute, "travelroute <map id> <ax> <ay> <az> <bx> <by> <bz> [bot name]", {}, AlwaysVisible},
+    {"repathlink", HandleRepathLink, "repathlink <from node id> <to node id> [bot name]", {}, AlwaysVisible},
     {"help", HandleHelp, "help", {"h"}, AlwaysVisible},
 };
 
