@@ -1262,14 +1262,15 @@ TravelTarget::TravelTarget(PlayerbotAI* ai) : AiObject(ai)
 }
 
 void TravelTarget::SetTarget(TravelDestination* tDestination1, WorldPosition* wPosition1) {
-    if (dynamic_cast<TemporaryTravelDestination*>(tDestination) && tDestination1 != tDestination)
-        delete tDestination;
-
     if (tDestination != tDestination1)
     {
         sTravelMgr.ReleaseGrindSpot(tDestination);
         sTravelMgr.AcquireGrindSpot(tDestination1);
     }
+
+    // After the grind spot is released: that reads the old destination.
+    if (dynamic_cast<TemporaryTravelDestination*>(tDestination) && tDestination1 != tDestination)
+        delete tDestination;
 
     wPosition = wPosition1;
     tDestination = tDestination1;

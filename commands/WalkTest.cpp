@@ -113,6 +113,7 @@ namespace
         uint32 sinceCheckMs = 0;
         uint32 noBotLoggedMs = 0;
         uint32 testsStarted = 0;
+        std::vector<uint32> passedOver;              // bots whose lease would not take
     };
 
     // The trail file of the run in hand. Kept apart from Run, which is copied.
@@ -255,7 +256,10 @@ namespace
             bool inUse = false;
             for (Test const& test : run.tests)
                 inUse = inUse || test.bot == bot->GetObjectGuid();
-            if (inUse || !PlayerbotAIStorage::Instance().GetAI(bot))
+            PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+            if (inUse || !ai || ai->HasPlayerNearby()) // not a bot a player is standing next to
+                continue;
+            if (std::find(run.passedOver.begin(), run.passedOver.end(), bot->GetGUIDLow()) != run.passedOver.end())
                 continue;
             return bot;
         }
@@ -281,7 +285,10 @@ namespace
         test.id = ++run.testsStarted;
         test.allowedMs = std::max<uint32>(kMinTestMs, static_cast<uint32>(3.0f * straight / kRunYardsPerSecond * 1000.0f));
         if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kSettleMs + 60000))
+        {
+            run.passedOver.push_back(bot->GetGUIDLow()); // another bot is tried on the next check
             return false;
+        }
         PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
         ai->ChangeStrategy("-grind,-loot,-wander,-rpg,-rpg craft,-tfish,-travel", BotState::BOT_STATE_NON_COMBAT);
         if (ai::TravelTarget* target = TravelTargetOf(ai))
