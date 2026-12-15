@@ -4604,7 +4604,11 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
     if (area.empty())
         area = sConfig.GetStringDefault("AiPlayerbot.TravelNavGraphArea", "");
     if (area.empty())
+    {
+        sLog.outString("TRAVELNAVGRAPH not run: AiPlayerbot.TravelNavGraphArea is empty or not found (exact spelling) in aiplayerbot.conf");
         return 0;
+    }
+    sLog.outString("TRAVELNAVGRAPH area read: %s", area.c_str());
     if (storeRewritePending)
     {
         sLog.outError("TRAVELNAVGRAPH refused: the node store is rewritten in this start (hasToSave)");
