@@ -3810,6 +3810,10 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
         }
     }
     constexpr float kBridgeRadius = 1500.0f; // straight yards between the two nodes of a bridge
+    // A group with no node of another group within that is asked out to this far instead (the
+    // simulation only). On Kalimdor 20 pieces stayed and not one bridge was found after the first
+    // saves (2026-12-14): where the graph has no nodes along a road, the nearest partner is far.
+    constexpr float kBridgeWideRadius = 3000.0f;
     constexpr uint32 kPairsPerPiece = 3;
     constexpr uint32 kMinMapNodes = 100;     // continents; instance maps are joined by portals
     constexpr uint32 kMaxSeconds = 300;      // the probing stops after this long, whatever is left
@@ -4103,11 +4107,13 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                     }
                     refused[g].clear();
                     struct Pair { float dist; size_t from, to; };
-                    std::vector<Pair> pairs;
+                    std::vector<Pair> pairs, widePairs;
+                    size_t groupNode = nodes.size();
                     for (size_t i = 0; i < nodes.size(); ++i)
                     {
                         if (group[i] != g || skipAsEnd[i] || offMesh[i])
                             continue;
+                        groupNode = i;
                         for (size_t j = 0; j < nodes.size(); ++j)
                         {
                             if (group[j] == g || skipAsEnd[j] || offMesh[j])
@@ -4115,7 +4121,17 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                             float const dist = nodes[i]->getPosition()->distance(*nodes[j]->getPosition());
                             if (dist <= kBridgeRadius)
                                 pairs.push_back({ dist, i, j });
+                            else if (dist <= kBridgeWideRadius)
+                                widePairs.push_back({ dist, i, j });
                         }
+                    }
+                    if (pairs.empty() && !widePairs.empty())
+                    {
+                        if (rounds == 1)
+                            sLog.outString("TRAVELBRIDGE map=%u the group of [%s / %s] (%u nodes) has no node of another group within %.0f yd: asked out to %.0f yd",
+                                mapNodes.first, nodes[groupNode]->getName().c_str(), nodes[groupNode]->getPosition()->GetAreaName(true, true).c_str(),
+                                groupSize[g], kBridgeRadius, kBridgeWideRadius);
+                        pairs.swap(widePairs);
                     }
                     std::sort(pairs.begin(), pairs.end(), [](Pair const& a, Pair const& b) { return a.dist < b.dist; });
                     // The nearest pairs to each neighbouring group, not the nearest pairs overall:
