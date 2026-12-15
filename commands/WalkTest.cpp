@@ -169,6 +169,89 @@ namespace
         sLog.outString("TRAVELWALKTEST trail file: %s", fileName.c_str());
     }
 
+    // The gap file of the run in hand: one line per hop, the gap the bot could not cross (Jeff's
+    // "gap prober", 2026-12-15). Walk-test bots only, and log only: nothing is changed.
+    std::ofstream& GapFile()
+    {
+        static std::ofstream file;
+        return file;
+    }
+
+    void OpenGapFile()
+    {
+        std::string logsDir = sConfig.GetStringDefault("LogsDir", "");
+        if (!logsDir.empty() && logsDir.back() != '/' && logsDir.back() != '\\')
+            logsDir += '/';
+        std::string const fileName = logsDir + "walktest_gaps.csv";
+        bool const fresh = !std::ifstream(fileName).good();
+        std::ofstream& file = GapFile();
+        if (file.is_open())
+            file.close();
+        file.clear();
+        file.open(fileName, std::ios::app);
+        if (!file)
+        {
+            sLog.outString("TRAVELWALKTEST cannot write the gap file %s; hops are not probed", fileName.c_str());
+            return;
+        }
+        if (fresh)
+            file << "unix_time,test,zone,label,bot_name,hop,map,ax,ay,az,bx,by,bz,flat,dz,max_up,max_down,no_floor,los,mesh_path,verdict\n";
+        sLog.outString("TRAVELWALKTEST gap file: %s", fileName.c_str());
+    }
+
+    // Probes the line from where a bot is stuck (a) to where its hop will land (b) on the collision
+    // data: the floor every kGapStepYards (searched from above the higher of the line and the last
+    // floor), the largest step up and down between neighbouring floors, samples with no floor,
+    // line of sight at chest height, and whether the navmesh has a path. The verdict names the
+    // likely reason the bot could not get across, and "jump candidate" where the collision data
+    // says it is walkable but the navmesh does not: those are the offmesh-link candidates for Jeff.
+    void ProbeGap(Test& test, ::Player* bot, float bx, float by, float bz)
+    {
+        std::ofstream& file = GapFile();
+        Map* const map = bot ? bot->GetMap() : nullptr;
+        if (!map || !file.is_open())
+            return;
+        constexpr float kGapStepYards = 2.0f;
+        constexpr float kChest = 1.5f;
+        constexpr float kStepUpYards = 2.4f;   // the largest climb the mesh builder allows (mmapSettings)
+        float const ax = bot->GetPositionX(), ay = bot->GetPositionY(), az = bot->GetPositionZ();
+        float const flat = std::sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
+        uint32 const samples = std::max<uint32>(1, static_cast<uint32>(std::ceil(flat / kGapStepYards)));
+        float last = az, maxUp = 0.0f, maxDown = 0.0f;
+        uint32 noFloor = 0;
+        for (uint32 i = 1; i <= samples; ++i)
+        {
+            float const t = static_cast<float>(i) / samples;
+            float const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, lineZ = az + (bz - az) * t;
+            float const floor = map->GetHeight(x, y, std::max(lineZ, last) + 6.0f, true, 80.0f);
+            if (floor < -5000.0f)
+            {
+                ++noFloor;
+                continue;
+            }
+            maxUp = std::max(maxUp, floor - last);
+            maxDown = std::max(maxDown, last - floor);
+            last = floor;
+        }
+        bool const los = map->isInLineOfSight(ax, ay, az + kChest, bx, by, bz + kChest);
+        WorldPosition const from(bot), to(bot->GetMapId(), bx, by, bz);
+        bool const meshPath = to.isPathTo(from.getPathTo(to, bot), 5.0f);
+        char const* verdict = meshPath ? "mesh has a path (route or movement problem)"
+            : noFloor ? "no floor under part of the line"
+            : maxUp > kStepUpYards ? "a step up taller than the mesh allows (ledge or wall)"
+            : !los ? "line of sight blocked"
+            : "jump candidate: walkable on the collision data, no mesh path";
+        std::string label = test.pair.label, zone = test.pair.zone;
+        std::replace(label.begin(), label.end(), ',', ';');
+        std::replace(zone.begin(), zone.end(), ',', ';');
+        char numbers[256];
+        snprintf(numbers, sizeof(numbers), "%u,%u,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%u,%s,%s", test.hops, bot->GetMapId(),
+            ax, ay, az, bx, by, bz, flat, bz - az, maxUp, maxDown, noFloor, los ? "yes" : "no", meshPath ? "yes" : "no");
+        file << static_cast<unsigned long long>(time(nullptr)) << ',' << test.id << ',' << zone << ',' << label << ','
+            << test.botName << ',' << numbers << ',' << verdict << '\n';
+        file.flush();
+    }
+
     // state: landed, moving, still, stuck (the place a hop leaves from), hopped (where it lands), arrived, failed.
     void Trail(Test& test, ::Player* bot, char const* state, uint32 now)
     {
@@ -493,6 +576,7 @@ namespace
             test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, test.hops, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
             here.distance(goal), bot->IsInWater() ? "yes" : "no", bot->IsMoving() ? "yes" : "no", how, x, y, z, test.botName.c_str());
         Trail(test, bot, "stuck", WorldTimer::getMSTime());
+        ProbeGap(test, bot, x, y, z);
         ForgetLastPath(PlayerbotAIStorage::Instance().GetAI(bot));
         bot->NearTeleportTo(x, y, z, bot->GetOrientation());
         test.hopLanding = true; // the next sight of the bot is where the hop put it
@@ -900,6 +984,7 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
         fresh.botsAtOnce = bots;
         run = fresh;
         OpenTrail();
+        OpenGapFile();
         handler->PSendSysMessage("Walk test started: %u zones, up to %u bots at once. Results are TRAVELWALKTEST lines in the server log.",
             static_cast<uint32>(run.zones.size()), bots);
         return true;
