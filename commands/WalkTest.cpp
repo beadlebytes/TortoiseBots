@@ -498,14 +498,20 @@ namespace
         // The route out of a place with no way on foot is the hearthstone (six legs of the chains
         // run left Stormwind that way). A walker does not hearth: the cast is stopped, said once
         // a leg, and the bot is then stuck where it stands, which the hop deals with.
-        if (bot->IsNonMeleeSpellCasted(false))
+        // Only a spell that teleports is stopped (the hearthstone, Astral Recall, a mage's own
+        // teleport), so the bot still mounts as a real one would.
+        Spell const* casting = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+        bool teleports = false;
+        if (casting && casting->m_spellInfo)
+            for (uint32 effect = 0; effect < MAX_EFFECT_INDEX; ++effect)
+                teleports = teleports || casting->m_spellInfo->Effect[effect] == SPELL_EFFECT_TELEPORT_UNITS;
+        if (teleports)
         {
             if (!test.castLogged)
             {
                 test.castLogged = true;
-                Spell const* spell = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);
                 sLog.outString("TRAVELWALKTEST cast stopped zone=[%s] label=[%s] map=%u spell=%u at=(%.1f %.1f %.1f) bot=%s (8690 is the hearthstone: the route had no way on foot from here)",
-                    test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, spell && spell->m_spellInfo ? spell->m_spellInfo->Id : 0,
+                    test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, casting->m_spellInfo->Id,
                     bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), test.botName.c_str());
             }
             bot->InterruptNonMeleeSpells(false);
