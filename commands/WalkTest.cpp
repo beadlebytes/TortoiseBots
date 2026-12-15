@@ -47,6 +47,7 @@
 #include "Map.h"
 #include "ObjectAccessor.h"
 #include "Player.h"
+#include "Spell.h"
 #include "Timer.h"
 #include <algorithm>
 #include <cmath>
@@ -100,6 +101,7 @@ namespace
         float yards = 0;
         uint32 hops = 0;
         bool hopLanding = false;
+        bool castLogged = false;
         std::vector<std::pair<float, float>> stuckAt; // where this leg's hops left from
         uint32 id = 0;                               // number of the test in this run, for the trail file
         float trailX = 0, trailY = 0;
@@ -290,6 +292,7 @@ namespace
         test.hops = 0;
         test.yards = 0;
         test.hopLanding = false;
+        test.castLogged = false;
         test.stuckAt.clear();
         test.startedMs = test.stageSinceMs = test.markMs = now;
         test.allowedMs = AllowedMs(test.pair);
@@ -357,6 +360,9 @@ namespace
         if (ai::TravelTarget* target = TravelTargetOf(ai))
             sTravelMgr.SetNullTravelTarget(target);
         bot->SetGameMaster(true); // creatures ignore it; taken off again in GiveBack
+        // A bot fresh from a fight, or mid cast, did not take the teleport in the chains run.
+        bot->InterruptNonMeleeSpells(false);
+        bot->CombatStop(true);
         if (!bot->TeleportTo(pair.mapId, pair.ax, pair.ay, pair.az, bot->GetOrientation(), 0))
         {
             sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u failed hops=0 seconds=0 walked=0 straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s why=the teleport to A was refused",
@@ -489,6 +495,21 @@ namespace
             return drop("failed", "the bot left the map");
         if (bot->IsInCombat())
             bot->CombatStop(true); // a walker does not fight
+        // The route out of a place with no way on foot is the hearthstone (six legs of the chains
+        // run left Stormwind that way). A walker does not hearth: the cast is stopped, said once
+        // a leg, and the bot is then stuck where it stands, which the hop deals with.
+        if (bot->IsNonMeleeSpellCasted(false))
+        {
+            if (!test.castLogged)
+            {
+                test.castLogged = true;
+                Spell const* spell = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+                sLog.outString("TRAVELWALKTEST cast stopped zone=[%s] label=[%s] map=%u spell=%u at=(%.1f %.1f %.1f) bot=%s (8690 is the hearthstone: the route had no way on foot from here)",
+                    test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, spell && spell->m_spellInfo ? spell->m_spellInfo->Id : 0,
+                    bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), test.botName.c_str());
+            }
+            bot->InterruptNonMeleeSpells(false);
+        }
 
         float const dx = bot->GetPositionX() - test.lastX, dy = bot->GetPositionY() - test.lastY, dz = bot->GetPositionZ() - test.lastZ;
         float const step = std::sqrt(dx * dx + dy * dy + dz * dz);
