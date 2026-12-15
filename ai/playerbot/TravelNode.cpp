@@ -2538,6 +2538,8 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
     // first node is asked on its own and kept (start walk memo).
     if (profBand == 3)
     {
+        // The lock is held to the end of this block: a route holds pointers to nodes. (The old
+        // order made the direct try before taking it; here the try is the rare case.)
         std::shared_lock<std::shared_timed_mutex> lock(sTravelNodeMap.m_nMapMtx);
         TravelNodeRoute route = sTravelNodeMap.GetRoute(startPos, endPos, beginPath, endPath, unit);
         static uint16_t profFarSlots[2] = { 0, 0 };
@@ -2545,24 +2547,44 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
             ai::turnprof::SectionScope profFar(profFarSlots[route.isEmpty() ? 0 : 1],
                 route.isEmpty() ? "count far route not found, direct try" : "count far route found without direct try");
         }
-        if (!route.isEmpty())
+        // A route that starts with the hearthstone (it begins at the temporary "Bot Pos" node) is
+        // what getRoute falls back to when no node can be walked to. The old order walked to a
+        // target it could reach before any hearthstone was thought of, so that route waits for
+        // the direct try here too.
+        bool const hearthRoute = !route.isEmpty() && !route.GetNodes().empty() && route.GetNodes().front()->getName() == "Bot Pos";
+        if (!route.isEmpty() && !hearthRoute)
         {
             movePath = route.buildPath(beginPath, endPath);
             route.cleanTempNodes();
             return movePath;
         }
-        route.cleanTempNodes();
-        lock.unlock();
-        // No route: the direct try as before, as somewhere to walk to.
+        // No route over the nodes: the direct try as before.
+        std::vector<WorldPosition> directPath;
         {
             ai::turnprof::SectionScope profSection(profTrySlots[profBand], profTryNames[profBand]);
-            beginPath = endPos.GetPathFromPath({ startPos }, unit, 8);
+            directPath = endPos.GetPathFromPath({ startPos }, unit, 8);
         }
-        if (endPos.isPathTo(beginPath, sPlayerbotAIConfig.spellDistance))
+        if (endPos.isPathTo(directPath, sPlayerbotAIConfig.spellDistance))
         {
             ai::turnprof::SectionScope profReached(profReachedSlots[profBand], profReachedNames[profBand]);
+            // The target can be walked to, so the route's failure is not this plan's: a reason
+            // left here would start the off-graph rescue for a bot that has a path.
+            LastRouteFail().clear();
+            route.cleanTempNodes();
+            return TravelPath(directPath);
         }
-        return TravelPath(beginPath);
+        if (hearthRoute)
+        {
+            static uint16_t profHearthSlot = 0;
+            {
+                ai::turnprof::SectionScope profHearth(profHearthSlot, "count far route by hearthstone");
+            }
+            movePath = route.buildPath(beginPath, endPath);
+            route.cleanTempNodes();
+            return movePath;
+        }
+        route.cleanTempNodes();
+        return TravelPath(directPath);
     }
 
     {
