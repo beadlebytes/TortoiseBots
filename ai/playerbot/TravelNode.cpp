@@ -1,3 +1,4 @@
+#include <atomic>
 #include <queue>
 #include <unordered_set>
 #include <map>
@@ -3182,6 +3183,15 @@ struct TravelDetourPath
     bool straight = false; // the navmesh's answer was one straight line (two points)
 };
 
+// How often a straight line was kept as its two points because the edge points did not fit the
+// buffer or the second request failed. Shown in the bridge and road check summaries: such a link
+// would be stored without the ground between its ends.
+std::atomic<uint32>& TravelStraightWithoutEdgePoints()
+{
+    static std::atomic<uint32> count{ 0 };
+    return count;
+}
+
 // edgePoints: when the answer is one straight line, ask for it again with a point at every
 // polygon edge it crosses. Two points say nothing of the ground between them: a stored link's
 // creature levels are read near its points, and a bot that falls back to the stored points would
@@ -3255,9 +3265,38 @@ TravelDetourPath FindTravelWalkPath(uint32 mapId, WorldPosition const& start, Wo
             &edgeCount, MAX_POINT_PATH_LENGTH, DT_STRAIGHTPATH_ALL_CROSSINGS);
         if (!dtStatusFailed(edgeStatus) && !dtStatusDetail(edgeStatus, DT_BUFFER_TOO_SMALL) && edgeCount >= 2)
         {
+            // Thinned to about a point every 15 yd: closer points look at the same creatures
+            // again and add rows for nothing. A point that lies over 2 yd above or below the
+            // line from the last one kept to the one after it stays, so dips and crests do.
+            int kept = 0; // the first point stays where it is
+            for (int i = 1; i < edgeCount; ++i)
+            {
+                float const* last = &edge[kept * VERTEX_SIZE];
+                float const* here = &edge[i * VERTEX_SIZE];
+                bool keep = i == edgeCount - 1;
+                if (!keep)
+                {
+                    float const dx = here[0] - last[0], dz = here[2] - last[2];
+                    float const flat = sqrtf(dx * dx + dz * dz);
+                    float const* next = &edge[(i + 1) * VERTEX_SIZE];
+                    float const nx = next[0] - last[0], nz = next[2] - last[2];
+                    float const flatNext = sqrtf(nx * nx + nz * nz);
+                    float const lineHeight = flatNext > 0.0f ? last[1] + (next[1] - last[1]) * (flat / flatNext) : last[1];
+                    keep = flat >= 15.0f || fabsf(here[1] - lineHeight) > 2.0f;
+                }
+                if (keep)
+                {
+                    ++kept;
+                    if (kept != i)
+                        memcpy(&edge[kept * VERTEX_SIZE], here, sizeof(float) * VERTEX_SIZE);
+                }
+            }
+            edgeCount = kept + 1;
             memcpy(straight, edge, sizeof(float) * VERTEX_SIZE * edgeCount);
             straightCount = edgeCount;
         }
+        else
+            ++TravelStraightWithoutEdgePoints();
     }
 
     out.points.reserve(straightCount);
@@ -3910,6 +3949,7 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
             pairsCompared, uint32(shorter.size()), pairsNoWalkToday, shorterAndFar, uint32(std::min<size_t>(shorter.size(), 25)));
     }
 
+    sLog.outString("TRAVELROAD straight lines left as two points for want of edge points: %u", TravelStraightWithoutEdgePoints().load());
     uint32 offMesh = 0;
     for (Place const& place : places)
         offMesh += place.onMesh ? 0 : 1;
@@ -4507,6 +4547,7 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
     if (save)
         sLog.outString("TRAVELBRIDGE SAVED %u link rows and %u path points. Set AiPlayerbot.TravelGraphBridge back to 0.", savedRows, savedPoints);
     sLog.outString("TRAVELBRIDGE %s took %u s", save ? "saving run" : "dry run", (WorldTimer::getMSTime() - startMs) / 1000);
+    sLog.outString("TRAVELBRIDGE straight lines left as two points for want of edge points: %u", TravelStraightWithoutEdgePoints().load());
     return madeLinks; // links now in the graph, saved or not: the caller works the reach out again
 }
 } // namespace
