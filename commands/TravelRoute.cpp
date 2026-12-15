@@ -1,8 +1,10 @@
 // pi-lens-ignore-file: all
-// .bot travelroute <map> <ax> <ay> <az> <bx> <by> <bz>: the route the module plans from A to B.
+// .bot travelroute <map> <ax> <ay> <az> <bx> <by> <bz> [bot name]: the route the module plans from A to B.
 //
-// The same planner a bot's travel move uses (TravelNodeMap::GetFullPath, with no bot: no
-// faction or level limits), printed as its turning points: every point that is not a plain walk
+// The same planner a bot's travel move uses (TravelNodeMap::GetFullPath), planned as a bot: the
+// one named, else any pool bot in the world on that map (the pathfinder needs a unit on the map;
+// with none every walk leg comes back empty, 2026-12-15). That bot's faction, level and gold
+// limits apply. Printed as its turning points: every point that is not a plain walk
 // point (travel nodes, portals, area triggers, transports, flights), and every 25th walk point,
 // each with its place and height, the travel node there when one is within 5 yd, and the
 // distance from the last printed point. Ends with the point count, the length, how close the
@@ -15,6 +17,9 @@
 #include "CommandShared.h"
 #include "../ai/playerbot/TravelNode.h"
 #include "../ai/playerbot/WorldPosition.h"
+#include "../runtime/BotManager.h"
+#include "ObjectAccessor.h"
+#include "Player.h"
 #include "Chat.h"
 #include "Log.h"
 #include <cstdio>
@@ -65,17 +70,34 @@ bool HandleTravelRoute(ChatHandler* handler, char const* args)
     float ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
     if (!(words >> mapId >> ax >> ay >> az >> bx >> by >> bz))
     {
-        handler->PSendSysMessage("Usage: bot travelroute <map id> <ax> <ay> <az> <bx> <by> <bz>   (log only: TRAVELROUTE lines)");
+        handler->PSendSysMessage("Usage: bot travelroute <map id> <ax> <ay> <az> <bx> <by> <bz> [bot name]   (log only: TRAVELROUTE lines)");
+        return true;
+    }
+    std::string botName;
+    words >> botName;
+    ::Player* asBot = nullptr;
+    if (!botName.empty())
+        asBot = sObjectAccessor.FindPlayerByName(botName.c_str());
+    else
+        for (::Player* bot : BotManager::Instance().GetAllBots())
+            if (bot && bot->IsInWorld() && bot->GetMapId() == mapId && !bot->IsBeingTeleported())
+            {
+                asBot = bot;
+                break;
+            }
+    if (!asBot || !asBot->IsInWorld() || asBot->GetMapId() != mapId)
+    {
+        Say(handler, botName.empty() ? "no bot in the world on that map to plan as; name one on it" : "that bot is not in the world on that map");
         return true;
     }
     ai::WorldPosition const a(mapId, ax, ay, az);
     ai::WorldPosition const b(mapId, bx, by, bz);
-    ai::TravelPath path = ai::TravelNodeMap::GetFullPath(a, b, nullptr);
+    ai::TravelPath path = ai::TravelNodeMap::GetFullPath(a, b, asBot);
     std::string const fail = ai::TravelNodeMap::LastRouteFail();
     std::vector<ai::PathNodePoint> const& points = path.GetPath();
     char line[320];
-    snprintf(line, sizeof(line), "from map %u (%.1f %.1f %.1f) to (%.1f %.1f %.1f), %.0f yd straight: %u points%s%s", mapId, ax, ay, az, bx, by, bz,
-        a.distance(b), static_cast<uint32>(points.size()), fail.empty() ? "" : ", planner says ", fail.c_str());
+    snprintf(line, sizeof(line), "from map %u (%.1f %.1f %.1f) to (%.1f %.1f %.1f), %.0f yd straight, planned as %s (level %u): %u points%s%s", mapId, ax, ay, az, bx, by, bz,
+        a.distance(b), asBot->GetName(), asBot->GetLevel(), static_cast<uint32>(points.size()), fail.empty() ? "" : ", planner says ", fail.c_str());
     Say(handler, line);
     float length = 0.0f, sinceShown = 0.0f;
     uint32 walkSeen = 0;
@@ -97,7 +119,7 @@ bool HandleTravelRoute(ChatHandler* handler, char const* args)
         sinceShown = 0.0f;
     }
     float const endGap = points.empty() ? a.distance(b) : points.back().point.distance(b);
-    snprintf(line, sizeof(line), "end: route %.0f yd long (non-walk legs counted straight), planned with no bot (no faction, level or gold limits), path end %.0f yd from B%s", length, endGap, points.empty() ? " (no path)" : "");
+    snprintf(line, sizeof(line), "end: route %.0f yd long (non-walk legs counted straight), path end %.0f yd from B%s", length, endGap, points.empty() ? " (no path)" : "");
     Say(handler, line);
     return true;
 }
