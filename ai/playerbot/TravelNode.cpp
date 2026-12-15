@@ -4051,11 +4051,22 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
 // applyOnly (AiPlayerbot.TravelGraphBridge = 4): only the pairs of the proved links file, and each
 // one that passes is made in the graph for this run alone: no DB row, no file. For an A/B run of
 // generated links before any save (Jeff, 2026-12-14).
+// Set once TravelGraphBridge = 4 has made a link in memory: saveNodeStore then refuses, since a
+// rewrite of the store would keep those links for good.
+static bool sTravelInMemoryLinksMade = false;
+
 uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool save,
     std::unordered_map<TravelNode*, uint32> const& storeIds, bool storeRewritePending, bool applyOnly)
 {
     if (applyOnly)
+    {
         save = false;
+        if (storeRewritePending)
+        {
+            sLog.outError("TRAVELSHORTCUT in memory refused: the node store is rewritten in this start (hasToSave)");
+            return 0;
+        }
+    }
     constexpr float kMaxSwim = 300.0f;     // as in the bridge pass
     constexpr float kDoorClearance = 30.0f; // a shortcut's path keeps this far from a door or portal node
                                             // (area triggers reach up to about 30 yd)
@@ -4466,6 +4477,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                     path->calculateCost(false);
                     path->setCalculated(true);
                     path->setComplete(true);
+                    sTravelInMemoryLinksMade = true;
                     sLog.outString("TRAVELSHORTCUT in memory: [%s] to [%s] distance=%.0f swim=%.0f points=%u", a->getName().c_str(), b->getName().c_str(),
                         path->getDistance(), path->getSwimDistance(), (uint32)path->getPath().size());
                     ++madeLinks;
@@ -6027,6 +6039,11 @@ void TravelNodeMap::saveNodeStore(bool force)
 {
     if (!hasToSave && !force)
         return;
+    if (sTravelInMemoryLinksMade)
+    {
+        sLog.outError("TRAVELSHORTCUT node store NOT saved: this run has links made in memory only (TravelGraphBridge = 4). Restart with 0 first.");
+        return;
+    }
 
     hasToSave = false;
 
