@@ -4392,6 +4392,8 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 // No climb a bot cannot walk: a step that rises or falls more than 10 yd at over
                 // twice its flat length is a lift shaft or a cliff the navmesh joined, not a road.
                 bool climbs = false;
+                size_t climbStep = 0, climbSteps = 0;
+                WorldPosition climbFrom, climbTo;
                 for (std::vector<WorldPosition> const* way : { &there, &back })
                     for (size_t n = 1; n < way->size() && !climbs; ++n)
                     {
@@ -4400,9 +4402,21 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                         float const dz = std::fabs(p1.getZ() - p0.getZ());
                         float const flat = std::hypot(p1.getX() - p0.getX(), p1.getY() - p0.getY());
                         climbs = dz > 10.0f && dz > 2.0f * flat;
+                        if (climbs)
+                        {
+                            climbStep = n;
+                            climbSteps = way->size();
+                            climbFrom = p0;
+                            climbTo = p1;
+                        }
                     }
                 if (climbs)
                 {
+                    if (climbRefusals < 400)
+                        sLog.outString("TRAVELSHORTCUT map=%u climb refused: [%s / %s] and [%s / %s] straight=%.0f step %u of %u from (%.1f %.1f %.1f) to (%.1f %.1f %.1f)",
+                            mapNodes.first, nodes[pair.a]->getName().c_str(), nodes[pair.a]->getPosition()->GetAreaName(true, true).c_str(),
+                            nodes[pair.b]->getName().c_str(), nodes[pair.b]->getPosition()->GetAreaName(true, true).c_str(), pair.straight,
+                            uint32(climbStep), uint32(climbSteps), climbFrom.getX(), climbFrom.getY(), climbFrom.getZ(), climbTo.getX(), climbTo.getY(), climbTo.getZ());
                     provedRefusal(pair, "a step of the walk climbs like a lift or a cliff");
                     ++climbRefusals;
                     continue;
