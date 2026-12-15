@@ -11,7 +11,6 @@
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
-#include "playerbot/policy/travel/MesaLiftPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
 
@@ -4196,7 +4195,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             saveMap = false;
         }
         std::vector<std::string> mapCsvLines, mapSavedLines;
-        uint32 mapRows = 0, mapPoints = 0, swimRefusals = 0, doorRefusals = 0;
+        uint32 mapRows = 0, mapPoints = 0, swimRefusals = 0, doorRefusals = 0, climbRefusals = 0;
         std::unordered_map<TravelNode*, uint32> indexOf;
         for (uint32 i = 0; i < nodes.size(); ++i)
             indexOf[nodes[i]] = i;
@@ -4208,31 +4207,6 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
         uint32 sendsAwayPairs = 0;
         for (uint32 i = 0; i < nodes.size(); ++i)
             sendsAway[i] = nodes[i]->isTransport() || nodes[i]->getName().compare(0, 4, "[PH]") == 0;
-        // Nor a node at a lift (MesaLiftPolicy.h: the Great Lift, Freewind, Thunder Bluff,
-        // Undercity): its top and bottom stand over each other, and the navmesh joins them at the
-        // car's platform, so a walk "link" between them is a ride the bot must wait for.
-        {
-            constexpr float kLiftYards = 40.0f;
-            auto nearLift = [&](uint32 mapId, float x, float y, ai::MesaLift const* lifts, int liftCount)
-            {
-                for (int l = 0; l < liftCount; ++l)
-                    for (int c = 0; c < lifts[l].carCount; ++c)
-                        if (std::hypot(x - lifts[l].cars[c].x, y - lifts[l].cars[c].y) < kLiftYards)
-                            return true;
-                return false;
-            };
-            for (uint32 i = 0; i < nodes.size(); ++i)
-            {
-                WorldPosition const& at = *nodes[i]->getPosition();
-                bool lift = false;
-                for (ai::ZoneLift const& link : ai::kZoneLifts)
-                    lift = lift || (at.getMapId() == link.mapId && nearLift(at.getMapId(), at.getX(), at.getY(), link.lift, 1));
-                for (ai::Mesa const& mesa : ai::kMesas)
-                    lift = lift || (at.getMapId() == mesa.mapId && nearLift(at.getMapId(), at.getX(), at.getY(), mesa.lifts, mesa.liftCount));
-                if (lift)
-                    sendsAway[i] = true;
-            }
-        }
         for (uint32 i = 0; i < nodes.size(); ++i)
             for (auto& link : *nodes[i]->getLinks())
             {
@@ -4361,7 +4335,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             ++longWay;
             if (sendsAway[pair.a] || sendsAway[pair.b])
             {
-                provedRefusal(pair, "a door, portal, lift, vehicle or placeholder node");
+                provedRefusal(pair, "a door, portal, vehicle or placeholder node");
                 ++sendsAwayPairs;
                 continue;
             }
@@ -4415,6 +4389,24 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 for (size_t n = 1; n < back.size(); ++n)
                     if (back[n].isInWater())
                         swimBack += back[n - 1].distance(back[n]);
+                // No climb a bot cannot walk: a step that rises or falls more than 10 yd at over
+                // twice its flat length is a lift shaft or a cliff the navmesh joined, not a road.
+                bool climbs = false;
+                for (std::vector<WorldPosition> const* way : { &there, &back })
+                    for (size_t n = 1; n < way->size() && !climbs; ++n)
+                    {
+                        WorldPosition const& p0 = (*way)[n - 1];
+                        WorldPosition const& p1 = (*way)[n];
+                        float const dz = std::fabs(p1.getZ() - p0.getZ());
+                        float const flat = std::hypot(p1.getX() - p0.getX(), p1.getY() - p0.getY());
+                        climbs = dz > 10.0f && dz > 2.0f * flat;
+                    }
+                if (climbs)
+                {
+                    provedRefusal(pair, "a step of the walk climbs like a lift or a cliff");
+                    ++climbRefusals;
+                    continue;
+                }
                 if (std::max(swim, swimBack) > kMaxSwim)
                 {
                     provedRefusal(pair, "too much swimming");
@@ -4503,6 +4495,8 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                     nodes[pair.b]->getName().c_str(), nodes[pair.b]->getPosition()->GetAreaName(true, true).c_str(), pair.straight, walked,
                     whole, whole / walked);
         }
+        if (climbRefusals)
+            sLog.outString("TRAVELSHORTCUT map=%u: %u pairs refused for a step that climbs like a lift or a cliff", mapNodes.first, climbRefusals);
         if (!provedPairs.empty())
             sLog.outString("TRAVELSHORTCUT map=%u proved pairs: %u linked, %u already within %.1f times the straight line over the graph, %u refused (no walk both ways, walk too long, swimming, a door, or not asked)",
                 mapNodes.first, provedLinked, provedCovered, kProvedWorse, provedRefused);
