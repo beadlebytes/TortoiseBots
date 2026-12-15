@@ -269,6 +269,8 @@ namespace
         constexpr float kHighSearch = 6.0f;    // a second look, for ledges taller than kSearchAbove
         constexpr float kClimbYards = 1.8f;    // the mesh's walkable climb on terrain (mmapSettings
                                                // agentMaxClimbTerrain; 1.2 at model/terrain seams)
+        constexpr float kPlayerSlopeDeg = 52.0f;   // the steepest ground a player climbs (SteepSlopePolicy.h)
+        constexpr float kSafeDropYards = 15.0f;    // a fall from higher hurts (first run: a 96 yd drop was a "jump candidate")
         auto floorAt = [map](float x, float y, float from)
         {
             float const h = map->GetHeight(x, y, from, true, 80.0f);
@@ -332,6 +334,8 @@ namespace
             : noFloor ? "no floor under part of the line"
             : maxStep > kClimbYards ? "a step up taller than the mesh climbs (ledge or wall)"
             : !los ? "line of sight blocked"
+            : maxSlope > kPlayerSlopeDeg ? "too steep for a player (ground over 52 degrees)"
+            : maxDown > kSafeDropYards ? "a drop too far to jump down (fall damage)"
             : "jump candidate: walkable on the collision data, no mesh path";
         std::string label = test.pair.label, zone = test.pair.zone;
         std::replace(label.begin(), label.end(), ',', ';');
