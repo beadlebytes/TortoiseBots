@@ -3412,8 +3412,15 @@ bool LinkTravelNodesDetour(TravelNode* startNode, TravelNode* endNode)
 // The walk path from one position to another as LinkTravelNodesDetour finds it (navmesh over
 // ground and water, up to 40 chained steps), with the same refusals: it must arrive, it is not
 // a two-point jump, and its first and last step are not too steep. Touches no node.
-bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& endPos, std::vector<WorldPosition>& path)
+// allowStraight: take a path of two points (one straight line on the navmesh) as a path. The
+// generator and the bridge check refuse those as jumps; between places 100 yd apart on a straight
+// road it is the usual answer (Jeff's walked trail, 2026-12-14: T3 to T4, 108 yd along the road
+// out of Hammerfall, was refused both ways). refusedAsStraight says when that rule alone said no.
+bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& endPos, std::vector<WorldPosition>& path,
+    bool allowStraight = false, bool* refusedAsStraight = nullptr)
 {
+    if (refusedAsStraight)
+        *refusedAsStraight = false;
     path = { startPos };
     if (startPos.GetMapId() != endPos.GetMapId())
         return false;
@@ -3433,7 +3440,12 @@ bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& end
     if (!endPos.isPathTo(path))
         return false;
     if (ai::TravelGenIsTwoPointJump(path.size(), startPos.distance(endPos)))
-        return false;
+    {
+        if (refusedAsStraight)
+            *refusedAsStraight = true;
+        if (!allowStraight)
+            return false;
+    }
     if (path.size() > 2)
     {
         if (ai::TravelGenEndpointStepTooSteep(fabsf(path[0].getZ() - path[1].getZ()), path[0].fDist(path[1])))
@@ -3596,16 +3608,21 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
             length += path[i - 1].distance(path[i]);
         return length;
     };
+    uint32 straightLinks = 0;
     // One try, both ways; a link counts when either way has a path (ground is the same both
     // ways on these maps; a one-way result is the probe giving up).
     auto const tryLink = [&](WorldPosition const& from, WorldPosition const& to, char const* fromName, char const* toName)
     {
         std::vector<WorldPosition> there, back;
-        bool const forward = ProbeTravelWalkLink(from, to, there);
-        bool const reverse = ProbeTravelWalkLink(to, from, back);
-        sLog.outString("TRAVELROAD link [%s] to [%s]: straight=%.0f walked=%.0f forward=%s reverse=%s",
+        bool straightThere = false, straightBack = false;
+        bool const forward = ProbeTravelWalkLink(from, to, there, true, &straightThere);
+        bool const reverse = ProbeTravelWalkLink(to, from, back, true, &straightBack);
+        if (forward && straightThere)
+            ++straightLinks;
+        sLog.outString("TRAVELROAD link [%s] to [%s]: straight=%.0f walked=%.0f points=%u/%u forward=%s reverse=%s%s",
             fromName, toName, from.distance(to), forward ? pathLength(there) : reverse ? pathLength(back) : 0.0f,
-            forward ? "yes" : "no", reverse ? "yes" : "no");
+            uint32(there.size()), uint32(back.size()), forward ? "yes" : "no", reverse ? "yes" : "no",
+            (forward && straightThere) || (reverse && straightBack) ? " (one straight line: the bridge check would refuse it)" : "");
         return forward || reverse;
     };
 
@@ -3739,8 +3756,8 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
     uint32 offMesh = 0;
     for (Place const& place : places)
         offMesh += place.onMesh ? 0 : 1;
-    sLog.outString("TRAVELROAD %u places read from '%s' (%u lines not understood, %u left out over the limit of %u), %u without ground on the navmesh; %u links tried, %u found; %u chains. Nothing was added or saved.",
-        uint32(places.size()), fileName.c_str(), badLines, linesOverLimit, kMaxPlaces, offMesh, linksTried, linksFound, uint32(chains.size()));
+    sLog.outString("TRAVELROAD %u places read from '%s' (%u lines not understood, %u left out over the limit of %u), %u without ground on the navmesh; %u links tried, %u found (%u of them one straight line); %u chains. Nothing was added or saved.",
+        uint32(places.size()), fileName.c_str(), badLines, linesOverLimit, kMaxPlaces, offMesh, linksTried, linksFound, straightLinks, uint32(chains.size()));
 }
 
 // save = false: the dry run. save = true (AiPlayerbot.TravelGraphBridge = 2): every link the
