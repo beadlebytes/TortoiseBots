@@ -228,6 +228,8 @@ namespace
             sLog.outString("TRAVELWALKTEST given back test=%u bot=%s to map %u (%.1f %.1f %.1f): %s; ms=%u", test.id, test.botName.c_str(),
                 test.originMap, test.ox, test.oy, test.oz, sent ? "teleport sent" : "no teleport (not in world or mid teleport)", WorldTimer::getMSTime());
         }
+        else
+            sLog.outString("TRAVELWALKTEST given back test=%u bot=%s: not found, hold released; ms=%u", test.id, test.botName.c_str(), WorldTimer::getMSTime());
         BotActivityLeaseManager::Instance().Release(test.bot.GetCounter(), BotActivity::Dungeon);
     }
 
@@ -345,6 +347,9 @@ namespace
                 test.pair.zone.c_str(), test.pair.group.c_str(), test.pair.label.c_str(), static_cast<uint32>(test.rest.size()), test.botName.c_str());
             return false;
         }
+        sLog.outString("TRAVELWALKTEST teleport sent test=%u bot=%s to A (chain leg), destination now map %u (%.1f %.1f %.1f), being teleported=%s; ms=%u", test.id,
+            test.botName.c_str(), bot->GetTeleportDest().mapId, bot->GetTeleportDest().x, bot->GetTeleportDest().y, bot->GetTeleportDest().z,
+            bot->IsBeingTeleported() ? "yes" : "no", now);
         test.stage = Stage::Landing;
         return true;
     }
