@@ -1,3 +1,4 @@
+#include <array>
 #include <atomic>
 #include <numeric>
 #include <queue>
@@ -4744,7 +4745,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
     };
 
     // Entrances on the borders between tiles (sides 0: +x Recast = +y world, 2: +z Recast = +x world).
-    struct Edge { float from, to; float ya, yb; float fixed; };
+    struct Edge { float from, to; float ya, yb; float fixed; std::vector<std::array<float, 4>> parts; }; // parts: from, to, ya, yb of the merged edges
     struct Member { WorldPosition pos; TravelNode* node = nullptr; bool entrance = false; };
     std::vector<Member> members;                       // entrances first, then travel nodes
     std::map<std::pair<int, int>, std::vector<uint32>> clusters;
@@ -4794,9 +4795,11 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
             for (size_t i = 0; i < edges.size();)
             {
                 Edge segment = edges[i];
+                segment.parts.assign(1, { edges[i].from, edges[i].to, edges[i].ya, edges[i].yb });
                 size_t j = i + 1;
                 while (j < edges.size() && edges[j].from <= segment.to + kMergeGap && std::fabs(edges[j].ya - segment.yb) < kMergeStep)
                 {
+                    segment.parts.push_back({ edges[j].from, edges[j].to, edges[j].ya, edges[j].yb });
                     if (edges[j].to > segment.to)
                     {
                         segment.to = edges[j].to;
@@ -4818,7 +4821,30 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
                 for (float f : at)
                 {
                     float const a = segment.from + length * f;
-                    float const h = segment.ya + (segment.yb - segment.ya) * f;
+                    // The height of the merged edge under that point (a segment can run over a
+                    // hill: its two ends say nothing of the middle); in a gap, the nearest edge end.
+                    float h = segment.ya;
+                    float bestGap = FLT_MAX;
+                    for (auto const& part : segment.parts)
+                    {
+                        if (a >= part[0] && a <= part[1])
+                        {
+                            float const t = part[1] > part[0] ? (a - part[0]) / (part[1] - part[0]) : 0.0f;
+                            h = part[2] + (part[3] - part[2]) * t;
+                            break;
+                        }
+                        float const gapFrom = std::fabs(a - part[0]), gapTo = std::fabs(a - part[1]);
+                        if (gapFrom < bestGap)
+                        {
+                            bestGap = gapFrom;
+                            h = part[2];
+                        }
+                        if (gapTo < bestGap)
+                        {
+                            bestGap = gapTo;
+                            h = part[3];
+                        }
+                    }
                     float const recastX = side == 0 ? segment.fixed : a, recastZ = side == 0 ? a : segment.fixed;
                     Member entrance;
                     entrance.pos = WorldPosition(mapId, recastZ, recastX, h + 0.5f);
@@ -4927,28 +4953,41 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
         links.push_back({ pair.first, pair.second, straight, walked, walk.points });
     }
 
-    // Entrances with a link become nodes; then the links are made, both ways.
+    // Entrances become nodes only for links whose two ends are both usable. An old node within
+    // 5 yd stands in for an entrance, unless it is not a place to walk to (then the entrance and
+    // its links are dropped).
     uint32 newNodes = 0, standIns = 0;
     std::vector<bool> dropped(members.size(), false);
-    for (Link const& link : links)
-        for (uint32 index : { link.a, link.b })
+    std::set<TravelNode*> created;
+    auto standIn = [&](uint32 index)
+    {
+        Member& member = members[index];
+        if (member.node || dropped[index] || !member.entrance)
+            return;
+        TravelNode* old = graph.getNode(member.pos, nullptr, 5.0f);
+        if (!old)
+            return;
+        if (old->isTransport() || old->isPortal() || old->getName().rfind("[PH]", 0) == 0)
         {
-            Member& member = members[index];
-            if (!member.entrance || member.node || dropped[index])
-                continue;
-            size_t const before = graph.getNodes().size();
-            member.node = graph.addNode(member.pos, "Nav entrance", false, true);
-            bool const isNew = graph.getNodes().size() > before;
-            newNodes += isNew ? 1 : 0;
-            // An old node within 5 yd stands in for the entrance, unless it is not a place to walk to.
-            if (!isNew && (member.node->isTransport() || member.node->isPortal() || member.node->getName().rfind("[PH]", 0) == 0))
-            {
-                member.node = nullptr;
-                dropped[index] = true;
-                ++standIns;
-            }
+            dropped[index] = true;
+            ++standIns;
         }
-
+        else
+            member.node = old;
+    };
+    auto make = [&](uint32 index)
+    {
+        Member& member = members[index];
+        if (member.node)
+            return;
+        size_t const before = graph.getNodes().size();
+        member.node = graph.addNode(member.pos, "Nav entrance", false, true);
+        if (graph.getNodes().size() > before)
+        {
+            ++newNodes;
+            created.insert(member.node);
+        }
+    };
     std::string logsDir = sConfig.GetStringDefault("LogsDir", "");
     if (!logsDir.empty() && logsDir.back() != '/' && logsDir.back() != '\\')
         logsDir += '/';
@@ -4957,15 +4996,18 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
     if (file)
     {
         fprintf(file, "kind,a,ax,ay,az,b,bx,by,bz,straight,walked,points\n");
-        std::set<TravelNode*> written;
-        for (uint32 i = 0; i < entranceCount; ++i)
-            if (members[i].node && written.insert(members[i].node).second)
-                fprintf(file, "node,\"%s\",%.1f,%.1f,%.1f,,,,,,,\n", members[i].node->getName().c_str(), members[i].node->getPosition()->getX(),
-                    members[i].node->getPosition()->getY(), members[i].node->getPosition()->getZ());
     }
     uint32 made = 0;
     for (Link const& link : links)
     {
+        standIn(link.a);
+        standIn(link.b);
+        if (dropped[link.a] || dropped[link.b])
+            continue;
+        if (members[link.a].node && members[link.a].node == members[link.b].node)
+            continue;
+        make(link.a);
+        make(link.b);
         TravelNode* a = members[link.a].node;
         TravelNode* b = members[link.b].node;
         if (!a || !b || a == b)
@@ -4993,14 +5035,29 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
                 a->getPosition()->getY(), a->getPosition()->getZ(), b->getName().c_str(), b->getPosition()->getX(), b->getPosition()->getY(),
                 b->getPosition()->getZ(), link.straight, link.walked, (uint32)link.points.size());
     }
+    // A node made for a link that then was not made (two entrances within 5 yd became one node)
+    // would be a dead end for a bot that starts or ends nearest to it: taken out again.
+    uint32 orphans = 0;
+    for (TravelNode* node : created)
+    {
+        if (!node->getLinks()->empty())
+        {
+            if (file)
+                fprintf(file, "node,\"%s\",%.1f,%.1f,%.1f,,,,,,,\n", node->getName().c_str(), node->getPosition()->getX(), node->getPosition()->getY(),
+                    node->getPosition()->getZ());
+            continue;
+        }
+        graph.removeNode(node);
+        ++orphans;
+    }
     if (file)
         fclose(file);
     sLog.outString("TRAVELNAVGRAPH map=%u area x %.0f..%.0f y %.0f..%.0f: %u clusters, mainland %.0f of %.0f sq yd in %u pieces; %u entrances, "
         "%u travel nodes in clusters (%u off the mainland); %u walks asked: %u whole, %u no whole walk, %u too long, %u climb like a lift or cliff; "
-        "%u entrance nodes made (%u stand-ins dropped), %u links made in memory (both ways counted); %u ms%s; list in %s",
+        "%u entrance nodes made (%u taken out again without a link, %u stand-ins dropped), %u links made in memory (both ways counted); %u ms%s; list in %s",
         mapId, minX, maxX, minY, maxY, (uint32)bounds.size(), pieceArea[mainland],
         std::accumulate(pieceArea.begin(), pieceArea.end(), 0.0), (uint32)pieceArea.size(), entranceCount,
-        (uint32)members.size() - entranceCount, nodesOffMainland, asked, (uint32)links.size(), noWalk, tooLong, climbs, newNodes, standIns, made,
+        (uint32)members.size() - entranceCount, nodesOffMainland, asked, (uint32)links.size(), noWalk, tooLong, climbs, newNodes, orphans, standIns, made,
         WorldTimer::getMSTime() - startedMs, outOfTime ? " (stopped at the time limit)" : "", fileName.c_str());
     return made;
 }
