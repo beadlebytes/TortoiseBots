@@ -4582,6 +4582,271 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
     return madeLinks; // links now in the graph: the caller works the reach out again
 }
 
+// --- Navmesh graph generator (AiPlayerbot.TravelGraphBridge = 4 with AiPlayerbot.TravelNavGraphArea) ---
+// HPA*-style (Jeff, 2026-12-14: "follow ... the industry standard for making our pathways using
+// the navmap"). Each navmesh tile in the area is a cluster. Where walkable polygons on two
+// neighbouring tiles join, the joined border edges are merged into segments and an entrance node
+// goes at the middle of each (two, at a quarter from each end, on a segment of 60 yd or more).
+// Inside every cluster each entrance is linked to each other entrance and to each travel node
+// standing in the cluster, with the navmesh's walk (edge points kept), when that walk is whole,
+// at most kWorse times the straight line plus 30 yd, and climbs no step like a lift or a cliff.
+// Everything is made in memory for this run only (the store is then never saved, see
+// sTravelInMemoryLinksMade); LogsDir/travel_navgraph_map<N>.csv lists the nodes and links for a
+// later save. The area is "map minX maxX minY maxY" in world coordinates.
+uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
+{
+    std::string const area = sConfig.GetStringDefault("AiPlayerbot.TravelNavGraphArea", "");
+    if (area.empty())
+        return 0;
+    if (storeRewritePending)
+    {
+        sLog.outError("TRAVELNAVGRAPH refused: the node store is rewritten in this start (hasToSave)");
+        return 0;
+    }
+    uint32 mapId = 0;
+    float minX = 0, maxX = 0, minY = 0, maxY = 0;
+    {
+        std::istringstream in(area);
+        if (!(in >> mapId >> minX >> maxX >> minY >> maxY) || minX >= maxX || minY >= maxY)
+        {
+            sLog.outError("TRAVELNAVGRAPH AiPlayerbot.TravelNavGraphArea must be \"map minX maxX minY maxY\", not \"%s\"", area.c_str());
+            return 0;
+        }
+    }
+    constexpr float kWorse = 2.0f;        // a walk inside one cluster may bend round a hill, not more
+    constexpr float kLongSegment = 60.0f; // a border segment this long gets two entrances
+    constexpr float kMinLink = 10.0f;     // closer than this: no link (the same spot)
+    constexpr uint32 kMaxSeconds = 900;
+    uint32 const startedMs = WorldTimer::getMSTime();
+
+    // Tiles of the area into memory.
+    for (float x = minX; x <= maxX + SIZE_OF_GRIDS; x += SIZE_OF_GRIDS / 2)
+        for (float y = minY; y <= maxY + SIZE_OF_GRIDS; y += SIZE_OF_GRIDS / 2)
+            WorldPosition(mapId, std::min(x, maxX), std::min(y, maxY), 0.0f).loadMapAndVMap(0);
+
+    MMAP::MMapManager* mmap = MMAP::MMapFactory::createOrGetMMapManager();
+    dtNavMesh const* mesh = mmap ? mmap->GetNavMesh(mapId) : nullptr;
+    if (!mesh)
+    {
+        sLog.outError("TRAVELNAVGRAPH map %u has no navmesh loaded", mapId);
+        return 0;
+    }
+
+    // Border edges with a link across, per tile and side (0: +x Recast = +y world, 2: +z Recast = +x world).
+    struct Edge { float from, to; float ya, yb; float fixed; };
+    struct Entrance { WorldPosition pos; std::pair<int, int> tiles[2]; TravelNode* node = nullptr; };
+    std::vector<Entrance> entrances;
+    std::map<std::pair<int, int>, std::pair<float, float>> clusterMin, clusterMax; // world x,y bounds
+    auto inArea = [&](float const* bmin, float const* bmax)
+    {
+        // Recast x = world y, Recast z = world x
+        return bmax[2] >= minX && bmin[2] <= maxX && bmax[0] >= minY && bmin[0] <= maxY;
+    };
+    for (int t = 0; t < mesh->getMaxTiles(); ++t)
+    {
+        dtMeshTile const* tile = mesh->getTile(t);
+        if (!tile || !tile->header || !inArea(tile->header->bmin, tile->header->bmax))
+            continue;
+        std::pair<int, int> const key(tile->header->x, tile->header->y);
+        clusterMin[key] = { tile->header->bmin[2], tile->header->bmin[0] };
+        clusterMax[key] = { tile->header->bmax[2], tile->header->bmax[0] };
+        for (int side : { 0, 2 })
+        {
+            int const nx = tile->header->x + (side == 0 ? 1 : 0), ny = tile->header->y + (side == 2 ? 1 : 0);
+            dtMeshTile const* other = mesh->getTileAt(nx, ny, 0);
+            if (!other || !other->header || !inArea(other->header->bmin, other->header->bmax))
+                continue;
+            std::vector<Edge> edges;
+            for (int p = 0; p < tile->header->polyCount; ++p)
+            {
+                dtPoly const& poly = tile->polys[p];
+                if (!poly.flags || poly.getType() == DT_POLYTYPE_OFFMESH_CONNECTION)
+                    continue;
+                for (int e = 0; e < poly.vertCount; ++e)
+                {
+                    if (!(poly.neis[e] & DT_EXT_LINK) || (poly.neis[e] & 0xff) != side)
+                        continue;
+                    bool joined = false;
+                    for (unsigned int k = poly.firstLink; k != DT_NULL_LINK && !joined; k = tile->links[k].next)
+                        joined = tile->links[k].edge == e && tile->links[k].ref;
+                    if (!joined)
+                        continue;
+                    float const* va = &tile->verts[poly.verts[e] * 3];
+                    float const* vb = &tile->verts[poly.verts[(e + 1) % poly.vertCount] * 3];
+                    // Along the border: Recast z on side 0, Recast x on side 2.
+                    int const along = side == 0 ? 2 : 0;
+                    Edge edge{ va[along], vb[along], va[1], vb[1], va[side == 0 ? 0 : 2] };
+                    if (edge.from > edge.to)
+                    {
+                        std::swap(edge.from, edge.to);
+                        std::swap(edge.ya, edge.yb);
+                    }
+                    edges.push_back(edge);
+                }
+            }
+            std::sort(edges.begin(), edges.end(), [](Edge const& l, Edge const& r) { return l.from < r.from; });
+            for (size_t i = 0; i < edges.size();)
+            {
+                Edge segment = edges[i];
+                size_t j = i + 1;
+                while (j < edges.size() && edges[j].from <= segment.to + 1.0f && std::fabs(edges[j].ya - segment.yb) < 5.0f)
+                {
+                    if (edges[j].to > segment.to)
+                    {
+                        segment.to = edges[j].to;
+                        segment.yb = edges[j].yb;
+                    }
+                    ++j;
+                }
+                i = j;
+                float const length = segment.to - segment.from;
+                std::vector<float> at;
+                if (length < kLongSegment)
+                    at = { 0.5f };
+                else
+                    at = { 0.25f, 0.75f };
+                for (float f : at)
+                {
+                    float const a = segment.from + length * f;
+                    float const h = segment.ya + (segment.yb - segment.ya) * f;
+                    float const recastX = side == 0 ? segment.fixed : a, recastZ = side == 0 ? a : segment.fixed;
+                    Entrance entrance;
+                    entrance.pos = WorldPosition(mapId, recastZ, recastX, h + 0.5f);
+                    entrance.tiles[0] = key;
+                    entrance.tiles[1] = { nx, ny };
+                    entrances.push_back(entrance);
+                }
+            }
+        }
+    }
+
+    // Members of each cluster: its entrances and the travel nodes standing in it.
+    std::map<std::pair<int, int>, std::vector<TravelNode*>> members;
+    uint32 newNodes = 0;
+    for (Entrance& entrance : entrances)
+    {
+        size_t const before = graph.getNodes().size();
+        entrance.node = graph.addNode(entrance.pos, "Nav entrance", false, true);
+        newNodes += graph.getNodes().size() > before ? 1 : 0;
+        for (auto const& key : entrance.tiles)
+            if (clusterMin.count(key))
+                members[key].push_back(entrance.node);
+    }
+    uint32 nodesInClusters = 0;
+    for (TravelNode* node : graph.getNodes())
+    {
+        if (!node || node->getMapId() != mapId || node->isTransport() || node->isPortal() || node->getName().rfind("Nav entrance", 0) == 0)
+            continue;
+        float const x = node->getPosition()->getX(), y = node->getPosition()->getY();
+        for (auto const& cluster : clusterMin)
+        {
+            auto const& high = clusterMax[cluster.first];
+            if (x >= cluster.second.first && x < high.first && y >= cluster.second.second && y < high.second)
+            {
+                members[cluster.first].push_back(node);
+                ++nodesInClusters;
+                break;
+            }
+        }
+    }
+
+    std::string logsDir = sConfig.GetStringDefault("LogsDir", "");
+    if (!logsDir.empty() && logsDir.back() != '/' && logsDir.back() != '\\')
+        logsDir += '/';
+    std::string const fileName = logsDir + "travel_navgraph_map" + std::to_string(mapId) + ".csv";
+    FILE* file = fopen(fileName.c_str(), "w");
+    if (file)
+        fprintf(file, "kind,a,ax,ay,az,b,bx,by,bz,straight,walked,points\n");
+    for (Entrance const& entrance : entrances)
+        if (file)
+            fprintf(file, "node,\"%s\",%.1f,%.1f,%.1f,,,,,,,\n", entrance.node->getName().c_str(), entrance.pos.getX(), entrance.pos.getY(), entrance.pos.getZ());
+
+    uint32 asked = 0, made = 0, noWalk = 0, tooLong = 0, climbs = 0, already = 0;
+    bool outOfTime = false;
+    for (auto& cluster : members)
+    {
+        std::vector<TravelNode*>& list = cluster.second;
+        std::sort(list.begin(), list.end());
+        list.erase(std::unique(list.begin(), list.end()), list.end());
+        for (size_t i = 0; i < list.size() && !outOfTime; ++i)
+            for (size_t j = i + 1; j < list.size(); ++j)
+            {
+                TravelNode* a = list[i];
+                TravelNode* b = list[j];
+                bool const aEntrance = a->getName().rfind("Nav entrance", 0) == 0, bEntrance = b->getName().rfind("Nav entrance", 0) == 0;
+                if (!aEntrance && !bEntrance)
+                    continue; // two travel nodes: the shortcut pass's business
+                float const straight = a->getPosition()->distance(*b->getPosition());
+                if (straight < kMinLink)
+                    continue;
+                if (a->hasLinkTo(b) && b->hasLinkTo(a))
+                {
+                    ++already;
+                    continue;
+                }
+                if (WorldTimer::getMSTime() - startedMs > kMaxSeconds * 1000)
+                {
+                    outOfTime = true;
+                    break;
+                }
+                ++asked;
+                TravelDetourPath walk = FindTravelWalkPath(mapId, *a->getPosition(), *b->getPosition(), true);
+                if (walk.type != PATHFIND_NORMAL || walk.points.size() < 2)
+                {
+                    ++noWalk;
+                    continue;
+                }
+                float walked = 0.0f;
+                bool climb = false;
+                for (size_t k = 1; k < walk.points.size(); ++k)
+                {
+                    WorldPosition const& p = walk.points[k - 1];
+                    WorldPosition const& q = walk.points[k];
+                    float const flat = std::sqrt((p.getX() - q.getX()) * (p.getX() - q.getX()) + (p.getY() - q.getY()) * (p.getY() - q.getY()));
+                    float const dz = std::fabs(p.getZ() - q.getZ());
+                    climb = climb || (dz > 10.0f && dz > 2.0f * flat);
+                    walked += p.distance(q);
+                }
+                if (climb)
+                {
+                    ++climbs;
+                    continue;
+                }
+                if (walked > straight * kWorse + 30.0f)
+                {
+                    ++tooLong;
+                    continue;
+                }
+                std::vector<WorldPosition> back(walk.points.rbegin(), walk.points.rend());
+                for (int direction = 0; direction < 2; ++direction)
+                {
+                    TravelNode* from = direction ? b : a;
+                    TravelNode* to = direction ? a : b;
+                    if (from->hasLinkTo(to))
+                        continue;
+                    TravelNodePath* path = from->setPathTo(to, TravelNodePath(), true);
+                    path->setPath(direction ? back : walk.points);
+                    path->calculateCost(false);
+                    path->setCalculated(true);
+                    path->setComplete(true);
+                    sTravelInMemoryLinksMade = true;
+                    ++made;
+                }
+                if (file)
+                    fprintf(file, "link,\"%s\",%.1f,%.1f,%.1f,\"%s\",%.1f,%.1f,%.1f,%.0f,%.0f,%u\n", a->getName().c_str(), a->getPosition()->getX(),
+                        a->getPosition()->getY(), a->getPosition()->getZ(), b->getName().c_str(), b->getPosition()->getX(), b->getPosition()->getY(),
+                        b->getPosition()->getZ(), straight, walked, (uint32)walk.points.size());
+            }
+    }
+    if (file)
+        fclose(file);
+    sLog.outString("TRAVELNAVGRAPH map=%u area x %.0f..%.0f y %.0f..%.0f: %u clusters, %u entrances (%u new nodes), %u travel nodes in clusters; "
+        "%u walks asked: %u links made in memory (both ways counted), %u no whole walk, %u too long, %u climb like a lift or cliff, %u pairs already linked; %u ms%s; list in %s",
+        mapId, minX, maxX, minY, maxY, (uint32)clusterMin.size(), (uint32)entrances.size(), newNodes, nodesInClusters, asked, made, noWalk, tooLong, climbs,
+        already, WorldTimer::getMSTime() - startedMs, outOfTime ? " (stopped at the time limit)" : "", fileName.c_str());
+    return made;
+}
+
 // save = false: the dry run. save = true (AiPlayerbot.TravelGraphBridge = 2): every link the
 // simulation makes is also made in the graph and inserted into the world database, as new rows
 // only (the store is never rewritten here), and listed in LogsDir/travel_bridges_<date>.csv.
@@ -5908,8 +6173,11 @@ void TravelNodeMap::generateAll()
     if (sPlayerbotAIConfig.travelGraphBridge == 1 || sPlayerbotAIConfig.travelGraphBridge == 3 || sPlayerbotAIConfig.travelGraphBridge == 4)
     {
         // Before the bridges, so it sees the graph as stored.
-        if (LogTravelShortcutDryRun(GetNodes(), sPlayerbotAIConfig.travelGraphBridge == 3, storeIds, hasToSave,
-                sPlayerbotAIConfig.travelGraphBridge == 4))
+        uint32 made = LogTravelShortcutDryRun(GetNodes(), sPlayerbotAIConfig.travelGraphBridge == 3, storeIds, hasToSave,
+            sPlayerbotAIConfig.travelGraphBridge == 4);
+        if (sPlayerbotAIConfig.travelGraphBridge == 4)
+            made += GenerateNavGraphInMemory(*this, hasToSave);
+        if (made)
         {
             for (auto& node : GetNodes())
                 node->clearRoutes();
