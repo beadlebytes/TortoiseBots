@@ -1528,7 +1528,7 @@ bool PlayerbotAIConfig::Initialize()
     autoDoQuests = config.GetBoolDefault("AiPlayerbot.AutoDoQuests", true);
     autoShareConjuredOnTrade = config.GetBoolDefault("AiPlayerbot.AutoShareConjuredOnTrade", true);
     generateTravelNodes = config.GetBoolDefault("AiPlayerbot.GenerateTravelNodes", true);
-    travelGraphBridge = std::min<uint32>(2, config.GetIntDefault("AiPlayerbot.TravelGraphBridge", 0));
+    travelGraphBridge = std::min<uint32>(3, config.GetIntDefault("AiPlayerbot.TravelGraphBridge", 0));
     travelRoadCandidateFile = config.GetStringDefault("AiPlayerbot.TravelRoadCandidateFile", "");
     generateFishLocations = config.GetBoolDefault("AiPlayerbot.GenerateFishLocations", false);
     asyncTravelPartitions = config.GetBoolDefault("AiPlayerbot.AsyncTravelPartitions", false); // false = travel/terrain lookups on main thread only (crash-safe on cores without concurrent terrain load)

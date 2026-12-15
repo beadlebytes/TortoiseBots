@@ -3117,6 +3117,17 @@ AiPlayerbot.GenerateTravelNodes = 1
 # to_node_id pairs from both tables) and in TRAVELBRIDGE saved lines. Use it for
 # one start, then set this back to 0: a later start with 2 finds the pieces
 # joined and adds only what is still apart.
+#
+# With 1 the start also logs shortcuts (TRAVELSHORTCUT lines): pairs of nodes of
+# one continent within 1,000 yd whose walk over the graph is over 3 times the
+# straight distance, while the navmesh has a walk both ways of under half the
+# graph's. Nothing is saved.
+#
+# 3 = those shortcuts are added to the graph AND WRITTEN TO THE WORLD DATABASE,
+# for maps 0 and 1 only, by the same rules as 2 (new rows only; snapshot first;
+# undo list in LogsDir/travel_shortcuts_<date>.csv). The bridge pass then runs as
+# a dry run. The log must show "TRAVELSHORTCUT SAVING" near the start: if it
+# does not, this value was not read as 3. Use it for one start, then back to 0.
 AiPlayerbot.TravelGraphBridge = 0
 
 # Road waypoint check. The path of a tab-separated file of places that might become

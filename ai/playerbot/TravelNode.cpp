@@ -3977,7 +3977,8 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
     std::unordered_map<TravelNode*, uint32> const& storeIds, bool storeRewritePending)
 {
     constexpr float kMaxSwim = 300.0f;     // as in the bridge pass
-    constexpr float kDoorClearance = 10.0f; // a shortcut's path keeps this far from a door or portal node
+    constexpr float kDoorClearance = 30.0f; // a shortcut's path keeps this far from a door or portal node
+                                            // (area triggers reach up to about 30 yd)
     uint32 savedRows = 0, savedPoints = 0, madeLinks = 0;
     FILE* listFile = nullptr;
     std::set<std::pair<uint32, uint32>> storedKeys;
@@ -4026,7 +4027,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                     } while (result->NextRow());
                 }
             }
-            sLog.outString("TRAVELSHORTCUT SAVING: shortcuts are added to the graph and inserted into ai_playerbot_travelnode_link and _path (new rows only); "
+            sLog.outString("TRAVELSHORTCUT SAVING (setting read as 3): shortcuts are added to the graph and inserted into ai_playerbot_travelnode_link and _path (new rows only); "
                 "the store holds %u link keys before the save; list in %s", (uint32)storedKeys.size(), fileName.c_str());
         }
     }
@@ -4050,7 +4051,11 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
         if (nodes.size() < kMinMapNodes)
             continue;
         uint32 const startedMs = WorldTimer::getMSTime();
-        bool saveMap = save;
+        // Saved on the two continents only. A battleground (Alterac Valley has over 100 nodes)
+        // has gates that are objects and not in the navmesh, and its bots move by their own rules.
+        bool saveMap = save && (mapNodes.first == 0 || mapNodes.first == 1);
+        if (save && !saveMap)
+            sLog.outString("TRAVELSHORTCUT map=%u dry run only: shortcuts are saved on maps 0 and 1", mapNodes.first);
         if (saveMap && !WorldDatabase.BeginTransaction())
         {
             sLog.outError("TRAVELSHORTCUT map=%u NOT saved: a transaction is already open on this thread. This map is a dry run.", mapNodes.first);
@@ -4164,11 +4169,14 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 continue;
             }
             {
-                float swim = 0.0f;
+                float swim = 0.0f, swimBack = 0.0f;
                 for (size_t n = 1; n < there.size(); ++n)
                     if (there[n].isInWater())
                         swim += there[n - 1].distance(there[n]);
-                if (swim > kMaxSwim)
+                for (size_t n = 1; n < back.size(); ++n)
+                    if (back[n].isInWater())
+                        swimBack += back[n - 1].distance(back[n]);
+                if (std::max(swim, swimBack) > kMaxSwim)
                 {
                     ++swimRefusals;
                     continue;
