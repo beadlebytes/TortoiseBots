@@ -3958,6 +3958,147 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
         uint32(places.size()), fileName.c_str(), badLines, linesOverLimit, kMaxPlaces, offMesh, linksTried, linksFound, straightLinks, uint32(chains.size()));
 }
 
+// --- Shortcut dry run (with AiPlayerbot.TravelGraphBridge = 1) ------------------------------
+// Two nodes can lie a few hundred yards apart and still be thousands of yards apart over the
+// graph's walk links, because no link runs between them (2026-12-14: Thoradin's Wall to Dun
+// Garok, 495 yd apart, 11,372 yd over the graph). A bot under 3,000 yd from its goal tries the
+// direct walk first; a bot farther off takes the graph's long way round.
+// For every pair of nodes of one map within kNear yd, nearest pairs first: when the walk over
+// the graph (walk links only, with the shortcuts already taken) is over kWorse times the
+// straight distance, the navmesh is asked for the walk both ways, and a walk under half of the
+// graph's is a shortcut. Log only: nothing is added to the graph and nothing is saved.
+void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
+{
+    constexpr float kNear = 1000.0f;
+    constexpr float kWorse = 3.0f;
+    constexpr uint32 kMaxProbes = 1500; // for each map
+    constexpr float kFar = 1.0e9f;
+    typedef std::pair<float, uint32> Open;
+
+    std::map<uint32, std::vector<TravelNode*>> byMap;
+    for (TravelNode* node : allNodes)
+        if (node)
+            byMap[node->getMapId()].push_back(node);
+
+    for (auto& mapNodes : byMap)
+    {
+        std::vector<TravelNode*> const& nodes = mapNodes.second;
+        if (nodes.size() < 3)
+            continue;
+        uint32 const startedMs = WorldTimer::getMSTime();
+        std::unordered_map<TravelNode*, uint32> indexOf;
+        for (uint32 i = 0; i < nodes.size(); ++i)
+            indexOf[nodes[i]] = i;
+        std::vector<std::vector<Open>> walk(nodes.size()); // yards, other node
+        for (uint32 i = 0; i < nodes.size(); ++i)
+            for (auto& link : *nodes[i]->getLinks())
+            {
+                auto const other = indexOf.find(link.first);
+                if (other != indexOf.end() && link.second && link.second->getPathType() == TravelNodePathType::walk)
+                    walk[i].push_back({ link.second->getDistance(), other->second });
+            }
+
+        struct Pair { float straight; uint32 a, b; };
+        std::vector<Pair> pairs;
+        for (uint32 a = 0; a < nodes.size(); ++a)
+            for (uint32 b = a + 1; b < nodes.size(); ++b)
+            {
+                float const straight = nodes[a]->getPosition()->distance(*nodes[b]->getPosition());
+                if (straight > 5.0f && straight <= kNear)
+                    pairs.push_back({ straight, a, b });
+            }
+        std::sort(pairs.begin(), pairs.end(), [](Pair const& l, Pair const& r) { return l.straight < r.straight; });
+
+        // The walk over the graph from one node to another, given up once it passes the limit.
+        std::vector<float> yards(nodes.size());
+        auto graphWalk = [&](uint32 from, uint32 to, float limit)
+        {
+            std::fill(yards.begin(), yards.end(), kFar);
+            std::priority_queue<Open, std::vector<Open>, std::greater<Open>> open;
+            yards[from] = 0.0f;
+            open.push({ 0.0f, from });
+            while (!open.empty())
+            {
+                Open const top = open.top();
+                open.pop();
+                if (top.first > yards[top.second])
+                    continue;
+                if (top.second == to)
+                    return top.first;
+                if (top.first > limit)
+                    break;
+                for (Open const& link : walk[top.second])
+                {
+                    float const next = top.first + link.first;
+                    if (next < yards[link.second])
+                    {
+                        yards[link.second] = next;
+                        open.push({ next, link.second });
+                    }
+                }
+            }
+            return kFar;
+        };
+
+        uint32 longWay = 0, probes = 0, noWalk = 0, walkTooLong = 0, shortcuts = 0, notProbed = 0;
+        float savedYards = 0.0f;
+        for (Pair const& pair : pairs)
+        {
+            float const limit = pair.straight * kWorse;
+            float const today = graphWalk(pair.a, pair.b, limit);
+            if (today <= limit)
+                continue;
+            ++longWay;
+            if (probes >= kMaxProbes)
+            {
+                ++notProbed;
+                continue;
+            }
+            ++probes;
+            std::vector<WorldPosition> there, back;
+            WorldPosition const from = *nodes[pair.a]->getPosition();
+            WorldPosition const to = *nodes[pair.b]->getPosition();
+            if (!ProbeTravelWalkLink(from, to, there) || !ProbeTravelWalkLink(to, from, back))
+            {
+                ++noWalk;
+                continue;
+            }
+            float walked = 0.0f, walkedBack = 0.0f;
+            for (size_t i = 1; i < there.size(); ++i)
+                walked += there[i - 1].distance(there[i]);
+            for (size_t i = 1; i < back.size(); ++i)
+                walkedBack += back[i - 1].distance(back[i]);
+            walked = std::max(walked, walkedBack);
+            // The whole walk over the graph, for the line and for the half rule.
+            float const whole = graphWalk(pair.a, pair.b, kFar);
+            if (walked * 2.0f > whole)
+            {
+                ++walkTooLong;
+                continue;
+            }
+            ++shortcuts;
+            if (whole < kFar)
+                savedYards += whole - walked;
+            walk[pair.a].push_back({ walked, pair.b });
+            walk[pair.b].push_back({ walked, pair.a });
+            if (whole >= kFar)
+                sLog.outString("TRAVELSHORTCUT map=%u would link: [%s / %s] and [%s / %s] straight=%.0f walked=%.0f, no walk over the graph today",
+                    mapNodes.first, nodes[pair.a]->getName().c_str(), nodes[pair.a]->getPosition()->GetAreaName(true, true).c_str(),
+                    nodes[pair.b]->getName().c_str(), nodes[pair.b]->getPosition()->GetAreaName(true, true).c_str(), pair.straight, walked);
+            else
+                sLog.outString("TRAVELSHORTCUT map=%u would link: [%s / %s] and [%s / %s] straight=%.0f walked=%.0f, %.0f yd over the graph today (%.1f times)",
+                    mapNodes.first, nodes[pair.a]->getName().c_str(), nodes[pair.a]->getPosition()->GetAreaName(true, true).c_str(),
+                    nodes[pair.b]->getName().c_str(), nodes[pair.b]->getPosition()->GetAreaName(true, true).c_str(), pair.straight, walked,
+                    whole, whole / walked);
+        }
+        sLog.outString("TRAVELSHORTCUT map=%u: %u nodes, %u pairs within %.0f yd; %u go over %.0f times the straight distance over the graph; "
+            "%u asked of the navmesh (%u not asked, limit %u): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts "
+            "(%.0f yd saved over those pairs alone). %u ms. Log only.",
+            mapNodes.first, uint32(nodes.size()), uint32(pairs.size()), kNear, longWay, kWorse, probes, notProbed, kMaxProbes, noWalk, walkTooLong,
+            shortcuts, savedYards, WorldTimer::getMSTime() - startedMs);
+    }
+}
+
 // save = false: the dry run. save = true (AiPlayerbot.TravelGraphBridge = 2): every link the
 // simulation makes is also made in the graph and inserted into the world database, as new rows
 // only (the store is never rewritten here), and listed in LogsDir/travel_bridges_<date>.csv.
@@ -5278,6 +5419,9 @@ void TravelNodeMap::generateAll()
     // again, since it was filled in above for the graph without the new links.
     if (!sPlayerbotAIConfig.travelRoadCandidateFile.empty())
         LogTravelRoadCandidates(GetNodes(), sPlayerbotAIConfig.travelRoadCandidateFile);
+
+    if (sPlayerbotAIConfig.travelGraphBridge == 1)
+        LogTravelShortcutDryRun(GetNodes()); // before the bridges, so it sees the graph as stored
 
     if (sPlayerbotAIConfig.travelGraphBridge >= 1)
     {
