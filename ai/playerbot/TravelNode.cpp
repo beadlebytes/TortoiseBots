@@ -4086,7 +4086,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 "the store holds %u link keys before the save; list in %s", (uint32)storedKeys.size(), fileName.c_str());
         }
     }
-    constexpr float kNear = 1000.0f;
+    constexpr float kNear = 1500.0f; // as the bridge pass; 1,000 missed Brackwell Pumpkin Patch to Three Corners (1,033 yd)
     constexpr float kWorse = 3.0f;
     constexpr uint32 kMaxProbes = 5000; // for each map (the first run asked 1,500 in 3.5 s)
     constexpr uint32 kMaxSeconds = 150; // for each map: a start must not hang on this

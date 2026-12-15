@@ -3119,7 +3119,7 @@ AiPlayerbot.GenerateTravelNodes = 1
 # joined and adds only what is still apart.
 #
 # With 1 the start also logs shortcuts (TRAVELSHORTCUT lines): pairs of nodes of
-# one continent within 1,000 yd whose walk over the graph is over 3 times the
+# one continent within 1,500 yd whose walk over the graph is over 3 times the
 # straight distance, while the navmesh has a walk both ways of under half the
 # graph's. Nothing is saved.
 #
