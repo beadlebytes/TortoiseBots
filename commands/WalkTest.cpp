@@ -217,10 +217,11 @@ namespace
         bool active = false;
         uint32 botsAtOnce = 0;
         std::vector<std::string> zones;              // in file order
-        size_t zoneIndex = 0;
+        size_t zoneIndex = 0;                        // the first zone not yet reported done
         std::map<std::string, std::deque<std::deque<Pair>>> waiting; // per zone: chains of one or more legs
         std::vector<Test> tests;
-        ZoneTally tally, total;
+        std::map<std::string, ZoneTally> tallies;    // per zone
+        ZoneTally total;
         uint32 sinceCheckMs = 0;
         uint32 noBotLoggedMs = 0;
         uint32 testsStarted = 0;
@@ -508,7 +509,7 @@ namespace
             (WorldTimer::getMSTime() - test.startedMs) / 1000, test.yards, straight, left,
             bot ? bot->GetPositionX() : 0.0f, bot ? bot->GetPositionY() : 0.0f, bot ? bot->GetPositionZ() : 0.0f,
             test.botName.c_str(), why[0] ? " why=" : "", why);
-        ZoneTally* tallies[2] = { &run.tally, &run.total };
+        ZoneTally* tallies[2] = { &run.tallies[test.pair.zone], &run.total };
         for (ZoneTally* tally : tallies)
         {
             if (result[0] == 'f')
@@ -666,7 +667,7 @@ namespace
         {
             sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u failed hops=0 seconds=0 walked=0 straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s why=the teleport to A was refused",
                 pair.zone.c_str(), pair.label.c_str(), pair.mapId, straight, straight, pair.ax, pair.ay, pair.az, test.botName.c_str());
-            ++run.tally.failed;
+            ++run.tallies[pair.zone].failed;
             ++run.total.failed;
             GiveBack(test);
             return true; // the pair is spent
@@ -1060,10 +1061,15 @@ void UpdateWalkTest(uint32_t diff)
     if (TrailFile().is_open())
         TrailFile().flush();
 
-    while (run.zoneIndex < run.zones.size())
+    // One queue over the zones, in file order: when a zone has nothing left to start, the next
+    // zone's rows start beside its last walks (2026-12-15: each zone used to wait for its slowest
+    // walk, and a 19-walk edges zone then ran on its own). Each zone is still reported done, in
+    // file order, once none of its rows is waiting or walking.
+    for (size_t z = run.zoneIndex; z < run.zones.size() && run.tests.size() < run.botsAtOnce; ++z)
     {
-        std::string const& zone = run.zones[run.zoneIndex];
+        std::string const& zone = run.zones[z];
         std::deque<std::deque<Pair>>& waiting = run.waiting[zone];
+        bool noBot = false;
         while (!waiting.empty() && run.tests.size() < run.botsAtOnce)
         {
             if (!StartTest(run, waiting.front()))
@@ -1074,15 +1080,25 @@ void UpdateWalkTest(uint32_t diff)
                     sLog.outString("TRAVELWALKTEST zone=[%s]: no free pool bot to borrow just now (%u tests walking, %u pairs waiting)", zone.c_str(),
                         static_cast<uint32>(run.tests.size()), static_cast<uint32>(waiting.size()));
                 }
+                noBot = true;
                 break;
             }
             waiting.pop_front();
         }
-        if (!waiting.empty() || !run.tests.empty())
+        if (noBot)
+            break;
+    }
+    while (run.zoneIndex < run.zones.size())
+    {
+        std::string const& zone = run.zones[run.zoneIndex];
+        if (!run.waiting[zone].empty())
             return;
+        for (Test const& test : run.tests)
+            if (test.pair.zone == zone)
+                return;
+        ZoneTally const& tally = run.tallies[zone];
         sLog.outString("TRAVELWALKTEST zone=[%s] done: %u arrived, %u arrived with hops, %u failed", zone.c_str(),
-            run.tally.clean, run.tally.hopped, run.tally.failed);
-        run.tally = ZoneTally();
+            tally.clean, tally.hopped, tally.failed);
         ++run.zoneIndex;
     }
     StopRun(run, "all zones done");
