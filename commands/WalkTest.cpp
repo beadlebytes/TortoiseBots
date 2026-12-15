@@ -732,7 +732,11 @@ namespace
             // a rock or roof over the way on, and the next one higher still (Kegdesh 2026-12-15:
             // bots ended on a 61 sq yd rock top 63 yd above B). From high up only when there is
             // no ground within a step-up of the bot (a slope rising more than that over the hop).
-            z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 6.0f).getHeight();
+            // A hop that lands by B looks from B's height when B is higher: B on a ledge or a
+            // building floor is then reached on its own level (wow review).
+            bool const byB = flat - step < kArriveYards;
+            float const fromZ = (byB ? std::max(bot->GetPositionZ(), test.pair.bz) : bot->GetPositionZ()) + 6.0f;
+            z = WorldPosition(here.GetMapId(), x, y, fromZ).getHeight();
             if (z < -5000.0f)
                 z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 40.0f).getHeight();
             if (z < -5000.0f)
