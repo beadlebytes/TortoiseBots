@@ -4195,7 +4195,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             float const today = graphWalk(pair.a, pair.b, limit);
             if (today <= limit)
             {
-                if (shortcuts && limit < 5000.0f && walkOver(stored, pair.a, pair.b, 5000.0f) >= 5000.0f && coveredGaps++ < 60)
+                if (shortcuts && limit < 5000.0f && walkOver(stored, pair.a, pair.b, 5000.0f) >= 5000.0f && coveredGaps++ < 2000)
                     sLog.outString("TRAVELSHORTCUT map=%u covered by an earlier shortcut: [%s / %s] and [%s / %s] straight=%.0f, now %.0f yd over the graph (5,000 or more as stored)",
                         mapNodes.first, nodes[pair.a]->getName().c_str(), nodes[pair.a]->getPosition()->GetAreaName(true, true).c_str(),
                         nodes[pair.b]->getName().c_str(), nodes[pair.b]->getPosition()->GetAreaName(true, true).c_str(), pair.straight, today);
@@ -4223,7 +4223,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 ++noWalk;
                 // The big gaps that stay open are worth a line: how far the navmesh got.
                 float const detour = graphWalk(pair.a, pair.b, kFar);
-                if (detour >= 5000.0f && bigRefusals++ < 60)
+                if (detour >= 5000.0f && bigRefusals++ < 2000)
                     sLog.outString("TRAVELSHORTCUT map=%u no walk: [%s / %s] and [%s / %s] straight=%.0f, %s over the graph today; %s: %u points, ends %.0f yd short",
                         mapNodes.first, nodes[pair.a]->getName().c_str(), nodes[pair.a]->getPosition()->GetAreaName(true, true).c_str(),
                         nodes[pair.b]->getName().c_str(), nodes[pair.b]->getPosition()->GetAreaName(true, true).c_str(), pair.straight,
