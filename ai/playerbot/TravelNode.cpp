@@ -3179,9 +3179,15 @@ struct TravelDetourPath
 {
     PathType type = PATHFIND_BLANK;
     std::vector<WorldPosition> points;
+    bool straight = false; // the navmesh's answer was one straight line (two points)
 };
 
-TravelDetourPath FindTravelWalkPath(uint32 mapId, WorldPosition const& start, WorldPosition const& end)
+// edgePoints: when the answer is one straight line, ask for it again with a point at every
+// polygon edge it crosses. Two points say nothing of the ground between them: a stored link's
+// creature levels are read near its points, and a bot that falls back to the stored points would
+// walk a line through the air over any dip. The generator does not ask for them (it refuses a
+// two-point answer outright, see LinkTravelNodesDetour).
+TravelDetourPath FindTravelWalkPath(uint32 mapId, WorldPosition const& start, WorldPosition const& end, bool edgePoints = false)
 {
     TravelDetourPath out;
 
@@ -3238,6 +3244,21 @@ TravelDetourPath FindTravelWalkPath(uint32 mapId, WorldPosition const& start, Wo
     int straightCount = 0;
     if (dtStatusFailed(query->findStraightPath(closestStart, closestEnd, polyPath, polyCount, straight, flags, straightPolys, &straightCount, MAX_POINT_PATH_LENGTH)) || straightCount < 2)
         return out;
+
+    out.straight = straightCount == 2;
+    if (out.straight && edgePoints)
+    {
+        // Kept only when it is whole: a buffer too small would cut the line short of its end.
+        float edge[MAX_POINT_PATH_LENGTH * VERTEX_SIZE];
+        int edgeCount = 0;
+        dtStatus const edgeStatus = query->findStraightPath(closestStart, closestEnd, polyPath, polyCount, edge, flags, straightPolys,
+            &edgeCount, MAX_POINT_PATH_LENGTH, DT_STRAIGHTPATH_ALL_CROSSINGS);
+        if (!dtStatusFailed(edgeStatus) && !dtStatusDetail(edgeStatus, DT_BUFFER_TOO_SMALL) && edgeCount >= 2)
+        {
+            memcpy(straight, edge, sizeof(float) * VERTEX_SIZE * edgeCount);
+            straightCount = edgeCount;
+        }
+    }
 
     out.points.reserve(straightCount);
     for (int i = 0; i < straightCount; ++i)
@@ -3413,26 +3434,31 @@ bool LinkTravelNodesDetour(TravelNode* startNode, TravelNode* endNode)
 // The walk path from one position to another as LinkTravelNodesDetour finds it (navmesh over
 // ground and water, up to 40 chained steps), with the same refusals: it must arrive, it is not
 // a two-point jump, and its first and last step are not too steep. Touches no node.
-// allowStraight: take a path of two points (one straight line on the navmesh) as a path. The
-// generator and the bridge check refuse those as jumps; between places 100 yd apart on a straight
-// road it is the usual answer (Jeff's walked trail, 2026-12-14: T3 to T4, 108 yd along the road
-// out of Hammerfall, was refused both ways). refusedAsStraight says when that rule alone said no.
+// One straight line on the navmesh is a path here. The generator refuses a two-point answer as a
+// jump, a rule from the time a failed path came back as a two-point shortcut; FindTravelWalkPath
+// only answers with a real corridor of polygons, so two points mean a clear straight walk (Jeff's
+// walked trail, 2026-12-14: T3 to T4, 108 yd along the road out of Hammerfall, was refused both
+// ways by that rule). Such a line is taken with a point at every polygon edge it crosses.
+// wasStraight says when the whole path was one such line.
 bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& endPos, std::vector<WorldPosition>& path,
-    bool allowStraight = false, bool* refusedAsStraight = nullptr)
+    bool* wasStraight = nullptr)
 {
-    if (refusedAsStraight)
-        *refusedAsStraight = false;
+    if (wasStraight)
+        *wasStraight = false;
+    bool oneStraightStep = false;
+    uint32 steps = 0;
     path = { startPos };
     if (startPos.GetMapId() != endPos.GetMapId())
         return false;
     WorldPosition currentPos = startPos;
     for (uint8 attempt = 0; attempt < 40; ++attempt)
     {
-        TravelDetourPath step = FindTravelWalkPath(currentPos.GetMapId(), currentPos, endPos);
+        TravelDetourPath step = FindTravelWalkPath(currentPos.GetMapId(), currentPos, endPos, true);
         if (step.points.empty() || (step.type != PATHFIND_NORMAL && step.type != PATHFIND_INCOMPLETE))
             break;
         if (currentPos.distance(step.points.back()) < sPlayerbotAIConfig.targetPosRecalcDistance)
             break;
+        oneStraightStep = ++steps == 1 && step.straight;
         path.insert(path.end(), std::next(step.points.begin()), step.points.end());
         if (endPos.isPathTo(step.points))
             break;
@@ -3440,11 +3466,12 @@ bool ProbeTravelWalkLink(WorldPosition const& startPos, WorldPosition const& end
     }
     if (!endPos.isPathTo(path))
         return false;
-    if (ai::TravelGenIsTwoPointJump(path.size(), startPos.distance(endPos)))
+    if (wasStraight)
+        *wasStraight = oneStraightStep;
+    if (path.size() == 2)
     {
-        if (refusedAsStraight)
-            *refusedAsStraight = true;
-        if (!allowStraight)
+        // Both ends in one polygon: the steep rule for the one segment there is.
+        if (ai::TravelGenEndpointStepTooSteep(fabsf(path[0].getZ() - path[1].getZ()), path[0].fDist(path[1])))
             return false;
     }
     if (path.size() > 2)
@@ -3620,15 +3647,15 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
     {
         std::vector<WorldPosition> there, back;
         bool straightThere = false, straightBack = false;
-        bool const forward = ProbeTravelWalkLink(from, to, there, true, &straightThere);
-        bool const reverse = ProbeTravelWalkLink(to, from, back, true, &straightBack);
+        bool const forward = ProbeTravelWalkLink(from, to, there, &straightThere);
+        bool const reverse = ProbeTravelWalkLink(to, from, back, &straightBack);
         if ((forward && straightThere) || (reverse && straightBack))
             ++straightLinks;
         lastWalked = forward ? pathLength(there) : reverse ? pathLength(back) : 0.0f;
         sLog.outString("TRAVELROAD link [%s] to [%s]: straight=%.0f walked=%.0f points=%u/%u forward=%s reverse=%s%s",
             fromName, toName, from.distance(to), forward ? pathLength(there) : reverse ? pathLength(back) : 0.0f,
             uint32(there.size()), uint32(back.size()), forward ? "yes" : "no", reverse ? "yes" : "no",
-            (forward && straightThere) || (reverse && straightBack) ? " (one straight line: the bridge check would refuse it)" : "");
+            (forward && straightThere) || (reverse && straightBack) ? " (one straight line)" : "");
         return forward || reverse;
     };
 
