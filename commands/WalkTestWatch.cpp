@@ -13,6 +13,9 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <dbghelp.h>
+#include <mutex>
+#pragma comment(lib, "dbghelp.lib")
 
 namespace TortoiseBots {
 namespace BotCommands {
@@ -22,6 +25,39 @@ bool WalkTestLandingOf(ObjectGuid bot, uint32& mapId, float& ax, float& ay);
 
 namespace
 {
+// Function and line of a return address, from the PDB next to mangosd.exe (DbgHelp is not
+// thread-safe: one lock round all of it).
+std::string Resolve(void* address)
+{
+    static std::mutex lock;
+    static bool ready = false;
+    std::lock_guard<std::mutex> guard(lock);
+    HANDLE const process = GetCurrentProcess();
+    if (!ready)
+    {
+        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
+        ready = SymInitialize(process, nullptr, TRUE) != FALSE;
+        if (!ready)
+            return "?";
+    }
+    alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256] = {};
+    SYMBOL_INFO* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
+    symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
+    symbol->MaxNameLen = 255;
+    DWORD64 displacement = 0;
+    std::string out = SymFromAddr(process, reinterpret_cast<DWORD64>(address), &displacement, symbol) ? std::string(symbol->Name) : "?";
+    IMAGEHLP_LINE64 line = {};
+    line.SizeOfStruct = sizeof(line);
+    DWORD lineDisplacement = 0;
+    if (SymGetLineFromAddr64(process, reinterpret_cast<DWORD64>(address), &lineDisplacement, &line) && line.FileName)
+    {
+        std::string file = line.FileName;
+        size_t const slash = file.find_last_of("/\\");
+        out += " (" + (slash == std::string::npos ? file : file.substr(slash + 1)) + ":" + std::to_string(line.LineNumber) + ")";
+    }
+    return out;
+}
+
 class WalkTestTeleportWatch : public PlayerScript
 {
 public:
@@ -37,16 +73,16 @@ public:
             return;
         if (mapId == aMap && std::sqrt((x - ax) * (x - ax) + (y - ay) * (y - ay)) <= 40.0f)
             return; // ours, or as good
-        void* frames[24] = {};
-        USHORT const count = CaptureStackBackTrace(1, 24, frames, nullptr);
+        void* frames[16] = {};
+        USHORT const count = CaptureStackBackTrace(1, 16, frames, nullptr);
         uintptr_t const base = reinterpret_cast<uintptr_t>(GetModuleHandle(nullptr));
         std::string stack;
         char one[32];
         for (USHORT i = 0; i < count; ++i)
         {
             uintptr_t const at = reinterpret_cast<uintptr_t>(frames[i]);
-            snprintf(one, sizeof(one), at >= base ? " +0x%llx" : " abs0x%llx", static_cast<unsigned long long>(at >= base ? at - base : at));
-            stack += one;
+            snprintf(one, sizeof(one), at >= base ? " +0x%llx " : " abs0x%llx ", static_cast<unsigned long long>(at >= base ? at - base : at));
+            stack += std::string(one) + Resolve(frames[i]) + ";";
         }
         sLog.outString("TRAVELWALKTEST other teleport bot=%s to map %u (%.1f %.1f %.1f) while landing at A (%.1f %.1f); at (%.1f %.1f %.1f), movement info (%.1f %.1f %.1f), "
             "transport=%s, being teleported=%s, ms=%u; stack (mangosd.exe offsets):%s",
