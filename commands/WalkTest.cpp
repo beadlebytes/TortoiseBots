@@ -728,7 +728,13 @@ namespace
             float const uy = dx / flat * std::sin(turn) + dy / flat * std::cos(turn);
             x = bot->GetPositionX() + ux * step;
             y = bot->GetPositionY() + uy * step;
-            z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 40.0f).getHeight();
+            // The ground nearest the bot's own height first: from 40 yd up, each hop could land on
+            // a rock or roof over the way on, and the next one higher still (Kegdesh 2026-12-15:
+            // bots ended on a 61 sq yd rock top 63 yd above B). From high up only when there is
+            // no ground within a step-up of the bot (a slope rising more than that over the hop).
+            z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 6.0f).getHeight();
+            if (z < -5000.0f)
+                z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 40.0f).getHeight();
             if (z < -5000.0f)
                 return false;
             z += 0.5f;
