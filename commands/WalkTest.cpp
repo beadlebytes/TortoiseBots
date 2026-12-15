@@ -36,6 +36,7 @@
 #include "../runtime/BotManager.h"
 #include "../runtime/BotActivityLease.h"
 #include "../runtime/PlayerbotAIStorage.h"
+#include "../runtime/DungeonRunPolicy.h"
 #include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/BotState.h"
 #include "../ai/playerbot/TravelMgr.h"
@@ -122,7 +123,7 @@ namespace
         uint32 id = 0;                               // number of the test in this run, for the trail file
         float trailX = 0, trailY = 0;
         uint32 trailMs = 0;
-        float appliedRun = 0, appliedSwim = 0;       // the speed rates this test last set (WalkSpeed)
+        float appliedRun = 0;                        // the run rate this test last set (WalkSpeed)
     };
 
     // Walk-test bots run this many times their normal speed (".bot walktest speed", Jeff
@@ -134,32 +135,38 @@ namespace
         return factor;
     }
 
-    // Keeps a walking bot at WalkSpeed times its own rate. Mounting, dismounting and any aura reset
-    // the rate (Unit::UpdateSpeed), so it is checked every look: when the rate is not the one set
-    // here, the bot's own rate is worked out again and multiplied. Not on a transport or a flight,
-    // whose timing the speed would change.
+    // Keeps a walking bot at WalkSpeed times its own run and walk rate, the way the commander's run speed
+    // does (Commander.cpp ApplyBotSpeed): UpdateSpeed forced, so no client ack and no read-modify-write,
+    // the bot's own base and auras times the factor, so it cannot compound. Mounting and auras reset it,
+    // so it is checked at every look against the rate it last set. Left alone (and put back if it was
+    // set): on a transport or a flight (their timing), a slowed bot (UpdateSpeed scales the slow by
+    // the factor too), a bot with the movespeed cheat, and while it is in water on a moving spline
+    // (DungeonRun::SpeedChangeWaits). Swimming keeps the bot's own rate: the movement code resets it
+    // on every swim move, so swim legs run at 1x (wow review).
     void ApplySpeed(Test& test, ::Player* bot)
     {
         float const factor = WalkSpeed();
-        bool const off = factor <= 1.0f || bot->GetTransport() || bot->IsTaxiFlying();
-        for (UnitMoveType const type : { MOVE_RUN, MOVE_SWIM })
+        bool const inWater = bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING);
+        if (TortoiseBots::DungeonRun::SpeedChangeWaits(inWater, !bot->movespline->Finalized()))
+            return;
+        PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+        bool const off = factor <= 1.0f || bot->GetTransport() || bot->IsTaxiFlying() ||
+            bot->HasAuraType(SPELL_AURA_MOD_DECREASE_SPEED) || (ai && ai->HasCheat(BotCheatMask::movespeed));
+        if (off)
         {
-            float& applied = type == MOVE_RUN ? test.appliedRun : test.appliedSwim;
-            if (off)
+            if (test.appliedRun > 0.0f)
             {
-                if (applied > 0.0f)
-                {
-                    bot->UpdateSpeed(type, false);
-                    applied = 0.0f;
-                }
-                continue;
+                bot->UpdateSpeed(MOVE_RUN, true);
+                bot->UpdateSpeed(MOVE_WALK, true);
+                test.appliedRun = 0.0f;
             }
-            if (applied > 0.0f && std::fabs(bot->GetSpeedRate(type) - applied) < 0.001f)
-                continue;
-            bot->UpdateSpeed(type, false);
-            bot->SetSpeedRate(type, bot->GetSpeedRate(type) * factor);
-            applied = bot->GetSpeedRate(type);
+            return;
         }
+        if (test.appliedRun > 0.0f && std::fabs(bot->GetSpeedRate(MOVE_RUN) - test.appliedRun) < 0.001f)
+            return;
+        bot->UpdateSpeed(MOVE_RUN, true, factor);
+        bot->UpdateSpeed(MOVE_WALK, true, factor);
+        test.appliedRun = bot->GetSpeedRate(MOVE_RUN);
     }
 
     struct ZoneTally { uint32 clean = 0, hopped = 0, failed = 0; };
@@ -408,8 +415,8 @@ namespace
                 ai->ResetStrategies();
             }
             bot->SetGameMaster(false);
-            bot->UpdateSpeed(MOVE_RUN, false); // its own speed again (WalkSpeed)
-            bot->UpdateSpeed(MOVE_SWIM, false);
+            bot->UpdateSpeed(MOVE_RUN, true); // its own speed again (WalkSpeed; forced, as it was set)
+            bot->UpdateSpeed(MOVE_WALK, true);
             bool const sent = bot->IsInWorld() && !bot->IsBeingTeleported() &&
                 bot->TeleportTo(test.originMap, test.ox, test.oy, test.oz, test.oo, 0);
             // Who sends a bot to its borrow spot, and when (2026-12-15: landings overridden by it).
