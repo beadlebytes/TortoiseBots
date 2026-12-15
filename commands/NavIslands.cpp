@@ -8,9 +8,15 @@
 // node on an island is a node no walk reaches (research item 4, 2026-12-14: check every mmap
 // change, and skip shortcut candidates whose ends are on different pieces).
 //
-// Log only: one summary line in the server log and on the console, and the islands (largest
-// first) in LogsDir/travel_islands_map<N>.csv. World thread, in one go: a continent takes a
-// moment, so it is a command for a quiet server.
+// Without "all", a piece can be cut at the edge of a tile that is not loaded and show as a false
+// island; the CSV marks such pieces. "all" reads every tile file of the map on the world thread
+// (about 1 GB for a continent): the server stands still for several seconds or more, and the
+// tiles stay loaded until restart (GridUnload is 0 here). Not for a measurement window.
+// Off-mesh connections (only in Alterac Valley) are left out: the pieces are what a bot walks.
+//
+// Log only: one summary line in the server log and on the console, and the pieces (largest
+// first) in LogsDir/travel_islands_map<N>.csv. World thread: commands run between map updates,
+// so no tile is added or removed meanwhile (that stops holding if AsyncTravelPartitions is on).
 #include "BotCommandHandlers.h"
 #include "CommandShared.h"
 #include "../ai/playerbot/TravelNode.h"
@@ -42,6 +48,7 @@ namespace
         double sumX = 0.0, sumY = 0.0, sumZ = 0.0; // area-weighted, WoW coordinates
         int tileX = 0, tileY = 0;
         std::vector<std::string> nodes;
+        bool cut = false;                // touches the edge of a tile that is not loaded
     };
 
     // Flat area and centre of one polygon, in WoW coordinates (Recast: x = wowY, y = wowZ, z = wowX).
@@ -89,7 +96,7 @@ bool HandleNavIslands(ChatHandler* handler, char const* args)
     std::string option;
     if (!(words >> mapId))
     {
-        handler->PSendSysMessage("Usage: bot navislands <map id> [all]   (all: load every tile file of the map first)");
+        handler->PSendSysMessage("Usage: bot navislands <map id> [all]   all: load every tile file of the map first; the server stands still for seconds or more and keeps about 1 GB a continent loaded until restart. Not during a measurement.");
         return true;
     }
     words >> option;
@@ -102,11 +109,13 @@ bool HandleNavIslands(ChatHandler* handler, char const* args)
         return true;
     }
     uint32 const startedMs = WorldTimer::getMSTime();
+    uint32 const tilesBefore = mmap->getLoadedTilesCount();
     uint32 loadedNow = 0;
     if (loadAll)
         for (int32 x = 0; x < 64; ++x)
             for (int32 y = 0; y < 64; ++y)
                 loadedNow += mmap->loadMap(mapId, x, y) ? 1 : 0;
+    uint32 const loadMs = WorldTimer::getMSTime() - startedMs;
 
     dtNavMesh const* mesh = mmap->GetNavMesh(mapId);
     dtNavMeshQuery const* query = mmap->GetNavMeshQuery(mapId);
@@ -129,7 +138,7 @@ bool HandleNavIslands(ChatHandler* handler, char const* args)
         ++tiles;
         pieceOf[t].assign(tile->header->polyCount, -1);
         for (int p = 0; p < tile->header->polyCount; ++p)
-            if (!tile->polys[p].flags)
+            if (!tile->polys[p].flags || tile->polys[p].getType() == DT_POLYTYPE_OFFMESH_CONNECTION)
                 pieceOf[t][p] = -2;
             else
                 ++polys;
@@ -169,6 +178,16 @@ bool HandleNavIslands(ChatHandler* handler, char const* args)
                 piece.sumX += cx * area;
                 piece.sumY += cy * area;
                 piece.sumZ += cz * area;
+                // An edge on the tile border whose neighbour tile is not loaded: the piece may go on there.
+                for (int e = 0; e < poly->vertCount && !piece.cut; ++e)
+                    if (poly->neis[e] & DT_EXT_LINK)
+                    {
+                        static int const dx[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
+                        static int const dy[8] = { 0, 1, 1, 1, 0, -1, -1, -1 };
+                        int const side = poly->neis[e] & 0xff;
+                        if (side < 8 && !mesh->getTileAt(at->header->x + dx[side], at->header->y + dy[side], 0))
+                            piece.cut = true;
+                    }
                 if (area > biggest)
                 {
                     biggest = area;
@@ -231,7 +250,9 @@ bool HandleNavIslands(ChatHandler* handler, char const* args)
         order[i] = i;
     std::sort(order.begin(), order.end(), [&](uint32 l, uint32 r) { return pieces[l].area > pieces[r].area; });
     Piece const& mainland = pieces[order[0]]; // not "main": ACE defines it as a macro
-    uint32 islandsWithNodes = 0, nodesOnIslands = 0;
+    uint32 islandsWithNodes = 0, nodesOnIslands = 0, cutPieces = 0;
+    for (uint32 i = 1; i < order.size(); ++i)
+        cutPieces += pieces[order[i]].cut ? 1 : 0;
     for (uint32 i = 1; i < order.size(); ++i)
         if (!pieces[order[i]].nodes.empty())
         {
@@ -245,7 +266,7 @@ bool HandleNavIslands(ChatHandler* handler, char const* args)
     std::string const fileName = logsDir + "travel_islands_map" + std::to_string(mapId) + ".csv";
     if (FILE* file = fopen(fileName.c_str(), "w"))
     {
-        fprintf(file, "rank,polys,area_sq_yd,x,y,z,tile_x,tile_y,node_count,nodes\n");
+        fprintf(file, "rank,polys,area_sq_yd,x,y,z,tile_x,tile_y,cut_at_unloaded_tile,node_count,nodes\n");
         for (uint32 i = 0; i < order.size(); ++i)
         {
             Piece const& piece = pieces[order[i]];
@@ -258,22 +279,23 @@ bool HandleNavIslands(ChatHandler* handler, char const* args)
                 std::replace(clean.begin(), clean.end(), ';', ' ');
                 names += (names.empty() ? "" : ";") + clean;
             }
-            fprintf(file, "%u,%u,%.0f,%.1f,%.1f,%.1f,%d,%d,%u,%s\n", i, piece.polys, piece.area, piece.sumX / a, piece.sumY / a,
-                piece.sumZ / a, piece.tileX, piece.tileY, static_cast<uint32>(piece.nodes.size()), names.c_str());
+            fprintf(file, "%u,%u,%.0f,%.1f,%.1f,%.1f,%d,%d,%s,%u,%s\n", i, piece.polys, piece.area, piece.sumX / a, piece.sumY / a,
+                piece.sumZ / a, piece.tileX, piece.tileY, piece.cut ? "yes" : "no", static_cast<uint32>(piece.nodes.size()), names.c_str());
         }
         fclose(file);
     }
     else
         sLog.outError("TRAVELISLANDS cannot write %s", fileName.c_str());
 
-    char summary[600];
+    char summary[800];
     snprintf(summary, sizeof(summary),
-        "TRAVELISLANDS map=%u: %u tiles%s, %u walkable polygons in %u pieces; mainland %u polygons, %.0f sq yd, %u nodes; "
-        "%u other pieces, %u of them hold %u travel nodes; %u nodes found no polygon; %u ms; list in %s",
-        mapId, tiles, loadAll ? (" (" + std::to_string(loadedNow) + " loaded now)").c_str() : " (loaded now only)", polys,
-        static_cast<uint32>(pieces.size()), mainland.polys, mainland.area, static_cast<uint32>(mainland.nodes.size()),
-        static_cast<uint32>(pieces.size() - 1), islandsWithNodes, nodesOnIslands, nodesOffMesh, WorldTimer::getMSTime() - startedMs,
-        fileName.c_str());
+        "TRAVELISLANDS map=%u: %u tiles of this map in the mesh%s (all maps: %u tiles loaded before, %u after); %u walkable polygons in %u pieces; "
+        "mainland %u polygons, %.0f sq yd, %u nodes; %u other pieces (%u of them cut at a tile that is not loaded, so maybe not islands), "
+        "%u of them hold %u travel nodes; %u nodes found no polygon; %.1f s (%.1f s loading); list in %s",
+        mapId, tiles, loadAll ? (", " + std::to_string(loadedNow) + " read now").c_str() : ", loaded ones only", tilesBefore,
+        mmap->getLoadedTilesCount(), polys, static_cast<uint32>(pieces.size()), mainland.polys, mainland.area,
+        static_cast<uint32>(mainland.nodes.size()), static_cast<uint32>(pieces.size() - 1), cutPieces, islandsWithNodes, nodesOnIslands,
+        nodesOffMesh, (WorldTimer::getMSTime() - startedMs) / 1000.0f, loadAll ? loadMs / 1000.0f : 0.0f, fileName.c_str());
     sLog.outString("%s", summary);
     handler->PSendSysMessage("%s", summary);
     return true;
