@@ -3995,8 +3995,11 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
         std::vector<std::vector<Open>> walk(nodes.size()); // yards, other node
         // A node that sends whoever stands on it somewhere else (a dungeon door's trigger, a
         // portal) gets no shortcut: a route would then lead through it as if it were ground.
+        // Nor a node on a vehicle or a placeholder ("[PH] ..."), as in the bridge pass.
         std::vector<bool> sendsAway(nodes.size(), false);
         uint32 sendsAwayPairs = 0;
+        for (uint32 i = 0; i < nodes.size(); ++i)
+            sendsAway[i] = nodes[i]->isTransport() || nodes[i]->getName().compare(0, 4, "[PH]") == 0;
         for (uint32 i = 0; i < nodes.size(); ++i)
             for (auto& link : *nodes[i]->getLinks())
             {
@@ -4107,7 +4110,7 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
                     whole, whole / walked);
         }
         sLog.outString("TRAVELSHORTCUT map=%u: %u nodes, %u pairs within %.0f yd; %u go over %.0f times the straight distance over the graph; "
-            "%u left out for a door or portal node; %u asked of the navmesh (%u not asked, limits %u asks and %u s): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts "
+            "%u left out for a door, portal, vehicle or placeholder node; %u asked of the navmesh (%u not asked, limits %u asks and %u s): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts "
             "(%.0f yd saved over those pairs alone). %u ms. Log only.",
             mapNodes.first, uint32(nodes.size()), uint32(pairs.size()), kNear, longWay, kWorse, sendsAwayPairs, probes, notProbed, kMaxProbes, kMaxSeconds, noWalk, walkTooLong,
             shortcuts, savedYards, WorldTimer::getMSTime() - startedMs);
