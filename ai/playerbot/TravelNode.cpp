@@ -4247,10 +4247,15 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                             }
                         }
                         int const into = group[pair.to];
-                        sLog.outString("TRAVELBRIDGE map=%u would link: [%s / %s] and [%s / %s] straight=%.0f (group of %u joins group of %u)", mapNodes.first,
+                        float walkedYards = 0.0f;
+                        for (size_t n = 1; n < points.size(); ++n)
+                            walkedYards += points[n - 1].distance(points[n]);
+                        // walked against straight: a link that goes far round (over twice the straight line) is one to
+                        // look at before it is saved.
+                        sLog.outString("TRAVELBRIDGE map=%u would link: [%s / %s] and [%s / %s] straight=%.0f walked=%.0f (%.1f times) swim=%.0f (group of %u joins group of %u)", mapNodes.first,
                             nodes[pair.from]->getName().c_str(), nodes[pair.from]->getPosition()->GetAreaName(true, true).c_str(),
                             nodes[pair.to]->getName().c_str(), nodes[pair.to]->getPosition()->GetAreaName(true, true).c_str(),
-                            pair.dist, groupSize[g], groupSize[into]);
+                            pair.dist, walkedYards, pair.dist > 0.0f ? walkedYards / pair.dist : 0.0f, swim, groupSize[g], groupSize[into]);
                         groupSize[into] += groupSize[g];
                         groupSize[g] = 0;
                         for (int& member : group)
