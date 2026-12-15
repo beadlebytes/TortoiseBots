@@ -10,6 +10,10 @@
 // bz, label. Zones are run one after the other in the order the file first names them: every
 // pair of a zone is finished before the next zone starts.
 //
+// An optional column "group" makes a chain: the rows of one zone that share a group are walked
+// in file order by one bot, which goes on from where it arrived (A to B, then on to C, ...). Only
+// when a leg failed, or the next row starts somewhere else, is the bot teleported to the next A.
+//
 // For each pair a pool bot that is doing nothing special is borrowed: it is held by the Dungeon
 // activity lease (so the random-bot service leaves it alone), put in game-master mode (creatures
 // ignore it), stripped of its grinding and wandering, teleported to A and given B as a forced
@@ -73,7 +77,7 @@ namespace
     struct Pair
     {
         uint32 mapId = 0;
-        std::string zone, label;
+        std::string zone, label, group;
         float ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
     };
 
@@ -82,6 +86,7 @@ namespace
     struct Test
     {
         Pair pair;
+        std::deque<Pair> rest;                       // the later legs of a chain, for the same bot
         ObjectGuid bot;
         std::string botName;
         uint32 originMap = 0;
@@ -107,7 +112,7 @@ namespace
         uint32 botsAtOnce = 0;
         std::vector<std::string> zones;              // in file order
         size_t zoneIndex = 0;
-        std::map<std::string, std::deque<Pair>> waiting;
+        std::map<std::string, std::deque<std::deque<Pair>>> waiting; // per zone: chains of one or more legs
         std::vector<Test> tests;
         ZoneTally tally, total;
         uint32 sinceCheckMs = 0;
@@ -236,7 +241,6 @@ namespace
             else
                 ++tally->clean;
         }
-        GiveBack(test);
     }
 
     // A pool bot that nothing else is using right now.
@@ -266,8 +270,52 @@ namespace
         return nullptr;
     }
 
-    bool StartTest(Run& run, Pair const& pair)
+    uint32 AllowedMs(Pair const& pair)
     {
+        float const straight = std::sqrt((pair.ax - pair.bx) * (pair.ax - pair.bx) + (pair.ay - pair.by) * (pair.ay - pair.by));
+        return std::max<uint32>(kMinTestMs, static_cast<uint32>(3.0f * straight / kRunYardsPerSecond * 1000.0f));
+    }
+
+    // The next leg of a chain, on the same bot. After an arrival the bot walks on from where it
+    // stands when that is the next leg's A; otherwise it is teleported there. False ends the chain.
+    bool NextLeg(Run& run, Test& test, ::Player* bot, PlayerbotAI* ai, bool arrived, uint32 now)
+    {
+        if (test.rest.empty() || !bot || !ai || !bot->IsAlive() || !bot->IsInWorld() || bot->IsBeingTeleported())
+            return false;
+        test.pair = test.rest.front();
+        test.rest.pop_front();
+        test.id = ++run.testsStarted;
+        test.hops = 0;
+        test.yards = 0;
+        test.hopLanding = false;
+        test.startedMs = test.stageSinceMs = test.markMs = now;
+        test.allowedMs = AllowedMs(test.pair);
+        BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kSettleMs + 60000); // longer, for this leg
+        if (arrived && bot->GetMapId() == test.pair.mapId && bot->GetDistance2d(test.pair.ax, test.pair.ay) < 40.0f)
+        {
+            GiveTarget(ai, test.pair);
+            test.stage = Stage::Walking;
+            test.lastX = test.markX = bot->GetPositionX();
+            test.lastY = test.markY = bot->GetPositionY();
+            test.lastZ = bot->GetPositionZ();
+            Trail(test, bot, "walks on", now);
+            return true;
+        }
+        if (ai::TravelTarget* target = TravelTargetOf(ai))
+            sTravelMgr.SetNullTravelTarget(target);
+        if (!bot->TeleportTo(test.pair.mapId, test.pair.ax, test.pair.ay, test.pair.az, bot->GetOrientation(), 0))
+        {
+            sLog.outString("TRAVELWALKTEST chain cut zone=[%s] group=[%s] at label=[%s]: the teleport to its A was refused; %u later legs not run bot=%s",
+                test.pair.zone.c_str(), test.pair.group.c_str(), test.pair.label.c_str(), static_cast<uint32>(test.rest.size()), test.botName.c_str());
+            return false;
+        }
+        test.stage = Stage::Landing;
+        return true;
+    }
+
+    bool StartTest(Run& run, std::deque<Pair> const& chain)
+    {
+        Pair const& pair = chain.front();
         ::Player* bot = BorrowBot(run);
         if (!bot)
             return false;
@@ -283,7 +331,8 @@ namespace
         test.oo = bot->GetOrientation();
         test.startedMs = test.stageSinceMs = WorldTimer::getMSTime();
         test.id = ++run.testsStarted;
-        test.allowedMs = std::max<uint32>(kMinTestMs, static_cast<uint32>(3.0f * straight / kRunYardsPerSecond * 1000.0f));
+        test.allowedMs = AllowedMs(pair);
+        test.rest.assign(chain.begin() + 1, chain.end());
         if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kSettleMs + 60000))
         {
             run.passedOver.push_back(bot->GetGUIDLow()); // another bot is tried on the next check
@@ -365,6 +414,12 @@ namespace
         auto drop = [&](char const* result, char const* why)
         {
             Finish(run, test, bot, result, why);
+            if (NextLeg(run, test, bot, bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr, result[0] == 'a', now))
+                return;
+            if (!test.rest.empty())
+                sLog.outString("TRAVELWALKTEST chain ended zone=[%s] group=[%s] after label=[%s]: %u later legs not run bot=%s",
+                    test.pair.zone.c_str(), test.pair.group.c_str(), test.pair.label.c_str(), static_cast<uint32>(test.rest.size()), test.botName.c_str());
+            GiveBack(test);
             run.tests.erase(run.tests.begin() + index);
         };
         if (!bot)
@@ -491,7 +546,7 @@ namespace
             return it == names.end() ? -1 : static_cast<int>(it - names.begin());
         };
         int const cMap = column("map"), cZone = column("zone"), cAx = column("ax"), cAy = column("ay"), cAz = column("az"),
-            cBx = column("bx"), cBy = column("by"), cBz = column("bz"), cLabel = column("label");
+            cBx = column("bx"), cBy = column("by"), cBz = column("bz"), cLabel = column("label"), cGroup = column("group");
         if (cMap < 0 || cZone < 0 || cAx < 0 || cAy < 0 || cAz < 0 || cBx < 0 || cBy < 0 || cBz < 0)
         {
             error = "the first line must name the columns map, zone, ax, ay, az, bx, by, bz (and label)";
@@ -540,7 +595,19 @@ namespace
                 continue;
             if (!run.waiting.count(pair.zone))
                 run.zones.push_back(pair.zone);
-            run.waiting[pair.zone].push_back(pair);
+            pair.group = cGroup >= 0 && cGroup < static_cast<int>(cells.size()) ? cells[cGroup] : "";
+            std::deque<std::deque<Pair>>& chains = run.waiting[pair.zone];
+            bool joined = false;
+            if (!pair.group.empty())
+                for (std::deque<Pair>& chain : chains)
+                    if (chain.front().group == pair.group)
+                    {
+                        chain.push_back(pair);
+                        joined = true;
+                        break;
+                    }
+            if (!joined)
+                chains.push_back(std::deque<Pair>(1, pair));
             ++kept;
         }
         if (!kept)
@@ -572,7 +639,7 @@ void UpdateWalkTest(uint32_t diff)
     while (run.zoneIndex < run.zones.size())
     {
         std::string const& zone = run.zones[run.zoneIndex];
-        std::deque<Pair>& waiting = run.waiting[zone];
+        std::deque<std::deque<Pair>>& waiting = run.waiting[zone];
         while (!waiting.empty() && run.tests.size() < run.botsAtOnce)
         {
             if (!StartTest(run, waiting.front()))
