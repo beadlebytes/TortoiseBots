@@ -11,6 +11,7 @@
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
+#include "playerbot/policy/travel/MesaLiftPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
 
@@ -4207,6 +4208,31 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
         uint32 sendsAwayPairs = 0;
         for (uint32 i = 0; i < nodes.size(); ++i)
             sendsAway[i] = nodes[i]->isTransport() || nodes[i]->getName().compare(0, 4, "[PH]") == 0;
+        // Nor a node at a lift (MesaLiftPolicy.h: the Great Lift, Freewind, Thunder Bluff,
+        // Undercity): its top and bottom stand over each other, and the navmesh joins them at the
+        // car's platform, so a walk "link" between them is a ride the bot must wait for.
+        {
+            constexpr float kLiftYards = 40.0f;
+            auto nearLift = [&](uint32 mapId, float x, float y, ai::MesaLift const* lifts, int liftCount)
+            {
+                for (int l = 0; l < liftCount; ++l)
+                    for (int c = 0; c < lifts[l].carCount; ++c)
+                        if (std::hypot(x - lifts[l].cars[c].x, y - lifts[l].cars[c].y) < kLiftYards)
+                            return true;
+                return false;
+            };
+            for (uint32 i = 0; i < nodes.size(); ++i)
+            {
+                WorldPosition const& at = *nodes[i]->getPosition();
+                bool lift = false;
+                for (ai::ZoneLift const& link : ai::kZoneLifts)
+                    lift = lift || (at.getMapId() == link.mapId && nearLift(at.getMapId(), at.getX(), at.getY(), link.lift, 1));
+                for (ai::Mesa const& mesa : ai::kMesas)
+                    lift = lift || (at.getMapId() == mesa.mapId && nearLift(at.getMapId(), at.getX(), at.getY(), mesa.lifts, mesa.liftCount));
+                if (lift)
+                    sendsAway[i] = true;
+            }
+        }
         for (uint32 i = 0; i < nodes.size(); ++i)
             for (auto& link : *nodes[i]->getLinks())
             {
