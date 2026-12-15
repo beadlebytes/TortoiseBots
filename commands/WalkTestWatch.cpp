@@ -27,19 +27,42 @@ namespace
 {
 // Function and line of a return address, from the PDB next to mangosd.exe (DbgHelp is not
 // thread-safe: one lock round all of it).
-std::string Resolve(void* address)
+std::mutex& SymLock()
 {
     static std::mutex lock;
-    static bool ready = false;
-    std::lock_guard<std::mutex> guard(lock);
+    return lock;
+}
+bool sNamesOn = false; // a PDB of this very mangosd.exe was found; else only offsets are logged
+
+// Once, at registration (a first lookup can take seconds to load a PDB). Names only with a real
+// PDB: without one SymFromAddr gives the nearest export with a huge displacement, a wrong name.
+void InitSymbols()
+{
+    std::lock_guard<std::mutex> guard(SymLock());
     HANDLE const process = GetCurrentProcess();
-    if (!ready)
-    {
-        SymSetOptions(SYMOPT_UNDNAME | SYMOPT_DEFERRED_LOADS | SYMOPT_LOAD_LINES);
-        ready = SymInitialize(process, nullptr, TRUE) != FALSE;
-        if (!ready)
-            return "?";
-    }
+    char exePath[MAX_PATH] = {};
+    GetModuleFileNameA(nullptr, exePath, MAX_PATH);
+    std::string folder = exePath;
+    size_t const slash = folder.find_last_of("/\\");
+    folder = slash == std::string::npos ? "." : folder.substr(0, slash);
+    SymSetOptions(SYMOPT_UNDNAME | SYMOPT_LOAD_LINES);
+    if (!SymInitialize(process, folder.c_str(), FALSE))
+        return;
+    DWORD64 const base = reinterpret_cast<DWORD64>(GetModuleHandle(nullptr));
+    if (!SymLoadModuleEx(process, nullptr, exePath, nullptr, base, 0, nullptr, 0))
+        return;
+    IMAGEHLP_MODULE64 info = {};
+    info.SizeOfStruct = sizeof(info);
+    sNamesOn = SymGetModuleInfo64(process, base, &info) && info.SymType == SymPdb;
+    sLog.outString("TRAVELWALKTEST teleport watch: %s", sNamesOn ? "PDB found, stack frames are named" : "no PDB for mangosd.exe, stack frames as offsets only");
+}
+
+std::string Resolve(void* address)
+{
+    if (!sNamesOn)
+        return "";
+    std::lock_guard<std::mutex> guard(SymLock());
+    HANDLE const process = GetCurrentProcess();
     alignas(SYMBOL_INFO) char buffer[sizeof(SYMBOL_INFO) + 256] = {};
     SYMBOL_INFO* symbol = reinterpret_cast<SYMBOL_INFO*>(buffer);
     symbol->SizeOfStruct = sizeof(SYMBOL_INFO);
@@ -95,6 +118,7 @@ public:
 
 void RegisterWalkTestTeleportWatch()
 {
+    InitSymbols();
     new WalkTestTeleportWatch();
 }
 } // namespace TortoiseBots
