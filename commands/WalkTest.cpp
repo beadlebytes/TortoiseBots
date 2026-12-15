@@ -195,13 +195,14 @@ namespace
             return;
         }
         if (fresh)
-            file << "unix_time,test,zone,label,bot_name,hop,map,ax,ay,az,bx,by,bz,flat,dz,max_up,max_down,no_floor,los,mesh_path,verdict\n";
+            file << "unix_time,test,zone,label,bot_name,hop,map,ax,ay,az,bx,by,bz,flat,dz,max_step,max_down,max_slope_deg,no_floor,two_layers,los,mesh_path,verdict\n";
         sLog.outString("TRAVELWALKTEST gap file: %s", fileName.c_str());
     }
 
     // Probes the line from where a bot is stuck (a) to where its hop will land (b) on the collision
-    // data: the floor every kGapStepYards (searched from above the higher of the line and the last
-    // floor), the largest step up and down between neighbouring floors, samples with no floor,
+    // data: the floor every kGapStepYards (searched from just above the last floor), a rise over the
+    // mesh's climb re-sampled every quarter yard to tell a ramp (max_slope_deg) from a step
+    // (max_step), the largest drop, samples with no floor, places with a second surface above,
     // line of sight at chest height, and whether the navmesh has a path. The verdict names the
     // likely reason the bot could not get across, and "jump candidate" where the collision data
     // says it is walkable but the navmesh does not: those are the offmesh-link candidates for Jeff.
@@ -212,41 +213,83 @@ namespace
         if (!map || !file.is_open())
             return;
         constexpr float kGapStepYards = 2.0f;
+        constexpr float kSubStepYards = 0.25f;
         constexpr float kChest = 1.5f;
-        constexpr float kStepUpYards = 2.4f;   // the largest climb the mesh builder allows (mmapSettings)
+        constexpr float kSearchAbove = 2.5f;   // just above a climb: from higher up, a tunnel or crypt
+                                               // ceiling's top would be found as the "floor" (wow review)
+        constexpr float kHighSearch = 6.0f;    // a second look, for ledges taller than kSearchAbove
+        constexpr float kClimbYards = 1.8f;    // the mesh's walkable climb on terrain (mmapSettings
+                                               // agentMaxClimbTerrain; 1.2 at model/terrain seams)
+        auto floorAt = [map](float x, float y, float from)
+        {
+            float const h = map->GetHeight(x, y, from, true, 80.0f);
+            return h < -5000.0f ? -100000.0f : h;
+        };
         float const ax = bot->GetPositionX(), ay = bot->GetPositionY(), az = bot->GetPositionZ();
         float const flat = std::sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
         uint32 const samples = std::max<uint32>(1, static_cast<uint32>(std::ceil(flat / kGapStepYards)));
-        float last = az, maxUp = 0.0f, maxDown = 0.0f;
-        uint32 noFloor = 0;
+        float last = az, lastX = ax, lastY = ay, maxStep = 0.0f, maxDown = 0.0f, maxSlope = 0.0f;
+        uint32 noFloor = 0, twoLayers = 0;
         for (uint32 i = 1; i <= samples; ++i)
         {
             float const t = static_cast<float>(i) / samples;
             float const x = ax + (bx - ax) * t, y = ay + (by - ay) * t, lineZ = az + (bz - az) * t;
-            float const floor = map->GetHeight(x, y, std::max(lineZ, last) + 6.0f, true, 80.0f);
+            float const low = floorAt(x, y, last + kSearchAbove);
+            float const high = floorAt(x, y, std::max(lineZ, last) + kHighSearch);
+            bool const lowFound = low > -5000.0f, highFound = high > -5000.0f;
+            if (lowFound && highFound && high - low > kClimbYards && std::fabs(low - last) > 1.0f)
+                ++twoLayers; // a higher surface too: a ledge above, or a roof over a corridor
+            float const floor = lowFound ? low : high;
             if (floor < -5000.0f)
             {
                 ++noFloor;
                 continue;
             }
-            maxUp = std::max(maxUp, floor - last);
+            float const rise = floor - last;
+            float const pairFlat = std::sqrt((x - lastX) * (x - lastX) + (y - lastY) * (y - lastY));
+            if (rise > kClimbYards)
+            {
+                // Steep over 2 yd: a ramp (every short rise climbable) or a real step.
+                uint32 const subs = std::max<uint32>(1, static_cast<uint32>(std::ceil(pairFlat / kSubStepYards)));
+                float subLast = last, worstSub = 0.0f;
+                for (uint32 k = 1; k <= subs; ++k)
+                {
+                    float const u = static_cast<float>(k) / subs;
+                    float const sx = lastX + (x - lastX) * u, sy = lastY + (y - lastY) * u;
+                    float sub = floorAt(sx, sy, subLast + kSearchAbove);
+                    if (sub < -5000.0f)
+                        sub = floorAt(sx, sy, subLast + kHighSearch);
+                    if (sub < -5000.0f)
+                        continue;
+                    worstSub = std::max(worstSub, sub - subLast);
+                    subLast = sub;
+                }
+                if (worstSub > kClimbYards)
+                    maxStep = std::max(maxStep, worstSub);
+                else
+                    maxSlope = std::max(maxSlope, std::atan2(worstSub, pairFlat / subs) * 57.29578f);
+            }
+            else if (pairFlat > 0.01f)
+                maxSlope = std::max(maxSlope, std::atan2(std::max(rise, 0.0f), pairFlat) * 57.29578f);
             maxDown = std::max(maxDown, last - floor);
             last = floor;
+            lastX = x;
+            lastY = y;
         }
         bool const los = map->isInLineOfSight(ax, ay, az + kChest, bx, by, bz + kChest);
         WorldPosition const from(bot), to(bot->GetMapId(), bx, by, bz);
         bool const meshPath = to.isPathTo(from.getPathTo(to, bot), 5.0f);
         char const* verdict = meshPath ? "mesh has a path (route or movement problem)"
             : noFloor ? "no floor under part of the line"
-            : maxUp > kStepUpYards ? "a step up taller than the mesh allows (ledge or wall)"
+            : maxStep > kClimbYards ? "a step up taller than the mesh climbs (ledge or wall)"
             : !los ? "line of sight blocked"
             : "jump candidate: walkable on the collision data, no mesh path";
         std::string label = test.pair.label, zone = test.pair.zone;
         std::replace(label.begin(), label.end(), ',', ';');
         std::replace(zone.begin(), zone.end(), ',', ';');
-        char numbers[256];
-        snprintf(numbers, sizeof(numbers), "%u,%u,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%u,%s,%s", test.hops, bot->GetMapId(),
-            ax, ay, az, bx, by, bz, flat, bz - az, maxUp, maxDown, noFloor, los ? "yes" : "no", meshPath ? "yes" : "no");
+        char numbers[300];
+        snprintf(numbers, sizeof(numbers), "%u,%u,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.0f,%u,%u,%s,%s", test.hops, bot->GetMapId(),
+            ax, ay, az, bx, by, bz, flat, bz - az, maxStep, maxDown, maxSlope, noFloor, twoLayers, los ? "yes" : "no", meshPath ? "yes" : "no");
         file << static_cast<unsigned long long>(time(nullptr)) << ',' << test.id << ',' << zone << ',' << label << ','
             << test.botName << ',' << numbers << ',' << verdict << '\n';
         file.flush();
