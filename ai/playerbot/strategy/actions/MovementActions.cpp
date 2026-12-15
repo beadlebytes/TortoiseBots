@@ -5,6 +5,8 @@
 #include "playerbot/playerbot.h"
 #include "playerbot/PerformanceMonitor.h"
 #include "MovementActions.h"
+#include <atomic>
+#include <mutex>
 #include "../../../../runtime/BotTurnScheduler.h"
 #include "playerbot/CastCancelLog.h"
 #include "BossTacticsActions.h"
@@ -805,6 +807,47 @@ bool MovementAction::UseTransport(PlayerbotAI* ai, uint32 entry, WorldPosition d
     return false;
 }
 
+namespace
+{
+// DIAGNOSTIC, temporary (diag/minimalmove-step-distance, 2026-12-15): how far is the step
+// MinimalMove teleports a bot to? Picks the cut-off for a guard that drops a stale path (one
+// built before an outside teleport). Map threads call this: counters are atomic, the log
+// throttle sits under a lock. A histogram line every 5 min; a line per hop over 60 yd, at most
+// one a second.
+std::atomic<uint32> sHopBuckets[8];
+constexpr float kHopBucketTops[7] = { 10.0f, 25.0f, 50.0f, 100.0f, 200.0f, 500.0f, 2000.0f };
+std::mutex sHopLogLock;
+uint32 sHopSummaryMs = 0;
+uint32 sHopLineMs = 0;
+
+void CountMinimalMoveHop(Player* bot, PathNodePoint const& step, size_t stepsLeft)
+{
+    float const yards = step.point.distance(WorldPosition(bot));
+    uint32 bucket = 7;
+    for (uint32 i = 0; i < 7; ++i)
+        if (yards < kHopBucketTops[i]) { bucket = i; break; }
+    ++sHopBuckets[bucket];
+    uint32 const now = WorldTimer::getMSTime();
+    std::lock_guard<std::mutex> guard(sHopLogLock);
+    if (yards > 60.0f && now - sHopLineMs >= 1000)
+    {
+        sHopLineMs = now;
+        sLog.outString("MINIMALMOVE far hop bot=%s %.0f yd from (%.1f %.1f %.1f) to (%.1f %.1f %.1f) map %u, step type %u, %u steps left",
+            bot->GetName(), yards, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), step.point.getX(), step.point.getY(),
+            step.point.getZ(), bot->GetMapId(), static_cast<uint32>(step.type), static_cast<uint32>(stepsLeft));
+    }
+    if (!sHopSummaryMs)
+        sHopSummaryMs = now;
+    if (now - sHopSummaryMs >= 300000)
+    {
+        sHopSummaryMs = now;
+        sLog.outString("MINIMALMOVE hop yards since start: <10 %u, 10-25 %u, 25-50 %u, 50-100 %u, 100-200 %u, 200-500 %u, 500-2000 %u, 2000+ %u",
+            sHopBuckets[0].load(), sHopBuckets[1].load(), sHopBuckets[2].load(), sHopBuckets[3].load(), sHopBuckets[4].load(),
+            sHopBuckets[5].load(), sHopBuckets[6].load(), sHopBuckets[7].load());
+    }
+}
+} // namespace
+
 bool MovementAction::MinimalMove(PlayerbotAI* ai)
 {
     if (!sPlayerbotAIConfig.enableMinimalMove)
@@ -945,6 +988,7 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
     if (ai->HasPlayerNearby(nextStep->point, sWorld.getConfig(CONFIG_FLOAT_LISTEN_RANGE_YELL)))
         return true;
 
+    CountMinimalMoveHop(bot, *nextStep, static_cast<size_t>(std::distance(nextStep, path.end())));
     bot->TeleportTo(nextStep->point);
 
     if (std::next(nextStep) == path.end())
