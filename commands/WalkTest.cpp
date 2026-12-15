@@ -503,8 +503,12 @@ namespace
             if (overridden && test.landingRetries < 3)
             {
                 ++test.landingRetries;
-                sLog.outString("TRAVELWALKTEST landing retried label=[%s]: bot=%s was sent to map %u (%.1f %.1f %.1f) instead; teleport to A again (%u of 3)",
-                    test.pair.label.c_str(), test.botName.c_str(), dest.mapId, dest.x, dest.y, dest.z, test.landingRetries);
+                WorldLocation const home = bot->GetHomeBindLocation();
+                sLog.outString("TRAVELWALKTEST landing retried label=[%s]: bot=%s was sent to map %u (%.1f %.1f %.1f) instead; it is at (%.1f %.1f %.1f), "
+                    "was borrowed at map %u (%.1f %.1f %.1f), homebind map %u (%.1f %.1f %.1f), in combat=%s; teleport to A again (%u of 3)",
+                    test.pair.label.c_str(), test.botName.c_str(), dest.mapId, dest.x, dest.y, dest.z, bot->GetPositionX(), bot->GetPositionY(),
+                    bot->GetPositionZ(), test.originMap, test.ox, test.oy, test.oz, home.mapId, home.x, home.y, home.z, bot->IsInCombat() ? "yes" : "no",
+                    test.landingRetries);
                 test.farTeleport = bot->GetMapId() != test.pair.mapId;
                 test.stageSinceMs = now;
                 if (bot->TeleportTo(test.pair.mapId, test.pair.ax, test.pair.ay, StartHeight(test.pair), bot->GetOrientation(), 0))
