@@ -3538,6 +3538,7 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
     constexpr uint32 kNodes = 3;           // nearest travel nodes tried from each place
     constexpr uint32 kMaxPlaces = 2000;
 
+    TravelStraightWithoutEdgePoints() = 0; // counted for this check alone
     std::ifstream in(fileName);
     if (!in)
     {
@@ -3964,6 +3965,7 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
 uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save, std::unordered_map<TravelNode*, uint32> const& storeIds, bool storeRewritePending)
 {
     constexpr float kMaxSwim = 300.0f;       // a bridge with more swimming than this is left out
+    TravelStraightWithoutEdgePoints() = 0;   // counted for this check alone (the road check runs first)
     uint32 savedRows = 0, savedPoints = 0, madeLinks = 0;
     FILE* bridgeFile = nullptr;
     if (save)
