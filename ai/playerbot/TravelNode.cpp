@@ -6798,6 +6798,43 @@ void TravelNodeMap::loadNodeStore()
                 path.setPath(newPath);
             }
         }
+
+        // Walk links that were never measured. The world DB holds 507 walk links whose distance is
+        // the constructor's 0.1 although their nodes are 50 to 399 yd apart (2026-12-15; 263 on map
+        // 0). Walk cost is time from distance, so the planner took them as free: Dragonmaw Retreat
+        // to Grim Batol went over a 381 yd hillside through an unusable raid-entrance node, and the
+        // Gnomeregan flight master hopped to the cut-off entrance island. Give each its length along
+        // its stored path (ends included), and never less than the straight line, so it costs what
+        // walking it costs. Only the loaded graph changes; nothing is written.
+        uint32 measured = 0;
+        for (auto& node : getNodes())
+        {
+            for (auto& [endNode, path] : *node->GetPaths())
+            {
+                if (path.getPathType() != TravelNodePathType::walk || path.getDistance() >= 1.0f)
+                    continue;
+                if (node->GetMapId() != endNode->GetMapId())
+                    continue;
+                float const straight = node->getPosition()->distance(*endNode->getPosition());
+                if (straight < 5.0f)
+                    continue;
+
+                float along = 0.0f;
+                WorldPosition last = *node->getPosition();
+                for (auto& point : path.GetPath())
+                {
+                    if (point.GetMapId() == last.GetMapId())
+                        along += point.distance(last);
+                    last = point;
+                }
+                if (last.GetMapId() == endNode->GetMapId())
+                    along += last.distance(*endNode->getPosition());
+
+                path.setDistance(std::max(along, straight));
+                ++measured;
+            }
+        }
+        sLog.outString(">> Measured %u walk links stored with no length (distance under 1 yd, nodes 5 yd or more apart).", measured);
     }
 }
 

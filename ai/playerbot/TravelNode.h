@@ -134,6 +134,7 @@ namespace ai
         //Setters
         void setComplete(bool complete1) { complete = complete1; }
         void setPath(std::vector<WorldPosition> path1) { path = path1; }
+        void setDistance(float distance1) { distance = distance1; }
         void setPathAndCost(std::vector<WorldPosition> path1, float speed) { setPath(path1); calculateCost(true); extraCost = distance / speed; }
         //void setPortal(bool portal1, uint32 portalId1 = 0) { portal = portal1; portalId = portalId1; }
         //void setTransport(bool transport1) { transport = transport1; }
