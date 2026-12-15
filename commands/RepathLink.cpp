@@ -80,7 +80,7 @@ PathShape Shape(std::vector<ai::WorldPosition> const& path, ai::WorldPosition co
 
 std::string Describe(char const* which, PathShape const& shape, bool complete)
 {
-    char line[256];
+    char line[400];
     snprintf(line, sizeof(line), "%s path: %u points, %.0f yd, ends %.1f yd from the end node, %s, %u steep steps%s", which,
         shape.points, shape.length, shape.endGap, complete ? "complete" : "not complete", shape.steepSteps,
         shape.steepSteps ? "" : " (none)");
@@ -182,7 +182,7 @@ bool HandleRepathLink(ChatHandler* handler, char const* args)
         path->setPath(newPath);
         path->setComplete(true);
         path->setCalculated(false);
-        path->calculateCost(true); // the distance along the new path (creature levels kept)
+        path->calculateCost(false); // distance, swim distance and the creature levels along the new path; sets calculated
     }
     Say(handler, Describe("new", newShape, newComplete));
 
@@ -205,11 +205,12 @@ bool HandleRepathLink(ChatHandler* handler, char const* args)
         Say(handler, "the new path is in the loaded graph, but the SQL file could not be written: " + fileName);
         return true;
     }
-    char line[256];
+    char line[400];
     file << "-- .bot repathlink " << fromId << ' ' << toId << ": " << from->getName() << " -> " << to->getName() << '\n';
     file << "-- old: " << oldPath.size() << " points, distance " << oldDistance << "; new: " << newPath.size() << " points, distance "
         << path->getDistance() << ", " << newShape.steepSteps << " steep steps\n";
     file << "-- World-DB write: Jeff's yes and a snapshot first.\n";
+    file << "-- One direction only: the reverse link (" << toId << " -> " << fromId << ") keeps its old path until it is rebuilt too.\n";
     snprintf(line, sizeof(line), "DELETE FROM `ai_playerbot_travelnode_path` WHERE `node_id` = %u AND `to_node_id` = %u;\n", fromId, toId);
     file << line;
     for (uint32 nr = 0; nr < newPath.size(); ++nr)
@@ -218,8 +219,9 @@ bool HandleRepathLink(ChatHandler* handler, char const* args)
             fromId, toId, nr, newPath[nr].GetMapId(), newPath[nr].getX(), newPath[nr].getY(), newPath[nr].getZ());
         file << line;
     }
-    snprintf(line, sizeof(line), "UPDATE `ai_playerbot_travelnode_link` SET `distance` = %f WHERE `node_id` = %u AND `to_node_id` = %u AND `type` = 1;\n",
-        path->getDistance(), fromId, toId);
+    std::vector<uint8> const levels = path->getMaxLevelCreature();
+    snprintf(line, sizeof(line), "UPDATE `ai_playerbot_travelnode_link` SET `distance` = %f, `swim_distance` = %f, `max_creature_0` = %u, `max_creature_1` = %u, `max_creature_2` = %u WHERE `node_id` = %u AND `to_node_id` = %u AND `type` = 1;\n",
+        path->getDistance(), path->getSwimDistance(), (uint32)levels[0], (uint32)levels[1], (uint32)levels[2], fromId, toId);
     file << line;
     Say(handler, "the new path is in the loaded graph until the next start; SQL to store it: " + fileName);
     return true;
