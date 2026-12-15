@@ -222,8 +222,11 @@ namespace
                 ai->ResetStrategies();
             }
             bot->SetGameMaster(false);
-            if (bot->IsInWorld() && !bot->IsBeingTeleported())
+            bool const sent = bot->IsInWorld() && !bot->IsBeingTeleported() &&
                 bot->TeleportTo(test.originMap, test.ox, test.oy, test.oz, test.oo, 0);
+            // Who sends a bot to its borrow spot, and when (2026-12-15: landings overridden by it).
+            sLog.outString("TRAVELWALKTEST given back test=%u bot=%s to map %u (%.1f %.1f %.1f): %s; ms=%u", test.id, test.botName.c_str(),
+                test.originMap, test.ox, test.oy, test.oz, sent ? "teleport sent" : "no teleport (not in world or mid teleport)", WorldTimer::getMSTime());
         }
         BotActivityLeaseManager::Instance().Release(test.bot.GetCounter(), BotActivity::Dungeon);
     }
@@ -394,6 +397,9 @@ namespace
             GiveBack(test);
             return true; // the pair is spent
         }
+        sLog.outString("TRAVELWALKTEST teleport sent test=%u bot=%s to A, destination now map %u (%.1f %.1f %.1f), being teleported=%s; ms=%u", test.id,
+            test.botName.c_str(), bot->GetTeleportDest().mapId, bot->GetTeleportDest().x, bot->GetTeleportDest().y, bot->GetTeleportDest().z,
+            bot->IsBeingTeleported() ? "yes" : "no", WorldTimer::getMSTime());
         run.tests.push_back(test);
         return true;
     }
