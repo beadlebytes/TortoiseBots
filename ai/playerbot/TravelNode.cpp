@@ -3966,9 +3966,70 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
 // For every pair of nodes of one map within kNear yd, nearest pairs first: when the walk over
 // the graph (walk links only, with the shortcuts already taken) is over kWorse times the
 // straight distance, the navmesh is asked for the walk both ways, and a walk under half of the
-// graph's is a shortcut. Log only: nothing is added to the graph and nothing is saved.
-void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
+// graph's is a shortcut. With save = false (AiPlayerbot.TravelGraphBridge = 1) log only.
+// save = true (AiPlayerbot.TravelGraphBridge = 3): every shortcut is also made in the graph and
+// inserted into ai_playerbot_travelnode_link and _path, by the rules of the bridge save: new
+// rows only, never a node row, every link row with calculated = 1 (a row with calculated = 0
+// would make the next start generate, crop and rewrite the whole store), one transaction a map,
+// nothing at all when the store is marked for a rewrite, and a list of the rows in
+// logs/travel_shortcuts_<day>.csv to take them out again. Returns the links made.
+uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool save,
+    std::unordered_map<TravelNode*, uint32> const& storeIds, bool storeRewritePending)
 {
+    constexpr float kMaxSwim = 300.0f;     // as in the bridge pass
+    constexpr float kDoorClearance = 10.0f; // a shortcut's path keeps this far from a door or portal node
+    uint32 savedRows = 0, savedPoints = 0, madeLinks = 0;
+    FILE* listFile = nullptr;
+    std::set<std::pair<uint32, uint32>> storedKeys;
+    if (save)
+    {
+        if (storeRewritePending)
+        {
+            sLog.outError("TRAVELSHORTCUT nothing is saved: the node store is marked for a full rewrite in this start (hasToSave). This start is a dry run.");
+            save = false;
+        }
+        else if (storeIds.empty())
+        {
+            sLog.outError("TRAVELSHORTCUT nothing is saved: no node ids were loaded from the store. This start is a dry run.");
+            save = false;
+        }
+    }
+    if (save)
+    {
+        std::string logsDir = sConfig.GetStringDefault("LogsDir", "");
+        if (!logsDir.empty() && logsDir.back() != '/' && logsDir.back() != '\\')
+            logsDir += '/';
+        char day[16];
+        time_t const now = time(nullptr);
+        strftime(day, sizeof(day), "%Y-%m-%d", localtime(&now));
+        std::string const fileName = logsDir + "travel_shortcuts_" + day + ".csv";
+        listFile = fopen(fileName.c_str(), "a");
+        if (!listFile)
+        {
+            sLog.outError("TRAVELSHORTCUT cannot open %s: nothing is saved, this start is a dry run", fileName.c_str());
+            save = false;
+        }
+        else
+        {
+            fseek(listFile, 0, SEEK_END);
+            if (ftell(listFile) == 0)
+                fprintf(listFile, "node_id,to_node_id,distance,swim_distance,points,from,to\n");
+            for (char const* table : { "ai_playerbot_travelnode_link", "ai_playerbot_travelnode_path" })
+            {
+                auto result = WorldDatabase.PQuery("SELECT DISTINCT node_id, to_node_id FROM %s", table);
+                if (result)
+                {
+                    do
+                    {
+                        Field* fields = result->Fetch();
+                        storedKeys.insert({ fields[0].GetUInt32(), fields[1].GetUInt32() });
+                    } while (result->NextRow());
+                }
+            }
+            sLog.outString("TRAVELSHORTCUT SAVING: shortcuts are added to the graph and inserted into ai_playerbot_travelnode_link and _path (new rows only); "
+                "the store holds %u link keys before the save; list in %s", (uint32)storedKeys.size(), fileName.c_str());
+        }
+    }
     constexpr float kNear = 1000.0f;
     constexpr float kWorse = 3.0f;
     constexpr uint32 kMaxProbes = 5000; // for each map (the first run asked 1,500 in 3.5 s)
@@ -3989,6 +4050,14 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
         if (nodes.size() < kMinMapNodes)
             continue;
         uint32 const startedMs = WorldTimer::getMSTime();
+        bool saveMap = save;
+        if (saveMap && !WorldDatabase.BeginTransaction())
+        {
+            sLog.outError("TRAVELSHORTCUT map=%u NOT saved: a transaction is already open on this thread. This map is a dry run.", mapNodes.first);
+            saveMap = false;
+        }
+        std::vector<std::string> mapCsvLines, mapSavedLines;
+        uint32 mapRows = 0, mapPoints = 0, swimRefusals = 0, doorRefusals = 0;
         std::unordered_map<TravelNode*, uint32> indexOf;
         for (uint32 i = 0; i < nodes.size(); ++i)
             indexOf[nodes[i]] = i;
@@ -4094,6 +4163,77 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
                 ++walkTooLong;
                 continue;
             }
+            {
+                float swim = 0.0f;
+                for (size_t n = 1; n < there.size(); ++n)
+                    if (there[n].isInWater())
+                        swim += there[n - 1].distance(there[n]);
+                if (swim > kMaxSwim)
+                {
+                    ++swimRefusals;
+                    continue;
+                }
+                // Not past a door or portal node: the walk would set its trigger off.
+                bool nearDoor = false;
+                for (uint32 d = 0; d < nodes.size() && !nearDoor; ++d)
+                {
+                    if (!sendsAway[d] || nodes[d]->getPosition()->distance(from) > pair.straight + walked)
+                        continue;
+                    for (std::vector<WorldPosition> const* way : { &there, &back })
+                        for (WorldPosition const& point : *way)
+                            if (nodes[d]->getPosition()->distance(point) < kDoorClearance)
+                                nearDoor = true;
+                }
+                if (nearDoor)
+                {
+                    ++doorRefusals;
+                    continue;
+                }
+            }
+            if (saveMap)
+            {
+                // Each direction with its own navmesh path, and only where the graph has no link
+                // and the store no rows for the key.
+                for (int direction = 0; direction < 2; ++direction)
+                {
+                    TravelNode* a = nodes[direction ? pair.b : pair.a];
+                    TravelNode* b = nodes[direction ? pair.a : pair.b];
+                    auto aId = storeIds.find(a);
+                    auto bId = storeIds.find(b);
+                    if (aId == storeIds.end() || bId == storeIds.end() || a->hasLinkTo(b))
+                        continue;
+                    if (aId->second == bId->second || !storedKeys.insert({ aId->second, bId->second }).second)
+                    {
+                        sLog.outString("TRAVELSHORTCUT not saved, the store already has rows for %u -> %u [%s] to [%s]", aId->second, bId->second,
+                            a->getName().c_str(), b->getName().c_str());
+                        continue;
+                    }
+                    TravelNodePath* path = a->setPathTo(b, TravelNodePath(), true);
+                    path->setPath(direction ? back : there);
+                    path->calculateCost(false); // distance, swim distance and the creature levels along it
+                    path->setCalculated(true);
+                    path->setComplete(true);
+                    std::vector<uint8> const levels = path->getMaxLevelCreature();
+                    WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_link` (`node_id`, `to_node_id`, `type`, `object`, `distance`, `swim_distance`, `extra_cost`, `calculated`, `max_creature_0`, `max_creature_1`, `max_creature_2`) VALUES ('%u', '%u', '1', '0', '%f', '%f', '%f', '1', '%u', '%u', '%u')",
+                        aId->second, bId->second, path->getDistance(), path->getSwimDistance(), path->getExtraCost(),
+                        (uint32)levels[0], (uint32)levels[1], (uint32)levels[2]);
+                    std::vector<WorldPosition> const saved = path->getPath();
+                    for (uint32 nr = 0; nr < saved.size(); ++nr)
+                        WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_path` (`node_id`, `to_node_id`, `nr`, `map_id`, `x`, `y`, `z`) VALUES ('%u', '%u', '%u', '%u', '%f', '%f', '%f')",
+                            aId->second, bId->second, nr, saved[nr].GetMapId(), saved[nr].getX(), saved[nr].getY(), saved[nr].getZ());
+                    char line[768];
+                    snprintf(line, sizeof(line), "%u,%u,%.1f,%.1f,%u,\"%s\",\"%s\"", aId->second, bId->second, path->getDistance(), path->getSwimDistance(),
+                        (uint32)saved.size(), a->getName().c_str(), b->getName().c_str());
+                    mapCsvLines.push_back(line);
+                    snprintf(line, sizeof(line), "%u -> %u [%s] to [%s] distance=%.0f swim=%.0f points=%u creature levels=%u/%u/%u", aId->second, bId->second,
+                        a->getName().c_str(), b->getName().c_str(), path->getDistance(), path->getSwimDistance(), (uint32)saved.size(),
+                        (uint32)levels[0], (uint32)levels[1], (uint32)levels[2]);
+                    mapSavedLines.push_back(line);
+                    ++mapRows;
+                    ++madeLinks;
+                    mapPoints += static_cast<uint32>(saved.size());
+                }
+            }
             ++shortcuts;
             if (whole < kFar)
                 savedYards += whole - walked;
@@ -4111,10 +4251,32 @@ void LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes)
         }
         sLog.outString("TRAVELSHORTCUT map=%u: %u nodes, %u pairs within %.0f yd; %u go over %.0f times the straight distance over the graph; "
             "%u left out for a door, portal, vehicle or placeholder node; %u asked of the navmesh (%u not asked, limits %u asks and %u s): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts "
-            "(%.0f yd saved over those pairs alone). %u ms. Log only.",
+            "(%.0f yd saved over those pairs alone); %u more left out for over %.0f yd of swimming, %u for passing within %.0f yd of a door or portal node. %u ms.%s",
             mapNodes.first, uint32(nodes.size()), uint32(pairs.size()), kNear, longWay, kWorse, sendsAwayPairs, probes, notProbed, kMaxProbes, kMaxSeconds, noWalk, walkTooLong,
-            shortcuts, savedYards, WorldTimer::getMSTime() - startedMs);
+            shortcuts, savedYards, swimRefusals, kMaxSwim, doorRefusals, kDoorClearance, WorldTimer::getMSTime() - startedMs, save ? "" : " Log only.");
+        if (saveMap)
+        {
+            if (WorldDatabase.CommitTransaction())
+            {
+                for (std::string const& line : mapCsvLines)
+                    fprintf(listFile, "%s\n", line.c_str());
+                fflush(listFile);
+                for (std::string const& line : mapSavedLines)
+                    sLog.outString("TRAVELSHORTCUT saved: %s", line.c_str());
+                savedRows += mapRows;
+                savedPoints += mapPoints;
+                sLog.outString("TRAVELSHORTCUT map=%u SAVED %u link rows and %u path points", mapNodes.first, mapRows, mapPoints);
+            }
+            else
+                sLog.outError("TRAVELSHORTCUT map=%u NOT saved: the transaction was rolled back (see the SQL error above). Its %u links exist in memory for this run only and are in no file.",
+                    mapNodes.first, mapRows);
+        }
     }
+    if (listFile)
+        fclose(listFile);
+    if (save)
+        sLog.outString("TRAVELSHORTCUT SAVED %u link rows and %u path points. Set AiPlayerbot.TravelGraphBridge back to 0.", savedRows, savedPoints);
+    return madeLinks; // links now in the graph: the caller works the reach out again
 }
 
 // save = false: the dry run. save = true (AiPlayerbot.TravelGraphBridge = 2): every link the
@@ -5438,8 +5600,18 @@ void TravelNodeMap::generateAll()
     if (!sPlayerbotAIConfig.travelRoadCandidateFile.empty())
         LogTravelRoadCandidates(GetNodes(), sPlayerbotAIConfig.travelRoadCandidateFile);
 
-    if (sPlayerbotAIConfig.travelGraphBridge == 1)
-        LogTravelShortcutDryRun(GetNodes()); // before the bridges, so it sees the graph as stored
+    // 3 = make and save the shortcuts (the bridge pass then runs as a dry run after them).
+    if (sPlayerbotAIConfig.travelGraphBridge == 1 || sPlayerbotAIConfig.travelGraphBridge == 3)
+    {
+        // Before the bridges, so it sees the graph as stored.
+        if (LogTravelShortcutDryRun(GetNodes(), sPlayerbotAIConfig.travelGraphBridge == 3, storeIds, hasToSave))
+        {
+            for (auto& node : GetNodes())
+                node->clearRoutes();
+            for (auto& node : GetNodes())
+                node->hasRouteTo(node);
+        }
+    }
 
     if (sPlayerbotAIConfig.travelGraphBridge >= 1)
     {
