@@ -4727,7 +4727,11 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
     {
         size_t const before = graph.getNodes().size();
         entrance.node = graph.addNode(entrance.pos, "Nav entrance", false, true);
-        newNodes += graph.getNodes().size() > before ? 1 : 0;
+        bool const isNew = graph.getNodes().size() > before;
+        newNodes += isNew ? 1 : 0;
+        // An old node within 5 yd stands in for the entrance, unless it is not a place to walk to.
+        if (!isNew && (entrance.node->isTransport() || entrance.node->isPortal() || entrance.node->getName().rfind("[PH]", 0) == 0))
+            continue;
         for (auto const& key : entrance.tiles)
             if (clusterMin.count(key))
                 members[key].push_back(entrance.node);
@@ -4830,6 +4834,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
                     path->setCalculated(true);
                     path->setComplete(true);
                     sTravelInMemoryLinksMade = true;
+                    from->setLinked(true); // a later save of these rows must not write linked = 0
                     ++made;
                 }
                 if (file)
