@@ -232,6 +232,18 @@ namespace
         if (!logsDir.empty() && logsDir.back() != '/' && logsDir.back() != '\\')
             logsDir += '/';
         std::string const fileName = logsDir + "walktest_gaps.csv";
+        static char const* const header = "unix_time,test,zone,label,bot_name,hop,map,ax,ay,az,bx,by,bz,flat,dz,max_step,max_down,"
+            "max_slope_deg,no_floor,two_layers,los,mesh_path,slope_2yd_deg,total_drop,steepest_descent_deg,verdict";
+        // A file from an older build has other columns: it is kept under a dated name, and a new one started.
+        {
+            std::ifstream old(fileName);
+            std::string first;
+            if (old.good() && std::getline(old, first) && !first.empty() && first.back() == '\r')
+                first.pop_back();
+            old.close();
+            if (!first.empty() && first != header)
+                std::rename(fileName.c_str(), (logsDir + "walktest_gaps_" + std::to_string(static_cast<unsigned long long>(time(nullptr))) + ".csv").c_str());
+        }
         bool const fresh = !std::ifstream(fileName).good();
         std::ofstream& file = GapFile();
         if (file.is_open())
@@ -244,7 +256,7 @@ namespace
             return;
         }
         if (fresh)
-            file << "unix_time,test,zone,label,bot_name,hop,map,ax,ay,az,bx,by,bz,flat,dz,max_step,max_down,max_slope_deg,no_floor,two_layers,los,mesh_path,verdict\n";
+            file << header << '\n';
         sLog.outString("TRAVELWALKTEST gap file: %s", fileName.c_str());
     }
 
@@ -280,6 +292,10 @@ namespace
         float const flat = std::sqrt((bx - ax) * (bx - ax) + (by - ay) * (by - ay));
         uint32 const samples = std::max<uint32>(1, static_cast<uint32>(std::ceil(flat / kGapStepYards)));
         float last = az, lastX = ax, lastY = ay, maxStep = 0.0f, maxDown = 0.0f, maxSlope = 0.0f;
+        // On a 2 yd base (one sample pair): a staircase reads above 52 degrees on the quarter-yard
+        // samples (a 0.32 yd step over 0.25 yd) but not here, so the slope verdict uses these.
+        // The quarter-yard figure (maxSlope) still decides step against ramp. (wow review)
+        float pairSlope = 0.0f, totalDrop = 0.0f, steepestDescent = 0.0f;
         uint32 noFloor = 0, twoLayers = 0;
         for (uint32 i = 1; i <= samples; ++i)
         {
@@ -322,6 +338,12 @@ namespace
             }
             else if (pairFlat > 0.01f)
                 maxSlope = std::max(maxSlope, std::atan2(std::max(rise, 0.0f), pairFlat) * 57.29578f);
+            if (pairFlat > 0.01f)
+            {
+                pairSlope = std::max(pairSlope, std::atan2(std::max(rise, 0.0f), pairFlat) * 57.29578f);
+                steepestDescent = std::max(steepestDescent, std::atan2(std::max(last - floor, 0.0f), pairFlat) * 57.29578f);
+            }
+            totalDrop += std::max(last - floor, 0.0f);
             maxDown = std::max(maxDown, last - floor);
             last = floor;
             lastX = x;
@@ -334,15 +356,16 @@ namespace
             : noFloor ? "no floor under part of the line"
             : maxStep > kClimbYards ? "a step up taller than the mesh climbs (ledge or wall)"
             : !los ? "line of sight blocked"
-            : maxSlope > kPlayerSlopeDeg ? "too steep for a player (ground over 52 degrees)"
+            : pairSlope > kPlayerSlopeDeg ? "too steep for a player (ground over 52 degrees)"
             : maxDown > kSafeDropYards ? "a drop too far to jump down (fall damage)"
             : "jump candidate: walkable on the collision data, no mesh path";
         std::string label = test.pair.label, zone = test.pair.zone;
         std::replace(label.begin(), label.end(), ',', ';');
         std::replace(zone.begin(), zone.end(), ',', ';');
-        char numbers[300];
-        snprintf(numbers, sizeof(numbers), "%u,%u,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.0f,%u,%u,%s,%s", test.hops, bot->GetMapId(),
-            ax, ay, az, bx, by, bz, flat, bz - az, maxStep, maxDown, maxSlope, noFloor, twoLayers, los ? "yes" : "no", meshPath ? "yes" : "no");
+        char numbers[360];
+        snprintf(numbers, sizeof(numbers), "%u,%u,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.1f,%.0f,%u,%u,%s,%s,%.0f,%.1f,%.0f", test.hops, bot->GetMapId(),
+            ax, ay, az, bx, by, bz, flat, bz - az, maxStep, maxDown, maxSlope, noFloor, twoLayers, los ? "yes" : "no", meshPath ? "yes" : "no",
+            pairSlope, totalDrop, steepestDescent);
         file << static_cast<unsigned long long>(time(nullptr)) << ',' << test.id << ',' << zone << ',' << label << ','
             << test.botName << ',' << numbers << ',' << verdict << '\n';
         file.flush();
