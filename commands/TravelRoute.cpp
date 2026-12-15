@@ -97,7 +97,7 @@ bool HandleTravelRoute(ChatHandler* handler, char const* args)
         sinceShown = 0.0f;
     }
     float const endGap = points.empty() ? a.distance(b) : points.back().point.distance(b);
-    snprintf(line, sizeof(line), "end: %.0f yd long, path end %.0f yd from B%s", length, endGap, points.empty() ? " (no path)" : "");
+    snprintf(line, sizeof(line), "end: route %.0f yd long (non-walk legs counted straight), planned with no bot (no faction, level or gold limits), path end %.0f yd from B%s", length, endGap, points.empty() ? " (no path)" : "");
     Say(handler, line);
     return true;
 }
