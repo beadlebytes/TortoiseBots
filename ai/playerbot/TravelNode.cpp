@@ -4332,6 +4332,14 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
         uint32 bigRefusals = 0, coveredGaps = 0;
         uint32 longWay = 0, probes = 0, noWalk = 0, walkTooLong = 0, shortcuts = 0, notProbed = 0;
         uint32 provedLinked = 0, provedCovered = 0, provedRefused = 0;
+        // One line for each proved pair the pass refuses: a bot walked it, so the reason is worth reading.
+        auto provedRefusal = [&](Pair const& pair, char const* why)
+        {
+            if (pair.proved)
+                sLog.outString("TRAVELSHORTCUT map=%u proved pair refused: [%s / %s] and [%s / %s] straight=%.0f why=%s",
+                    mapNodes.first, nodes[pair.a]->getName().c_str(), nodes[pair.a]->getPosition()->GetAreaName(true, true).c_str(),
+                    nodes[pair.b]->getName().c_str(), nodes[pair.b]->getPosition()->GetAreaName(true, true).c_str(), pair.straight, why);
+        };
         float savedYards = 0.0f;
         for (Pair const& pair : pairs)
         {
@@ -4353,11 +4361,13 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             ++longWay;
             if (sendsAway[pair.a] || sendsAway[pair.b])
             {
+                provedRefusal(pair, "a door, portal, lift, vehicle or placeholder node");
                 ++sendsAwayPairs;
                 continue;
             }
             if (probes >= kMaxProbes || (WorldTimer::getMSTime() - startedMs) / 1000 >= kMaxSeconds)
             {
+                provedRefusal(pair, "not asked (limit of asks or seconds)");
                 ++notProbed;
                 continue;
             }
@@ -4369,6 +4379,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             bool const walkBack = walkThere && ProbeTravelWalkLink(to, from, back);
             if (!walkThere || !walkBack)
             {
+                provedRefusal(pair, walkThere ? "the navmesh walk back failed" : "the navmesh walk there failed");
                 ++noWalk;
                 // The big gaps that stay open are worth a line: how far the navmesh got.
                 float const detour = graphWalk(pair.a, pair.b, kFar);
@@ -4392,6 +4403,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             float const whole = graphWalk(pair.a, pair.b, kFar);
             if (walked * (pair.proved ? kProvedWorse : 2.0f) > whole)
             {
+                provedRefusal(pair, "the navmesh walk is too long against the graph");
                 ++walkTooLong;
                 continue;
             }
@@ -4405,6 +4417,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                         swimBack += back[n - 1].distance(back[n]);
                 if (std::max(swim, swimBack) > kMaxSwim)
                 {
+                    provedRefusal(pair, "too much swimming");
                     ++swimRefusals;
                     continue;
                 }
@@ -4421,6 +4434,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 }
                 if (nearDoor)
                 {
+                    provedRefusal(pair, "the walk passes a door or portal node");
                     ++doorRefusals;
                     continue;
                 }
