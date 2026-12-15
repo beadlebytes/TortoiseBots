@@ -146,6 +146,17 @@ namespace
     // the factor too), a bot with the movespeed cheat, and while it is in water on a moving spline
     // (DungeonRun::SpeedChangeWaits). Swimming keeps the bot's own rate: the movement code resets it
     // on every swim move, so swim legs run at 1x (wow review).
+    // A time limit at the walk speed. Not the limit divided by the speed: planning, mounting and
+    // the pauses between moves take real time, so a bot at 2x covered ground only 1.7 times as
+    // fast (10.5 against 6.3 yd/s, median, speed ramp 2026-12-15) and 2x had twice the "out of
+    // time" failures of 1x. Half the limit is kept whole and the other half divided by the speed,
+    // and never under kScaledFloorMs.
+    uint32 ScaledMs(uint32 atRunSpeed)
+    {
+        float const factor = std::max(1.0f, WalkSpeed());
+        return std::max<uint32>(kScaledFloorMs, static_cast<uint32>(atRunSpeed * (0.5f + 0.5f / factor)));
+    }
+
     void ApplySpeed(Test& test, ::Player* bot)
     {
         float const factor = WalkSpeed();
@@ -527,7 +538,7 @@ namespace
     {
         float const straight = std::sqrt((pair.ax - pair.bx) * (pair.ax - pair.bx) + (pair.ay - pair.by) * (pair.ay - pair.by));
         uint32 const atRunSpeed = std::max<uint32>(kMinTestMs, static_cast<uint32>(3.0f * straight / kRunYardsPerSecond * 1000.0f));
-        return std::max<uint32>(kScaledFloorMs, static_cast<uint32>(atRunSpeed / WalkSpeed()));
+        return ScaledMs(atRunSpeed);
     }
 
     // The next leg of a chain, on the same bot. After an arrival the bot walks on from where it
@@ -861,7 +872,7 @@ namespace
             test.bestLeft = leftNow;
             test.bestMs = now;
         }
-        uint32 const noProgressMs = std::max<uint32>(kScaledFloorMs, static_cast<uint32>(kNoProgressMs / WalkSpeed()));
+        uint32 const noProgressMs = ScaledMs(kNoProgressMs);
         bool const noProgress = now - test.bestMs >= noProgressMs;
         float const mx = bot->GetPositionX() - test.markX, my = bot->GetPositionY() - test.markY;
         if (!noProgress && mx * mx + my * my >= kMovedYards * kMovedYards)
