@@ -238,7 +238,7 @@ namespace
             float const high = floorAt(x, y, std::max(lineZ, last) + kHighSearch);
             bool const lowFound = low > -5000.0f, highFound = high > -5000.0f;
             if (lowFound && highFound && high - low > kClimbYards && std::fabs(low - last) > 1.0f)
-                ++twoLayers; // a higher surface too: a ledge above, or a roof over a corridor
+                ++twoLayers; // the floor changes here and another surface is over 1.8 yd above it (not "has a roof")
             float const floor = lowFound ? low : high;
             if (floor < -5000.0f)
             {
