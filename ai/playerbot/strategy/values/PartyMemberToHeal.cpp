@@ -303,16 +303,12 @@ Unit* PartyMemberToHeal::Calculate()
         auto const incoming = incomingHeals.find(target->GetObjectGuid());
         uint32 const creditedHealth = HealthWithIncoming(target->GetHealth(), target->GetMaxHealth(),
             incoming == incomingHeals.end() ? 0 : incoming->second, sPlayerbotAIConfig.lowHealth);
-        bool inSight = false;
-        {
-            static uint16_t profSightSlot = 0;
-            ai::turnprof::SectionScope profSight(profSightSlot, "heal pick line of sight");
-            inSight = sServerFacade.IsWithinLOSInMap(bot, target);
-        }
+        // Line of sight is tested last, only for a candidate that will be kept: the two refusals
+        // below read health alone, and nearly every candidate is at full health.
         HealingCandidate candidate{target->GetObjectGuid().GetRawValue(), creditedHealth,
             target->GetMaxHealth(), preHealing ? getIncomingdamage(target) : 0,
             tank, pet, false,
-            inSight};
+            false};
         candidate.hunted = huntOn && HuntedByGatedUnit(target);
         if (!NeedsPartyHealing(candidate, bands))
             return;
@@ -321,8 +317,15 @@ Unit* PartyMemberToHeal::Calculate()
         // reserve classifies the candidate on the same effective health triage does, never on raw health.
         if (HealReserveRefusesTopUp(ai, bot, target, PredictedHealHealth(candidate)))
             return;
-        if (targets.emplace(candidate.guid, target).second)
-            candidates.push_back(candidate);
+        if (targets.find(candidate.guid) != targets.end())
+            return;
+        {
+            static uint16_t profSightSlot = 0;
+            ai::turnprof::SectionScope profSight(profSightSlot, "heal pick line of sight");
+            candidate.inLos = sServerFacade.IsWithinLOSInMap(bot, target);
+        }
+        targets.emplace(candidate.guid, target);
+        candidates.push_back(candidate);
     };
 
     // A focus-heal list must not leak into opportunistic NPC, pet or selection healing.
