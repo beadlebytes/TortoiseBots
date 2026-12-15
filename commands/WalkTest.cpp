@@ -739,6 +739,23 @@ namespace
     }
 } // namespace
 
+// For the temporary teleport watch (WalkTestWatch.cpp).
+bool WalkTestLandingOf(ObjectGuid bot, uint32& mapId, float& ax, float& ay)
+{
+    Run& run = TheRun();
+    if (!run.active)
+        return false;
+    for (Test const& test : run.tests)
+        if (test.bot == bot && test.stage == Stage::Landing)
+        {
+            mapId = test.pair.mapId;
+            ax = test.pair.ax;
+            ay = test.pair.ay;
+            return true;
+        }
+    return false;
+}
+
 void UpdateWalkTest(uint32_t diff)
 {
     Run& run = TheRun();

@@ -38,6 +38,7 @@
 #include "RangedShotAdapter.h"
 
 namespace TortoiseBots {
+void RegisterWalkTestTeleportWatch(); // commands/WalkTestWatch.cpp, temporary diagnostic
 
 void RegisterScripts()
 {
@@ -71,6 +72,8 @@ void RegisterScripts()
     new CombatMonitorCastAdapter();
     // The wedged rescue's shot count (runtime/RangedShotLedger.h): the authoritative evidence a ranged bot fired.
     new RangedShotAdapter();
+    // DIAGNOSTIC, temporary: who teleports a walk-test bot while it lands (commands/WalkTestWatch.cpp).
+    RegisterWalkTestTeleportWatch();
 }
 
 } // namespace TortoiseBots
