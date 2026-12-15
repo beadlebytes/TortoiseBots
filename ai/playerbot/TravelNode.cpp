@@ -1936,14 +1936,15 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
 
             // No short cut through a dungeon. A route between two points outside may not step onto
             // a dungeon map that neither end is on: the walk test's bot went Goldshire to Stormwind
-            // City by the Stormwind Vault door (2026-12-14). The refusal depends on the goal.
+            // City by the Stormwind Vault door (2026-12-14). Not counted as a goal-dependent refusal:
+            // for one start node it is the same for every goal outside a dungeon, and the caller
+            // does not use the known-reach skip for a goal inside one.
             if (linkNode->GetMapId() != currentNode->dataNode->GetMapId() && linkNode->GetMapId() != goal->GetMapId() &&
                 linkNode->GetMapId() != start->GetMapId())
             {
                 MapEntry const* linkMap = linkNode->getPosition()->getMapEntry();
                 if (linkMap && linkMap->IsDungeon())
                 {
-                    ++goalDependentRefusals;
                     static uint16_t profDungeonSlot = 0;
                     ai::turnprof::SectionScope profCount(profDungeonSlot, "count node search dungeon link refused");
                     continue;
@@ -2223,7 +2224,10 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
 
             float maxStartDistance = startNode->IsTransport() ? 20.0f : TRAVEL_WALK_LEG_REACH_YD;
 
-            if (!transportEntry)
+            // Not for a goal inside a dungeon: a search for one may enter that dungeon, which the
+            // stored searches for other goals were refused (see the dungeon link rule in getRoute).
+            MapEntry const* endMap = endNode->getPosition()->getMapEntry();
+            if (!transportEntry && !(endMap && endMap->IsDungeon()))
             {
                 auto const known = knownReach.find(startNode);
                 if (known != knownReach.end() && !known->second.count(endNode))
