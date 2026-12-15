@@ -68,6 +68,9 @@ namespace
     constexpr float kMovedYards = 3.0f;       // less than this in kStuckMs is "stuck"
     constexpr uint32 kStuckMs = 20000;
     constexpr uint32 kSettleMs = 30000;       // a teleport that has not landed by then failed
+    constexpr uint32 kFarSettleMs = 120000;   // the same for a teleport to another map: with 250 bots
+                                              // borrowed at once a far teleport waits for the bot's
+                                              // next turn to be acknowledged (Redridge, 2026-12-14)
     constexpr float kHopYards = 50.0f;
     constexpr uint32 kMaxHops = 5;
     constexpr uint32 kMinTestMs = 120000;
@@ -101,6 +104,7 @@ namespace
         float yards = 0;
         uint32 hops = 0;
         bool hopLanding = false;
+        bool farTeleport = false;                    // the teleport to A changes map
         bool castLogged = false;
         std::vector<std::pair<float, float>> stuckAt; // where this leg's hops left from
         uint32 id = 0;                               // number of the test in this run, for the trail file
@@ -248,10 +252,15 @@ namespace
     }
 
     // A pool bot that nothing else is using right now.
-    ::Player* BorrowBot(Run const& run)
+    // A free bot, one already on mapId if there is one (no far teleport then).
+    ::Player* BorrowBot(Run const& run, uint32 mapId)
     {
-        for (::Player* bot : BotManager::Instance().GetAllBots())
+        std::vector<::Player*> const bots = BotManager::Instance().GetAllBots();
+        for (int pass = 0; pass < 2; ++pass)
+        for (::Player* bot : bots)
         {
+            if (bot && pass == 0 && bot->GetMapId() != mapId)
+                continue;
             if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsInCombat() || bot->GetGroup() || bot->InBattleGround() ||
                 bot->IsTaxiFlying() || bot->IsBeingTeleported() || bot->IsGameMaster())
                 continue;
@@ -302,10 +311,11 @@ namespace
         test.yards = 0;
         test.hopLanding = false;
         test.castLogged = false;
+        test.farTeleport = bot->GetMapId() != test.pair.mapId;
         test.stuckAt.clear();
         test.startedMs = test.stageSinceMs = test.markMs = now;
         test.allowedMs = AllowedMs(test.pair);
-        if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kSettleMs + 60000)) // longer, for this leg
+        if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kFarSettleMs + kSettleMs + 60000)) // longer, for this leg
         {
             sLog.outString("TRAVELWALKTEST chain cut zone=[%s] group=[%s] at label=[%s]: the hold on the bot was lost; %u later legs not run bot=%s",
                 test.pair.zone.c_str(), test.pair.group.c_str(), test.pair.label.c_str(), static_cast<uint32>(test.rest.size()), test.botName.c_str());
@@ -337,7 +347,7 @@ namespace
     bool StartTest(Run& run, std::deque<Pair> const& chain)
     {
         Pair const& pair = chain.front();
-        ::Player* bot = BorrowBot(run);
+        ::Player* bot = BorrowBot(run, pair.mapId);
         if (!bot)
             return false;
         float const straight = std::sqrt((pair.ax - pair.bx) * (pair.ax - pair.bx) + (pair.ay - pair.by) * (pair.ay - pair.by));
@@ -350,11 +360,12 @@ namespace
         test.oy = bot->GetPositionY();
         test.oz = bot->GetPositionZ();
         test.oo = bot->GetOrientation();
+        test.farTeleport = bot->GetMapId() != pair.mapId;
         test.startedMs = test.stageSinceMs = WorldTimer::getMSTime();
         test.id = ++run.testsStarted;
         test.allowedMs = AllowedMs(pair);
         test.rest.assign(chain.begin() + 1, chain.end());
-        if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kSettleMs + 60000))
+        if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kFarSettleMs + kSettleMs + 60000))
         {
             run.passedOver.push_back(bot->GetGUIDLow()); // another bot is tried on the next check
             return false;
@@ -468,7 +479,7 @@ namespace
         if (!bot)
         {
             // Mid far teleport the bot is out of the world for a moment; only a long absence ends the test.
-            if (now - test.stageSinceMs > kSettleMs)
+            if (now - test.stageSinceMs > (test.farTeleport && test.stage == Stage::Landing ? kFarSettleMs : kSettleMs))
                 drop("failed", "the bot left the world");
             return;
         }
@@ -484,13 +495,20 @@ namespace
                 bot->GetDistance2d(test.pair.ax, test.pair.ay) < 40.0f;
             if (!landed)
             {
-                if (now - test.stageSinceMs > kSettleMs)
+                if (now - test.stageSinceMs > (test.farTeleport ? kFarSettleMs : kSettleMs))
+                {
+                    sLog.outString("TRAVELWALKTEST landing missed label=[%s]: bot=%s on map %u (A on map %u), %.0f yd from A, being teleported=%s, in world=%s, far teleport=%s",
+                        test.pair.label.c_str(), test.botName.c_str(), bot->GetMapId(), test.pair.mapId,
+                        bot->GetMapId() == test.pair.mapId ? bot->GetDistance2d(test.pair.ax, test.pair.ay) : -1.0f,
+                        bot->IsBeingTeleported() ? "yes" : "no", bot->IsInWorld() ? "yes" : "no", test.farTeleport ? "yes" : "no");
                     drop("failed", "the teleport to A did not land");
+                }
                 return;
             }
             GiveTarget(ai, test.pair);
             test.stage = Stage::Walking;
             test.stageSinceMs = test.markMs = now;
+            test.startedMs = now; // the time allowed counts from the landing, however long the teleport took
             test.lastX = test.markX = bot->GetPositionX();
             test.lastY = test.markY = bot->GetPositionY();
             test.lastZ = bot->GetPositionZ();
