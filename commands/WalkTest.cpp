@@ -41,6 +41,7 @@
 #include "../ai/playerbot/TravelNode.h"
 #include "../ai/playerbot/WorldPosition.h"
 #include "../ai/playerbot/strategy/AiObjectContext.h"
+#include "../ai/playerbot/strategy/values/LastMovementValue.h"
 #include "Chat.h"
 #include "Config/Config.h"
 #include "Log.h"
@@ -196,6 +197,16 @@ namespace
         return ai && ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target")->Get() : nullptr;
     }
 
+    // Drops the bot's remembered path. A pool bot with no player near skips along that path by
+    // teleports (MovementAction::MinimalMove), so a path from before a teleport sends it straight
+    // back near where it was (2026-12-15: 24 of 24 overridden landings, and silent give-backs).
+    // Called before every teleport the test makes.
+    void ForgetLastPath(PlayerbotAI* ai)
+    {
+        if (ai && ai->GetAiObjectContext())
+            ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get().clear();
+    }
+
     void GiveTarget(PlayerbotAI* ai, Pair const& pair)
     {
         ai::TravelTarget* target = TravelTargetOf(ai);
@@ -219,6 +230,7 @@ namespace
             {
                 if (ai::TravelTarget* target = TravelTargetOf(ai))
                     sTravelMgr.SetNullTravelTarget(target);
+                ForgetLastPath(ai);
                 ai->ResetStrategies();
             }
             bot->SetGameMaster(false);
@@ -341,6 +353,7 @@ namespace
         }
         if (ai::TravelTarget* target = TravelTargetOf(ai))
             sTravelMgr.SetNullTravelTarget(target);
+        ForgetLastPath(ai);
         if (!bot->TeleportTo(test.pair.mapId, test.pair.ax, test.pair.ay, StartHeight(test.pair), bot->GetOrientation(), 0))
         {
             sLog.outString("TRAVELWALKTEST chain cut zone=[%s] group=[%s] at label=[%s]: the teleport to its A was refused; %u later legs not run bot=%s",
@@ -389,6 +402,7 @@ namespace
         ai->ChangeStrategy("+passive", BotState::BOT_STATE_REACTION);
         if (ai::TravelTarget* target = TravelTargetOf(ai))
             sTravelMgr.SetNullTravelTarget(target);
+        ForgetLastPath(ai);
         bot->SetGameMaster(true); // creatures ignore it; taken off again in GiveBack
         // A bot fresh from a fight, or mid cast, did not take the teleport in the chains run.
         bot->InterruptNonMeleeSpells(false);
@@ -469,6 +483,7 @@ namespace
             test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, test.hops, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
             here.distance(goal), bot->IsInWater() ? "yes" : "no", bot->IsMoving() ? "yes" : "no", how, x, y, z, test.botName.c_str());
         Trail(test, bot, "stuck", WorldTimer::getMSTime());
+        ForgetLastPath(PlayerbotAIStorage::Instance().GetAI(bot));
         bot->NearTeleportTo(x, y, z, bot->GetOrientation());
         test.hopLanding = true; // the next sight of the bot is where the hop put it
         return true;
@@ -522,6 +537,7 @@ namespace
                     test.landingRetries);
                 test.farTeleport = bot->GetMapId() != test.pair.mapId;
                 test.stageSinceMs = now;
+                ForgetLastPath(PlayerbotAIStorage::Instance().GetAI(bot));
                 if (bot->TeleportTo(test.pair.mapId, test.pair.ax, test.pair.ay, StartHeight(test.pair), bot->GetOrientation(), 0))
                     return;
             }
