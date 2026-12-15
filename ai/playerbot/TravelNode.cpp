@@ -4599,7 +4599,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
 // LogsDir/travel_navgraph_map<N>.csv lists the nodes and links for a later save. The area is
 // "map minX maxX minY maxY" in world coordinates. Round 1 linked every pair of a cluster: 2,677
 // entrances, 199,927 walks asked, 86% not whole, stopped at 15 min (2026-12-15).
-uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
+uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, std::unordered_map<TravelNode*, uint32>* saveIds = nullptr)
 {
     // From aiplayerbot.conf like every bot setting (read here, not as a PlayerbotAIConfig member, so
     // the header and its rebuild stay out of it); mangosd.conf as a fallback.
@@ -4998,6 +4998,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
         fprintf(file, "kind,a,ax,ay,az,b,bx,by,bz,straight,walked,points\n");
     }
     uint32 made = 0;
+    std::vector<std::pair<TravelNode*, TravelNode*>> madeLinks; // in the order made, for a save
     for (Link const& link : links)
     {
         standIn(link.a);
@@ -5027,6 +5028,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
             path->setComplete(true);
             sTravelInMemoryLinksMade = true;
             from->setLinked(true); // a later save of these rows must not write linked = 0
+            madeLinks.emplace_back(from, to);
             ++made;
             any = true;
         }
@@ -5038,10 +5040,12 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
     // A node made for a link that then was not made (two entrances within 5 yd became one node)
     // would be a dead end for a bot that starts or ends nearest to it: taken out again.
     uint32 orphans = 0;
+    std::vector<TravelNode*> kept; // the made nodes left in the graph (the others are deleted)
     for (TravelNode* node : created)
     {
         if (!node->getLinks()->empty())
         {
+            kept.push_back(node);
             if (file)
                 fprintf(file, "node,\"%s\",%.1f,%.1f,%.1f,,,,,,,\n", node->getName().c_str(), node->getPosition()->getX(), node->getPosition()->getY(),
                     node->getPosition()->getZ());
@@ -5059,6 +5063,109 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
         std::accumulate(pieceArea.begin(), pieceArea.end(), 0.0), (uint32)pieceArea.size(), entranceCount,
         (uint32)members.size() - entranceCount, nodesOffMainland, asked, (uint32)links.size(), noWalk, tooLong, climbs, newNodes, orphans, standIns, made,
         WorldTimer::getMSTime() - startedMs, outOfTime ? " (stopped at the time limit)" : "", fileName.c_str());
+
+    // AiPlayerbot.TravelGraphBridge = 5: the area's new nodes and links are also written to the world
+    // database, as new rows only, in one transaction (Wetlands, 2026-12-15: the generated graph took
+    // the zone from 88% to 97% of walks, where the saved graph has no node within 280 to 500 yd of
+    // the basin's way north). New node ids follow the store's highest. Every row is listed in
+    // LogsDir/travel_navgraph_saved_<date>.csv, the undo list: "node,<id>" rows from
+    // ai_playerbot_travelnode, "link,<id>,<to id>" rows from _link and _path.
+    if (saveIds && made)
+    {
+        if (saveIds->empty())
+        {
+            sLog.outError("TRAVELNAVGRAPH nothing is saved: no node ids were loaded from the store. The links are in memory for this run only.");
+            return made;
+        }
+        uint32 nextId = 0;
+        if (auto result = WorldDatabase.Query("SELECT MAX(`id`) FROM `ai_playerbot_travelnode`"))
+            nextId = result->Fetch()[0].GetUInt32() + 1;
+        if (!nextId)
+        {
+            sLog.outError("TRAVELNAVGRAPH nothing is saved: the node table's highest id could not be read.");
+            return made;
+        }
+        std::set<std::pair<uint32, uint32>> storedKeys;
+        if (auto result = WorldDatabase.Query("SELECT DISTINCT `node_id`, `to_node_id` FROM `ai_playerbot_travelnode_link`"))
+        {
+            do
+            {
+                Field* fields = result->Fetch();
+                storedKeys.insert({ fields[0].GetUInt32(), fields[1].GetUInt32() });
+            } while (result->NextRow());
+        }
+        if (!WorldDatabase.BeginTransaction())
+        {
+            sLog.outError("TRAVELNAVGRAPH nothing is saved: a transaction is already open on this thread.");
+            return made;
+        }
+        std::vector<std::string> undo;
+        std::unordered_map<TravelNode*, uint32> newIds;
+        uint32 nodeRows = 0, linkRows = 0, pointRows = 0, skipped = 0;
+        for (TravelNode* node : kept)
+        {
+            uint32 const id = nextId++;
+            std::string name = node->getName();
+            name.erase(std::remove(name.begin(), name.end(), '\''), name.end());
+            WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode` (`id`, `name`, `map_id`, `x`, `y`, `z`, `linked`) VALUES ('%u', '%s', '%u', '%f', '%f', '%f', '1')",
+                id, name.c_str(), node->GetMapId(), node->getPosition()->getX(), node->getPosition()->getY(), node->getPosition()->getZ());
+            newIds[node] = id;
+            undo.push_back("node," + std::to_string(id));
+            ++nodeRows;
+        }
+        auto idOf = [&](TravelNode* node) -> uint32
+        {
+            auto found = newIds.find(node);
+            if (found != newIds.end())
+                return found->second;
+            auto old = saveIds->find(node);
+            return old != saveIds->end() ? old->second : 0;
+        };
+        for (auto const& [from, to] : madeLinks)
+        {
+            uint32 const fromId = idOf(from), toId = idOf(to);
+            if (!fromId || !toId || fromId == toId || !storedKeys.insert({ fromId, toId }).second)
+            {
+                ++skipped; // a node with no store id, or the store already has this key
+                continue;
+            }
+            TravelNodePath* path = from->getPathTo(to);
+            std::vector<uint8> const levels = path->getMaxLevelCreature();
+            WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_link` (`node_id`, `to_node_id`, `type`, `object`, `distance`, `swim_distance`, `extra_cost`, `calculated`, `max_creature_0`, `max_creature_1`, `max_creature_2`) VALUES ('%u', '%u', '1', '0', '%f', '%f', '%f', '1', '%u', '%u', '%u')",
+                fromId, toId, path->getDistance(), path->getSwimDistance(), path->getExtraCost(), (uint32)levels[0], (uint32)levels[1], (uint32)levels[2]);
+            std::vector<WorldPosition> const saved = path->getPath();
+            for (uint32 nr = 0; nr < saved.size(); ++nr)
+                WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_path` (`node_id`, `to_node_id`, `nr`, `map_id`, `x`, `y`, `z`) VALUES ('%u', '%u', '%u', '%u', '%f', '%f', '%f')",
+                    fromId, toId, nr, saved[nr].GetMapId(), saved[nr].getX(), saved[nr].getY(), saved[nr].getZ());
+            undo.push_back("link," + std::to_string(fromId) + "," + std::to_string(toId));
+            ++linkRows;
+            pointRows += static_cast<uint32>(saved.size());
+        }
+        if (!WorldDatabase.CommitTransaction())
+        {
+            sLog.outError("TRAVELNAVGRAPH NOT saved: the transaction was rolled back (see the SQL error above). The links are in memory for this run only.");
+            return made;
+        }
+        for (auto const& [node, id] : newIds)
+            (*saveIds)[node] = id;
+        char day[16];
+        time_t const now = time(nullptr);
+        strftime(day, sizeof(day), "%Y-%m-%d", localtime(&now));
+        std::string const undoName = logsDir + "travel_navgraph_saved_" + day + ".csv";
+        if (FILE* undoFile = fopen(undoName.c_str(), "a"))
+        {
+            fseek(undoFile, 0, SEEK_END);
+            if (ftell(undoFile) == 0)
+                fprintf(undoFile, "kind,id,to_id\n");
+            for (std::string const& line : undo)
+                fprintf(undoFile, "%s\n", line.c_str());
+            fclose(undoFile);
+        }
+        else
+            sLog.outError("TRAVELNAVGRAPH the undo list %s could not be written; the rows are the nodes with id %u and up and their links", undoName.c_str(), nextId - nodeRows);
+        sLog.outString("TRAVELNAVGRAPH SAVED %u node rows, %u link rows and %u path points (%u links not saved: no store id or already stored); undo list %s. "
+            "Set AiPlayerbot.TravelGraphBridge back to 0.", nodeRows, linkRows, pointRows, skipped, undoName.c_str());
+    }
     return made;
 }
 
@@ -6385,6 +6492,18 @@ void TravelNodeMap::generateAll()
 
     // 3 = make and save the shortcuts (the bridge pass then runs as a dry run after them).
     // 4 = make the pairs of the proved links file that pass, in memory for this run only.
+    // 5 = generate the navmesh graph of AiPlayerbot.TravelNavGraphArea and save its new nodes and
+    //     links (new rows only, undo list in LogsDir); no shortcut or bridge pass.
+    if (sPlayerbotAIConfig.travelGraphBridge == 5)
+    {
+        if (GenerateNavGraphInMemory(*this, hasToSave, &storeIds))
+        {
+            for (auto& node : GetNodes())
+                node->clearRoutes();
+            for (auto& node : GetNodes())
+                node->hasRouteTo(node);
+        }
+    }
     if (sPlayerbotAIConfig.travelGraphBridge == 1 || sPlayerbotAIConfig.travelGraphBridge == 3 || sPlayerbotAIConfig.travelGraphBridge == 4)
     {
         // Before the bridges, so it sees the graph as stored.

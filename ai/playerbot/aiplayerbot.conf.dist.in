@@ -3128,6 +3128,16 @@ AiPlayerbot.GenerateTravelNodes = 1
 # undo list in LogsDir/travel_shortcuts_<date>.csv). The bridge pass then runs as
 # a dry run. The log must show "TRAVELSHORTCUT SAVING" near the start: if it
 # does not, this value was not read as 3. Use it for one start, then back to 0.
+#
+# 4 = the navmesh graph of AiPlayerbot.TravelNavGraphArea ("map minX maxX minY
+# maxY") is generated at startup, in memory for this run only (TRAVELNAVGRAPH
+# lines; the node store then refuses to save).
+#
+# 5 = the same, and its new nodes and links ARE WRITTEN TO THE WORLD DATABASE:
+# new rows in ai_playerbot_travelnode, _link and _path, in one transaction.
+# Existing rows are never changed or deleted. Take a database snapshot first.
+# Undo list: LogsDir/travel_navgraph_saved_<date>.csv. The log must show
+# "TRAVELNAVGRAPH SAVED". Use it for one start, then back to 0.
 AiPlayerbot.TravelGraphBridge = 0
 
 # Road waypoint check. The path of a tab-separated file of places that might become
