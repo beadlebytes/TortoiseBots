@@ -127,6 +127,7 @@ namespace
         float trailX = 0, trailY = 0;
         uint32 trailMs = 0;
         float appliedRun = 0;                        // the run rate this test last set (WalkSpeed)
+        uint32 lookMs = 0;                           // the last walking look, for the time spent swimming; 0 = none yet
     };
 
     // Walk-test bots run this many times their normal speed (".bot walktest speed", Jeff
@@ -138,14 +139,6 @@ namespace
         return factor;
     }
 
-    // Keeps a walking bot at WalkSpeed times its own run and walk rate, the way the commander's run speed
-    // does (Commander.cpp ApplyBotSpeed): UpdateSpeed forced, so no client ack and no read-modify-write,
-    // the bot's own base and auras times the factor, so it cannot compound. Mounting and auras reset it,
-    // so it is checked at every look against the rate it last set. Left alone (and put back if it was
-    // set): on a transport or a flight (their timing), a slowed bot (UpdateSpeed scales the slow by
-    // the factor too), a bot with the movespeed cheat, and while it is in water on a moving spline
-    // (DungeonRun::SpeedChangeWaits). Swimming keeps the bot's own rate: the movement code resets it
-    // on every swim move, so swim legs run at 1x (wow review).
     // A time limit at the walk speed. Not the limit divided by the speed: planning, mounting and
     // the pauses between moves take real time, so a bot at 2x covered ground only 1.7 times as
     // fast (10.5 against 6.3 yd/s, median, speed ramp 2026-12-15) and 2x had twice the "out of
@@ -157,6 +150,27 @@ namespace
         return std::max<uint32>(kScaledFloorMs, static_cast<uint32>(atRunSpeed * (0.5f + 0.5f / factor)));
     }
 
+    // Swimming keeps the bot's own rate (ApplySpeed), so time in the water is charged at the
+    // limits' own share: each look in the water adds (1 - share) of the time since the last look
+    // to the time allowed. Arathi at 3x (2026-12-15): 11 of 21 failures started at an underwater
+    // spawn and ran out of time swimming at 1x.
+    void CreditSwimTime(Test& test, ::Player* bot, uint32 now)
+    {
+        float const factor = std::max(1.0f, WalkSpeed());
+        bool const inWater = bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING);
+        if (factor > 1.0f && inWater && test.lookMs && now > test.lookMs)
+            test.allowedMs += static_cast<uint32>((now - test.lookMs) * (0.5f - 0.5f / factor));
+        test.lookMs = now;
+    }
+
+    // Keeps a walking bot at WalkSpeed times its own run and walk rate, the way the commander's run speed
+    // does (Commander.cpp ApplyBotSpeed): UpdateSpeed forced, so no client ack and no read-modify-write,
+    // the bot's own base and auras times the factor, so it cannot compound. Mounting and auras reset it,
+    // so it is checked at every look against the rate it last set. Left alone (and put back if it was
+    // set): on a transport or a flight (their timing), a slowed bot (UpdateSpeed scales the slow by
+    // the factor too), a bot with the movespeed cheat, and while it is in water on a moving spline
+    // (DungeonRun::SpeedChangeWaits). Swimming keeps the bot's own rate: the movement code resets it
+    // on every swim move, so swim legs run at 1x (wow review).
     void ApplySpeed(Test& test, ::Player* bot)
     {
         float const factor = WalkSpeed();
@@ -560,6 +574,7 @@ namespace
         test.startedMs = test.stageSinceMs = test.markMs = now;
         test.bestMs = 0;
         test.allowedMs = AllowedMs(test.pair);
+        test.lookMs = 0;
         if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kFarSettleMs + kSettleMs + 60000)) // longer, for this leg
         {
             sLog.outString("TRAVELWALKTEST chain cut zone=[%s] group=[%s] at label=[%s]: the hold on the bot was lost; %u later legs not run bot=%s",
@@ -613,6 +628,7 @@ namespace
         test.startedMs = test.stageSinceMs = WorldTimer::getMSTime();
         test.id = ++run.testsStarted;
         test.allowedMs = AllowedMs(pair);
+        test.lookMs = 0;
         test.rest.assign(chain.begin() + 1, chain.end());
         if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kFarSettleMs + kSettleMs + 60000))
         {
@@ -786,6 +802,7 @@ namespace
             test.stageSinceMs = test.markMs = now;
             test.bestMs = 0;
             test.startedMs = now; // the time allowed counts from the landing, however long the teleport took
+            test.lookMs = 0;
             test.lastX = test.markX = bot->GetPositionX();
             test.lastY = test.markY = bot->GetPositionY();
             test.lastZ = bot->GetPositionZ();
@@ -800,6 +817,7 @@ namespace
         if (bot->IsInCombat())
             bot->CombatStop(true); // a walker does not fight
         ApplySpeed(test, bot);
+        CreditSwimTime(test, bot, now);
         // The route out of a place with no way on foot is the hearthstone (six legs of the chains
         // run left Stormwind that way). A walker does not hearth: the cast is stopped, said once
         // a leg, and the bot is then stuck where it stands, which the hop deals with.
