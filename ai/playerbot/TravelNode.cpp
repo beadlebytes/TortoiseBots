@@ -4595,7 +4595,14 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
 // later save. The area is "map minX maxX minY maxY" in world coordinates.
 uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending)
 {
-    std::string const area = sConfig.GetStringDefault("AiPlayerbot.TravelNavGraphArea", "");
+    // From aiplayerbot.conf like every bot setting (read here, not as a PlayerbotAIConfig member, so
+    // the header and its rebuild stay out of it); mangosd.conf as a fallback.
+    std::string area;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelNavGraphArea"))
+        if (entry.first == "AiPlayerbot.TravelNavGraphArea")
+            area = entry.second;
+    if (area.empty())
+        area = sConfig.GetStringDefault("AiPlayerbot.TravelNavGraphArea", "");
     if (area.empty())
         return 0;
     if (storeRewritePending)
