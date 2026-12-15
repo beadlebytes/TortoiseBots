@@ -4048,9 +4048,14 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
 // would make the next start generate, crop and rewrite the whole store), one transaction a map,
 // nothing at all when the store is marked for a rewrite, and a list of the rows in
 // logs/travel_shortcuts_<day>.csv to take them out again. Returns the links made.
+// applyOnly (AiPlayerbot.TravelGraphBridge = 4): only the pairs of the proved links file, and each
+// one that passes is made in the graph for this run alone: no DB row, no file. For an A/B run of
+// generated links before any save (Jeff, 2026-12-14).
 uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool save,
-    std::unordered_map<TravelNode*, uint32> const& storeIds, bool storeRewritePending)
+    std::unordered_map<TravelNode*, uint32> const& storeIds, bool storeRewritePending, bool applyOnly)
 {
+    if (applyOnly)
+        save = false;
     constexpr float kMaxSwim = 300.0f;     // as in the bridge pass
     constexpr float kDoorClearance = 30.0f; // a shortcut's path keeps this far from a door or portal node
                                             // (area triggers reach up to about 30 yd)
@@ -4262,6 +4267,8 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             {
                 float const straight = nodes[a]->getPosition()->distance(*nodes[b]->getPosition());
                 bool const proved = provedPairs.count({ a, b }) != 0;
+                if (applyOnly && !proved)
+                    continue;
                 if (straight > 5.0f && (straight <= kNear || proved))
                     pairs.push_back({ straight, a, b, proved });
             }
@@ -4443,6 +4450,25 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                     provedRefusal(pair, "the walk passes a door or portal node");
                     ++doorRefusals;
                     continue;
+                }
+            }
+            if (applyOnly)
+            {
+                // Each direction with its own navmesh path, in memory only.
+                for (int direction = 0; direction < 2; ++direction)
+                {
+                    TravelNode* a = nodes[direction ? pair.b : pair.a];
+                    TravelNode* b = nodes[direction ? pair.a : pair.b];
+                    if (a->hasLinkTo(b))
+                        continue;
+                    TravelNodePath* path = a->setPathTo(b, TravelNodePath(), true);
+                    path->setPath(direction ? back : there);
+                    path->calculateCost(false);
+                    path->setCalculated(true);
+                    path->setComplete(true);
+                    sLog.outString("TRAVELSHORTCUT in memory: [%s] to [%s] distance=%.0f swim=%.0f points=%u", a->getName().c_str(), b->getName().c_str(),
+                        path->getDistance(), path->getSwimDistance(), (uint32)path->getPath().size());
+                    ++madeLinks;
                 }
             }
             if (saveMap)
@@ -5866,10 +5892,12 @@ void TravelNodeMap::generateAll()
         LogTravelRoadCandidates(GetNodes(), sPlayerbotAIConfig.travelRoadCandidateFile);
 
     // 3 = make and save the shortcuts (the bridge pass then runs as a dry run after them).
-    if (sPlayerbotAIConfig.travelGraphBridge == 1 || sPlayerbotAIConfig.travelGraphBridge == 3)
+    // 4 = make the pairs of the proved links file that pass, in memory for this run only.
+    if (sPlayerbotAIConfig.travelGraphBridge == 1 || sPlayerbotAIConfig.travelGraphBridge == 3 || sPlayerbotAIConfig.travelGraphBridge == 4)
     {
         // Before the bridges, so it sees the graph as stored.
-        if (LogTravelShortcutDryRun(GetNodes(), sPlayerbotAIConfig.travelGraphBridge == 3, storeIds, hasToSave))
+        if (LogTravelShortcutDryRun(GetNodes(), sPlayerbotAIConfig.travelGraphBridge == 3, storeIds, hasToSave,
+                sPlayerbotAIConfig.travelGraphBridge == 4))
         {
             for (auto& node : GetNodes())
                 node->clearRoutes();
@@ -5878,7 +5906,7 @@ void TravelNodeMap::generateAll()
         }
     }
 
-    if (sPlayerbotAIConfig.travelGraphBridge >= 1)
+    if (sPlayerbotAIConfig.travelGraphBridge >= 1 && sPlayerbotAIConfig.travelGraphBridge <= 3)
     {
         if (LogTravelBridgeDryRun(GetNodes(), sPlayerbotAIConfig.travelGraphBridge == 2, storeIds, hasToSave))
         {
