@@ -666,7 +666,7 @@ namespace
                 test.pair.zone.c_str(), test.pair.label.c_str(), test.botName.c_str(), test.bestLeft, kNoProgressMs / 1000,
                 bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->IsInWater() ? "yes" : "no");
         if (test.hops >= kMaxHops)
-            return drop("failed", ("stuck again after the last hop" + heightNote).c_str());
+            return drop("failed", ("stuck again after the last hop" + std::string(noProgress ? " (no progress: moving, no nearer B)" : "") + heightNote).c_str());
         if (!Hop(test, bot))
             return drop("failed", "stuck, and no place to hop to");
         test.markMs = now;
