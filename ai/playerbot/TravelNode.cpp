@@ -4153,7 +4153,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
 
         // The walk over the graph from one node to another, given up once it passes the limit.
         std::vector<float> yards(nodes.size());
-        auto graphWalk = [&](uint32 from, uint32 to, float limit)
+        auto walkOver = [&](std::vector<std::vector<Open>> const& links, uint32 from, uint32 to, float limit)
         {
             std::fill(yards.begin(), yards.end(), kFar);
             std::priority_queue<Open, std::vector<Open>, std::greater<Open>> open;
@@ -4169,7 +4169,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                     return top.first;
                 if (top.first > limit)
                     break;
-                for (Open const& link : walk[top.second])
+                for (Open const& link : links[top.second])
                 {
                     float const next = top.first + link.first;
                     if (next < yards[link.second])
@@ -4182,7 +4182,11 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             return kFar;
         };
 
-        uint32 bigRefusals = 0;
+        auto graphWalk = [&](uint32 from, uint32 to, float limit) { return walkOver(walk, from, to, limit); };
+        // The graph as stored, without this pass's shortcuts: to say which big gaps an earlier
+        // shortcut closed, so that no line for a pair does not read as a gap left open.
+        std::vector<std::vector<Open>> const stored = walk;
+        uint32 bigRefusals = 0, coveredGaps = 0;
         uint32 longWay = 0, probes = 0, noWalk = 0, walkTooLong = 0, shortcuts = 0, notProbed = 0;
         float savedYards = 0.0f;
         for (Pair const& pair : pairs)
@@ -4190,7 +4194,13 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
             float const limit = pair.straight * kWorse;
             float const today = graphWalk(pair.a, pair.b, limit);
             if (today <= limit)
+            {
+                if (shortcuts && limit < 5000.0f && walkOver(stored, pair.a, pair.b, 5000.0f) >= 5000.0f && coveredGaps++ < 60)
+                    sLog.outString("TRAVELSHORTCUT map=%u covered by an earlier shortcut: [%s / %s] and [%s / %s] straight=%.0f, now %.0f yd over the graph (5,000 or more as stored)",
+                        mapNodes.first, nodes[pair.a]->getName().c_str(), nodes[pair.a]->getPosition()->GetAreaName(true, true).c_str(),
+                        nodes[pair.b]->getName().c_str(), nodes[pair.b]->getPosition()->GetAreaName(true, true).c_str(), pair.straight, today);
                 continue;
+            }
             ++longWay;
             if (sendsAway[pair.a] || sendsAway[pair.b])
             {
@@ -4220,7 +4230,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                         detour >= kFar ? "no walk" : std::to_string(static_cast<int>(detour)).append(" yd").c_str(),
                         walkThere ? "the way back failed" : "the way there failed",
                         uint32(walkThere ? back.size() : there.size()),
-                        walkThere ? back.back().distance(from) : there.back().distance(to));
+                        walkThere ? back.back().distance(from) : there.back().distance(to)); // 0 yd short: it arrived and an end step was too steep
                 continue;
             }
             float walked = 0.0f, walkedBack = 0.0f;
@@ -4326,10 +4336,10 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                     whole, whole / walked);
         }
         sLog.outString("TRAVELSHORTCUT map=%u: %u nodes, %u pairs within %.0f yd; %u go over %.0f times the straight distance over the graph; "
-            "%u left out for a door, portal, vehicle or placeholder node; %u asked of the navmesh (%u not asked, limits %u asks and %u s): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts "
+            "%u left out for a door, portal, vehicle or placeholder node; %u asked of the navmesh (%u not asked, limits %u asks and %u s): %u have no walk both ways, %u walk over half the graph's way, %u would be shortcuts, %u gaps of 5,000 yd or more covered by an earlier shortcut "
             "(%.0f yd saved over those pairs alone); %u more left out for over %.0f yd of swimming, %u for passing within %.0f yd of a door or portal node. %u ms.%s",
             mapNodes.first, uint32(nodes.size()), uint32(pairs.size()), kNear, longWay, kWorse, sendsAwayPairs, probes, notProbed, kMaxProbes, kMaxSeconds, noWalk, walkTooLong,
-            shortcuts, savedYards, swimRefusals, kMaxSwim, doorRefusals, kDoorClearance, WorldTimer::getMSTime() - startedMs, save ? "" : " Log only.");
+            shortcuts, coveredGaps, savedYards, swimRefusals, kMaxSwim, doorRefusals, kDoorClearance, WorldTimer::getMSTime() - startedMs, save ? "" : " Log only.");
         if (saveMap)
         {
             if (WorldDatabase.CommitTransaction())
