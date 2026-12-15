@@ -786,7 +786,11 @@ namespace
 
         float const dx = bot->GetPositionX() - test.lastX, dy = bot->GetPositionY() - test.lastY, dz = bot->GetPositionZ() - test.lastZ;
         float const step = std::sqrt(dx * dx + dy * dy + dz * dz);
-        if (step < kHopYards * 1.6f) // a hop is not walking
+        // A hop is not walking: the sight right after one (hopLanding) is left out. The landing
+        // teleport to A resets the last place, so it never counts. The fixed 80 yd cut-off used
+        // before took out ordinary running steps at a high walk speed (wow review); what is left of
+        // it, scaled by the speed, only guards against a teleport nobody here sent.
+        if (!test.hopLanding && step < kHopYards * 1.6f * std::max(1.0f, WalkSpeed()) * 2.0f)
             test.yards += step;
         test.lastX = bot->GetPositionX();
         test.lastY = bot->GetPositionY();
