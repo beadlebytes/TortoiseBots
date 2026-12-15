@@ -80,7 +80,7 @@ bool HandleTravelRoute(ChatHandler* handler, char const* args)
         asBot = sObjectAccessor.FindPlayerByName(botName.c_str());
     else
         for (::Player* bot : BotManager::Instance().GetAllBots())
-            if (bot && bot->IsInWorld() && bot->GetMapId() == mapId && !bot->IsBeingTeleported())
+            if (bot && bot->IsInWorld() && bot->GetMapId() == mapId && !bot->IsBeingTeleported() && !bot->IsGameMaster()) // not a walk-test bot
             {
                 asBot = bot;
                 break;
@@ -95,9 +95,9 @@ bool HandleTravelRoute(ChatHandler* handler, char const* args)
     ai::TravelPath path = ai::TravelNodeMap::GetFullPath(a, b, asBot);
     std::string const fail = ai::TravelNodeMap::LastRouteFail();
     std::vector<ai::PathNodePoint> const& points = path.GetPath();
-    char line[320];
-    snprintf(line, sizeof(line), "from map %u (%.1f %.1f %.1f) to (%.1f %.1f %.1f), %.0f yd straight, planned as %s (level %u): %u points%s%s", mapId, ax, ay, az, bx, by, bz,
-        a.distance(b), asBot->GetName(), asBot->GetLevel(), static_cast<uint32>(points.size()), fail.empty() ? "" : ", planner says ", fail.c_str());
+    char line[400];
+    snprintf(line, sizeof(line), "from map %u (%.1f %.1f %.1f) to (%.1f %.1f %.1f), %.0f yd straight, planned as %s (level %u, %s; a route that starts at an inn is its hearthstone): %u points%s%s", mapId, ax, ay, az, bx, by, bz,
+        a.distance(b), asBot->GetName(), asBot->GetLevel(), asBot->GetTeam() == ALLIANCE ? "Alliance" : "Horde", static_cast<uint32>(points.size()), fail.empty() ? "" : ", planner says ", fail.c_str());
     Say(handler, line);
     float length = 0.0f, sinceShown = 0.0f;
     uint32 walkSeen = 0;
