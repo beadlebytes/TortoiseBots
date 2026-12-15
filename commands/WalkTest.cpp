@@ -1,0 +1,587 @@
+// pi-lens-ignore-file: all
+// .bot walktest: a swarm of pool bots walks from A to B, pair by pair, to map where the real
+// route and movement code gets a bot through and where it does not (Jeff, 2026-12-14).
+//
+//   .bot walktest start <bots at once> <file> [zone name]
+//   .bot walktest status
+//   .bot walktest stop
+//
+// The file is tab-separated with a first line of column names: map, zone, ax, ay, az, bx, by,
+// bz, label. Zones are run one after the other in the order the file first names them: every
+// pair of a zone is finished before the next zone starts.
+//
+// For each pair a pool bot that is doing nothing special is borrowed: it is held by the Dungeon
+// activity lease (so the random-bot service leaves it alone), put in game-master mode (creatures
+// ignore it), stripped of its grinding and wandering, teleported to A and given B as a forced
+// travel target. From there the module's own travel action walks it. A bot that has not moved
+// for a while is hopped up to 50 yd onward (along its route if it has one, else straight
+// towards B) and walks again, up to five times; every hop is logged with the spot it was stuck
+// at. The bot is then put back where it stood, with its strategies reset.
+//
+// Log only: nothing is written to the world database. Bots are moved, so their saved positions
+// (characters database) change while a test runs and are restored after it.
+// World thread only, like every command and service tick.
+#include "BotCommandHandlers.h"
+#include "BotCommands.h"
+#include "CommandShared.h"
+#include "../runtime/BotManager.h"
+#include "../runtime/BotActivityLease.h"
+#include "../runtime/PlayerbotAIStorage.h"
+#include "../ai/playerbot/PlayerbotAI.h"
+#include "../ai/playerbot/BotState.h"
+#include "../ai/playerbot/TravelMgr.h"
+#include "../ai/playerbot/TravelNode.h"
+#include "../ai/playerbot/WorldPosition.h"
+#include "../ai/playerbot/strategy/AiObjectContext.h"
+#include "Chat.h"
+#include "Log.h"
+#include "Map.h"
+#include "ObjectAccessor.h"
+#include "Player.h"
+#include "Timer.h"
+#include <algorithm>
+#include <cmath>
+#include <deque>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <string>
+#include <vector>
+
+namespace TortoiseBots {
+namespace BotCommands {
+namespace
+{
+    constexpr float kArriveYards = 12.0f;     // this near B (flat) counts as there
+    constexpr float kMovedYards = 3.0f;       // less than this in kStuckMs is "stuck"
+    constexpr uint32 kStuckMs = 20000;
+    constexpr uint32 kSettleMs = 30000;       // a teleport that has not landed by then failed
+    constexpr float kHopYards = 50.0f;
+    constexpr uint32 kMaxHops = 5;
+    constexpr uint32 kMinTestMs = 120000;
+    constexpr float kRunYardsPerSecond = 7.0f; // the time allowed is 3 times the straight line at this pace
+    constexpr uint32 kCheckEveryMs = 1000;
+
+    struct Pair
+    {
+        uint32 mapId = 0;
+        std::string zone, label;
+        float ax = 0, ay = 0, az = 0, bx = 0, by = 0, bz = 0;
+    };
+
+    enum class Stage { Landing, Walking };
+
+    struct Test
+    {
+        Pair pair;
+        ObjectGuid bot;
+        std::string botName;
+        uint32 originMap = 0;
+        float ox = 0, oy = 0, oz = 0, oo = 0;
+        Stage stage = Stage::Landing;
+        uint32 stageSinceMs = 0, startedMs = 0, allowedMs = 0;
+        float lastX = 0, lastY = 0, lastZ = 0;       // last place seen, for the yards walked
+        float markX = 0, markY = 0;                  // place at the last progress mark
+        uint32 markMs = 0;
+        float yards = 0;
+        uint32 hops = 0;
+    };
+
+    struct ZoneTally { uint32 clean = 0, hopped = 0, failed = 0; };
+
+    struct Run
+    {
+        bool active = false;
+        uint32 botsAtOnce = 0;
+        std::vector<std::string> zones;              // in file order
+        size_t zoneIndex = 0;
+        std::map<std::string, std::deque<Pair>> waiting;
+        std::vector<Test> tests;
+        ZoneTally tally, total;
+        uint32 sinceCheckMs = 0;
+        uint32 noBotLoggedMs = 0;
+    };
+
+    Run& TheRun()
+    {
+        static Run run;
+        return run;
+    }
+
+    std::string Lower(std::string text)
+    {
+        for (char& c : text)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return text;
+    }
+
+    ai::TravelTarget* TravelTargetOf(PlayerbotAI* ai)
+    {
+        return ai && ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target")->Get() : nullptr;
+    }
+
+    void GiveTarget(PlayerbotAI* ai, Pair const& pair)
+    {
+        ai::TravelTarget* target = TravelTargetOf(ai);
+        if (!target)
+            return;
+        // Owned by the travel target from here: SetTarget deletes a temporary destination it replaces.
+        ai::TemporaryTravelDestination* destination = new ai::TemporaryTravelDestination(WorldPosition(pair.mapId, pair.bx, pair.by, pair.bz));
+        target->SetTarget(destination, destination->getPosition());
+        target->SetForced(true); // no expiry, and none of the pool's stuck-travel teleports
+        if (!ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+            ai->ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT);
+    }
+
+    // Puts a borrowed bot back as it was found, whether or not it is where the test left it.
+    void GiveBack(Test const& test)
+    {
+        ::Player* bot = sObjectAccessor.FindPlayer(test.bot);
+        if (bot)
+        {
+            if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
+            {
+                if (ai::TravelTarget* target = TravelTargetOf(ai))
+                    sTravelMgr.SetNullTravelTarget(target);
+                ai->ResetStrategies();
+            }
+            bot->SetGameMaster(false);
+            if (bot->IsInWorld() && !bot->IsBeingTeleported())
+                bot->TeleportTo(test.originMap, test.ox, test.oy, test.oz, test.oo, 0);
+        }
+        BotActivityLeaseManager::Instance().Release(test.bot.GetCounter(), BotActivity::Dungeon);
+    }
+
+    void Finish(Run& run, Test const& test, ::Player* bot, char const* result, char const* why)
+    {
+        float const left = bot ? std::sqrt((bot->GetPositionX() - test.pair.bx) * (bot->GetPositionX() - test.pair.bx) +
+            (bot->GetPositionY() - test.pair.by) * (bot->GetPositionY() - test.pair.by)) : -1.0f;
+        float const straight = std::sqrt((test.pair.ax - test.pair.bx) * (test.pair.ax - test.pair.bx) +
+            (test.pair.ay - test.pair.by) * (test.pair.ay - test.pair.by));
+        sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u %s hops=%u seconds=%u walked=%.0f straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s%s%s",
+            test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, result, test.hops,
+            (WorldTimer::getMSTime() - test.startedMs) / 1000, test.yards, straight, left,
+            bot ? bot->GetPositionX() : 0.0f, bot ? bot->GetPositionY() : 0.0f, bot ? bot->GetPositionZ() : 0.0f,
+            test.botName.c_str(), why[0] ? " why=" : "", why);
+        ZoneTally* tallies[2] = { &run.tally, &run.total };
+        for (ZoneTally* tally : tallies)
+        {
+            if (result[0] == 'f')
+                ++tally->failed;
+            else if (test.hops)
+                ++tally->hopped;
+            else
+                ++tally->clean;
+        }
+        GiveBack(test);
+    }
+
+    // A pool bot that nothing else is using right now.
+    ::Player* BorrowBot(Run const& run)
+    {
+        for (::Player* bot : BotManager::Instance().GetAllBots())
+        {
+            if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsInCombat() || bot->GetGroup() || bot->InBattleGround() ||
+                bot->IsTaxiFlying() || bot->IsBeingTeleported() || bot->IsGameMaster())
+                continue;
+            if (!BotManager::Instance().IsRandomBot(bot->GetObjectGuid()))
+                continue;
+            if (!bot->GetMap() || bot->GetMap()->IsDungeon() || bot->GetMap()->IsBattleGround())
+                continue;
+            if (!BotActivityLeaseManager::Instance().IsAvailableForBackground(bot->GetGUIDLow()))
+                continue;
+            bool inUse = false;
+            for (Test const& test : run.tests)
+                inUse = inUse || test.bot == bot->GetObjectGuid();
+            if (inUse || !PlayerbotAIStorage::Instance().GetAI(bot))
+                continue;
+            return bot;
+        }
+        return nullptr;
+    }
+
+    bool StartTest(Run& run, Pair const& pair)
+    {
+        ::Player* bot = BorrowBot(run);
+        if (!bot)
+            return false;
+        float const straight = std::sqrt((pair.ax - pair.bx) * (pair.ax - pair.bx) + (pair.ay - pair.by) * (pair.ay - pair.by));
+        Test test;
+        test.pair = pair;
+        test.bot = bot->GetObjectGuid();
+        test.botName = bot->GetName();
+        test.originMap = bot->GetMapId();
+        test.ox = bot->GetPositionX();
+        test.oy = bot->GetPositionY();
+        test.oz = bot->GetPositionZ();
+        test.oo = bot->GetOrientation();
+        test.startedMs = test.stageSinceMs = WorldTimer::getMSTime();
+        test.allowedMs = std::max<uint32>(kMinTestMs, static_cast<uint32>(3.0f * straight / kRunYardsPerSecond * 1000.0f));
+        if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kSettleMs + 60000))
+            return false;
+        PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+        ai->ChangeStrategy("-grind,-loot,-wander,-rpg,-rpg craft,-tfish,-travel", BotState::BOT_STATE_NON_COMBAT);
+        if (ai::TravelTarget* target = TravelTargetOf(ai))
+            sTravelMgr.SetNullTravelTarget(target);
+        bot->SetGameMaster(true); // creatures ignore it; taken off again in GiveBack
+        if (!bot->TeleportTo(pair.mapId, pair.ax, pair.ay, pair.az, bot->GetOrientation(), 0))
+        {
+            sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u failed hops=0 seconds=0 walked=0 straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s why=the teleport to A was refused",
+                pair.zone.c_str(), pair.label.c_str(), pair.mapId, straight, straight, pair.ax, pair.ay, pair.az, test.botName.c_str());
+            ++run.tally.failed;
+            ++run.total.failed;
+            GiveBack(test);
+            return true; // the pair is spent
+        }
+        run.tests.push_back(test);
+        return true;
+    }
+
+    // Moves a stuck bot up to kHopYards on: along the route the module would take when there is
+    // one, else straight towards B on the ground found there. False when no place was found.
+    bool Hop(Test& test, ::Player* bot)
+    {
+        WorldPosition const here(bot);
+        WorldPosition const goal(test.pair.mapId, test.pair.bx, test.pair.by, test.pair.bz);
+        float x = 0, y = 0, z = 0;
+        bool found = false;
+        char const* how = "straight towards B";
+        std::vector<WorldPosition> const route = ai::TravelNodeMap::GetFullPath(here, goal, bot).GetPointPath();
+        float along = 0.0f;
+        for (size_t i = 1; i < route.size() && !found; ++i)
+        {
+            if (route[i].GetMapId() != here.GetMapId())
+                break;
+            along += route[i - 1].distance(route[i]);
+            if (along >= kHopYards * 0.6f)
+            {
+                x = route[i].getX();
+                y = route[i].getY();
+                z = route[i].getZ();
+                found = here.distance(route[i]) <= kHopYards * 1.5f;
+                how = "along its route";
+                break;
+            }
+        }
+        if (!found)
+        {
+            float const dx = test.pair.bx - bot->GetPositionX(), dy = test.pair.by - bot->GetPositionY();
+            float const flat = std::sqrt(dx * dx + dy * dy);
+            if (flat < 1.0f)
+                return false;
+            float const step = std::min(kHopYards, flat);
+            x = bot->GetPositionX() + dx / flat * step;
+            y = bot->GetPositionY() + dy / flat * step;
+            z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 40.0f).getHeight();
+            if (z < -5000.0f)
+                return false;
+            z += 0.5f;
+            found = true;
+        }
+        ++test.hops;
+        sLog.outString("TRAVELWALKTEST hop zone=[%s] label=[%s] map=%u hop=%u stuck at=(%.1f %.1f %.1f) %.0f yd from B, in water=%s moving=%s; moved %s to (%.1f %.1f %.1f) bot=%s",
+            test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, test.hops, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+            here.distance(goal), bot->IsInWater() ? "yes" : "no", bot->IsMoving() ? "yes" : "no", how, x, y, z, test.botName.c_str());
+        bot->NearTeleportTo(x, y, z, bot->GetOrientation());
+        return true;
+    }
+
+    void UpdateTest(Run& run, size_t index, uint32 now)
+    {
+        Test& test = run.tests[index];
+        ::Player* bot = sObjectAccessor.FindPlayer(test.bot);
+        auto drop = [&](char const* result, char const* why)
+        {
+            Finish(run, test, bot, result, why);
+            run.tests.erase(run.tests.begin() + index);
+        };
+        if (!bot)
+        {
+            // Mid far teleport the bot is out of the world for a moment; only a long absence ends the test.
+            if (now - test.stageSinceMs > kSettleMs)
+                drop("failed", "the bot left the world");
+            return;
+        }
+        PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+        if (!ai)
+            return drop("failed", "the bot has no AI");
+        if (!bot->IsAlive())
+            return drop("failed", "the bot died");
+
+        if (test.stage == Stage::Landing)
+        {
+            bool const landed = bot->IsInWorld() && !bot->IsBeingTeleported() && bot->GetMapId() == test.pair.mapId &&
+                bot->GetDistance2d(test.pair.ax, test.pair.ay) < 40.0f;
+            if (!landed)
+            {
+                if (now - test.stageSinceMs > kSettleMs)
+                    drop("failed", "the teleport to A did not land");
+                return;
+            }
+            GiveTarget(ai, test.pair);
+            test.stage = Stage::Walking;
+            test.stageSinceMs = test.markMs = now;
+            test.lastX = test.markX = bot->GetPositionX();
+            test.lastY = test.markY = bot->GetPositionY();
+            test.lastZ = bot->GetPositionZ();
+            return;
+        }
+
+        if (bot->IsBeingTeleported() || !bot->IsInWorld())
+            return; // a hop in flight
+        if (bot->GetMapId() != test.pair.mapId)
+            return drop("failed", "the bot left the map");
+
+        float const dx = bot->GetPositionX() - test.lastX, dy = bot->GetPositionY() - test.lastY, dz = bot->GetPositionZ() - test.lastZ;
+        float const step = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (step < kHopYards * 1.6f) // a hop is not walking
+            test.yards += step;
+        test.lastX = bot->GetPositionX();
+        test.lastY = bot->GetPositionY();
+        test.lastZ = bot->GetPositionZ();
+
+        if (bot->GetDistance2d(test.pair.bx, test.pair.by) <= kArriveYards)
+            return drop(test.hops ? "arrived-with-hops" : "arrived", "");
+        if (now - test.startedMs > test.allowedMs + kSettleMs)
+            return drop("failed", "out of time");
+
+        // The travel action drops a target it has given up on; the walk test hands it back.
+        ai::TravelTarget* target = TravelTargetOf(ai);
+        if (target && (!target->IsActive() || !target->IsForced()))
+            GiveTarget(ai, test.pair);
+
+        float const mx = bot->GetPositionX() - test.markX, my = bot->GetPositionY() - test.markY;
+        if (mx * mx + my * my >= kMovedYards * kMovedYards)
+        {
+            test.markX = bot->GetPositionX();
+            test.markY = bot->GetPositionY();
+            test.markMs = now;
+            return;
+        }
+        if (now - test.markMs < kStuckMs)
+            return;
+        if (test.hops >= kMaxHops)
+            return drop("failed", "stuck again after the last hop");
+        if (!Hop(test, bot))
+            return drop("failed", "stuck, and no place to hop to");
+        test.markMs = now;
+        test.markX = bot->GetPositionX();
+        test.markY = bot->GetPositionY();
+    }
+
+    void StopRun(Run& run, char const* why)
+    {
+        for (Test const& test : run.tests)
+            GiveBack(test);
+        sLog.outString("TRAVELWALKTEST %s: %u arrived, %u arrived with hops, %u failed; %u tests were cut off", why,
+            run.total.clean, run.total.hopped, run.total.failed, static_cast<uint32>(run.tests.size()));
+        run = Run();
+    }
+
+    bool LoadPairs(std::string const& fileName, std::string const& zoneWanted, Run& run, std::string& error)
+    {
+        std::ifstream in(fileName);
+        if (!in)
+        {
+            error = "cannot open the file";
+            return false;
+        }
+        std::string line;
+        if (!std::getline(in, line))
+        {
+            error = "the file is empty";
+            return false;
+        }
+        std::vector<std::string> names;
+        {
+            std::stringstream head(line);
+            std::string name;
+            while (std::getline(head, name, '\t'))
+                names.push_back(Lower(Trim(name)));
+        }
+        auto column = [&](char const* name) -> int
+        {
+            auto const it = std::find(names.begin(), names.end(), name);
+            return it == names.end() ? -1 : static_cast<int>(it - names.begin());
+        };
+        int const cMap = column("map"), cZone = column("zone"), cAx = column("ax"), cAy = column("ay"), cAz = column("az"),
+            cBx = column("bx"), cBy = column("by"), cBz = column("bz"), cLabel = column("label");
+        if (cMap < 0 || cZone < 0 || cAx < 0 || cAy < 0 || cAz < 0 || cBx < 0 || cBy < 0 || cBz < 0)
+        {
+            error = "the first line must name the columns map, zone, ax, ay, az, bx, by, bz (and label)";
+            return false;
+        }
+        uint32 bad = 0, kept = 0;
+        while (std::getline(in, line))
+        {
+            if (Trim(line).empty())
+                continue;
+            std::vector<std::string> cells;
+            std::stringstream row(line);
+            std::string cell;
+            while (std::getline(row, cell, '\t'))
+                cells.push_back(Trim(cell));
+            int const needed = std::max({ cMap, cZone, cAx, cAy, cAz, cBx, cBy, cBz });
+            if (static_cast<int>(cells.size()) <= needed)
+            {
+                ++bad;
+                continue;
+            }
+            Pair pair;
+            try
+            {
+                pair.mapId = static_cast<uint32>(std::stoul(cells[cMap]));
+                pair.ax = std::stof(cells[cAx]);
+                pair.ay = std::stof(cells[cAy]);
+                pair.az = std::stof(cells[cAz]);
+                pair.bx = std::stof(cells[cBx]);
+                pair.by = std::stof(cells[cBy]);
+                pair.bz = std::stof(cells[cBz]);
+            }
+            catch (std::exception const&)
+            {
+                ++bad;
+                continue;
+            }
+            pair.zone = cells[cZone];
+            pair.label = cLabel >= 0 && cLabel < static_cast<int>(cells.size()) ? cells[cLabel] : "";
+            if (pair.mapId > 1) // the two continents only
+            {
+                ++bad;
+                continue;
+            }
+            if (!zoneWanted.empty() && Lower(pair.zone) != zoneWanted)
+                continue;
+            if (!run.waiting.count(pair.zone))
+                run.zones.push_back(pair.zone);
+            run.waiting[pair.zone].push_back(pair);
+            ++kept;
+        }
+        if (!kept)
+        {
+            error = zoneWanted.empty() ? "no usable rows" : "no rows for that zone";
+            return false;
+        }
+        sLog.outString("TRAVELWALKTEST read %u pairs in %u zones from %s (%u lines left out)", kept, static_cast<uint32>(run.zones.size()), fileName.c_str(), bad);
+        return true;
+    }
+} // namespace
+
+void UpdateWalkTest(uint32_t diff)
+{
+    Run& run = TheRun();
+    if (!run.active)
+        return;
+    run.sinceCheckMs += diff;
+    if (run.sinceCheckMs < kCheckEveryMs)
+        return;
+    run.sinceCheckMs = 0;
+    uint32 const now = WorldTimer::getMSTime();
+
+    for (size_t i = run.tests.size(); i-- > 0;)
+        UpdateTest(run, i, now);
+
+    while (run.zoneIndex < run.zones.size())
+    {
+        std::string const& zone = run.zones[run.zoneIndex];
+        std::deque<Pair>& waiting = run.waiting[zone];
+        while (!waiting.empty() && run.tests.size() < run.botsAtOnce)
+        {
+            if (!StartTest(run, waiting.front()))
+            {
+                if (now - run.noBotLoggedMs > 30000)
+                {
+                    run.noBotLoggedMs = now;
+                    sLog.outString("TRAVELWALKTEST zone=[%s]: no free pool bot to borrow just now (%u tests walking, %u pairs waiting)", zone.c_str(),
+                        static_cast<uint32>(run.tests.size()), static_cast<uint32>(waiting.size()));
+                }
+                break;
+            }
+            waiting.pop_front();
+        }
+        if (!waiting.empty() || !run.tests.empty())
+            return;
+        sLog.outString("TRAVELWALKTEST zone=[%s] done: %u arrived, %u arrived with hops, %u failed", zone.c_str(),
+            run.tally.clean, run.tally.hopped, run.tally.failed);
+        run.tally = ZoneTally();
+        ++run.zoneIndex;
+    }
+    StopRun(run, "all zones done");
+}
+
+bool HandleWalkTest(ChatHandler* handler, char const* args)
+{
+    // The server console or a remote GM console, or a game master in the game.
+    if (!IsGmCliHandler(handler))
+    {
+        WorldSession* session = handler ? handler->GetSession() : nullptr;
+        if (!session || session->GetSecurity() < SEC_GAMEMASTER)
+        {
+            handler->PSendSysMessage("The walk test is for game masters and the server console.");
+            return true;
+        }
+    }
+    std::stringstream words(Trim(args ? args : ""));
+    std::string sub;
+    words >> sub;
+    sub = Lower(sub);
+    Run& run = TheRun();
+    if (sub == "status")
+    {
+        if (!run.active)
+            handler->PSendSysMessage("Walk test: not running.");
+        else
+            handler->PSendSysMessage("Walk test: zone %u of %u [%s], %u walking, %u waiting in this zone; so far %u arrived, %u with hops, %u failed.",
+                static_cast<uint32>(run.zoneIndex + 1), static_cast<uint32>(run.zones.size()), run.zones[run.zoneIndex].c_str(),
+                static_cast<uint32>(run.tests.size()), static_cast<uint32>(run.waiting[run.zones[run.zoneIndex]].size()),
+                run.total.clean, run.total.hopped, run.total.failed);
+        return true;
+    }
+    if (sub == "stop")
+    {
+        if (!run.active)
+            handler->PSendSysMessage("Walk test: not running.");
+        else
+        {
+            StopRun(run, "stopped by command");
+            handler->PSendSysMessage("Walk test stopped; the borrowed bots were put back.");
+        }
+        return true;
+    }
+    if (sub == "start")
+    {
+        if (run.active)
+        {
+            handler->PSendSysMessage("Walk test: already running. Use: bot walktest stop");
+            return true;
+        }
+        uint32 bots = 0;
+        std::string fileName, zone, word;
+        words >> bots >> fileName;
+        while (words >> word)
+            zone += (zone.empty() ? "" : " ") + word;
+        if (!bots || bots > 500 || fileName.empty())
+        {
+            handler->PSendSysMessage("Usage: bot walktest start <bots at once, 1 to 500> <file> [zone name]");
+            return true;
+        }
+        Run fresh;
+        std::string error;
+        if (!LoadPairs(fileName, Lower(zone), fresh, error))
+        {
+            handler->PSendSysMessage("Walk test: %s (%s).", error.c_str(), fileName.c_str());
+            return true;
+        }
+        fresh.active = true;
+        fresh.botsAtOnce = bots;
+        run = fresh;
+        handler->PSendSysMessage("Walk test started: %u zones, up to %u bots at once. Results are TRAVELWALKTEST lines in the server log.",
+            static_cast<uint32>(run.zones.size()), bots);
+        return true;
+    }
+    handler->PSendSysMessage("Usage: bot walktest start <bots at once> <file> [zone name] | status | stop");
+    return true;
+}
+
+} // namespace BotCommands
+} // namespace TortoiseBots

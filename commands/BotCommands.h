@@ -32,6 +32,8 @@ bool TryHandleBotCommand(ChatHandler* handler, char const* text);
 // TBM:VIEW frames from here (runtime/RemoteCommanderView.h). Clear forgets
 // every binding at shutdown.
 void UpdateRemoteCommanders(uint32_t diff);
+// The swarm walk test (.bot walktest, WalkTest.cpp): one bool read per tick while none runs.
+void UpdateWalkTest(uint32_t diff);
 void ClearRemoteCommanders();
 // The standing bindings for the observability dashboard's Commanders tab:
 // commander, lead bot, bound bots and the commander's last orders. World

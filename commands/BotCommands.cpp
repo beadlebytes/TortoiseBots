@@ -656,6 +656,7 @@ static BotCommandEntry const botCommands[] = {
     {"focus", HandleFocus, "focus <bot|party> <mark|clear|status>", {}, AlwaysVisible},
     {"use", HandleUse, "use [botName]", {}, AlwaysVisible},
     {"strategy", HandleStrategy, "strategy <+/-/~><strategy name> [role or botName] | strategy reset", {}, AlwaysVisible},
+    {"walktest", HandleWalkTest, "walktest start <bots at once> <file> [zone] | status | stop", {}, AlwaysVisible},
     {"help", HandleHelp, "help", {"h"}, AlwaysVisible},
 };
 

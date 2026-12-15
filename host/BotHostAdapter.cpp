@@ -264,6 +264,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     BotCommands::UpdateObservedRaids(diff);
     PlayerConvenience::Instance().Update(diff);
     RandomBotService::Instance().Update(diff);
+    BotCommands::UpdateWalkTest(diff); // the swarm walk test, when one was started by command
     // Issue #192: complete queued hire provisions, then sweep grace timers.
     HireProvisionService::Instance().Update(diff);
     HireLifecycle::Instance().Update(diff);
