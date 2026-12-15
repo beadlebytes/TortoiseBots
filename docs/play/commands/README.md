@@ -188,6 +188,7 @@ The table below lists all primary commands and links to their authoritative docu
 | [`.bot pool accounts`](../../server/admin-commands.md#bot-pool-accounts) | Admin & GM | Lists managed bot accounts (console only). |
 | `.bot walktest start <bots> <file> [zone]`, `status`, `stop` | Admin & GM | Swarm walk test: borrowed pool bots walk listed A to B pairs zone by zone and the server log gets one `TRAVELWALKTEST` line per pair. Log only. |
 | `.bot navislands <map id> [all]` | Admin & GM | Splits a map's navmesh into the pieces a bot can walk between and lists the islands (and the travel nodes on them) in `travel_islands_map<N>.csv`. `all` loads every tile file first. Log only. |
+| `.bot travelroute <map id> <ax> <ay> <az> <bx> <by> <bz>` | Admin & GM | Prints the route the travel planner makes from A to B as its turning points (travel nodes, portals, transports, flights, every 25th walk point), with the planner's failure reason when there is none. Log only (`TRAVELROUTE` lines). |
 | [`.bot pool adopt preview`](../../server/admin-commands.md#bot-pool-adopt-preview) | Admin & GM | Previews unmanaged bot accounts for adoption (console). |
 | [`.bot pool adopt confirm`](../../server/admin-commands.md#bot-pool-adopt-confirm) | Admin & GM | Enrolls unmanaged bot accounts into pool (console). |
 | [`.bot ah status`](../../server/admin-commands.md#bot-ah-status) | Admin & GM | Reports AH bot and organic market status and counts. |

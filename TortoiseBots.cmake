@@ -279,6 +279,7 @@ if(TORTOISE_MODULE_CMAKE_PHASE STREQUAL "DISCOVERY")
     "${TORTOISEBOTS_ROOT}/commands/Pool.cpp"
     "${TORTOISEBOTS_ROOT}/commands/WalkTest.cpp"
     "${TORTOISEBOTS_ROOT}/commands/NavIslands.cpp"
+    "${TORTOISEBOTS_ROOT}/commands/TravelRoute.cpp"
     "${TORTOISEBOTS_ROOT}/commands/Ah.cpp"
     "${TORTOISEBOTS_ROOT}/commands/Camp.cpp"
     "${TORTOISEBOTS_ROOT}/commands/BotCommandContext.cpp"
