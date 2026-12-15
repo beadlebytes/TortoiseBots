@@ -71,6 +71,10 @@ namespace
                                               // arrived at the crypt floor 40 yd below)
     constexpr float kMovedYards = 3.0f;       // less than this in kStuckMs is "stuck"
     constexpr uint32 kStuckMs = 20000;
+    // Moving but getting no nearer B counts as stuck too (2026-12-15: bots swam to and fro in
+    // Menethil Bay for minutes, never "stuck", and timed out with no hop and no clue where).
+    constexpr float kProgressYards = 10.0f;     // nearer B by this much is progress
+    constexpr uint32 kNoProgressMs = 90000;
     constexpr uint32 kSettleMs = 30000;       // a teleport that has not landed by then failed
     constexpr uint32 kFarSettleMs = 120000;   // the same for a teleport to another map: with 250 bots
                                               // borrowed at once a far teleport waits for the bot's
@@ -105,6 +109,8 @@ namespace
         float lastX = 0, lastY = 0, lastZ = 0;       // last place seen, for the yards walked
         float markX = 0, markY = 0;                  // place at the last progress mark
         uint32 markMs = 0;
+        float bestLeft = 0;                          // closest it has been to B (flat), for kNoProgressMs
+        uint32 bestMs = 0;                           // when that was; 0 = take the next sight as the start
         float yards = 0;
         uint32 hops = 0;
         bool hopLanding = false;
@@ -336,6 +342,7 @@ namespace
         test.landingRetries = 0;
         test.stuckAt.clear();
         test.startedMs = test.stageSinceMs = test.markMs = now;
+        test.bestMs = 0;
         test.allowedMs = AllowedMs(test.pair);
         if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kFarSettleMs + kSettleMs + 60000)) // longer, for this leg
         {
@@ -560,6 +567,7 @@ namespace
             GiveTarget(ai, test.pair);
             test.stage = Stage::Walking;
             test.stageSinceMs = test.markMs = now;
+            test.bestMs = 0;
             test.startedMs = now; // the time allowed counts from the landing, however long the teleport took
             test.lastX = test.markX = bot->GetPositionX();
             test.lastY = test.markY = bot->GetPositionY();
@@ -636,21 +644,33 @@ namespace
         if (target && (!target->IsActive() || !target->IsForced()))
             GiveTarget(ai, test.pair);
 
+        float const leftNow = bot->GetDistance2d(test.pair.bx, test.pair.by);
+        if (!test.bestMs || leftNow < test.bestLeft - kProgressYards)
+        {
+            test.bestLeft = leftNow;
+            test.bestMs = now;
+        }
+        bool const noProgress = now - test.bestMs >= kNoProgressMs;
         float const mx = bot->GetPositionX() - test.markX, my = bot->GetPositionY() - test.markY;
-        if (mx * mx + my * my >= kMovedYards * kMovedYards)
+        if (!noProgress && mx * mx + my * my >= kMovedYards * kMovedYards)
         {
             test.markX = bot->GetPositionX();
             test.markY = bot->GetPositionY();
             test.markMs = now;
             return;
         }
-        if (now - test.markMs < kStuckMs)
+        if (!noProgress && now - test.markMs < kStuckMs)
             return;
+        if (noProgress)
+            sLog.outString("TRAVELWALKTEST no progress zone=[%s] label=[%s] bot=%s: no nearer B than %.0f yd for %u s, at (%.1f %.1f %.1f), in water=%s; counted as stuck",
+                test.pair.zone.c_str(), test.pair.label.c_str(), test.botName.c_str(), test.bestLeft, kNoProgressMs / 1000,
+                bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->IsInWater() ? "yes" : "no");
         if (test.hops >= kMaxHops)
             return drop("failed", ("stuck again after the last hop" + heightNote).c_str());
         if (!Hop(test, bot))
             return drop("failed", "stuck, and no place to hop to");
         test.markMs = now;
+        test.bestMs = 0; // progress counts afresh from where the hop put it
         test.markX = bot->GetPositionX();
         test.markY = bot->GetPositionY();
     }
