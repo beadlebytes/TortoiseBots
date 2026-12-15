@@ -3,6 +3,7 @@
 // route and movement code gets a bot through and where it does not (Jeff, 2026-12-14).
 //
 //   .bot walktest start <bots at once> <file> [zone name]
+//       (a zone name also takes that zone's "<zone> edges" rows, run after it)
 //   .bot walktest status
 //   .bot walktest stop
 //
@@ -290,7 +291,13 @@ namespace
         test.hopLanding = false;
         test.startedMs = test.stageSinceMs = test.markMs = now;
         test.allowedMs = AllowedMs(test.pair);
-        BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kSettleMs + 60000); // longer, for this leg
+        if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kSettleMs + 60000)) // longer, for this leg
+        {
+            sLog.outString("TRAVELWALKTEST chain cut zone=[%s] group=[%s] at label=[%s]: the hold on the bot was lost; %u later legs not run bot=%s",
+                test.pair.zone.c_str(), test.pair.group.c_str(), test.pair.label.c_str(), static_cast<uint32>(test.rest.size()), test.botName.c_str());
+            test.rest.clear();
+            return false;
+        }
         if (arrived && bot->GetMapId() == test.pair.mapId && bot->GetDistance2d(test.pair.ax, test.pair.ay) < 40.0f)
         {
             GiveTarget(ai, test.pair);
@@ -591,7 +598,9 @@ namespace
                 ++bad;
                 continue;
             }
-            if (!zoneWanted.empty() && Lower(pair.zone) != zoneWanted)
+            // A zone asked for by name brings its "<zone> edges" rows with it (the walks into the
+            // neighbouring zones), which run after it when the file lists them after it.
+            if (!zoneWanted.empty() && Lower(pair.zone) != zoneWanted && Lower(pair.zone) != zoneWanted + " edges")
                 continue;
             if (!run.waiting.count(pair.zone))
                 run.zones.push_back(pair.zone);
