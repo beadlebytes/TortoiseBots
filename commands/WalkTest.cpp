@@ -18,6 +18,9 @@
 // towards B) and walks again, up to five times; every hop is logged with the spot it was stuck
 // at. The bot is then put back where it stood, with its strategies reset.
 //
+// Every borrowed bot also leaves a trail in LogsDir/walktest_trail.csv: a line about every two
+// seconds or ten yards, whichever comes first, and one at each landing, hop and result.
+//
 // Log only: nothing is written to the world database. Bots are moved, so their saved positions
 // (characters database) change while a test runs and are restored after it.
 // World thread only, like every command and service tick.
@@ -34,6 +37,7 @@
 #include "../ai/playerbot/WorldPosition.h"
 #include "../ai/playerbot/strategy/AiObjectContext.h"
 #include "Chat.h"
+#include "Config/Config.h"
 #include "Log.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
@@ -41,6 +45,8 @@
 #include "Timer.h"
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <ctime>
 #include <deque>
 #include <fstream>
 #include <map>
@@ -61,6 +67,8 @@ namespace
     constexpr uint32 kMinTestMs = 120000;
     constexpr float kRunYardsPerSecond = 7.0f; // the time allowed is 3 times the straight line at this pace
     constexpr uint32 kCheckEveryMs = 1000;
+    constexpr uint32 kTrailEveryMs = 2000;    // a trail line this often,
+    constexpr float kTrailYards = 10.0f;      // or after this many yards
 
     struct Pair
     {
@@ -85,6 +93,10 @@ namespace
         uint32 markMs = 0;
         float yards = 0;
         uint32 hops = 0;
+        bool hopLanding = false;
+        uint32 id = 0;                               // number of the test in this run, for the trail file
+        float trailX = 0, trailY = 0;
+        uint32 trailMs = 0;
     };
 
     struct ZoneTally { uint32 clean = 0, hopped = 0, failed = 0; };
@@ -100,7 +112,56 @@ namespace
         ZoneTally tally, total;
         uint32 sinceCheckMs = 0;
         uint32 noBotLoggedMs = 0;
+        uint32 testsStarted = 0;
     };
+
+    // The trail file of the run in hand. Kept apart from Run, which is copied.
+    std::ofstream& TrailFile()
+    {
+        static std::ofstream file;
+        return file;
+    }
+
+    void OpenTrail()
+    {
+        std::string logsDir = sConfig.GetStringDefault("LogsDir", "");
+        if (!logsDir.empty() && logsDir.back() != '/' && logsDir.back() != '\\')
+            logsDir += '/';
+        std::string const fileName = logsDir + "walktest_trail.csv";
+        bool const fresh = !std::ifstream(fileName).good();
+        std::ofstream& file = TrailFile();
+        if (file.is_open())
+            file.close();
+        file.clear();
+        file.open(fileName, std::ios::app);
+        if (!file)
+        {
+            sLog.outString("TRAVELWALKTEST cannot write the trail file %s; the test runs without a trail", fileName.c_str());
+            return;
+        }
+        if (fresh)
+            file << "unix_time,test,zone,label,bot_guid,bot_name,seconds,map,x,y,z,state,hops\n";
+        sLog.outString("TRAVELWALKTEST trail file: %s", fileName.c_str());
+    }
+
+    // state: landed, moving, still, stuck (the place a hop leaves from), hopped (where it lands), arrived, failed.
+    void Trail(Test& test, ::Player* bot, char const* state, uint32 now)
+    {
+        std::ofstream& file = TrailFile();
+        if (!bot || !file.is_open())
+            return;
+        std::string label = test.pair.label, zone = test.pair.zone;
+        std::replace(label.begin(), label.end(), ',', ';');
+        std::replace(zone.begin(), zone.end(), ',', ';');
+        char numbers[160];
+        snprintf(numbers, sizeof(numbers), "%.1f,%u,%.2f,%.2f,%.2f", (now - test.startedMs) / 1000.0f, bot->GetMapId(),
+            bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        file << static_cast<unsigned long long>(time(nullptr)) << ',' << test.id << ',' << zone << ',' << label << ','
+            << bot->GetGUIDLow() << ',' << test.botName << ',' << numbers << ',' << state << ',' << test.hops << '\n';
+        test.trailX = bot->GetPositionX();
+        test.trailY = bot->GetPositionY();
+        test.trailMs = now;
+    }
 
     Run& TheRun()
     {
@@ -152,8 +213,9 @@ namespace
         BotActivityLeaseManager::Instance().Release(test.bot.GetCounter(), BotActivity::Dungeon);
     }
 
-    void Finish(Run& run, Test const& test, ::Player* bot, char const* result, char const* why)
+    void Finish(Run& run, Test& test, ::Player* bot, char const* result, char const* why)
     {
+        Trail(test, bot, result[0] == 'f' ? "failed" : "arrived", WorldTimer::getMSTime());
         float const left = bot ? std::sqrt((bot->GetPositionX() - test.pair.bx) * (bot->GetPositionX() - test.pair.bx) +
             (bot->GetPositionY() - test.pair.by) * (bot->GetPositionY() - test.pair.by)) : -1.0f;
         float const straight = std::sqrt((test.pair.ax - test.pair.bx) * (test.pair.ax - test.pair.bx) +
@@ -216,6 +278,7 @@ namespace
         test.oz = bot->GetPositionZ();
         test.oo = bot->GetOrientation();
         test.startedMs = test.stageSinceMs = WorldTimer::getMSTime();
+        test.id = ++run.testsStarted;
         test.allowedMs = std::max<uint32>(kMinTestMs, static_cast<uint32>(3.0f * straight / kRunYardsPerSecond * 1000.0f));
         if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kSettleMs + 60000))
             return false;
@@ -282,7 +345,9 @@ namespace
         sLog.outString("TRAVELWALKTEST hop zone=[%s] label=[%s] map=%u hop=%u stuck at=(%.1f %.1f %.1f) %.0f yd from B, in water=%s moving=%s; moved %s to (%.1f %.1f %.1f) bot=%s",
             test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, test.hops, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
             here.distance(goal), bot->IsInWater() ? "yes" : "no", bot->IsMoving() ? "yes" : "no", how, x, y, z, test.botName.c_str());
+        Trail(test, bot, "stuck", WorldTimer::getMSTime());
         bot->NearTeleportTo(x, y, z, bot->GetOrientation());
+        test.hopLanding = true; // the next sight of the bot is where the hop put it
         return true;
     }
 
@@ -324,6 +389,7 @@ namespace
             test.lastX = test.markX = bot->GetPositionX();
             test.lastY = test.markY = bot->GetPositionY();
             test.lastZ = bot->GetPositionZ();
+            Trail(test, bot, "landed", now);
             return;
         }
 
@@ -339,6 +405,17 @@ namespace
         test.lastX = bot->GetPositionX();
         test.lastY = bot->GetPositionY();
         test.lastZ = bot->GetPositionZ();
+
+        {
+            float const tx = bot->GetPositionX() - test.trailX, ty = bot->GetPositionY() - test.trailY;
+            if (test.hopLanding)
+            {
+                test.hopLanding = false;
+                Trail(test, bot, "hopped", now);
+            }
+            else if (now - test.trailMs >= kTrailEveryMs || tx * tx + ty * ty >= kTrailYards * kTrailYards)
+                Trail(test, bot, bot->IsMoving() ? "moving" : "still", now);
+        }
 
         if (bot->GetDistance2d(test.pair.bx, test.pair.by) <= kArriveYards)
             return drop(test.hops ? "arrived-with-hops" : "arrived", "");
@@ -373,6 +450,8 @@ namespace
     {
         for (Test const& test : run.tests)
             GiveBack(test);
+        if (TrailFile().is_open())
+            TrailFile().close();
         sLog.outString("TRAVELWALKTEST %s: %u arrived, %u arrived with hops, %u failed; %u tests were cut off", why,
             run.total.clean, run.total.hopped, run.total.failed, static_cast<uint32>(run.tests.size()));
         run = Run();
@@ -480,6 +559,8 @@ void UpdateWalkTest(uint32_t diff)
 
     for (size_t i = run.tests.size(); i-- > 0;)
         UpdateTest(run, i, now);
+    if (TrailFile().is_open())
+        TrailFile().flush();
 
     while (run.zoneIndex < run.zones.size())
     {
@@ -575,6 +656,7 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
         fresh.active = true;
         fresh.botsAtOnce = bots;
         run = fresh;
+        OpenTrail();
         handler->PSendSysMessage("Walk test started: %u zones, up to %u bots at once. Results are TRAVELWALKTEST lines in the server log.",
             static_cast<uint32>(run.zones.size()), bots);
         return true;
