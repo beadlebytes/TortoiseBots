@@ -100,6 +100,7 @@ namespace
         float yards = 0;
         uint32 hops = 0;
         bool hopLanding = false;
+        std::vector<std::pair<float, float>> stuckAt; // where this leg's hops left from
         uint32 id = 0;                               // number of the test in this run, for the trail file
         float trailX = 0, trailY = 0;
         uint32 trailMs = 0;
@@ -289,6 +290,7 @@ namespace
         test.hops = 0;
         test.yards = 0;
         test.hopLanding = false;
+        test.stuckAt.clear();
         test.startedMs = test.stageSinceMs = test.markMs = now;
         test.allowedMs = AllowedMs(test.pair);
         if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kSettleMs + 60000)) // longer, for this leg
@@ -372,7 +374,19 @@ namespace
         float x = 0, y = 0, z = 0;
         bool found = false;
         char const* how = "straight towards B";
-        std::vector<WorldPosition> const route = ai::TravelNodeMap::GetFullPath(here, goal, bot).GetPointPath();
+        // Stuck at a place it was already hopped from: its route leads back there, so the route is
+        // not followed again. The first repeat goes straight towards B, later ones to either side.
+        uint32 repeats = 0;
+        for (std::pair<float, float> const& spot : test.stuckAt)
+            if ((spot.first - bot->GetPositionX()) * (spot.first - bot->GetPositionX()) +
+                (spot.second - bot->GetPositionY()) * (spot.second - bot->GetPositionY()) < 15.0f * 15.0f)
+                ++repeats;
+        test.stuckAt.emplace_back(bot->GetPositionX(), bot->GetPositionY());
+        static float const kTurns[] = { 0.0f, 1.05f, -1.05f, 2.1f, -2.1f }; // radians off the line to B
+        float const turn = repeats ? kTurns[std::min<uint32>(repeats, 5) - 1] : 0.0f;
+        if (repeats)
+            how = turn == 0.0f ? "straight towards B (same place again)" : "to one side of B (same place again)";
+        std::vector<WorldPosition> const route = repeats ? std::vector<WorldPosition>() : ai::TravelNodeMap::GetFullPath(here, goal, bot).GetPointPath();
         float along = 0.0f;
         for (size_t i = 1; i < route.size() && !found; ++i)
         {
@@ -396,8 +410,10 @@ namespace
             if (flat < 1.0f)
                 return false;
             float const step = std::min(kHopYards, flat);
-            x = bot->GetPositionX() + dx / flat * step;
-            y = bot->GetPositionY() + dy / flat * step;
+            float const ux = dx / flat * std::cos(turn) - dy / flat * std::sin(turn);
+            float const uy = dx / flat * std::sin(turn) + dy / flat * std::cos(turn);
+            x = bot->GetPositionX() + ux * step;
+            y = bot->GetPositionY() + uy * step;
             z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 40.0f).getHeight();
             if (z < -5000.0f)
                 return false;
