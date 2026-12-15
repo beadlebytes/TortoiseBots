@@ -2532,6 +2532,39 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
         profBand = sqDirect < 300.0f * 300.0f ? 0 : sqDirect < 1000.0f * 1000.0f ? 1 : sqDirect < 3000.0f * 3000.0f ? 2 : 3;
     }
 
+    // Over 3,000 yd the nodes are asked first and the direct try only when they give no route.
+    // The try cost 13.9 ms a call there and reached the target 9 times in 183 (run R30,
+    // 2026-12-14), 2.6% of all bot time; the route needs nothing from it since the walk to the
+    // first node is asked on its own and kept (start walk memo).
+    if (profBand == 3)
+    {
+        std::shared_lock<std::shared_timed_mutex> lock(sTravelNodeMap.m_nMapMtx);
+        TravelNodeRoute route = sTravelNodeMap.GetRoute(startPos, endPos, beginPath, endPath, unit);
+        static uint16_t profFarSlots[2] = { 0, 0 };
+        {
+            ai::turnprof::SectionScope profFar(profFarSlots[route.isEmpty() ? 0 : 1],
+                route.isEmpty() ? "count far route not found, direct try" : "count far route found without direct try");
+        }
+        if (!route.isEmpty())
+        {
+            movePath = route.buildPath(beginPath, endPath);
+            route.cleanTempNodes();
+            return movePath;
+        }
+        route.cleanTempNodes();
+        lock.unlock();
+        // No route: the direct try as before, as somewhere to walk to.
+        {
+            ai::turnprof::SectionScope profSection(profTrySlots[profBand], profTryNames[profBand]);
+            beginPath = endPos.GetPathFromPath({ startPos }, unit, 8);
+        }
+        if (endPos.isPathTo(beginPath, sPlayerbotAIConfig.spellDistance))
+        {
+            ai::turnprof::SectionScope profReached(profReachedSlots[profBand], profReachedNames[profBand]);
+        }
+        return TravelPath(beginPath);
+    }
+
     {
         ai::turnprof::SectionScope profSection(profTrySlots[profBand], profTryNames[profBand]);
         // Over 3,000 yd the 40 legs cost 24 ms a call and got there once in
