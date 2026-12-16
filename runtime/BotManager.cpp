@@ -24,6 +24,7 @@
 #include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/BotActionLog.h"
 #include "../ai/playerbot/TurnProfile.h"
+#include "ThinkPool.h"
 #include "../ai/playerbot/strategy/actions/MovementActions.h"
 #include "../ai/playerbot/RandomBotFacade.h"
 #include "../ai/playerbot/policy/rpg/ZoneMigratePolicy.h"
@@ -1839,7 +1840,49 @@ void BotManager::Shutdown()
 
     for (auto const& guid : guids)
         RemoveBot(guid, true);
+
+    // Think pool last: the bots that held its futures are gone, and a job
+    // still running finishes before the travel data it reads is torn down.
+    ThinkPool::Instance().Stop();
 }
+
+namespace
+{
+// Think pool start (AiPlayerbot.ThinkThreads, runtime/ThinkPool.h). Read here,
+// not in PlayerbotAIConfig.h, so the switch costs no module-wide rebuild.
+// Restart-only: read once, on the first bot pass. World thread.
+bool gThinkPoolStartTried = false;
+
+void StartThinkPoolOnce()
+{
+    if (gThinkPoolStartTried)
+        return;
+    gThinkPoolStartTried = true;
+
+    // From aiplayerbot.conf (exact key), not a PlayerbotAIConfig member;
+    // the world config (tortoise_bots.conf) as a fallback.
+    int wanted = -1;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("ThinkThreads"))
+        if (entry.first == "AiPlayerbot.ThinkThreads")
+            wanted = std::atoi(entry.second.c_str());
+    if (wanted < 0)
+        wanted = sConfig.GetIntDefault("AiPlayerbot.ThinkThreads", 0);
+    if (wanted <= 0)
+        return;
+    unsigned const threads = static_cast<unsigned>(std::min(wanted, 8));
+    // Terrain may be read off the world thread only when the core loaded all
+    // of it at startup and never unloads it: then no map, vmap or mmap tile
+    // is ever loaded while a worker reads (ThinkPool::TerrainSafe).
+    bool const terrainSafe = sWorld.getConfig(CONFIG_BOOL_TERRAIN_PRELOAD_CONTINENTS) &&
+        sWorld.getConfig(CONFIG_BOOL_TERRAIN_PRELOAD_INSTANCES) && !sWorld.getConfig(CONFIG_BOOL_GRID_UNLOAD);
+    // Queue room: a few searches per worker; past that a request runs the old way.
+    ThinkPool::Instance().Start(threads, threads * 16, terrainSafe);
+    TB_LOG_BASIC("TortoiseBots: think pool started, %u worker threads, terrain %s", threads,
+        terrainSafe ? "preloaded (terrain jobs allowed)" :
+        "not preloaded (terrain jobs stay on the world thread; set Terrain.Preload.Continents = 1, "
+        "Terrain.Preload.Instances = 1 and GridUnload = 0 in mangosd.conf to allow them)");
+}
+} // namespace
 
 bool BotManager::RunPendingAddRemoveTest(uint32_t accountId, ::ObjectGuid guid)
 {
@@ -2400,6 +2443,10 @@ void BotManager::UpdateBots(uint32_t diff)
     // hourly. Runs before the pass timer so BOTPERF stays the pass's own cost.
     ai::botdiag::BotActionLog::Maintain();
 
+    // Think pool (AiPlayerbot.ThinkThreads): started once, before any turn can
+    // ask it for work.
+    StartThinkPoolOnce();
+
     // Module-side pass cost. Left in permanently: with a large pool the
     // periodic BOTPERF line is the only direct measure of how much of the
     // world tick this pass owns.
@@ -2855,6 +2902,22 @@ void BotManager::UpdateBots(uint32_t diff)
                     line.kind, static_cast<unsigned long long>(line.calls),
                     static_cast<unsigned long long>(line.selfUs), static_cast<unsigned long long>(line.inclusiveUs),
                     static_cast<unsigned long long>(line.maxUs), line.name.c_str());
+        }
+        // BOTTHINK: the think pool's window (AiPlayerbot.ThinkThreads > 0 only).
+        // jobs ran on workers, refused = queue full (ran the old way instead),
+        // dropped = never started (shutdown), wait = queue time, run = worker time.
+        if (ThinkPool::Instance().Running())
+        {
+            ThinkPool::Stats const think = ThinkPool::Instance().TakeStats();
+            TB_LOG_BASIC("TortoiseBots: BOTTHINK threads=%u terrainSafe=%u launched=%llu ran=%llu refused=%llu dropped=%llu queuedMax=%u waitAvgUs=%llu waitMaxUs=%llu runAvgUs=%llu runMaxUs=%llu",
+                ThinkPool::Instance().Threads(), ThinkPool::Instance().TerrainSafe() ? 1u : 0u,
+                static_cast<unsigned long long>(think.launched), static_cast<unsigned long long>(think.ran),
+                static_cast<unsigned long long>(think.refused), static_cast<unsigned long long>(think.dropped),
+                think.queuedMax,
+                static_cast<unsigned long long>(think.ran ? think.waitUsSum / think.ran : 0),
+                static_cast<unsigned long long>(think.waitUsMax),
+                static_cast<unsigned long long>(think.ran ? think.runUsSum / think.ran : 0),
+                static_cast<unsigned long long>(think.runUsMax));
         }
         m_perfPassUsSum = 0;
         m_perfPassUsMax = 0;

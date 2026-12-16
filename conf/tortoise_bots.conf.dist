@@ -44,6 +44,14 @@ TortoiseBots.LogLevel = 2
 # cores with concurrent terrain support.
 # AiPlayerbot.AsyncTravelPartitions = 0
 
+# Think pool: worker threads for bot think work off the world tick (0 = off,
+# up to 8). Today it runs the travel destination search, and only when the core
+# preloads all terrain (mangosd.conf: Terrain.Preload.Continents = 1,
+# Terrain.Preload.Instances = 1, GridUnload = 0); otherwise the search runs as
+# AsyncTravelPartitions says. Each BOTPERF window adds a BOTTHINK line.
+# aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.ThinkThreads = 0
+
 # Observability telemetry UDP emitter (non-blocking emission to tortoise-observability daemon).
 # Default 1 (on). Set to 0 to stop sending dashboard data.
 # Host defaults to loopback. In Docker, point it at the observability service
