@@ -1542,6 +1542,9 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
                     surfacePath.push_back(end);
                 return surfacePath;
             }
+            // No usable surface path: today's answer stands, and so does its type (MoveFail notes, the
+            // place-unstick NOPATH count read it), not the inner call's (wow review).
+            LastPathStepType() = static_cast<uint32>(type);
         }
     }
 
