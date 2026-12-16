@@ -1744,6 +1744,8 @@ static void LogSwimHandoffRefused(Player* bot, LastMovement& lastMove, const cha
 // segment is clipped on its own: the brief's "2-point line" has no travelled tail, so the window start
 // cannot cut it, but an enemy ("ClipPath" melee clip), a hazard or a pack hold on the segment shortens
 // it and the hand-off is refused. Returns false when any segment clips.
+static constexpr float kSwimLegClipStepYd = 4.0f;
+
 static bool SwimHandoffLegClear(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets, PackHoldResult* packHold,
     const std::vector<WorldPosition>& leg)
 {
@@ -1751,8 +1753,25 @@ static bool SwimHandoffLegClear(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTa
         return false;
     for (size_t i = 1; i < leg.size(); ++i)
     {
+        // ClipPath only looks at the path's points: a bare 2-point segment would check nothing between its
+        // ends (wow review). Points every kSwimLegClipStepYd, as dense as an ordinary route, so a hostile or a
+        // hazard inside the segment erases its end.
+        std::vector<WorldPosition> points{ leg[i - 1] };
+        float const segYd = leg[i - 1].distance(leg[i]);
+        int const steps = static_cast<int>(segYd / kSwimLegClipStepYd);
+        for (int k = 1; k <= steps; ++k)
+        {
+            float const t = k * kSwimLegClipStepYd / segYd;
+            if (t >= 1.0f)
+                break;
+            points.push_back(WorldPosition(leg[i].GetMapId(),
+                leg[i - 1].getX() + (leg[i].getX() - leg[i - 1].getX()) * t,
+                leg[i - 1].getY() + (leg[i].getY() - leg[i - 1].getY()) * t,
+                leg[i - 1].getZ() + (leg[i].getZ() - leg[i - 1].getZ()) * t));
+        }
+        points.push_back(leg[i]);
         TravelPath clipped;
-        clipped.addPath({ leg[i - 1], leg[i] });
+        clipped.addPath(points);
         clipped.ClipPath(ai, mover, ignoreEnemyTargets, packHold);
         // Any clip shortens the segment: the walked route would not be the validated line. ClipPath first
         // cuts the path to the mover's next point, and a segment that starts on the mover itself (a swim-out's
