@@ -1690,7 +1690,12 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     {
         std::vector<WorldPosition> seaLeg = SwimSeaLeg(startPos, *this, bot);
         if (!seaLeg.empty())
+        {
+            // A module-made swim line SwimPathFits has passed: typed as a kept core swim line (NORMAL|UNDERWATER),
+            // not the outer 0x11, which ClassifyLandPath and ReplayStoredLeg refuse (wow review).
+            LastPathStepType() = static_cast<uint32>(PATHFIND_NORMAL | PATHFIND_UNDERWATER);
             return seaLeg;
+        }
     }
 
     return {};
