@@ -418,7 +418,13 @@ void FollowAction::EndFollowGap(const char* reason)
             std::to_string(static_cast<int>(followGap.start.distance(here) + 0.5f)));
         return;
     }
-    sPlayerbotAIConfig.logEvent(ai, "FollowGapGaveUp", from, followGap.track + GapPos(followGap.last), reason, std::to_string(followGap.steps), seconds);
+    // Up to kFollowGapTrackSteps steps the last step's end is already the track's last entry (wow review).
+    std::string track = followGap.track;
+    if (followGap.steps > kFollowGapTrackSteps || track.empty())
+        track += GapPos(followGap.last);
+    else
+        track.pop_back(); // the trailing ';'
+    sPlayerbotAIConfig.logEvent(ai, "FollowGapGaveUp", from, track, reason, std::to_string(followGap.steps), seconds);
 }
 
 bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
@@ -489,7 +495,16 @@ bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
     WaitForReach(bot->GetDistance(step.x, step.y, bot->GetPositionZ()));
     moved = true;
     ++followGap.steps;
-    followGap.last = WorldPosition(bot->GetMapId(), step.x, step.y, bot->GetPositionZ());
+    // The ground at the step's end (read from 6 yd over the bot, as the walk test's hop does), so the track
+    // can serve as a pathway; the bot's own z where no floor is found (wow review).
+    float stepZ = bot->GetPositionZ();
+    if (Map* const stepMap = bot->GetMap())
+    {
+        float const ground = stepMap->GetHeight(step.x, step.y, bot->GetPositionZ() + 6.0f);
+        if (ground > INVALID_HEIGHT)
+            stepZ = ground;
+    }
+    followGap.last = WorldPosition(bot->GetMapId(), step.x, step.y, stepZ);
     if (followGap.steps <= kFollowGapTrackSteps)
         followGap.track += GapPos(followGap.last) + ";";
     openFollowStallWatch.Walked(nowMs, true);
