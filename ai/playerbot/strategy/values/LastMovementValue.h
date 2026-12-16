@@ -94,6 +94,7 @@ namespace ai
             swimStallAnchor = other.swimStallAnchor;
             swimStallAnchorMs = other.swimStallAnchorMs;
             swimStallSeenMs = other.swimStallSeenMs;
+            moveWaitMs = other.moveWaitMs;
             swimStallDest = other.swimStallDest;
             swimStallTries = other.swimStallTries;
             swimStallOutMs = other.swimStallOutMs;
@@ -200,6 +201,7 @@ namespace ai
         WorldPosition swimStallAnchor;
         uint32 swimStallAnchorMs = 0;
         uint32 swimStallSeenMs = 0; // the last look at the anchor (SwimPathPolicy.h kSwimStallGapMs)
+        uint32 moveWaitMs = 0;      // the wait the last move set (WaitForReach, WaitForLeg)
         WorldPosition swimStallDest;
         uint32 swimStallTries = 0;
         // A stall hand-off under way, for its SwimStallOut row (bot_events.csv): WorldTimer ms it was taken

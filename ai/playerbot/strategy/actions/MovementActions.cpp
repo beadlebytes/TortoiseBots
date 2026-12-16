@@ -1754,8 +1754,13 @@ static bool SwimHandoffLegClear(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTa
         TravelPath clipped;
         clipped.addPath({ leg[i - 1], leg[i] });
         clipped.ClipPath(ai, mover, ignoreEnemyTargets, packHold);
-        // Any clip shortens the segment: the walked route would not be the validated line.
-        if (clipped.GetPointPath().size() < 2)
+        // Any clip shortens the segment: the walked route would not be the validated line. ClipPath first
+        // cuts the path to the mover's next point, and a segment that starts on the mover itself (a swim-out's
+        // first leg starts at the bot's own spot) always loses that start: getNextPoint moves on from a 0 yd
+        // point. That is no clip; a clip is a lost end. (Shore rerun 2026-12-15: all 40 swim-outs "clipped",
+        // none ever taken in any log.)
+        std::vector<WorldPosition> const kept = clipped.GetPointPath();
+        if (kept.empty() || kept.back().distance(leg[i]) > 0.1f)
             return false;
     }
     return true;
@@ -2131,7 +2136,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     uint32 const sinceSeenMs = lastMove.swimStallAnchorMs ? WorldTimer::getMSTimeDiff(lastMove.swimStallSeenMs, nowMs) : 0;
     lastMove.swimStallSeenMs = nowMs;
     if (!lastMove.swimStallAnchorMs || lastMove.swimStallAnchor.GetMapId() != startPos.GetMapId() ||
-        !ai::SwimStallKeepsAnchor(startPos.distance(lastMove.swimStallAnchor), sinceSeenMs))
+        !ai::SwimStallKeepsAnchor(startPos.distance(lastMove.swimStallAnchor), sinceSeenMs, lastMove.moveWaitMs))
     {
         lastMove.swimStallAnchor = startPos;
         lastMove.swimStallAnchorMs = nowMs ? nowMs : 1;
@@ -4127,6 +4132,7 @@ void MovementAction::WaitForReach(float distance)
         duration = 0.0f;
 
     SetDuration(duration);
+    AI_VALUE(LastMovement&, "last movement").moveWaitMs = static_cast<uint32>(duration);
 }
 
 // The wait after dispatching a travel leg. A pool bot travelling alone (no
@@ -4152,6 +4158,7 @@ void MovementAction::WaitForLeg(float distance)
     uint32 const waitMs = TortoiseBots::TravelLegWaitMs(static_cast<uint32>(legMs),
         sPlayerbotAIConfig.maxWaitForMove, true);
     SetDuration(waitMs);
+    AI_VALUE(LastMovement&, "last movement").moveWaitMs = waitMs;
     if (waitMs > sPlayerbotAIConfig.maxWaitForMove)
         ai->SetCruisingLeg(true);
 }

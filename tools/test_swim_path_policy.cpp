@@ -375,10 +375,14 @@ static void TestStallTrigger()
     f.stalled = false; f.coreType = 0x1; f.endHasGround = true;
     CHECK(ChooseSwimHandoff(f) == SwimHandoff::None);   // not stalled: the route walks, as before
     // An idle float is not a stall: a gap in the looks starts a new anchor.
-    CHECK(SwimStallKeepsAnchor(1.0f, 500));
-    CHECK(SwimStallKeepsAnchor(1.0f, kSwimStallGapMs));
-    CHECK(!SwimStallKeepsAnchor(1.0f, kSwimStallGapMs + 1));
-    CHECK(!SwimStallKeepsAnchor(2.5f, 500));
+    CHECK(SwimStallKeepsAnchor(1.0f, 500, 0));
+    CHECK(SwimStallKeepsAnchor(1.0f, kSwimStallGapMs, 0));
+    CHECK(!SwimStallKeepsAnchor(1.0f, kSwimStallGapMs + 1, 0));
+    CHECK(!SwimStallKeepsAnchor(2.5f, 500, 0));
+    // A move's own wait is no gap: 3 s move wait, the next look 4.5 s later (shore rerun, Balor).
+    CHECK(SwimStallKeepsAnchor(1.0f, 4500, 3000));
+    CHECK(SwimStallKeepsAnchor(1.0f, 20000, 18000));       // a travel leg's longer wait
+    CHECK(!SwimStallKeepsAnchor(1.0f, 30000, 3000));       // an idle float past the wait
     // The shore near the bot: a bank at the surface, not the sea floor or a cliff top.
     CHECK(SwimShoreBank(-1.5f, -1.0f));
     CHECK(SwimShoreBank(3.0f, -1.0f));

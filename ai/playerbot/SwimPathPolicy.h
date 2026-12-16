@@ -204,7 +204,9 @@ namespace ai
     constexpr float kSwimStallSurfaceBandYd = 5.0f;
     // A stall is kSwimStallMs of watching without a gap: the anchor only moves while the bot's moves run,
     // so a bot that floated idle (a follow wait, a drink, a hold) would read as stalled on its first move
-    // (wow review). A look more than this after the last one starts a new anchor.
+    // (wow review). A look more than this after the wait the last move set starts a new anchor. (Shore rerun
+    // 2026-12-15: a plain 2 s gap re-anchored every look, since a move's own wait is 3 s and a travel leg's
+    // longer, so no stall fired at Balor.)
     constexpr std::uint32_t kSwimStallGapMs = 2000;
     // The first dry route point is looked for no further than this along the route.
     constexpr float kSwimStallRouteYd = 60.0f;
@@ -332,10 +334,11 @@ namespace ai
         return fromBotYd + toDestYd;
     }
 
-    // Whether the anchor stands: the bot still within kSwimStallYd of it, and looked at again within kSwimStallGapMs.
-    inline bool SwimStallKeepsAnchor(float fromAnchorYd, std::uint32_t sinceSeenMs)
+    // Whether the anchor stands: the bot still within kSwimStallYd of it, and looked at again within
+    // kSwimStallGapMs of the end of the wait its last move set.
+    inline bool SwimStallKeepsAnchor(float fromAnchorYd, std::uint32_t sinceSeenMs, std::uint32_t moveWaitMs)
     {
-        return fromAnchorYd <= kSwimStallYd && sinceSeenMs <= kSwimStallGapMs;
+        return fromAnchorYd <= kSwimStallYd && sinceSeenMs <= moveWaitMs + kSwimStallGapMs;
     }
 
     // Whether the swim-out rises first: the bot more than 1 yd below kSwimOutSurfaceDepthYd under the level.
