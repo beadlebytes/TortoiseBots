@@ -1565,8 +1565,11 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
         plainFinder->calculate(start.getVector3(), end.getVector3(), false);
         PathType const plainType = plainFinder->getPathType();
         PointsArray const plainPoints = plainFinder->getPath();
-        bool const nearer = plainType == PATHFIND_INCOMPLETE && !plainPoints.empty() && !strictPoints.empty() &&
-            (plainPoints.back() - end.getVector3()).length() < (strictPoints.back() - end.getVector3()).length();
+        // Nearer by a margin (wow review): an unreachable end (cliff top, closed building) gives the same corridor
+        // at cost 1, a yard or two nearer, and is not worth keeping.
+        float const nearerByYd = std::max(10.0f, 0.1f * stepYd);
+        bool const nearer = plainType == PATHFIND_INCOMPLETE && !plainPoints.empty() &&
+            (plainPoints.back() - end.getVector3()).length() + nearerByYd <= costedLeftYd;
         if (plainType == PATHFIND_NORMAL || nearer)
         {
             strictType = plainType;
