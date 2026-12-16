@@ -4639,6 +4639,12 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
     constexpr size_t kEntranceNeighbours = 4;
     constexpr size_t kNodeNeighbours = 3;
     constexpr float kMinLink = 10.0f;      // closer than this: no link (the same spot)
+    // The mmaps mesh the sea and lake floor as plain ground (flag NAV_GROUND), so a walk on the
+    // mesh can run along the bottom; a bot there swims at the surface and loses the path (Balor
+    // 2026-12-15: bridge 4 went from 91 to 78%, the bots ending in the sea all round the island).
+    // No entrance under water this deep, and no link whose walk goes through it.
+    constexpr float kWetDepth = 2.0f;
+    constexpr float kWetSample = 10.0f;    // a long leg of a walk is also looked at every this many yd
     constexpr uint32 kMaxSeconds = 600;
     uint32 const startedMs = WorldTimer::getMSTime();
 
@@ -4731,6 +4737,11 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
     dtQueryFilter filter;
     filter.setIncludeFlags(NAV_GROUND | NAV_WATER);
     filter.setExcludeFlags(0);
+    auto wet = [&](float x, float y, float z)
+    {
+        // GetWaterLevel gives VMAP_INVALID_HEIGHT_VALUE (far below) where there is no liquid.
+        return WorldPosition(mapId, x, y, z).getWaterLevel() > z + kWetDepth;
+    };
     auto onMainland = [&](WorldPosition const& pos)
     {
         float const point[3] = { pos.getY(), pos.getZ(), pos.getX() };
@@ -4748,6 +4759,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
     struct Edge { float from, to; float ya, yb; float fixed; std::vector<std::array<float, 4>> parts; }; // parts: from, to, ya, yb of the merged edges
     struct Member { WorldPosition pos; TravelNode* node = nullptr; bool entrance = false; };
     std::vector<Member> members;                       // entrances first, then travel nodes
+    uint32 entrancesWet = 0;
     std::map<std::pair<int, int>, std::vector<uint32>> clusters;
     std::map<std::pair<int, int>, std::pair<std::pair<float, float>, std::pair<float, float>>> bounds; // world x,y min and max
     for (int t = 0; t < maxTiles; ++t)
@@ -4846,6 +4858,11 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
                         }
                     }
                     float const recastX = side == 0 ? segment.fixed : a, recastZ = side == 0 ? a : segment.fixed;
+                    if (wet(recastZ, recastX, h + 0.5f))
+                    {
+                        ++entrancesWet;
+                        continue;
+                    }
                     Member entrance;
                     entrance.pos = WorldPosition(mapId, recastZ, recastX, h + 0.5f);
                     entrance.entrance = true;
@@ -4910,7 +4927,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
 
     struct Link { uint32 a, b; float straight, walked; std::vector<WorldPosition> points; };
     std::vector<Link> links;
-    uint32 asked = 0, noWalk = 0, tooLong = 0, climbs = 0;
+    uint32 asked = 0, noWalk = 0, tooLong = 0, climbs = 0, wets = 0;
     bool outOfTime = false;
     for (auto const& pair : pairs)
     {
@@ -4931,6 +4948,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
         }
         float walked = 0.0f;
         bool climb = false;
+        bool swim = wet(walk.points[0].getX(), walk.points[0].getY(), walk.points[0].getZ());
         for (size_t k = 1; k < walk.points.size(); ++k)
         {
             WorldPosition const& p = walk.points[k - 1];
@@ -4939,10 +4957,22 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
             float const dz = std::fabs(p.getZ() - q.getZ());
             climb = climb || (dz > 10.0f && dz > 2.0f * flat);
             walked += p.distance(q);
+            // q itself, and points along a long leg (the walk's points are its turns only)
+            for (float along = kWetSample; !swim && along < flat; along += kWetSample)
+            {
+                float const t = along / flat;
+                swim = wet(p.getX() + (q.getX() - p.getX()) * t, p.getY() + (q.getY() - p.getY()) * t, p.getZ() + (q.getZ() - p.getZ()) * t);
+            }
+            swim = swim || wet(q.getX(), q.getY(), q.getZ());
         }
         if (climb)
         {
             ++climbs;
+            continue;
+        }
+        if (swim)
+        {
+            ++wets;
             continue;
         }
         if (walked > straight * kWorse + 30.0f)
@@ -5056,12 +5086,13 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
     }
     if (file)
         fclose(file);
-    sLog.outString("TRAVELNAVGRAPH map=%u area x %.0f..%.0f y %.0f..%.0f: %u clusters, mainland %.0f of %.0f sq yd in %u pieces; %u entrances, "
-        "%u travel nodes in clusters (%u off the mainland); %u walks asked: %u whole, %u no whole walk, %u too long, %u climb like a lift or cliff; "
+    sLog.outString("TRAVELNAVGRAPH map=%u area x %.0f..%.0f y %.0f..%.0f: %u clusters, mainland %.0f of %.0f sq yd in %u pieces; %u entrances (%u under water left out), "
+        "%u travel nodes in clusters (%u off the mainland); %u walks asked: %u whole, %u no whole walk, %u too long, %u climb like a lift or cliff, "
+        "%u through water over %.0f yd deep; "
         "%u entrance nodes made (%u taken out again without a link, %u stand-ins dropped), %u links made in memory (both ways counted); %u ms%s; list in %s",
         mapId, minX, maxX, minY, maxY, (uint32)bounds.size(), pieceArea[mainland],
-        std::accumulate(pieceArea.begin(), pieceArea.end(), 0.0), (uint32)pieceArea.size(), entranceCount,
-        (uint32)members.size() - entranceCount, nodesOffMainland, asked, (uint32)links.size(), noWalk, tooLong, climbs, newNodes, orphans, standIns, made,
+        std::accumulate(pieceArea.begin(), pieceArea.end(), 0.0), (uint32)pieceArea.size(), entranceCount, entrancesWet,
+        (uint32)members.size() - entranceCount, nodesOffMainland, asked, (uint32)links.size(), noWalk, tooLong, climbs, wets, kWetDepth, newNodes, orphans, standIns, made,
         WorldTimer::getMSTime() - startedMs, outOfTime ? " (stopped at the time limit)" : "", fileName.c_str());
 
     // AiPlayerbot.TravelGraphBridge = 5: the area's new nodes and links are also written to the world
