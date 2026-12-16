@@ -346,9 +346,12 @@ namespace ai
     // Lake Elune'ara along its floor, bots stuck swimming at the surface 20 yd over the route) and Feralas
     // 100 -> 92.6 (the Forgotten Coast sea). Swimming is about two thirds of run speed and a floor route under
     // a swimmer stalls, so a grounded bot's queries cost water at kWaterAreaCost: a lake is crossed only when
-    // the way round is several times longer.
+    // the way round is several times longer. 4.0 (ab27d843c) won back Moonglade 90.2 -> 97.6 but lost the forced
+    // sea crossings to Balor (shore exit 10/14 -> 5/14): every SI:7 / Elindra -> Balor route came back INCOMPLETE
+    // ("477:incomplete", the 2048-node A* pool flooded on land before it took the sea; wow review). 2.0 is
+    // still above the swim/run speed ratio (about 1.5).
     constexpr int kNavAreaWater = 6;
-    constexpr float kWaterAreaCost = 4.0f;
+    constexpr float kWaterAreaCost = 2.0f;
 
     // Whether the swim-out rises first: the bot more than 1 yd below kSwimOutSurfaceDepthYd under the level.
     inline bool SwimOutNeedsRise(float botZ, float waterLevel)
