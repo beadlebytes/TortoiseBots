@@ -1330,6 +1330,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
             // probe ran on the mesh at all (cross-map is never probed, an
             // unloaded tile reports not-using-path and has nothing to say).
             std::string pathTag;
+            bool navIsland = false;
             if (location.GetMapId() != bot->GetMapId())
                 pathTag = "crossmap";
             else
@@ -1338,6 +1339,16 @@ bool MoveToTravelTargetAction::Execute(Event& event)
                 WorldPosition::ExcludeSteepSlopes(probe);
                 probe.calculate(location.getX(), location.getY(), location.getZ(), false);
                 pathTag = TravelMoveFailPathTag((uint32_t)probe.getPathType());
+                // A NORMAL answer whose raw path ends off the target (UnreachablePointPolicy.h): a navmesh
+                // island the walkable mesh does not reach (Hatecrest's sealed cave under a Feralas hill).
+                PointsArray const& probePath = probe.getPath();
+                if (!probePath.empty())
+                {
+                    G3D::Vector3 const& last = probePath.back();
+                    float const gap2d = std::sqrt((last.x - location.getX()) * (last.x - location.getX()) +
+                        (last.y - location.getY()) * (last.y - location.getY()));
+                    navIsland = ai::PathEndsOffNavIsland(probe.getPathType() == PATHFIND_NORMAL, gap2d, last.z - location.getZ());
+                }
             }
             // A guild-order farm trip the mesh cannot reach says so about that
             // target point: the planner leaves the zone out once another point
@@ -1352,10 +1363,15 @@ bool MoveToTravelTargetAction::Execute(Event& event)
                         location.GetMapId(), location.getX(), location.getY(), location.getZ());
             }
             bool const noPath = pathTag == "nopath";
-            if (noPath && target->GetDestination() &&
-                ai::PurposeRemembersUnreachablePoints(target->GetDestination()->GetPurpose() == TravelDestinationPurpose::GatherFishing,
-                    target->GetDestination()->GetPurpose() == TravelDestinationPurpose::GenericRpg))
-                sTravelMgr.NoteUnreachablePoint(location);
+            if ((noPath || navIsland) && target->GetDestination())
+            {
+                uint32 const purpose = static_cast<uint32>(target->GetDestination()->GetPurpose());
+                bool const questOrGrind = (purpose & (static_cast<uint32>(TravelDestinationPurpose::QuestAllObjective) |
+                    static_cast<uint32>(TravelDestinationPurpose::Grind))) != 0;
+                if (ai::PurposeRemembersUnreachablePoints(target->GetDestination()->GetPurpose() == TravelDestinationPurpose::GatherFishing,
+                        target->GetDestination()->GetPurpose() == TravelDestinationPurpose::GenericRpg, questOrGrind))
+                    sTravelMgr.NoteUnreachablePoint(location);
+            }
             failDetail += pathTag;
             failDetail += ":";
             failDetail += MoveFailReasonName(AI_VALUE(LastMovement&, "last movement").moveFailReason);

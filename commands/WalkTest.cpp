@@ -37,6 +37,8 @@
 #include "../runtime/BotActivityLease.h"
 #include "../runtime/PlayerbotAIStorage.h"
 #include "../runtime/DungeonRunPolicy.h"
+#include "../ai/playerbot/UnreachablePointPolicy.h"
+#include "Maps/PathFinder.h"
 #include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/BotState.h"
 #include "../ai/playerbot/TravelMgr.h"
@@ -210,7 +212,9 @@ namespace
         test.appliedRun = bot->GetSpeedRate(MOVE_RUN);
     }
 
-    struct ZoneTally { uint32 clean = 0, hopped = 0, failed = 0; };
+    // island: B lies on a navmesh island the walkable mesh does not reach (UnreachablePointPolicy.h
+    // PathEndsOffNavIsland), counted apart so a zone's score counts the targets a bot can reach.
+    struct ZoneTally { uint32 clean = 0, hopped = 0, failed = 0, island = 0; };
 
     struct Run
     {
@@ -497,9 +501,27 @@ namespace
         BotActivityLeaseManager::Instance().Release(test.bot.GetCounter(), BotActivity::Dungeon);
     }
 
+    // A failing bot's B on a navmesh island (Hatecrest, 2026-12-16: naga in a sealed cave under a Feralas hill,
+    // the bots on the hilltop over them): the raw core path from the bot to B is NORMAL but ends off B, apart
+    // in the plane or well above it. Asked only as a test is about to fail.
+    char const* const kIslandWhy = "refused: B is on a navmesh island the walkable mesh does not reach";
+    bool BOnNavIsland(::Player* bot, Pair const& pair)
+    {
+        if (!bot || !bot->IsInWorld() || bot->GetMapId() != pair.mapId || bot->GetTransport())
+            return false;
+        PathFinder probe(bot);
+        probe.calculate(Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), Vector3(pair.bx, pair.by, pair.bz), false);
+        PointsArray const& path = probe.getPath();
+        if (path.empty())
+            return false;
+        Vector3 const& last = path.back();
+        float const gap2d = std::sqrt((last.x - pair.bx) * (last.x - pair.bx) + (last.y - pair.by) * (last.y - pair.by));
+        return ai::PathEndsOffNavIsland(probe.getPathType() == PATHFIND_NORMAL, gap2d, last.z - pair.bz);
+    }
+
     void Finish(Run& run, Test& test, ::Player* bot, char const* result, char const* why)
     {
-        Trail(test, bot, result[0] == 'f' ? "failed" : "arrived", WorldTimer::getMSTime());
+        Trail(test, bot, result[0] == 'a' ? "arrived" : result[0] == 'i' ? "island" : "failed", WorldTimer::getMSTime());
         float const left = bot ? std::sqrt((bot->GetPositionX() - test.pair.bx) * (bot->GetPositionX() - test.pair.bx) +
             (bot->GetPositionY() - test.pair.by) * (bot->GetPositionY() - test.pair.by)) : -1.0f;
         float const straight = std::sqrt((test.pair.ax - test.pair.bx) * (test.pair.ax - test.pair.bx) +
@@ -514,6 +536,8 @@ namespace
         {
             if (result[0] == 'f')
                 ++tally->failed;
+            else if (result[0] == 'i')
+                ++tally->island;
             else if (test.hops)
                 ++tally->hopped;
             else
@@ -910,7 +934,11 @@ namespace
             heightNote = note;
         }
         if (now - test.startedMs > test.allowedMs + kSettleMs)
+        {
+            if (BOnNavIsland(bot, test.pair))
+                return drop("island", kIslandWhy);
             return drop("failed", ("out of time" + heightNote).c_str());
+        }
 
         // The travel action drops a target it has given up on; the walk test hands it back.
         ai::TravelTarget* target = TravelTargetOf(ai);
@@ -940,9 +968,17 @@ namespace
                 test.pair.zone.c_str(), test.pair.label.c_str(), test.botName.c_str(), test.bestLeft, noProgressMs / 1000,
                 bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->IsInWater() ? "yes" : "no");
         if (test.hops >= kMaxHops)
+        {
+            if (BOnNavIsland(bot, test.pair))
+                return drop("island", kIslandWhy);
             return drop("failed", ("stuck again after the last hop" + std::string(noProgress ? " (no progress: moving, no nearer B)" : "") + heightNote).c_str());
+        }
         if (!Hop(test, bot))
+        {
+            if (BOnNavIsland(bot, test.pair))
+                return drop("island", kIslandWhy);
             return drop("failed", "stuck, and no place to hop to");
+        }
         test.markMs = now;
         test.bestMs = 0; // progress counts afresh from where the hop put it
         test.markX = bot->GetPositionX();
@@ -955,8 +991,8 @@ namespace
             GiveBack(test);
         if (TrailFile().is_open())
             TrailFile().close();
-        sLog.outString("TRAVELWALKTEST %s: %u arrived, %u arrived with hops, %u failed; %u tests were cut off", why,
-            run.total.clean, run.total.hopped, run.total.failed, static_cast<uint32>(run.tests.size()));
+        sLog.outString("TRAVELWALKTEST %s: %u arrived, %u arrived with hops, %u failed, %u on an island; %u tests were cut off", why,
+            run.total.clean, run.total.hopped, run.total.failed, run.total.island, static_cast<uint32>(run.tests.size()));
         run = Run();
     }
 
@@ -1116,8 +1152,8 @@ void UpdateWalkTest(uint32_t diff)
             if (test.pair.zone == zone)
                 return;
         ZoneTally const& tally = run.tallies[zone];
-        sLog.outString("TRAVELWALKTEST zone=[%s] done: %u arrived, %u arrived with hops, %u failed", zone.c_str(),
-            tally.clean, tally.hopped, tally.failed);
+        sLog.outString("TRAVELWALKTEST zone=[%s] done: %u arrived, %u arrived with hops, %u failed, %u on an island", zone.c_str(),
+            tally.clean, tally.hopped, tally.failed, tally.island);
         ++run.zoneIndex;
     }
     StopRun(run, "all zones done");
@@ -1149,10 +1185,10 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
             size_t waitingAll = 0;
             for (auto const& [zone, chains] : run.waiting)
                 waitingAll += chains.size();
-            handler->PSendSysMessage("Walk test: first unfinished zone %u of %u [%s], %u walking, %u waiting in all zones; so far %u arrived, %u with hops, %u failed.",
+            handler->PSendSysMessage("Walk test: first unfinished zone %u of %u [%s], %u walking, %u waiting in all zones; so far %u arrived, %u with hops, %u failed, %u on an island.",
                 static_cast<uint32>(run.zoneIndex + 1), static_cast<uint32>(run.zones.size()), run.zones[run.zoneIndex].c_str(),
                 static_cast<uint32>(run.tests.size()), static_cast<uint32>(waitingAll),
-                run.total.clean, run.total.hopped, run.total.failed);
+                run.total.clean, run.total.hopped, run.total.failed, run.total.island);
         }
         return true;
     }

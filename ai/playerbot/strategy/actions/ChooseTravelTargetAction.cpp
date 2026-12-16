@@ -1697,7 +1697,9 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                     }
 
                     if (ai::PurposeRemembersUnreachablePoints(destination->GetPurpose() == TravelDestinationPurpose::GatherFishing,
-                            destination->GetPurpose() == TravelDestinationPurpose::GenericRpg) &&
+                            destination->GetPurpose() == TravelDestinationPurpose::GenericRpg,
+                            (static_cast<uint32>(destination->GetPurpose()) & (static_cast<uint32>(TravelDestinationPurpose::QuestAllObjective) |
+                                static_cast<uint32>(TravelDestinationPurpose::Grind))) != 0) &&
                         sTravelMgr.IsUnreachablePointRefused(*position))
                     {
                         ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - point nobody can walk to", "debug travel");

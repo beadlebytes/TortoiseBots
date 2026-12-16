@@ -17,6 +17,7 @@ using ai::kUnreachableRefusedMs;
 using ai::kUnreachablePointSlots;
 using ai::NoteUnreachablePoint;
 using ai::PurposeRemembersUnreachablePoints;
+using ai::PathEndsOffNavIsland;
 
 int main()
 {
@@ -26,6 +27,25 @@ int main()
     CHECK(PurposeRemembersUnreachablePoints(true, false));
     CHECK(PurposeRemembersUnreachablePoints(false, true));
     CHECK(!PurposeRemembersUnreachablePoints(false, false));
+    // Quest objectives and grind spots take it too; quest givers do not.
+    CHECK(PurposeRemembersUnreachablePoints(false, false, true));
+    CHECK(!PurposeRemembersUnreachablePoints(false, false, false));
+
+    // The island signature on the raw core path.
+    // Hatecrest: the last point within 10 yd in the plane but 29 yd above the target.
+    CHECK(PathEndsOffNavIsland(true, 0.0f, 29.0f));
+    CHECK(PathEndsOffNavIsland(true, 8.0f, 29.0f));
+    // Far off in the plane on the walkable mesh.
+    CHECK(PathEndsOffNavIsland(true, 55.0f, 0.0f));
+    // A land cliff target reached: the path ends on it.
+    CHECK(!PathEndsOffNavIsland(true, 1.5f, 0.4f));
+    // A target in mid-water over a floor poly: the last point below it.
+    CHECK(!PathEndsOffNavIsland(true, 2.0f, -12.0f));
+    // Only a NORMAL answer: INCOMPLETE and NOPATH are judged elsewhere.
+    CHECK(!PathEndsOffNavIsland(false, 0.0f, 29.0f));
+    CHECK(!PathEndsOffNavIsland(false, 55.0f, 0.0f));
+    // At the limits: 10 yd in the plane and 5 yd above are still on the mesh.
+    CHECK(!PathEndsOffNavIsland(true, 10.0f, 5.0f));
 
     std::uint32_t const NOW = 1'000'000;
     std::uint32_t const MAP = 0;

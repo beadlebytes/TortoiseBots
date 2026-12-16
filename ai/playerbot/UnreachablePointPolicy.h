@@ -22,7 +22,8 @@
 // the two shared lists, the move-failure branch notes, the pick only asks.
 namespace ai
 {
-    std::uint32_t const kUnreachablePointSlots = 32;
+    // 64 (was 32): quest and grind spawns share the lists with the fishing points now (2026-12-16).
+    std::uint32_t const kUnreachablePointSlots = 64;
 
     std::uint32_t const kUnreachableNotedMs = 10u * 60u * 1000u;
 
@@ -32,9 +33,26 @@ namespace ai
 
     // Whether a travel purpose takes this memory: the purposes with many
     // interchangeable points, where another point is always a fair pick.
-    inline bool PurposeRemembersUnreachablePoints(bool fishing, bool genericRpg)
+    // Quest objectives and grind spots too (2026-12-16, Hatecrest: naga spawned
+    // in a cave whose navmesh is a sealed island; bots walked onto the hill
+    // above them, again and again). Quest givers and takers are one NPC each
+    // and stay out.
+    inline bool PurposeRemembersUnreachablePoints(bool fishing, bool genericRpg, bool questObjectiveOrGrind = false)
     {
-        return fishing || genericRpg;
+        return fishing || genericRpg || questObjectiveOrGrind;
+    }
+
+    // A navmesh island under or apart from the mesh a bot can walk: the core
+    // answers NORMAL but snaps the end onto the nearest reachable poly, so the
+    // raw path ends well away from the target in the plane, or well above it
+    // (Hatecrest: the last point on the hilltop at the target's x,y, 29 yd up).
+    // A last point below the target is not one: a target in mid-water over a
+    // floor poly ends there. Judge the raw core path, not a shortened route.
+    float const kNavIslandGapYd = 10.0f;
+    float const kNavIslandRiseYd = 5.0f;
+    inline bool PathEndsOffNavIsland(bool normalPath, float lastGap2dYd, float lastAboveTargetYd)
+    {
+        return normalPath && (lastGap2dYd > kNavIslandGapYd || lastAboveTargetYd > kNavIslandRiseYd);
     }
 
     // Records one failed walk. True when the point is refused from now on.
