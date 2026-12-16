@@ -2364,6 +2364,20 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     lastMove.movePathType = WorldPosition::LastPathStepType();
     profMove.Next(profShapeSlot, "move shape path");
 
+    // The move's own route lifted off the sea floor for a swimmer (rerun_liftfloor 2026-12-16): the route a move
+    // walks is mostly not a fresh getPathStepFrom from the bot (stored node paths, the route cache), so the lift
+    // there never reached it: 134 Balor stall heads still dropped from the swimmer at -2 to -11..-24. Only plain
+    // path points take a lifted z; transports, portals and flight paths keep theirs.
+    if (!bot->GetTransport() && (bot->IsInWater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING)) && !movePath.empty())
+    {
+        std::vector<WorldPosition> points = movePath.getPointPath();
+        WorldPosition::LiftSeaFloorRouteFor(points, endPos, bot);
+        auto& full = movePath.getPath();
+        for (size_t i = 0; i < full.size() && i < points.size(); ++i)
+            if (full[i].type == PathNodeType::NODE_PATH)
+                full[i].point.setZ(points[i].getZ());
+    }
+
     lastMove.setPath(movePath);
 
     // A bot in water whose own route goes nowhere: the core's swim (SwimHandoff). Round 1: the

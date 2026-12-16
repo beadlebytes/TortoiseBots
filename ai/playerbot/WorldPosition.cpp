@@ -1895,6 +1895,12 @@ bool WorldPosition::cropPathTo(std::vector<WorldPosition>& path, const float max
 }
 
 //A sequential series of pathfinding attempts. Returns the complete path and if the patfinder eventually found a way to the destination.
+void WorldPosition::LiftSeaFloorRouteFor(std::vector<WorldPosition>& route, WorldPosition const& end, const Unit* bot)
+{
+    if (bot && route.size() >= 2)
+        LiftSeaFloorRoute(route, end, bot);
+}
+
 std::vector<WorldPosition> WorldPosition::getPathFromPath(const std::vector<WorldPosition>& startPath, const Unit* bot, uint8 maxAttempt) const
 {
     tWaterCostFallbackLogged = false; // one WaterCostFallback row per route

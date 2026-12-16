@@ -361,6 +361,8 @@ namespace ai
         // out through ExcludeSteepSlopes, with one permissive retry when strict
         // does not reach, kept only when a player could climb it (SteepSlopePolicy.h).
         static void ExcludeSteepSlopes(PathFinder& pathfinder);
+        // A swimmer's route lifted off the sea floor over deep water (WorldPosition.cpp LiftSeaFloorRoute).
+        static void LiftSeaFloorRouteFor(std::vector<WorldPosition>& route, WorldPosition const& end, const Unit* bot);
         static bool FellBackToPermissive(PathType strictType);
         static bool PermissivePathWalkable(PointsArray const& path);
         static bool PermissivePathWalkable(std::vector<WorldPosition> const& path);
