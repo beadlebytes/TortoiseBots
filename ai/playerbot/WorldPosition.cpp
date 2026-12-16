@@ -1511,6 +1511,30 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
         }
     }
 
+    // Water mmaps: an end more than 7 yd under the surface polys is "far from its poly", and a swimmer's
+    // core answer is then a straight underwater line (0x11, BuildUnderwaterPath) from wherever the bot is.
+    // Over open sea that line runs through models and is refused, and the bot had no route at all
+    // (Valley of Spears -> Slitherblade: "core line: model on the line", own route 1 point, left 547 yd).
+    // Path to the surface above the end instead, then dive to it when that last line is a swim line.
+    if (bot && !bot->GetTransport() && (static_cast<uint32>(type) & PATHFIND_NOT_USING_PATH) && !SwimPathFits(retvec, bot))
+    {
+        float const level = end.getWaterLevel();
+        if (level > end.getZ() + 3.0f && level < end.getZ() + 200.0f)
+        {
+            WorldPosition const surfaceEnd(end.GetMapId(), end.getX(), end.getY(), level - 0.5f);
+            std::unique_ptr<PathFinder> surfaceFinder = std::make_unique<PathFinder>(bot);
+            std::vector<WorldPosition> surfacePath = surfaceEnd.getPathStepFrom(startPos, surfaceFinder, bot, forceNormalPath);
+            if (surfacePath.size() >= 2 && surfacePath.back().distance(surfaceEnd) < 5.0f)
+            {
+                WorldPosition const& last = surfacePath.back();
+                WorldPosition const underSurface(last.GetMapId(), last.getX(), last.getY(), last.getZ() - 1.0f);
+                if (SwimPathFits({ underSurface, end }, bot))
+                    surfacePath.push_back(end);
+                return surfacePath;
+            }
+        }
+    }
+
     // A navmesh path (NORMAL, or INCOMPLETE unless a complete one is wanted), or
     // the core's straight swim answer (NORMAL|UNDERWATER, NORMAL|NOT_USING_PATH)
     // when its whole line lies in water and in sight (SwimPathPolicy.h). The
