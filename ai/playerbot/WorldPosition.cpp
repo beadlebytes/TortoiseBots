@@ -5,6 +5,7 @@
 #include "TravelNode.h"
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/SwimPathPolicy.h"
+#include "../../runtime/PlayerbotAIStorage.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 
 #include "Maps/Map.h"
@@ -122,6 +123,28 @@ namespace
             }
         }
         return SwimPathFits(pieces, bot);
+    }
+}
+
+namespace
+{
+    // The water cost's cost-1 retry (getPathStepFrom): one bot_events row per route the first time it is
+    // used, so a run shows how often (wow review). info1 the step's start "map x y z", info2 its end "x y z",
+    // info3 the kept core path type.
+    thread_local bool tWaterCostFallbackLogged = false;
+    void WaterCostFallbackUsed(const Unit* bot, WorldPosition const& from, WorldPosition const& to, uint32 type)
+    {
+        if (tWaterCostFallbackLogged || !bot || !bot->IsPlayer())
+            return;
+        tWaterCostFallbackLogged = true;
+        PlayerbotAI* const botAi = PlayerbotAIStorage::Instance().GetAI(const_cast<Player*>(static_cast<Player const*>(bot)));
+        if (!botAi)
+            return;
+        char a[96], b[64], t[16];
+        snprintf(a, sizeof(a), "%u %.1f %.1f %.1f", from.GetMapId(), from.getX(), from.getY(), from.getZ());
+        snprintf(b, sizeof(b), "%.1f %.1f %.1f", to.getX(), to.getY(), to.getZ());
+        snprintf(t, sizeof(t), "0x%x", type);
+        sPlayerbotAIConfig.logEvent(botAi, "WaterCostFallback", a, b, t);
     }
 }
 
@@ -1488,16 +1511,36 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     }
     pathfinder->calculate(start.getVector3(), end.getVector3(), false);
     PathType strictType = pathfinder->getPathType();
+    PointsArray strictPoints = pathfinder->getPath();
+    // The water cost can flood the A* node pool on land before a forced crossing takes the sea (Balor, an
+    // island: "477:incomplete" from the shore at 4.0, some still at 2.0; wow review). An INCOMPLETE strict
+    // answer is asked once more at cost 1 on the same finder, and that answer is kept when it is complete or
+    // ends nearer the end; otherwise the costed one stands (the Moonglade gain). Before the permissive check,
+    // so the worst route still takes three queries.
+    if (grounded && strictType == PATHFIND_INCOMPLETE)
+    {
+        pathfinder->SetAreaCost(ai::kNavAreaWater, 1.0f);
+        pathfinder->calculate(start.getVector3(), end.getVector3(), false);
+        PathType const plainType = pathfinder->getPathType();
+        PointsArray const plainPoints = pathfinder->getPath();
+        bool const nearer = plainType == PATHFIND_INCOMPLETE && !plainPoints.empty() && !strictPoints.empty() &&
+            (plainPoints.back() - end.getVector3()).length() < (strictPoints.back() - end.getVector3()).length();
+        if (plainType == PATHFIND_NORMAL || nearer)
+        {
+            strictType = plainType;
+            strictPoints = plainPoints;
+            WaterCostFallbackUsed(bot, startPos, end, static_cast<uint32>(plainType));
+        }
+    }
     // The flag over-marks stairs a player walks: when strict does not reach,
     // one permissive query runs, and its path is walked only when a player
     // could climb it. A refused grade falls back to the strict answer below.
+    // (It only beats the steep flag, so it plans water at its length.)
     bool const fellBack = grounded && FellBackToPermissive(strictType);
-    PointsArray strictPoints = pathfinder->getPath();
     bool permissiveKept = false;
     if (fellBack)
     {
         pathfinder = std::make_unique<PathFinder>(bot);
-        pathfinder->SetAreaCost(ai::kNavAreaWater, ai::kWaterAreaCost);
         pathfinder->calculate(start.getVector3(), end.getVector3(), false);
         permissiveKept = PermissivePathWalkable(pathfinder->getPath());
     }
@@ -1711,6 +1754,7 @@ bool WorldPosition::cropPathTo(std::vector<WorldPosition>& path, const float max
 //A sequential series of pathfinding attempts. Returns the complete path and if the patfinder eventually found a way to the destination.
 std::vector<WorldPosition> WorldPosition::getPathFromPath(const std::vector<WorldPosition>& startPath, const Unit* bot, uint8 maxAttempt) const
 {
+    tWaterCostFallbackLogged = false; // one WaterCostFallback row per route
     //We start at the end of the last path.
     WorldPosition currentPos = startPath.back();
 
