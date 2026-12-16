@@ -79,6 +79,40 @@ namespace
         }
         return true;
     }
+
+    // A swim route as getPathStepFrom judges it (rerun_dive 2026-12-16):
+    // - An end on the floor under the water reads as no water (the core's liquid status keeps 2 yd over the
+    //   ground out of the liquid: Everstill footlocker "sample 14 of 15 at z 28.9: liquid status 0"), so every
+    //   dive to a floor target failed its last sample. The line is judged to a point kSwimFloorLiftYd over
+    //   such an end, while the water is deep enough there; the walked route still ends on the end itself.
+    // - A leg longer than kSwimMaxLineYd is refused by SwimPathFits; a straight dive of 103 yd (Desolace
+    //   Slitherblade sea witch, the bot on the surface right above it) is judged in pieces of at most
+    //   kSwimRoutePieceYd instead.
+    constexpr float kSwimFloorLiftYd = 2.5f;
+    constexpr float kSwimRoutePieceYd = 40.0f;
+    bool SwimRouteFits(std::vector<WorldPosition> path, const Unit* bot)
+    {
+        if (path.size() < 2)
+            return false;
+        WorldPosition const end = path.back();
+        float const level = end.getWaterLevel();
+        if (level > end.getZ() + kSwimFloorLiftYd + 0.5f)
+            path.back() = WorldPosition(end.GetMapId(), end.getX(), end.getY(), end.getZ() + kSwimFloorLiftYd);
+        std::vector<WorldPosition> pieces{ path.front() };
+        for (size_t i = 1; i < path.size(); ++i)
+        {
+            WorldPosition const& a = path[i - 1];
+            WorldPosition const& b = path[i];
+            int const n = std::max(1, static_cast<int>(std::ceil(a.distance(b) / kSwimRoutePieceYd)));
+            for (int k = 1; k <= n; ++k)
+            {
+                float const t = static_cast<float>(k) / n;
+                pieces.push_back(WorldPosition(b.GetMapId(), a.getX() + (b.getX() - a.getX()) * t,
+                    a.getY() + (b.getY() - a.getY()) * t, a.getZ() + (b.getZ() - a.getZ()) * t));
+            }
+        }
+        return SwimPathFits(pieces, bot);
+    }
 }
 
 WorldPosition::WorldPosition(const uint32 mapId, const GuidPosition& guidP, uint32 instanceId)
@@ -1487,7 +1521,7 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
         // From 1 yd under the path's end: on the water mmaps it can lie on a surface poly, whose height sits
         // above the core's 0.1 yd liquid band and read as out of the water (wow review of 67fb8d586).
         WorldPosition const underLast(lastPoint.GetMapId(), lastPoint.getX(), lastPoint.getY(), lastPoint.getZ() - 1.0f);
-        if (dist < 50.0f && SwimPathFits({ underLast, end }, bot))
+        if (dist < 50.0f && SwimRouteFits({ underLast, end }, bot))
         {
             if (dist < 5.0f)
                 retvec.push_back(end);
@@ -1511,7 +1545,7 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
         WorldPosition const lastPoint = retvec.back();
         float const dist = lastPoint.distance(end);
         WorldPosition const underSurface(lastPoint.GetMapId(), lastPoint.getX(), lastPoint.getY(), lastPoint.getZ() - 1.0f);
-        if (dist > 2.0f && dist < 50.0f && SwimPathFits({ underSurface, end }, bot))
+        if (dist > 2.0f && dist < 200.0f && SwimRouteFits({ underSurface, end }, bot))
         {
             retvec.push_back(end);
             return retvec;
@@ -1527,7 +1561,7 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     // instead, then dive to it when that last line is a swim line. The inner call's end at level - 0.5
     // cannot retry again; when it finds nothing, today's answer below stands.
     if (bot && !bot->GetTransport() && (static_cast<uint32>(type) & (PATHFIND_NOT_USING_PATH | PATHFIND_UNDERWATER)) &&
-        !SwimPathFits(retvec, bot))
+        !SwimRouteFits(retvec, bot))
     {
         float const level = end.getWaterLevel();
         if (level > end.getZ() + 3.0f && level < end.getZ() + 200.0f)
@@ -1542,7 +1576,7 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
                 // outer 0x11 kept both would refuse this route. Do not restore the outer type here.
                 WorldPosition const& last = surfacePath.back();
                 WorldPosition const underSurface(last.GetMapId(), last.getX(), last.getY(), last.getZ() - 1.0f);
-                if (SwimPathFits({ underSurface, end }, bot))
+                if (SwimRouteFits({ underSurface, end }, bot))
                     surfacePath.push_back(end);
                 return surfacePath;
             }
@@ -1557,7 +1591,7 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     // when its whole line lies in water and in sight (SwimPathPolicy.h). The
     // same answer on land (no mmaps, a no-movement area) stays refused.
     PathStepVerdict const verdict = ClassifyPathStepType(static_cast<uint32>(type), forceNormalPath);
-    bool const swimLine = verdict == PathStepVerdict::KeepIfSwimLine && SwimPathFits(retvec, bot);
+    bool const swimLine = verdict == PathStepVerdict::KeepIfSwimLine && SwimRouteFits(retvec, bot);
     if (KeepPathStep(static_cast<uint32>(type), forceNormalPath, swimLine, swimLine))
         return retvec;
 
