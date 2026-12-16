@@ -37,7 +37,7 @@ class SwimPathWiringTest(unittest.TestCase):
 
     def test_step_keeps_by_the_policy(self):
         self.assertIn("ClassifyPathStepType(static_cast<uint32>(type), forceNormalPath)", self.step)
-        self.assertIn("verdict == PathStepVerdict::KeepIfSwimLine && SwimPathFits(retvec, bot)", self.step)
+        self.assertIn("verdict == PathStepVerdict::KeepIfSwimLine && (SwimRouteFits(retvec, bot, false) || (retvec.size() == 2 && SwimRouteFits(retvec, bot, true)))", self.step)
         self.assertIn("if (KeepPathStep(static_cast<uint32>(type), forceNormalPath, swimLine, swimLine))\n        return retvec;", self.step)
         # The old equality test is gone from the final decision.
         self.assertNotIn("|| type == PATHFIND_NORMAL)", self.step)
@@ -45,7 +45,7 @@ class SwimPathWiringTest(unittest.TestCase):
     def test_step_keeps_the_underwater_incomplete_branch(self):
         # Codex review 2026-10-23: the partial path's swim-on step asks the full-line test.
         self.assertIn("if (type == PATHFIND_INCOMPLETE && !retvec.empty())", self.step)
-        self.assertIn("if (dist < 50.0f && SwimPathFits({ lastPoint, end }, bot))", self.step)
+        self.assertIn("if (dist < 50.0f && SwimRouteFits({ underLast, end }, bot, false))", self.step)
         self.assertNotIn("isUnderWater()", self.step)
         self.assertNotIn("IsInLineOfSight(end)", self.step)
 
@@ -145,7 +145,7 @@ class SwimHandoffWiringTest(unittest.TestCase):
         # Round 1 (c): the 0x81 line and the swim-out legs run the same ClipPath, segment by
         # segment; a cut refuses. packHold is threaded (a hold clips too).
         self.assertIn("static bool SwimHandoffLegClear(", MOVES)
-        self.assertIn("clipped.addPath({ leg[i - 1], leg[i] });", MOVES)
+        self.assertIn("clipped.addPath(points);", MOVES)  # d80494767: points every 4 yd, not the bare pair
         self.assertIn("clipped.ClipPath(ai, mover, ignoreEnemyTargets, packHold);", MOVES)
         self.assertIn("if (!SwimHandoffLegClear(ai, bot, ignoreEnemyTargets, packHold, linePoints))", h)
         # Round 1 (2): the walked path (not the chord) feeds the sampled guard.
