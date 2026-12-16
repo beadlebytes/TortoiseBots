@@ -41,6 +41,19 @@ namespace ai
         bool RescueStalledOpenFollow(Unit* followTarget, bool& moved);
         DungeonFollowStallWatch openFollowStallWatch;
         ai::OpenFollowStepHeadway openFollowStepHeadway;
+        // One open-world gap episode, for its bot_events.csv rows (FollowGapStart, FollowGapCrossed,
+        // FollowGapGaveUp; Jeff 2026-12-15: crossings that work are live pathways). On from the first
+        // straight step until the follow catches up or the rescue ends.
+        struct FollowGapEpisode
+        {
+            bool active = false;
+            WorldPosition start;
+            uint32 startMs = 0;
+            uint32 steps = 0;
+            WorldPosition last;
+            const char* held = nullptr; // why the last look took no step: "lost sight" or "dz too large"
+        } followGap;
+        void EndFollowGap(const char* reason);
 
         bool holdGateOpen = false;      // gate state, for the 30/25 yd hysteresis
         bool holdFollowActive = false;  // Execute ran the walk (reset the wait on leaving)

@@ -388,10 +388,52 @@ bool FollowAction::ObserveOpenFollowStall(Unit* followTarget)
 // the gap by 5 yd or the rescue stops after three flat steps; the watch's
 // give-up still bounds the whole episode. Returns false when the normal
 // follow should run.
+static std::string GapPos(WorldPosition const& p)
+{
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.1f %.1f %.1f", p.getX(), p.getY(), p.getZ());
+    return buf;
+}
+
+// The episode's last row. reason null: the follow caught up after the steps (FollowGapCrossed:
+// info1 the stall spot "map x y z", info2 where the bot is now "x y z", info3 the steps, info4 the
+// seconds, info5 the straight yd stall spot to here). Else FollowGapGaveUp: info1 the stall spot,
+// info2 the last step's end, info3 the reason, info4 the steps, info5 the seconds.
+void FollowAction::EndFollowGap(const char* reason)
+{
+    if (!followGap.active)
+        return;
+    followGap.active = false;
+    uint32 const tookMs = WorldTimer::getMSTimeDiff(followGap.startMs, WorldTimer::getMSTime());
+    std::string const seconds = std::to_string(tookMs / 1000) + "." + std::to_string(tookMs % 1000 / 100);
+    std::string const from = std::to_string(followGap.start.GetMapId()) + " " + GapPos(followGap.start);
+    if (!reason)
+    {
+        WorldPosition const here(bot);
+        sPlayerbotAIConfig.logEvent(ai, "FollowGapCrossed", from, GapPos(here), std::to_string(followGap.steps), seconds,
+            std::to_string(static_cast<int>(followGap.start.distance(here) + 0.5f)));
+        return;
+    }
+    sPlayerbotAIConfig.logEvent(ai, "FollowGapGaveUp", from, GapPos(followGap.last), reason, std::to_string(followGap.steps), seconds);
+}
+
 bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
 {
     if (!ObserveOpenFollowStall(followTarget))
+    {
+        // The episode ends when the watch lets go: caught up (the watch resets within the follow range),
+        // given up, or the follow ended (combat, a mount, a transport, a dungeon...). A held bot keeps it.
+        if (followGap.active && openFollowStallWatch.givenUp)
+            EndFollowGap(followGap.held ? followGap.held : "give-up");
+        else if (followGap.active && !openFollowStallWatch.rescuing)
+        {
+            bool const caughtUp = followTarget && followTarget != bot && followTarget->IsInWorld() &&
+                followTarget->GetMapId() == bot->GetMapId() &&
+                bot->GetDistance(followTarget) <= ai->GetRange("follow") + kDungeonFollowStallSlackYd;
+            EndFollowGap(caughtUp ? nullptr : "follow ended");
+        }
         return false;
+    }
 
     // Between steps the normal follow runs (it does not re-issue a core
     // follow that is already running).
@@ -405,6 +447,7 @@ bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
     float const horizontal = std::sqrt(dx * dx + dy * dy);
     if (!ai::OpenFollowStepLeaderNear(horizontal, dz))
     {
+        EndFollowGap("leader not near");
         openFollowStallWatch.Reset();
         openFollowStepHeadway.Reset();
         return false;
@@ -415,7 +458,21 @@ bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
     bool const seesLeader = map && map->isInLineOfSight(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() + h,
         followTarget->GetPositionX(), followTarget->GetPositionY(), followTarget->GetPositionZ() + h);
     if (!ai::OpenFollowStepAllowed(horizontal, dz, seesLeader))
+    {
+        followGap.held = seesLeader ? "dz too large" : "lost sight";
         return true; // stalled but no step fits: hold the rescue, keep watching
+    }
+    followGap.held = nullptr;
+    if (!followGap.active)
+    {
+        // FollowGapStart: info1 the stall spot "map x y z", info2 the leader "x y z", info3 "zone Z area A".
+        followGap.active = true;
+        followGap.start = WorldPosition(bot);
+        followGap.startMs = nowMs;
+        followGap.steps = 0;
+        sPlayerbotAIConfig.logEvent(ai, "FollowGapStart", std::to_string(bot->GetMapId()) + " " + GapPos(followGap.start),
+            GapPos(WorldPosition(followTarget)), "zone " + std::to_string(bot->GetZoneId()) + " area " + std::to_string(bot->GetAreaId()));
+    }
 
     ai::OpenFollowStep step = ai::OpenFollowStepToward(bot->GetPositionX(), bot->GetPositionY(),
         followTarget->GetPositionX(), followTarget->GetPositionY());
@@ -426,9 +483,12 @@ bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
     bot->GetMotionMaster()->MovePoint(bot->GetMapId(), step.x, step.y, bot->GetPositionZ(), MOVE_RUN_MODE);
     WaitForReach(bot->GetDistance(step.x, step.y, bot->GetPositionZ()));
     moved = true;
+    ++followGap.steps;
+    followGap.last = WorldPosition(bot->GetMapId(), step.x, step.y, bot->GetPositionZ());
     openFollowStallWatch.Walked(nowMs, true);
     if (!openFollowStepHeadway.Stepped(startDist, WorldPosition(bot->GetMapId(), step.x, step.y, bot->GetPositionZ()).distance(WorldPosition(followTarget))))
     {
+        EndFollowGap("no headway");
         openFollowStallWatch.Reset();
         openFollowStepHeadway.Reset();
     }
