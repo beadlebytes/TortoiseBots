@@ -170,46 +170,63 @@ namespace
         return {};
     }
 
-    // See getPathStepFrom: a swimmer's route lifted off the sea floor while it runs over deep water.
+    // See getPathStepFrom: a swimmer's route lifted off the sea floor while it runs over deep water (wow review of
+    // d12f8dfa2): leading shallows (a bot just waded in) are left as they are and the run starts at the first deep
+    // point; the run ends at the first shallow point after it, within kSwimDiveMaxPlaneYd of the end, or past
+    // kSwimLiftRouteYd along the route (cost: points come every 4 yd and the bot re-plans long before); and the
+    // longest prefix whose legs are swim lines is kept, its join to the next mesh point only asked to be in sight.
+    constexpr float kSwimLiftRouteYd = 120.0f;
     void LiftSeaFloorRoute(std::vector<WorldPosition>& route, WorldPosition const& end, const Unit* bot)
     {
         TerrainInfo const* const terrain = bot->GetTerrain();
-        if (!terrain)
+        Map* const map = bot->FindMap();
+        if (!terrain || !map)
             return;
         std::vector<WorldPosition> lifted = route;
-        size_t liftedTo = 0; // points [1, liftedTo] lifted
+        size_t first = 0, last = 0; // deep run [first, last], lifted in `lifted`
+        float along = 0.0f;
         for (size_t i = 1; i < lifted.size(); ++i)
         {
+            along += route[i - 1].distance(route[i]);
             WorldPosition& p = lifted[i];
-            if (std::sqrt(p.sqDistance2d(end)) <= kSwimDiveMaxPlaneYd)
+            if (along > kSwimLiftRouteYd || std::sqrt(p.sqDistance2d(end)) <= kSwimDiveMaxPlaneYd)
                 break;
             float ground = INVALID_HEIGHT;
             float const level = terrain->GetWaterLevel(p.getX(), p.getY(), p.getZ(), &ground);
-            if (level <= INVALID_HEIGHT || (ground > INVALID_HEIGHT && level - ground < kSwimSeaLegMinDepthYd))
-                break;
+            bool const deep = level > INVALID_HEIGHT && !(ground > INVALID_HEIGHT && level - ground < kSwimSeaLegMinDepthYd);
+            if (!deep)
+            {
+                if (first)
+                    break;
+                continue;
+            }
+            if (!first)
+                first = i;
+            last = i;
             if (p.getZ() < level - 1.0f)
                 p.setZ(level - 1.0f);
-            liftedTo = i;
         }
-        if (!liftedTo)
+        if (!first)
             return;
-        std::vector<WorldPosition> const run(lifted.begin(), lifted.begin() + liftedTo + 1);
-        bool changed = false;
-        for (size_t i = 1; i <= liftedTo && !changed; ++i)
-            changed = lifted[i].getZ() != route[i].getZ();
-        if (!changed || !SwimPathFits(run, bot))
-            return;
-        // The join to the first point left on the mesh (the shallows of a landing, or the dive) must be in sight;
-        // it may climb out of the water, so it is not asked to be a swim line.
-        if (liftedTo + 1 < lifted.size())
+        // The longest prefix of swim-line legs, from the point before the run.
+        size_t good = first - 1;
+        for (size_t k = first; k <= last; ++k)
         {
-            Map* const map = bot->FindMap();
-            WorldPosition const& a = lifted[liftedTo];
-            WorldPosition const& b = lifted[liftedTo + 1];
-            if (!map || !map->isInLineOfSight(a.getX(), a.getY(), a.getZ() + 0.5f, b.getX(), b.getY(), b.getZ() + 0.5f, true))
-                return;
+            if (!SwimPathFits({ lifted[k - 1], lifted[k] }, bot))
+                break;
+            good = k;
         }
-        route = lifted;
+        // Its join to the next point left on the mesh must be in sight; shorten until it is.
+        auto const inSight = [map](WorldPosition const& a, WorldPosition const& b)
+        {
+            return map->isInLineOfSight(a.getX(), a.getY(), a.getZ() + 0.5f, b.getX(), b.getY(), b.getZ() + 0.5f, true);
+        };
+        while (good >= first && good + 1 < route.size() && !inSight(lifted[good], route[good + 1]))
+            --good;
+        if (good < first)
+            return;
+        for (size_t k = first; k <= good; ++k)
+            route[k] = lifted[k];
     }
 }
 
