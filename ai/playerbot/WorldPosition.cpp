@@ -1548,7 +1548,14 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     // answer is asked once more at cost 1 on the same finder, and that answer is kept when it is complete or
     // ends nearer the end; otherwise the costed one stands (the Moonglade gain). Before the permissive check,
     // so the worst route still takes three queries.
-    if (grounded && strictType == PATHFIND_INCOMPLETE)
+    // Gated on progress (rerun_fallback 2026-12-16): ungated, it ran 4274 times in four runs, never once came back
+    // NORMAL (every kept answer an INCOMPLETE "nearer"), and on a long step any cost-1 search reaches further, so it
+    // undid the cost where it mattered (Moonglade lake: spirithealer -> Nighthaven failed again in the lake). The
+    // Balor flood ends where it began ("477" left from 478); a costed route round a lake makes real way. So it runs
+    // only when the costed answer gained under kWaterCostRetryGain of the straight distance.
+    float const stepYd = (end.getVector3() - start.getVector3()).length();
+    float const costedLeftYd = strictPoints.empty() ? stepYd : (strictPoints.back() - end.getVector3()).length();
+    if (grounded && strictType == PATHFIND_INCOMPLETE && stepYd - costedLeftYd < ai::kWaterCostRetryGain * stepYd)
     {
         // A fresh finder (wow review): a second calculate on the same one reuses the costed corridor (BuildPolyPath's
         // startPolyFound && !endPolyFound branch keeps its first 80%, the very land flood), so it would not be the

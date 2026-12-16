@@ -352,6 +352,9 @@ namespace ai
     // still above the swim/run speed ratio (about 1.5).
     constexpr int kNavAreaWater = 6;
     constexpr float kWaterAreaCost = 2.0f;
+    // The cost-1 retry of an INCOMPLETE costed step runs only when that step gained under this share of its
+    // straight distance (WorldPosition.cpp getPathStepFrom).
+    constexpr float kWaterCostRetryGain = 0.25f;
 
     // Whether the swim-out rises first: the bot more than 1 yd below kSwimOutSurfaceDepthYd under the level.
     inline bool SwimOutNeedsRise(float botZ, float waterLevel)
