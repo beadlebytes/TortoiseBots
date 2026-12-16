@@ -93,8 +93,12 @@ namespace ai
             swimHandoffLogAt = other.swimHandoffLogAt;
             swimStallAnchor = other.swimStallAnchor;
             swimStallAnchorMs = other.swimStallAnchorMs;
+            swimStallSeenMs = other.swimStallSeenMs;
             swimStallDest = other.swimStallDest;
             swimStallTries = other.swimStallTries;
+            swimStallOutMs = other.swimStallOutMs;
+            swimStallOutFrom = other.swimStallOutFrom;
+            swimStallOutTarget = other.swimStallOutTarget;
             routeReplayLogAt = other.routeReplayLogAt;
             magmaRefusal = other.magmaRefusal;
             placeUnstick = other.placeUnstick;
@@ -195,8 +199,14 @@ namespace ai
         // destination of the stall hand-offs so far with their count (kSwimStallMaxTries; clear() keeps them).
         WorldPosition swimStallAnchor;
         uint32 swimStallAnchorMs = 0;
+        uint32 swimStallSeenMs = 0; // the last look at the anchor (SwimPathPolicy.h kSwimStallGapMs)
         WorldPosition swimStallDest;
         uint32 swimStallTries = 0;
+        // A stall hand-off under way, for its SwimStallOut row (bot_events.csv): WorldTimer ms it was taken
+        // (0: none), the stall spot and the dry target; swimStallDest is its destination. clear() keeps them.
+        uint32 swimStallOutMs = 0;
+        WorldPosition swimStallOutFrom;
+        WorldPosition swimStallOutTarget;
         // Wall-clock of the last "route replay kept the stored leg" line (one
         // per bot per kRouteReplayLogSeconds, MovementActions.cpp); clear()
         // leaves it alone.

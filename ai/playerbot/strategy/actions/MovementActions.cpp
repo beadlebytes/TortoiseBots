@@ -1761,6 +1761,25 @@ static bool SwimHandoffLegClear(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTa
     return true;
 }
 
+// The stall rows in bot_events.csv (Jeff 2026-12-15: water-to-land links and offmesh candidates from them).
+// SwimStallNoDry: info1 the destination "map x y z", info2 the stall spot "x y z", info3 the route's first
+// dry point with a floor under it at any distance "x y z" or "none". SwimStallOut: info1 the destination
+// "map x y z", info2 the stall spot, info3 the dry target, info4 where the bot was on its first move out of
+// the water, info5 the seconds from the hand-off. A stall hand-off older than this leaves no row.
+static constexpr uint32 kSwimStallOutForgetMs = 120000;
+
+static std::string StallPos(WorldPosition const& p)
+{
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%.1f %.1f %.1f", p.getX(), p.getY(), p.getZ());
+    return buf;
+}
+
+static std::string StallMapPos(WorldPosition const& p)
+{
+    return std::to_string(p.GetMapId()) + " " + StallPos(p);
+}
+
 // SwimPathPolicy.h ChooseSwimHandoff: a bot in water whose own route makes no progress hands the move to the
 // core's own swim (0x81 or the mid-water 0x11 shortcut via MovePoint with pathfinding, 0x1 by walking the
 // module's spline over the core's clipped points) or swims up and out to a shore point at the waterline.
@@ -1773,6 +1792,16 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     if (!(bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING)))
     {
         lastMove.swimStallAnchorMs = 0; // out of the water: a new swim starts a new stall clock
+        // A stall hand-off's bot is out of the water: its SwimStallOut row, the spot it is at on this first
+        // dry move (within a move tick of where it left the water).
+        if (lastMove.swimStallOutMs)
+        {
+            uint32 const tookMs = WorldTimer::getMSTimeDiff(lastMove.swimStallOutMs, WorldTimer::getMSTime());
+            lastMove.swimStallOutMs = 0;
+            if (tookMs <= kSwimStallOutForgetMs)
+                sPlayerbotAIConfig.logEvent(ai, "SwimStallOut", StallMapPos(lastMove.swimStallDest), StallPos(lastMove.swimStallOutFrom),
+                    StallPos(lastMove.swimStallOutTarget), StallPos(startPos), std::to_string(tookMs / 1000) + "." + std::to_string(tookMs % 1000 / 100));
+        }
         return SwimHandoffResult::NotTaken;
     }
     // Round 1 (a): a follow that holds before packs keeps the old behaviour: never hand off.
@@ -2018,7 +2047,12 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     LogSwimHandoff(bot, lastMove, kind == ai::SwimHandoff::CoreLine ? (stalled ? "stall, core line" : "core line")
         : (stalled ? "stall, swim out" : "swim out"), endPos, length, f.coreType, route.size(), f.routeEndFromBot, why);
     if (stalled)
+    {
         ++lastMove.swimStallTries;
+        lastMove.swimStallOutMs = WorldTimer::getMSTime() ? WorldTimer::getMSTime() : 1;
+        lastMove.swimStallOutFrom = startPos;
+        lastMove.swimStallOutTarget = endPos;
+    }
     lastMove.swimStallAnchorMs = 0; // a hand-off taken starts the stall clock again
     return SwimHandoffResult::Moving;
 }
@@ -2038,9 +2072,12 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
         lastMove.swimStallAnchorMs = 0;
         return false;
     }
-    // A new anchor when there is none, on another map (a teleport), or the bot has moved off it.
+    // A new anchor when there is none, on another map (a teleport), the bot has moved off it, or the last
+    // look was too long ago (an idle float is not a stall).
+    uint32 const sinceSeenMs = lastMove.swimStallAnchorMs ? WorldTimer::getMSTimeDiff(lastMove.swimStallSeenMs, nowMs) : 0;
+    lastMove.swimStallSeenMs = nowMs;
     if (!lastMove.swimStallAnchorMs || lastMove.swimStallAnchor.GetMapId() != startPos.GetMapId() ||
-        startPos.distance(lastMove.swimStallAnchor) > ai::kSwimStallYd)
+        !ai::SwimStallKeepsAnchor(startPos.distance(lastMove.swimStallAnchor), sinceSeenMs))
     {
         lastMove.swimStallAnchor = startPos;
         lastMove.swimStallAnchorMs = nowMs ? nowMs : 1;
@@ -2058,6 +2095,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     {
         if (lastMove.swimStallTries == ai::kSwimStallMaxTries) // once per destination
         {
+            lastMove.swimHandoffLogAt = 0; // past the 10 s limiter: this line must print
             LogSwimHandoffRefused(bot, lastMove, "stall", "tries used up, the old way on", moveEnd, 0, route.size(), routeYd);
             ++lastMove.swimStallTries;
         }
@@ -2065,22 +2103,37 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     }
     Map* const map = bot->GetMap();
     TerrainInfo const* const terrain = map->GetTerrain();
+    WorldPosition const* nextDry = nullptr; // the first dry point at any distance, for the SwimStallNoDry row
+    float along = 0.0f;
     for (size_t i = 1; i < route.size(); ++i)
     {
         WorldPosition const& p = route[i];
         if (p.GetMapId() != startPos.GetMapId())
             break;
-        if (std::sqrt(startPos.sqDistance2d(p)) > ai::kSwimOutMaxGroundYd)
+        along += route[i - 1].distance(p);
+        // The target only within kSwimStallRouteYd along the route: where the route comes back near the
+        // bot after a long way out may be another shore (wow review). Further on, only the row's point.
+        bool const inReach = along <= ai::kSwimStallRouteYd && std::sqrt(startPos.sqDistance2d(p)) <= ai::kSwimOutMaxGroundYd;
+        if (!inReach && nextDry)
+        {
+            if (along > ai::kSwimStallRouteYd)
+                break;
             continue;
+        }
         if (terrain->IsSwimmable(p.getX(), p.getY(), p.getZ()))
             continue;
         float const floorZ = map->GetHeight(p.getX(), p.getY(), p.getZ() + 0.5f);
         if (!(floorZ > INVALID_HEIGHT && p.getZ() - floorZ >= 0.0f && p.getZ() - floorZ <= 1.0f))
             continue;
-        target = p;
-        return true;
+        if (inReach)
+        {
+            target = p;
+            return true;
+        }
+        nextDry = &p;
     }
     LogSwimHandoffRefused(bot, lastMove, "stall", "no dry route point within 30 yd", moveEnd, 0, route.size(), routeYd);
+    sPlayerbotAIConfig.logEvent(ai, "SwimStallNoDry", StallMapPos(moveEnd), StallPos(startPos), nextDry ? StallPos(*nextDry) : std::string("none"));
     lastMove.swimStallAnchorMs = 0; // asked again only after another full stall
     return false;
 }

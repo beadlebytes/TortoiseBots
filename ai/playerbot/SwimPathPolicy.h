@@ -202,6 +202,12 @@ namespace ai
     constexpr std::uint32_t kSwimStallMs = 8000;
     constexpr std::uint32_t kSwimStallMaxTries = 3;
     constexpr float kSwimStallSurfaceBandYd = 5.0f;
+    // A stall is kSwimStallMs of watching without a gap: the anchor only moves while the bot's moves run,
+    // so a bot that floated idle (a follow wait, a drink, a hold) would read as stalled on its first move
+    // (wow review). A look more than this after the last one starts a new anchor.
+    constexpr std::uint32_t kSwimStallGapMs = 2000;
+    // The first dry route point is looked for no further than this along the route.
+    constexpr float kSwimStallRouteYd = 60.0f;
     // Round 1 (Codex + Opus review 2026-10-25): the hand-off ran before ClipPath, so it skipped
     // the pack hold and the enemy/hazard clipping; the 0x1 magma guard read the chord, not the
     // walked path. Now a follow that holds before packs never hands off; a 0x1 answer walks its
@@ -242,6 +248,22 @@ namespace ai
             return SwimHandoff::None;
         if (!f.stalled && (!(f.endFromBot > kSwimNoProgressYd) || f.routeEndFromBot > kSwimNoProgressYd))
             return SwimHandoff::None;
+        bool const swimOut = f.swimmableHere && !f.endSwimmable && f.endHasGround && f.endGroundYd <= kSwimOutMaxGroundYd &&
+            std::fabs(f.endFromSurfaceYd) <= f.surfaceBandYd && f.surfaceLineClear;
+        // A stalled bot swims out first: a complete core path (0x1) from the surface over a floor-meshed sea
+        // is likely the floor walk it just stalled on (wow review). Only the core's straight swim lines
+        // (0x81, or 0x11 with both ends in water) stand in when the swim-out does not fit.
+        if (f.stalled)
+        {
+            if (swimOut)
+                return SwimHandoff::SwimOut;
+            if (f.coreType == (kPathTypeNormal | kPathTypeUnderwater) && !f.coreLineHitsModel && f.endFromBot <= kSwimHandoffMaxLineYd)
+                return SwimHandoff::CoreLine;
+            if (f.coreType == (kPathTypeNormal | kPathTypeNotUsingPath) && f.swimmableHere && f.endInWater &&
+                !f.coreLineHitsModel && f.endFromBot <= kSwimHandoffMaxLineYd)
+                return SwimHandoff::CoreLine;
+            return SwimHandoff::None;
+        }
         if (f.coreType == kPathTypeNormal)
             return SwimHandoff::CoreLine;
         if (f.coreType == (kPathTypeNormal | kPathTypeUnderwater))
@@ -254,8 +276,7 @@ namespace ai
         if (f.coreType == (kPathTypeNormal | kPathTypeNotUsingPath) && f.swimmableHere && f.endInWater &&
             !f.coreLineHitsModel && f.endFromBot <= kSwimHandoffMaxLineYd)
             return SwimHandoff::CoreLine;
-        if (f.swimmableHere && !f.endSwimmable && f.endHasGround && f.endGroundYd <= kSwimOutMaxGroundYd &&
-            std::fabs(f.endFromSurfaceYd) <= f.surfaceBandYd && f.surfaceLineClear)
+        if (swimOut)
             return SwimHandoff::SwimOut;
         return SwimHandoff::None;
     }
@@ -264,6 +285,12 @@ namespace ai
     inline bool SwimStalled(float fromAnchorYd, std::uint32_t heldMs)
     {
         return fromAnchorYd <= kSwimStallYd && heldMs >= kSwimStallMs;
+    }
+
+    // Whether the anchor stands: the bot still within kSwimStallYd of it, and looked at again within kSwimStallGapMs.
+    inline bool SwimStallKeepsAnchor(float fromAnchorYd, std::uint32_t sinceSeenMs)
+    {
+        return fromAnchorYd <= kSwimStallYd && sinceSeenMs <= kSwimStallGapMs;
     }
 
     // Whether the swim-out rises first: the bot more than 1 yd below kSwimOutSurfaceDepthYd under the level.

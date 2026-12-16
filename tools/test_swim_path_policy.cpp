@@ -364,6 +364,21 @@ static void TestStallTrigger()
     CHECK(ChooseSwimHandoff(f) == SwimHandoff::None);   // past kSwimOutMaxGroundYd
     f.endGroundYd = 28.0f; f.excluded = true;
     CHECK(ChooseSwimHandoff(f) == SwimHandoff::None);
+    f.excluded = false;
+    // wow review: stalled, the swim-out comes before a complete core path (likely the floor walk again).
+    f.coreType = 0x1;
+    CHECK(ChooseSwimHandoff(f) == SwimHandoff::SwimOut);
+    f.endHasGround = false;                              // no swim-out: a 0x1 is not taken either
+    CHECK(ChooseSwimHandoff(f) == SwimHandoff::None);
+    f.coreType = 0x81;                                   // the core's straight swim line still is
+    CHECK(ChooseSwimHandoff(f) == SwimHandoff::CoreLine);
+    f.stalled = false; f.coreType = 0x1; f.endHasGround = true;
+    CHECK(ChooseSwimHandoff(f) == SwimHandoff::None);   // not stalled: the route walks, as before
+    // An idle float is not a stall: a gap in the looks starts a new anchor.
+    CHECK(SwimStallKeepsAnchor(1.0f, 500));
+    CHECK(SwimStallKeepsAnchor(1.0f, kSwimStallGapMs));
+    CHECK(!SwimStallKeepsAnchor(1.0f, kSwimStallGapMs + 1));
+    CHECK(!SwimStallKeepsAnchor(2.5f, 500));
 }
 
 static void TestHandoffGuards()
