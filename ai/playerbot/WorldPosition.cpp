@@ -177,11 +177,12 @@ namespace
     // used, so a run shows how often (wow review). info1 the step's start "map x y z", info2 its end "x y z",
     // info3 the kept core path type.
     thread_local bool tWaterCostFallbackLogged = false;
-    void WaterCostFallbackUsed(const Unit* bot, WorldPosition const& from, WorldPosition const& to, uint32 type)
+    thread_local bool tSeaLegMeshLogged = false;
+    void LogPathStepRow(bool& logged, char const* name, const Unit* bot, WorldPosition const& from, WorldPosition const& to, uint32 type)
     {
-        if (tWaterCostFallbackLogged || !bot || !bot->IsPlayer())
+        if (logged || !bot || !bot->IsPlayer())
             return;
-        tWaterCostFallbackLogged = true;
+        logged = true;
         PlayerbotAI* const botAi = PlayerbotAIStorage::Instance().GetAI(const_cast<Player*>(static_cast<Player const*>(bot)));
         if (!botAi)
             return;
@@ -189,7 +190,16 @@ namespace
         snprintf(a, sizeof(a), "%u %.1f %.1f %.1f", from.GetMapId(), from.getX(), from.getY(), from.getZ());
         snprintf(b, sizeof(b), "%.1f %.1f %.1f", to.getX(), to.getY(), to.getZ());
         snprintf(t, sizeof(t), "0x%x", type);
-        sPlayerbotAIConfig.logEvent(botAi, "WaterCostFallback", a, b, t);
+        sPlayerbotAIConfig.logEvent(botAi, name, a, b, t);
+    }
+    void WaterCostFallbackUsed(const Unit* bot, WorldPosition const& from, WorldPosition const& to, uint32 type)
+    {
+        LogPathStepRow(tWaterCostFallbackLogged, "WaterCostFallback", bot, from, to, type);
+    }
+    // The sea leg in place of a low-gain INCOMPLETE mesh step: info3 is the replaced step's core type (wow review).
+    void SeaLegMeshUsed(const Unit* bot, WorldPosition const& from, WorldPosition const& to, uint32 type)
+    {
+        LogPathStepRow(tSeaLegMeshLogged, "SeaLegMesh", bot, from, to, type);
     }
 }
 
@@ -1631,6 +1641,7 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
             std::vector<WorldPosition> seaLeg = SwimSeaLeg(startPos, end, bot);
             if (!seaLeg.empty())
             {
+                SeaLegMeshUsed(bot, startPos, end, static_cast<uint32>(type));
                 LastPathStepType() = static_cast<uint32>(PATHFIND_NORMAL | PATHFIND_UNDERWATER);
                 return seaLeg;
             }
@@ -1848,6 +1859,7 @@ bool WorldPosition::cropPathTo(std::vector<WorldPosition>& path, const float max
 std::vector<WorldPosition> WorldPosition::getPathFromPath(const std::vector<WorldPosition>& startPath, const Unit* bot, uint8 maxAttempt) const
 {
     tWaterCostFallbackLogged = false; // one WaterCostFallback row per route
+    tSeaLegMeshLogged = false;
     //We start at the end of the last path.
     WorldPosition currentPos = startPath.back();
 
