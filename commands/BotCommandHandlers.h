@@ -76,6 +76,7 @@ bool HandleWalkTest(ChatHandler* handler, char const* args); // WalkTest.cpp: th
 bool HandleNavIslands(ChatHandler* handler, char const* args); // NavIslands.cpp: unreachable navmesh pieces
 bool HandleTravelRoute(ChatHandler* handler, char const* args); // TravelRoute.cpp: the route planned from A to B
 bool HandleRepathLink(ChatHandler* handler, char const* args); // RepathLink.cpp: rebuild one walk link's path in memory
+bool HandleProbe(ChatHandler* handler, char const* args); // Probe.cpp: read-only terrain, water, path and sight at a point
 bool HandleLoot(ChatHandler* handler, char const* args);
 bool HandleOrder(ChatHandler* handler, char const* args);
 // `.bot order search`: the order command checks the requester and the bot,
