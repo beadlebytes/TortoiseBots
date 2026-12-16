@@ -1836,6 +1836,25 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     // route point (SwimPathPolicy.h kSwimStallMs).
     WorldPosition endPos = moveEnd;
     bool const stalled = SwimStallTarget(startPos, moveEnd, route, lastMove, endPos);
+    // The stalled route's head against the water (wow, Balor stall 2026-12-16): does the route the swimmer
+    // will not follow run along the sea floor under it? The first five points' "z/level" (level the water
+    // surface there, "-" for none), on the hand-off log's rate, ahead of its own line.
+    if (stalled && (!lastMove.swimHandoffLogAt || time(nullptr) - lastMove.swimHandoffLogAt >= kSwimHandoffLogSeconds))
+    {
+        std::string head;
+        for (size_t i = 0; i < route.size() && i < 5; ++i)
+        {
+            float const level = route[i].getWaterLevel();
+            char part[48];
+            if (level > INVALID_HEIGHT)
+                snprintf(part, sizeof(part), "%s%.1f/%.1f", i ? " " : "", route[i].getZ(), level);
+            else
+                snprintf(part, sizeof(part), "%s%.1f/-", i ? " " : "", route[i].getZ());
+            head += part;
+        }
+        TB_LOG_DETAIL("TortoiseBots: %s: swim stall route head at %.1f %.1f %.1f (level %.1f): %s", bot->GetName(),
+            startPos.getX(), startPos.getY(), startPos.getZ(), startPos.getWaterLevel(), head.c_str());
+    }
     ai::SwimHandoffFacts f;
     f.inWater = true;
     f.stalled = stalled;
