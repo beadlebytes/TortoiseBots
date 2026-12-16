@@ -301,6 +301,31 @@ namespace ai
         return floorZ >= surfaceZ - kSwimShoreBelowSurfaceYd && floorZ <= surfaceZ + kSwimStallSurfaceBandYd;
     }
 
+    // A climb-out a swimmer can take (wow review): LOS passes over a bank face as well as up a slope, and
+    // the top of a wall or a pier is no way out. The floor read every kSwimShoreClimbStepYd from the spot back
+    // toward the bot; under the water's edge the swimmer's own height (surface - 1) stands in. No step may
+    // rise more than kSwimShoreClimbRiseYd (about 51 degrees, the gap prober's pairSlope idea).
+    constexpr float kSwimShoreClimbStepYd = 2.0f;
+    constexpr float kSwimShoreClimbRiseYd = 2.5f;
+
+    // floors[0] the spot, then each step toward the bot (an invalid read: below everything). True once the
+    // walk reaches the water's edge with every step low enough, or the bot with no edge met.
+    inline bool SwimShoreClimbOut(float const* floors, int count, float surfaceZ)
+    {
+        float const edge = surfaceZ - kSwimShoreBelowSurfaceYd;
+        float prev = floors[0] > edge ? floors[0] : edge;
+        for (int i = 1; i < count; ++i)
+        {
+            float const here = floors[i] > edge ? floors[i] : edge;
+            if (prev - here > kSwimShoreClimbRiseYd)
+                return false;
+            if (!(floors[i] >= edge))
+                return true; // in the water: the swimmer's height from here on
+            prev = here;
+        }
+        return true;
+    }
+
     // The detour through a shore spot: a near bank toward the destination beats a nearer one behind.
     inline float SwimShoreScore(float fromBotYd, float toDestYd)
     {

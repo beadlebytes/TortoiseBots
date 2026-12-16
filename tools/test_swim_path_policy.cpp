@@ -385,6 +385,17 @@ static void TestStallTrigger()
     CHECK(!SwimShoreBank(-8.0f, -1.0f));
     CHECK(!SwimShoreBank(10.0f, -1.0f));
     CHECK(SwimShoreScore(25.0f, 100.0f) < SwimShoreScore(10.0f, 140.0f)); // toward the destination wins
+    // Climb-out, surface 0, from the spot toward the bot every 2 yd (wow review).
+    float const slope[] = { 2.0f, 1.0f, -0.5f, -3.0f, -9.0f };        // Balor: 7 up over 7 yd
+    CHECK(SwimShoreClimbOut(slope, 5, 0.0f));
+    float const wall[] = { 4.0f, 4.0f, -20.0f, -20.0f };              // a 4 yd face over deep water
+    CHECK(!SwimShoreClimbOut(wall, 4, 0.0f));
+    float const pier[] = { 3.0f, -200000.0f, -200000.0f };            // a pier top, nothing under it
+    CHECK(!SwimShoreClimbOut(pier, 3, 0.0f));
+    float const ledge[] = { 4.0f, 1.0f, 0.5f, -6.0f };               // a 3 yd step on land
+    CHECK(!SwimShoreClimbOut(ledge, 4, 0.0f));
+    float const shallow[] = { 0.5f, -0.5f, -0.8f };                   // wading ground to the bot
+    CHECK(SwimShoreClimbOut(shallow, 3, 0.0f));
 }
 
 static void TestHandoffGuards()

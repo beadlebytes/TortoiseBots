@@ -2099,6 +2099,17 @@ bool MovementAction::SwimShoreNearBot(const WorldPosition& startPos, const World
             break;
         if (!map->isInLineOfSight(startPos.getX(), startPos.getY(), startPos.getZ() + 1.0f, s.x, s.y, s.z + 1.5f, true))
             continue;
+        // A slope up from the water, not a bank face or a pier top (SwimPathPolicy.h SwimShoreClimbOut).
+        float floors[16];
+        float const dx = startPos.getX() - s.x;
+        float const dy = startPos.getY() - s.y;
+        float const len = std::sqrt(dx * dx + dy * dy);
+        int count = 1;
+        floors[0] = s.z;
+        for (float d = ai::kSwimShoreClimbStepYd; d < len && count < 16; d += ai::kSwimShoreClimbStepYd)
+            floors[count++] = map->GetHeight(s.x + dx * d / len, s.y + dy * d / len, surfaceZ + ai::kSwimStallSurfaceBandYd + 2.0f);
+        if (!ai::SwimShoreClimbOut(floors, count, surfaceZ))
+            continue;
         target = WorldPosition(startPos.GetMapId(), s.x, s.y, s.z);
         return true;
     }
