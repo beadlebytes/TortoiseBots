@@ -1368,8 +1368,10 @@ bool MoveToTravelTargetAction::Execute(Event& event)
                 uint32 const purpose = static_cast<uint32>(target->GetDestination()->GetPurpose());
                 bool const questOrGrind = (purpose & (static_cast<uint32>(TravelDestinationPurpose::QuestAllObjective) |
                     static_cast<uint32>(TravelDestinationPurpose::Grind))) != 0;
-                if (ai::PurposeRemembersUnreachablePoints(target->GetDestination()->GetPurpose() == TravelDestinationPurpose::GatherFishing,
-                        target->GetDestination()->GetPurpose() == TravelDestinationPurpose::GenericRpg, questOrGrind))
+                bool const fishOrRpg = ai::PurposeRemembersUnreachablePoints(
+                    target->GetDestination()->GetPurpose() == TravelDestinationPurpose::GatherFishing,
+                    target->GetDestination()->GetPurpose() == TravelDestinationPurpose::GenericRpg);
+                if (ai::ShouldNoteUnreachablePoint(noPath, navIsland, fishOrRpg, questOrGrind))
                     sTravelMgr.NoteUnreachablePoint(location);
             }
             failDetail += pathTag;

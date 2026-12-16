@@ -18,6 +18,7 @@ using ai::kUnreachablePointSlots;
 using ai::NoteUnreachablePoint;
 using ai::PurposeRemembersUnreachablePoints;
 using ai::PathEndsOffNavIsland;
+using ai::ShouldNoteUnreachablePoint;
 
 int main()
 {
@@ -46,6 +47,16 @@ int main()
     CHECK(!PathEndsOffNavIsland(false, 55.0f, 0.0f));
     // At the limits: 10 yd in the plane and 5 yd above are still on the mesh.
     CHECK(!PathEndsOffNavIsland(true, 10.0f, 5.0f));
+
+    // What a failed trip notes: NOPATH for fishing and generic rpg only;
+    // the island signature for those and for quest objectives and grind.
+    CHECK(ShouldNoteUnreachablePoint(true, false, true, false));
+    CHECK(!ShouldNoteUnreachablePoint(true, false, false, true));
+    CHECK(!ShouldNoteUnreachablePoint(true, true, false, true));
+    CHECK(ShouldNoteUnreachablePoint(false, true, false, true));
+    CHECK(ShouldNoteUnreachablePoint(false, true, true, false));
+    CHECK(!ShouldNoteUnreachablePoint(false, true, false, false));
+    CHECK(!ShouldNoteUnreachablePoint(false, false, true, true));
 
     std::uint32_t const NOW = 1'000'000;
     std::uint32_t const MAP = 0;

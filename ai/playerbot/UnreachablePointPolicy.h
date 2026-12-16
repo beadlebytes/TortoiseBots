@@ -48,11 +48,27 @@ namespace ai
     // (Hatecrest: the last point on the hilltop at the target's x,y, 29 yd up).
     // A last point below the target is not one: a target in mid-water over a
     // floor poly ends there. Judge the raw core path, not a shortened route.
+    // One reachable case fits too: a spawn whose DB z is sunk over 5 yd under
+    // the floor (the core snaps the end up onto it). Both callers ask only after
+    // a failed trip, and refusing such a point then is acceptable (wow review).
     float const kNavIslandGapYd = 10.0f;
     float const kNavIslandRiseYd = 5.0f;
     inline bool PathEndsOffNavIsland(bool normalPath, float lastGap2dYd, float lastAboveTargetYd)
     {
         return normalPath && (lastGap2dYd > kNavIslandGapYd || lastAboveTargetYd > kNavIslandRiseYd);
+    }
+
+    // Whether a failed trip notes its point. NOPATH only for fishing and generic
+    // rpg: it also comes from a start off the mesh or a smooth path past 256
+    // points (0.5-2 km), from wherever the bot stood at the second retry, and a
+    // quest objective often has one cluster, which a shared 30 min refusal of
+    // 15 yd would close for every bot. Quest objectives and grind spots are
+    // noted on the island signature only (wow review).
+    inline bool ShouldNoteUnreachablePoint(bool noPath, bool navIsland, bool fishingOrGenericRpg, bool questObjectiveOrGrind)
+    {
+        if (noPath)
+            return fishingOrGenericRpg;
+        return navIsland && (fishingOrGenericRpg || questObjectiveOrGrind);
     }
 
     // Records one failed walk. True when the point is refused from now on.
