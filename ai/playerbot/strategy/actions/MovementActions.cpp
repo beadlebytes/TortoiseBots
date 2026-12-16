@@ -1852,8 +1852,9 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
                 snprintf(part, sizeof(part), "%s%.1f/-", i ? " " : "", route[i].getZ());
             head += part;
         }
-        TB_LOG_DETAIL("TortoiseBots: %s: swim stall route head at %.1f %.1f %.1f (level %.1f): %s", bot->GetName(),
-            startPos.getX(), startPos.getY(), startPos.getZ(), startPos.getWaterLevel(), head.c_str());
+        float const toSecond = route.size() > 1 ? std::sqrt(startPos.sqDistance2d(route[1])) : 0.0f;
+        TB_LOG_DETAIL("TortoiseBots: %s: swim stall route head at %.1f %.1f %.1f (level %.1f; point 2 %.1f yd off): %s", bot->GetName(),
+            startPos.getX(), startPos.getY(), startPos.getZ(), startPos.getWaterLevel(), toSecond, head.c_str());
     }
     ai::SwimHandoffFacts f;
     f.inWater = true;
