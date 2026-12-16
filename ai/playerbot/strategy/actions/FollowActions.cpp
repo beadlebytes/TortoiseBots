@@ -395,10 +395,14 @@ static std::string GapPos(WorldPosition const& p)
     return buf;
 }
 
-// The episode's last row. reason null: the follow caught up after the steps (FollowGapCrossed:
-// info1 the stall spot "map x y z", info2 where the bot is now "x y z", info3 the steps, info4 the
-// seconds, info5 the straight yd stall spot to here). Else FollowGapGaveUp: info1 the stall spot,
-// info2 the last step's end, info3 the reason, info4 the steps, info5 the seconds.
+static constexpr uint32 kFollowGapTrackSteps = 10;
+
+// The episode's last row. info2 is the track: the first kFollowGapTrackSteps step ends "x y z;x y z;..."
+// then, last, the episode's end spot (wow review: the steps bend after a moving leader). reason null:
+// the follow caught up after the steps (FollowGapCrossed: info1 the stall spot "map x y z", info2 the
+// track ending where the bot is now, info3 the steps, info4 the seconds, info5 the straight yd stall spot
+// to here). Else FollowGapGaveUp: info1 the stall spot, info2 the track ending at the last step's end,
+// info3 the reason, info4 the steps, info5 the seconds.
 void FollowAction::EndFollowGap(const char* reason)
 {
     if (!followGap.active)
@@ -410,11 +414,11 @@ void FollowAction::EndFollowGap(const char* reason)
     if (!reason)
     {
         WorldPosition const here(bot);
-        sPlayerbotAIConfig.logEvent(ai, "FollowGapCrossed", from, GapPos(here), std::to_string(followGap.steps), seconds,
+        sPlayerbotAIConfig.logEvent(ai, "FollowGapCrossed", from, followGap.track + GapPos(here), std::to_string(followGap.steps), seconds,
             std::to_string(static_cast<int>(followGap.start.distance(here) + 0.5f)));
         return;
     }
-    sPlayerbotAIConfig.logEvent(ai, "FollowGapGaveUp", from, GapPos(followGap.last), reason, std::to_string(followGap.steps), seconds);
+    sPlayerbotAIConfig.logEvent(ai, "FollowGapGaveUp", from, followGap.track + GapPos(followGap.last), reason, std::to_string(followGap.steps), seconds);
 }
 
 bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
@@ -470,6 +474,7 @@ bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
         followGap.start = WorldPosition(bot);
         followGap.startMs = nowMs;
         followGap.steps = 0;
+        followGap.track.clear();
         sPlayerbotAIConfig.logEvent(ai, "FollowGapStart", std::to_string(bot->GetMapId()) + " " + GapPos(followGap.start),
             GapPos(WorldPosition(followTarget)), "zone " + std::to_string(bot->GetZoneId()) + " area " + std::to_string(bot->GetAreaId()));
     }
@@ -485,6 +490,8 @@ bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
     moved = true;
     ++followGap.steps;
     followGap.last = WorldPosition(bot->GetMapId(), step.x, step.y, bot->GetPositionZ());
+    if (followGap.steps <= kFollowGapTrackSteps)
+        followGap.track += GapPos(followGap.last) + ";";
     openFollowStallWatch.Walked(nowMs, true);
     if (!openFollowStepHeadway.Stepped(startDist, WorldPosition(bot->GetMapId(), step.x, step.y, bot->GetPositionZ()).distance(WorldPosition(followTarget))))
     {

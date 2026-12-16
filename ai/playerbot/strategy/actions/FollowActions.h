@@ -51,6 +51,7 @@ namespace ai
             uint32 startMs = 0;
             uint32 steps = 0;
             WorldPosition last;
+            std::string track; // up to kFollowGapTrackSteps step ends "x y z;x y z;..." (the steps bend after a moving leader)
             const char* held = nullptr; // why the last look took no step: "lost sight" or "dz too large"
         } followGap;
         void EndFollowGap(const char* reason);
