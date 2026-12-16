@@ -1618,6 +1618,25 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
 
     std::vector<WorldPosition> retvec = fromPointsArray(points);
 
+    // A swimmer whose mesh step still makes little way after the cost-1 retry (rerun_wetend 2026-12-16: all six
+    // shore misses are Balor crossings, e.g. SI:7 -> Jawbreaker, own route 162 points INCOMPLETE, the bot at the
+    // mainland shore in water for 4 min and the stall swim-out taking it back to that shore). Same gate as the
+    // retry (gained under kWaterCostRetryGain of the step): offer the sea leg toward the end instead, which keeps
+    // its own rules (dry end only beyond 100 yd, 3 yd of water under each leg).
+    if (type == PATHFIND_INCOMPLETE && grounded && bot && bot->IsInWater() && startPos.distance(WorldPosition(bot)) < 5.0f)
+    {
+        float const leftYd = retvec.empty() ? stepYd : retvec.back().distance(end);
+        if (stepYd - leftYd < ai::kWaterCostRetryGain * stepYd)
+        {
+            std::vector<WorldPosition> seaLeg = SwimSeaLeg(startPos, end, bot);
+            if (!seaLeg.empty())
+            {
+                LastPathStepType() = static_cast<uint32>(PATHFIND_NORMAL | PATHFIND_UNDERWATER);
+                return seaLeg;
+            }
+        }
+    }
+
     // A partial path that stops in the water short of a point in the water swims
     // on toward it, at most 5 yd a step. Only when the whole straight line from the
     // path's end to the point is a swim line (SwimPathFits: every 2 yd sample in
