@@ -2387,6 +2387,17 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
         }
         if (nearest < full.size())
         {
+            // The point under the bot too (wow review): a drifted bot or a reused path can have a floor point almost
+            // under it as `nearest`, and the spline would still dive to it first. Same rule as the lift: 3 yd of
+            // water under it, below level - 1.
+            if (TerrainInfo const* const terrain = bot->GetTerrain())
+            {
+                WorldPosition& p = full[nearest].point;
+                float ground = INVALID_HEIGHT;
+                float const level = terrain->GetWaterLevel(p.getX(), p.getY(), p.getZ(), &ground);
+                if (level > INVALID_HEIGHT && !(ground > INVALID_HEIGHT && level - ground < 3.0f) && p.getZ() < level - 1.0f)
+                    p.setZ(level - 1.0f);
+            }
             std::vector<WorldPosition> points{ startPos };
             for (size_t i = nearest + 1; i < full.size() && full[i].isWalkable(); ++i)
                 points.push_back(full[i].point);
