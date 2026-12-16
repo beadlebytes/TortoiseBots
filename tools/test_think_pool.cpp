@@ -79,6 +79,18 @@ int main()
         assert(!pool.TryLaunch(job).valid());
     }
 
+    // OnWorkerThread: false here, true inside a job.
+    {
+        ThinkPool pool;
+        pool.Start(1, 4, false);
+        assert(!ThinkPool::OnWorkerThread());
+        auto probe = []() { return ThinkPool::OnWorkerThread(); };
+        std::future<bool> f = pool.TryLaunch(probe);
+        assert(f.valid() && f.get());
+        assert(!ThinkPool::OnWorkerThread());
+        pool.Stop();
+    }
+
     // On: every result comes back through its future; snapshot captured by value.
     {
         ThinkPool pool;

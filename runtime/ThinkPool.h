@@ -125,6 +125,12 @@ public:
     }
 
     bool Running() const { return m_running.load(std::memory_order_acquire); }
+
+    // True on a pool worker thread (any pool). Lets shared code that limits
+    // its own concurrency (TravelMgr::GetPartitionsLock) skip that limit for
+    // pool jobs: the pool's thread count already bounds them, and a world
+    // thread fallback must never queue behind them.
+    static bool OnWorkerThread() { return WorkerFlag(); }
     unsigned Threads() const { return static_cast<unsigned>(m_workers.size()); }
 
     // True when the core loaded all continent and instance terrain (map, vmap
@@ -190,8 +196,15 @@ private:
         return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(to - from).count());
     }
 
+    static bool& WorkerFlag()
+    {
+        static thread_local bool onWorker = false;
+        return onWorker;
+    }
+
     void WorkerLoop()
     {
+        WorkerFlag() = true;
         for (;;)
         {
             Job job;
