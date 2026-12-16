@@ -1514,12 +1514,16 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
         }
     }
 
-    // Water mmaps: an end more than 7 yd under the surface polys is "far from its poly", and a swimmer's
-    // core answer is then a straight underwater line (0x11, BuildUnderwaterPath) from wherever the bot is.
-    // Over open sea that line runs through models and is refused, and the bot had no route at all
-    // (Valley of Spears -> Slitherblade: "core line: model on the line", own route 1 point, left 547 yd).
-    // Path to the surface above the end instead, then dive to it when that last line is a swim line.
-    if (bot && !bot->GetTransport() && (static_cast<uint32>(type) & PATHFIND_NOT_USING_PATH) && !SwimPathFits(retvec, bot))
+    // Water mmaps: the sea floor is no longer meshed, so a deep end under the surface polys gets a straight
+    // core answer instead of a mesh path (wow review): no poly near the end at all (PathFinder.cpp:224-233,
+    // BuildShortcut, 0x11 for a swimmable end), or for a bot already swimming an end far from its poly
+    // (farFromPoly with canSwimToDestination, BuildUnderwaterPath, 0x81). Over open sea that line runs
+    // through models and is refused, and the bot had no route at all (Valley of Spears -> Slitherblade:
+    // "core line: model on the line", own route 1 point, left 547 yd). Path to the surface above the end
+    // instead, then dive to it when that last line is a swim line. The inner call's end at level - 0.5
+    // cannot retry again; when it finds nothing, today's answer below stands.
+    if (bot && !bot->GetTransport() && (static_cast<uint32>(type) & (PATHFIND_NOT_USING_PATH | PATHFIND_UNDERWATER)) &&
+        !SwimPathFits(retvec, bot))
     {
         float const level = end.getWaterLevel();
         if (level > end.getZ() + 3.0f && level < end.getZ() + 200.0f)
@@ -1529,6 +1533,9 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
             std::vector<WorldPosition> surfacePath = surfaceEnd.getPathStepFrom(startPos, surfaceFinder, bot, forceNormalPath);
             if (surfacePath.size() >= 2 && surfacePath.back().distance(surfaceEnd) < 5.0f)
             {
+                // LastPathStepType() now holds the inner call's type (usually NORMAL), and that is load-bearing:
+                // ReplayStoredLeg skips NOT_USING_PATH answers and MoveTo's ClassifyLandPath reads it, so with the
+                // outer 0x11 kept both would refuse this route. Do not restore the outer type here.
                 WorldPosition const& last = surfacePath.back();
                 WorldPosition const underSurface(last.GetMapId(), last.getX(), last.getY(), last.getZ() - 1.0f);
                 if (SwimPathFits({ underSurface, end }, bot))
