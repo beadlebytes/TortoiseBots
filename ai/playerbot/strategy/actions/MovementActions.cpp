@@ -1767,23 +1767,32 @@ static bool SwimHandoffLegClear(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTa
 // Round 1 runs every hand-off route through the SAME ClipPath (hostile/hazard + packHold) as an ordinary route,
 // guards the walked 0x1 path (not the chord) against magma, and refuses slime and groundless swim-out ends. The
 // cheap gates come first: a route that walks never costs a path query.
-MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPosition& startPos, const WorldPosition& endPos,
+MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPosition& startPos, const WorldPosition& moveEnd,
     TravelPath& movePath, LastMovement& lastMove, PackHoldResult* packHold, bool ignoreEnemyTargets)
 {
     if (!(bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING)))
+    {
+        lastMove.swimStallAnchorMs = 0; // out of the water: a new swim starts a new stall clock
         return SwimHandoffResult::NotTaken;
+    }
     // Round 1 (a): a follow that holds before packs keeps the old behaviour: never hand off.
     if (packHold != nullptr)
         return SwimHandoffResult::NotTaken;
     std::vector<WorldPosition> const route = movePath.GetPointPath();
+    // The end the hand-off judges and moves to: the move's end, or for a stalled swimmer the first dry
+    // route point (SwimPathPolicy.h kSwimStallMs).
+    WorldPosition endPos = moveEnd;
+    bool const stalled = SwimStallTarget(startPos, moveEnd, route, lastMove, endPos);
     ai::SwimHandoffFacts f;
     f.inWater = true;
+    f.stalled = stalled;
+    f.surfaceBandYd = stalled ? ai::kSwimStallSurfaceBandYd : ai::kSwimOutSurfaceBandYd;
     f.excluded = ai->IsRealPlayer() || bot->GetTransport() || bot->IsFlying() || bot->IsTaxiFlying() ||
         endPos.GetMapId() != bot->GetMapId();
     // Round 1: a 1-point route far away is not "no progress": its distance is its progress.
     f.routeEndFromBot = route.empty() ? 0.0f : route.back().distance(startPos);
     f.endFromBot = startPos.distance(endPos);
-    if (f.excluded || !(f.endFromBot > ai::kSwimNoProgressYd) || f.routeEndFromBot > ai::kSwimNoProgressYd)
+    if (f.excluded || (!f.stalled && (!(f.endFromBot > ai::kSwimNoProgressYd) || f.routeEndFromBot > ai::kSwimNoProgressYd)))
         return SwimHandoffResult::NotTaken;
 
     PathFinder path(bot);
@@ -2006,9 +2015,74 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     lastMove.movePathType = f.coreType;
     lastMove.moveFailReason = MOVE_FAIL_NONE;
     WaitForReach(length);
-    LogSwimHandoff(bot, lastMove, kind == ai::SwimHandoff::CoreLine ? "core line" : "swim out", endPos, length,
-        f.coreType, route.size(), f.routeEndFromBot, why);
+    LogSwimHandoff(bot, lastMove, kind == ai::SwimHandoff::CoreLine ? (stalled ? "stall, core line" : "core line")
+        : (stalled ? "stall, swim out" : "swim out"), endPos, length, f.coreType, route.size(), f.routeEndFromBot, why);
+    if (stalled)
+        ++lastMove.swimStallTries;
+    lastMove.swimStallAnchorMs = 0; // a hand-off taken starts the stall clock again
     return SwimHandoffResult::Moving;
+}
+
+// The swim stall trigger (SwimPathPolicy.h kSwimStallMs; wow review 2026-12-15). Keeps the bot's stall
+// anchor: its real position (a frozen swimmer still reports moving), counted only while it holds a route
+// of 2+ points out of combat and not casting. A stalled bot gets the first route point that is dry
+// (not swimmable) with a floor within 1 yd under it, within kSwimOutMaxGroundYd on the ground plane, in
+// `target`; at most kSwimStallMaxTries per destination. False: not stalled, or no such point (logged).
+bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldPosition& moveEnd,
+    std::vector<WorldPosition> const& route, LastMovement& lastMove, WorldPosition& target)
+{
+    uint32 const nowMs = WorldTimer::getMSTime();
+    bool const countable = route.size() >= 2 && !bot->IsInCombat() && !bot->IsNonMeleeSpellCasted(false);
+    if (!countable)
+    {
+        lastMove.swimStallAnchorMs = 0;
+        return false;
+    }
+    // A new anchor when there is none, on another map (a teleport), or the bot has moved off it.
+    if (!lastMove.swimStallAnchorMs || lastMove.swimStallAnchor.GetMapId() != startPos.GetMapId() ||
+        startPos.distance(lastMove.swimStallAnchor) > ai::kSwimStallYd)
+    {
+        lastMove.swimStallAnchor = startPos;
+        lastMove.swimStallAnchorMs = nowMs ? nowMs : 1;
+        return false;
+    }
+    if (!ai::SwimStalled(startPos.distance(lastMove.swimStallAnchor), WorldTimer::getMSTimeDiff(lastMove.swimStallAnchorMs, nowMs)))
+        return false;
+    if (lastMove.swimStallDest.GetMapId() != moveEnd.GetMapId() || lastMove.swimStallDest.distance(moveEnd) > 5.0f)
+    {
+        lastMove.swimStallDest = moveEnd;
+        lastMove.swimStallTries = 0;
+    }
+    float const routeYd = route.back().distance(startPos);
+    if (lastMove.swimStallTries >= ai::kSwimStallMaxTries)
+    {
+        if (lastMove.swimStallTries == ai::kSwimStallMaxTries) // once per destination
+        {
+            LogSwimHandoffRefused(bot, lastMove, "stall", "tries used up, the old way on", moveEnd, 0, route.size(), routeYd);
+            ++lastMove.swimStallTries;
+        }
+        return false;
+    }
+    Map* const map = bot->GetMap();
+    TerrainInfo const* const terrain = map->GetTerrain();
+    for (size_t i = 1; i < route.size(); ++i)
+    {
+        WorldPosition const& p = route[i];
+        if (p.GetMapId() != startPos.GetMapId())
+            break;
+        if (std::sqrt(startPos.sqDistance2d(p)) > ai::kSwimOutMaxGroundYd)
+            continue;
+        if (terrain->IsSwimmable(p.getX(), p.getY(), p.getZ()))
+            continue;
+        float const floorZ = map->GetHeight(p.getX(), p.getY(), p.getZ() + 0.5f);
+        if (!(floorZ > INVALID_HEIGHT && p.getZ() - floorZ >= 0.0f && p.getZ() - floorZ <= 1.0f))
+            continue;
+        target = p;
+        return true;
+    }
+    LogSwimHandoffRefused(bot, lastMove, "stall", "no dry route point within 30 yd", moveEnd, 0, route.size(), routeYd);
+    lastMove.swimStallAnchorMs = 0; // asked again only after another full stall
+    return false;
 }
 
  

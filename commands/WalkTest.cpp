@@ -744,6 +744,14 @@ namespace
             z += 0.5f;
             found = true;
         }
+        // Ground under water is the sea or lake floor (the mmaps mesh it as ground): a hop there made a dive
+        // of its own that the walk then had to come back up from (Balor SI:7 2026-12-15, a hop to z -28 under
+        // the surface at -2). Land 1 yd under the surface instead (wow review).
+        {
+            float const level = WorldPosition(here.GetMapId(), x, y, z).getWaterLevel();
+            if (level > z + 1.0f)
+                z = level - 1.0f;
+        }
         ++test.hops;
         sLog.outString("TRAVELWALKTEST hop zone=[%s] label=[%s] map=%u hop=%u stuck at=(%.1f %.1f %.1f) %.0f yd from B, in water=%s moving=%s; moved %s to (%.1f %.1f %.1f) bot=%s",
             test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, test.hops, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),

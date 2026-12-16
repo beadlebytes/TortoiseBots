@@ -337,6 +337,35 @@ static void TestPoolStallHandsTheCoreLine()
     CHECK(ChooseSwimHandoff(f) == SwimHandoff::CoreLine);
 }
 
+// The stall trigger (2026-12-15, Balor SI:7): a surface bot whose route runs along the floor under it.
+static void TestStallTrigger()
+{
+    CHECK(!SwimStalled(1.0f, 7999));
+    CHECK(SwimStalled(1.0f, 8000));
+    CHECK(!SwimStalled(2.5f, 20000));
+    // The route makes progress on paper: no hand-off unless stalled.
+    SwimHandoffFacts f;
+    f.inWater = true;
+    f.routeEndFromBot = 190.0f;
+    f.endFromBot = 25.0f;
+    f.coreType = 0x8;              // no core path
+    f.swimmableHere = true;
+    f.endSwimmable = false;
+    f.endHasGround = true;
+    f.endGroundYd = 28.0f;
+    f.endFromSurfaceYd = 4.0f;     // the climb-out 4 yd over the water
+    f.surfaceLineClear = true;
+    CHECK(ChooseSwimHandoff(f) == SwimHandoff::None);
+    f.stalled = true;
+    CHECK(ChooseSwimHandoff(f) == SwimHandoff::None);   // 4 yd: out of the ordinary 3 yd band
+    f.surfaceBandYd = kSwimStallSurfaceBandYd;
+    CHECK(ChooseSwimHandoff(f) == SwimHandoff::SwimOut);
+    f.endGroundYd = 31.0f;
+    CHECK(ChooseSwimHandoff(f) == SwimHandoff::None);   // past kSwimOutMaxGroundYd
+    f.endGroundYd = 28.0f; f.excluded = true;
+    CHECK(ChooseSwimHandoff(f) == SwimHandoff::None);
+}
+
 static void TestHandoffGuards()
 {
     SwimHandoffFacts f = PoolStall();
@@ -588,6 +617,7 @@ int main()
     TestBlackfathomPoolLineIsKept();
     TestRawLiquidIdsAreNotFiltered();
     TestPoolStallHandsTheCoreLine();
+    TestStallTrigger();
     TestHandoffGuards();
     TestKarazhanFloorToDryRampHandsTheCorePath();
     TestShaftMidWaterHandsTheSwimShortcut();

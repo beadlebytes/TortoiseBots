@@ -190,6 +190,18 @@ namespace ai
     constexpr float kSwimOutMaxGroundYd = 30.0f;
     constexpr float kSwimOutSurfaceBandYd = 3.0f;
     constexpr float kSwimOutSurfaceDepthYd = 0.5f;
+    // The stall trigger (2026-12-15, Balor SI:7 shore trace): a bot at the surface whose own route runs
+    // along the sea floor under it (the mmaps mesh the floor as ground) stayed "moving" on one spot for
+    // 20-40 s; its route still had points, so the no-progress test never let the hand-off run. A bot in
+    // water that has stayed within kSwimStallYd of one spot for kSwimStallMs while holding a route of 2+
+    // points, out of combat and not casting, is stalled: the hand-off then runs to the first dry route
+    // point (the facts built for that point, so the same gates judge it). At most kSwimStallMaxTries
+    // stall hand-offs per destination. A stalled swim-out may climb out up to kSwimStallSurfaceBandYd
+    // above the surface (that shore: 4 yd over the water); the ordinary swim-out keeps 3 yd.
+    constexpr float kSwimStallYd = 2.0f;
+    constexpr std::uint32_t kSwimStallMs = 8000;
+    constexpr std::uint32_t kSwimStallMaxTries = 3;
+    constexpr float kSwimStallSurfaceBandYd = 5.0f;
     // Round 1 (Codex + Opus review 2026-10-25): the hand-off ran before ClipPath, so it skipped
     // the pack hold and the enemy/hazard clipping; the 0x1 magma guard read the chord, not the
     // walked path. Now a follow that holds before packs never hands off; a 0x1 answer walks its
@@ -220,13 +232,15 @@ namespace ai
         float endGroundYd = 0.0f;        // bot -> end on the ground plane
         float endFromSurfaceYd = 0.0f;   // end z minus the water level over the bot
         bool surfaceLineClear = false;   // bot -> the rise point and the rise point -> the end, both in sight
+        bool stalled = false;            // the stall trigger: the end is the first dry route point, not the move's end
+        float surfaceBandYd = kSwimOutSurfaceBandYd; // how far the swim-out end may be from the surface
     };
 
     inline SwimHandoff ChooseSwimHandoff(SwimHandoffFacts const& f)
     {
         if (!f.inWater || f.excluded)
             return SwimHandoff::None;
-        if (!(f.endFromBot > kSwimNoProgressYd) || f.routeEndFromBot > kSwimNoProgressYd)
+        if (!f.stalled && (!(f.endFromBot > kSwimNoProgressYd) || f.routeEndFromBot > kSwimNoProgressYd))
             return SwimHandoff::None;
         if (f.coreType == kPathTypeNormal)
             return SwimHandoff::CoreLine;
@@ -241,9 +255,15 @@ namespace ai
             !f.coreLineHitsModel && f.endFromBot <= kSwimHandoffMaxLineYd)
             return SwimHandoff::CoreLine;
         if (f.swimmableHere && !f.endSwimmable && f.endHasGround && f.endGroundYd <= kSwimOutMaxGroundYd &&
-            std::fabs(f.endFromSurfaceYd) <= kSwimOutSurfaceBandYd && f.surfaceLineClear)
+            std::fabs(f.endFromSurfaceYd) <= f.surfaceBandYd && f.surfaceLineClear)
             return SwimHandoff::SwimOut;
         return SwimHandoff::None;
+    }
+
+    // Whether a swimmer has stalled: it has stayed within kSwimStallYd of its anchor for kSwimStallMs.
+    inline bool SwimStalled(float fromAnchorYd, std::uint32_t heldMs)
+    {
+        return fromAnchorYd <= kSwimStallYd && heldMs >= kSwimStallMs;
     }
 
     // Whether the swim-out rises first: the bot more than 1 yd below kSwimOutSurfaceDepthYd under the level.
