@@ -139,6 +139,12 @@ namespace
         float const plane = std::sqrt(dx * dx + dy * dy);
         if (plane <= kSwimSeaLegYd)
             return {};
+        // Only for an end in the water (rerun_seachunk 2026-12-16: Rethress and Naszharr -> Southridge Beach, a
+        // dry end, ran out of time 73 and 92 yd off, the bot taking legs along the shallows; before, the stall
+        // swim-out and shore search landed them). Getting out of the water stays theirs.
+        float const endLevel = end.getWaterLevel();
+        if (endLevel <= INVALID_HEIGHT || endLevel < end.getZ())
+            return {};
         float const heading = std::atan2(dy, dx);
         constexpr float kTurnsDeg[] = { 0.0f, 25.0f, -25.0f, 50.0f, -50.0f };
         for (float const reach : { kSwimSeaLegYd, kSwimSeaLegYd / 2.0f })
