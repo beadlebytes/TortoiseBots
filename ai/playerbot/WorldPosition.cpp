@@ -132,6 +132,8 @@ namespace
     // to kSwimSeaLegYd in the plane, 1 yd under the water level there (it keeps breathing), straight at the end
     // or turned up to 50 degrees round a model, the first that is a swim line. Re-planned as it is walked.
     constexpr float kSwimSeaLegYd = 60.0f;
+    constexpr float kSwimSeaLegDryEndYd = 100.0f;
+    constexpr float kSwimSeaLegMinDepthYd = 3.0f; // water under a leg's end: offshore, not wading
     std::vector<WorldPosition> SwimSeaLeg(WorldPosition const& start, WorldPosition const& end, const Unit* bot)
     {
         float const dx = end.getX() - start.getX();
@@ -139,11 +141,13 @@ namespace
         float const plane = std::sqrt(dx * dx + dy * dy);
         if (plane <= kSwimSeaLegYd)
             return {};
-        // Only for an end in the water (rerun_seachunk 2026-12-16: Rethress and Naszharr -> Southridge Beach, a
-        // dry end, ran out of time 73 and 92 yd off, the bot taking legs along the shallows; before, the stall
-        // swim-out and shore search landed them). Getting out of the water stays theirs.
+        // A dry end (rerun_seachunk 2026-12-16: Rethress and Naszharr -> Southridge Beach ran out of time 73 and
+        // 92 yd off in the shallows): legs moving 30-60 yd keep the no-progress hand-off and the stall trigger from
+        // firing, so the swim-out and shore search that landed these bots never got a turn. Within
+        // kSwimSeaLegDryEndYd of a dry end, landing is theirs (both reach 30 yd); further out (a crossing to
+        // Balor), legs as before (wow review).
         float const endLevel = end.getWaterLevel();
-        if (endLevel <= INVALID_HEIGHT || endLevel < end.getZ())
+        if ((endLevel <= INVALID_HEIGHT || endLevel < end.getZ()) && plane <= kSwimSeaLegDryEndYd)
             return {};
         float const heading = std::atan2(dy, dx);
         constexpr float kTurnsDeg[] = { 0.0f, 25.0f, -25.0f, 50.0f, -50.0f };
@@ -152,8 +156,12 @@ namespace
             {
                 float const a = heading + turnDeg * static_cast<float>(M_PI) / 180.0f;
                 WorldPosition leg(start.GetMapId(), start.getX() + reach * std::cos(a), start.getY() + reach * std::sin(a), start.getZ());
-                float const level = leg.getWaterLevel();
+                TerrainInfo const* const terrain = bot->GetTerrain();
+                float ground = INVALID_HEIGHT;
+                float const level = terrain ? terrain->GetWaterLevel(leg.getX(), leg.getY(), leg.getZ(), &ground) : INVALID_HEIGHT;
                 if (level <= INVALID_HEIGHT || level < start.getZ() - 5.0f || level > start.getZ() + 5.0f)
+                    continue;
+                if (ground > INVALID_HEIGHT && level - ground < kSwimSeaLegMinDepthYd) // no ground in 50 yd: deep
                     continue;
                 leg.setZ(level - 1.0f);
                 if (SwimPathFits({ start, leg }, bot))
