@@ -22,6 +22,9 @@
 #include "PlayerbotAI.h"
 #include "playerbot/RandomBotFacade.h"
 #include "runtime/GuildOrderGiveUpPolicy.h"
+#include "runtime/ThinkPool.h"
+#include "playerbot/TravelAreaLevelFreeze.h"
+#include <atomic>
 #include "ObjectAccessor.h"
 #include "Formulas.h"
 
@@ -1744,12 +1747,35 @@ void TravelMgr::Clear()
     taxiNodeZones.clear();
 }
 
+namespace
+{
+    // Set once every area id has a cached level (FreezeTravelAreaLevels).
+    std::atomic<bool> gAreaLevelsFrozen{ false };
+}
+
+void ai::FreezeTravelAreaLevels()
+{
+    if (gAreaLevelsFrozen.load(std::memory_order_acquire))
+        return;
+    // Every id below the store's max entry ends up in areaLevels (each path of
+    // GetAreaLevel stores its answer, a missing area as -2).
+    for (uint32 id = 0; id < sAreaStore.GetMaxEntry(); ++id)
+        sTravelMgr.GetAreaLevel(id);
+    gAreaLevelsFrozen.store(true, std::memory_order_release);
+}
+
 int32 TravelMgr::GetAreaLevel(uint32 area_id)
 {
     auto lev = areaLevels.find(area_id);
 
     if (lev != areaLevels.end())
         return lev->second;
+
+    // Frozen: read-only from here on, so think pool workers may call this
+    // while the world thread does. Every id in the store is cached, so a miss
+    // is an id past the store: no area, the -2 the code below would store.
+    if (gAreaLevelsFrozen.load(std::memory_order_acquire))
+        return -2;
 
     AreaTableEntry const* area = GetAreaEntryByAreaID(area_id);
 
@@ -2988,6 +3014,13 @@ DestinationList TravelMgr::GetDestinations(const PlayerTravelInfo& info, uint32 
 
 void TravelMgr::GetPartitionsLock(bool getLock)
 {
+    // Think pool jobs (runtime/ThinkPool.h) skip this limit: the pool's own
+    // thread count bounds them, and taking a slot here would let them starve a
+    // search the world thread runs inline (a full pool queue falls back to
+    // that), stalling the tick for a whole search.
+    if (TortoiseBots::ThinkPool::OnWorkerThread())
+        return;
+
     std::unique_lock<std::mutex> lock(sTravelMgr.getDestinationMutex);
     if (getLock)
     {

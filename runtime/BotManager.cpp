@@ -25,6 +25,7 @@
 #include "../ai/playerbot/BotActionLog.h"
 #include "../ai/playerbot/TurnProfile.h"
 #include "ThinkPool.h"
+#include "../ai/playerbot/TravelAreaLevelFreeze.h"
 #include "../ai/playerbot/strategy/actions/MovementActions.h"
 #include "../ai/playerbot/RandomBotFacade.h"
 #include "../ai/playerbot/policy/rpg/ZoneMigratePolicy.h"
@@ -1875,9 +1876,15 @@ void StartThinkPoolOnce()
     // is ever loaded while a worker reads (ThinkPool::TerrainSafe).
     bool const terrainSafe = sWorld.getConfig(CONFIG_BOOL_TERRAIN_PRELOAD_CONTINENTS) &&
         sWorld.getConfig(CONFIG_BOOL_TERRAIN_PRELOAD_INSTANCES) && !sWorld.getConfig(CONFIG_BOOL_GRID_UNLOAD);
+    // Shared caches the jobs read must be read-only before any worker runs:
+    // the area level cache fills lazily, so fill all of it now (world thread).
+    auto const freezeStart = std::chrono::steady_clock::now();
+    ai::FreezeTravelAreaLevels();
+    uint32_t const freezeMs = static_cast<uint32_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - freezeStart).count());
     // Queue room: a few searches per worker; past that a request runs the old way.
     ThinkPool::Instance().Start(threads, threads * 16, terrainSafe);
-    TB_LOG_BASIC("TortoiseBots: think pool started, %u worker threads, terrain %s", threads,
+    TB_LOG_BASIC("TortoiseBots: think pool started, %u worker threads (area levels frozen in %u ms), terrain %s", threads, freezeMs,
         terrainSafe ? "preloaded (terrain jobs allowed)" :
         "not preloaded (terrain jobs stay on the world thread; set Terrain.Preload.Continents = 1, "
         "Terrain.Preload.Instances = 1 and GridUnload = 0 in mangosd.conf to allow them)");

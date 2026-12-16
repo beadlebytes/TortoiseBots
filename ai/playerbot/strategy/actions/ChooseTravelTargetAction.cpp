@@ -633,7 +633,17 @@ bool ChooseTravelTargetAction::Execute(Event& event)
         if (futureDestinations->wait_for(std::chrono::seconds(0)) == std::future_status::timeout)
             return false;
 
-        scanList = futureDestinations->get();
+        // A pool job that never started (pool stopped) breaks its promise:
+        // treat that as a search that found nothing, never as an exception
+        // on the world thread.
+        try
+        {
+            scanList = futureDestinations->get();
+        }
+        catch (std::future_error const&)
+        {
+            scanList = PartitionedTravelList();
+        }
 
         // A fresh request replaces any yielded pick: the search rebuilt the list.
         {
