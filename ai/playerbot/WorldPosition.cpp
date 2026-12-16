@@ -169,6 +169,48 @@ namespace
             }
         return {};
     }
+
+    // See getPathStepFrom: a swimmer's route lifted off the sea floor while it runs over deep water.
+    void LiftSeaFloorRoute(std::vector<WorldPosition>& route, WorldPosition const& end, const Unit* bot)
+    {
+        TerrainInfo const* const terrain = bot->GetTerrain();
+        if (!terrain)
+            return;
+        std::vector<WorldPosition> lifted = route;
+        size_t liftedTo = 0; // points [1, liftedTo] lifted
+        for (size_t i = 1; i < lifted.size(); ++i)
+        {
+            WorldPosition& p = lifted[i];
+            if (std::sqrt(p.sqDistance2d(end)) <= kSwimDiveMaxPlaneYd)
+                break;
+            float ground = INVALID_HEIGHT;
+            float const level = terrain->GetWaterLevel(p.getX(), p.getY(), p.getZ(), &ground);
+            if (level <= INVALID_HEIGHT || (ground > INVALID_HEIGHT && level - ground < kSwimSeaLegMinDepthYd))
+                break;
+            if (p.getZ() < level - 1.0f)
+                p.setZ(level - 1.0f);
+            liftedTo = i;
+        }
+        if (!liftedTo)
+            return;
+        std::vector<WorldPosition> const run(lifted.begin(), lifted.begin() + liftedTo + 1);
+        bool changed = false;
+        for (size_t i = 1; i <= liftedTo && !changed; ++i)
+            changed = lifted[i].getZ() != route[i].getZ();
+        if (!changed || !SwimPathFits(run, bot))
+            return;
+        // The join to the first point left on the mesh (the shallows of a landing, or the dive) must be in sight;
+        // it may climb out of the water, so it is not asked to be a swim line.
+        if (liftedTo + 1 < lifted.size())
+        {
+            Map* const map = bot->FindMap();
+            WorldPosition const& a = lifted[liftedTo];
+            WorldPosition const& b = lifted[liftedTo + 1];
+            if (!map || !map->isInLineOfSight(a.getX(), a.getY(), a.getZ() + 0.5f, b.getX(), b.getY(), b.getZ() + 0.5f, true))
+                return;
+        }
+        route = lifted;
+    }
 }
 
 namespace
@@ -1617,6 +1659,16 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     LastPathStepType() = static_cast<uint32>(type);
 
     std::vector<WorldPosition> retvec = fromPointsArray(points);
+
+    // A swimmer's mesh route along the sea floor (rerun_routehead 2026-12-16, the Balor stalls: every stalled
+    // route starts at the swimmer, z -2 under level 0, and drops to the seabed at -7 to -40, which it does not
+    // follow; the stall swim-out then takes it back to the mainland shore 8 yd off). Its leading run of points
+    // over deep water (kSwimSeaLegMinDepthYd) and further than kSwimDiveMaxPlaneYd from the end is lifted to
+    // 1 yd under the surface, the same x,y; the shallows (a landing) and the dive near the end stay on the mesh.
+    // Kept only when the lifted run is a swim line (SwimRouteFits); otherwise the route stands as it was.
+    if ((type == PATHFIND_NORMAL || type == PATHFIND_INCOMPLETE) && grounded && bot && bot->IsInWater() &&
+        retvec.size() >= 2 && startPos.distance(WorldPosition(bot)) < 5.0f)
+        LiftSeaFloorRoute(retvec, end, bot);
 
     // A partial path that stops in the water short of a point in the water swims
     // on toward it, at most 5 yd a step. Only when the whole straight line from the
