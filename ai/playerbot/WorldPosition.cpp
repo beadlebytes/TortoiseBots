@@ -1494,6 +1494,23 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
         }
     }
 
+    // Water mmaps (fix/mmap-water-flags, live 2026-12-16): water polys lie at the liquid's surface, so a
+    // complete path to a point under the water ends on the surface above it, and the bot stopped there
+    // (Everstill footlocker z 28.9 from the surface at 55.2; the Slitherblade sea witch). When the path's end
+    // is short of an end in the water and the line down from just under the surface is a swim line
+    // (SwimPathFits), the end itself closes the path.
+    if (type == PATHFIND_NORMAL && retvec.size() >= 2 && end.GetMapId() == retvec.back().GetMapId())
+    {
+        WorldPosition const lastPoint = retvec.back();
+        float const dist = lastPoint.distance(end);
+        WorldPosition const underSurface(lastPoint.GetMapId(), lastPoint.getX(), lastPoint.getY(), lastPoint.getZ() - 1.0f);
+        if (dist > 2.0f && dist < 50.0f && SwimPathFits({ underSurface, end }, bot))
+        {
+            retvec.push_back(end);
+            return retvec;
+        }
+    }
+
     // A navmesh path (NORMAL, or INCOMPLETE unless a complete one is wanted), or
     // the core's straight swim answer (NORMAL|UNDERWATER, NORMAL|NOT_USING_PATH)
     // when its whole line lies in water and in sight (SwimPathPolicy.h). The
