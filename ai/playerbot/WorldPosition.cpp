@@ -124,6 +124,37 @@ namespace
         }
         return SwimPathFits(pieces, bot);
     }
+
+    // Open sea far from any surface poly (water mmaps put the polys on the floor): the core answers a swimmer
+    // with a straight 0x81/0x11 line hundreds of yd long, refused by the 80 yd cap or a model on it, and the
+    // bot had no route at all (rerun_watercost2 2026-12-16, Southridge -> Wavethrasher: "own route 1 points,
+    // 0.0 yd", left 490 and 966, the bot bobbing at the surface). Give it one surface leg toward the end: up
+    // to kSwimSeaLegYd in the plane, 1 yd under the water level there (it keeps breathing), straight at the end
+    // or turned up to 50 degrees round a model, the first that is a swim line. Re-planned as it is walked.
+    constexpr float kSwimSeaLegYd = 60.0f;
+    std::vector<WorldPosition> SwimSeaLeg(WorldPosition const& start, WorldPosition const& end, const Unit* bot)
+    {
+        float const dx = end.getX() - start.getX();
+        float const dy = end.getY() - start.getY();
+        float const plane = std::sqrt(dx * dx + dy * dy);
+        if (plane <= kSwimSeaLegYd)
+            return {};
+        float const heading = std::atan2(dy, dx);
+        constexpr float kTurnsDeg[] = { 0.0f, 25.0f, -25.0f, 50.0f, -50.0f };
+        for (float const reach : { kSwimSeaLegYd, kSwimSeaLegYd / 2.0f })
+            for (float const turnDeg : kTurnsDeg)
+            {
+                float const a = heading + turnDeg * static_cast<float>(M_PI) / 180.0f;
+                WorldPosition leg(start.GetMapId(), start.getX() + reach * std::cos(a), start.getY() + reach * std::sin(a), start.getZ());
+                float const level = leg.getWaterLevel();
+                if (level <= INVALID_HEIGHT || level < start.getZ() - 5.0f || level > start.getZ() + 5.0f)
+                    continue;
+                leg.setZ(level - 1.0f);
+                if (SwimPathFits({ start, leg }, bot))
+                    return { start, leg };
+            }
+        return {};
+    }
 }
 
 namespace
@@ -1652,6 +1683,15 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     bool const swimLine = verdict == PathStepVerdict::KeepIfSwimLine && (SwimRouteFits(retvec, bot, false) || (retvec.size() == 2 && SwimRouteFits(retvec, bot, true)));
     if (KeepPathStep(static_cast<uint32>(type), forceNormalPath, swimLine, swimLine))
         return retvec;
+
+    // Only from the swimmer's own spot (a later step of a route starts where the last one ended).
+    if (verdict == PathStepVerdict::KeepIfSwimLine && bot && !bot->GetTransport() && bot->IsInWater() &&
+        startPos.distance(WorldPosition(bot)) < 5.0f)
+    {
+        std::vector<WorldPosition> seaLeg = SwimSeaLeg(startPos, *this, bot);
+        if (!seaLeg.empty())
+            return seaLeg;
+    }
 
     return {};
 }
