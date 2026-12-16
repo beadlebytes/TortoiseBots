@@ -1519,16 +1519,21 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     // so the worst route still takes three queries.
     if (grounded && strictType == PATHFIND_INCOMPLETE)
     {
-        pathfinder->SetAreaCost(ai::kNavAreaWater, 1.0f);
-        pathfinder->calculate(start.getVector3(), end.getVector3(), false);
-        PathType const plainType = pathfinder->getPathType();
-        PointsArray const plainPoints = pathfinder->getPath();
+        // A fresh finder (wow review): a second calculate on the same one reuses the costed corridor (BuildPolyPath's
+        // startPolyFound && !endPolyFound branch keeps its first 80%, the very land flood), so it would not be the
+        // cost-1 search from the bot. Kept, it becomes the caller's finder, whose corridor the next step reuses.
+        std::unique_ptr<PathFinder> plainFinder = std::make_unique<PathFinder>(bot);
+        ExcludeSteepSlopes(*plainFinder); // strict as before; the area cost stays at its default 1
+        plainFinder->calculate(start.getVector3(), end.getVector3(), false);
+        PathType const plainType = plainFinder->getPathType();
+        PointsArray const plainPoints = plainFinder->getPath();
         bool const nearer = plainType == PATHFIND_INCOMPLETE && !plainPoints.empty() && !strictPoints.empty() &&
             (plainPoints.back() - end.getVector3()).length() < (strictPoints.back() - end.getVector3()).length();
         if (plainType == PATHFIND_NORMAL || nearer)
         {
             strictType = plainType;
             strictPoints = plainPoints;
+            pathfinder = std::move(plainFinder);
             WaterCostFallbackUsed(bot, startPos, end, static_cast<uint32>(plainType));
         }
     }
