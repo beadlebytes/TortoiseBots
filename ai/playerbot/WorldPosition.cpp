@@ -1438,7 +1438,10 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
 
     bool const grounded = !bot || (!bot->IsFlying() && !bot->IsTaxiFlying() && !bot->GetTransport());
     if (grounded)
+    {
         ExcludeSteepSlopes(*pathfinder);
+        pathfinder->SetAreaCost(ai::kNavAreaWater, ai::kWaterAreaCost);
+    }
     pathfinder->calculate(start.getVector3(), end.getVector3(), false);
     PathType strictType = pathfinder->getPathType();
     // The flag over-marks stairs a player walks: when strict does not reach,
@@ -1450,6 +1453,7 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     if (fellBack)
     {
         pathfinder = std::make_unique<PathFinder>(bot);
+        pathfinder->SetAreaCost(ai::kNavAreaWater, ai::kWaterAreaCost);
         pathfinder->calculate(start.getVector3(), end.getVector3(), false);
         permissiveKept = PermissivePathWalkable(pathfinder->getPath());
     }

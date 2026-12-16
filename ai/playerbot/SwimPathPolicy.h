@@ -341,6 +341,15 @@ namespace ai
         return fromAnchorYd <= kSwimStallYd && sinceSeenMs <= moveWaitMs + kSwimStallGapMs;
     }
 
+    // The water mmaps (fix/mmap-water-flags, live 2026-12-16) mark water polys NAV_WATER in area 6, and a
+    // swimmer's routes took them at their length: the regression lost Moonglade 100 -> 90.7 (routes across
+    // Lake Elune'ara along its floor, bots stuck swimming at the surface 20 yd over the route) and Feralas
+    // 100 -> 92.6 (the Forgotten Coast sea). Swimming is about two thirds of run speed and a floor route under
+    // a swimmer stalls, so a grounded bot's queries cost water at kWaterAreaCost: a lake is crossed only when
+    // the way round is several times longer.
+    constexpr int kNavAreaWater = 6;
+    constexpr float kWaterAreaCost = 4.0f;
+
     // Whether the swim-out rises first: the bot more than 1 yd below kSwimOutSurfaceDepthYd under the level.
     inline bool SwimOutNeedsRise(float botZ, float waterLevel)
     {
