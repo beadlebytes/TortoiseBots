@@ -1480,7 +1480,10 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
 
         float dist = lastPoint.distance(end);
 
-        if (dist < 50.0f && SwimPathFits({ lastPoint, end }, bot))
+        // From 1 yd under the path's end: on the water mmaps it can lie on a surface poly, whose height sits
+        // above the core's 0.1 yd liquid band and read as out of the water (wow review of 67fb8d586).
+        WorldPosition const underLast(lastPoint.GetMapId(), lastPoint.getX(), lastPoint.getY(), lastPoint.getZ() - 1.0f);
+        if (dist < 50.0f && SwimPathFits({ underLast, end }, bot))
         {
             if (dist < 5.0f)
                 retvec.push_back(end);
