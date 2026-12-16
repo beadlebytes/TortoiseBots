@@ -287,6 +287,26 @@ namespace ai
         return fromAnchorYd <= kSwimStallYd && heldMs >= kSwimStallMs;
     }
 
+    // The shore near a stalled bot, when its route has no dry point in reach (shore run 2026-12-15: the
+    // routes ran 41-250 yd along the sea floor past every stall, the climb-out 25 yd away). Rings around
+    // the bot, every kSwimShoreBearingDeg; a spot is shore when its floor is dry and its top no lower than
+    // kSwimShoreBelowSurfaceYd under the water's surface and no higher than the swim-out band above it.
+    constexpr float kSwimShoreRingsYd[] = { 6.0f, 10.0f, 15.0f, 20.0f, 25.0f, 30.0f };
+    constexpr int kSwimShoreBearingDeg = 15;
+    constexpr float kSwimShoreBelowSurfaceYd = 1.0f;
+    constexpr int kSwimShoreMaxSightChecks = 8;
+
+    inline bool SwimShoreBank(float floorZ, float surfaceZ)
+    {
+        return floorZ >= surfaceZ - kSwimShoreBelowSurfaceYd && floorZ <= surfaceZ + kSwimStallSurfaceBandYd;
+    }
+
+    // The detour through a shore spot: a near bank toward the destination beats a nearer one behind.
+    inline float SwimShoreScore(float fromBotYd, float toDestYd)
+    {
+        return fromBotYd + toDestYd;
+    }
+
     // Whether the anchor stands: the bot still within kSwimStallYd of it, and looked at again within kSwimStallGapMs.
     inline bool SwimStallKeepsAnchor(float fromAnchorYd, std::uint32_t sinceSeenMs)
     {

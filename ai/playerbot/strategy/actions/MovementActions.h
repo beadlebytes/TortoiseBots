@@ -92,6 +92,7 @@ namespace ai
         // Round 1: takes MoveTo2's packHold (a follow that holds never hands off) and ignoreEnemyTargets
         // for the hand-off route's own ClipPath.
         enum class SwimHandoffResult { NotTaken, Moving, Refused };
+        bool SwimShoreNearBot(const WorldPosition& startPos, const WorldPosition& moveEnd, WorldPosition& target);
         bool SwimStallTarget(const WorldPosition& startPos, const WorldPosition& moveEnd,
             std::vector<WorldPosition> const& route, LastMovement& lastMove, WorldPosition& target);
         SwimHandoffResult SwimHandoff(const WorldPosition& startPos, const WorldPosition& endPos,

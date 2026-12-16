@@ -379,6 +379,12 @@ static void TestStallTrigger()
     CHECK(SwimStallKeepsAnchor(1.0f, kSwimStallGapMs));
     CHECK(!SwimStallKeepsAnchor(1.0f, kSwimStallGapMs + 1));
     CHECK(!SwimStallKeepsAnchor(2.5f, 500));
+    // The shore near the bot: a bank at the surface, not the sea floor or a cliff top.
+    CHECK(SwimShoreBank(-1.5f, -1.0f));
+    CHECK(SwimShoreBank(3.0f, -1.0f));
+    CHECK(!SwimShoreBank(-8.0f, -1.0f));
+    CHECK(!SwimShoreBank(10.0f, -1.0f));
+    CHECK(SwimShoreScore(25.0f, 100.0f) < SwimShoreScore(10.0f, 140.0f)); // toward the destination wins
 }
 
 static void TestHandoffGuards()

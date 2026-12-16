@@ -2062,6 +2062,49 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
 // of 2+ points out of combat and not casting. A stalled bot gets the first route point that is dry
 // (not swimmable) with a floor within 1 yd under it, within kSwimOutMaxGroundYd on the ground plane, in
 // `target`; at most kSwimStallMaxTries per destination. False: not stalled, or no such point (logged).
+// A bank near a stalled swimmer (SwimPathPolicy.h kSwimShoreRingsYd): the ring spots whose floor is dry and
+// at the water's surface, best detour toward the destination first, the first one in sight. The hand-off's
+// own gates (ground, surface band, the surface line, ClipPath) still judge it.
+bool MovementAction::SwimShoreNearBot(const WorldPosition& startPos, const WorldPosition& moveEnd, WorldPosition& target)
+{
+    Map* const map = bot->GetMap();
+    TerrainInfo const* const terrain = map->GetTerrain();
+    float const surfaceZ = startPos.getWaterLevel();
+    if (!(surfaceZ > INVALID_HEIGHT))
+        return false;
+    struct Spot { float score; float x, y, z; };
+    std::vector<Spot> spots;
+    for (float const r : ai::kSwimShoreRingsYd)
+    {
+        for (int deg = 0; deg < 360; deg += ai::kSwimShoreBearingDeg)
+        {
+            float const a = deg * float(M_PI) / 180.0f;
+            float const x = startPos.getX() + r * std::cos(a);
+            float const y = startPos.getY() + r * std::sin(a);
+            float const floorZ = map->GetHeight(x, y, surfaceZ + ai::kSwimStallSurfaceBandYd + 2.0f);
+            if (!(floorZ > INVALID_HEIGHT) || !ai::SwimShoreBank(floorZ, surfaceZ))
+                continue;
+            if (terrain->IsSwimmable(x, y, floorZ + 0.5f))
+                continue;
+            WorldPosition const spot(startPos.GetMapId(), x, y, floorZ);
+            float const toDest = moveEnd.GetMapId() == startPos.GetMapId() ? spot.distance(moveEnd) : 0.0f;
+            spots.push_back({ ai::SwimShoreScore(r, toDest), x, y, floorZ });
+        }
+    }
+    std::sort(spots.begin(), spots.end(), [](Spot const& a, Spot const& b) { return a.score < b.score; });
+    int checks = 0;
+    for (Spot const& s : spots)
+    {
+        if (++checks > ai::kSwimShoreMaxSightChecks)
+            break;
+        if (!map->isInLineOfSight(startPos.getX(), startPos.getY(), startPos.getZ() + 1.0f, s.x, s.y, s.z + 1.5f, true))
+            continue;
+        target = WorldPosition(startPos.GetMapId(), s.x, s.y, s.z);
+        return true;
+    }
+    return false;
+}
+
 bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldPosition& moveEnd,
     std::vector<WorldPosition> const& route, LastMovement& lastMove, WorldPosition& target)
 {
@@ -2132,7 +2175,9 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
         }
         nextDry = &p;
     }
-    LogSwimHandoffRefused(bot, lastMove, "stall", "no dry route point within 30 yd", moveEnd, 0, route.size(), routeYd);
+    if (SwimShoreNearBot(startPos, moveEnd, target))
+        return true;
+    LogSwimHandoffRefused(bot, lastMove, "stall", "no dry route point or shore within 30 yd", moveEnd, 0, route.size(), routeYd);
     sPlayerbotAIConfig.logEvent(ai, "SwimStallNoDry", StallMapPos(moveEnd), StallPos(startPos), nextDry ? StallPos(*nextDry) : std::string("none"));
     lastMove.swimStallAnchorMs = 0; // asked again only after another full stall
     return false;
