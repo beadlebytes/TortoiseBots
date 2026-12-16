@@ -32,6 +32,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.ValueRefreshAtInterval`](#aiplayerbotvaluerefreshatinterval) | `0` | Refreshes cached AI sensory values at full intervals to reduce CPU usage. |
 | [`AiPlayerbot.TravelPickBudgetUs`](#aiplayerbottravelpickbudgetus) | `4000` | Microsecond budget limit per bot visit for travel destination calculations. |
 | [`AiPlayerbot.AsyncTravelPartitions`](#aiplayerbotasynctravelpartitions) | `0` | Enables asynchronous partitioning of world travel destination lookups. |
+| [`AiPlayerbot.ThinkThreads`](#aiplayerbotthinkthreads) | `0` | Worker threads for bot think work off the world tick (travel destination searches first). |
 | [`AiPlayerbot.GenerateItemCaches`](#aiplayerbotgenerateitemcaches) | `1` | Builds equipment and item candidate database tables on first boot. |
 | [`AiPlayerbot.GenerateTravelNodes`](#aiplayerbotgeneratetravelnodes) | `1` | Builds the bot travel graph once on startup when the travel tables are empty. |
 | [`AiPlayerbot.LogInGroupOnly`](#aiplayerbotlogingrouponly) | `1` | Restricts detailed per-action logging output to bots currently in groups. |
@@ -247,6 +248,21 @@ Enables asynchronous partitioning for world travel destination lookups.
 Spreads long-range travel destination evaluations across partitioned background passes.
 
 Keep `0` on cores without concurrent terrain loading; only enable on cores with concurrent terrain support to avoid crashes.
+
+</details>
+
+### `AiPlayerbot.ThinkThreads`
+Worker threads that take heavy bot "think" work off the world tick. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0`-`8` threads · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+The per-tick budget (`PoolTickBudgetUs`, `TargetWorldTickMs`) can only stop between bot turns, so one slow turn still stretches the world tick. The think pool runs such work on its own threads instead: the world thread hands a job a plain-data copy of what it needs, a worker computes the answer, and the bot reads it on a later turn. A job never touches a live player, creature or map.
+
+What runs there today: the travel destination search (the search behind `AsyncTravelPartitions`). It reads terrain (area lookups), so the pool takes it only when the core loaded all terrain at startup and never unloads it: `Terrain.Preload.Continents = 1`, `Terrain.Preload.Instances = 1` and `GridUnload = 0` in `mangosd.conf`. Without those the pool starts but the search runs as before (inline, or on its own thread with `AsyncTravelPartitions = 1`), and the startup log says so. When the pool queue is full (16 jobs per thread) a search also runs as before.
+
+Each `BOTPERF` window adds a `BOTTHINK` line while the pool runs: `launched`, `ran`, `refused` (queue full), `dropped` (never started, shutdown), `queuedMax`, and the queue wait and worker run time (`waitAvgUs`, `waitMaxUs`, `runAvgUs`, `runMaxUs`).
 
 </details>
 

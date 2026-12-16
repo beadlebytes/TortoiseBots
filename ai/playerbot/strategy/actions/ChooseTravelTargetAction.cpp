@@ -40,6 +40,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/RandomBotFacade.h"
 #include "runtime/HireLifecycle.h"
+#include "runtime/ThinkPool.h"
 #include "Guild/GuildMgr.h"
 #include <iomanip>
 #include <mutex>
@@ -48,6 +49,32 @@ using namespace ai;
 
 namespace
 {
+    // Start a travel destination search. The search gets its snapshot by
+    // value (PlayerTravelInfo, the centre, the entries) and reads static
+    // travel data plus terrain area lookups, never the live bot.
+    //
+    // With the think pool on (AiPlayerbot.ThinkThreads > 0) and the core's
+    // terrain preloaded, a pool worker runs it (runtime/ThinkPool.h). Otherwise,
+    // or when the pool queue is full, it runs as it always did:
+    // AiPlayerbot.AsyncTravelPartitions picks std::async on a fresh thread or
+    // deferred, which runs it inline on the world thread at the first get().
+    // The search reads terrain, so the pool only takes it when terrain is
+    // preloaded (ThinkPool::TerrainSafe); the consumer below already handles
+    // a future that is not ready yet by trying again next turn.
+    template <class Search>
+    FutureDestinations LaunchTravelSearch(Search&& search)
+    {
+        std::decay_t<Search> job(std::forward<Search>(search));
+        TortoiseBots::ThinkPool& pool = TortoiseBots::ThinkPool::Instance();
+        if (pool.TerrainSafe())
+        {
+            FutureDestinations onPool = pool.TryLaunch(job);
+            if (onPool.valid())
+                return onPool;
+        }
+        return std::async(sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred, std::move(job));
+    }
+
     bool IsGuildBankerDestination(EntryTravelDestination* dest)
     {
         CreatureInfo const* info = dest ? dest->GetCreatureInfo() : nullptr;
@@ -2272,7 +2299,7 @@ bool RequestTravelTargetAction::Execute(Event& event)
     else if (actionPurpose == TravelDestinationPurpose::GenericRpg)
         requestMaxDistance = CampRequestMaxDistance(masterless, bot->GetLevel(), requestMaxDistance);
 
-    *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, purpose = actionPurpose, outgrownFloor, outgrownExcludeZone, onlyPossible, requestMaxDistance]() { return sTravelMgr.GetPartitions(center, partitions, travelInfo, (uint32)purpose, {}, onlyPossible, requestMaxDistance, outgrownFloor, outgrownExcludeZone); });
+    *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, purpose = actionPurpose, outgrownFloor, outgrownExcludeZone, onlyPossible, requestMaxDistance]() { return sTravelMgr.GetPartitions(center, partitions, travelInfo, (uint32)purpose, {}, onlyPossible, requestMaxDistance, outgrownFloor, outgrownExcludeZone); });
 
     AI_VALUE(TravelTarget*, "travel target")->SetStatus(TravelStatus::TRAVEL_STATUS_PREPARE);
     SET_AI_VALUE2(std::string, "manual string", "future travel purpose", getQualifier());
@@ -2523,7 +2550,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
         else                                                        //Last 200 minutes
             WorldPvpLocation = "Strangletorn Vale";
 
-        *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [travelInfo = PlayerTravelInfo(bot), center, WorldPvpLocation]()
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([travelInfo = PlayerTravelInfo(bot), center, WorldPvpLocation]()
             {
                 PartitionedTravelList list;
                 for (auto& destination : ChooseTravelTargetAction::FindDestination(travelInfo, WorldPvpLocation, true, false, false, false, false, false))
@@ -2577,7 +2604,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
             return false;
         }
 
-        *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [travelInfo = PlayerTravelInfo(bot), center, meetingLocation]()
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([travelInfo = PlayerTravelInfo(bot), center, meetingLocation]()
             {
                 PartitionedTravelList list;
                 for (auto& destination : ChooseTravelTargetAction::FindDestination(travelInfo, meetingLocation, true, false, false, false, false, false))
@@ -2614,7 +2641,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
         SET_AI_VALUE2(bool, "manual bool", "guild order no bank", noBank);
         if (mailLeg)
         {
-            *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]() mutable
+            *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]() mutable
                 {
                     // The search runs on its own snapshot: flag the order
                     // mailbox so the outgrown veto keeps the destination.
@@ -2628,7 +2655,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
         }
         else
         {
-            *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, team, botFaction, entries = GuildBankerEntries()]()
+            *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, team, botFaction, entries = GuildBankerEntries()]()
                 {
                     // Order legs search the whole continent (0 = no cap); the zone
                     // pin and the route gate still scope safety.
@@ -2667,7 +2694,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
     {
         Team team = bot->GetTeam();
         uint32 botFaction = bot->GetFactionTemplateId();
-        *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, team, botFaction, entries = GuildBankerEntries()]()
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, team, botFaction, entries = GuildBankerEntries()]()
             {
                 PartitionedTravelList list = sTravelMgr.GetPartitions(center, partitions, travelInfo,
                     (uint32)TravelDestinationPurpose::GenericRpg, entries, true, 0.0f);
@@ -2738,7 +2765,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
         if (mailRecord->supplyStep == TortoiseBots::GuildOrders::SupplyStep::Bags &&
             OrderMailboxItems(bot, mailItemId) > 0)
         {
-            *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]() mutable
+            *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]() mutable
                 {
                     // The search runs on its own snapshot: flag the order
                     // mailbox so the outgrown veto keeps the destination.
@@ -2755,7 +2782,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
                 ai->GetInventoryItemsCountWithId(order.itemId), mailRecord->delivered,
                 OrderMailboxItems(bot, order.itemId), order.amount, false, false))
         {
-            *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]() mutable
+            *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]() mutable
                 {
                     travelInfo.SetOrderMailbox();
                     PartitionedTravelList list = sTravelMgr.GetPartitions(center, partitions, travelInfo,
@@ -2954,7 +2981,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
                 return false;
             }
 
-            *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [travelInfo = PlayerTravelInfo(bot), center, farmZoneId, gatherEntries, mobEntries, fallbackEntries, orderFishes, partitions = travelPartitions]()
+            *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([travelInfo = PlayerTravelInfo(bot), center, farmZoneId, gatherEntries, mobEntries, fallbackEntries, orderFishes, partitions = travelPartitions]()
                 {
                     PartitionedTravelList list;
 
@@ -3015,7 +3042,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
             Team team = bot->GetTeam();
             uint32 botFaction = bot->GetFactionTemplateId();
             uint32 botGuidLow = bot->GetGUIDLow();
-            *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, team, botFaction, botGuidLow, entries = AuctioneerEntries()]()
+            *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, team, botFaction, botGuidLow, entries = AuctioneerEntries()]()
                 {
                     PartitionedTravelList list = sTravelMgr.GetPartitions(center, partitions, travelInfo, (uint32)TravelDestinationPurpose::GenericRpg, entries, true, 0.0f);
 
@@ -3124,7 +3151,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
             ClassTrainerRequestMaxDistance(masterless, bot->GetLevel(),
                 AI_VALUE2(std::vector<TrainerSpell const*>, "trainable spells", (uint32)TRAINER_TYPE_CLASS).size(), 10000.0f) :
             CampRequestMaxDistance(masterless, bot->GetLevel(), 10000.0f);
-        *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [entries = trainerEntries, partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, trainerMaxDistance]()
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([entries = trainerEntries, partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, trainerMaxDistance]()
             {
                 return sTravelMgr.GetPartitions(center, partitions, travelInfo, (uint32)TravelDestinationPurpose::Trainer, entries, false, trainerMaxDistance);
             });
@@ -3139,7 +3166,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
             return false;
         }
 
-        *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [entries = mountVendorEntries, partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]()
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([entries = mountVendorEntries, partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]()
             {
                 return sTravelMgr.GetPartitions(center, partitions, travelInfo, (uint32)TravelDestinationPurpose::Vendor, entries, false);
             });
@@ -3174,7 +3201,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
         }
 
         Team team = bot->GetTeam();
-        *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [entries = focusEntries, partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, team]()
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([entries = focusEntries, partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, team]()
             {
                 PartitionedTravelList list = sTravelMgr.GetPartitions(center, partitions, travelInfo,
                     (uint32)TravelDestinationPurpose::SpellFocus, entries, true, 0.0f);
@@ -3216,7 +3243,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
             return false;
         }
 
-        *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [entries = orderVendorEntries, partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]()
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([entries = orderVendorEntries, partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]()
             {
                 PartitionedTravelList list = sTravelMgr.GetPartitions(center, partitions, travelInfo,
                     (uint32)TravelDestinationPurpose::Vendor, entries, false, 0.0f);
@@ -3247,7 +3274,7 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
             useFlags = NPCFlags::UNIT_NPC_FLAG_PETITIONER;
 
 
-        *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [cityFlags = useFlags, partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]()
+        *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([cityFlags = useFlags, partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center]()
             {
                 PartitionedTravelList list = sTravelMgr.GetPartitions(center, partitions, travelInfo, (uint32)TravelDestinationPurpose::GenericRpg);
 
@@ -3593,7 +3620,7 @@ bool RequestQuestTravelTargetAction::Execute(Event& event)
             takers, objectives, givers);
     }
 
-    *AI_VALUE(FutureDestinations*, "future travel destinations") = std::async((sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred), [partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, destinationFetches, takerOnly]()
+    *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, destinationFetches, takerOnly]()
         {
             PartitionedTravelList list;
             // One destination walk per (purpose, range) group instead of one
