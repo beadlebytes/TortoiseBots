@@ -1588,6 +1588,17 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     std::vector<WorldPosition> beginPath, endPath;
     TravelNodeRoute full = sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);
     bool const fullEmpty = full.isEmpty();
+    // A far refusal whose full plan is the hearthstone route (it starts at the temporary "Bot Pos"
+    // node, read before RouteVerdict frees it): a target hearth plus nodes might reach (wow review
+    // of 59d08ee94). If this share is not small, exempt a ready hearthstone or route from the bind.
+    static std::atomic<uint32> farRefusedSampled{ 0 }, farRefusedHearth{ 0 };
+    if (farNoRoute)
+    {
+        farRefusedSampled.fetch_add(1, std::memory_order_relaxed);
+        if (!fullEmpty && !full.getNodes().empty() && full.getNodes().front() &&
+            full.getNodes().front()->getName() == "Bot Pos")
+            farRefusedHearth.fetch_add(1, std::memory_order_relaxed);
+    }
     std::string fullBlocker;
     bool const fullOk = RouteVerdict(bot, start, position, full, fullBlocker, avoidTowns);
     if (fullOk != ok)
@@ -1619,12 +1630,13 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
             stricterFullEmpty.load(std::memory_order_relaxed), TravelRouteCheckStartWalk() ? 1 : 0,
             walksAsked.load(std::memory_order_relaxed), walksSkipped.load(std::memory_order_relaxed),
             walksAllFailed.load(std::memory_order_relaxed));
-        sLog.outBasic("ROUTECHECK walks passAt=%u/%u/%u/%u/%u budget=%u budgetStops=%u farNoRoute=%d farNoRouteRefused=%u",
+        sLog.outBasic("ROUTECHECK walks passAt=%u/%u/%u/%u/%u budget=%u budgetStops=%u farNoRoute=%d farNoRouteRefused=%u farRefusedSampled=%u farRefusedHearth=%u",
             walkPassAt[0].load(std::memory_order_relaxed), walkPassAt[1].load(std::memory_order_relaxed),
             walkPassAt[2].load(std::memory_order_relaxed), walkPassAt[3].load(std::memory_order_relaxed),
             walkPassAt[4].load(std::memory_order_relaxed), TravelRouteCheckStartWalkBudget(),
             walkBudgetStops.load(std::memory_order_relaxed), TravelRouteCheckFarNoRoute() ? 1 : 0,
-            farNoRouteRefused.load(std::memory_order_relaxed));
+            farNoRouteRefused.load(std::memory_order_relaxed), farRefusedSampled.load(std::memory_order_relaxed),
+            farRefusedHearth.load(std::memory_order_relaxed));
     }
     return ok;
 }

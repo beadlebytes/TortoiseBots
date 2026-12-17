@@ -229,6 +229,15 @@ class FarNoRouteTest(unittest.TestCase):
         # Counted before the direct try is made.
         self.assertLess(plan.index("count far direct try after no link"), plan.index("directPath = endPos.GetPathFromPath({ startPos }, unit, 8);"))
 
+    def test_hearth_share_counted_in_shadow(self):
+        # wow review of 59d08ee94: refusals the full planner reaches by hearthstone, read before
+        # RouteVerdict frees the temporary "Bot Pos" node.
+        shadow = self.CHECK[self.CHECK.index("bool const fullEmpty = full.isEmpty();"):]
+        hearth = shadow.index('full.getNodes().front()->getName() == "Bot Pos"')
+        self.assertLess(hearth, shadow.index("RouteVerdict(bot, start, position, full, fullBlocker, avoidTowns)"))
+        self.assertIn("farRefusedHearth.fetch_add(1, std::memory_order_relaxed);", shadow)
+        self.assertIn("farRefusedSampled=%u farRefusedHearth=%u", self.CHECK)
+
     def test_documented_off(self):
         self.assertIn("# %s = 0" % FAR_KEY, CONF)
         section = DOCS[DOCS.index("### `%s`" % FAR_KEY):]
