@@ -101,6 +101,16 @@ class SwitchTest(unittest.TestCase):
         self.assertIn('"ROUTECHECK summary ', on)
         self.assertIn("constexpr uint32 kRouteCheckShadowEvery = 20;", CHOOSE)
 
+    def test_shadow_counters_are_atomic(self):
+        # The travel pick runs on the map update threads and GuildOrderSources calls it too.
+        on = self.CHECK[self.CHECK.index("if (mode < 2)"):]
+        self.assertIn("static std::atomic<uint32> checks{ 0 }, sampled{ 0 }, differ{ 0 }, looser{ 0 }, looserFullEmpty{ 0 };", on)
+        self.assertIn("(checks.fetch_add(1, std::memory_order_relaxed) + 1) % kRouteCheckShadowEvery != 0", on)
+        self.assertIn("uint32 const sample = sampled.fetch_add(1, std::memory_order_relaxed) + 1;", on)
+        self.assertIn("if (sample % kRouteCheckSummaryEvery == 0)", on)
+        for plain in ("++checks", "++sampled", "++differ", "++looser"):
+            self.assertNotIn(plain, on)
+
     def test_switch_read_at_use_site_default_off(self):
         reader = body(strip_comments(CHOOSE), "static int TravelRouteCheckMode()")
         self.assertIn('FindConfigEntries("TravelRouteCheckNodesOnly")', reader)

@@ -9,6 +9,7 @@
 #include "MoveToTravelTargetAction.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include <cstdlib>
+#include <atomic>
 #include "playerbot/policy/pull/PullRegenPolicy.h"
 #include "playerbot/policy/rpg/LocalPickPolicy.h"
 #include "playerbot/GrindSpotPolicy.h"
@@ -1490,12 +1491,14 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     if (mode < 2)
         return ok;
 
-    // Shadow sample (mode 2): the old verdict for the same candidate, compared, never used. World
-    // thread only (the travel pick), so plain counters.
-    static uint32 checks = 0, sampled = 0, differ = 0, looser = 0, looserFullEmpty = 0;
-    if (++checks % kRouteCheckShadowEvery != 0)
+    // Shadow sample (mode 2): the old verdict for the same candidate, compared, never used. Not world
+    // thread only: the travel pick runs on the map update threads (MapUpdate.*Threads), and
+    // GuildOrderSources calls SharedRouteIsSurvivable too, so the counters are atomic. The sample and
+    // the summary are decided from fetch_add's own result, so one thread takes each of them.
+    static std::atomic<uint32> checks{ 0 }, sampled{ 0 }, differ{ 0 }, looser{ 0 }, looserFullEmpty{ 0 };
+    if ((checks.fetch_add(1, std::memory_order_relaxed) + 1) % kRouteCheckShadowEvery != 0)
         return ok;
-    ++sampled;
+    uint32 const sample = sampled.fetch_add(1, std::memory_order_relaxed) + 1;
     std::vector<WorldPosition> beginPath, endPath;
     TravelNodeRoute full = sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);
     bool const fullEmpty = full.isEmpty();
@@ -1503,12 +1506,12 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     bool const fullOk = RouteVerdict(bot, start, position, full, fullBlocker, avoidTowns);
     if (fullOk != ok)
     {
-        ++differ;
+        differ.fetch_add(1, std::memory_order_relaxed);
         if (ok)
         {
-            ++looser;
+            looser.fetch_add(1, std::memory_order_relaxed);
             if (fullEmpty)
-                ++looserFullEmpty;
+                looserFullEmpty.fetch_add(1, std::memory_order_relaxed);
         }
         sLog.outBasic("ROUTECHECK differ bot=%s level=%u map=%u from=%.0f,%.0f to=%.0f,%.0f dist=%.0f nodes=%s/%s full=%s/%s tailYd=%.0f nodesBlocker='%s' fullBlocker='%s'",
             bot->GetName(), bot->GetLevel(), start.getMapId(), start.getX(), start.getY(), position->getX(), position->getY(),
@@ -1516,9 +1519,14 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
             fullEmpty ? "empty" : "route", fullOk ? "pass" : "fail", tailYd,
             ok ? "" : blocker.c_str(), fullOk ? "" : fullBlocker.c_str());
     }
-    if (sampled % kRouteCheckSummaryEvery == 0)
+    if (sample % kRouteCheckSummaryEvery == 0)
+    {
+        uint32 const differNow = differ.load(std::memory_order_relaxed);
+        uint32 const looserNow = looser.load(std::memory_order_relaxed);
         sLog.outBasic("ROUTECHECK summary checks=%u sampled=%u differ=%u looser=%u looserFullEmpty=%u stricter=%u",
-            checks, sampled, differ, looser, looserFullEmpty, differ - looser);
+            checks.load(std::memory_order_relaxed), sample, differNow, looserNow,
+            looserFullEmpty.load(std::memory_order_relaxed), differNow - looserNow);
+    }
     return ok;
 }
 
