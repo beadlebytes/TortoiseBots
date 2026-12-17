@@ -110,6 +110,9 @@ class SwitchTest(unittest.TestCase):
         self.assertIn("if (sample % kRouteCheckSummaryEvery == 0)", on)
         for plain in ("++checks", "++sampled", "++differ", "++looser"):
             self.assertNotIn(plain, on)
+        # Relaxed loads can see looser ahead of differ: the summary must not wrap.
+        self.assertIn("differNow >= looserNow ? differNow - looserNow : 0u", on)
+        self.assertNotIn("looserNow), differNow - looserNow)", on)
 
     def test_switch_read_at_use_site_default_off(self):
         reader = body(strip_comments(CHOOSE), "static int TravelRouteCheckMode()")

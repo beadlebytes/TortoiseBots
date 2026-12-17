@@ -1525,7 +1525,9 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
         uint32 const looserNow = looser.load(std::memory_order_relaxed);
         sLog.outBasic("ROUTECHECK summary checks=%u sampled=%u differ=%u looser=%u looserFullEmpty=%u stricter=%u",
             checks.load(std::memory_order_relaxed), sample, differNow, looserNow,
-            looserFullEmpty.load(std::memory_order_relaxed), differNow - looserNow);
+            looserFullEmpty.load(std::memory_order_relaxed),
+            // Relaxed loads from other threads can see looser ahead of differ; don't wrap.
+            differNow >= looserNow ? differNow - looserNow : 0u);
     }
     return ok;
 }
