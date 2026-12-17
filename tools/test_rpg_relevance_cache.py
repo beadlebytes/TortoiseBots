@@ -128,6 +128,19 @@ class SwitchTest(unittest.TestCase):
         self.assertIn('"rpg relevance build"', TARGETS)
         self.assertIn('"rpg relevance eval"', TARGETS)
 
+    def test_profiled_per_trigger(self):
+        # The slot is resolved at build, only while the profile runs (the profiling thread's table).
+        self.assertIn('if (ai::turnprof::Active()) node.profSlot = ai::turnprof::Resolve('
+                      'ai::turnprof::KIND_SECTION, "rpg eval " + node.triggerName);', squash(BUILD))
+        self.assertIn("uint16_t profSlot = 0;", HDR)
+        # Each node's work for a target is timed after the relevance skip, around IsActive and the reason.
+        start = CACHED.index("NodeProfile const profile(node.profSlot);")
+        self.assertLess(CACHED.index("if (node.relevance < maxRelevance)"), start)
+        self.assertLess(start, CACHED.index("node.trigger->IsActive()"))
+        self.assertIn("~NodeProfile() { if (entered) ai::turnprof::Leave(); }", CACHED)
+        self.assertIn("slot && ai::turnprof::Active() && ai::turnprof::Enter(slot)", CACHED)
+        self.assertIn("rpg eval <trigger>", DOCS)
+
     def test_shadow_compares_only_and_has_a_control(self):
         shadow = TARGETS[TARGETS.index("relevanceCacheMode == 2"):]
         self.assertIn("% kRpgCacheShadowEvery == 0", shadow)

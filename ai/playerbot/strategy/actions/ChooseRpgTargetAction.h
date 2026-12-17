@@ -37,6 +37,8 @@ namespace ai
             // Its GetRpgActionName is asked per target: the craft one reads the rpg target.
             RpgSubAction* lastSubAction;
             std::string triggerName;
+            // BOTPROF line "rpg eval <trigger>" (0 = not profiled): the per-target cost by trigger.
+            uint16_t profSlot = 0;
         };
         std::vector<RpgRelevanceNode> BuildRpgRelevanceNodes();
         float getMaxRelevanceCached(GuidPosition guidP, std::vector<RpgRelevanceNode> const& nodes);

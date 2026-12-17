@@ -430,6 +430,9 @@ std::vector<ChooseRpgTargetAction::RpgRelevanceNode> ChooseRpgTargetAction::Buil
                 continue;
 
             RpgRelevanceNode node{ trigger, relevance, false, nullptr, triggerNode->GetName() };
+            // Resolve only while the profile runs (it is the profiling thread's table).
+            if (ai::turnprof::Active())
+                node.profSlot = ai::turnprof::Resolve(ai::turnprof::KIND_SECTION, "rpg eval " + node.triggerName);
 
             NextAction** nextActions = triggerNode->GetHandlers();
             for (int32 i = 0; i < NextAction::size(nextActions); i++)
@@ -464,10 +467,20 @@ float ChooseRpgTargetAction::getMaxRelevanceCached(GuidPosition guidP, std::vect
 
     float maxRelevance = 0.0f;
 
+    // Times one node's work for this target under its "rpg eval <trigger>" line (BOTPROF only).
+    struct NodeProfile
+    {
+        bool entered;
+        explicit NodeProfile(uint16_t slot) : entered(slot && ai::turnprof::Active() && ai::turnprof::Enter(slot)) {}
+        ~NodeProfile() { if (entered) ai::turnprof::Leave(); }
+    };
+
     for (RpgRelevanceNode const& node : nodes)
     {
         if (node.relevance < maxRelevance)
             continue;
+
+        NodeProfile const profile(node.profSlot);
 
         if (!node.trigger->IsActive())
             continue;
