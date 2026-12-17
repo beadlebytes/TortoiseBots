@@ -505,18 +505,24 @@ namespace
     // the bots on the hilltop over them): the raw core path from the bot to B is NORMAL but ends off B, apart
     // in the plane or well above it. Asked only as a test is about to fail.
     char const* const kIslandWhy = "refused: B is on a navmesh island the walkable mesh does not reach";
+    // Asked from A, not from the bot (rerun 2026-12-16: the hops had put the Hatecrest bots on the cave roof
+    // right over B, a mesh island of its own, so the bot's path was INCOMPLETE and never matched). A is on
+    // the walkable mesh the test starts from; from there NORMAL or INCOMPLETE both say where that mesh gets
+    // closest to B, and a closest point off B means B lies on an island of its own.
     bool BOnNavIsland(::Player* bot, Pair const& pair)
     {
         if (!bot || !bot->IsInWorld() || bot->GetMapId() != pair.mapId || bot->GetTransport())
             return false;
         PathFinder probe(bot);
-        probe.calculate(Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()), Vector3(pair.bx, pair.by, pair.bz), false);
+        probe.calculate(Vector3(pair.ax, pair.ay, pair.az), Vector3(pair.bx, pair.by, pair.bz), false);
         PointsArray const& path = probe.getPath();
         if (path.empty())
             return false;
         Vector3 const& last = path.back();
         float const gap2d = std::sqrt((last.x - pair.bx) * (last.x - pair.bx) + (last.y - pair.by) * (last.y - pair.by));
-        return ai::PathEndsOffNavIsland(probe.getPathType() == PATHFIND_NORMAL, gap2d, last.z - pair.bz);
+        bool const meshAnswer = (probe.getPathType() & (PATHFIND_NORMAL | PATHFIND_INCOMPLETE)) != 0 &&
+            !(probe.getPathType() & PATHFIND_NOPATH);
+        return ai::PathEndsOffNavIsland(meshAnswer, gap2d, last.z - pair.bz);
     }
 
     void Finish(Run& run, Test& test, ::Player* bot, char const* result, char const* why)
