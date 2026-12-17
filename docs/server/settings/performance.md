@@ -315,7 +315,7 @@ A long move plan asks the travel-node map for a route. It searches up to 25 pair
 
 With `1` all of that is read once, on the bot's own map thread, when the plan starts. The plan then reads only that snapshot: the same values, so the same route. This is step 1 of moving the plan off the map thread (step 2 will run it on the think pool, see `AiPlayerbot.ThinkThreads`). It applies only to a grounded bot that is not on a transport, on Eastern Kingdoms or Kalimdor. Other plans read the live bot as before. The navmesh walks of the plan still get the bot itself; that is step 2's part.
 
-With `2` the plan works as with `1`, and one plan in 20 is also made the old way twice, only to compare. Two old-way plans can differ on their own, because walk memos fill in between. Whenever the snapshot plan and the first old-way plan differ, a `PLANSNAP differ` line gives:
+With `2` the plan works as with `1`, and one plan in 20 is also made the old way twice, only to compare. Two old-way plans can differ on their own, because walk memos fill in between. The old-way plans run after the snapshot plan and read the memos it just wrote, as the second reads the first's. So `differ` = 0 shows the snapshot reads match; it does not show that the memos played no part. Whenever the snapshot plan and the first old-way plan differ, a `PLANSNAP differ` line gives:
 - the bot, map and both places;
 - the point count of each path;
 - each route-fail reason;
