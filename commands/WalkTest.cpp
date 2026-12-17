@@ -505,6 +505,31 @@ namespace
     // the bots on the hilltop over them): the raw core path from the bot to B is NORMAL but ends off B, apart
     // in the plane or well above it. Asked only as a test is about to fail.
     char const* const kIslandWhy = "refused: B is on a navmesh island the walkable mesh does not reach";
+    // At A, a bot off the walkable mesh is put on it (see the landing): ground within 4 yd, the floor at
+    // or under its feet before one above. Already on the mesh: left as it is.
+    void SettleOntoMesh(Test const& test, ::Player* bot)
+    {
+        WorldPosition const here(bot);
+        if (!here.isMmapLoaded(bot->GetInstanceId()))
+            return;
+        WorldPosition onMesh = here;
+        if (onMesh.ClosestCorrectPoint(0.5f, 1.5f, bot->GetInstanceId()) && here.distance(onMesh) < 1.5f)
+            return;
+        WorldPosition floor(here.GetMapId(), here.getX(), here.getY(), here.getZ() - 2.5f);
+        if (!floor.ClosestCorrectPoint(4.0f, 3.0f, bot->GetInstanceId()))
+        {
+            floor = here;
+            if (!floor.ClosestCorrectPoint(4.0f, 6.0f, bot->GetInstanceId()))
+                return;
+        }
+        float const moved = here.distance(floor);
+        if (moved > 1.0f)
+            sLog.outString("TRAVELWALKTEST A settled onto the mesh zone=[%s] label=[%s]: from (%.1f %.1f %.1f) to (%.1f %.1f %.1f), %.1f yd bot=%s",
+                test.pair.zone.c_str(), test.pair.label.c_str(), here.getX(), here.getY(), here.getZ(), floor.getX(), floor.getY(), floor.getZ(),
+                moved, test.botName.c_str());
+        bot->NearTeleportTo(floor.getX(), floor.getY(), floor.getZ() + 0.5f, bot->GetOrientation());
+    }
+
     // Asked from A, not from the bot (rerun 2026-12-16: the hops had put the Hatecrest bots on the cave roof
     // right over B, a mesh island of its own, so the bot's path was INCOMPLETE and never matched). A is on
     // the walkable mesh the test starts from; from there NORMAL or INCOMPLETE both say where that mesh gets
@@ -881,6 +906,11 @@ namespace
                 }
                 return;
             }
+            // A point at an NPC's own spot can lie off the walkable mesh: Ironforge's innkeeper stands behind
+            // the bar, and the bot landed on the counter at 507 between floors at 502 and 510, and every test
+            // from there needed a hop to start (rerun 2026-12-16, 48 of them). Settle the bot onto walkable
+            // ground within 4 yd, the floor at or below it first, then any. Logged past 1 yd.
+            SettleOntoMesh(test, bot);
             GiveTarget(ai, test.pair);
             test.stage = Stage::Walking;
             test.stageSinceMs = test.markMs = now;
