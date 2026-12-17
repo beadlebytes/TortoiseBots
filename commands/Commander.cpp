@@ -14824,14 +14824,32 @@ struct PlayerLedStartGuard
 // The GameMaster debug command for a server-owned run (SystemRunPolicy.h, L9):
 // `.bot run system bind [<Bot>...] | cmd <order> | start [plan] [from ...] |
 // pause | resume | skip | stop | status | unbind`, with the lead bot targeted.
-// Replies use the intent `run system`.
-static bool HandleSystemRun(ChatHandler* handler, std::string const& args, std::string const& intent)
+// From the server console (no player, so nothing to target) the lead bot is
+// named first: `.bot run system <Lead> bind <Bot>...`, `.bot run system <Lead>
+// start deadmines`, and so on. Replies use the intent `run system`.
+static bool HandleSystemRun(ChatHandler* handler, std::string const& argsIn, std::string const& intent)
 {
     Player* gm = Requester(handler);
-    if (!gm || !gm->GetSession() || !IsBotAdministrator(gm))
+    bool const console = !gm && IsGmCliHandler(handler);
+    if (!console && (!gm || !gm->GetSession() || !IsBotAdministrator(gm)))
     {
         SendActionError(handler, intent, "forbidden", "Only a GameMaster may drive a server-owned run.");
         return true;
+    }
+    std::string args = argsIn;
+    std::string consoleLead;
+    if (console)
+    {
+        std::string const trimmed = Trim(argsIn);
+        size_t const cut = trimmed.find_first_of(" \t");
+        consoleLead = trimmed.substr(0, cut);
+        args = cut == std::string::npos ? std::string() : Trim(trimmed.substr(cut + 1));
+        if (consoleLead.empty())
+        {
+            SendActionError(handler, intent, "no-target",
+                "From the console name the lead bot first: .bot run system <Lead> bind|cmd|start|status|stop|unbind ...");
+            return true;
+        }
     }
     if (!RemoteCommander::BindingKindEnabled(RemoteCommander::BindingKind::System, CurrentCommanderGates()))
     {
@@ -14842,14 +14860,17 @@ static bool HandleSystemRun(ChatHandler* handler, std::string const& args, std::
     TortoiseBots::SystemRun::Args parsed = TortoiseBots::SystemRun::ParseArgs(args);
     if (parsed.verb == TortoiseBots::SystemRun::Verb::Invalid)
     {
-        SendActionError(handler, intent, "invalid",
-            "Usage: .bot run system bind [<Bot>...] / cmd <order> / start [plan] [from ...] / pause / resume / skip / stop / status / unbind (target the lead bot)");
+        SendActionError(handler, intent, "invalid", console
+            ? "Usage: .bot run system <Lead> bind [<Bot>...] / cmd <order> / start [plan] [from ...] / pause / resume / skip / stop / status / unbind"
+            : "Usage: .bot run system bind [<Bot>...] / cmd <order> / start [plan] [from ...] / pause / resume / skip / stop / status / unbind (target the lead bot)");
         return true;
     }
-    Player* lead = ObjectAccessor::FindPlayer(gm->GetSelectionGuid());
+    Player* lead = console ? FindOnlineByName(consoleLead) : ObjectAccessor::FindPlayer(gm->GetSelectionGuid());
     if (!lead || !BotManager::Instance().IsBot(lead->GetObjectGuid()))
     {
-        SendActionError(handler, intent, "no-target", "Target the lead bot of the party.");
+        SendActionError(handler, intent, "no-target", console
+            ? (std::string("No online bot named ") + consoleLead + " to lead the party.").c_str()
+            : "Target the lead bot of the party.");
         return true;
     }
     uint64 const key = lead->GetObjectGuid().GetRawValue();
