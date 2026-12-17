@@ -508,9 +508,12 @@ namespace
     // A on a navmesh island of its own (Ironforge, 2026-12-17: Innkeeper Firebrew stands behind the bar on a
     // mesh piece the inn floor does not reach, so the on-mesh test above passes and 48 of 141 IF tests hopped
     // at A). Trapped: the path from A to B is not NORMAL and ends within kTrappedYd of A while B lies farther
-    // than kTrappedMinBYd. Then the nearest start on a ring of 4-20 yd round A, within 8 yd of its height, whose
-    // path to B is NORMAL is taken instead, and logged. A long trip whose path is only cut by its length ends
-    // far from A and is left alone. At most 60 path searches, only for a trapped A.
+    // than kTrappedMinBYd (a long trip that fails outright gets the 2-point shortcut [A, B] and ends at B, so it
+    // is left alone). Then the nearest start on a ring of 4-20 yd round A, within 8 yd of its height, that is not
+    // trapped the same way (its path is NORMAL, or is a real path ending more than kTrappedYd from it: the 256-poly
+    // and smooth-path caps cut long trips short even from good ground) is taken instead, and logged. Corner-point
+    // paths (setUseStrightPath): enough for an island question, no smooth-path cap. At most 60 path searches,
+    // only for a trapped A.
     constexpr float kTrappedYd = 12.0f;
     constexpr float kTrappedMinBYd = 30.0f;
     void LeaveStartIsland(Test const& test, ::Player* bot, WorldPosition const& here)
@@ -522,6 +525,7 @@ namespace
             return;
         {
             PathFinder probe(bot);
+            probe.setUseStrightPath(true);
             probe.calculate(Vector3(here.getX(), here.getY(), here.getZ()), b, false);
             if (probe.getPathType() & PATHFIND_NORMAL)
                 return;
@@ -541,16 +545,25 @@ namespace
                 if (!start.ClosestCorrectPoint(4.0f, 6.0f, bot->GetInstanceId()) || std::abs(start.getZ() - here.getZ()) > 8.0f)
                     continue;
                 PathFinder probe(bot);
+                probe.setUseStrightPath(true);
                 probe.calculate(Vector3(start.getX(), start.getY(), start.getZ()), b, false);
-                if (!(probe.getPathType() & PATHFIND_NORMAL))
-                    continue;
+                uint32 const type = probe.getPathType();
+                if (!(type & PATHFIND_NORMAL))
+                {
+                    PointsArray const& path = probe.getPath();
+                    if ((type & PATHFIND_NOPATH) || path.size() <= 2)
+                        continue;
+                    Vector3 const& last = path.back();
+                    if (std::sqrt((last.x - start.getX()) * (last.x - start.getX()) + (last.y - start.getY()) * (last.y - start.getY())) <= kTrappedYd)
+                        continue;
+                }
                 sLog.outString("TRAVELWALKTEST A left its mesh island zone=[%s] label=[%s]: from (%.1f %.1f %.1f) to (%.1f %.1f %.1f), %.1f yd bot=%s",
                     pair.zone.c_str(), pair.label.c_str(), here.getX(), here.getY(), here.getZ(), start.getX(), start.getY(), start.getZ(),
                     here.distance(start), test.botName.c_str());
                 bot->NearTeleportTo(start.getX(), start.getY(), start.getZ() + 0.5f, bot->GetOrientation());
                 return;
             }
-        sLog.outString("TRAVELWALKTEST A on a mesh island zone=[%s] label=[%s]: no start within 20 yd of (%.1f %.1f %.1f) reaches B bot=%s",
+        sLog.outString("TRAVELWALKTEST A or B on a mesh island zone=[%s] label=[%s]: no start within 20 yd of (%.1f %.1f %.1f) gets off it bot=%s",
             pair.zone.c_str(), pair.label.c_str(), here.getX(), here.getY(), here.getZ(), test.botName.c_str());
     }
 
