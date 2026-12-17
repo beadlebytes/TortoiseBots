@@ -1502,7 +1502,25 @@ bool WorldPosition::loadMapAndVMap(uint32 mapId, uint32 instanceId, int x, int y
 
     bool isLoaded = false;
 
-    if (!hasMmap)
+    if (ai::MmapLoadedTileCheck() == 1)
+    {
+        // Upstream 2931180c7, behind the same switch as the tile check it depends on. The load
+        // takes the grid transposed (TravelGenMmapLoadPair); the old call loaded the mirror tile
+        // and never the one asked for. A grid whose tile is not on disk is remembered: loadMap is
+        // also false for a tile already loaded, hence the GetNavMesh and loaded-check guard.
+        if (!ai::TravelGenGridInBounds(x, y, MAX_NUMBER_OF_GRIDS))
+            return false;
+        MMAP::MMapManager* const mmap = MMAP::MMapFactory::createOrGetMMapManager();
+        std::pair<int, int> const load = ai::TravelGenMmapLoadPair(x, y);
+        isLoaded = mmap && mmap->loadMap(mapId, load.first, load.second);
+        if (!isLoaded && mmap && mmap->GetNavMesh(mapId) &&
+            !((mapId == 0 || mapId == 1)
+                ? ai::MmapLoadedAt(WorldPosition(mapId, (32 - x - 0.5f) * SIZE_OF_GRIDS, (32 - y - 0.5f) * SIZE_OF_GRIDS, 0.0f), 0,
+                    ai::MmapGateSite::LoadMapAndVMap)
+                : isMmapLoaded(mapId, instanceId, x, y)))
+            sTravelMgr.AddBadMmap(mapId, x, y);
+    }
+    else
     {
         // Penqle owns one navmesh per map; instances do not need a separate load.
         isLoaded = MMAP::MMapFactory::createOrGetMMapManager()->loadMap(mapId, x, y);

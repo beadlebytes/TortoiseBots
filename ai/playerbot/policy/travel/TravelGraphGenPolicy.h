@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <utility>
 #include <vector>
 
 namespace ai
@@ -88,6 +89,21 @@ namespace ai
     {
         tx = static_cast<int>(std::floor((worldY - origDetourX) / tileSize));
         ty = static_cast<int>(std::floor((worldX - origDetourZ) / tileSize));
+    }
+
+    // Bounds check for 64x64 grid indices before probing or loading a tile (upstream 2931180c7).
+    inline bool TravelGenGridInBounds(int gridX, int gridY, int maxGrids)
+    {
+        return gridX >= 0 && gridX < maxGrids && gridY >= 0 && gridY < maxGrids;
+    }
+
+    // MMapManager::loadMap(mapId, a, b) opens mmaps/<map><b><a>.mmtile, and a tile file is named
+    // <map><32 - worldX/grid><32 - worldY/grid>, which is getmGridPair() (x, y). So the load takes
+    // (y, x). Ironforge, grid (41, 33): loadMap(0, 33, 41) opens 0004133.mmtile, where
+    // loadMap(0, 41, 33) opened 0003341.mmtile, the mirror tile far away (upstream 2931180c7).
+    inline std::pair<int, int> TravelGenMmapLoadPair(int mGridX, int mGridY)
+    {
+        return { mGridY, mGridX };
     }
 
     // Directed reachability in removeLowNodes: when node A reaches a small

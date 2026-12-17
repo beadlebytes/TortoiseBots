@@ -8,6 +8,7 @@
 #include "WorldSquare.h"
 #include "UnreachablePointPolicy.h"
 #include <unordered_set>
+#include <shared_mutex>
 
 namespace ai
 {
@@ -541,8 +542,17 @@ namespace ai
 		    std::vector<std::pair<WorldPosition, float>>& outPortals) const;
 		float MinSqMapTransDistance(const WorldPosition& start, const WorldPosition& end) const;
 
-		void AddBadMmap(uint32 mapId, int x, int y) { badMmap.push_back(std::make_tuple(mapId, x, y)); }
-		bool IsBadMmap(uint32 mapId, int x, int y) const { return std::find(badMmap.begin(), badMmap.end(), std::make_tuple(mapId, x, y)) != badMmap.end(); }
+		// Grids with no .mmtile on disk (ocean, unmeshed edges), so a path's bounding box does not try the
+		// file again on every visit. Ported from upstream 2931180c7, plus a lock: loadMapAndVMap runs on the
+		// map threads and on the travel workers at once, and upstream's set has none.
+		static uint64 PackBadMmapKey(uint32 mapId, int x, int y)
+		{
+			return (static_cast<uint64>(mapId) << 32) |
+			       (static_cast<uint64>(static_cast<uint16>(x)) << 16) |
+			       static_cast<uint64>(static_cast<uint16>(y));
+		}
+		void AddBadMmap(uint32 mapId, int x, int y) { std::unique_lock<std::shared_mutex> lock(badMmapLock); badMmap.insert(PackBadMmapKey(mapId, x, y)); }
+		bool IsBadMmap(uint32 mapId, int x, int y) const { std::shared_lock<std::shared_mutex> lock(badMmapLock); return badMmap.find(PackBadMmapKey(mapId, x, y)) != badMmap.end(); }
 
 		int32 GetAreaLevel(uint32 area_id);
 		void LoadAreaLevels();
@@ -611,7 +621,8 @@ namespace ai
 		std::condition_variable getDestinationVar;
 		uint8 availableDestinationWorkers = 5;
 
-		std::vector<std::tuple<uint32, int, int>> badMmap;
+		std::unordered_set<uint64> badMmap;
+		mutable std::shared_mutex badMmapLock;
 
 		std::unordered_map<std::pair<uint32, uint32>, std::vector<MapTransfer>, MapTransferKeyHash> mapTransfersMap;
 	};
