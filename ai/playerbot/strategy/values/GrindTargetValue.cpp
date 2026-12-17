@@ -14,11 +14,16 @@
 #include "playerbot/policy/pull/PullRegenPolicy.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "playerbot/GrindSpotPolicy.h"
+#include "playerbot/TurnProfile.h"
 #include "../../../../runtime/AltBotService.h"
 #include "../../../../runtime/AltBotPolicy.h"
 #include "Maps/GridNotifiers.h"
 #include "Maps/GridNotifiersImpl.h"
 #include "Maps/CellImpl.h"
+
+#include <algorithm>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -33,6 +38,45 @@ namespace
 int MaxGrindLevelOverBot(Player* bot, PlayerbotAI* ai)
 {
     return ai::PullGrindLevelCap(bot->GetLevel(), ai->HasRealPlayerMaster());
+}
+
+// AiPlayerbot.GrindPathCheckCap (default 0): 1 = the grind pick's path checks are bounded. The
+// winner's check and the idle fallback's checks asked WorldPosition::canPathTo, which chains up to
+// 40 pathfinder steps (each up to three navmesh queries) while a step still gets somewhere; for a
+// mob the bot cannot reach, that is the dearest answer there is. The fallback asked it of every
+// candidate nearer than the best so far, in grid order, so a bot that could reach none of the mobs
+// within 150 yd paid it for all of them: "grind target" took 747 ms of one bot's turn in the think
+// A/B of 2026-12-17 (955 ms in the run before), all self time. With 1 each check takes at most
+// kGrindPathSteps steps (a mob within 150 yd that needs more is no grind target), and the fallback
+// asks its candidates nearest first and stops at the first reachable one, after at most
+// kGrindFallbackPathChecks checks. Same pick as before when one of the nearest three is
+// reachable in four steps. Read once like TravelLinkFloor (FindConfigEntries, then mangosd.conf),
+// not a PlayerbotAIConfig member; a change needs a restart.
+bool GrindPathCheckCapped()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("GrindPathCheckCap"))
+            if (entry.first == "AiPlayerbot.GrindPathCheckCap")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.GrindPathCheckCap", "0");
+        return !value.empty() && std::atoi(value.c_str()) > 0;
+    }();
+    return on;
+}
+constexpr uint8 kGrindPathSteps = 4;
+constexpr uint32 kGrindFallbackPathChecks = 3;
+
+// canPathTo as before, or the bounded check (same path, at most kGrindPathSteps steps).
+bool GrindCanPathTo(Player* bot, Unit* unit, bool capped)
+{
+    WorldPosition const from(bot);
+    WorldPosition const to(unit);
+    if (!capped)
+        return from.canPathTo(to, bot);
+    return to.isPathTo(to.getPathFromPath({ from }, bot, kGrindPathSteps));
 }
 }
 
@@ -436,8 +480,14 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
     if (result && result->IsCreature())
     {
         Creature* picked = static_cast<Creature*>(result);
-        if (picked->IsEvadeBecauseTargetNotReachable() ||
-            !WorldPosition(bot).canPathTo(WorldPosition(result), bot))
+        bool reachable = !picked->IsEvadeBecauseTargetNotReachable();
+        if (reachable)
+        {
+            static uint16_t profPathSlot = 0;
+            ai::turnprof::SectionScope profPath(profPathSlot, "grind pick path check");
+            reachable = GrindCanPathTo(bot, result, GrindPathCheckCapped());
+        }
+        if (!reachable)
         {
             logGrind(result, "ignored (no path).");
             result = NULL;
@@ -494,6 +544,44 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
     int const maxLevelOver = MaxGrindLevelOverBot(bot, ai);
     Unit* best = nullptr;
     float bestDist = 0.0f;
+    bool const capped = GrindPathCheckCapped();
+    // capped: the candidates that pass the cheap gates, asked nearest first after the scan.
+    std::vector<std::pair<float, Unit*>> nearestFirst;
+
+    // Above the starter band the fallback walks into real camps, so the
+    // travel layer's own survival gates apply: no mob inside a camp the
+    // bot keeps dying in (issue #398), and no mob whose surroundings
+    // hold hostiles past the grind cap (PointDangerPolicy.h, #418).
+    // Both are data-only reads (avoidance list, static spawn index),
+    // run only for a candidate nearer than the current best.
+    auto const dangerous = [&](Unit* unit)
+    {
+        WorldPosition mobPos(unit);
+        if (ai->IsDeathSpotAvoided(mobPos.GetMapId(), mobPos.getX(), mobPos.getY(), nowMs))
+            return true;
+        uint32 const highestNear = mobPos.GetHighestHostileLevelNear(
+            ai::POINT_DANGER_RADIUS_YD, bot->GetTeam());
+        if (highestNear != 0 && ai::PointDangerous((int)highestNear, bot->GetLevel()))
+            return true;
+        // Elite camps: skip a mob camped next to a near-level
+        // rank-1 elite for a solo masterless pool bot (fair-fight losses).
+        // Groups and real-player-mastered bots keep today's behaviour.
+        if (ai::EliteCampDangerApplies(sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster(),
+            ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr, bot->GetLevel()))
+        {
+            uint32 const highestEliteNear = mobPos.GetHighestHostileEliteLevelNear(
+                ai::POINT_DANGER_RADIUS_YD, bot->GetTeam());
+            if (highestEliteNear != 0 && ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel()))
+                return true;
+        }
+        if (Unit* elite = AI_VALUE(Unit*, "dangerous elite"))
+        {
+            if (elite != unit && unit->IsWithinDist(elite, ai::ROAMING_ELITE_AVOID_YD))
+                return true;
+        }
+        return false;
+    };
+    static uint16_t profPathSlot = 0;
 
     for (Unit* unit : units)
     {
@@ -529,44 +617,59 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
             continue;
 
         float const dist = sServerFacade.GetDistance2d(bot, unit);
+        if (capped)
+        {
+            nearestFirst.emplace_back(dist, unit);
+            continue;
+        }
         if (best && !(dist < bestDist))
             continue;
 
-        // Above the starter band the fallback walks into real camps, so the
-        // travel layer's own survival gates apply: no mob inside a camp the
-        // bot keeps dying in (issue #398), and no mob whose surroundings
-        // hold hostiles past the grind cap (PointDangerPolicy.h, #418).
-        // Both are data-only reads (avoidance list, static spawn index),
-        // run only for a candidate nearer than the current best.
-        WorldPosition mobPos(unit);
-        if (ai->IsDeathSpotAvoided(mobPos.GetMapId(), mobPos.getX(), mobPos.getY(), nowMs))
+        if (dangerous(unit))
             continue;
-        uint32 const highestNear = mobPos.GetHighestHostileLevelNear(
-            ai::POINT_DANGER_RADIUS_YD, bot->GetTeam());
-        if (highestNear != 0 && ai::PointDangerous((int)highestNear, bot->GetLevel()))
-            continue;
-        // Elite camps: skip a mob camped next to a near-level
-        // rank-1 elite for a solo masterless pool bot (fair-fight losses).
-        // Groups and real-player-mastered bots keep today's behaviour.
-        if (ai::EliteCampDangerApplies(sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster(),
-            ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr, bot->GetLevel()))
-        {
-            uint32 const highestEliteNear = mobPos.GetHighestHostileEliteLevelNear(
-                ai::POINT_DANGER_RADIUS_YD, bot->GetTeam());
-            if (highestEliteNear != 0 && ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel()))
-                continue;
-        }
-        if (Unit* elite = AI_VALUE(Unit*, "dangerous elite"))
-        {
-            if (elite != unit && unit->IsWithinDist(elite, ai::ROAMING_ELITE_AVOID_YD))
-                continue;
-        }
 
-        if (!WorldPosition(bot).canPathTo(WorldPosition(unit), bot))
+        bool reachable;
+        {
+            ai::turnprof::SectionScope profPath(profPathSlot, "grind fallback path check");
+            reachable = GrindCanPathTo(bot, unit, false);
+        }
+        if (!reachable)
             continue;
 
         best = unit;
         bestDist = dist;
+    }
+
+    if (capped)
+    {
+        // The old loop ends on the nearest candidate that passes the danger gates and the path
+        // check; asked nearest first, that is the first one to pass both. Stable, so equal
+        // distances keep the grid's order.
+        std::stable_sort(nearestFirst.begin(), nearestFirst.end(),
+            [](std::pair<float, Unit*> const& a, std::pair<float, Unit*> const& b) { return a.first < b.first; });
+        uint32 pathChecks = 0;
+        for (auto const& candidate : nearestFirst)
+        {
+            if (dangerous(candidate.second))
+                continue;
+            if (pathChecks >= kGrindFallbackPathChecks)
+            {
+                static uint16_t profCapSlot = 0;
+                ai::turnprof::SectionScope profCap(profCapSlot, "count grind fallback path checks capped");
+                break;
+            }
+            ++pathChecks;
+            bool reachable;
+            {
+                ai::turnprof::SectionScope profPath(profPathSlot, "grind fallback path check");
+                reachable = GrindCanPathTo(bot, candidate.second, true);
+            }
+            if (reachable)
+            {
+                best = candidate.second;
+                break;
+            }
+        }
     }
 
     return best;

@@ -70,6 +70,13 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.TravelRouteCheckStartWalk = 0
 
+# Grind target pick, bounded path checks (0 = off, 1 = on). The walk check to a
+# picked mob takes at most 4 pathfinder steps instead of 40, and the idle fallback
+# (nearest fightable mob within 150 yd) asks its candidates nearest first and stops
+# after 3 walk checks. Read once; restart to change.
+# aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.GrindPathCheckCap = 0
+
 # Rpg target pick, trigger list built once (0 = off, 1 = on, 2 = on with a shadow
 # sample: one target in 20 also runs the old way twice and logs an RPGCACHE line
 # when relevance or reason differ, plus a summary every 50 whose differ should match

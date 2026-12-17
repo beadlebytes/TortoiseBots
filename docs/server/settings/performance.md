@@ -295,6 +295,19 @@ The full planner takes a joined start and end node pair only when the bot can wa
 
 </details>
 
+### `AiPlayerbot.GrindPathCheckCap`
+Bounds the path checks of the grind target pick. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+The grind pick checks that the bot can walk to the mob it picked. When nothing is in its normal range and it has no journey, an idle masterless bot also looks up to 150 yd for the nearest mob it can fight, and checks the walk to each candidate nearer than its best so far, in the order the grid lists them. Each check chains up to 40 pathfinder steps while a step still gets closer, which is the dearest answer for a mob the bot cannot reach; a bot that could reach none of its candidates paid it for all of them (the `grind target` value took up to 0.75-0.95 s of one bot's turn in the think A/Bs of December 2026).
+
+With `1` each check takes at most four steps, and the idle fallback sorts its candidates nearest first, asks the danger gates and then the walk, and takes the first that passes, after at most three walk checks. The pick is the same as before whenever one of the nearest three safe candidates can be reached in four steps. `BOTPROF` shows the checks as `grind pick path check` and `grind fallback path check` (with either value), and a fallback that gave up after three as `count grind fallback path checks capped`.
+
+</details>
+
 ### `AiPlayerbot.RpgRelevanceCache`
 Makes the rpg target pick build the list of rpg triggers once per pick instead of once per candidate target. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
 **Default:** `0` (off) · **Values:** `0` off, `1` on, `2` on with a shadow sample · **Restart:** needed
