@@ -585,15 +585,46 @@ namespace
         }
     }
 
-    // A pool bot that nothing else is using right now.
-    // A free bot, one already on mapId if there is one (no far teleport then).
-    ::Player* BorrowBot(Run const& run, uint32 mapId)
+    // Is (x y z) in a capital city of the faction opposing 'team'? The area's own zone decides,
+    // as in WorldPosition::isEnemyHomeZoneFor (not WorldPosition::GetArea, which reads the area
+    // flag as an id).
+    bool InEnemyCapital(uint32 mapId, float x, float y, float z, Team team)
     {
+        WorldPosition const where(mapId, x, y, z);
+        if (!where.isEnemyHomeZoneFor(team))
+            return false;
+        AreaEntry const* area = AreaEntry::GetByAreaFlagAndMap(where.getAreaFlag(), mapId);
+        if (area && area->ZoneId)
+            if (AreaEntry const* zone = AreaEntry::GetById(area->ZoneId))
+                area = zone;
+        return area && (area->Flags & AREA_FLAG_CAPITAL);
+    }
+
+    // A pool bot that nothing else is using right now.
+    // A free bot, one already on mapId if there is one (no far teleport then). For a test that
+    // starts or ends in a capital city, one of that city's faction first: the route planner
+    // prices links past guards of the other faction far higher (GetCreatureLevelRouteModifier),
+    // so an enemy bot routes around the city. Rerun 2026-12-16: both Ironforge failures were
+    // Undead bots walked out of the gate to Kharanos and towards Loch Modan. Random bots don't
+    // go to enemy capitals, so that tests nothing real. Any free bot when none of the faction is.
+    ::Player* BorrowBot(Run const& run, Pair const& pair)
+    {
+        uint32 const mapId = pair.mapId;
         std::vector<::Player*> const bots = BotManager::Instance().GetAllBots();
-        for (int pass = 0; pass < 2; ++pass)
+        bool avoid[2] = { false, false }; // [0] alliance bots, [1] horde bots
+        for (int side = 0; side < 2; ++side)
+        {
+            Team const team = side == 0 ? ALLIANCE : HORDE;
+            avoid[side] = InEnemyCapital(pair.mapId, pair.ax, pair.ay, pair.az, team) ||
+                InEnemyCapital(pair.mapId, pair.bx, pair.by, pair.bz, team);
+        }
+        bool const preferFaction = avoid[0] != avoid[1];
+        for (int pass = preferFaction ? 0 : 2; pass < 4; ++pass)
         for (::Player* bot : bots)
         {
-            if (bot && pass == 0 && bot->GetMapId() != mapId)
+            if (bot && pass % 2 == 0 && bot->GetMapId() != mapId)
+                continue;
+            if (bot && pass < 2 && avoid[bot->GetTeam() == ALLIANCE ? 0 : 1])
                 continue;
             if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsInCombat() || bot->GetGroup() || bot->InBattleGround() ||
                 bot->IsTaxiFlying() || bot->IsBeingTeleported() || bot->IsGameMaster())
@@ -689,7 +720,7 @@ namespace
     bool StartTest(Run& run, std::deque<Pair> const& chain)
     {
         Pair const& pair = chain.front();
-        ::Player* bot = BorrowBot(run, pair.mapId);
+        ::Player* bot = BorrowBot(run, pair);
         if (!bot)
             return false;
         float const straight = std::sqrt((pair.ax - pair.bx) * (pair.ax - pair.bx) + (pair.ay - pair.by) * (pair.ay - pair.by));
