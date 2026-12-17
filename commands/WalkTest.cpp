@@ -64,6 +64,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "../ai/playerbot/MmapGate.h"
 
 namespace TortoiseBots {
 namespace BotCommands {
@@ -580,7 +581,7 @@ namespace
         WorldPosition const a(test.pair.mapId, test.pair.ax, test.pair.ay, test.pair.az);
         if (here.isInWater() || a.isInWater())
             return;
-        if (!here.isMmapLoaded(bot->GetInstanceId()))
+        if (!ai::MmapLoadedAt(here, bot->GetInstanceId(), ai::MmapGateSite::WalkTestSettle))
             return;
         WorldPosition onMesh = here;
         if (onMesh.ClosestCorrectPoint(0.5f, 1.5f, bot->GetInstanceId()) && here.distance(onMesh) < 1.5f)
@@ -708,6 +709,12 @@ namespace
                 continue;
             if (std::find(run.passedOver.begin(), run.passedOver.end(), bot->GetGUIDLow()) != run.passedOver.end())
                 continue;
+            // Logged so a capitals run shows the pick took (DECISIONS: check every change): which
+            // faction the test wanted, and whether a bot of it was free (pass 0-1) or not (2-3).
+            if (preferFaction)
+                sLog.outString("TRAVELWALKTEST faction pick zone=[%s] label=[%s]: wants %s, got bot=%s (%s)%s",
+                    pair.zone.c_str(), pair.label.c_str(), avoid[0] ? "horde" : "alliance", bot->GetName(),
+                    bot->GetTeam() == ALLIANCE ? "alliance" : "horde", pass < 2 ? "" : ", none of that faction free");
             return bot;
         }
         return nullptr;
@@ -912,7 +919,7 @@ namespace
                 for (float const reach : { 5.0f, 15.0f })
                 {
                     WorldPosition floor(here.GetMapId(), x, y, bot->GetPositionZ());
-                    if (floor.isMmapLoaded(bot->GetInstanceId()) && floor.ClosestCorrectPoint(reach, 40.0f, bot->GetInstanceId()) &&
+                    if (ai::MmapLoadedAt(floor, bot->GetInstanceId(), ai::MmapGateSite::WalkTestHop) && floor.ClosestCorrectPoint(reach, 40.0f, bot->GetInstanceId()) &&
                         floor.getZ() > z + 5.0f && floor.getZ() <= bot->GetPositionZ() + 3.0f)
                     {
                         x = floor.getX();

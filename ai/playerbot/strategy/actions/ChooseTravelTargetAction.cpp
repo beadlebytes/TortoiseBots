@@ -43,6 +43,7 @@
 #include "Guild/GuildMgr.h"
 #include <iomanip>
 #include <mutex>
+#include "playerbot/MmapGate.h"
 
 using namespace ai;
 
@@ -338,7 +339,7 @@ static void WanderOnEmptyPick(PlayerbotAI* ai, Player* bot)
     if (LeaveDeeprunTram(ai, bot, botPos))
         return;
 
-    if (!botPos.isMmapLoaded(bot->GetInstanceId()))
+    if (!ai::MmapLoadedAt(botPos, bot->GetInstanceId(), ai::MmapGateSite::WanderOnEmptyPick))
         return;
 
     SET_AI_VALUE2(time_t, "manual time", "empty pick wander at", time(0));
@@ -1423,7 +1424,7 @@ static bool DestinationPointOnMesh(Player* bot, WorldPosition* position)
     if (position->isUnderWater())
         return true;
     WorldPosition probe = *position;
-    if (!probe.isMmapLoaded(bot->GetInstanceId()))
+    if (!ai::MmapLoadedAt(probe, bot->GetInstanceId(), ai::MmapGateSite::DestinationOnMesh))
         return true;
     return probe.ClosestCorrectPoint(5.0f, 10.0f, bot->GetInstanceId());
 }

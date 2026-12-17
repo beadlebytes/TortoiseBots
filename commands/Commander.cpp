@@ -78,6 +78,7 @@
 #include "../runtime/CombatMonitorPolicy.h"
 #include "../runtime/BoundFightPolicy.h"
 #include "../runtime/ObservabilityEmitter.h"
+#include "../ai/playerbot/MmapGate.h"
 #include "../runtime/PlayerUseObjectPolicy.h"
 #include "../runtime/RunItemNeedPolicy.h" // item-leg skip (spec C1/D): needs + ledger, namespace TortoiseBots::RunItemNeed
 #include "../runtime/RunItemNeedFacts.h" // the leg's need facts from the party's bags (item-leg skip review round 2)
@@ -11778,7 +11779,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
         lead->UpdateAllowedPositionZ(lead->GetPositionX(), lead->GetPositionY(), mapFloorZ);
         ai::WorldPosition feet(lead->GetMapId(), lead->GetPositionX(), lead->GetPositionY(),
             leadZ - ai::TeleportLandingPolicy::kFeetProbeDepth);
-        bool const mmapLoaded = feet.isMmapLoaded(lead->GetInstanceId());
+        bool const mmapLoaded = ai::MmapLoadedAt(feet, lead->GetInstanceId(), ai::MmapGateSite::RunLeadFacts);
         bool probeFound = false;
         float probeZ = leadZ;
         if (mmapLoaded && leadZ - mapFloorZ > ai::TeleportLandingPolicy::kLandingYd &&

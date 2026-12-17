@@ -28,6 +28,7 @@
 #include "runtime/AltBotService.h"
 #include <cstdlib>
 #include <iomanip>
+#include "playerbot/MmapGate.h"
 
 using namespace ai;
 
@@ -290,7 +291,7 @@ bool MoveToTravelTargetAction::CheckServiceArrival(TravelTarget* target, std::st
 // there and failed every move again.
 static bool FindRescueLanding(Player* bot, WorldPosition const& location, WorldPosition& landing)
 {
-    if (!location.isMmapLoaded(bot->GetInstanceId()))
+    if (!ai::MmapLoadedAt(location, bot->GetInstanceId(), ai::MmapGateSite::RescueLanding))
         return false;
     for (float const height : { 5.0f, 15.0f, 30.0f, 60.0f })
     {
@@ -796,7 +797,7 @@ bool MoveToTravelTargetAction::TryStepTowardTarget(WorldPosition const& location
         return false;
 
     WorldPosition const botPos(bot);
-    if (!botPos.isMmapLoaded(bot->GetInstanceId()))
+    if (!ai::MmapLoadedAt(botPos, bot->GetInstanceId(), ai::MmapGateSite::StepTowardTarget))
         return false;
 
     WorldPosition onMesh = botPos;
@@ -891,7 +892,7 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     int const carIndex = waitCar;
     ai::LiftCar const& car = pick.lift->cars[carIndex];
     WorldPosition stop(bot->GetMapId(), car.x, car.y, ai::LiftLevelZ(car, fromTop));
-    if (stop.isMmapLoaded(bot->GetInstanceId()))
+    if (ai::MmapLoadedAt(stop, bot->GetInstanceId(), ai::MmapGateSite::MesaLift))
         stop.ClosestCorrectPoint(8.0f, 6.0f, bot->GetInstanceId());
 
     staged = true;
@@ -990,7 +991,7 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
         bot->GetMap()->PlayerRelocation(bot, car.x, car.y, levelZ, bot->GetOrientation());
         bot->SendHeartBeat();
         WorldPosition off(bot->GetMapId(), car.x, car.y, levelZ);
-        if (off.isMmapLoaded(bot->GetInstanceId()) && off.ClosestCorrectPoint(8.0f, 6.0f, bot->GetInstanceId()))
+        if (ai::MmapLoadedAt(off, bot->GetInstanceId(), ai::MmapGateSite::MesaLiftRide) && off.ClosestCorrectPoint(8.0f, 6.0f, bot->GetInstanceId()))
         {
             // Off the car onto the station floor; checked like the boarding.
             if (!WalkChecked(off))
@@ -1245,7 +1246,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         // (Stormwind upper floors). A snapped point keeps the stable x/y
         // approach; a failed snap keeps the raw point, exactly as before.
         WorldPosition walkPoint(mapId, x, y, z);
-        if (walkPoint.isMmapLoaded(bot->GetInstanceId()) &&
+        if (ai::MmapLoadedAt(walkPoint, bot->GetInstanceId(), ai::MmapGateSite::MoveWalkPoint) &&
             walkPoint.ClosestCorrectPoint(maxDistance, maxDistance, bot->GetInstanceId()) &&
             fabs(walkPoint.getZ() - z) <= maxDistance)
         {

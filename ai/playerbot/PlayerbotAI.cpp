@@ -78,6 +78,7 @@
 #include "BotActionLog.h"
 #include "playerbot/PlayerbotFactory.h"
 #include "PlayerbotSecurity.h"
+#include "playerbot/MmapGate.h"
 #include "Group/Group.h"
 #include "Objects/Pet.h"
 #include "Spells/SpellAuras.h"
@@ -770,7 +771,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
                 // over the head (a canal bridge) must not count as landing ground - it would
                 // snap the landing above where the jump ended.
                 WorldPosition feet(bot->GetMapId(), bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, bot->m_movementInfo.pos.z - ai::TeleportLandingPolicy::kFeetProbeDepth);
-                if (feet.isMmapLoaded(bot->GetInstanceId()) && feet.ClosestCorrectPoint(ai::TeleportLandingPolicy::kFeetProbeRange, ai::TeleportLandingPolicy::kFeetProbeDepth, bot->GetInstanceId()))
+                if (ai::MmapLoadedAt(feet, bot->GetInstanceId(), ai::MmapGateSite::JumpLanding) && feet.ClosestCorrectPoint(ai::TeleportLandingPolicy::kFeetProbeRange, ai::TeleportLandingPolicy::kFeetProbeDepth, bot->GetInstanceId()))
                     landingHeight = std::min(feet.getZ(), bot->m_movementInfo.pos.z);
                 else if (bot->m_movementInfo.pos.z - landingHeight > sPlayerbotAIConfig.jumpHeightLimit)
                     landingHeight = bot->m_movementInfo.pos.z;
@@ -2815,7 +2816,7 @@ void PlayerbotAI::HandleTeleportAck()
             {
                 WorldPosition feet(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
                     destZ - ai::TeleportLandingPolicy::kFeetProbeDepth);
-                if (feet.isMmapLoaded(bot->GetInstanceId()) &&
+                if (ai::MmapLoadedAt(feet, bot->GetInstanceId(), ai::MmapGateSite::TeleportAckFloor) &&
                     feet.ClosestCorrectPoint(ai::TeleportLandingPolicy::kFeetProbeRange,
                         ai::TeleportLandingPolicy::kFeetProbeDepth, bot->GetInstanceId()))
                 {

@@ -7,6 +7,8 @@
 #include "playerbot/SwimPathPolicy.h"
 #include "../../runtime/PlayerbotAIStorage.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
+#include "playerbot/MmapGate.h"
+#include "playerbot/PlayerbotAIConfig.h"
 
 #include "Maps/Map.h"
 
@@ -20,6 +22,7 @@
 #include "vmap/VMapFactory.h"
 
 #include <numeric>
+#include <atomic>
 #include <iomanip>
 #include <cstring>
 
@@ -1421,10 +1424,60 @@ bool WorldPosition::isMmapLoaded(uint32 mapId, uint32 instanceId, int x, int y)
     WorldPosition corner(mapId, mGridPair(x, y));
     float point[VERTEX_SIZE] = { corner.getY() - SIZE_OF_GRIDS / 4, corner.getZ(), corner.getX() - SIZE_OF_GRIDS / 4 };
     int tx = 0, ty = 0;
-    navMesh->calcTileLoc(point, &tx, &ty);
-    if (!ai::TravelGenTileCoordsMatch(tx, ty, x, y))
-        return false;
+    if (ai::MmapLoadedTileCheck() == 0)
+    {
+        // The old check: false everywhere on maps 0 and 1 (TravelGraphGenPolicy.h).
+        navMesh->calcTileLoc(point, &tx, &ty);
+        if (!ai::TravelGenTileCoordsMatch(tx, ty, x, y))
+            return false;
+        return navMesh->getTileAt(tx, ty, 0) != nullptr;
+    }
+    // Detour counts tiles from the navmesh origin, not from the grid, so the tile under the pulled-in
+    // corner is the one to look for, as core PathFinder::HaveTile does.
+    dtNavMeshParams const* params = navMesh->getParams();
+    ai::TravelGenDetourTileOf(point[2], point[0], params->orig[0], params->orig[2], params->tileWidth, tx, ty);
     return navMesh->getTileAt(tx, ty, 0) != nullptr;
+}
+
+namespace ai
+{
+    int MmapLoadedTileCheck()
+    {
+        // AiPlayerbot.MmapLoadedTileCheck (default 0 = the old check). Read once, like
+        // TravelLinkFloor, not as a PlayerbotAIConfig member.
+        static int const mode = []()
+        {
+            std::string value;
+            for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("MmapLoadedTileCheck"))
+                if (entry.first == "AiPlayerbot.MmapLoadedTileCheck")
+                    value = entry.second;
+            if (value.empty())
+                value = sConfig.GetStringDefault("AiPlayerbot.MmapLoadedTileCheck", "0");
+            int const read = value.empty() ? 0 : std::atoi(value.c_str());
+            sLog.outString("TRAVELMMAP AiPlayerbot.MmapLoadedTileCheck = %d (%s)", read,
+                read ? "tile lookup alone" : "old check, false on maps 0 and 1");
+            return read;
+        }();
+        return mode;
+    }
+
+    bool MmapLoadedAt(WorldPosition const& pos, uint32 instanceId, MmapGateSite site)
+    {
+        bool const loaded = pos.isMmapLoaded(instanceId);
+        if (loaded && pos.getMapId() <= 1)
+        {
+            static char const* const names[] = { "jump landing", "teleport ack floor", "wander on empty pick",
+                "destination on mesh", "rescue landing", "step toward target", "mesa lift", "mesa lift ride",
+                "move walk point", "run lead facts", "walk test settle", "walk test hop", "loadMapAndVMap" };
+            static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(MmapGateSite::Count), "one name per site");
+            static std::atomic<bool> seen[static_cast<size_t>(MmapGateSite::Count)] = {};
+            size_t const i = static_cast<size_t>(site);
+            if (!seen[i].load(std::memory_order_relaxed) && !seen[i].exchange(true))
+                sLog.outString("TRAVELMMAP gate first open site=[%s] map %u at (%.1f %.1f %.1f), MmapLoadedTileCheck=%d",
+                    names[i], pos.getMapId(), pos.getX(), pos.getY(), pos.getZ(), MmapLoadedTileCheck());
+        }
+        return loaded;
+    }
 }
 
 bool WorldPosition::loadMapAndVMap(uint32 mapId, uint32 instanceId, int x, int y)
@@ -1435,7 +1488,9 @@ bool WorldPosition::loadMapAndVMap(uint32 mapId, uint32 instanceId, int x, int y
 
     bool hasMmap = false;
     if (mapId == 0 || mapId == 1)
-        hasMmap = isMmapLoaded(mapId, 0, x, y);
+        // The grid's centre: its getmGridPair() is (x, y).
+        hasMmap = ai::MmapLoadedAt(WorldPosition(mapId, (32 - x - 0.5f) * SIZE_OF_GRIDS, (32 - y - 0.5f) * SIZE_OF_GRIDS, 0.0f), 0,
+            ai::MmapGateSite::LoadMapAndVMap);
     else
         hasMmap = isMmapLoaded(mapId, instanceId, x, y);
 

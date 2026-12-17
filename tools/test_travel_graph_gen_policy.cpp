@@ -185,9 +185,20 @@ int main()
     CHECK(!ai::TravelGenTaxiPathEligible(10, 500, 12, 36, 36, false, false, false));
     CHECK(!ai::TravelGenTaxiPathEligible(10, 500, 12, 0, 0, true, true, true));
 
-    // Per-tile Detour coordinate swap: tx matches gridY, ty matches gridX.
-    CHECK(ai::TravelGenTileCoordsMatch(42, 31, 31, 42));
-    CHECK(!ai::TravelGenTileCoordsMatch(31, 42, 31, 42));
+    // Detour tile of a world point, against the real Turtle navmesh origins (data\mmaps\000.mmap
+    // and 001.mmap) and the tile headers of the files that hold the points.
+    {
+        int tx = -1, ty = -1;
+        // Ironforge, Innkeeper Firebrew: grid 41,33, file 0004133.mmtile, header (11, 20).
+        ai::TravelGenDetourTileOf(-4840.7f, -857.1f, -6933.3335f, -15999.999f, 533.33331f, tx, ty);
+        CHECK(tx == 11 && ty == 20);
+        // Thunder Bluff: grid 34,31, file 0013431.mmtile, header (17, 21).
+        ai::TravelGenDetourTileOf(-1280.0f, 130.0f, -9066.666f, -12799.999f, 533.33331f, tx, ty);
+        CHECK(tx == 17 && ty == 21);
+        // The old grid-swap rule says no to both, which is why isMmapLoaded was false on the continents.
+        CHECK(!ai::TravelGenTileCoordsMatch(11, 20, 41, 33));
+        CHECK(!ai::TravelGenTileCoordsMatch(17, 21, 34, 31));
+    }
 
     // Directed low-node pruning: overlapping small components (A -> C and B -> C)
     // must not schedule C for deletion twice, and a surviving component (G1..G5)
