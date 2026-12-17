@@ -144,13 +144,19 @@ class StartWalkTest(unittest.TestCase):
 class StartWalkBudgetTest(unittest.TestCase):
     """TravelRouteCheckStartWalkBudget: at most n start walks per check, then the first joined route."""
 
-    def test_budget_checked_before_a_new_walk(self):
-        stop = NODE_ROUTE.index("if (startWalkBudget && startWalkOk.size() >= startWalkBudget)")
-        self.assertLess(stop, NODE_ROUTE.index("StartWalkReaches(startPos, startNode, unit)"))
-        self.assertGreater(stop, NODE_ROUTE.index("if (walked == startWalkOk.end())"))
-        branch = NODE_ROUTE[stop:NODE_ROUTE.index("++startWalkStats->asked;")]
-        for line in ("route.cleanTempNodes();", "++startWalkStats->budgetStops;", "budgetStop = true;", "break;"):
+    def test_budget_checked_before_the_node_search(self):
+        # wow review of 07b52d699: stop before getRoute, so a stopped call skips its last node search.
+        gate = ("if (checkStartWalk && startWalkBudget && startWalkOk.size() >= startWalkBudget &&\n"
+                "                !startWalkOk.count(startNode))")
+        self.assertEqual(NODE_ROUTE.count("startWalkOk.size() >= startWalkBudget"), 1)
+        stop = NODE_ROUTE.index(gate)
+        self.assertGreater(stop, NODE_ROUTE.index("auto const known = knownReach.find(startNode);"))
+        self.assertLess(stop, NODE_ROUTE.index("TravelNodeRoute route = getRoute(startNode, endNode"))
+        branch = NODE_ROUTE[stop:NODE_ROUTE.index("std::unordered_set<TravelNode*> reachedNodes;")]
+        for line in ("++startWalkStats->budgetStops;", "budgetStop = true;", "break;"):
             self.assertIn(line, branch, line)
+        # No route exists yet at the stop, so nothing to clean there.
+        self.assertNotIn("cleanTempNodes", branch)
 
     def test_zero_is_no_limit(self):
         # 0 never stops: the budget gate needs a non-zero budget.

@@ -2500,8 +2500,8 @@ bool StartWalkReaches(WorldPosition const& startPos, TravelNode* startNode, Unit
 // startWalkBudget (AiPlayerbot.TravelRouteCheckStartWalkBudget): think A/B 3 (2026-12-17) asked
 // 5,202 start walks over 3,500 checks and 1,957 of them failed; each failed walk sends the call on
 // to the next start node's node search and walk, and the 181 calls where all of them failed paid
-// for up to five of each (this section's max went from 54 to 164 ms). With a budget of n, the call
-// that needs walk n+1 stops there and returns the first joined route, the answer it gives when every
+// for up to five of each (this section's max went from 54 to 164 ms). With a budget of n, a call whose
+// n walks failed stops before the node search of a start node it has not walked to, and returns the first joined route, the answer it gives when every
 // walk fails. passedAt shows how many passes a budget would have cut.
 TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit,
     bool checkStartWalk, StartWalkStats* startWalkStats, uint32 startWalkBudget)
@@ -2558,6 +2558,21 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
                     continue;
             }
 
+            // Budget spent: a start node not walked yet would need one more walk if it joined, so stop
+            // before its node search (the costly part). startWalkOk holds one entry per walk asked, all
+            // failed (a pass returns), and a walk is asked only after a joined route, so firstJoined is
+            // set. The route returned is the one a later stop or the loop's end would return; the only
+            // difference is that a call whose remaining pairs would not have joined counts as a
+            // budgetStop, not allFailed (wow review of 07b52d699).
+            if (checkStartWalk && startWalkBudget && startWalkOk.size() >= startWalkBudget &&
+                !startWalkOk.count(startNode))
+            {
+                if (startWalkStats)
+                    ++startWalkStats->budgetStops;
+                budgetStop = true;
+                break;
+            }
+
             std::unordered_set<TravelNode*> reachedNodes;
             TravelNodeRoute route = getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes);
 
@@ -2573,16 +2588,7 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
                 auto walked = startWalkOk.find(startNode);
                 if (walked == startWalkOk.end())
                 {
-                    // One entry per walk asked in this call. A walk is asked only after a joined
-                    // route, and every earlier one failed, so firstJoined is set when this stops.
-                    if (startWalkBudget && startWalkOk.size() >= startWalkBudget)
-                    {
-                        route.cleanTempNodes();
-                        if (startWalkStats)
-                            ++startWalkStats->budgetStops;
-                        budgetStop = true;
-                        break;
-                    }
+                    // Under budget here: the budget stop above runs before the node search.
                     if (startWalkStats)
                         ++startWalkStats->asked;
                     walked = startWalkOk.emplace(startNode, StartWalkReaches(startPos, startNode, unit)).first;

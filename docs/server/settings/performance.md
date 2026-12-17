@@ -302,7 +302,7 @@ Caps how many start walks one nodes-only route-safety check asks (`TravelRouteCh
 <details>
 <summary>How it works in detail</summary>
 
-In the think A/B of 2026-12-17 the start walk was asked 5,202 times over 3,500 checks and failed 1,957 times. A failed walk sends the check on to the next start node's node search and walk, so a check whose walks all failed paid for up to five of each (`route nodes only` max went from 54 to 164 ms). With a budget of `n`, a check that needs walk `n+1` stops and judges the first joined route, the same answer it gives when every walk fails. Those checks are counted as `budgetStops` on the `ROUTECHECK walks` line, and `passAt` shows how many passes came at each walk, so a run with `0` shows what a budget would cut. No effect when `TravelRouteCheckStartWalk` is `0`.
+In the think A/B of 2026-12-17 the start walk was asked 5,202 times over 3,500 checks and failed 1,957 times. A failed walk sends the check on to the next start node's node search and walk, so a check whose walks all failed paid for up to five of each (`route nodes only` max went from 54 to 164 ms). With a budget of `n`, a check whose `n` walks failed stops before the node search of a start node it has not walked to (it would need walk `n+1`) and judges the first joined route, the same answer it gives when every walk fails. Those checks are counted as `budgetStops` on the `ROUTECHECK walks` line, and `passAt` shows how many passes came at each walk, so a run with `0` shows what a budget would cut. No effect when `TravelRouteCheckStartWalk` is `0`.
 
 </details>
 

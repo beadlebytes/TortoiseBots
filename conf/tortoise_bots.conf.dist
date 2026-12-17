@@ -71,7 +71,7 @@ TortoiseBots.LogLevel = 2
 # AiPlayerbot.TravelRouteCheckStartWalk = 0
 
 # Start-walk budget for the nodes-only route check (0 = no limit, 1-5 = at most
-# that many start walks per check). A check that needs one more walk stops and
+# that many start walks per check). A check whose walks are spent stops and
 # judges the first joined route, as when every walk fails. Caps the checks whose
 # walks keep failing. No effect when TravelRouteCheckStartWalk is 0. Read once;
 # restart to change. aiplayerbot.conf wins when it sets the key too.

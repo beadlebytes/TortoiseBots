@@ -589,8 +589,8 @@ namespace ai
         // StartWalkMemo, so a pick asks each of its five start nodes once); the end walks are
         // still skipped. Counts what it did in startWalkStats when given (route check summary).
         // startWalkBudget (AiPlayerbot.TravelRouteCheckStartWalkBudget, 0 = none): the most start
-        // walks one call asks; when a further one is needed the call stops and returns the first
-        // joined route, as when every walk failed. passedAt[n] counts a pass at the (n+1)-th walk.
+        // walks one call asks; with that many failed, it stops before the node search of a start
+        // node it has not walked to and returns the first joined route, as when every walk failed. passedAt[n] counts a pass at the (n+1)-th walk.
         struct StartWalkStats { uint32 asked = 0; uint32 skipped = 0; uint32 allFailed = 0; uint32 budgetStops = 0; uint32 passedAt[5] = {}; };
         TravelNodeRoute getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr,
             bool checkStartWalk = false, StartWalkStats* startWalkStats = nullptr, uint32 startWalkBudget = 0);
