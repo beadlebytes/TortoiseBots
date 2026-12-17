@@ -765,6 +765,19 @@ namespace
                 z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 40.0f).getHeight();
             if (z < -5000.0f)
                 return false;
+            // Under a city model the terrain runs on below its floors (Stormwind 2026-12-16: flat ground at
+            // z 59.5 under streets at 92-107). A hop over a canal or a gap found that terrain, and every later
+            // hop stayed down there, 50 yd at a time. Navmesh ground near the bot's own height well above the
+            // terrain found is the floor to land on.
+            {
+                WorldPosition floor(here.GetMapId(), x, y, bot->GetPositionZ());
+                if (floor.isMmapLoaded(bot->GetInstanceId()) && floor.ClosestCorrectPoint(5.0f, 40.0f, bot->GetInstanceId()) && floor.getZ() > z + 5.0f)
+                {
+                    x = floor.getX();
+                    y = floor.getY();
+                    z = floor.getZ();
+                }
+            }
             z += 0.5f;
             found = true;
         }
