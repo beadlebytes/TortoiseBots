@@ -13599,10 +13599,13 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         ReleaseRunHold(commander, binding->leadGuid, slot);
         ClearRunCcIcons(binding->leadGuid, binding->groupId, slot);
         bool const playerLed = slot.playerLed.on;
+        bool const system = binding->system;
         uint64 const eraseKey = commanderRaw;
         // `slot`/`it` die with the erase: re-lookup nothing after this.
         EraseRunSlot(eraseKey);
-        if (playerLed)
+        // A system run's binding ends with its run too: the bot party is free again, and the abandoned-
+        // instance sweep (which spares a commanded group) can send it home after its grace.
+        if (playerLed || system)
             ReleaseBinding(eraseKey, RemoteCommander::ReleaseReason::Unbound, false); // the start's binding
         return;
     }
@@ -13616,6 +13619,17 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
             TortoiseBots::DungeonRun::EndRunEarly(slot.run,
                 "stopped: player-led runs were switched off (AiPlayerbot.DungeonRunPlayerLed)");
         }
+        SendRunLine(commander, slot, false);
+        ReleaseRunHold(commander, binding->leadGuid, slot);
+        // ReleaseBinding clears the run's cc marks and erases the run too.
+        ReleaseBinding(commanderRaw, RemoteCommander::ReleaseReason::Unbound, false);
+        return;
+    }
+    // A system run that is done (the plan's packs cleared) ends with its binding, as a player-led one does:
+    // otherwise the bound party would stay in the instance for good, since the abandoned-instance sweep
+    // spares a commanded group (f6fa486c1). A new `.bot run system <Lead> start` binds it again.
+    if (binding->system && slot.run.state == TortoiseBots::DungeonRun::State::Done)
+    {
         SendRunLine(commander, slot, false);
         ReleaseRunHold(commander, binding->leadGuid, slot);
         // ReleaseBinding clears the run's cc marks and erases the run too.
@@ -15487,10 +15501,12 @@ static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const
         ReleaseRunHold(commander, binding->leadGuid, slot); // held bots follow the lead bot again
         ClearRunCcIcons(binding->leadGuid, binding->groupId, slot);
         bool const playerLed = slot.playerLed.on;
+        bool const system = binding->system;
         // `slot`/`it` die with the erase: re-lookup nothing after this.
         EraseRunSlot(commanderRaw);
         // A player-led run's binding was the start's: it ends with the run (the bots follow the player as before).
-        if (playerLed)
+        // So does a system run's: its party is free again (and the abandoned-instance sweep may send it home).
+        if (playerLed || system)
             ReleaseBinding(commanderRaw, RemoteCommander::ReleaseReason::Unbound, false);
         SendActionAck(handler, intent, "party", 0);
         return true;
