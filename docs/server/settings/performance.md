@@ -269,7 +269,7 @@ Each `BOTPERF` window adds a `BOTTHINK` line while the pool runs: `launched`, `r
 
 ### `AiPlayerbot.TravelRouteCheckNodesOnly`
 Makes the travel pick's route-safety check plan only the travel-node route, without asking the navmesh for walks. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
-**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed
+**Default:** `0` (off) · **Values:** `0` off, `1` on, `2` on with a shadow sample · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
@@ -277,6 +277,8 @@ Makes the travel pick's route-safety check plan only the travel-node route, with
 When a bot picks a travel destination, each new candidate's route is checked for zones above the bot's level and for hostile towns (cached five minutes per bot and place). The check looks at the travel nodes of the route and the legs between them. With `0` it gets that route from the full route planner, which also asks the navmesh for the walk from each of up to five end nodes to the target and from the bot to the first node. Those walks cost up to about 100 ms each and are not used by the check, so one check could take 240-300 ms of the world tick.
 
 With `1` the check takes the same nearest five start and end nodes in the same order, and the first pair the node search joins is the route; no navmesh walk is asked. The verdict can differ when an end node's walk to the target would have failed: the check then judges the node route instead of the straight line. The route the bot then walks is planned as before. `BOTPROF` shows the check as `route nodes only`.
+
+With `2` the check works as with `1`, and one check in 20 also runs the old full check for the same candidate, only to compare. Whenever the two verdicts differ, a `ROUTECHECK differ` line names the bot, both places, the distance, each route (empty or not) and verdict, how far the node route's last node is from the target (`tailYd`), and each blocker. Every 25 samples a `ROUTECHECK summary` line gives the totals: `sampled`, `differ`, `looser` (nodes-only passed what the full check refused), `looserFullEmpty` (of those, the full route was empty, so the old check judged the straight line the bot then walks) and `stricter`.
 
 </details>
 

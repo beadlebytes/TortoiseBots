@@ -3,7 +3,9 @@ can ask for the node route alone (TravelNodeMap::getNodeRoute). That route must
 never ask the navmesh (no walk, no water-surface probe, no walk memo), must
 choose nodes the way getRoute does (nearest five each side, end nodes outer,
 start nodes inner, known-reach skip), and the switch is off by default, read
-at its use site (not a PlayerbotAIConfig member) and documented."""
+at its use site (not a PlayerbotAIConfig member) and documented. Value 2 adds a
+shadow sample: one check in 20 also runs the full route's verdict, which is
+only compared and logged (ROUTECHECK), never used."""
 import pathlib
 import re
 import unittest
@@ -67,16 +69,44 @@ class NodeRouteTest(unittest.TestCase):
 
 
 class SwitchTest(unittest.TestCase):
-    def test_check_branches_on_the_switch(self):
-        check = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
-        self.assertRegex(check, r"TravelRouteCheckNodesOnly\(\)\s*\?\s*sTravelNodeMap\.getNodeRoute\(start, \*position, bot\)"
-                                r"\s*:\s*sTravelNodeMap\.getRoute\(start, \*position, beginPath, endPath, bot\)")
+    CHECK = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
+
+    def test_off_is_the_full_route_as_before(self):
+        off = self.CHECK[:self.CHECK.index("sTravelNodeMap.getNodeRoute(")]
+        self.assertIn("if (mode == 0)", off)
+        self.assertIn("TravelNodeRoute route = sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);", off)
+        self.assertIn("return RouteVerdict(bot, start, position, route, blocker, avoidTowns);", off)
+
+    def test_verdict_is_the_old_body(self):
+        verdict = body(strip_comments(CHOOSE), "static bool RouteVerdict(")
+        self.assertNotIn("getRoute(", verdict)
+        self.assertNotIn("getNodeRoute(", verdict)
+        self.assertIn("no route to that continent", verdict)
+        self.assertIn("route.cleanTempNodes();", verdict)
+
+    def test_nodes_only_verdict_is_what_counts(self):
+        on = self.CHECK[self.CHECK.index("sTravelNodeMap.getNodeRoute("):]
+        self.assertIn("bool const ok = RouteVerdict(bot, start, position, route, blocker, avoidTowns);", on)
+        self.assertIn("if (mode < 2)\n        return ok;", on)
+        # Every return after the nodes-only verdict hands back that verdict.
+        self.assertEqual(set(re.findall(r"return ([^;]+);", on)), {"ok"})
+
+    def test_shadow_samples_one_in_twenty_and_logs(self):
+        on = self.CHECK[self.CHECK.index("if (mode < 2)"):]
+        sample = on.index("% kRouteCheckShadowEvery != 0")
+        full = on.index("sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot)")
+        self.assertLess(sample, full)
+        self.assertIn("RouteVerdict(bot, start, position, full, fullBlocker, avoidTowns)", on)
+        self.assertIn('"ROUTECHECK differ ', on)
+        self.assertIn('"ROUTECHECK summary ', on)
+        self.assertIn("constexpr uint32 kRouteCheckShadowEvery = 20;", CHOOSE)
 
     def test_switch_read_at_use_site_default_off(self):
-        reader = body(strip_comments(CHOOSE), "static bool TravelRouteCheckNodesOnly()")
+        reader = body(strip_comments(CHOOSE), "static int TravelRouteCheckMode()")
         self.assertIn('FindConfigEntries("TravelRouteCheckNodesOnly")', reader)
         self.assertIn('sConfig.GetStringDefault("%s", "0")' % KEY, reader)
-        self.assertIn("static bool const nodesOnly", reader)
+        self.assertIn("static int const mode", reader)
+        self.assertIn("read > 2 ? 2", reader)
         self.assertNotIn("TravelRouteCheckNodesOnly", CONFIG_H)
 
     def test_only_the_safety_check_uses_it(self):
@@ -86,7 +116,9 @@ class SwitchTest(unittest.TestCase):
     def test_documented_off(self):
         self.assertIn("# %s = 0" % KEY, CONF)
         self.assertIn("### `%s`" % KEY, DOCS)
-        self.assertIn("**Default:** `0` (off)", DOCS[DOCS.index("### `%s`" % KEY):])
+        section = DOCS[DOCS.index("### `%s`" % KEY):]
+        self.assertIn("**Default:** `0` (off)", section)
+        self.assertIn("ROUTECHECK", section)
 
 
 if __name__ == "__main__":

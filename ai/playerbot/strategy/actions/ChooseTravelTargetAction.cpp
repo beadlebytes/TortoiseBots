@@ -1346,11 +1346,15 @@ static bool RouteLegIsSurvivable(Player* bot, WorldPosition const& from, WorldPo
 // AiPlayerbot.TravelRouteCheckNodesOnly (default 0): 1 = the route-safety check below asks for the
 // node route alone (TravelNodeMap::getNodeRoute), without the navmesh walks from the end nodes to the
 // target and to the first node, which it never reads. Those walks were the 240-300 ms stalls left in
-// the think A/B (2026-12-16). Read once, at the first check, like TravelLinkFloor (FindConfigEntries,
-// then mangosd.conf), not as a PlayerbotAIConfig member; a change needs a restart.
-static bool TravelRouteCheckNodesOnly()
+// the think A/B (2026-12-16). 2 = the same, and every kRouteCheckShadowEvery-th check also runs the
+// full route's verdict and logs a ROUTECHECK line when the two disagree (wow review of e27a52e92: a
+// destination whose end walks all fail used to be judged on the straight line the bot then walks,
+// and nodes-only judges a node route it will not take). Read once, at the first check, like
+// TravelLinkFloor (FindConfigEntries, then mangosd.conf), not as a PlayerbotAIConfig member; a change
+// needs a restart.
+static int TravelRouteCheckMode()
 {
-    static bool const nodesOnly = []()
+    static int const mode = []()
     {
         std::string value;
         for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckNodesOnly"))
@@ -1358,10 +1362,13 @@ static bool TravelRouteCheckNodesOnly()
                 value = entry.second;
         if (value.empty())
             value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckNodesOnly", "0");
-        return !value.empty() && std::atoi(value.c_str()) != 0;
+        int const read = value.empty() ? 0 : std::atoi(value.c_str());
+        return read < 0 ? 0 : read > 2 ? 2 : read;
     }();
-    return nodesOnly;
+    return mode;
 }
+constexpr uint32 kRouteCheckShadowEvery = 20;    // mode 2: one check in 20 also runs the full route
+constexpr uint32 kRouteCheckSummaryEvery = 25;   // mode 2: a ROUTECHECK summary line every 25 samples
 
 //Sets the target to the best destination.
 // A destination whose walking route crosses a zone the bot cannot survive is no
@@ -1370,13 +1377,9 @@ static bool TravelRouteCheckNodesOnly()
 // the Burning Steppes to get there). The route is the travel-node route the bot would
 // follow, checked both at its waypoints and along the legs between them; a route that
 // does not exist at all (another continent without a transfer) is rejected too.
-static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, WorldPosition* position,
-    std::string& blocker, bool avoidTowns)
+static bool RouteVerdict(Player* bot, WorldPosition const& start, WorldPosition* position,
+    TravelNodeRoute& route, std::string& blocker, bool avoidTowns)
 {
-    std::vector<WorldPosition> beginPath, endPath;
-    TravelNodeRoute route = TravelRouteCheckNodesOnly()
-        ? sTravelNodeMap.getNodeRoute(start, *position, bot)
-        : sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);
     if (route.isEmpty() && start.getMapId() != position->getMapId())
     {
         blocker = "no route to that continent";
@@ -1464,6 +1467,58 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     }
 
     route.cleanTempNodes();
+    return ok;
+}
+
+static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, WorldPosition* position,
+    std::string& blocker, bool avoidTowns)
+{
+    int const mode = TravelRouteCheckMode();
+    if (mode == 0)
+    {
+        std::vector<WorldPosition> beginPath, endPath;
+        TravelNodeRoute route = sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);
+        return RouteVerdict(bot, start, position, route, blocker, avoidTowns);
+    }
+
+    TravelNodeRoute route = sTravelNodeMap.getNodeRoute(start, *position, bot);
+    bool const nodesEmpty = route.isEmpty();
+    float tailYd = -1.0f;
+    if (!nodesEmpty && !route.getNodes().empty() && route.getNodes().back())
+        tailYd = route.getNodes().back()->getPosition()->distance(*position);
+    bool const ok = RouteVerdict(bot, start, position, route, blocker, avoidTowns);
+    if (mode < 2)
+        return ok;
+
+    // Shadow sample (mode 2): the old verdict for the same candidate, compared, never used. World
+    // thread only (the travel pick), so plain counters.
+    static uint32 checks = 0, sampled = 0, differ = 0, looser = 0, looserFullEmpty = 0;
+    if (++checks % kRouteCheckShadowEvery != 0)
+        return ok;
+    ++sampled;
+    std::vector<WorldPosition> beginPath, endPath;
+    TravelNodeRoute full = sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);
+    bool const fullEmpty = full.isEmpty();
+    std::string fullBlocker;
+    bool const fullOk = RouteVerdict(bot, start, position, full, fullBlocker, avoidTowns);
+    if (fullOk != ok)
+    {
+        ++differ;
+        if (ok)
+        {
+            ++looser;
+            if (fullEmpty)
+                ++looserFullEmpty;
+        }
+        sLog.outBasic("ROUTECHECK differ bot=%s level=%u map=%u from=%.0f,%.0f to=%.0f,%.0f dist=%.0f nodes=%s/%s full=%s/%s tailYd=%.0f nodesBlocker='%s' fullBlocker='%s'",
+            bot->GetName(), bot->GetLevel(), start.getMapId(), start.getX(), start.getY(), position->getX(), position->getY(),
+            start.distance(*position), nodesEmpty ? "empty" : "route", ok ? "pass" : "fail",
+            fullEmpty ? "empty" : "route", fullOk ? "pass" : "fail", tailYd,
+            ok ? "" : blocker.c_str(), fullOk ? "" : fullBlocker.c_str());
+    }
+    if (sampled % kRouteCheckSummaryEvery == 0)
+        sLog.outBasic("ROUTECHECK summary checks=%u sampled=%u differ=%u looser=%u looserFullEmpty=%u stricter=%u",
+            checks, sampled, differ, looser, looserFullEmpty, differ - looser);
     return ok;
 }
 

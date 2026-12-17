@@ -52,7 +52,9 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.ThinkThreads = 0
 
-# Route-safety check of the travel pick, nodes only (0 = off, 1 = on). The pick
+# Route-safety check of the travel pick, nodes only (0 = off, 1 = on, 2 = on
+# with a shadow sample: one check in 20 also runs the old full check and logs a
+# ROUTECHECK line when the two verdicts disagree, plus a summary every 25). The pick
 # checks each new candidate's travel-node route for zones above the bot's level
 # and hostile towns. 1 = that check plans only the node route and skips the
 # navmesh walks from the end nodes to the target and from the bot to the first
