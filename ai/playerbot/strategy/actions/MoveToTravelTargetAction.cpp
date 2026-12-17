@@ -799,14 +799,30 @@ bool MoveToTravelTargetAction::TryStepTowardTarget(WorldPosition const& location
     WorldPosition const botPos(bot);
     if (!ai::MmapLoadedAt(botPos, bot->GetInstanceId(), ai::MmapGateSite::StepTowardTarget))
         return false;
+    // A swimmer is off the ground mesh by nature (ClosestCorrectPoint takes ground polys only), not stuck,
+    // and every stone below is ground too. With the gate live (MmapLoadedTileCheck 1, 2026-12-17) the hop
+    // below teleported swimming bots onto the nearest rock or shore and the move sent them back into the
+    // water: 1214 TravelMeshHop events in one regression, two bots 162 times each in 18 yd deep water off
+    // Azshara (3581 -6196), and the Prince Nazjak pairs (Faldir's Cove, under water) lost. Leave a
+    // swimmer's move as it was.
+    if (bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING))
+        return false;
 
     WorldPosition onMesh = botPos;
     if (!onMesh.ClosestCorrectPoint(2.0f, 3.0f, bot->GetInstanceId()))
     {
+        // At most one hop per 30 s per bot: a landing the mesh still calls off it (a ledge, a seam) made
+        // the next tick hop again, a visible teleport loop.
+        AiObjectContext* const context = ai->GetAiObjectContext();
+        time_t const now = time(nullptr);
+        std::string const hopKey = "travel mesh hop at";
+        if (context->HasValue("manual time", hopKey) && context->GetValue<time_t>("manual time", hopKey)->Get() > now - 30)
+            return false;
         WorldPosition hop = botPos;
         if (hop.ClosestCorrectPoint(15.0f, 10.0f, bot->GetInstanceId()) && !ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) &&
             bot->TeleportTo(hop.GetMapId(), hop.getX(), hop.getY(), hop.getZ(), bot->GetOrientation()))
         {
+            context->GetValue<time_t>("manual time", hopKey)->Set(now);
             sPlayerbotAIConfig.logEvent(ai, "TravelMeshHop", std::to_string((int32)botPos.distance(hop)), "");
             return true;
         }
@@ -1245,8 +1261,12 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         // the floor: the NPC's own z can sit above unmeshed space
         // (Stormwind upper floors). A snapped point keeps the stable x/y
         // approach; a failed snap keeps the raw point, exactly as before.
+        // Not for a target in water: the snap takes ground polys only, so it would put the point on the
+        // sea or lake floor under an underwater target, or in a rock beside it (2026-12-17, with the gate
+        // live). The raw point, as before.
         WorldPosition walkPoint(mapId, x, y, z);
-        if (ai::MmapLoadedAt(walkPoint, bot->GetInstanceId(), ai::MmapGateSite::MoveWalkPoint) &&
+        if (!location.isInWater() && !walkPoint.isInWater() &&
+            ai::MmapLoadedAt(walkPoint, bot->GetInstanceId(), ai::MmapGateSite::MoveWalkPoint) &&
             walkPoint.ClosestCorrectPoint(maxDistance, maxDistance, bot->GetInstanceId()) &&
             fabs(walkPoint.getZ() - z) <= maxDistance)
         {
