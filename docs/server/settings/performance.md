@@ -306,6 +306,17 @@ In the think A/B of 2026-12-17 the start walk was asked 5,202 times over 3,500 c
 
 </details>
 
+### `AiPlayerbot.TravelRouteCheckFarNoRoute`
+Makes the nodes-only route-safety check (`TravelRouteCheckNodesOnly` 1 or 2) refuse a target on the same map more than 3,000 yd away when no node route reaches it. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+With no node route, the check judges a same-map target on the straight line, so such a target can be picked. Over 3,000 yd the move plan then asks the nodes first and, with no route, makes an 8-leg direct try. In the think A/B of 2026-12-17 one side made 338 of those tries (7.6 s, max 106 ms) and none reached the target; over both sides it was 1 in 469. With `1` the check refuses that target (blocker `no node route over 3000 yd`). Targets nearer than 3,000 yd are judged as before. `BOTPROF` shows why far plans fall to the direct try (`count far direct try after no link`, `end walk`, `start walk`, `hearth route`, `other`); only `no link` is what this switch can prevent. With `TravelRouteCheckNodesOnly` `2` the `ROUTECHECK walks` line adds `farNoRoute` and `farNoRouteRefused`. The refusals show as `stricter` in the shadow sample (`stricterFullEmpty` unless the full planner found a hearthstone route). `GuildOrderSources` uses the same check for zone reachability, so a far zone with no node route counts as unreachable there too. No effect when `TravelRouteCheckNodesOnly` is `0`.
+
+</details>
+
 ### `AiPlayerbot.GrindPathCheckCap`
 Bounds the path checks of the grind target pick. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
 **Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed

@@ -20,6 +20,7 @@ DOCS = (ROOT / "docs" / "server" / "settings" / "performance.md").read_text(enco
 
 KEY = "AiPlayerbot.TravelRouteCheckNodesOnly"
 BUDGET_KEY = "AiPlayerbot.TravelRouteCheckStartWalkBudget"
+FAR_KEY = "AiPlayerbot.TravelRouteCheckFarNoRoute"
 
 
 def strip_comments(text):
@@ -192,6 +193,49 @@ class StartWalkBudgetTest(unittest.TestCase):
         self.assertIn("budgetStops", section)
 
 
+class FarNoRouteTest(unittest.TestCase):
+    """TravelRouteCheckFarNoRoute: a same-map target over 3,000 yd with no node route is refused."""
+
+    CHECK = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
+
+    def test_refuses_only_far_same_map_empty(self):
+        gate = ("bool const farNoRoute = TravelRouteCheckFarNoRoute() && nodesEmpty && start.getMapId() == position->getMapId() &&\n"
+                "        start.sqDistance(*position) > kFarNoRouteYd * kFarNoRouteYd;")
+        self.assertIn(gate, self.CHECK)
+        self.assertIn("constexpr float kFarNoRouteYd = 3000.0f;", CHOOSE)
+        refuse = self.CHECK[self.CHECK.index("if (farNoRoute)"):self.CHECK.index("else\n        ok = RouteVerdict(")]
+        self.assertIn('blocker = "no node route over 3000 yd";', refuse)
+        self.assertIn("ok = false;", refuse)
+        self.assertIn("farNoRouteRefused.fetch_add(1, std::memory_order_relaxed);", refuse)
+
+    def test_only_in_nodes_only_modes(self):
+        # Mode 0 returns the full route's verdict before the gate.
+        self.assertLess(self.CHECK.index("if (mode == 0)"), self.CHECK.index("bool const farNoRoute"))
+
+    def test_switch_read_at_use_site_default_off(self):
+        reader = body(strip_comments(CHOOSE), "static bool TravelRouteCheckFarNoRoute()")
+        self.assertIn('FindConfigEntries("TravelRouteCheckFarNoRoute")', reader)
+        self.assertIn('sConfig.GetStringDefault("%s", "0")' % FAR_KEY, reader)
+        self.assertIn("static bool const on", reader)
+        self.assertNotIn("TravelRouteCheckFarNoRoute", CONFIG_H)
+
+    def test_counted(self):
+        self.assertIn("farNoRoute=%d farNoRouteRefused=%u", self.CHECK)
+        plan = body(strip_comments(NODE), "TravelPath TravelNodeMap::getFullPathPlan(")
+        for name in ("count far direct try after no link", "count far direct try after end walk",
+                     "count far direct try after start walk", "count far direct try after hearth route",
+                     "count far direct try after other"):
+            self.assertIn(name, plan)
+        # Counted before the direct try is made.
+        self.assertLess(plan.index("count far direct try after no link"), plan.index("directPath = endPos.GetPathFromPath({ startPos }, unit, 8);"))
+
+    def test_documented_off(self):
+        self.assertIn("# %s = 0" % FAR_KEY, CONF)
+        section = DOCS[DOCS.index("### `%s`" % FAR_KEY):]
+        self.assertIn("**Default:** `0` (off)", section)
+        self.assertIn("count far direct try after no link", section)
+
+
 class SwitchTest(unittest.TestCase):
     CHECK = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
 
@@ -210,7 +254,7 @@ class SwitchTest(unittest.TestCase):
 
     def test_nodes_only_verdict_is_what_counts(self):
         on = self.CHECK[self.CHECK.index("sTravelNodeMap.getNodeRoute("):]
-        self.assertIn("bool const ok = RouteVerdict(bot, start, position, route, blocker, avoidTowns);", on)
+        self.assertIn("ok = RouteVerdict(bot, start, position, route, blocker, avoidTowns);", on)
         self.assertIn("if (mode < 2)\n        return ok;", on)
         # Every return after the nodes-only verdict hands back that verdict.
         self.assertEqual(set(re.findall(r"return ([^;]+);", on)), {"ok"})

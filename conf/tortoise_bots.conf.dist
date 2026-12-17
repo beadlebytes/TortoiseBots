@@ -77,6 +77,13 @@ TortoiseBots.LogLevel = 2
 # restart to change. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.TravelRouteCheckStartWalkBudget = 0
 
+# Nodes-only route check: refuse a target on the same map more than 3000 yd away
+# when no node route reaches it (0 = off, 1 = on). Off, such a target is judged on
+# the straight line, and the move then has only a short direct walk that almost
+# never gets there. No effect when TravelRouteCheckNodesOnly is 0. Read once;
+# restart to change. aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.TravelRouteCheckFarNoRoute = 0
+
 # Grind target pick, bounded path checks (0 = off, 1 = on). The walk check to a
 # picked mob takes at most 4 pathfinder steps instead of 40, and the idle fallback
 # (nearest fightable mob within 150 yd) asks its candidates nearest first and stops

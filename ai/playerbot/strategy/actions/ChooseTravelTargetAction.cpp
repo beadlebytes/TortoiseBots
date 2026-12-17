@@ -1405,7 +1405,27 @@ static uint32 TravelRouteCheckStartWalkBudget()
     }();
     return budget;
 }
-constexpr uint32 kRouteCheckShadowEvery = 20;   // mode 2: one check in 20 also runs the full route
+// AiPlayerbot.TravelRouteCheckFarNoRoute (default 0): 1 = the nodes-only check (TravelRouteCheckNodesOnly
+// 1 or 2) refuses a same-map target over kFarNoRouteYd when the node route is empty, instead of judging
+// the straight line. Over 3,000 yd the move plan asks the nodes first and, with no route, an 8-leg
+// direct try: think A/B 3 (2026-12-17) had 338 such tries on one side (7.6 s, max 106 ms) and none
+// reached the target. Read once like the switches above; no effect when NodesOnly is 0.
+static bool TravelRouteCheckFarNoRoute()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckFarNoRoute"))
+            if (entry.first == "AiPlayerbot.TravelRouteCheckFarNoRoute")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckFarNoRoute", "0");
+        return !value.empty() && std::atoi(value.c_str()) > 0;
+    }();
+    return on;
+}
+constexpr float kFarNoRouteYd = 3000.0f;         // the move plan's far band (getFullPathPlan)
+constexpr uint32 kRouteCheckShadowEvery = 20;  // mode 2: one check in 20 also runs the full route
 constexpr uint32 kRouteCheckSummaryEvery = 25;   // mode 2: a ROUTECHECK summary line every 25 samples
 
 //Sets the target to the best destination.
@@ -1526,7 +1546,21 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     float tailYd = -1.0f;
     if (!nodesEmpty && !route.getNodes().empty() && route.getNodes().back())
         tailYd = route.getNodes().back()->getPosition()->distance(*position);
-    bool const ok = RouteVerdict(bot, start, position, route, blocker, avoidTowns);
+    // TravelRouteCheckFarNoRoute: a same-map target over kFarNoRouteYd with no node route at all is
+    // refused here instead of judged on the straight line; the move plan has nothing to walk but
+    // its 8-leg direct try, which reached the target 1 time in 469 (think A/B 3, both sides).
+    static std::atomic<uint32> farNoRouteRefused{ 0 };
+    bool const farNoRoute = TravelRouteCheckFarNoRoute() && nodesEmpty && start.getMapId() == position->getMapId() &&
+        start.sqDistance(*position) > kFarNoRouteYd * kFarNoRouteYd;
+    bool ok;
+    if (farNoRoute)
+    {
+        farNoRouteRefused.fetch_add(1, std::memory_order_relaxed);
+        blocker = "no node route over 3000 yd";
+        ok = false;
+    }
+    else
+        ok = RouteVerdict(bot, start, position, route, blocker, avoidTowns);
     if (mode < 2)
         return ok;
 
@@ -1585,11 +1619,12 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
             stricterFullEmpty.load(std::memory_order_relaxed), TravelRouteCheckStartWalk() ? 1 : 0,
             walksAsked.load(std::memory_order_relaxed), walksSkipped.load(std::memory_order_relaxed),
             walksAllFailed.load(std::memory_order_relaxed));
-        sLog.outBasic("ROUTECHECK walks passAt=%u/%u/%u/%u/%u budget=%u budgetStops=%u",
+        sLog.outBasic("ROUTECHECK walks passAt=%u/%u/%u/%u/%u budget=%u budgetStops=%u farNoRoute=%d farNoRouteRefused=%u",
             walkPassAt[0].load(std::memory_order_relaxed), walkPassAt[1].load(std::memory_order_relaxed),
             walkPassAt[2].load(std::memory_order_relaxed), walkPassAt[3].load(std::memory_order_relaxed),
             walkPassAt[4].load(std::memory_order_relaxed), TravelRouteCheckStartWalkBudget(),
-            walkBudgetStops.load(std::memory_order_relaxed));
+            walkBudgetStops.load(std::memory_order_relaxed), TravelRouteCheckFarNoRoute() ? 1 : 0,
+            farNoRouteRefused.load(std::memory_order_relaxed));
     }
     return ok;
 }

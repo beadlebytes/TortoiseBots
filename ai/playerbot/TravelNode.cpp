@@ -2500,9 +2500,10 @@ bool StartWalkReaches(WorldPosition const& startPos, TravelNode* startNode, Unit
 // startWalkBudget (AiPlayerbot.TravelRouteCheckStartWalkBudget): think A/B 3 (2026-12-17) asked
 // 5,202 start walks over 3,500 checks and 1,957 of them failed; each failed walk sends the call on
 // to the next start node's node search and walk, and the 181 calls where all of them failed paid
-// for up to five of each (this section's max went from 54 to 164 ms). With a budget of n, a call whose
-// n walks failed stops before the node search of a start node it has not walked to, and returns the first joined route, the answer it gives when every
-// walk fails. passedAt shows how many passes a budget would have cut.
+// for up to five of each (this section's max went from 54 to 164 ms). With a budget of n, a call
+// whose n walks failed stops before the node search of a start node it has not walked to, and
+// returns the first joined route, the answer it gives when every walk fails. passedAt shows how
+// many passes a budget would have cut.
 TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit,
     bool checkStartWalk, StartWalkStats* startWalkStats, uint32 startWalkBudget)
 {
@@ -3161,6 +3162,19 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
             movePath = route.buildPath(beginPath, endPath);
             route.cleanTempNodes();
             return movePath;
+        }
+        // Turn profile: why a far plan falls to the direct try (empty scopes, only the call counts
+        // mean anything). Think A/B 3 (2026-12-17): 338 far direct tries, 7.6 s, max 106 ms, none
+        // reached the target; these say how many had no node route at all (nolink), which the
+        // route check can refuse at pick time (AiPlayerbot.TravelRouteCheckFarNoRoute).
+        {
+            static uint16_t profWhySlots[5] = { 0, 0, 0, 0, 0 };
+            static char const* const profWhyNames[5] = { "count far direct try after no link",
+                "count far direct try after end walk", "count far direct try after start walk",
+                "count far direct try after hearth route", "count far direct try after other" };
+            std::string const& why = LastRouteFail();
+            int const whyIndex = hearthRoute ? 3 : why == "nolink" ? 0 : why == "endwalk" ? 1 : why == "startwalk" ? 2 : 4;
+            ai::turnprof::SectionScope profWhy(profWhySlots[whyIndex], profWhyNames[whyIndex]);
         }
         // No route over the nodes: the direct try as before.
         std::vector<WorldPosition> directPath;
