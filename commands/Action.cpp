@@ -1052,6 +1052,16 @@ bool RunPullOrder(ChatHandler* handler, BotCommandContext const& context, Player
         {
             // Abort the way the pull timeout would, so the tank is not left
             // holding the pull target or the party.
+            // Which start fact failed (Deadmines 2026-12-17: 11 of these in G2's first 19 steps with nothing
+            // to tell a failed point pick from a busy tank): read before the pull end clears the motion.
+            MovementGeneratorType const motion = executor->GetMotionMaster()->GetCurrentMovementGeneratorType();
+            sLog.outString("TortoiseBots: pullback refused unreachable for %s on %s: target %d, moving %d, "
+                "motion %u, dist %.1f, range %.1f, reach tried %d, airborne %d, combat %d, cannot move %d, casting %d, los %d",
+                executor->GetName(), pullTarget ? pullTarget->GetName() : "-", startFacts.hasTarget ? 1 : 0,
+                startFacts.moving ? 1 : 0, static_cast<uint32>(motion), startFacts.distance, startFacts.range,
+                startFacts.reachAttempted ? 1 : 0, startFacts.airborne ? 1 : 0, executor->IsInCombat() ? 1 : 0,
+                executor->HasUnitState(UNIT_STAT_CAN_NOT_MOVE) ? 1 : 0, executor->IsNonMeleeSpellCasted(false) ? 1 : 0,
+                startFacts.hasTarget && executor->IsWithinLOSInMap(pullTarget) ? 1 : 0);
             ExecuteQuietAction(ai, "pull end", ai::Event(intent, "", requester));
             SendActionError(handler, reportIntent, "unreachable",
                 "The tank could not start moving to a firing position for the pull.");
