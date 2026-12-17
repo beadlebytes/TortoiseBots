@@ -19,6 +19,7 @@ CONF = (ROOT / "conf" / "tortoise_bots.conf.dist").read_text(encoding="utf-8")
 DOCS = (ROOT / "docs" / "server" / "settings" / "performance.md").read_text(encoding="utf-8")
 
 KEY = "AiPlayerbot.TravelRouteCheckNodesOnly"
+BUDGET_KEY = "AiPlayerbot.TravelRouteCheckStartWalkBudget"
 
 
 def strip_comments(text):
@@ -38,7 +39,7 @@ FULL_ROUTE = body(strip_comments(NODE),
 class NodeRouteTest(unittest.TestCase):
     def test_declared(self):
         self.assertIn("TravelNodeRoute getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr,\n"
-                      "            bool checkStartWalk = false, StartWalkStats* startWalkStats = nullptr);", NODE_H)
+                      "            bool checkStartWalk = false, StartWalkStats* startWalkStats = nullptr, uint32 startWalkBudget = 0);", NODE_H)
 
     def test_never_asks_the_navmesh(self):
         for call in ("GetPathTo", "getPathTo", "PathFinder", "setAtWaterSurface", "isPathTo", "cropPathTo",
@@ -81,7 +82,7 @@ class StartWalkTest(unittest.TestCase):
         joined = NODE_ROUTE[NODE_ROUTE.index("if (!route.isEmpty())"):]
         self.assertLess(joined.index("if (!checkStartWalk)\n                    return route;"),
                         joined.index("StartWalkReaches("))
-        self.assertIn("bool checkStartWalk, StartWalkStats* startWalkStats)", NODE)
+        self.assertIn("bool checkStartWalk, StartWalkStats* startWalkStats, uint32 startWalkBudget)", NODE)
 
     def test_bad_start_node_skipped_for_rest_of_call(self):
         self.assertIn("std::unordered_map<TravelNode*, bool> startWalkOk;", NODE_ROUTE)
@@ -124,7 +125,8 @@ class StartWalkTest(unittest.TestCase):
         self.assertIn("static bool const on", reader)
         self.assertNotIn("TravelRouteCheckStartWalk", CONFIG_H)
         check = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
-        self.assertIn("sTravelNodeMap.getNodeRoute(start, *position, bot, TravelRouteCheckStartWalk(), &walkStats)", check)
+        self.assertIn("sTravelNodeMap.getNodeRoute(start, *position, bot, TravelRouteCheckStartWalk(), &walkStats,\n"
+                      "        TravelRouteCheckStartWalkBudget());", check)
 
     def test_summary_counts(self):
         check = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
@@ -137,6 +139,51 @@ class StartWalkTest(unittest.TestCase):
         section = DOCS[DOCS.index("### `%s`" % START_KEY):]
         self.assertIn("**Default:** `0` (off)", section)
         self.assertIn("route nodes only start walk asked", section)
+
+
+class StartWalkBudgetTest(unittest.TestCase):
+    """TravelRouteCheckStartWalkBudget: at most n start walks per check, then the first joined route."""
+
+    def test_budget_checked_before_a_new_walk(self):
+        stop = NODE_ROUTE.index("if (startWalkBudget && startWalkOk.size() >= startWalkBudget)")
+        self.assertLess(stop, NODE_ROUTE.index("StartWalkReaches(startPos, startNode, unit)"))
+        self.assertGreater(stop, NODE_ROUTE.index("if (walked == startWalkOk.end())"))
+        branch = NODE_ROUTE[stop:NODE_ROUTE.index("++startWalkStats->asked;")]
+        for line in ("route.cleanTempNodes();", "++startWalkStats->budgetStops;", "budgetStop = true;", "break;"):
+            self.assertIn(line, branch, line)
+
+    def test_zero_is_no_limit(self):
+        # 0 never stops: the budget gate needs a non-zero budget.
+        self.assertIn("startWalkBudget && ", NODE_ROUTE)
+        self.assertIn("uint32 startWalkBudget = 0);", NODE_H)
+
+    def test_stop_leaves_both_loops_and_returns_first_joined(self):
+        outer = NODE_ROUTE[NODE_ROUTE.index("knownReach[startNode] = std::move(reachedNodes);"):]
+        self.assertIn("if (budgetStop)\n            break;", outer)
+        tail = NODE_ROUTE[NODE_ROUTE.rindex("if (haveFirstJoined)"):]
+        self.assertIn("if (startWalkStats && !budgetStop)\n            ++startWalkStats->allFailed;", tail)
+        self.assertIn("return firstJoined;", tail)
+
+    def test_pass_position_counted(self):
+        self.assertIn("uint32 passedAt[5] = {};", NODE_H)
+        self.assertIn("++startWalkStats->passedAt[walkNr < 5 ? walkNr : 4];", NODE_ROUTE)
+
+    def test_switch_read_at_use_site_default_off(self):
+        reader = body(strip_comments(CHOOSE), "static uint32 TravelRouteCheckStartWalkBudget()")
+        self.assertIn('FindConfigEntries("TravelRouteCheckStartWalkBudget")', reader)
+        self.assertIn('sConfig.GetStringDefault("%s", "0")' % BUDGET_KEY, reader)
+        self.assertIn("read > 5 ? 5u", reader)
+        self.assertNotIn("TravelRouteCheckStartWalkBudget", CONFIG_H)
+
+    def test_summary_line(self):
+        check = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
+        self.assertIn("ROUTECHECK walks passAt=%u/%u/%u/%u/%u budget=%u budgetStops=%u", check)
+
+    def test_documented_off(self):
+        self.assertIn("# %s = 0" % BUDGET_KEY, CONF)
+        section = DOCS[DOCS.index("### `%s`" % BUDGET_KEY):]
+        self.assertIn("**Default:** `0` (no limit)", section)
+        self.assertIn("budgetStops", section)
 
 
 class SwitchTest(unittest.TestCase):

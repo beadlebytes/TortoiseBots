@@ -1386,7 +1386,26 @@ static bool TravelRouteCheckStartWalk()
     }();
     return on;
 }
-constexpr uint32 kRouteCheckShadowEvery = 20;    // mode 2: one check in 20 also runs the full route
+// AiPlayerbot.TravelRouteCheckStartWalkBudget (default 0 = no limit): with the start walk on, the most
+// start walks one route check asks (getNodeRoute's startWalkBudget). Think A/B 3 (2026-12-17): 38% of
+// the walks failed, and a call whose walks all failed paid for up to five walks and node searches
+// (route nodes only max 164 ms). Read once like the switches above.
+static uint32 TravelRouteCheckStartWalkBudget()
+{
+    static uint32 const budget = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckStartWalkBudget"))
+            if (entry.first == "AiPlayerbot.TravelRouteCheckStartWalkBudget")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckStartWalkBudget", "0");
+        int const read = value.empty() ? 0 : std::atoi(value.c_str());
+        return read < 0 ? 0u : read > 5 ? 5u : (uint32)read;
+    }();
+    return budget;
+}
+constexpr uint32 kRouteCheckShadowEvery = 20;   // mode 2: one check in 20 also runs the full route
 constexpr uint32 kRouteCheckSummaryEvery = 25;   // mode 2: a ROUTECHECK summary line every 25 samples
 
 //Sets the target to the best destination.
@@ -1501,7 +1520,8 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     }
 
     TravelNodeMap::StartWalkStats walkStats;
-    TravelNodeRoute route = sTravelNodeMap.getNodeRoute(start, *position, bot, TravelRouteCheckStartWalk(), &walkStats);
+    TravelNodeRoute route = sTravelNodeMap.getNodeRoute(start, *position, bot, TravelRouteCheckStartWalk(), &walkStats,
+        TravelRouteCheckStartWalkBudget());
     bool const nodesEmpty = route.isEmpty();
     float tailYd = -1.0f;
     if (!nodesEmpty && !route.getNodes().empty() && route.getNodes().back())
@@ -1521,6 +1541,13 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     walksAsked.fetch_add(walkStats.asked, std::memory_order_relaxed);
     walksSkipped.fetch_add(walkStats.skipped, std::memory_order_relaxed);
     walksAllFailed.fetch_add(walkStats.allFailed, std::memory_order_relaxed);
+    // Where the passing walk came (1st..5th walk of the call), and calls the budget stopped.
+    static std::atomic<uint32> walkPassAt[5]{}, walkBudgetStops{ 0 };
+    for (int i = 0; i < 5; ++i)
+        if (walkStats.passedAt[i])
+            walkPassAt[i].fetch_add(walkStats.passedAt[i], std::memory_order_relaxed);
+    if (walkStats.budgetStops)
+        walkBudgetStops.fetch_add(walkStats.budgetStops, std::memory_order_relaxed);
     if ((checks.fetch_add(1, std::memory_order_relaxed) + 1) % kRouteCheckShadowEvery != 0)
         return ok;
     uint32 const sample = sampled.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -1558,6 +1585,11 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
             stricterFullEmpty.load(std::memory_order_relaxed), TravelRouteCheckStartWalk() ? 1 : 0,
             walksAsked.load(std::memory_order_relaxed), walksSkipped.load(std::memory_order_relaxed),
             walksAllFailed.load(std::memory_order_relaxed));
+        sLog.outBasic("ROUTECHECK walks passAt=%u/%u/%u/%u/%u budget=%u budgetStops=%u",
+            walkPassAt[0].load(std::memory_order_relaxed), walkPassAt[1].load(std::memory_order_relaxed),
+            walkPassAt[2].load(std::memory_order_relaxed), walkPassAt[3].load(std::memory_order_relaxed),
+            walkPassAt[4].load(std::memory_order_relaxed), TravelRouteCheckStartWalkBudget(),
+            walkBudgetStops.load(std::memory_order_relaxed));
     }
     return ok;
 }

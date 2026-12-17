@@ -2496,8 +2496,15 @@ bool StartWalkReaches(WorldPosition const& startPos, TravelNode* startNode, Unit
 // one per start node and bot spot, a few ms at most; the end walks (80-97 ms each) stay skipped. If
 // every joined pair failed its start walk, the first joined route is returned as before (getRoute
 // would try the hearthstone there; the check judges what it did without the walk).
+//
+// startWalkBudget (AiPlayerbot.TravelRouteCheckStartWalkBudget): think A/B 3 (2026-12-17) asked
+// 5,202 start walks over 3,500 checks and 1,957 of them failed; each failed walk sends the call on
+// to the next start node's node search and walk, and the 181 calls where all of them failed paid
+// for up to five of each (this section's max went from 54 to 164 ms). With a budget of n, the call
+// that needs walk n+1 stops there and returns the first joined route, the answer it gives when every
+// walk fails. passedAt shows how many passes a budget would have cut.
 TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit,
-    bool checkStartWalk, StartWalkStats* startWalkStats)
+    bool checkStartWalk, StartWalkStats* startWalkStats, uint32 startWalkBudget)
 {
     if (m_nodes.empty())
         return TravelNodeRoute();
@@ -2529,6 +2536,7 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
     std::unordered_map<TravelNode*, bool> startWalkOk;
     TravelNodeRoute firstJoined;
     bool haveFirstJoined = false;
+    bool budgetStop = false;
 
     for (auto& endNode : endNodes)
     {
@@ -2565,12 +2573,27 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
                 auto walked = startWalkOk.find(startNode);
                 if (walked == startWalkOk.end())
                 {
+                    // One entry per walk asked in this call. A walk is asked only after a joined
+                    // route, and every earlier one failed, so firstJoined is set when this stops.
+                    if (startWalkBudget && startWalkOk.size() >= startWalkBudget)
+                    {
+                        route.cleanTempNodes();
+                        if (startWalkStats)
+                            ++startWalkStats->budgetStops;
+                        budgetStop = true;
+                        break;
+                    }
                     if (startWalkStats)
                         ++startWalkStats->asked;
                     walked = startWalkOk.emplace(startNode, StartWalkReaches(startPos, startNode, unit)).first;
                 }
                 if (walked->second)
                 {
+                    if (startWalkStats)
+                    {
+                        size_t const walkNr = startWalkOk.size() - 1;
+                        ++startWalkStats->passedAt[walkNr < 5 ? walkNr : 4];
+                    }
                     if (haveFirstJoined)
                         firstJoined.cleanTempNodes();
                     return route;
@@ -2590,11 +2613,13 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
             if (!reachedNodes.empty())
                 knownReach[startNode] = std::move(reachedNodes);
         }
+        if (budgetStop)
+            break;
     }
 
     if (haveFirstJoined)
     {
-        if (startWalkStats)
+        if (startWalkStats && !budgetStop)
             ++startWalkStats->allFailed;
         return firstJoined;
     }

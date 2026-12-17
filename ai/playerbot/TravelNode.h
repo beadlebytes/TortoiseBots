@@ -588,9 +588,12 @@ namespace ai
         // the bot cannot walk to is passed over as getRoute passes it over (the same kept walk,
         // StartWalkMemo, so a pick asks each of its five start nodes once); the end walks are
         // still skipped. Counts what it did in startWalkStats when given (route check summary).
-        struct StartWalkStats { uint32 asked = 0; uint32 skipped = 0; uint32 allFailed = 0; };
+        // startWalkBudget (AiPlayerbot.TravelRouteCheckStartWalkBudget, 0 = none): the most start
+        // walks one call asks; when a further one is needed the call stops and returns the first
+        // joined route, as when every walk failed. passedAt[n] counts a pass at the (n+1)-th walk.
+        struct StartWalkStats { uint32 asked = 0; uint32 skipped = 0; uint32 allFailed = 0; uint32 budgetStops = 0; uint32 passedAt[5] = {}; };
         TravelNodeRoute getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr,
-            bool checkStartWalk = false, StartWalkStats* startWalkStats = nullptr);
+            bool checkStartWalk = false, StartWalkStats* startWalkStats = nullptr, uint32 startWalkBudget = 0);
 
         //Find the full path between those locations
         static TravelPath getFullPath(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr);
