@@ -70,11 +70,24 @@ namespace ai
         return true;
     }
 
-    // Per-tile navmesh probe: Detour's calcTileLoc swaps world (x, y) grid
-    // axes into (tx == gridY, ty == gridX).
+    // OLD RULE, kept only for AiPlayerbot.MmapLoadedTileCheck = 0: it assumes Detour tile numbers are
+    // the map grid's (tx == gridY, ty == gridX). They are not: they count from the navmesh origin in
+    // the map's .mmap file. Turtle's 000.mmap origin is (-6933.3, -16000) and Ironforge's tile
+    // 0004133 (grid 41,33) is Detour tile (11,20), so this is false everywhere on maps 0 and 1 and
+    // isMmapLoaded was too (2026-12-17).
     inline bool TravelGenTileCoordsMatch(int detourTx, int detourTy, int gridX, int gridY)
     {
         return detourTx == gridY && detourTy == gridX;
+    }
+
+    // The Detour tile holding world (x, y), as dtNavMesh::calcTileLoc works it out: Detour's x axis
+    // is world y and its z axis is world x, counted in tiles from the navmesh origin (params.orig[0]
+    // and params.orig[2]).
+    inline void TravelGenDetourTileOf(float worldX, float worldY, float origDetourX, float origDetourZ,
+        float tileSize, int& tx, int& ty)
+    {
+        tx = static_cast<int>(std::floor((worldY - origDetourX) / tileSize));
+        ty = static_cast<int>(std::floor((worldX - origDetourZ) / tileSize));
     }
 
     // Directed reachability in removeLowNodes: when node A reaches a small

@@ -39,6 +39,7 @@
 #include "../runtime/DungeonRunPolicy.h"
 #include "../ai/playerbot/UnreachablePointPolicy.h"
 #include "Maps/PathFinder.h"
+#include "Maps/MoveMap.h"
 #include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/BotState.h"
 #include "../ai/playerbot/TravelMgr.h"
@@ -64,6 +65,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "../ai/playerbot/MmapGate.h"
 
 namespace TortoiseBots {
 namespace BotCommands {
@@ -505,8 +507,70 @@ namespace
     // the bots on the hilltop over them): the raw core path from the bot to B is NORMAL but ends off B, apart
     // in the plane or well above it. Asked only as a test is about to fail.
     char const* const kIslandWhy = "refused: B is on a navmesh island the walkable mesh does not reach";
+    // A on a navmesh island of its own (Ironforge, 2026-12-17: Innkeeper Firebrew stands behind the bar on a
+    // mesh piece the inn floor does not reach, so the on-mesh test above passes and 48 of 141 IF tests hopped
+    // at A). Trapped: the path from A to B is not NORMAL and ends within kTrappedYd of A while B lies farther
+    // than kTrappedMinBYd (a long trip that fails outright gets the 2-point shortcut [A, B] and ends at B, so it
+    // is left alone). Then the nearest start on a ring of 4-20 yd round A, within 8 yd of its height, that is not
+    // trapped the same way (its path is NORMAL, or is a real path ending more than kTrappedYd from it: the 256-poly
+    // and smooth-path caps cut long trips short even from good ground) is taken instead, and logged. Corner-point
+    // paths (setUseStrightPath): enough for an island question, no smooth-path cap. At most 60 path searches,
+    // only for a trapped A.
+    constexpr float kTrappedYd = 12.0f;
+    constexpr float kTrappedMinBYd = 30.0f;
+    void LeaveStartIsland(Test const& test, ::Player* bot, WorldPosition const& here)
+    {
+        Pair const& pair = test.pair;
+        Vector3 const b(pair.bx, pair.by, pair.bz);
+        float const toB = std::sqrt((here.getX() - pair.bx) * (here.getX() - pair.bx) + (here.getY() - pair.by) * (here.getY() - pair.by));
+        if (toB < kTrappedMinBYd)
+            return;
+        {
+            PathFinder probe(bot);
+            probe.setUseStrightPath(true);
+            probe.calculate(Vector3(here.getX(), here.getY(), here.getZ()), b, false);
+            if (probe.getPathType() & PATHFIND_NORMAL)
+                return;
+            PointsArray const& path = probe.getPath();
+            if (!path.empty())
+            {
+                Vector3 const& last = path.back();
+                if (std::sqrt((last.x - here.getX()) * (last.x - here.getX()) + (last.y - here.getY()) * (last.y - here.getY())) > kTrappedYd)
+                    return;
+            }
+        }
+        for (float ring : { 4.0f, 8.0f, 12.0f, 16.0f, 20.0f })
+            for (int i = 0; i < 12; ++i)
+            {
+                float const angle = i * (2.0f * float(M_PI) / 12.0f);
+                WorldPosition start(here.GetMapId(), here.getX() + ring * std::cos(angle), here.getY() + ring * std::sin(angle), here.getZ());
+                if (!start.ClosestCorrectPoint(4.0f, 6.0f, bot->GetInstanceId()) || std::abs(start.getZ() - here.getZ()) > 8.0f)
+                    continue;
+                PathFinder probe(bot);
+                probe.setUseStrightPath(true);
+                probe.calculate(Vector3(start.getX(), start.getY(), start.getZ()), b, false);
+                uint32 const type = probe.getPathType();
+                if (!(type & PATHFIND_NORMAL))
+                {
+                    PointsArray const& path = probe.getPath();
+                    if ((type & PATHFIND_NOPATH) || path.size() <= 2)
+                        continue;
+                    Vector3 const& last = path.back();
+                    if (std::sqrt((last.x - start.getX()) * (last.x - start.getX()) + (last.y - start.getY()) * (last.y - start.getY())) <= kTrappedYd)
+                        continue;
+                }
+                sLog.outString("TRAVELWALKTEST A left its mesh island zone=[%s] label=[%s]: from (%.1f %.1f %.1f) to (%.1f %.1f %.1f), %.1f yd bot=%s",
+                    pair.zone.c_str(), pair.label.c_str(), here.getX(), here.getY(), here.getZ(), start.getX(), start.getY(), start.getZ(),
+                    here.distance(start), test.botName.c_str());
+                bot->NearTeleportTo(start.getX(), start.getY(), start.getZ() + 0.5f, bot->GetOrientation());
+                return;
+            }
+        sLog.outString("TRAVELWALKTEST A or B on a mesh island zone=[%s] label=[%s]: no start within 20 yd of (%.1f %.1f %.1f) gets off it bot=%s",
+            pair.zone.c_str(), pair.label.c_str(), here.getX(), here.getY(), here.getZ(), test.botName.c_str());
+    }
+
     // At A, a bot off the walkable mesh is put on it (see the landing): ground within 4 yd, the floor at
-    // or under its feet before one above. Already on the mesh: left as it is.
+    // or under its feet before one above. Already on the mesh: left as it is, unless that piece is an island (LeaveStartIsland).
     void SettleOntoMesh(Test const& test, ::Player* bot)
     {
         // Not in water: the mesh takes no water polys, so a swim or dive A would be moved onto the bed or the
@@ -518,11 +582,14 @@ namespace
         WorldPosition const a(test.pair.mapId, test.pair.ax, test.pair.ay, test.pair.az);
         if (here.isInWater() || a.isInWater())
             return;
-        if (!here.isMmapLoaded(bot->GetInstanceId()))
+        if (!ai::MmapLoadedAt(here, bot->GetInstanceId(), ai::MmapGateSite::WalkTestSettle))
             return;
         WorldPosition onMesh = here;
         if (onMesh.ClosestCorrectPoint(0.5f, 1.5f, bot->GetInstanceId()) && here.distance(onMesh) < 1.5f)
+        {
+            LeaveStartIsland(test, bot, here);
             return;
+        }
         WorldPosition floor(here.GetMapId(), here.getX(), here.getY(), here.getZ() - 2.5f);
         if (!floor.ClosestCorrectPoint(4.0f, 3.0f, bot->GetInstanceId()))
         {
@@ -585,15 +652,46 @@ namespace
         }
     }
 
-    // A pool bot that nothing else is using right now.
-    // A free bot, one already on mapId if there is one (no far teleport then).
-    ::Player* BorrowBot(Run const& run, uint32 mapId)
+    // Is (x y z) in a capital city of the faction opposing 'team'? The area's own zone decides,
+    // as in WorldPosition::isEnemyHomeZoneFor (not WorldPosition::GetArea, which reads the area
+    // flag as an id).
+    bool InEnemyCapital(uint32 mapId, float x, float y, float z, Team team)
     {
+        WorldPosition const where(mapId, x, y, z);
+        if (!where.isEnemyHomeZoneFor(team))
+            return false;
+        AreaEntry const* area = AreaEntry::GetByAreaFlagAndMap(where.getAreaFlag(), mapId);
+        if (area && area->ZoneId)
+            if (AreaEntry const* zone = AreaEntry::GetById(area->ZoneId))
+                area = zone;
+        return area && (area->Flags & AREA_FLAG_CAPITAL);
+    }
+
+    // A pool bot that nothing else is using right now.
+    // A free bot, one already on mapId if there is one (no far teleport then). For a test that
+    // starts or ends in a capital city, one of that city's faction first: the route planner
+    // prices links past guards of the other faction far higher (GetCreatureLevelRouteModifier),
+    // so an enemy bot routes around the city. Rerun 2026-12-16: both Ironforge failures were
+    // Undead bots walked out of the gate to Kharanos and towards Loch Modan. Random bots don't
+    // go to enemy capitals, so that tests nothing real. Any free bot when none of the faction is.
+    ::Player* BorrowBot(Run const& run, Pair const& pair)
+    {
+        uint32 const mapId = pair.mapId;
         std::vector<::Player*> const bots = BotManager::Instance().GetAllBots();
-        for (int pass = 0; pass < 2; ++pass)
+        bool avoid[2] = { false, false }; // [0] alliance bots, [1] horde bots
+        for (int side = 0; side < 2; ++side)
+        {
+            Team const team = side == 0 ? ALLIANCE : HORDE;
+            avoid[side] = InEnemyCapital(pair.mapId, pair.ax, pair.ay, pair.az, team) ||
+                InEnemyCapital(pair.mapId, pair.bx, pair.by, pair.bz, team);
+        }
+        bool const preferFaction = avoid[0] != avoid[1];
+        for (int pass = preferFaction ? 0 : 2; pass < 4; ++pass)
         for (::Player* bot : bots)
         {
-            if (bot && pass == 0 && bot->GetMapId() != mapId)
+            if (bot && pass % 2 == 0 && bot->GetMapId() != mapId)
+                continue;
+            if (bot && pass < 2 && avoid[bot->GetTeam() == ALLIANCE ? 0 : 1])
                 continue;
             if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsInCombat() || bot->GetGroup() || bot->InBattleGround() ||
                 bot->IsTaxiFlying() || bot->IsBeingTeleported() || bot->IsGameMaster())
@@ -612,6 +710,12 @@ namespace
                 continue;
             if (std::find(run.passedOver.begin(), run.passedOver.end(), bot->GetGUIDLow()) != run.passedOver.end())
                 continue;
+            // Logged so a capitals run shows the pick took (DECISIONS: check every change): which
+            // faction the test wanted, and whether a bot of it was free (pass 0-1) or not (2-3).
+            if (preferFaction)
+                sLog.outString("TRAVELWALKTEST faction pick zone=[%s] label=[%s]: wants %s, got bot=%s (%s)%s",
+                    pair.zone.c_str(), pair.label.c_str(), avoid[0] ? "horde" : "alliance", bot->GetName(),
+                    bot->GetTeam() == ALLIANCE ? "alliance" : "horde", pass < 2 ? "" : ", none of that faction free");
             return bot;
         }
         return nullptr;
@@ -689,7 +793,7 @@ namespace
     bool StartTest(Run& run, std::deque<Pair> const& chain)
     {
         Pair const& pair = chain.front();
-        ::Player* bot = BorrowBot(run, pair.mapId);
+        ::Player* bot = BorrowBot(run, pair);
         if (!bot)
             return false;
         float const straight = std::sqrt((pair.ax - pair.bx) * (pair.ax - pair.bx) + (pair.ay - pair.by) * (pair.ay - pair.by));
@@ -799,30 +903,65 @@ namespace
             // A hop that lands by B looks from B's height when B is higher: B on a ledge or a
             // building floor is then reached on its own level (wow review).
             bool const byB = flat - step < kArriveYards;
-            float const fromZ = (byB ? std::max(bot->GetPositionZ(), test.pair.bz) : bot->GetPositionZ()) + 6.0f;
-            z = WorldPosition(here.GetMapId(), x, y, fromZ).getHeight();
-            if (z < -5000.0f)
-                z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 40.0f).getHeight();
-            if (z < -5000.0f)
-                return false;
-            // Under a city model the terrain runs on below its floors (Stormwind 2026-12-16: flat ground at
-            // z 59.5 under streets at 92-107). A hop over a canal or a gap found that terrain, and every later
-            // hop stayed down there, 50 yd at a time. Navmesh ground near the bot's own height well above the
-            // terrain found is the floor to land on; never one above the bot (a roof or ledge, an island one
-            // level up; wow review).
+            // By B, land on B's own level, on ground the navmesh walks: looking down from the bot's height
+            // found the roof of the cave over B (Hatecrest 2026-12-17: the roof 30 yd over B's floor, and the
+            // next hop had "no place to hop to"). Down from B.z + 6 first, kept only with a poly within 2 yd
+            // of it; else the poly nearest B's height. Neither: the old way below.
+            bool placedByB = false;
+            if (byB && MMAP::MMapFactory::createOrGetMMapManager()->GetNavMesh(here.GetMapId()))
             {
-                // 5 yd around the hop point first, then 15: a hop into a Stormwind canal (rerun 2026-12-16) has
-                // no ground within 5 yd, only water, and the banks lie 8-12 yd off.
-                for (float const reach : { 5.0f, 15.0f })
+                float const fromB = WorldPosition(here.GetMapId(), x, y, test.pair.bz + 6.0f).getHeight();
+                WorldPosition onMesh(here.GetMapId(), x, y, fromB);
+                if (fromB > -5000.0f && onMesh.ClosestCorrectPoint(2.0f, 2.0f, bot->GetInstanceId()) &&
+                    std::abs(onMesh.getZ() - fromB) <= 2.0f)
+                    placedByB = true;
+                else
                 {
-                    WorldPosition floor(here.GetMapId(), x, y, bot->GetPositionZ());
-                    if (floor.isMmapLoaded(bot->GetInstanceId()) && floor.ClosestCorrectPoint(reach, 40.0f, bot->GetInstanceId()) &&
-                        floor.getZ() > z + 5.0f && floor.getZ() <= bot->GetPositionZ() + 3.0f)
+                    onMesh = WorldPosition(here.GetMapId(), x, y, test.pair.bz);
+                    placedByB = onMesh.ClosestCorrectPoint(5.0f, 4.0f, bot->GetInstanceId());
+                }
+                if (placedByB)
+                {
+                    x = onMesh.getX();
+                    y = onMesh.getY();
+                    z = onMesh.getZ();
+                    how = "to B's level by B";
+                    // Kept visible: the pair still counts as arrived with hops (this is a hop), and the
+                    // landing says how far from B it put the bot.
+                    sLog.outString("TRAVELWALKTEST hop by B zone=[%s] label=[%s]: landed %.1f yd from B (%.1f yd flat, dz %+.1f) bot=%s",
+                        test.pair.zone.c_str(), test.pair.label.c_str(),
+                        std::sqrt((x - test.pair.bx) * (x - test.pair.bx) + (y - test.pair.by) * (y - test.pair.by) + (z - test.pair.bz) * (z - test.pair.bz)),
+                        std::sqrt((x - test.pair.bx) * (x - test.pair.bx) + (y - test.pair.by) * (y - test.pair.by)), z - test.pair.bz,
+                        test.botName.c_str());
+                }
+            }
+            if (!placedByB)
+            {
+                float const fromZ = (byB ? std::max(bot->GetPositionZ(), test.pair.bz) : bot->GetPositionZ()) + 6.0f;
+                z = WorldPosition(here.GetMapId(), x, y, fromZ).getHeight();
+                if (z < -5000.0f)
+                    z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 40.0f).getHeight();
+                if (z < -5000.0f)
+                    return false;
+                // Under a city model the terrain runs on below its floors (Stormwind 2026-12-16: flat ground at
+                // z 59.5 under streets at 92-107). A hop over a canal or a gap found that terrain, and every later
+                // hop stayed down there, 50 yd at a time. Navmesh ground near the bot's own height well above the
+                // terrain found is the floor to land on; never one above the bot (a roof or ledge, an island one
+                // level up; wow review).
+                {
+                    // 5 yd around the hop point first, then 15: a hop into a Stormwind canal (rerun 2026-12-16) has
+                    // no ground within 5 yd, only water, and the banks lie 8-12 yd off.
+                    for (float const reach : { 5.0f, 15.0f })
                     {
-                        x = floor.getX();
-                        y = floor.getY();
-                        z = floor.getZ();
-                        break;
+                        WorldPosition floor(here.GetMapId(), x, y, bot->GetPositionZ());
+                        if (ai::MmapLoadedAt(floor, bot->GetInstanceId(), ai::MmapGateSite::WalkTestHop) && floor.ClosestCorrectPoint(reach, 40.0f, bot->GetInstanceId()) &&
+                            floor.getZ() > z + 5.0f && floor.getZ() <= bot->GetPositionZ() + 3.0f)
+                        {
+                            x = floor.getX();
+                            y = floor.getY();
+                            z = floor.getZ();
+                            break;
+                        }
                     }
                 }
             }

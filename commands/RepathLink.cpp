@@ -52,9 +52,11 @@ struct PathShape
     uint32 steepSteps = 0;
     float worstRise = 0.0f, worstRiseFlat = 0.0f;
     float endGap = 0.0f;
+    float startGap = 0.0f;               // first point to the start node
+    float endX = 0.0f, endY = 0.0f, endZ = 0.0f; // last point, to line an incomplete path up with bot stall spots
 };
 
-PathShape Shape(std::vector<ai::WorldPosition> const& path, ai::WorldPosition const& end)
+PathShape Shape(std::vector<ai::WorldPosition> const& path, ai::WorldPosition const& start, ai::WorldPosition const& end)
 {
     PathShape shape;
     shape.points = static_cast<uint32>(path.size());
@@ -75,6 +77,13 @@ PathShape Shape(std::vector<ai::WorldPosition> const& path, ai::WorldPosition co
         }
     }
     shape.endGap = path.empty() ? -1.0f : path.back().distance(end);
+    shape.startGap = path.empty() ? -1.0f : path.front().distance(start);
+    if (!path.empty())
+    {
+        shape.endX = path.back().getX();
+        shape.endY = path.back().getY();
+        shape.endZ = path.back().getZ();
+    }
     return shape;
 }
 
@@ -85,6 +94,8 @@ std::string Describe(char const* which, PathShape const& shape, bool complete)
         shape.points, shape.length, shape.endGap, complete ? "complete" : "not complete", shape.steepSteps,
         shape.steepSteps ? "" : " (none)");
     std::string text = line;
+    snprintf(line, sizeof(line), " start-gap=%.1f end=(%.1f %.1f %.1f)", shape.startGap, shape.endX, shape.endY, shape.endZ);
+    text += line;
     if (shape.steepSteps)
     {
         snprintf(line, sizeof(line), " (worst %+.1f yd over %.1f yd flat)", shape.worstRise, shape.worstRiseFlat);
@@ -168,7 +179,7 @@ bool HandleRepathLink(ChatHandler* handler, char const* args)
     snprintf(head, sizeof(head), "link %u [%s] -> %u [%s], map %u, planned as %s; old distance %.0f", fromId, from->getName().c_str(),
         toId, to->getName().c_str(), mapId, asBot->GetName(), oldDistance);
     Say(handler, head);
-    Say(handler, Describe("old", Shape(oldPath, endPos), oldComplete));
+    Say(handler, Describe("old", Shape(oldPath, *from->getPosition(), endPos), oldComplete));
 
     // The navmesh walk from the start node, as TravelNode::buildPath begins it, but without its
     // fall-backs: when the forward walk fails, buildPath takes the reverse link's stored path,
@@ -176,7 +187,7 @@ bool HandleRepathLink(ChatHandler* handler, char const* args)
     ai::WorldPosition const startPos = *from->getPosition();
     std::vector<ai::WorldPosition> const newPath = endPos.GetPathFromPath({ startPos }, asBot);
     bool const newComplete = newPath.size() >= 2 && endPos.isPathTo(newPath);
-    PathShape const newShape = Shape(newPath, endPos);
+    PathShape const newShape = Shape(newPath, startPos, endPos);
     if (newComplete)
     {
         path->setPath(newPath);
