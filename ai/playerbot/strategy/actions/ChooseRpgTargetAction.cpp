@@ -429,7 +429,7 @@ std::vector<ChooseRpgTargetAction::RpgRelevanceNode> ChooseRpgTargetAction::Buil
             if (relevance > 2.0f)
                 continue;
 
-            RpgRelevanceNode node{ trigger, relevance, false, false, std::string(), triggerNode->GetName() };
+            RpgRelevanceNode node{ trigger, relevance, false, nullptr, triggerNode->GetName() };
 
             NextAction** nextActions = triggerNode->GetHandlers();
             for (int32 i = 0; i < NextAction::size(nextActions); i++)
@@ -440,10 +440,7 @@ std::vector<ChooseRpgTargetAction::RpgRelevanceNode> ChooseRpgTargetAction::Buil
                     node.isRpg = true;
 
                 if (RpgSubAction* subAction = dynamic_cast<RpgSubAction*>(action))
-                {
-                    node.hasSubAction = true;
-                    node.subActionName = subAction->GetRpgActionName();
-                }
+                    node.lastSubAction = subAction;
             }
             NextAction::destroy(nextActions);
 
@@ -475,8 +472,9 @@ float ChooseRpgTargetAction::getMaxRelevanceCached(GuidPosition guidP, std::vect
         if (!node.trigger->IsActive())
             continue;
 
-        if (node.hasSubAction)
-            rgpActionReason[guidP] = node.subActionName;
+        // Asked here, with the candidate as rpg target, as the old path did.
+        if (node.lastSubAction)
+            rgpActionReason[guidP] = node.lastSubAction->GetRpgActionName();
 
         if (node.isRpg)
         {

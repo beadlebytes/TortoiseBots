@@ -54,7 +54,6 @@ class BuildMatchesOldTest(unittest.TestCase):
                      "triggerNode->GetHandlers();",
                      "dynamic_cast<RpgEnabled*>(action)",
                      "dynamic_cast<RpgSubAction*>(action)",
-                     "GetRpgActionName()",
                      "NextAction::destroy(nextActions);"):
             self.assertIn(line, OLD, line)
             self.assertIn(line, BUILD, line)
@@ -90,14 +89,20 @@ class CachedPassMatchesOldTest(unittest.TestCase):
 
     def test_same_reason_rules(self):
         self.assertIn("rgpActionReason[guidP] = subAction->GetRpgActionName();", OLD)
-        self.assertIn("if (node.hasSubAction) rgpActionReason[guidP] = node.subActionName;", squash(CACHED))
+        self.assertIn("if (node.lastSubAction) rgpActionReason[guidP] = node.lastSubAction->GetRpgActionName();",
+                      squash(CACHED))
+        # The name is asked after the candidate is the rpg target (the craft sub action reads it).
+        self.assertLess(CACHED.index('SET_AI_VALUE(GuidPosition, "rpg target", guidP);'),
+                        CACHED.index("GetRpgActionName()"))
         self.assertIn("if (node.isRpg) { maxRelevance = node.relevance; if (rgpActionReason[guidP].empty()) "
                       "rgpActionReason[guidP] = node.triggerName; }", squash(CACHED))
         self.assertIn("rgpActionReason[guidP] = triggerNode->GetName();", OLD)
 
     def test_last_sub_action_wins_like_the_old_loop(self):
         # The old loop overwrote the reason for every sub action; the node keeps the last.
-        self.assertIn("node.subActionName = subAction->GetRpgActionName();", BUILD)
+        self.assertIn("node.lastSubAction = subAction;", BUILD)
+        # Never named at build time: a name can depend on the rpg target (crafting at/near).
+        self.assertNotIn("GetRpgActionName", BUILD)
 
     def test_swaps_and_restores_rpg_target_and_same_scale(self):
         for line in ('GuidPosition currentRpgTarget = AI_VALUE(GuidPosition, "rpg target");',

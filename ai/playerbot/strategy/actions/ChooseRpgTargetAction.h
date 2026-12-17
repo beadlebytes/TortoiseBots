@@ -7,6 +7,8 @@
 
 namespace ai
 {
+    class RpgSubAction;
+
     class ChooseRpgTargetAction : public Action {
     public:
         ChooseRpgTargetAction(PlayerbotAI* ai, std::string name = "choose rpg target") : Action(ai, name) {}
@@ -31,8 +33,9 @@ namespace ai
             Trigger* trigger;
             float relevance;            // the node's first relevance
             bool isRpg;                 // a handler is an RpgEnabled action
-            bool hasSubAction;          // a handler is an RpgSubAction...
-            std::string subActionName;  // ...and this is the last one's GetRpgActionName
+            // The last handler that is an RpgSubAction (context-owned, lives as long as the AI).
+            // Its GetRpgActionName is asked per target: the craft one reads the rpg target.
+            RpgSubAction* lastSubAction;
             std::string triggerName;
         };
         std::vector<RpgRelevanceNode> BuildRpgRelevanceNodes();
