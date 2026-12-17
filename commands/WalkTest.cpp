@@ -505,8 +505,57 @@ namespace
     // the bots on the hilltop over them): the raw core path from the bot to B is NORMAL but ends off B, apart
     // in the plane or well above it. Asked only as a test is about to fail.
     char const* const kIslandWhy = "refused: B is on a navmesh island the walkable mesh does not reach";
+    // A on a navmesh island of its own (Ironforge, 2026-12-17: Innkeeper Firebrew stands behind the bar on a
+    // mesh piece the inn floor does not reach, so the on-mesh test above passes and 48 of 141 IF tests hopped
+    // at A). Trapped: the path from A to B is not NORMAL and ends within kTrappedYd of A while B lies farther
+    // than kTrappedMinBYd. Then the nearest start on a ring of 4-20 yd round A, within 8 yd of its height, whose
+    // path to B is NORMAL is taken instead, and logged. A long trip whose path is only cut by its length ends
+    // far from A and is left alone. At most 60 path searches, only for a trapped A.
+    constexpr float kTrappedYd = 12.0f;
+    constexpr float kTrappedMinBYd = 30.0f;
+    void LeaveStartIsland(Test const& test, ::Player* bot, WorldPosition const& here)
+    {
+        Pair const& pair = test.pair;
+        Vector3 const b(pair.bx, pair.by, pair.bz);
+        float const toB = std::sqrt((here.getX() - pair.bx) * (here.getX() - pair.bx) + (here.getY() - pair.by) * (here.getY() - pair.by));
+        if (toB < kTrappedMinBYd)
+            return;
+        {
+            PathFinder probe(bot);
+            probe.calculate(Vector3(here.getX(), here.getY(), here.getZ()), b, false);
+            if (probe.getPathType() & PATHFIND_NORMAL)
+                return;
+            PointsArray const& path = probe.getPath();
+            if (!path.empty())
+            {
+                Vector3 const& last = path.back();
+                if (std::sqrt((last.x - here.getX()) * (last.x - here.getX()) + (last.y - here.getY()) * (last.y - here.getY())) > kTrappedYd)
+                    return;
+            }
+        }
+        for (float ring : { 4.0f, 8.0f, 12.0f, 16.0f, 20.0f })
+            for (int i = 0; i < 12; ++i)
+            {
+                float const angle = i * (2.0f * float(M_PI) / 12.0f);
+                WorldPosition start(here.GetMapId(), here.getX() + ring * std::cos(angle), here.getY() + ring * std::sin(angle), here.getZ());
+                if (!start.ClosestCorrectPoint(4.0f, 6.0f, bot->GetInstanceId()) || std::abs(start.getZ() - here.getZ()) > 8.0f)
+                    continue;
+                PathFinder probe(bot);
+                probe.calculate(Vector3(start.getX(), start.getY(), start.getZ()), b, false);
+                if (!(probe.getPathType() & PATHFIND_NORMAL))
+                    continue;
+                sLog.outString("TRAVELWALKTEST A left its mesh island zone=[%s] label=[%s]: from (%.1f %.1f %.1f) to (%.1f %.1f %.1f), %.1f yd bot=%s",
+                    pair.zone.c_str(), pair.label.c_str(), here.getX(), here.getY(), here.getZ(), start.getX(), start.getY(), start.getZ(),
+                    here.distance(start), test.botName.c_str());
+                bot->NearTeleportTo(start.getX(), start.getY(), start.getZ() + 0.5f, bot->GetOrientation());
+                return;
+            }
+        sLog.outString("TRAVELWALKTEST A on a mesh island zone=[%s] label=[%s]: no start within 20 yd of (%.1f %.1f %.1f) reaches B bot=%s",
+            pair.zone.c_str(), pair.label.c_str(), here.getX(), here.getY(), here.getZ(), test.botName.c_str());
+    }
+
     // At A, a bot off the walkable mesh is put on it (see the landing): ground within 4 yd, the floor at
-    // or under its feet before one above. Already on the mesh: left as it is.
+    // or under its feet before one above. Already on the mesh: left as it is, unless that piece is an island (LeaveStartIsland).
     void SettleOntoMesh(Test const& test, ::Player* bot)
     {
         // Not in water: the mesh takes no water polys, so a swim or dive A would be moved onto the bed or the
@@ -522,7 +571,10 @@ namespace
             return;
         WorldPosition onMesh = here;
         if (onMesh.ClosestCorrectPoint(0.5f, 1.5f, bot->GetInstanceId()) && here.distance(onMesh) < 1.5f)
+        {
+            LeaveStartIsland(test, bot, here);
             return;
+        }
         WorldPosition floor(here.GetMapId(), here.getX(), here.getY(), here.getZ() - 2.5f);
         if (!floor.ClosestCorrectPoint(4.0f, 3.0f, bot->GetInstanceId()))
         {
