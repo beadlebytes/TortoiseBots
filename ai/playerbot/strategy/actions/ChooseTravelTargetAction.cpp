@@ -1550,8 +1550,11 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     // refused here instead of judged on the straight line; the move plan has nothing to walk but
     // its 8-leg direct try, which reached the target 1 time in 469 (think A/B 3, both sides).
     static std::atomic<uint32> farNoRouteRefused{ 0 };
-    bool const farNoRoute = TravelRouteCheckFarNoRoute() && nodesEmpty && start.getMapId() == position->getMapId() &&
+    // farCandidate: what the switch would refuse, whether it is on or not (the shadow counts it
+    // on both sides of an A/B; wow review of 8502a5840).
+    bool const farCandidate = nodesEmpty && start.getMapId() == position->getMapId() &&
         start.sqDistance(*position) > kFarNoRouteYd * kFarNoRouteYd;
+    bool const farNoRoute = TravelRouteCheckFarNoRoute() && farCandidate;
     bool ok;
     if (farNoRoute)
     {
@@ -1591,13 +1594,14 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     // A far refusal whose full plan is the hearthstone route (it starts at the temporary "Bot Pos"
     // node, read before RouteVerdict frees it): a target hearth plus nodes might reach (wow review
     // of 59d08ee94). If this share is not small, exempt a ready hearthstone or route from the bind.
-    static std::atomic<uint32> farRefusedSampled{ 0 }, farRefusedHearth{ 0 };
-    if (farNoRoute)
+    // Counted on farCandidate, so a run with the switch off reports the would-be share too.
+    static std::atomic<uint32> farCandSampled{ 0 }, farCandHearth{ 0 };
+    if (farCandidate)
     {
-        farRefusedSampled.fetch_add(1, std::memory_order_relaxed);
+        farCandSampled.fetch_add(1, std::memory_order_relaxed);
         if (!fullEmpty && !full.getNodes().empty() && full.getNodes().front() &&
             full.getNodes().front()->getName() == "Bot Pos")
-            farRefusedHearth.fetch_add(1, std::memory_order_relaxed);
+            farCandHearth.fetch_add(1, std::memory_order_relaxed);
     }
     std::string fullBlocker;
     bool const fullOk = RouteVerdict(bot, start, position, full, fullBlocker, avoidTowns);
@@ -1630,13 +1634,13 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
             stricterFullEmpty.load(std::memory_order_relaxed), TravelRouteCheckStartWalk() ? 1 : 0,
             walksAsked.load(std::memory_order_relaxed), walksSkipped.load(std::memory_order_relaxed),
             walksAllFailed.load(std::memory_order_relaxed));
-        sLog.outBasic("ROUTECHECK walks passAt=%u/%u/%u/%u/%u budget=%u budgetStops=%u farNoRoute=%d farNoRouteRefused=%u farRefusedSampled=%u farRefusedHearth=%u",
+        sLog.outBasic("ROUTECHECK walks passAt=%u/%u/%u/%u/%u budget=%u budgetStops=%u farNoRoute=%d farNoRouteRefused=%u farCandSampled=%u farCandHearth=%u",
             walkPassAt[0].load(std::memory_order_relaxed), walkPassAt[1].load(std::memory_order_relaxed),
             walkPassAt[2].load(std::memory_order_relaxed), walkPassAt[3].load(std::memory_order_relaxed),
             walkPassAt[4].load(std::memory_order_relaxed), TravelRouteCheckStartWalkBudget(),
             walkBudgetStops.load(std::memory_order_relaxed), TravelRouteCheckFarNoRoute() ? 1 : 0,
-            farNoRouteRefused.load(std::memory_order_relaxed), farRefusedSampled.load(std::memory_order_relaxed),
-            farRefusedHearth.load(std::memory_order_relaxed));
+            farNoRouteRefused.load(std::memory_order_relaxed), farCandSampled.load(std::memory_order_relaxed),
+            farCandHearth.load(std::memory_order_relaxed));
     }
     return ok;
 }

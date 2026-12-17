@@ -199,8 +199,9 @@ class FarNoRouteTest(unittest.TestCase):
     CHECK = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
 
     def test_refuses_only_far_same_map_empty(self):
-        gate = ("bool const farNoRoute = TravelRouteCheckFarNoRoute() && nodesEmpty && start.getMapId() == position->getMapId() &&\n"
-                "        start.sqDistance(*position) > kFarNoRouteYd * kFarNoRouteYd;")
+        gate = ("bool const farCandidate = nodesEmpty && start.getMapId() == position->getMapId() &&\n"
+                "        start.sqDistance(*position) > kFarNoRouteYd * kFarNoRouteYd;\n"
+                "    bool const farNoRoute = TravelRouteCheckFarNoRoute() && farCandidate;")
         self.assertIn(gate, self.CHECK)
         self.assertIn("constexpr float kFarNoRouteYd = 3000.0f;", CHOOSE)
         refuse = self.CHECK[self.CHECK.index("if (farNoRoute)"):self.CHECK.index("else\n        ok = RouteVerdict(")]
@@ -235,8 +236,10 @@ class FarNoRouteTest(unittest.TestCase):
         shadow = self.CHECK[self.CHECK.index("bool const fullEmpty = full.isEmpty();"):]
         hearth = shadow.index('full.getNodes().front()->getName() == "Bot Pos"')
         self.assertLess(hearth, shadow.index("RouteVerdict(bot, start, position, full, fullBlocker, avoidTowns)"))
-        self.assertIn("farRefusedHearth.fetch_add(1, std::memory_order_relaxed);", shadow)
-        self.assertIn("farRefusedSampled=%u farRefusedHearth=%u", self.CHECK)
+        self.assertIn("farCandHearth.fetch_add(1, std::memory_order_relaxed);", shadow)
+        self.assertIn("farCandSampled=%u farCandHearth=%u", self.CHECK)
+        # Counted whether the switch is on or not (wow review of 8502a5840).
+        self.assertIn("if (farCandidate)\n    {\n        farCandSampled.fetch_add(1, std::memory_order_relaxed);", shadow)
 
     def test_documented_off(self):
         self.assertIn("# %s = 0" % FAR_KEY, CONF)
