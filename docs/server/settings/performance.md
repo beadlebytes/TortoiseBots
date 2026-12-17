@@ -280,7 +280,18 @@ When a bot picks a travel destination, each new candidate's route is checked for
 
 With `1` the check takes the same nearest five start and end nodes in the same order, and the first pair the node search joins is the route; no navmesh walk is asked. The verdict can differ when an end node's walk to the target would have failed: the check then judges the node route instead of the straight line. The route the bot then walks is planned as before. `BOTPROF` shows the check as `route nodes only`.
 
-With `2` the check works as with `1`, and one check in 20 also runs the old full check for the same candidate, only to compare. Whenever the two verdicts differ, a `ROUTECHECK differ` line names the bot, both places, the distance, each route (empty or not) and verdict, how far the node route's last node is from the target (`tailYd`), and each blocker. Every 25 samples a `ROUTECHECK summary` line gives the totals: `sampled`, `differ`, `looser` (nodes-only passed what the full check refused), `looserFullEmpty` (of those, the full route was empty, so the old check judged the straight line the bot then walks) and `stricter`.
+With `2` the check works as with `1`, and one check in 20 also runs the old full check for the same candidate, only to compare. Whenever the two verdicts differ, a `ROUTECHECK differ` line names the bot, both places, the distance, each route (empty or not) and verdict, how far the node route's last node is from the target (`tailYd`), and each blocker. Every 25 samples a `ROUTECHECK summary` line gives the totals: `sampled`, `differ`, `looser` (nodes-only passed what the full check refused), `looserFullEmpty` (of those, the full route was empty, so the old check judged the straight line the bot then walks), `stricter`, `stricterFullEmpty` (stricter verdicts where the full route was empty: every end node's walk to the target failed, so the old check judged the straight line; the target itself cannot be walked to from the nodes), `startWalk` (whether `TravelRouteCheckStartWalk` is on) and that check's counts over all checks: `walksAsked`, `walksSkipped` (joined pairs passed over for their start node) and `walksAllFailed` (checks where no start node could be walked to, which judge the first joined route as before).
+
+</details>
+
+### `AiPlayerbot.TravelRouteCheckStartWalk`
+Makes the nodes-only route-safety check (`TravelRouteCheckNodesOnly` 1 or 2) pass over a start node the bot cannot walk to, as the full route planner does. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+The full planner takes a joined start and end node pair only when the bot can walk to the start node; nodes-only took the first joined pair. In the A/B of 2026-12-17, 7 of 31 stricter verdicts were a node route through a start node the bot could not reach (a level-16 bot in Coldridge Valley refused six destinations for a route through Northwind). With `1` the check asks the walk to each start node once per check, from the same kept walks the planner uses (by bot spot and node, to a tenth of a yard), and skips a pair whose start node fails, and that start node for the rest of the check. The end walks (up to about 100 ms each) are still not asked. If no start node can be walked to, the first joined route is judged as before. `BOTPROF` shows a walk not found in the kept walks as `route nodes only start walk asked`. No effect when `TravelRouteCheckNodesOnly` is `0`.
 
 </details>
 

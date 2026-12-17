@@ -37,8 +37,8 @@ FULL_ROUTE = body(strip_comments(NODE),
 
 class NodeRouteTest(unittest.TestCase):
     def test_declared(self):
-        self.assertIn("TravelNodeRoute getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr);",
-                      NODE_H)
+        self.assertIn("TravelNodeRoute getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr,\n"
+                      "            bool checkStartWalk = false, StartWalkStats* startWalkStats = nullptr);", NODE_H)
 
     def test_never_asks_the_navmesh(self):
         for call in ("GetPathTo", "getPathTo", "PathFinder", "setAtWaterSurface", "isPathTo", "cropPathTo",
@@ -62,10 +62,81 @@ class NodeRouteTest(unittest.TestCase):
         self.assertIn("endMap->IsDungeon()", NODE_ROUTE)
 
     def test_first_joined_pair_wins(self):
-        self.assertIn("if (transportEntry || !route.isEmpty())\n                return route;", NODE_ROUTE)
+        self.assertIn("if (transportEntry)\n                return route;", NODE_ROUTE)
+        self.assertIn("if (!checkStartWalk)\n                    return route;", NODE_ROUTE)
 
     def test_profiled(self):
         self.assertIn('"route nodes only"', NODE_ROUTE)
+
+
+START_WALK = body(strip_comments(NODE), "bool StartWalkReaches(")
+START_KEY = "AiPlayerbot.TravelRouteCheckStartWalk"
+
+
+class StartWalkTest(unittest.TestCase):
+    """TravelRouteCheckStartWalk: nodes-only passes over a start node the bot cannot walk to."""
+
+    def test_off_keeps_first_joined_pair(self):
+        # Off: the start walk is never asked, the first joined route returns.
+        joined = NODE_ROUTE[NODE_ROUTE.index("if (!route.isEmpty())"):]
+        self.assertLess(joined.index("if (!checkStartWalk)\n                    return route;"),
+                        joined.index("StartWalkReaches("))
+        self.assertIn("bool checkStartWalk, StartWalkStats* startWalkStats)", NODE)
+
+    def test_bad_start_node_skipped_for_rest_of_call(self):
+        self.assertIn("std::unordered_map<TravelNode*, bool> startWalkOk;", NODE_ROUTE)
+        skip = NODE_ROUTE.index("if (walked != startWalkOk.end() && !walked->second)\n                    continue;")
+        reach = NODE_ROUTE.index("auto const known = knownReach.find(startNode);")
+        self.assertLess(skip, reach)  # as getRoute: badStartNodes before the known-reach skip
+        self.assertEqual(NODE_ROUTE.count("StartWalkReaches(startPos, startNode, unit)"), 1)
+
+    def test_all_failed_returns_first_joined(self):
+        self.assertIn("firstJoined = route;", NODE_ROUTE)
+        tail = NODE_ROUTE[NODE_ROUTE.rindex("if (haveFirstJoined)"):]
+        self.assertIn("++startWalkStats->allFailed;", tail)
+        self.assertIn("return firstJoined;", tail)
+        # Temp nodes of routes not handed back are freed.
+        self.assertIn("firstJoined.cleanTempNodes();", NODE_ROUTE)
+        self.assertIn("route.cleanTempNodes();", NODE_ROUTE)
+
+    def test_walk_is_asked_as_get_route_asks_it(self):
+        for line in ("maxStartDistance = startNode->IsTransport() ? 20.0f : TRAVEL_WALK_LEG_REACH_YD;",
+                     "EndWalkMemoKey const startKey = MakeEndWalkMemoKey(startPos, startNodePosition);",
+                     "auto found = StartWalkMemo().find(startKey);",
+                     "if (StartWalkMemo().size() >= kEndWalkMemoMax)",
+                     "StartWalkMemo()[startKey] = ",
+                     "std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());"):
+            self.assertIn(line, START_WALK, line)
+            self.assertIn(line, FULL_ROUTE, line)
+        self.assertIn("path = startPos.GetPathTo(startNodePosition, unit);", START_WALK)
+        self.assertIn("startNodePosition.isPathTo(path, maxStartDistance)", START_WALK)
+        self.assertIn("setAtWaterSurface()", START_WALK)
+        self.assertIn('"route nodes only start walk asked"', START_WALK)
+        # The same memo gate as getRoute's start walk.
+        gate = ("unit && unit->GetMapId() == startPos.getMapId() && !unit->IsFlying() &&\n"
+                "        !unit->IsTaxiFlying() && !unit->GetTransport() && !unit->HasUnitState(UNIT_STAT_IGNORE_PATHFINDING);")
+        self.assertIn(gate, START_WALK)
+
+    def test_switch_read_at_use_site_default_off(self):
+        reader = body(strip_comments(CHOOSE), "static bool TravelRouteCheckStartWalk()")
+        self.assertIn('FindConfigEntries("TravelRouteCheckStartWalk")', reader)
+        self.assertIn('sConfig.GetStringDefault("%s", "0")' % START_KEY, reader)
+        self.assertIn("static bool const on", reader)
+        self.assertNotIn("TravelRouteCheckStartWalk", CONFIG_H)
+        check = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
+        self.assertIn("sTravelNodeMap.getNodeRoute(start, *position, bot, TravelRouteCheckStartWalk(), &walkStats)", check)
+
+    def test_summary_counts(self):
+        check = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
+        self.assertIn("else if (fullEmpty)\n            stricterFullEmpty.fetch_add(1, std::memory_order_relaxed);", check)
+        for name in ("stricterFullEmpty=%u", "startWalk=%d", "walksAsked=%u", "walksSkipped=%u", "walksAllFailed=%u"):
+            self.assertIn(name, check)
+
+    def test_documented_off(self):
+        self.assertIn("# %s = 0" % START_KEY, CONF)
+        section = DOCS[DOCS.index("### `%s`" % START_KEY):]
+        self.assertIn("**Default:** `0` (off)", section)
+        self.assertIn("route nodes only start walk asked", section)
 
 
 class SwitchTest(unittest.TestCase):

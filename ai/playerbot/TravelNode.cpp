@@ -2422,6 +2422,60 @@ EndWalkMemoKey MakeEndWalkMemoKey(WorldPosition const& from, WorldPosition const
     return EndWalkMemoKey{ to.getMapId(), { tenth(from.getX()), tenth(from.getY()), tenth(from.getZ()) },
         { tenth(to.getX()), tenth(to.getY()), tenth(to.getZ()) } };
 }
+
+// Whether the bot can walk from startPos to a route's first node, asked as getRoute asks it when it
+// has no direct path to crop (the route-safety check never has one): the kept walk first, else the
+// navmesh (and kept, by the same rule), then once more from or to the water surface. Same reach as
+// getRoute (20 yd to a transport node, else TRAVEL_WALK_LEG_REACH_YD). For getNodeRoute's
+// checkStartWalk; getRoute keeps its own copy, which also hands the path on.
+bool StartWalkReaches(WorldPosition const& startPos, TravelNode* startNode, Unit* unit)
+{
+    WorldPosition const startNodePosition = *startNode->getPosition();
+    float const maxStartDistance = startNode->IsTransport() ? 20.0f : TRAVEL_WALK_LEG_REACH_YD;
+    TravelPlanSnapshot const* const snap = TravelPlanSnapshot::For(unit);
+
+    EndWalkMemoKey const startKey = MakeEndWalkMemoKey(startPos, startNodePosition);
+    bool const startMemoUsable = snap ? snap->mapId == startPos.getMapId() && !snap->ignorePathfinding :
+        unit && unit->GetMapId() == startPos.getMapId() && !unit->IsFlying() &&
+        !unit->IsTaxiFlying() && !unit->GetTransport() && !unit->HasUnitState(UNIT_STAT_IGNORE_PATHFINDING);
+    std::vector<WorldPosition> path;
+    bool memoHit = false;
+    if (startMemoUsable)
+    {
+        std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
+        auto found = StartWalkMemo().find(startKey);
+        if (found != StartWalkMemo().end())
+        {
+            path = found->second;
+            memoHit = true;
+        }
+    }
+    if (!memoHit)
+    {
+        static uint16_t profAskSlot = 0;
+        ai::turnprof::SectionScope profAsk(profAskSlot, "route nodes only start walk asked");
+        path = startPos.GetPathTo(startNodePosition, unit);
+        if (startMemoUsable)
+        {
+            std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
+            if (StartWalkMemo().size() >= kEndWalkMemoMax)
+                StartWalkMemo().clear();
+            StartWalkMemo()[startKey] = path;
+        }
+    }
+    if (startNodePosition.isPathTo(path, maxStartDistance))
+        return true;
+
+    WorldPosition surfaceStart = startPos;
+    WorldPosition surfaceNode = startNodePosition;
+    bool moved = surfaceStart.setAtWaterSurface();
+    if (!moved)
+        moved = surfaceNode.setAtWaterSurface();
+    if (!moved)
+        return false;
+    path = surfaceStart.GetPathTo(surfaceNode, unit);
+    return surfaceNode.isPathTo(path, maxStartDistance);
+}
 } // namespace
 
 // The node part of getRoute (below) without its walks: getRoute asks the navmesh for the walk from
@@ -2431,7 +2485,19 @@ EndWalkMemoKey MakeEndWalkMemoKey(WorldPosition const& from, WorldPosition const
 // reads only the nodes, so it can skip them. Same node choice and order as getRoute; with no walk to
 // fail, the first pair the node search joins is the route. Nothing here touches the pathfinder or
 // the walk memos.
-TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit)
+//
+// checkStartWalk (AiPlayerbot.TravelRouteCheckStartWalk): getRoute takes a joined pair only when
+// the bot can walk to its start node, and nodes-only took the first joined pair whatever its start
+// node. In the A/B of 2026-12-17 that judged routes the bot would not take: 7 of the 31 stricter
+// ROUTECHECK verdicts were a full route that passed against a node route through another start node
+// (a level-16 bot in Coldridge Valley refused six destinations for a route through Northwind). With
+// it, a joined pair whose start node the bot cannot walk to is passed over, and that start node is
+// not tried again in this call, as getRoute's badStartNodes. The walk is the kept one (StartWalkMemo),
+// one per start node and bot spot, a few ms at most; the end walks (80-97 ms each) stay skipped. If
+// every joined pair failed its start walk, the first joined route is returned as before (getRoute
+// would try the hearthstone there; the check judges what it did without the walk).
+TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit,
+    bool checkStartWalk, StartWalkStats* startWalkStats)
 {
     if (m_nodes.empty())
         return TravelNodeRoute();
@@ -2458,12 +2524,25 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
     // outside it is not searched for again (not for a goal inside a dungeon).
     std::unordered_map<TravelNode*, std::unordered_set<TravelNode*>> knownReach;
 
+    // checkStartWalk: the start walk's answer per start node (this call only), and the first joined
+    // route, kept for the case where no start node can be walked to.
+    std::unordered_map<TravelNode*, bool> startWalkOk;
+    TravelNodeRoute firstJoined;
+    bool haveFirstJoined = false;
+
     for (auto& endNode : endNodes)
     {
         MapEntry const* endMap = endNode->getPosition()->getMapEntry();
         bool const useReach = !transportEntry && !(endMap && endMap->IsDungeon());
         for (auto& startNode : startNodes)
         {
+            if (checkStartWalk)
+            {
+                auto const walked = startWalkOk.find(startNode);
+                if (walked != startWalkOk.end() && !walked->second)
+                    continue;
+            }
+
             if (useReach)
             {
                 auto const known = knownReach.find(startNode);
@@ -2474,14 +2553,51 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
             std::unordered_set<TravelNode*> reachedNodes;
             TravelNodeRoute route = getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes);
 
-            if (transportEntry || !route.isEmpty())
+            // On a transport getRoute returns its first answer whatever the walks say; so does this.
+            if (transportEntry)
                 return route;
+
+            if (!route.isEmpty())
+            {
+                if (!checkStartWalk)
+                    return route;
+
+                auto walked = startWalkOk.find(startNode);
+                if (walked == startWalkOk.end())
+                {
+                    if (startWalkStats)
+                        ++startWalkStats->asked;
+                    walked = startWalkOk.emplace(startNode, StartWalkReaches(startPos, startNode, unit)).first;
+                }
+                if (walked->second)
+                {
+                    if (haveFirstJoined)
+                        firstJoined.cleanTempNodes();
+                    return route;
+                }
+                if (startWalkStats)
+                    ++startWalkStats->skipped;
+                if (!haveFirstJoined)
+                {
+                    firstJoined = route;
+                    haveFirstJoined = true;
+                }
+                else
+                    route.cleanTempNodes();
+                continue;
+            }
 
             if (!reachedNodes.empty())
                 knownReach[startNode] = std::move(reachedNodes);
         }
     }
 
+    if (haveFirstJoined)
+    {
+        if (startWalkStats)
+            ++startWalkStats->allFailed;
+        return firstJoined;
+    }
     return TravelNodeRoute();
 }
 

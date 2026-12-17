@@ -63,6 +63,13 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.TravelRouteCheckNodesOnly = 0
 
+# Nodes-only route check: pass over a start node the bot cannot walk to, as the
+# full route does (0 = off, 1 = on). Asks the walk to each of the five start nodes
+# once per check, from the kept walks; the end walks stay skipped. No effect when
+# TravelRouteCheckNodesOnly is 0. Read once; restart to change.
+# aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.TravelRouteCheckStartWalk = 0
+
 # Rpg target pick, trigger list built once (0 = off, 1 = on, 2 = on with a shadow
 # sample: one target in 20 also runs the old way twice and logs an RPGCACHE line
 # when relevance or reason differ, plus a summary every 50 whose differ should match

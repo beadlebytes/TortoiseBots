@@ -1368,6 +1368,24 @@ static int TravelRouteCheckMode()
     }();
     return mode;
 }
+// AiPlayerbot.TravelRouteCheckStartWalk (default 0): 1 = the nodes-only check (above, 1 or 2) passes
+// over a start node the bot cannot walk to, as the full route does (getNodeRoute's checkStartWalk).
+// Without it, 7 of the 31 stricter ROUTECHECK verdicts of 2026-12-17 judged a route through a start
+// node the bot would never take. Read once like the switch above; no effect when that one is 0.
+static bool TravelRouteCheckStartWalk()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckStartWalk"))
+            if (entry.first == "AiPlayerbot.TravelRouteCheckStartWalk")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckStartWalk", "0");
+        return !value.empty() && std::atoi(value.c_str()) > 0;
+    }();
+    return on;
+}
 constexpr uint32 kRouteCheckShadowEvery = 20;    // mode 2: one check in 20 also runs the full route
 constexpr uint32 kRouteCheckSummaryEvery = 25;   // mode 2: a ROUTECHECK summary line every 25 samples
 
@@ -1482,7 +1500,8 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
         return RouteVerdict(bot, start, position, route, blocker, avoidTowns);
     }
 
-    TravelNodeRoute route = sTravelNodeMap.getNodeRoute(start, *position, bot);
+    TravelNodeMap::StartWalkStats walkStats;
+    TravelNodeRoute route = sTravelNodeMap.getNodeRoute(start, *position, bot, TravelRouteCheckStartWalk(), &walkStats);
     bool const nodesEmpty = route.isEmpty();
     float tailYd = -1.0f;
     if (!nodesEmpty && !route.getNodes().empty() && route.getNodes().back())
@@ -1496,6 +1515,12 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     // GuildOrderSources calls SharedRouteIsSurvivable too, so the counters are atomic. The sample and
     // the summary are decided from fetch_add's own result, so one thread takes each of them.
     static std::atomic<uint32> checks{ 0 }, sampled{ 0 }, differ{ 0 }, looser{ 0 }, looserFullEmpty{ 0 };
+    // Stricter verdicts against a full route that came back empty (all its end walks failed, so
+    // the old check judged the straight line), and the start-walk check's own counts over all checks.
+    static std::atomic<uint32> stricterFullEmpty{ 0 }, walksAsked{ 0 }, walksSkipped{ 0 }, walksAllFailed{ 0 };
+    walksAsked.fetch_add(walkStats.asked, std::memory_order_relaxed);
+    walksSkipped.fetch_add(walkStats.skipped, std::memory_order_relaxed);
+    walksAllFailed.fetch_add(walkStats.allFailed, std::memory_order_relaxed);
     if ((checks.fetch_add(1, std::memory_order_relaxed) + 1) % kRouteCheckShadowEvery != 0)
         return ok;
     uint32 const sample = sampled.fetch_add(1, std::memory_order_relaxed) + 1;
@@ -1513,6 +1538,8 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
             if (fullEmpty)
                 looserFullEmpty.fetch_add(1, std::memory_order_relaxed);
         }
+        else if (fullEmpty)
+            stricterFullEmpty.fetch_add(1, std::memory_order_relaxed);
         sLog.outBasic("ROUTECHECK differ bot=%s level=%u map=%u from=%.0f,%.0f to=%.0f,%.0f dist=%.0f nodes=%s/%s full=%s/%s tailYd=%.0f nodesBlocker='%s' fullBlocker='%s'",
             bot->GetName(), bot->GetLevel(), start.getMapId(), start.getX(), start.getY(), position->getX(), position->getY(),
             start.distance(*position), nodesEmpty ? "empty" : "route", ok ? "pass" : "fail",
@@ -1523,11 +1550,14 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     {
         uint32 const differNow = differ.load(std::memory_order_relaxed);
         uint32 const looserNow = looser.load(std::memory_order_relaxed);
-        sLog.outBasic("ROUTECHECK summary checks=%u sampled=%u differ=%u looser=%u looserFullEmpty=%u stricter=%u",
+        sLog.outBasic("ROUTECHECK summary checks=%u sampled=%u differ=%u looser=%u looserFullEmpty=%u stricter=%u stricterFullEmpty=%u startWalk=%d walksAsked=%u walksSkipped=%u walksAllFailed=%u",
             checks.load(std::memory_order_relaxed), sample, differNow, looserNow,
             looserFullEmpty.load(std::memory_order_relaxed),
             // Relaxed loads from other threads can see looser ahead of differ; don't wrap.
-            differNow >= looserNow ? differNow - looserNow : 0u);
+            differNow >= looserNow ? differNow - looserNow : 0u,
+            stricterFullEmpty.load(std::memory_order_relaxed), TravelRouteCheckStartWalk() ? 1 : 0,
+            walksAsked.load(std::memory_order_relaxed), walksSkipped.load(std::memory_order_relaxed),
+            walksAllFailed.load(std::memory_order_relaxed));
     }
     return ok;
 }

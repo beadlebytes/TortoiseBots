@@ -584,8 +584,13 @@ namespace ai
         // the same order, and the first pair the node search joins wins. No navmesh walk to the
         // first node or from the last one, and no water-surface probe, so it never asks the
         // pathfinder. For callers that only read the nodes (the route-safety check in the
-        // travel pick, AiPlayerbot.TravelRouteCheckNodesOnly).
-        TravelNodeRoute getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr);
+        // travel pick, AiPlayerbot.TravelRouteCheckNodesOnly). With checkStartWalk, a start node
+        // the bot cannot walk to is passed over as getRoute passes it over (the same kept walk,
+        // StartWalkMemo, so a pick asks each of its five start nodes once); the end walks are
+        // still skipped. Counts what it did in startWalkStats when given (route check summary).
+        struct StartWalkStats { uint32 asked = 0; uint32 skipped = 0; uint32 allFailed = 0; };
+        TravelNodeRoute getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr,
+            bool checkStartWalk = false, StartWalkStats* startWalkStats = nullptr);
 
         //Find the full path between those locations
         static TravelPath getFullPath(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr);
