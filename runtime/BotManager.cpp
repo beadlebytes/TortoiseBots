@@ -1082,7 +1082,12 @@ void BotManager::SweepAbandonedInstanceBots(uint32_t diff)
         facts.inWorldLifecycle = rec.lifecycle == BotLifecycle::InWorld;
         facts.hired = HireLifecycle::Instance().IsHired(rec.characterGuid);
         facts.pinned = sRandomBotFacade.IsPinnedBot(key);
-        facts.dungeonCrew = BotActivityLeaseManager::Instance().GetActivity(key) == BotActivity::Dungeon;
+        // A bot of a commanded group counts as crew too, as in the orphaned-group sweep below: a
+        // server-owned run (.bot run system) takes no Dungeon lease, so its bot-only party was
+        // "abandoned" here and evacuated mid-pull (Deadmines 2026-12-17 13:18: the tank sent
+        // home, the group disbanded, the run unbound). The binding's own release ends it.
+        facts.dungeonCrew = BotActivityLeaseManager::Instance().GetActivity(key) == BotActivity::Dungeon ||
+            (p && BotCommands::IsInCommandedGroup(p));
         facts.groupHasRealPlayer = p && GroupHasRealPlayer(p);
         facts.hasMaster = !rec.masterGuid.IsEmpty();
         if (facts.hasMaster && p)
