@@ -520,9 +520,10 @@ namespace
             return false;
         Vector3 const& last = path.back();
         float const gap2d = std::sqrt((last.x - pair.bx) * (last.x - pair.bx) + (last.y - pair.by) * (last.y - pair.by));
-        bool const meshAnswer = (probe.getPathType() & (PATHFIND_NORMAL | PATHFIND_INCOMPLETE)) != 0 &&
-            !(probe.getPathType() & PATHFIND_NOPATH);
-        return ai::PathEndsOffNavIsland(meshAnswer, gap2d, last.z - pair.bz);
+        uint32 const type = probe.getPathType();
+        if (type & PATHFIND_NOPATH)
+            return false;
+        return ai::NavIslandFromStart((type & PATHFIND_NORMAL) != 0, (type & PATHFIND_INCOMPLETE) != 0, gap2d, last.z - pair.bz);
     }
 
     void Finish(Run& run, Test& test, ::Player* bot, char const* result, char const* why)
@@ -777,13 +778,19 @@ namespace
             // terrain found is the floor to land on; never one above the bot (a roof or ledge, an island one
             // level up; wow review).
             {
-                WorldPosition floor(here.GetMapId(), x, y, bot->GetPositionZ());
-                if (floor.isMmapLoaded(bot->GetInstanceId()) && floor.ClosestCorrectPoint(5.0f, 40.0f, bot->GetInstanceId()) &&
-                    floor.getZ() > z + 5.0f && floor.getZ() <= bot->GetPositionZ() + 3.0f)
+                // 5 yd around the hop point first, then 15: a hop into a Stormwind canal (rerun 2026-12-16) has
+                // no ground within 5 yd, only water, and the banks lie 8-12 yd off.
+                for (float const reach : { 5.0f, 15.0f })
                 {
-                    x = floor.getX();
-                    y = floor.getY();
-                    z = floor.getZ();
+                    WorldPosition floor(here.GetMapId(), x, y, bot->GetPositionZ());
+                    if (floor.isMmapLoaded(bot->GetInstanceId()) && floor.ClosestCorrectPoint(reach, 40.0f, bot->GetInstanceId()) &&
+                        floor.getZ() > z + 5.0f && floor.getZ() <= bot->GetPositionZ() + 3.0f)
+                    {
+                        x = floor.getX();
+                        y = floor.getY();
+                        z = floor.getZ();
+                        break;
+                    }
                 }
             }
             z += 0.5f;

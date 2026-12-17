@@ -58,6 +58,21 @@ namespace ai
         return normalPath && (lastGap2dYd > kNavIslandGapYd || lastAboveTargetYd > kNavIslandRiseYd);
     }
 
+    // The walk test asks from A, the walkable mesh a test starts from (rerun 2026-12-16: the hops had put
+    // the Hatecrest bots on the cave roof over B, an island of its own, so the bot's own path never
+    // matched). From A a NORMAL answer is judged as above; an INCOMPLETE one only when its last point gets
+    // within 30 yd of B in the plane: a partial path that ran out of search nodes or corridor polys ends
+    // somewhere along a long way, far from B, and is no island (wow review).
+    float const kNavIslandPartialNearYd = 30.0f;
+    inline bool NavIslandFromStart(bool normalPath, bool incompletePath, float lastGap2dYd, float lastAboveTargetYd)
+    {
+        if (normalPath)
+            return PathEndsOffNavIsland(true, lastGap2dYd, lastAboveTargetYd);
+        if (incompletePath && lastGap2dYd <= kNavIslandPartialNearYd)
+            return PathEndsOffNavIsland(true, lastGap2dYd, lastAboveTargetYd);
+        return false;
+    }
+
     // Whether a failed trip notes its point. NOPATH only for fishing and generic
     // rpg: it also comes from a start off the mesh or a smooth path past 256
     // points (0.5-2 km), from wherever the bot stood at the second retry, and a

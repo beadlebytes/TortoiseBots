@@ -19,6 +19,7 @@ using ai::NoteUnreachablePoint;
 using ai::PurposeRemembersUnreachablePoints;
 using ai::PathEndsOffNavIsland;
 using ai::ShouldNoteUnreachablePoint;
+using ai::NavIslandFromStart;
 
 int main()
 {
@@ -47,6 +48,14 @@ int main()
     CHECK(!PathEndsOffNavIsland(false, 55.0f, 0.0f));
     // At the limits: 10 yd in the plane and 5 yd above are still on the mesh.
     CHECK(!PathEndsOffNavIsland(true, 10.0f, 5.0f));
+
+    // From A (the walk test): NORMAL as before; INCOMPLETE only near B in the plane.
+    CHECK(NavIslandFromStart(true, false, 0.0f, 29.0f));
+    CHECK(NavIslandFromStart(false, true, 0.0f, 29.0f));   // Hatecrest from A: the roof over B
+    CHECK(NavIslandFromStart(false, true, 25.0f, 0.0f));   // an unlinked island 25 yd off
+    CHECK(!NavIslandFromStart(false, true, 200.0f, 0.0f)); // a long pair cut short 200 yd off B
+    CHECK(!NavIslandFromStart(false, true, 2.0f, -12.0f)); // mid-water B over the floor
+    CHECK(!NavIslandFromStart(false, false, 0.0f, 29.0f)); // neither NORMAL nor INCOMPLETE
 
     // What a failed trip notes: NOPATH for fishing and generic rpg only;
     // the island signature for those and for quest objectives and grind.
