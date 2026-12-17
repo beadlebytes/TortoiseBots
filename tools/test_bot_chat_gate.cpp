@@ -81,6 +81,8 @@ static void TestCopyGate()
     silent.ignoreAllChat = true;
     CHECK(!BotWantsChat(silent, kChatWhisper));
     CHECK(!BotWantsChat(silent, kChatRaid));
+    // Ours: an inactive bot still reads whispers while AiPlayerbot.PublicWhisper is on, nothing else.
+    CHECK(BotWantsChat(silent, kChatWhisper, true) && !BotWantsChat(silent, kChatRaid, true));
 
     BotChatGate silentAndOrders;
     silentAndOrders.ignoreAllChat = true;
