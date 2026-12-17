@@ -1,5 +1,6 @@
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <numeric>
 #include <queue>
 #include <unordered_set>
@@ -6696,7 +6697,7 @@ void TravelNodeMap::saveNodeStore(bool force)
     }
     if (sTravelLinksFloored)
     {
-        sLog.outError("Travel node store NOT saved: %u walk links were priced at the straight line between their nodes in memory at load (TravelLinkCostPolicy.h); saving would write those costs to the DB.", sTravelLinksFloored);
+        sLog.outError("Travel node store NOT saved: %u walk links were priced at the straight line between their nodes in memory at load (TravelLinkCostPolicy.h); saving would write those costs to the DB. Set AiPlayerbot.TravelLinkFloor = 0 and restart to save.", sTravelLinksFloored);
         return;
     }
 
@@ -6844,6 +6845,18 @@ void TravelNodeMap::loadNodeStore()
         auto result = WorldDatabase.PQuery("%s", query.c_str());
 
         uint32 flooredLinks = 0;
+        // AiPlayerbot.TravelLinkFloor (default 1; 0 = off, the stored costs as they are and the store can save
+        // again). Read here like TravelNavGraphArea, not as a PlayerbotAIConfig member.
+        bool linkFloor = true;
+        {
+            std::string value;
+            for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelLinkFloor"))
+                if (entry.first == "AiPlayerbot.TravelLinkFloor")
+                    value = entry.second;
+            if (value.empty())
+                value = sConfig.GetStringDefault("AiPlayerbot.TravelLinkFloor", "1");
+            linkFloor = !value.empty() && std::atoi(value.c_str()) != 0;
+        }
         if (result)
         {
             BarGoLink bar(result->GetRowCount());
@@ -6866,7 +6879,7 @@ void TravelNodeMap::loadNodeStore()
                     WorldPosition const* from = startNode->getPosition();
                     WorldPosition const* to = endNode->getPosition();
                     bool const sameMap = from->getMapId() == to->getMapId();
-                    float const floored = ai::TravelLinkFloorDistance(fields[2].GetUInt8() == (uint8)TravelNodePathType::walk, sameMap,
+                    float const floored = !linkFloor ? linkDistance : ai::TravelLinkFloorDistance(fields[2].GetUInt8() == (uint8)TravelNodePathType::walk, sameMap,
                         linkDistance, sameMap ? from->distance(*to) : 0.0f);
                     if (floored != linkDistance)
                     {
@@ -6882,7 +6895,10 @@ void TravelNodeMap::loadNodeStore()
             } while (result->NextRow());
 
             sLog.outString(">> Loaded " SIZEFMTD " travelNode paths.", result->GetRowCount());
-            sLog.outString(">> %u walk links stored cheaper than the straight line between their nodes, priced at that line (in memory only).", flooredLinks);
+            if (linkFloor)
+                sLog.outString(">> %u walk links stored cheaper than the straight line between their nodes, priced at that line (in memory only).", flooredLinks);
+            else
+                sLog.outString(">> Walk links at their stored costs (AiPlayerbot.TravelLinkFloor = 0).");
             sTravelLinksFloored = flooredLinks;
         }
         else

@@ -3140,6 +3140,15 @@ AiPlayerbot.GenerateTravelNodes = 1
 # "TRAVELNAVGRAPH SAVED". Use it for one start, then back to 0.
 AiPlayerbot.TravelGraphBridge = 0
 
+# Walk links never cheaper than the line between their nodes. Some stored walk links
+# carry the 0.1 default distance though their nodes lie up to hundreds of yards apart,
+# which the route planner took as almost free (straight through Stormwind's north
+# wall, 2026-12-16). 1 = at load such a link (nodes over 30 yd apart, stored distance
+# under half the straight line) is priced at the straight line, in memory only; the
+# node store then refuses to save. 0 = stored costs as they are; set 0 and restart
+# before any save of the travel graph.
+AiPlayerbot.TravelLinkFloor = 1
+
 # Road waypoint check. The path of a tab-separated file of places that might become
 # travel nodes (first line: column names; needed: map, x, y and z_ground or z;
 # optional: cand, zone). z_ground is a terrain height: the highest walkable ground
