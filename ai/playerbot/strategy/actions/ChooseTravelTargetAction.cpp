@@ -8,6 +8,7 @@
 #include "FishAction.h"
 #include "MoveToTravelTargetAction.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include <cstdlib>
 #include "playerbot/policy/pull/PullRegenPolicy.h"
 #include "playerbot/policy/rpg/LocalPickPolicy.h"
 #include "playerbot/GrindSpotPolicy.h"
@@ -1342,6 +1343,26 @@ static bool RouteLegIsSurvivable(Player* bot, WorldPosition const& from, WorldPo
     return true;
 }
 
+// AiPlayerbot.TravelRouteCheckNodesOnly (default 0): 1 = the route-safety check below asks for the
+// node route alone (TravelNodeMap::getNodeRoute), without the navmesh walks from the end nodes to the
+// target and to the first node, which it never reads. Those walks were the 240-300 ms stalls left in
+// the think A/B (2026-12-16). Read once, at the first check, like TravelLinkFloor (FindConfigEntries,
+// then mangosd.conf), not as a PlayerbotAIConfig member; a change needs a restart.
+static bool TravelRouteCheckNodesOnly()
+{
+    static bool const nodesOnly = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckNodesOnly"))
+            if (entry.first == "AiPlayerbot.TravelRouteCheckNodesOnly")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckNodesOnly", "0");
+        return !value.empty() && std::atoi(value.c_str()) != 0;
+    }();
+    return nodesOnly;
+}
+
 //Sets the target to the best destination.
 // A destination whose walking route crosses a zone the bot cannot survive is no
 // destination: the gates in SetBestTarget only look at the area of the target itself
@@ -1353,7 +1374,9 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     std::string& blocker, bool avoidTowns)
 {
     std::vector<WorldPosition> beginPath, endPath;
-    TravelNodeRoute route = sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);
+    TravelNodeRoute route = TravelRouteCheckNodesOnly()
+        ? sTravelNodeMap.getNodeRoute(start, *position, bot)
+        : sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);
     if (route.isEmpty() && start.getMapId() != position->getMapId())
     {
         blocker = "no route to that continent";

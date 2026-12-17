@@ -499,6 +499,12 @@ namespace ai
         //Find the best node between two positions
         TravelNodeRoute getRoute(WorldPosition startPos, WorldPosition endPos, std::vector<WorldPosition>& startPath, std::vector<WorldPosition>& endPath, Unit* unit = nullptr);
         TravelNodeRoute GetRoute(WorldPosition startPos, WorldPosition endPos, std::vector<WorldPosition>& startPath, std::vector<WorldPosition>& endPath, Unit* unit = nullptr) { return getRoute(startPos, endPos, startPath, endPath, unit); }
+        // The node part of getRoute alone: the same nearest five start and end nodes, tried in
+        // the same order, and the first pair the node search joins wins. No navmesh walk to the
+        // first node or from the last one, and no water-surface probe, so it never asks the
+        // pathfinder. For callers that only read the nodes (the route-safety check in the
+        // travel pick, AiPlayerbot.TravelRouteCheckNodesOnly).
+        TravelNodeRoute getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr);
 
         //Find the full path between those locations
         static TravelPath getFullPath(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr);

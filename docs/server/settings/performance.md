@@ -33,6 +33,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.TravelPickBudgetUs`](#aiplayerbottravelpickbudgetus) | `4000` | Microsecond budget limit per bot visit for travel destination calculations. |
 | [`AiPlayerbot.AsyncTravelPartitions`](#aiplayerbotasynctravelpartitions) | `0` | Enables asynchronous partitioning of world travel destination lookups. |
 | [`AiPlayerbot.ThinkThreads`](#aiplayerbotthinkthreads) | `0` | Worker threads for bot think work off the world tick (travel destination searches first). |
+| [`AiPlayerbot.TravelRouteCheckNodesOnly`](#aiplayerbottravelroutechecknodesonly) | `0` | The travel pick's route-safety check plans only the node route, without navmesh walks. |
 | [`AiPlayerbot.GenerateItemCaches`](#aiplayerbotgenerateitemcaches) | `1` | Builds equipment and item candidate database tables on first boot. |
 | [`AiPlayerbot.GenerateTravelNodes`](#aiplayerbotgeneratetravelnodes) | `1` | Builds the bot travel graph once on startup when the travel tables are empty. |
 | [`AiPlayerbot.LogInGroupOnly`](#aiplayerbotlogingrouponly) | `1` | Restricts detailed per-action logging output to bots currently in groups. |
@@ -263,6 +264,19 @@ The per-tick budget (`PoolTickBudgetUs`, `TargetWorldTickMs`) can only stop betw
 What runs there today: the travel destination search (the search behind `AsyncTravelPartitions`). It reads terrain (area lookups), so the pool takes it only when the core loaded all terrain at startup and never unloads it: `Terrain.Preload.Continents = 1`, `Terrain.Preload.Instances = 1` and `GridUnload = 0` in `mangosd.conf`. Without those the pool starts but the search runs as before (inline, or on its own thread with `AsyncTravelPartitions = 1`), and the startup log says so. When the pool queue is full (16 jobs per thread) a search also runs as before.
 
 Each `BOTPERF` window adds a `BOTTHINK` line while the pool runs: `launched`, `ran`, `refused` (queue full), `dropped` (never started, shutdown), `queuedMax`, and the queue wait and worker run time (`waitAvgUs`, `waitMaxUs`, `runAvgUs`, `runMaxUs`).
+
+</details>
+
+### `AiPlayerbot.TravelRouteCheckNodesOnly`
+Makes the travel pick's route-safety check plan only the travel-node route, without asking the navmesh for walks. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+When a bot picks a travel destination, each new candidate's route is checked for zones above the bot's level and for hostile towns (cached five minutes per bot and place). The check looks at the travel nodes of the route and the legs between them. With `0` it gets that route from the full route planner, which also asks the navmesh for the walk from each of up to five end nodes to the target and from the bot to the first node. Those walks cost up to about 100 ms each and are not used by the check, so one check could take 240-300 ms of the world tick.
+
+With `1` the check takes the same nearest five start and end nodes in the same order, and the first pair the node search joins is the route; no navmesh walk is asked. The verdict can differ when an end node's walk to the target would have failed: the check then judges the node route instead of the straight line. The route the bot then walks is planned as before. `BOTPROF` shows the check as `route nodes only`.
 
 </details>
 

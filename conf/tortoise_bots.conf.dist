@@ -52,6 +52,15 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.ThinkThreads = 0
 
+# Route-safety check of the travel pick, nodes only (0 = off, 1 = on). The pick
+# checks each new candidate's travel-node route for zones above the bot's level
+# and hostile towns. 1 = that check plans only the node route and skips the
+# navmesh walks from the end nodes to the target and from the bot to the first
+# node, which it never reads (those walks made 240-300 ms world-tick stalls).
+# The walk the bot then takes is planned as before. Read once; restart to change.
+# aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.TravelRouteCheckNodesOnly = 0
+
 # Observability telemetry UDP emitter (non-blocking emission to tortoise-observability daemon).
 # Default 1 (on). Set to 0 to stop sending dashboard data.
 # Host defaults to loopback. In Docker, point it at the observability service

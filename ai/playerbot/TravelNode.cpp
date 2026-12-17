@@ -2126,6 +2126,67 @@ EndWalkMemoKey MakeEndWalkMemoKey(WorldPosition const& from, WorldPosition const
 }
 } // namespace
 
+// The node part of getRoute (below) without its walks: getRoute asks the navmesh for the walk from
+// each of up to five end nodes to the target and from the bot to the first node, and those walks are
+// what one call spends (think A/B 2026-12-16: 240-300 ms calls, all of it in end walks of 80-97 ms
+// each, while the node search itself stayed under 1 ms). The route-safety check of the travel pick
+// reads only the nodes, so it can skip them. Same node choice and order as getRoute; with no walk to
+// fail, the first pair the node search joins is the route. Nothing here touches the pathfinder or
+// the walk memos.
+TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit)
+{
+    if (m_nodes.empty())
+        return TravelNodeRoute();
+
+    static uint16_t profSlot = 0;
+    ai::turnprof::SectionScope profSection(profSlot, "route nodes only");
+
+    uint32 transportEntry = 0;
+    if (unit && unit->GetTransport())
+        transportEntry = unit->GetTransport()->GetEntry();
+
+    std::vector<TravelNode*> startNodes = getNodes(startPos, -1, transportEntry), endNodes = getNodes(endPos);
+    if (startNodes.empty() || endNodes.empty())
+        return TravelNodeRoute();
+
+    uint32 const startNr = std::min(5, (int)startNodes.size());
+    uint32 const endNr = std::min(5, (int)endNodes.size());
+    std::partial_sort(startNodes.begin(), startNodes.begin() + startNr, startNodes.end(), [startPos](TravelNode* i, TravelNode* j) {return i->getPosition()->sqDistance(startPos) < j->getPosition()->sqDistance(startPos); });
+    startNodes.resize(startNr);
+    std::partial_sort(endNodes.begin(), endNodes.begin() + endNr, endNodes.end(), [endPos](TravelNode* i, TravelNode* j) {return i->getPosition()->sqDistance(endPos) < j->getPosition()->sqDistance(endPos); });
+    endNodes.resize(endNr);
+
+    // As in getRoute: what a search that ran out reached is kept for this call, and an end node
+    // outside it is not searched for again (not for a goal inside a dungeon).
+    std::unordered_map<TravelNode*, std::unordered_set<TravelNode*>> knownReach;
+
+    for (auto& endNode : endNodes)
+    {
+        MapEntry const* endMap = endNode->getPosition()->getMapEntry();
+        bool const useReach = !transportEntry && !(endMap && endMap->IsDungeon());
+        for (auto& startNode : startNodes)
+        {
+            if (useReach)
+            {
+                auto const known = knownReach.find(startNode);
+                if (known != knownReach.end() && !known->second.count(endNode))
+                    continue;
+            }
+
+            std::unordered_set<TravelNode*> reachedNodes;
+            TravelNodeRoute route = getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes);
+
+            if (transportEntry || !route.isEmpty())
+                return route;
+
+            if (!reachedNodes.empty())
+                knownReach[startNode] = std::move(reachedNodes);
+        }
+    }
+
+    return TravelNodeRoute();
+}
+
 TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition endPos, std::vector<WorldPosition>& startPath, std::vector<WorldPosition>& endPath, Unit* unit)
 {
     if (m_nodes.empty())
