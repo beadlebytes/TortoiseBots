@@ -1173,12 +1173,6 @@ protected:
 	uint32 m_portalFollowScanMs = 0;
 	uint32 m_partyFlightStartMs = 0;
 	uint32 m_partyFlightMoveMs = 0;
-	// Last stopped ground-clamp position so we only query terrain height once per stop.
-	bool m_hasGroundClampPos = false;
-	uint32 m_groundClampMap = 0;
-	float m_groundClampX = 0.0f;
-	float m_groundClampY = 0.0f;
-	float m_groundClampZ = 0.0f;
 	// GUID-shadow of `master` so we can verify the pointer is still
 	// alive each tick without dereferencing it. Set in SetMaster().
 	// Used by RevalidateMasterPointer() at the top of UpdateAI.
