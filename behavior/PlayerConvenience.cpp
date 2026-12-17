@@ -346,8 +346,15 @@ void PlayerConvenience::UpdateSummons(uint32 diff)
 
         if (!bot->IsAlive() || bot->IsBeingTeleported() || bot->IsTaxiFlying() || bot->IsInCombat())
         {
-            sLog.outString("TortoiseBots: Summon cancelled bot %s became incompatible before teleport",
-                bot->GetName());
+            // Which of the four, and whether the pet holds the bot in combat (Deadmines 2026-12-17: Seliara's
+            // summons were cancelled again and again with no reason to read).
+            Pet* const pet = bot->GetPet();
+            sLog.outString("TortoiseBots: Summon cancelled bot %s became incompatible before teleport "
+                "(alive %d, ghost %d, teleporting %d, taxi %d, combat %d, attackers %u, pet %s)",
+                bot->GetName(), bot->IsAlive() ? 1 : 0, bot->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_GHOST) ? 1 : 0,
+                bot->IsBeingTeleported() ? 1 : 0, bot->IsTaxiFlying() ? 1 : 0, bot->IsInCombat() ? 1 : 0,
+                static_cast<uint32>(bot->GetAttackers().size()),
+                !pet ? "none" : !pet->IsAlive() ? "dead" : pet->IsInCombat() ? "in combat" : "idle");
             ++m_summonCancels[state.botGuid.GetCounter()];
             cleanupPortal(state, origin);
             it = m_summons.erase(it);
