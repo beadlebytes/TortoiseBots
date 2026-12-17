@@ -908,7 +908,10 @@ namespace
             // next hop had "no place to hop to"). Down from B.z + 6 first, kept only with a poly within 2 yd
             // of it; else the poly nearest B's height. Neither: the old way below.
             bool placedByB = false;
-            if (byB && MMAP::MMapFactory::createOrGetMMapManager()->GetNavMesh(here.GetMapId()))
+            // Not for a B in water: under deep water the sea bed is ground-flagged, so the look below found it,
+            // and the surface rule after it lifted the bot straight back up (Prince Nazjak, Arathi 2026-12-17).
+            if (byB && !WorldPosition(test.pair.mapId, test.pair.bx, test.pair.by, test.pair.bz).isInWater() &&
+                MMAP::MMapFactory::createOrGetMMapManager()->GetNavMesh(here.GetMapId()))
             {
                 float const fromB = WorldPosition(here.GetMapId(), x, y, test.pair.bz + 6.0f).getHeight();
                 WorldPosition onMesh(here.GetMapId(), x, y, fromB);
