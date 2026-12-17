@@ -260,6 +260,7 @@ struct DungeonRunSlot
     std::deque<CommanderTelemetry::RunNoteInfo> notes; // the run's last status lines, oldest first
     int64_t changedAt = 0;                             // unix seconds the last line went out
     uint64 carrierRaw = 0;    // the bot of the run's last loot/open/use order
+    bool leadDeathLogged = false; // the lead bot's current death is logged with its killer (cleared while it lives)
     int taskReply = 0;        // its task's answer since then: 0 none, 1 ACK, 2 ERR
     std::string taskText;
     bool taskActStarted = false;    // ... whose act (the cast) had started when it ended (DungeonRun::Facts::taskActStarted)
@@ -13872,6 +13873,27 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
     RetireLostCarrier(slot, lead, bots);
     TortoiseBots::DungeonRun::Facts facts;
     ReadRunFacts(slot, lead, bots, facts, binding->raid);
+    // The lead bot's death, first read on the main path (its own edge: the policy's leadDown is set only on running
+    // ticks that reach NoteWipes): who killed it (PlayerbotAI::SetLastKiller, from the unit death hook). Deadmines
+    // 2026-12-17: both groups' tanks died within 3 s on a move step with no fight in the run's lines, and nothing said
+    // what killed them. A killer record older than 60 s (a read held off meanwhile) is an older death: "unknown".
+    if (facts.leadAlive)
+        slot.leadDeathLogged = false;
+    else if (!slot.leadDeathLogged)
+    {
+        slot.leadDeathLogged = true;
+        PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(lead);
+        PlayerbotAI::LastKillerInfo const* killer = leadAi ? &leadAi->GetLastKiller() : nullptr;
+        bool const fresh = killer && killer->time && WorldTimer::getMSTimeDiff(killer->time, WorldTimer::getMSTime()) <= 60000;
+        auto const* step = TortoiseBots::DungeonRun::Current(slot.run);
+        sLog.outString("TortoiseBots: run lead %s died at step %u/%u (%s, %s) at %.1f %.1f %.1f: killed by %s",
+            lead->GetName(), static_cast<uint32>(slot.run.step + 1), static_cast<uint32>(slot.run.plan->steps.size()),
+            step ? ai::PlanStepKindName(step->kind) : "-", TortoiseBots::DungeonRun::PhaseName(slot.run.phase),
+            lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(),
+            !fresh ? "unknown" : killer->isEnvironment ? "the environment" :
+            (killer->name + " (entry " + std::to_string(killer->entry) + ", level " + std::to_string(killer->level) +
+                ")").c_str());
+    }
     // A stand-pull pull row: only its own formations' units (DungeonRun::ScopeStandPullFacts).
     TortoiseBots::DungeonRun::ScopeStandPullFacts(slot.run, facts);
     // The tactic rows the server reads now (a reload may have swapped them under this run's old plan): the deferral
