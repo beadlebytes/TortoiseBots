@@ -10,6 +10,7 @@
 #include <set>
 #include <sstream>
 #include "TravelNode.h"
+#include "TravelLinkCostPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
@@ -4056,6 +4057,9 @@ void LogTravelRoadCandidates(std::vector<TravelNode*> const& allNodes, std::stri
 // Set once TravelGraphBridge = 4 has made a link in memory: saveNodeStore then refuses, since a
 // rewrite of the store would keep those links for good.
 static bool sTravelInMemoryLinksMade = false;
+// Set when the load priced walk links up to the straight line between their nodes (TravelLinkCostPolicy.h):
+// the store then refuses to save, so the repricing stays in memory and never reaches the DB.
+static uint32 sTravelLinksFloored = 0;
 
 uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool save,
     std::unordered_map<TravelNode*, uint32> const& storeIds, bool storeRewritePending, bool applyOnly)
@@ -6690,6 +6694,11 @@ void TravelNodeMap::saveNodeStore(bool force)
         sLog.outError("TRAVELSHORTCUT node store NOT saved: this run has links made in memory only (TravelGraphBridge = 4). Restart with 0 first.");
         return;
     }
+    if (sTravelLinksFloored)
+    {
+        sLog.outError("Travel node store NOT saved: %u walk links were priced at the straight line between their nodes in memory at load (TravelLinkCostPolicy.h); saving would write those costs to the DB.", sTravelLinksFloored);
+        return;
+    }
 
     hasToSave = false;
 
@@ -6834,6 +6843,7 @@ void TravelNodeMap::loadNodeStore()
 
         auto result = WorldDatabase.PQuery("%s", query.c_str());
 
+        uint32 flooredLinks = 0;
         if (result)
         {
             BarGoLink bar(result->GetRowCount());
@@ -6850,7 +6860,21 @@ void TravelNodeMap::loadNodeStore()
                 TravelNode* startNode = startIt->second;
                 TravelNode* endNode = endIt->second;
 
-                startNode->setPathTo(endNode, TravelNodePath(fields[4].GetFloat(), fields[6].GetFloat(), fields[2].GetUInt8(), fields[3].GetUInt64(), fields[7].GetBool(), { fields[8].GetUInt8(),fields[9].GetUInt8(),fields[10].GetUInt8() }, fields[5].GetFloat()), true);
+                // A walk link stored cheaper than the straight line between its nodes (TravelLinkCostPolicy.h).
+                float linkDistance = fields[4].GetFloat();
+                {
+                    WorldPosition const* from = startNode->getPosition();
+                    WorldPosition const* to = endNode->getPosition();
+                    bool const sameMap = from->getMapId() == to->getMapId();
+                    float const floored = ai::TravelLinkFloorDistance(fields[2].GetUInt8() == (uint8)TravelNodePathType::walk, sameMap,
+                        linkDistance, sameMap ? from->distance(*to) : 0.0f);
+                    if (floored != linkDistance)
+                    {
+                        linkDistance = floored;
+                        ++flooredLinks;
+                    }
+                }
+                startNode->setPathTo(endNode, TravelNodePath(linkDistance, fields[6].GetFloat(), fields[2].GetUInt8(), fields[3].GetUInt64(), fields[7].GetBool(), { fields[8].GetUInt8(),fields[9].GetUInt8(),fields[10].GetUInt8() }, fields[5].GetFloat()), true);
 
                 if (!fields[7].GetBool())
                     hasToGen = true;
@@ -6858,6 +6882,8 @@ void TravelNodeMap::loadNodeStore()
             } while (result->NextRow());
 
             sLog.outString(">> Loaded " SIZEFMTD " travelNode paths.", result->GetRowCount());
+            sLog.outString(">> %u walk links stored cheaper than the straight line between their nodes, priced at that line (in memory only).", flooredLinks);
+            sTravelLinksFloored = flooredLinks;
         }
         else
         {
