@@ -73,6 +73,16 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.RpgRelevanceCache = 0
 
+# Long move plans read a snapshot of the bot (0 = off, 1 = on, 2 = on with a shadow
+# sample: one plan in 20 is also made the old way twice and a PLANSNAP line is logged
+# when the paths differ, plus a summary every 25 whose differ should match oldSelfDiffer).
+# A long move plan (travel-node route) reads the bot's level, speed, gold, group, taxi
+# nodes, area trigger refusals, hearthstone and teleport spells. 1 takes all of that once
+# at the start of the plan instead of on every node search; the plan comes out the same.
+# Step 1 of planning routes off the map thread. Only for grounded bots on Eastern Kingdoms
+# and Kalimdor. Read once; restart to change. aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.TravelPlanSnapshot = 0
+
 # Observability telemetry UDP emitter (non-blocking emission to tortoise-observability daemon).
 # Default 1 (on). Set to 0 to stop sending dashboard data.
 # Host defaults to loopback. In Docker, point it at the observability service

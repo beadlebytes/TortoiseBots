@@ -138,11 +138,272 @@ void TravelNodePath::calculateCost(bool distanceOnly)
     }
 }
 
+// AiPlayerbot.TravelPlanSnapshot: 0 = a long move plan reads the live bot (old), 1 = it reads a
+// TravelPlanSnapshot taken at its start, 2 = as 1, and one plan in 20 is also made the old way
+// twice and compared (PLANSNAP lines). Read here, not in PlayerbotAIConfig.
+static int TravelPlanSnapshotMode()
+{
+    static int const mode = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelPlanSnapshot"))
+            if (entry.first == "AiPlayerbot.TravelPlanSnapshot")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.TravelPlanSnapshot", "0");
+        int const read = value.empty() ? 0 : std::atoi(value.c_str());
+        return read < 0 ? 0 : read > 2 ? 2 : read;
+    }();
+    return mode;
+}
+constexpr uint32 kPlanSnapShadowEvery = 20;   // mode 2: one plan in 20 is also made the old way
+constexpr uint32 kPlanSnapSummaryEvery = 25;  // mode 2: a PLANSNAP summary line every 25 samples
+
+static TravelPlanSnapshot const*& CurrentPlanSnapshot()
+{
+    static thread_local TravelPlanSnapshot const* current = nullptr;
+    return current;
+}
+
+TravelPlanSnapshot::Scope::Scope(TravelPlanSnapshot const* snap) : previous(CurrentPlanSnapshot())
+{
+    CurrentPlanSnapshot() = snap;
+}
+
+TravelPlanSnapshot::Scope::~Scope()
+{
+    CurrentPlanSnapshot() = previous;
+}
+
+TravelPlanSnapshot const* TravelPlanSnapshot::For(Unit const* unit)
+{
+    TravelPlanSnapshot const* const current = CurrentPlanSnapshot();
+    return current && unit && current->unit == unit ? current : nullptr;
+}
+
+bool TravelPlanSnapshot::Wanted(Unit* unit)
+{
+    Player* bot = dynamic_cast<Player*>(unit);
+    if (!bot)
+        return false;
+    if (bot->GetMapId() != 0 && bot->GetMapId() != 1)
+        return false;
+    return !bot->GetTransport() && !bot->IsFlying() && !bot->IsTaxiFlying();
+}
+
+// Teleport area triggers: the only ones the old check can refuse (no teleport, no condition, and
+// AreaTriggerAction records a refusal only for a trigger with a teleport). Static after startup.
+static std::vector<uint32> const& TeleportAreaTriggers()
+{
+    static std::vector<uint32> const ids = []()
+    {
+        std::vector<uint32> found;
+        for (uint32 i = 0; i < sAreaTriggerStore.GetNumRows(); ++i)
+            if (sObjectMgr.GetAreaTriggerTeleport(i))
+                found.push_back(i);
+        return found;
+    }();
+    return ids;
+}
+
+// Each block reads what the old code reads, in the same order and under the same conditions:
+// TravelCostContext(Unit*), canUseAreaTrigger, getCost (flight path and static portal), the start
+// of getRoute(TravelNode*...) and the hearthstone question of getRoute(WorldPosition...).
+TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
+{
+    TravelPlanSnapshot s;
+    s.unit = bot;
+
+    PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+
+    // TravelCostContext(Unit*)
+    s.mapId = bot->GetMapId();
+    s.instanceId = bot->GetInstanceId();
+    s.level = bot->GetLevel();
+    s.isAlliance = PlayerbotAI::friendToAlliance(bot->GetFactionTemplateEntry());
+    s.taxiCheater = bot->IsTaxiCheater();
+    s.speed = bot->GetSpeed(MOVE_RUN);
+    s.swimSpeed = bot->GetSpeed(MOVE_SWIM);
+    if (bot->HasSpell(1066))
+        s.swimSpeed *= 1.5;
+
+    // getCost
+    s.isAlive = bot->IsAlive();
+    s.isAllianceTeam = bot->GetTeam() == ALLIANCE;
+    s.factionTemplate = bot->GetFactionTemplateEntry();
+    for (uint32 node = 0; node < s.taxiNodeKnown.size(); ++node)
+        s.taxiNodeKnown[node] = bot->GetTaxi().IsTaximaskNodeKnown(node);
+
+    // canUseAreaTrigger, for every trigger it could refuse. The refusal value is only read
+    // where AreaTriggerAction created it: an uncreated one holds its default 0, never > now.
+    s.realPlayerMaster = ai && ai->HasRealPlayerMaster();
+    time_t const now = time(0);
+    for (uint32 triggerId : TeleportAreaTriggers())
+    {
+        bool usable = true;
+
+        AreaTriggerEntry const* atEntry = sAreaTriggerStore.LookupEntry(triggerId);
+        AreaTriggerTeleport const* at = sObjectMgr.GetAreaTriggerTeleport(triggerId);
+        if (atEntry && at && atEntry->mapid == s.mapId)
+        {
+            Map* map = WorldPosition(atEntry->mapid, atEntry->box_x, atEntry->box_y, atEntry->box_z).GetMap(s.instanceId);
+            if (map && at->requiredCondition && !sObjectMgr.IsConditionSatisfied(at->requiredCondition, bot, map, nullptr, (ConditionSource)CONDITION_FROM_AREATRIGGER_TELEPORT))
+                usable = false;
+        }
+
+        if (usable && ai)
+        {
+            std::string const refused = "area trigger refused::" + std::to_string(triggerId);
+            if (ai->GetAiObjectContext()->HasValue("manual time", refused) &&
+                ai->GetAiObjectContext()->GetValue<time_t>("manual time", refused)->Get() > now)
+                usable = false;
+
+            if (usable && at && at->destination.mapId == MAP_DEEPRUN_TRAM && !s.realPlayerMaster)
+                usable = false;
+        }
+
+        if (!usable)
+            s.areaTriggerRefused.insert(triggerId);
+    }
+
+    // getRoute(TravelNode*...): speed, route seed, start gold, hearthstone and teleport spells.
+    s.runSpeed = bot->GetSpeed(MOVE_RUN);
+    s.routeSeed = bot->GetGUIDLow();
+    if (Group* group = bot->GetGroup())
+        s.routeSeed = group->GetLeaderGuid().GetCounter();
+
+    s.hasAi = ai != nullptr;
+    s.ignorePathfinding = bot->HasUnitState(UNIT_STAT_IGNORE_PATHFINDING);
+    if (ai)
+    {
+        AiObjectContext* context = ai->GetAiObjectContext();
+
+        if (ai->HasCheat(BotCheatMask::gold))
+            s.startGold = 10000000;
+        else {
+            s.startGold = 9999999;
+            for (ObjectGuid guid : AI_VALUE(std::list<ObjectGuid>, "group members"))
+            {
+                Player* player = sObjectMgr.GetPlayer(guid);
+
+                if (!player)
+                    continue;
+
+                if (!ai->IsGroupLeader() && player != bot)
+                    continue;
+
+                if (!ai->IsSafe(player))
+                {
+                    s.startGold = 0;
+                    continue;
+                }
+
+                if (!PlayerbotAIStorage::Instance().GetAI(player))
+                    continue;
+
+                s.startGold = std::min(s.startGold, PAI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::travel));
+            }
+        }
+
+        s.hearthUseful = AI_VALUE2(bool, "action useful", "hearthstone");
+        s.hearthUsable = s.hearthUseful && bot->IsAlive();
+        if (s.hearthUsable)
+        {
+            s.homeBind = AI_VALUE(WorldPosition, "home bind");
+            s.deathCount = AI_VALUE(uint32, "death count");
+        }
+    }
+    else
+        s.startGold = bot->GetMoney();
+
+    std::vector<uint32> teleSpells = { 3561,3562,3563,3565,3566,3567,18960 };
+
+    for (auto spellId : teleSpells)
+    {
+        if (!bot->IsAlive())
+            continue;
+
+        if (bot->IsInCombat())
+            continue;
+
+        if (!bot->HasSpell(spellId))
+            continue;
+
+        if (!sServerFacade.IsSpellReady(bot, spellId))
+            continue;
+
+        if (!sSpellMgr.GetSpellTargetPosition(spellId))
+            continue;
+
+        if (ai)
+        {
+            AiObjectContext* context = ai->GetAiObjectContext();
+            if (AI_VALUE2(uint32, "has reagents for", spellId) == 0)
+                continue;
+        }
+
+        s.teleSpells.push_back(spellId);
+    }
+
+    return s;
+}
+
+std::string TravelPlanSnapshot::Differ(TravelPlanSnapshot const& a, TravelPlanSnapshot const& b)
+{
+    std::string out;
+    auto const field = [&out](char const* name, bool same)
+    {
+        if (!same)
+            out += out.empty() ? name : std::string(",") + name;
+    };
+    field("mapId", a.mapId == b.mapId);
+    field("instanceId", a.instanceId == b.instanceId);
+    field("level", a.level == b.level);
+    field("isAlliance", a.isAlliance == b.isAlliance);
+    field("taxiCheater", a.taxiCheater == b.taxiCheater);
+    field("speed", a.speed == b.speed);
+    field("swimSpeed", a.swimSpeed == b.swimSpeed);
+    field("isAlive", a.isAlive == b.isAlive);
+    field("isAllianceTeam", a.isAllianceTeam == b.isAllianceTeam);
+    field("factionTemplate", a.factionTemplate == b.factionTemplate);
+    field("taxiNodeKnown", a.taxiNodeKnown == b.taxiNodeKnown);
+    field("realPlayerMaster", a.realPlayerMaster == b.realPlayerMaster);
+    field("areaTriggerRefused", a.areaTriggerRefused == b.areaTriggerRefused);
+    field("runSpeed", a.runSpeed == b.runSpeed);
+    field("routeSeed", a.routeSeed == b.routeSeed);
+    field("hasAi", a.hasAi == b.hasAi);
+    field("startGold", a.startGold == b.startGold);
+    field("hearthUsable", a.hearthUsable == b.hearthUsable);
+    field("homeBind", a.homeBind == b.homeBind);
+    field("deathCount", a.deathCount == b.deathCount);
+    field("teleSpells", a.teleSpells == b.teleSpells);
+    field("hearthUseful", a.hearthUseful == b.hearthUseful);
+    field("ignorePathfinding", a.ignorePathfinding == b.ignorePathfinding);
+    return out;
+}
+
 TravelCostContext::TravelCostContext(Unit* unit)
 {
+    // A plan that holds a snapshot of this bot reads it, never the live Player.
+    snap = TravelPlanSnapshot::For(unit);
+    if (snap)
+    {
+        isPlayer = true;
+        mapId = snap->mapId;
+        instanceId = snap->instanceId;
+        level = snap->level;
+        isAlliance = snap->isAlliance;
+        taxiCheater = snap->taxiCheater;
+        speed = snap->speed;
+        swimSpeed = snap->swimSpeed;
+        return;
+    }
+
     bot = dynamic_cast<Player*>(unit);
     if (!bot)
         return;
+
+    isPlayer = true;
 
     ai = PlayerbotAIStorage::Instance().GetAI(bot);
     mapId = bot->GetMapId();
@@ -159,6 +420,16 @@ TravelCostContext::TravelCostContext(Unit* unit)
     now = time(0);
 }
 
+bool TravelCostContext::IsAlive() const { return snap ? snap->isAlive : bot->IsAlive(); }
+bool TravelCostContext::IsAllianceTeam() const { return snap ? snap->isAllianceTeam : bot->GetTeam() == ALLIANCE; }
+FactionTemplateEntry const* TravelCostContext::FactionTemplate() const { return snap ? snap->factionTemplate : bot->GetFactionTemplateEntry(); }
+bool TravelCostContext::TaxiNodeKnown(uint32 node) const
+{
+    if (!snap)
+        return bot->GetTaxi().IsTaximaskNodeKnown(node);
+    return node < snap->taxiNodeKnown.size() && snap->taxiNodeKnown[node];
+}
+
 bool TravelCostContext::hasRealPlayerMaster()
 {
     if (realPlayerMaster < 0)
@@ -169,6 +440,9 @@ bool TravelCostContext::hasRealPlayerMaster()
 
 bool TravelCostContext::canUseAreaTrigger(uint32 triggerId)
 {
+    if (snap)
+        return !snap->areaTriggerRefused.count(triggerId);
+
     auto const cached = areaTriggerUsable.find(triggerId);
     if (cached != areaTriggerUsable.end())
         return cached->second;
@@ -217,8 +491,8 @@ float TravelNodePath::getCost(TravelCostContext& context, uint32 cGold)
     float speed = 8.0f; //default run speed
     float swimSpeed = 4.0f; //default swim speed.
 
-    Player* bot = context.bot;
-    if (bot)
+    // A snapshot plan has no live bot here: the reads go through the context (TravelPlanSnapshot).
+    if (context.isPlayer)
     {
         //Check if we can use this area trigger.
         if (getPathType() == TravelNodePathType::areaTrigger && pathObject)
@@ -239,30 +513,31 @@ float TravelNodePath::getCost(TravelCostContext& context, uint32 cGold)
             FactionTemplateEntry const* factionEntry = sFactionTemplateStore.LookupEntry(data->faction);
 
             if(factionEntry)
-                if (PlayerbotAI::GetFactionReaction(factionEntry, bot->GetFactionTemplateEntry()) < REP_NEUTRAL)
+                if (PlayerbotAI::GetFactionReaction(factionEntry, context.FactionTemplate()) < REP_NEUTRAL)
                     return -1;
         }
 
         if (getPathType() == TravelNodePathType::flightPath && pathObject)
         {
-            if (!bot->IsAlive())
+            if (!context.IsAlive())
                 return -1;
 
             TaxiPathEntry const* taxiPath = sTaxiPathStore.LookupEntry(pathObject);
 
             if (taxiPath)
             {
+                bool const taxiCheater = context.snap ? context.taxiCheater : context.bot->IsTaxiCheater();
 
-                if (!bot->IsTaxiCheater() && taxiPath->price > cGold)
+                if (!taxiCheater && taxiPath->price > cGold)
                     return -1;
 
-                if (!bot->IsTaxiCheater() && !bot->GetTaxi().IsTaximaskNodeKnown(taxiPath->to))
+                if (!taxiCheater && !context.TaxiNodeKnown(taxiPath->to))
                     return -1;
 
                 TaxiNodesEntry const* startTaxiNode = sTaxiNodesStore.LookupEntry(taxiPath->from);
                 TaxiNodesEntry const* endTaxiNode = sTaxiNodesStore.LookupEntry(taxiPath->to);
 
-                if (!startTaxiNode || !endTaxiNode || !startTaxiNode->MountCreatureID[bot->GetTeam() == ALLIANCE ? 1 : 0] || !endTaxiNode->MountCreatureID[bot->GetTeam() == ALLIANCE ? 1 : 0])
+                if (!startTaxiNode || !endTaxiNode || !startTaxiNode->MountCreatureID[context.IsAllianceTeam() ? 1 : 0] || !endTaxiNode->MountCreatureID[context.IsAllianceTeam() ? 1 : 0])
                     return -1;
             }
             else
@@ -1719,7 +1994,10 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
     static char const* const profEndNames[4] = { "count node search same node", "count node search not connected",
         "count node search found", "count node search exhausted" };
 
-    float unitSpeed = unit ? unit->GetSpeed(MOVE_RUN) : 7.0f;
+    // A plan that holds a snapshot of this bot reads it instead of the live bot (TravelPlanSnapshot).
+    TravelPlanSnapshot const* const snap = TravelPlanSnapshot::For(unit);
+
+    float unitSpeed = snap ? snap->runSpeed : unit ? unit->GetSpeed(MOVE_RUN) : 7.0f;
 
     if (start == goal)
     {
@@ -1764,18 +2042,63 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
     // Everything the edge costs need to know about the bot, resolved once for
     // the whole search instead of on every edge.
     TravelCostContext costContext(unit);
-    Player* bot = costContext.bot;
+    Player* bot = costContext.bot; // nullptr for a snapshot plan: read snap instead
+    bool const isPlayer = costContext.isPlayer;
+
+    // A portal from the start node (hearthstone or a teleport spell) into the open list.
+    auto const pushPortal = [&](TravelNode* homeNode, uint32 spellId, float portalG)
+    {
+        PortalNode* portNode = new PortalNode(start);
+        portNode->SetPortal(start, homeNode, spellId);
+
+        childNode = &m_stubs.insert(std::make_pair(portNode, TravelNodeStub(portNode))).first->second;
+
+        childNode->m_g = portalG;
+        childNode->m_h = childNode->dataNode->fDist(goal) / unitSpeed;
+        childNode->m_f = childNode->m_g + childNode->m_h;
+
+        open.emplace_back(childNode->m_f, childNode);
+        std::push_heap(open.begin(), open.end(), openLess);
+        childNode->open = true;
+        portNodes.push_back(portNode);
+    };
 
     // Parties share the route preference of their leader.
     uint32 routeSeed = 0;
-    if (bot)
+    if (snap)
+        routeSeed = snap->routeSeed;
+    else if (bot)
     {
         routeSeed = bot->GetGUIDLow();
         if (Group* group = bot->GetGroup())
             routeSeed = group->GetLeaderGuid().GetCounter();
     }
 
-    if (bot)
+    if (snap)
+    {
+        // The same start as below, from what TravelPlanSnapshot::Take read.
+        startStub->currentGold = snap->startGold;
+
+        if (snap->hasAi && snap->hearthUsable)
+        {
+            TravelNode* homeNode = sTravelNodeMap.GetNode(snap->homeBind, nullptr, 50.0f);
+            if (homeNode)
+                pushPortal(homeNode, 8690, std::max((uint32)2, (10 - snap->deathCount) * MINUTE)); //If we can walk there in 10 minutes, walk instead.
+        }
+
+        for (auto spellId : snap->teleSpells)
+        {
+            WorldPosition telePos(sSpellMgr.GetSpellTargetPosition(spellId));
+
+            TravelNode* homeNode = sTravelNodeMap.GetNode(telePos, nullptr, 10.0f);
+
+            if (!homeNode)
+                continue;
+
+            pushPortal(homeNode, spellId, MINUTE); //If we can walk there in a minute. Walk instead.
+        }
+    }
+    else if (bot)
     {
         PlayerbotAI* ai = costContext.ai;
         if (ai)
@@ -1813,21 +2136,7 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
             {
                 TravelNode* homeNode = sTravelNodeMap.GetNode(AI_VALUE(WorldPosition, "home bind"), nullptr, 50.0f);
                 if (homeNode)
-                {
-                    PortalNode* portNode = new PortalNode(start);
-                    portNode->SetPortal(start, homeNode, 8690);
-
-                    childNode = &m_stubs.insert(std::make_pair(portNode, TravelNodeStub(portNode))).first->second;
-
-                    childNode->m_g = std::max((uint32)2, (10 - AI_VALUE(uint32, "death count")) * MINUTE); //If we can walk there in 10 minutes, walk instead.
-                    childNode->m_h = childNode->dataNode->fDist(goal) / unitSpeed;
-                    childNode->m_f = childNode->m_g + childNode->m_h;
-
-                    open.emplace_back(childNode->m_f, childNode);
-                    std::push_heap(open.begin(), open.end(), openLess);
-                    childNode->open = true;
-                    portNodes.push_back(portNode);
-                }
+                    pushPortal(homeNode, 8690, std::max((uint32)2, (10 - AI_VALUE(uint32, "death count")) * MINUTE)); //If we can walk there in 10 minutes, walk instead.
             }
         }
         else
@@ -1866,19 +2175,7 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
             if (!homeNode)
                 continue;
 
-            PortalNode* portNode = new PortalNode(start);
-            portNode->SetPortal(start, homeNode, spellId);
-
-            childNode = &m_stubs.insert(std::make_pair(portNode, TravelNodeStub(portNode))).first->second;
-
-            childNode->m_g = MINUTE; //If we can walk there in a minute. Walk instead.
-            childNode->m_h = childNode->dataNode->fDist(goal) / unitSpeed;
-            childNode->m_f = childNode->m_g + childNode->m_h;
-
-            open.emplace_back(childNode->m_f, childNode);
-            std::push_heap(open.begin(), open.end(), openLess);
-            childNode->open = true;
-            portNodes.push_back(portNode);
+            pushPortal(homeNode, spellId, MINUTE); //If we can walk there in a minute. Walk instead.
         }
     }
 
@@ -1959,13 +2256,14 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
 
             if (linkCost <= 0)
             {
-                if (bot && link.second->getPathType() == TravelNodePathType::flightPath && !bot->IsTaxiCheater() &&
+                if (isPlayer && link.second->getPathType() == TravelNodePathType::flightPath &&
+                    !(snap ? snap->taxiCheater : bot->IsTaxiCheater()) &&
                     link.second->getPrice() > currentNode->currentGold)
                     ++goalDependentRefusals;
                 continue;
             }
 
-            if (bot)
+            if (isPlayer)
             {
                 WorldPosition const* from = currentNode->dataNode->getPosition();
                 WorldPosition const* to = linkNode->getPosition();
@@ -1994,7 +2292,7 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
             childNode->m_h = h;
             childNode->parent = currentNode;
 
-            if (bot && !costContext.taxiCheater)
+            if (isPlayer && !costContext.taxiCheater)
                 childNode->currentGold = currentNode->currentGold - link.second->GetPrice();
 
             if (childNode->close)
@@ -2194,7 +2492,10 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
 
     uint32 transportEntry = 0;
 
-    if (unit && unit->GetTransport())
+    // A plan with a snapshot is never on a transport (TravelPlanSnapshot::Wanted).
+    TravelPlanSnapshot const* const snap = TravelPlanSnapshot::For(unit);
+
+    if (!snap && unit && unit->GetTransport())
         transportEntry = unit->GetTransport()->GetEntry();
 
     // Turn profile: where a route's time goes. The stretches follow each other at this
@@ -2333,7 +2634,8 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                     // places, to a tenth of a yard. Only for a bot on the ground and off a
                     // vehicle, which is all the pathfinder looks at besides the two places.
                     EndWalkMemoKey const memoKey = MakeEndWalkMemoKey(endNodePosition, endPos);
-                    bool const memoUsable = unit && unit->GetMapId() == endPos.getMapId() && !unit->IsFlying() &&
+                    bool const memoUsable = snap ? snap->mapId == endPos.getMapId() && !snap->ignorePathfinding :
+                        unit && unit->GetMapId() == endPos.getMapId() && !unit->IsFlying() &&
                         !unit->IsTaxiFlying() && !unit->GetTransport() && !unit->HasUnitState(UNIT_STAT_IGNORE_PATHFINDING);
                     bool memoHit = false, memoHasPath = false;
                     if (memoUsable)
@@ -2438,7 +2740,8 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                 // Kept by the two places like the end walk, and by the same rule: a bot on the
                 // ground and off a vehicle, for which the path depends on nothing else.
                 EndWalkMemoKey const startKey = MakeEndWalkMemoKey(startPos, startNodePosition);
-                bool const startMemoUsable = unit && unit->GetMapId() == startPos.getMapId() && !unit->IsFlying() &&
+                bool const startMemoUsable = snap ? snap->mapId == startPos.getMapId() && !snap->ignorePathfinding :
+                    unit && unit->GetMapId() == startPos.getMapId() && !unit->IsFlying() &&
                     !unit->IsTaxiFlying() && !unit->GetTransport() && !unit->HasUnitState(UNIT_STAT_IGNORE_PATHFINDING);
                 bool startMemoHit = false;
                 if (startMemoUsable)
@@ -2536,9 +2839,17 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
     Player* bot = dynamic_cast<Player*>(unit);
     if (bot)
     {
-        PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
-        AiObjectContext* context = ai->GetAiObjectContext();
-        if (AI_VALUE2(bool, "action useful", "hearthstone"))
+        // A snapshot plan reads the hearthstone answer it took at the start (Take).
+        bool hearthUseful;
+        if (snap)
+            hearthUseful = snap->hearthUseful;
+        else
+        {
+            PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+            AiObjectContext* context = ai->GetAiObjectContext();
+            hearthUseful = AI_VALUE2(bool, "action useful", "hearthstone");
+        }
+        if (hearthUseful)
         {
             startPath.clear();
             TravelNode* botNode = new TravelNode(startPos, "Bot Pos", false);
@@ -2592,7 +2903,62 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
     return TravelNodeRoute();
 }
 
+// AiPlayerbot.TravelPlanSnapshot: whether the plan reads a snapshot of the bot (stage 2 step 1).
 TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endPos, Unit* unit)
+{
+    int const mode = TravelPlanSnapshotMode();
+    if (mode == 0 || !TravelPlanSnapshot::Wanted(unit))
+        return getFullPathPlan(startPos, endPos, unit);
+
+    Player* bot = static_cast<Player*>(unit); // Wanted: a player
+    TravelPlanSnapshot const snap = TravelPlanSnapshot::Take(bot);
+
+    TravelPath path;
+    std::string routeFail;
+    {
+        TravelPlanSnapshot::Scope scope(&snap);
+        path = getFullPathPlan(startPos, endPos, unit);
+        routeFail = LastRouteFail();
+    }
+
+    // Mode 2: one plan in 20 is also made the old way, twice. The walk memos and the random
+    // uid can make two old-way plans differ on their own; oldSelfDiffer counts that, and differ
+    // (snapshot vs old) should match it. The bot always gets the snapshot plan.
+    static std::atomic<uint32> plans{ 0 }, sampled{ 0 }, differ{ 0 }, oldSelfDiffer{ 0 };
+    if (mode == 2 && (plans.fetch_add(1, std::memory_order_relaxed) + 1) % kPlanSnapShadowEvery == 0)
+    {
+        uint32 const sample = sampled.fetch_add(1, std::memory_order_relaxed) + 1;
+
+        TravelPath oldPath = getFullPathPlan(startPos, endPos, unit);
+        std::string const oldFail = LastRouteFail();
+        TravelPath oldAgain = getFullPathPlan(startPos, endPos, unit);
+        std::string const oldAgainFail = LastRouteFail();
+        LastRouteFail() = routeFail; // the caller reads the snapshot plan's verdict
+
+        if (oldAgain.GetPath() != oldPath.GetPath() || oldAgainFail != oldFail)
+            oldSelfDiffer.fetch_add(1, std::memory_order_relaxed);
+
+        if (oldPath.GetPath() != path.GetPath() || oldFail != routeFail)
+        {
+            differ.fetch_add(1, std::memory_order_relaxed);
+            // Which reads moved since the start of the plan (empty: none did).
+            std::string const fields = TravelPlanSnapshot::Differ(snap, TravelPlanSnapshot::Take(bot));
+            sLog.outBasic("PLANSNAP differ bot=%s map=%u from=%.0f,%.0f to=%.0f,%.0f points=%u/%u/%u fail='%s'/'%s'/'%s' fields='%s'",
+                bot->GetName(), startPos.GetMapId(), startPos.getX(), startPos.getY(), endPos.getX(), endPos.getY(),
+                uint32(path.GetPath().size()), uint32(oldPath.GetPath().size()), uint32(oldAgain.GetPath().size()),
+                routeFail.c_str(), oldFail.c_str(), oldAgainFail.c_str(), fields.c_str());
+        }
+
+        if (sample % kPlanSnapSummaryEvery == 0)
+            sLog.outBasic("PLANSNAP summary plans=%u sampled=%u differ=%u oldSelfDiffer=%u",
+                plans.load(std::memory_order_relaxed), sample, differ.load(std::memory_order_relaxed),
+                oldSelfDiffer.load(std::memory_order_relaxed));
+    }
+
+    return path;
+}
+
+TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition endPos, Unit* unit)
 {
     TravelPath movePath;
     std::vector<WorldPosition> beginPath, endPath;

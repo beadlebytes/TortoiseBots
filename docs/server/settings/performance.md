@@ -35,6 +35,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.ThinkThreads`](#aiplayerbotthinkthreads) | `0` | Worker threads for bot think work off the world tick (travel destination searches first). |
 | [`AiPlayerbot.TravelRouteCheckNodesOnly`](#aiplayerbottravelroutechecknodesonly) | `0` | The travel pick's route-safety check plans only the node route, without navmesh walks. |
 | [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick builds its rpg trigger list once per pick, not once per candidate. |
+| [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
 | [`AiPlayerbot.GenerateItemCaches`](#aiplayerbotgenerateitemcaches) | `1` | Builds equipment and item candidate database tables on first boot. |
 | [`AiPlayerbot.GenerateTravelNodes`](#aiplayerbotgeneratetravelnodes) | `1` | Builds the bot travel graph once on startup when the travel tables are empty. |
 | [`AiPlayerbot.LogInGroupOnly`](#aiplayerbotlogingrouponly) | `1` | Restricts detailed per-action logging output to bots currently in groups. |
@@ -295,6 +296,32 @@ To score a nearby npc, object or player as an rpg target (up to 50 per pick), th
 With `1` the trigger list (trigger, first relevance, whether it leads to an rpg action, and its last rpg sub-action, whose reason name is asked per candidate because one depends on the target) is built once per pick, on the first candidate that needs it, in the same strategy and trigger order. Per candidate only the triggers are asked whether they fire, in the same order and with the same skips, so the relevance and reason come out the same. `BOTPROF` shows the two parts as `rpg relevance build` and `rpg relevance eval`.
 
 With `2` the pick works as with `1`, and one candidate in 20 is also scored the old way twice, only to compare. Some rpg triggers roll a random number, so even two old-way runs can disagree. Whenever the cached result and the first old run differ in relevance or reason, an `RPGCACHE differ` line names the bot, the target's entry and all three results. Every 50 samples an `RPGCACHE summary` line gives `checks`, `sampled`, `differ` (cached vs old) and `oldSelfDiffer` (old vs old). `differ` close to `oldSelfDiffer` means the cache changes nothing beyond that chance.
+
+</details>
+
+### `AiPlayerbot.TravelPlanSnapshot`
+Makes a long move plan (the travel-node route a bot walks) read a snapshot of the bot taken at the start of the plan instead of the live bot. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0` off, `1` on, `2` on with a shadow sample · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+A long move plan asks the travel-node map for a route. It searches up to 25 pairs of start and end nodes, and every search reads the bot:
+- level, faction and speeds;
+- whether it is alive, its team, taxi cheat and known flight paths;
+- the area triggers it may take (conditions, refusals the server gave it, the Deeprun Tram rule);
+- the gold it and its group can spend;
+- its hearthstone and home bind, and its teleport spells.
+
+With `1` all of that is read once, on the bot's own map thread, when the plan starts. The plan then reads only that snapshot: the same values, so the same route. This is step 1 of moving the plan off the map thread (step 2 will run it on the think pool, see `AiPlayerbot.ThinkThreads`). It applies only to a grounded bot that is not on a transport, on Eastern Kingdoms or Kalimdor. Other plans read the live bot as before. The navmesh walks of the plan still get the bot itself; that is step 2's part.
+
+With `2` the plan works as with `1`, and one plan in 20 is also made the old way twice, only to compare. Two old-way plans can differ on their own, because walk memos fill in between. Whenever the snapshot plan and the first old-way plan differ, a `PLANSNAP differ` line gives:
+- the bot, map and both places;
+- the point count of each path;
+- each route-fail reason;
+- the snapshot fields that changed since the plan started (`fields`, empty when none did).
+
+Every 25 samples a `PLANSNAP summary` line gives `plans`, `sampled`, `differ` and `oldSelfDiffer`; `differ` close to `oldSelfDiffer` means the snapshot changes nothing. In mode 2 the extra plans count in `BOTPROF` "route by travel nodes", so read timing from a mode 1 run.
 
 </details>
 

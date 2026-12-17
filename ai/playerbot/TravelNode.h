@@ -1,6 +1,8 @@
 #pragma once
 
 #include <unordered_set>
+#include <array>
+#include <vector>
 #include <ctime>
 #include <shared_mutex>
 #include <unordered_map>
@@ -11,6 +13,7 @@
 static constexpr uint32 MAP_DEEPRUN_TRAM = 369;
 
 class PlayerbotAI;
+struct FactionTemplateEntry;
 // Moves a masterless pool bot stranded on the tram map out through the
 // station exit nearest to `goal` (any exit when goal is off map 0).
 bool LeaveDeeprunTram(PlayerbotAI* ai, Player* bot, ai::WorldPosition const& goal);
@@ -61,9 +64,84 @@ namespace ai
     //repeat the dynamic_cast, the AI lookup and the named-value lookups on
     //every edge. The bot cannot change while the search runs on the world
     //thread, so the captured values equal what a per-edge lookup returned.
+    // AiPlayerbot.TravelPlanSnapshot (stage 2 step 1, think vs act). Everything a long move plan
+    // (TravelNodeMap::getFullPath and the route searches under it) reads about the bot, taken
+    // once on the bot's map thread at the start of the plan. While a plan holds one (Scope), the
+    // cost context, the node searches and getRoute read it instead of the live Player, so the plan
+    // reads no live bot state except what still goes to the navmesh (getPathStepFrom/PathFinder
+    // take the Unit; that part is step 2's). Only taken for a grounded player bot, not on a
+    // transport, on map 0 or 1 (instance maps release terrain; they stay as they are).
+    struct TravelPlanSnapshot
+    {
+        // Whether this unit's plan may read a snapshot: a player bot, grounded, not on a
+        // transport, on map 0 or 1. (The switch itself is read in getFullPath.)
+        static bool Wanted(Unit* unit);
+        // Map thread: the reads, in the order and with the conditions the old code had.
+        static TravelPlanSnapshot Take(Player* bot);
+        // The snapshot of the plan running on this thread, if it is for this unit.
+        static TravelPlanSnapshot const* For(Unit const* unit);
+        // The names of the fields that differ between two snapshots (mode 2 differ lines).
+        static std::string Differ(TravelPlanSnapshot const& a, TravelPlanSnapshot const& b);
+
+        // Makes snap the plan's snapshot on this thread until the scope ends.
+        class Scope
+        {
+        public:
+            explicit Scope(TravelPlanSnapshot const* snap);
+            ~Scope();
+            Scope(Scope const&) = delete;
+            Scope& operator=(Scope const&) = delete;
+        private:
+            TravelPlanSnapshot const* previous;
+        };
+
+        Unit const* unit = nullptr;      // identity only, never dereferenced through the snapshot
+
+        // TravelCostContext
+        uint32 mapId = 0;
+        uint32 instanceId = 0;
+        uint32 level = 0;
+        bool isAlliance = false;
+        bool taxiCheater = false;
+        float speed = 8.0f;
+        float swimSpeed = 4.0f;
+        bool isAlive = false;
+        bool isAllianceTeam = false;     // GetTeam() == ALLIANCE (flight path mounts)
+        FactionTemplateEntry const* factionTemplate = nullptr;
+        std::array<bool, 8 * 32 + 1> taxiNodeKnown{}; // IsTaximaskNodeKnown(i) for i < size; false above
+        bool realPlayerMaster = false;
+        // Area triggers this bot may not take. Every other trigger is usable: the old check
+        // refuses only by a failed condition (a teleport trigger on the bot's map), a refusal
+        // AreaTriggerAction recorded, or the tram rule.
+        std::unordered_set<uint32> areaTriggerRefused;
+
+        // The node search (getRoute(TravelNode*...))
+        float runSpeed = 7.0f;
+        uint32 routeSeed = 0;
+        bool hasAi = false;
+        uint32 startGold = 0;
+        bool hearthUsable = false;       // "action useful" hearthstone and alive
+        WorldPosition homeBind;
+        uint32 deathCount = 0;
+        std::vector<uint32> teleSpells;  // teleport spells the search may use, in its order
+
+        // getRoute(WorldPosition...)
+        bool hearthUseful = false;       // "action useful" hearthstone alone
+        bool ignorePathfinding = false;  // UNIT_STAT_IGNORE_PATHFINDING (walk memo gate)
+    };
+
     struct TravelCostContext
     {
         explicit TravelCostContext(Unit* unit);
+
+        // The plan's snapshot when it has one: bot is then nullptr and nothing below reads
+        // the live Player (isPlayer still says the unit is a player bot).
+        TravelPlanSnapshot const* snap = nullptr;
+        bool isPlayer = false;
+        bool IsAlive() const;
+        bool IsAllianceTeam() const;
+        FactionTemplateEntry const* FactionTemplate() const;
+        bool TaxiNodeKnown(uint32 node) const;
 
         Player* bot = nullptr;
         PlayerbotAI* ai = nullptr;
@@ -508,6 +586,8 @@ namespace ai
 
         //Find the full path between those locations
         static TravelPath getFullPath(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr);
+        // The plan itself; getFullPath decides whether it reads a snapshot (TravelPlanSnapshot).
+        static TravelPath getFullPathPlan(WorldPosition startPos, WorldPosition endPos, Unit* unit);
         // Why the last getFullPath on this thread found no node route ("" when it did), for the TravelMoveFailed row.
         static std::string& LastRouteFail() { static thread_local std::string reason; return reason; }
         static TravelPath GetFullPath(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr) { return getFullPath(startPos, endPos, unit); }
