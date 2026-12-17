@@ -147,6 +147,9 @@ class SwitchTest(unittest.TestCase):
         self.assertIn("if (mode == 0 || !TravelPlanSnapshot::Wanted(unit)) return getFullPathPlan(startPos, endPos, unit);",
                       squash(FULL))
 
+    def test_snapshot_cost_is_profiled(self):
+        self.assertIn('"route plan snapshot"', FULL)
+
     def test_only_grounded_bots_on_the_continents(self):
         self.assertIn("if (bot->GetMapId() != 0 && bot->GetMapId() != 1)", WANTED)
         self.assertIn("return !bot->GetTransport() && !bot->IsFlying() && !bot->IsTaxiFlying();", WANTED)

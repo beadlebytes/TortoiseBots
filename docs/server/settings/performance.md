@@ -321,7 +321,7 @@ With `2` the plan works as with `1`, and one plan in 20 is also made the old way
 - each route-fail reason;
 - the snapshot fields that changed since the plan started (`fields`, empty when none did).
 
-Every 25 samples a `PLANSNAP summary` line gives `plans`, `sampled`, `differ` and `oldSelfDiffer`; `differ` close to `oldSelfDiffer` means the snapshot changes nothing. In mode 2 the extra plans count in `BOTPROF` "route by travel nodes", so read timing from a mode 1 run.
+Every 25 samples a `PLANSNAP summary` line gives `plans`, `sampled`, `differ` and `oldSelfDiffer`; `differ` close to `oldSelfDiffer` means the snapshot changes nothing. `BOTPROF` shows taking the snapshot as `route plan snapshot`. In mode 2 the extra plans count in "route by travel nodes", so read timing from a mode 1 run.
 
 </details>
 

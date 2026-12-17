@@ -76,7 +76,10 @@ namespace ai
         // Whether this unit's plan may read a snapshot: a player bot, grounded, not on a
         // transport, on map 0 or 1. (The switch itself is read in getFullPath.)
         static bool Wanted(Unit* unit);
-        // Map thread: the reads, in the order and with the conditions the old code had.
+        // The reads, in the order and with the conditions the old code had. Must run on the thread
+        // that owns the bot: today the caller of getFullPath, which is the bot's map update thread
+        // (MovementActions, FishAction) or the world thread (WalkTest, TravelRoute and DebugPosition
+        // commands). Step 2 takes it there and only hands the plan to a worker.
         static TravelPlanSnapshot Take(Player* bot);
         // The snapshot of the plan running on this thread, if it is for this unit.
         static TravelPlanSnapshot const* For(Unit const* unit);

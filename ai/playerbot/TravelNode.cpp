@@ -2911,7 +2911,13 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
         return getFullPathPlan(startPos, endPos, unit);
 
     Player* bot = static_cast<Player*>(unit); // Wanted: a player
-    TravelPlanSnapshot const snap = TravelPlanSnapshot::Take(bot);
+    TravelPlanSnapshot const snap = [bot]()
+    {
+        // Turn profile: what taking the snapshot costs (it walks every teleport trigger).
+        static uint16_t profTakeSlot = 0;
+        ai::turnprof::SectionScope profTake(profTakeSlot, "route plan snapshot");
+        return TravelPlanSnapshot::Take(bot);
+    }();
 
     TravelPath path;
     std::string routeFail;
