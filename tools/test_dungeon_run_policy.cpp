@@ -141,6 +141,42 @@ static void TestMove()
     CHECK(StatusLine(r) == "TBM:RUN|t|done|2/2|0|move_direct|begin|plan done");
 }
 
+// Deadmines 2026-12-17 14:07 step 56: a step move refused lead-unavailable (the lead bot dead, on a taxi or
+// teleporting) paused the run until a hand .revive and resume. It regroups by itself now, as the resume does,
+// kLeadUnavailRegroupsPerStep times a step; the next refusal pauses as before.
+static void TestLeadUnavailableMoveRegroups()
+{
+    DungeonPlan plan;
+    plan.name = "t";
+    plan.steps = {Step(PlanStepKind::Move, 50, 0, 0)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    std::string const order = Tick(r, f);
+    CHECK(order == "move 50.0 0.0 0.0");
+    std::string const answer = "lead-unavailable: The lead bot is dead, on a taxi or teleporting.";
+    for (std::uint32_t i = 1; i <= kLeadUnavailRegroupsPerStep; ++i)
+    {
+        OrderRefused(r, order, answer);
+        CHECK(r.state == State::Running);
+        CHECK(r.regroup && r.walkBackDue);
+        CHECK(r.leadUnavailRegroups == i);
+        CHECK(r.note.find("regrouping by itself") != std::string::npos);
+        // The party alive and gathered at the lead bot: the regroup ends and the refused move goes out again.
+        std::string again;
+        for (int t = 0; t < 400 && r.state == State::Running && again != order; ++t)
+            again = Tick(r, f);
+        CHECK(r.state == State::Running && !r.regroup);
+        CHECK(again == order);
+    }
+    OrderRefused(r, order, answer);
+    CHECK(r.state == State::Paused);
+    // Another refusal of a move is no regroup: the pause as before.
+    Run r2 = Start(&plan);
+    std::string const order2 = Tick(r2, f);
+    OrderRefused(r2, order2, "unreachable: no navmesh route reaches it");
+    CHECK(r2.leadUnavailRegroups == 0);
+}
+
 static void TestWalkStuckIsBounded()
 {
     DungeonPlan plan;
@@ -38075,6 +38111,7 @@ int main()
     TestStartInsideEventGoesBack();
     TestPartialStartGuard();
     TestMove();
+    TestLeadUnavailableMoveRegroups();
     TestWalkStuckIsBounded();
     TestShortHopArrivesWithoutTheRetryWait();
     TestShortDirectHopKeepsTheLongWait();

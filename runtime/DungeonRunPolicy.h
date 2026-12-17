@@ -102,6 +102,9 @@ constexpr float kPlayerPullYd = 60.0f;              // no pull or boss while a p
 constexpr std::uint32_t kPlayerGatherWaitMs = 60000; // a regroup waits this long for a living player to come within kGatherYd
 constexpr std::uint32_t kPlayerHoldCapMs = 300000;   // a step held (or a regroup waiting) for a player this long pauses
 constexpr std::uint32_t kAutoRegroupsPerStep = 2; // regroups the run does by itself per step, then it pauses
+// A step's move refused because the lead bot was dead, on a taxi or teleporting: regroups the run starts by itself
+// for it per step (what `.bot run resume` does), then it pauses as before.
+constexpr std::uint32_t kLeadUnavailRegroupsPerStep = 2;
 constexpr std::uint32_t kGatherTries = 2;         // a gather refused this often: the run goes on without it
 constexpr std::uint32_t kHeldSummonTries = 3;     // a held bot's summon refused this often: it stays held, the party walks back without it
 // A held bot's accepted summon that never brings it to the lead bot answers nothing: PlayerConvenience drops it
@@ -2860,6 +2863,7 @@ struct Run
     // Regroups the run started by itself at this step (a wipe or kWipeDead
     // dead), and the walk back over the plan's move points after one.
     std::uint32_t autoRegroups = 0;
+    std::uint32_t leadUnavailRegroups = 0; // ... for a step move refused lead-unavailable (kLeadUnavailRegroupsPerStep)
     bool walkBackDue = false;    // walk back once the regroup is over
     bool walkBack = false;
     bool walkBackDirect = false; // straight to the last point in hops (before a replay of every point)
@@ -5734,6 +5738,7 @@ inline void NextStep(Run& r, const std::string& note)
     std::string full = note;
     r.step = StepAfter(r, full);
     r.autoRegroups = 0;
+    r.leadUnavailRegroups = 0;
     r.spawnPatrolGaveUp.clear(); // the step a spawn-owned patroller was given up on is over; a new step judges it afresh
     ResetStep(r);
     r.fightMs = 0; // a fight that goes on into the next step starts its ceiling over (the hold's 400 s were the wait step's)
@@ -6479,6 +6484,7 @@ inline bool Resume(Run& r)
     r.doorPaused = false;
     r.fighting = false;
     r.autoRegroups = 0;
+    r.leadUnavailRegroups = 0;
     r.nearWipeMarks.clear(); // the commander's resume starts a fresh near-wipe count
     r.wipeEventOn = false;   // a party still at the wipe level on resume is the first mark of it
     r.wipeStopDue = false;
@@ -8100,6 +8106,28 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
             return;
         }
         r.note = "back to the stand point refused (" + answer + "): going on from here";
+        return;
+    }
+    // A step's move refused lead-unavailable (the lead bot dead, on a taxi or teleporting: Deadmines 2026-12-17
+    // 14:07 step 56, a walk with no fight, fixed by hand with .revive and `.bot run resume`): the run regroups by
+    // itself, as the resume does (the regroup revives whoever is dead and gathers the party), and the step goes out
+    // again after it. kLeadUnavailRegroupsPerStep a step, then the pause below. A walk back's point keeps its own
+    // retries (kWalkBackRetries, below).
+    if (order.compare(0, 5, "move ") == 0 && answer.compare(0, 16, "lead-unavailable") == 0 &&
+        r.leadUnavailRegroups < kLeadUnavailRegroupsPerStep && !r.regroup && !r.walkBack)
+    {
+        ++r.leadUnavailRegroups;
+        // As the wipe's regroup by itself: the step starts over, a lead bot that died gets its rescue teleport
+        // back, and the walk back after the regroup takes the party from where it gathered (the entrance, after a
+        // release) over the plan's points again; StartWalkBack's in-place exits pass it when it gathered at the step.
+        bool const deathSpotKnown = r.leadDied; // BeginRegroup clears it
+        ResetStep(r);
+        RearmRescueAfterDeath(r);
+        BeginRegroup(r);
+        r.walkBackDue = true;
+        r.holdDue = deathSpotKnown;
+        r.note = order + " refused (" + answer + "): regrouping by itself (" + std::to_string(r.leadUnavailRegroups) +
+            " of " + std::to_string(kLeadUnavailRegroupsPerStep) + " at this step)";
         return;
     }
     const PlanStep* s = Current(r);
