@@ -768,10 +768,12 @@ namespace
             // Under a city model the terrain runs on below its floors (Stormwind 2026-12-16: flat ground at
             // z 59.5 under streets at 92-107). A hop over a canal or a gap found that terrain, and every later
             // hop stayed down there, 50 yd at a time. Navmesh ground near the bot's own height well above the
-            // terrain found is the floor to land on.
+            // terrain found is the floor to land on; never one above the bot (a roof or ledge, an island one
+            // level up; wow review).
             {
                 WorldPosition floor(here.GetMapId(), x, y, bot->GetPositionZ());
-                if (floor.isMmapLoaded(bot->GetInstanceId()) && floor.ClosestCorrectPoint(5.0f, 40.0f, bot->GetInstanceId()) && floor.getZ() > z + 5.0f)
+                if (floor.isMmapLoaded(bot->GetInstanceId()) && floor.ClosestCorrectPoint(5.0f, 40.0f, bot->GetInstanceId()) &&
+                    floor.getZ() > z + 5.0f && floor.getZ() <= bot->GetPositionZ() + 3.0f)
                 {
                     x = floor.getX();
                     y = floor.getY();
