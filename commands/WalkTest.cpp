@@ -39,6 +39,7 @@
 #include "../runtime/DungeonRunPolicy.h"
 #include "../ai/playerbot/UnreachablePointPolicy.h"
 #include "Maps/PathFinder.h"
+#include "Maps/MoveMap.h"
 #include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/BotState.h"
 #include "../ai/playerbot/TravelMgr.h"
@@ -902,30 +903,65 @@ namespace
             // A hop that lands by B looks from B's height when B is higher: B on a ledge or a
             // building floor is then reached on its own level (wow review).
             bool const byB = flat - step < kArriveYards;
-            float const fromZ = (byB ? std::max(bot->GetPositionZ(), test.pair.bz) : bot->GetPositionZ()) + 6.0f;
-            z = WorldPosition(here.GetMapId(), x, y, fromZ).getHeight();
-            if (z < -5000.0f)
-                z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 40.0f).getHeight();
-            if (z < -5000.0f)
-                return false;
-            // Under a city model the terrain runs on below its floors (Stormwind 2026-12-16: flat ground at
-            // z 59.5 under streets at 92-107). A hop over a canal or a gap found that terrain, and every later
-            // hop stayed down there, 50 yd at a time. Navmesh ground near the bot's own height well above the
-            // terrain found is the floor to land on; never one above the bot (a roof or ledge, an island one
-            // level up; wow review).
+            // By B, land on B's own level, on ground the navmesh walks: looking down from the bot's height
+            // found the roof of the cave over B (Hatecrest 2026-12-17: the roof 30 yd over B's floor, and the
+            // next hop had "no place to hop to"). Down from B.z + 6 first, kept only with a poly within 2 yd
+            // of it; else the poly nearest B's height. Neither: the old way below.
+            bool placedByB = false;
+            if (byB && MMAP::MMapFactory::createOrGetMMapManager()->GetNavMesh(here.GetMapId()))
             {
-                // 5 yd around the hop point first, then 15: a hop into a Stormwind canal (rerun 2026-12-16) has
-                // no ground within 5 yd, only water, and the banks lie 8-12 yd off.
-                for (float const reach : { 5.0f, 15.0f })
+                float const fromB = WorldPosition(here.GetMapId(), x, y, test.pair.bz + 6.0f).getHeight();
+                WorldPosition onMesh(here.GetMapId(), x, y, fromB);
+                if (fromB > -5000.0f && onMesh.ClosestCorrectPoint(2.0f, 2.0f, bot->GetInstanceId()) &&
+                    std::abs(onMesh.getZ() - fromB) <= 2.0f)
+                    placedByB = true;
+                else
                 {
-                    WorldPosition floor(here.GetMapId(), x, y, bot->GetPositionZ());
-                    if (ai::MmapLoadedAt(floor, bot->GetInstanceId(), ai::MmapGateSite::WalkTestHop) && floor.ClosestCorrectPoint(reach, 40.0f, bot->GetInstanceId()) &&
-                        floor.getZ() > z + 5.0f && floor.getZ() <= bot->GetPositionZ() + 3.0f)
+                    onMesh = WorldPosition(here.GetMapId(), x, y, test.pair.bz);
+                    placedByB = onMesh.ClosestCorrectPoint(5.0f, 4.0f, bot->GetInstanceId());
+                }
+                if (placedByB)
+                {
+                    x = onMesh.getX();
+                    y = onMesh.getY();
+                    z = onMesh.getZ();
+                    how = "to B's level by B";
+                    // Kept visible: the pair still counts as arrived with hops (this is a hop), and the
+                    // landing says how far from B it put the bot.
+                    sLog.outString("TRAVELWALKTEST hop by B zone=[%s] label=[%s]: landed %.1f yd from B (%.1f yd flat, dz %+.1f) bot=%s",
+                        test.pair.zone.c_str(), test.pair.label.c_str(),
+                        std::sqrt((x - test.pair.bx) * (x - test.pair.bx) + (y - test.pair.by) * (y - test.pair.by) + (z - test.pair.bz) * (z - test.pair.bz)),
+                        std::sqrt((x - test.pair.bx) * (x - test.pair.bx) + (y - test.pair.by) * (y - test.pair.by)), z - test.pair.bz,
+                        test.botName.c_str());
+                }
+            }
+            if (!placedByB)
+            {
+                float const fromZ = (byB ? std::max(bot->GetPositionZ(), test.pair.bz) : bot->GetPositionZ()) + 6.0f;
+                z = WorldPosition(here.GetMapId(), x, y, fromZ).getHeight();
+                if (z < -5000.0f)
+                    z = WorldPosition(here.GetMapId(), x, y, bot->GetPositionZ() + 40.0f).getHeight();
+                if (z < -5000.0f)
+                    return false;
+                // Under a city model the terrain runs on below its floors (Stormwind 2026-12-16: flat ground at
+                // z 59.5 under streets at 92-107). A hop over a canal or a gap found that terrain, and every later
+                // hop stayed down there, 50 yd at a time. Navmesh ground near the bot's own height well above the
+                // terrain found is the floor to land on; never one above the bot (a roof or ledge, an island one
+                // level up; wow review).
+                {
+                    // 5 yd around the hop point first, then 15: a hop into a Stormwind canal (rerun 2026-12-16) has
+                    // no ground within 5 yd, only water, and the banks lie 8-12 yd off.
+                    for (float const reach : { 5.0f, 15.0f })
                     {
-                        x = floor.getX();
-                        y = floor.getY();
-                        z = floor.getZ();
-                        break;
+                        WorldPosition floor(here.GetMapId(), x, y, bot->GetPositionZ());
+                        if (ai::MmapLoadedAt(floor, bot->GetInstanceId(), ai::MmapGateSite::WalkTestHop) && floor.ClosestCorrectPoint(reach, 40.0f, bot->GetInstanceId()) &&
+                            floor.getZ() > z + 5.0f && floor.getZ() <= bot->GetPositionZ() + 3.0f)
+                        {
+                            x = floor.getX();
+                            y = floor.getY();
+                            z = floor.getZ();
+                            break;
+                        }
                     }
                 }
             }
