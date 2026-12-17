@@ -509,7 +509,15 @@ namespace
     // or under its feet before one above. Already on the mesh: left as it is.
     void SettleOntoMesh(Test const& test, ::Player* bot)
     {
+        // Not in water: the mesh takes no water polys, so a swim or dive A would be moved onto the bed or the
+        // bank, and the start of every swim test with it (wow review). A in liquid too, for the first tick
+        // after the teleport, before the bot's own flags catch up.
+        if (bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING))
+            return;
         WorldPosition const here(bot);
+        WorldPosition const a(test.pair.mapId, test.pair.ax, test.pair.ay, test.pair.az);
+        if (here.isInWater() || a.isInWater())
+            return;
         if (!here.isMmapLoaded(bot->GetInstanceId()))
             return;
         WorldPosition onMesh = here;
