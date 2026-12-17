@@ -222,6 +222,7 @@ namespace
     {
         bool active = false;
         uint32 botsAtOnce = 0;
+        uint32 perZone = 0;                          // 0 = no cap: a zone takes every free slot, in file order
         std::vector<std::string> zones;              // in file order
         size_t zoneIndex = 0;                        // the first zone not yet reported done
         std::map<std::string, std::deque<std::deque<Pair>>> waiting; // per zone: chains of one or more legs
@@ -1333,7 +1334,14 @@ void UpdateWalkTest(uint32_t diff)
         std::string const& zone = run.zones[z];
         std::deque<std::deque<Pair>>& waiting = run.waiting[zone];
         bool noBot = false;
-        while (!waiting.empty() && run.tests.size() < run.botsAtOnce)
+        // perzone=N: at most N walks of one zone at once, so a big run spreads its bots over
+        // more zones instead of filling the first zones of the file (the 1000-bot load test).
+        uint32 zoneWalking = 0;
+        if (run.perZone)
+            for (Test const& test : run.tests)
+                if (test.pair.zone == zone)
+                    ++zoneWalking;
+        while (!waiting.empty() && run.tests.size() < run.botsAtOnce && (!run.perZone || zoneWalking < run.perZone))
         {
             if (!StartTest(run, waiting.front()))
             {
@@ -1347,6 +1355,7 @@ void UpdateWalkTest(uint32_t diff)
                 break;
             }
             waiting.pop_front();
+            ++zoneWalking;
         }
         if (noBot)
             break;
@@ -1431,14 +1440,25 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
             handler->PSendSysMessage("Walk test: already running. Use: bot walktest stop");
             return true;
         }
-        uint32 bots = 0;
+        uint32 bots = 0, perZone = 0;
+        bool badPerZone = false;
         std::string fileName, zone, word;
         words >> bots >> fileName;
         while (words >> word)
-            zone += (zone.empty() ? "" : " ") + word;
-        if (!bots || bots > 500 || fileName.empty())
         {
-            handler->PSendSysMessage("Usage: bot walktest start <bots at once, 1 to 500> <file> [zone name]");
+            if (Lower(word).compare(0, 8, "perzone=") == 0)
+            {
+                std::string const value = word.substr(8);
+                bool const bad = value.empty() || value.find_first_not_of("0123456789") != std::string::npos || value.size() > 5;
+                perZone = bad ? 0 : static_cast<uint32>(std::stoul(value));
+                badPerZone = badPerZone || bad || perZone == 0;
+                continue;
+            }
+            zone += (zone.empty() ? "" : " ") + word;
+        }
+        if (!bots || bots > 1500 || fileName.empty() || badPerZone || perZone > bots)
+        {
+            handler->PSendSysMessage("Usage: bot walktest start <bots at once, 1 to 1500> <file> [zone name] [perzone=<most walks of one zone at once>]");
             return true;
         }
         Run fresh;
@@ -1450,12 +1470,16 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
         }
         fresh.active = true;
         fresh.botsAtOnce = bots;
+        fresh.perZone = perZone;
         run = fresh;
         OpenTrail();
         OpenGapFile();
         sLog.outString("TRAVELWALKTEST run speed factor %.1f", WalkSpeed());
-        handler->PSendSysMessage("Walk test started: %u zones, up to %u bots at once. Results are TRAVELWALKTEST lines in the server log.",
-            static_cast<uint32>(run.zones.size()), bots);
+        sLog.outString("TRAVELWALKTEST run: up to %u bots at once, %s", bots,
+            perZone ? ("at most " + std::to_string(perZone) + " per zone").c_str() : "no cap per zone");
+        handler->PSendSysMessage("Walk test started: %u zones, up to %u bots at once%s. Results are TRAVELWALKTEST lines in the server log.",
+            static_cast<uint32>(run.zones.size()), bots,
+            perZone ? (", at most " + std::to_string(perZone) + " per zone").c_str() : "");
         return true;
     }
     handler->PSendSysMessage("Usage: bot walktest start <bots at once> <file> [zone name] | status | stop | speed <1 to 10>");
