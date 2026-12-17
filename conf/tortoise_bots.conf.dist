@@ -63,6 +63,16 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.TravelRouteCheckNodesOnly = 0
 
+# Rpg target pick, trigger list built once (0 = off, 1 = on, 2 = on with a shadow
+# sample: one target in 20 also runs the old way twice and logs an RPGCACHE line
+# when relevance or reason differ, plus a summary every 50 whose differ should match
+# oldSelfDiffer, since some rpg triggers roll dice). For each nearby candidate
+# (up to 50) the pick rebuilds every enabled rpg strategy's trigger list to find the
+# best rpg action; 1 builds that list once per pick and only asks each trigger
+# whether it fires for the target. Same order, same result. Read once; restart to change.
+# aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.RpgRelevanceCache = 0
+
 # Observability telemetry UDP emitter (non-blocking emission to tortoise-observability daemon).
 # Default 1 (on). Set to 0 to stop sending dashboard data.
 # Host defaults to loopback. In Docker, point it at the observability service

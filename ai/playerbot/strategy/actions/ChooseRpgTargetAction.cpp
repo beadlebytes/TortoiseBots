@@ -13,7 +13,10 @@
 #include "playerbot/strategy/values/FreeMoveValues.h"
 #include "../../../runtime/HireLifecycle.h"
 #include "../../../runtime/policy/hire/HireQuestPolicy.h"
+#include "playerbot/TurnProfile.h"
 #include <iomanip>
+#include <atomic>
+#include <cstdlib>
 
 using namespace ai;
 
@@ -53,6 +56,28 @@ bool ChooseRpgTargetAction::HasSameTarget(ObjectGuid guid, uint32 max, std::list
 
     return false;
 }
+
+// AiPlayerbot.RpgRelevanceCache: 0 = getMaxRelevance rebuilds the rpg trigger list for every
+// candidate target (old), 1 = the list is built once per GetTargets call and only IsActive runs
+// per target, 2 = as 1, and one target in 20 also runs the old path and logs RPGCACHE lines
+// when relevance or reason differ. Read here, not in PlayerbotAIConfig.
+static int RpgRelevanceCacheMode()
+{
+    static int const mode = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("RpgRelevanceCache"))
+            if (entry.first == "AiPlayerbot.RpgRelevanceCache")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.RpgRelevanceCache", "0");
+        int const read = value.empty() ? 0 : std::atoi(value.c_str());
+        return read < 0 ? 0 : read > 2 ? 2 : read;
+    }();
+    return mode;
+}
+constexpr uint32 kRpgCacheShadowEvery = 20;   // mode 2: one target in 20 also runs the old path
+constexpr uint32 kRpgCacheSummaryEvery = 50;  // mode 2: an RPGCACHE summary line every 50 samples
 
 #define SkipRpgTarget(reason){ if(debug) debugTargets[guidP] = reason; continue;}
 
@@ -142,6 +167,11 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
         maxCheck = 500;
 
     std::unordered_map<ObjectGuid, std::string> debugTargets;
+
+    // AiPlayerbot.RpgRelevanceCache: the rpg trigger list, built on the first target that needs it.
+    int const relevanceCacheMode = RpgRelevanceCacheMode();
+    std::vector<RpgRelevanceNode> relevanceNodes;
+    bool relevanceNodesBuilt = false;
 
     for (auto& guid : targetList)
     {
@@ -244,7 +274,71 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
         }
 
         //For all rpg actions that are triggered/possible for this target get the highest relevance.
-        float relevance = getMaxRelevance(guidP);
+        float relevance;
+        if (relevanceCacheMode == 0)
+            relevance = getMaxRelevance(guidP);
+        else
+        {
+            if (!relevanceNodesBuilt)
+            {
+                static uint16_t profBuildSlot = 0;
+                ai::turnprof::SectionScope profBuild(profBuildSlot, "rpg relevance build");
+                relevanceNodes = BuildRpgRelevanceNodes();
+                relevanceNodesBuilt = true;
+            }
+            {
+                static uint16_t profEvalSlot = 0;
+                ai::turnprof::SectionScope profEval(profEvalSlot, "rpg relevance eval");
+                relevance = getMaxRelevanceCached(guidP, relevanceNodes);
+            }
+
+            // Mode 2: one target in 20 also runs the old path, twice. Some rpg triggers roll
+            // a random number, so the old path can disagree with itself: oldSelfDiffer counts
+            // that, and differ (cached vs old) should match it. The bot keeps the cached
+            // result either way, so mode 2 picks exactly like mode 1.
+            static std::atomic<uint32> rpgChecks{ 0 }, rpgSampled{ 0 }, rpgDiffer{ 0 }, rpgOldSelfDiffer{ 0 };
+            if (relevanceCacheMode == 2 &&
+                (rpgChecks.fetch_add(1, std::memory_order_relaxed) + 1) % kRpgCacheShadowEvery == 0)
+            {
+                uint32 const sample = rpgSampled.fetch_add(1, std::memory_order_relaxed) + 1;
+                auto const cachedIt = rgpActionReason.find(guidP);
+                bool const cachedHas = cachedIt != rgpActionReason.end();
+                std::string const cachedReason = cachedHas ? cachedIt->second : std::string();
+
+                // One old-path run from the same start the cached run had: no reason entry yet.
+                auto runOld = [&](float& oldRelevance, std::string& oldReason)
+                {
+                    rgpActionReason.erase(guidP);
+                    oldRelevance = getMaxRelevance(guidP);
+                    auto const oldIt = rgpActionReason.find(guidP);
+                    oldReason = oldIt != rgpActionReason.end() ? oldIt->second : std::string();
+                };
+                float oldRelevance = 0.0f, oldRelevance2 = 0.0f;
+                std::string oldReason, oldReason2;
+                runOld(oldRelevance, oldReason);
+                runOld(oldRelevance2, oldReason2);
+
+                if (cachedHas)
+                    rgpActionReason[guidP] = cachedReason;
+                else
+                    rgpActionReason.erase(guidP);
+
+                if (oldRelevance2 != oldRelevance || oldReason2 != oldReason)
+                    rpgOldSelfDiffer.fetch_add(1, std::memory_order_relaxed);
+
+                if (oldRelevance != relevance || oldReason != cachedReason)
+                {
+                    rpgDiffer.fetch_add(1, std::memory_order_relaxed);
+                    sLog.outBasic("RPGCACHE differ bot=%s entry=%u cached=%.0f '%s' old=%.0f '%s' oldAgain=%.0f '%s'",
+                        bot->GetName(), guidP.GetEntry(), relevance, cachedReason.c_str(), oldRelevance, oldReason.c_str(),
+                        oldRelevance2, oldReason2.c_str());
+                }
+                if (sample % kRpgCacheSummaryEvery == 0)
+                    sLog.outBasic("RPGCACHE summary checks=%u sampled=%u differ=%u oldSelfDiffer=%u",
+                        rpgChecks.load(std::memory_order_relaxed), sample, rpgDiffer.load(std::memory_order_relaxed),
+                        rpgOldSelfDiffer.load(std::memory_order_relaxed));
+            }
+        }
 
         //If this rpg target is our travel target increase the relevance by 50% to make it more likely to be picked.
         if (isTravelTarget)
@@ -297,6 +391,107 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
     }
 
     return targets;
+}
+
+// AiPlayerbot.RpgRelevanceCache: the part of getMaxRelevance that does not depend on the target.
+// Same strategy order, same trigger order, same lookups; a node with a first relevance above 2
+// is never read there, so it is left out. Trigger handlers come from the strategy and from
+// Trigger::getHandlers, which no trigger overrides, so they are the same for every target.
+std::vector<ChooseRpgTargetAction::RpgRelevanceNode> ChooseRpgTargetAction::BuildRpgRelevanceNodes()
+{
+    std::vector<RpgRelevanceNode> nodes;
+    std::list<TriggerNode*> triggerNodes;
+
+    std::set<std::string> strategies;
+    ai->GetAiObjectContext()->GetSupportedStrategies(strategies);
+    for (auto& strategy : strategies)
+    {
+        if (strategy.find("rpg") == std::string::npos)
+            continue;
+
+        if (!ai->HasStrategy(strategy, BotState::BOT_STATE_NON_COMBAT))
+            continue;
+
+        Strategy* rpgStrategy = ai->GetAiObjectContext()->GetStrategy(strategy);
+
+        rpgStrategy->InitTriggers(triggerNodes, BotState::BOT_STATE_NON_COMBAT);
+
+        for (auto& triggerNode : triggerNodes)
+        {
+            Trigger* trigger = context->GetTrigger(triggerNode->GetName());
+
+            if (!trigger)
+                continue;
+
+            triggerNode->setTrigger(trigger);
+
+            float const relevance = triggerNode->GetFirstRelevance();
+            if (relevance > 2.0f)
+                continue;
+
+            RpgRelevanceNode node{ trigger, relevance, false, false, std::string(), triggerNode->GetName() };
+
+            NextAction** nextActions = triggerNode->GetHandlers();
+            for (int32 i = 0; i < NextAction::size(nextActions); i++)
+            {
+                Action* action = ai->GetAiObjectContext()->GetAction(nextActions[i]->GetName());
+
+                if (dynamic_cast<RpgEnabled*>(action))
+                    node.isRpg = true;
+
+                if (RpgSubAction* subAction = dynamic_cast<RpgSubAction*>(action))
+                {
+                    node.hasSubAction = true;
+                    node.subActionName = subAction->GetRpgActionName();
+                }
+            }
+            NextAction::destroy(nextActions);
+
+            nodes.push_back(std::move(node));
+        }
+
+        for (TriggerNode* triggerNode : triggerNodes)
+            delete triggerNode;
+
+        triggerNodes.clear();
+    }
+
+    return nodes;
+}
+
+// getMaxRelevance on a prebuilt node list: the same reads, in the same order, with the same result.
+float ChooseRpgTargetAction::getMaxRelevanceCached(GuidPosition guidP, std::vector<RpgRelevanceNode> const& nodes)
+{
+    GuidPosition currentRpgTarget = AI_VALUE(GuidPosition, "rpg target");
+    SET_AI_VALUE(GuidPosition, "rpg target", guidP);
+
+    float maxRelevance = 0.0f;
+
+    for (RpgRelevanceNode const& node : nodes)
+    {
+        if (node.relevance < maxRelevance)
+            continue;
+
+        if (!node.trigger->IsActive())
+            continue;
+
+        if (node.hasSubAction)
+            rgpActionReason[guidP] = node.subActionName;
+
+        if (node.isRpg)
+        {
+            maxRelevance = node.relevance;
+            if (rgpActionReason[guidP].empty())
+                rgpActionReason[guidP] = node.triggerName;
+        }
+    }
+
+    SET_AI_VALUE(GuidPosition, "rpg target", currentRpgTarget);
+
+    if (!maxRelevance)
+        return 0.0;
+
+    return floor((maxRelevance - 1.0) * 1000.0f);
 }
 
 //This method will temporary set the rpg target and finds the highest rpg action relevance that 'could' be triggered when near the target.

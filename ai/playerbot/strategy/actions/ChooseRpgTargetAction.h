@@ -23,6 +23,20 @@ namespace ai
         // not in flight - working the NPC the bot walked to is the rpg layer's job.
         static bool TravelJourneyInFlight(PlayerbotAI* ai);
     private:
+        // One trigger of the bot's enabled rpg strategies, as getMaxRelevance reads it.
+        // With AiPlayerbot.RpgRelevanceCache on, the list is built once per GetTargets call
+        // instead of once per candidate target: only IsActive depends on the target.
+        struct RpgRelevanceNode
+        {
+            Trigger* trigger;
+            float relevance;            // the node's first relevance
+            bool isRpg;                 // a handler is an RpgEnabled action
+            bool hasSubAction;          // a handler is an RpgSubAction...
+            std::string subActionName;  // ...and this is the last one's GetRpgActionName
+            std::string triggerName;
+        };
+        std::vector<RpgRelevanceNode> BuildRpgRelevanceNodes();
+        float getMaxRelevanceCached(GuidPosition guidP, std::vector<RpgRelevanceNode> const& nodes);
         float getMaxRelevance(GuidPosition guidP);
         bool HasSameTarget(ObjectGuid guid, uint32 max, std::list<ObjectGuid>& nearGuids);
 

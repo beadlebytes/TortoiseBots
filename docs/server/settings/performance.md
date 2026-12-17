@@ -34,6 +34,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.AsyncTravelPartitions`](#aiplayerbotasynctravelpartitions) | `0` | Enables asynchronous partitioning of world travel destination lookups. |
 | [`AiPlayerbot.ThinkThreads`](#aiplayerbotthinkthreads) | `0` | Worker threads for bot think work off the world tick (travel destination searches first). |
 | [`AiPlayerbot.TravelRouteCheckNodesOnly`](#aiplayerbottravelroutechecknodesonly) | `0` | The travel pick's route-safety check plans only the node route, without navmesh walks. |
+| [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick builds its rpg trigger list once per pick, not once per candidate. |
 | [`AiPlayerbot.GenerateItemCaches`](#aiplayerbotgenerateitemcaches) | `1` | Builds equipment and item candidate database tables on first boot. |
 | [`AiPlayerbot.GenerateTravelNodes`](#aiplayerbotgeneratetravelnodes) | `1` | Builds the bot travel graph once on startup when the travel tables are empty. |
 | [`AiPlayerbot.LogInGroupOnly`](#aiplayerbotlogingrouponly) | `1` | Restricts detailed per-action logging output to bots currently in groups. |
@@ -279,6 +280,21 @@ When a bot picks a travel destination, each new candidate's route is checked for
 With `1` the check takes the same nearest five start and end nodes in the same order, and the first pair the node search joins is the route; no navmesh walk is asked. The verdict can differ when an end node's walk to the target would have failed: the check then judges the node route instead of the straight line. The route the bot then walks is planned as before. `BOTPROF` shows the check as `route nodes only`.
 
 With `2` the check works as with `1`, and one check in 20 also runs the old full check for the same candidate, only to compare. Whenever the two verdicts differ, a `ROUTECHECK differ` line names the bot, both places, the distance, each route (empty or not) and verdict, how far the node route's last node is from the target (`tailYd`), and each blocker. Every 25 samples a `ROUTECHECK summary` line gives the totals: `sampled`, `differ`, `looser` (nodes-only passed what the full check refused), `looserFullEmpty` (of those, the full route was empty, so the old check judged the straight line the bot then walks) and `stricter`.
+
+</details>
+
+### `AiPlayerbot.RpgRelevanceCache`
+Makes the rpg target pick build the list of rpg triggers once per pick instead of once per candidate target. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0` off, `1` on, `2` on with a shadow sample · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+To score a nearby npc, object or player as an rpg target (up to 50 per pick), the pick looks for the most relevant rpg action that would fire there. With `0` it does that from scratch for every candidate: it lists all strategies, builds each enabled rpg strategy's trigger list, looks every trigger and action up by name and frees the list again. That made the pick cost about 12 ms on average and up to about 100 ms of one bot's turn.
+
+With `1` the trigger list (trigger, first relevance, whether it leads to an rpg action, and the action's reason name) is built once per pick, on the first candidate that needs it, in the same strategy and trigger order. Per candidate only the triggers are asked whether they fire, in the same order and with the same skips, so the relevance and reason come out the same. `BOTPROF` shows the two parts as `rpg relevance build` and `rpg relevance eval`.
+
+With `2` the pick works as with `1`, and one candidate in 20 is also scored the old way twice, only to compare. Some rpg triggers roll a random number, so even two old-way runs can disagree. Whenever the cached result and the first old run differ in relevance or reason, an `RPGCACHE differ` line names the bot, the target's entry and all three results. Every 50 samples an `RPGCACHE summary` line gives `checks`, `sampled`, `differ` (cached vs old) and `oldSelfDiffer` (old vs old). `differ` close to `oldSelfDiffer` means the cache changes nothing beyond that chance.
 
 </details>
 
