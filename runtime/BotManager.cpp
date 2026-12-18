@@ -319,6 +319,7 @@ struct T4AuditPerf
     std::atomic<uint64_t> turns{0}; // eligible turns run under the flag (counted on the runners at 2)
     uint64_t batches = 0;    // instances whose batch opened
     uint64_t ineligible = 0; // due turns of the pool that were not eligible
+    uint64_t masterPending = 0; // of those, turns that would change the bot's master (T4::MasterChangePending)
     uint32_t lineMs = 0;
 };
 T4AuditPerf s_t4Perf;
@@ -337,9 +338,22 @@ struct T4ParallelPerf
 };
 T4ParallelPerf s_t4Par;
 
+// T4::MasterChangePending for a live bot.
+bool T4MasterPending(::Player* bot, PlayerbotAI* ai)
+{
+    if (!bot || !ai)
+        return false;
+    ::Player* const master = ai->GetMaster();
+    bool const hasMaster = master && master != bot;
+    Group* const group = bot->GetGroup();
+    ObjectGuid const leader = group ? group->GetLeaderGuid() : ObjectGuid();
+    return T4::MasterChangePending(hasMaster, hasMaster && master->GetObjectGuid() == leader, group != nullptr,
+        group && leader == bot->GetObjectGuid());
+}
+
 // The batch of a due pool bot's turn under T4.0's phase-1 rule: in a dungeon copy, in the world, not teleporting, not
-// on a taxi or transport, every group member in the same copy (or offline), and no master in another copy. 0: the turn
-// stays in the serial rest.
+// on a taxi or transport, every group member in the same copy (or offline), and no master in another copy; and (T4.2)
+// no master change due in the turn (T4MasterPending). 0: the turn stays in the serial rest.
 uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
 {
     if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsTaxiFlying() || bot->GetTransport())
@@ -361,6 +375,8 @@ uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
         if (::Player* const master = ai->GetMaster())
             if (master != bot && (master->GetMapId() != mapId || master->GetInstanceId() != instanceId))
                 return 0;
+    if (T4MasterPending(bot, ai))
+        return 0;
     return (static_cast<uint64_t>(mapId) << 32) | instanceId;
 }
 } // namespace
@@ -3308,7 +3324,11 @@ void BotManager::UpdateBots(uint32_t diff)
             {
                 m_dueTurns.back().t4Key = T4BatchKey(poolBot, poolAi);
                 if (!m_dueTurns.back().t4Key)
+                {
                     ++s_t4Perf.ineligible;
+                    if (T4MasterPending(poolBot, poolAi))
+                        ++s_t4Perf.masterPending;
+                }
             }
             // Asked only with the switch on: one group lookup (RunSlotOf) per due bot.
             if (runFirst && poolBot && poolBot->IsInWorld())
@@ -3604,9 +3624,10 @@ void BotManager::UpdateBots(uint32_t diff)
             }
             if (s_t4Perf.lineMs)
                 sLog.outString("TortoiseBots: T4 audit: %llu eligible turns in %llu instance batches, %llu due pool turns "
-                    "not eligible; %u unsafe sites, %llu hits (since start)",
+                    "not eligible (masterPending=%llu); %u unsafe sites, %llu hits (since start)",
                     static_cast<unsigned long long>(s_t4Perf.turns.load()), static_cast<unsigned long long>(s_t4Perf.batches),
-                    static_cast<unsigned long long>(s_t4Perf.ineligible), static_cast<uint32_t>(sites),
+                    static_cast<unsigned long long>(s_t4Perf.ineligible),
+                    static_cast<unsigned long long>(s_t4Perf.masterPending), static_cast<uint32_t>(sites),
                     static_cast<unsigned long long>(hits));
             s_t4Perf.lineMs = lineNowMs ? lineNowMs : 1;
         }

@@ -63,8 +63,20 @@ static void TestThrottle()
     CHECK(NoteHit(w, 0xFFFFFF00u + kLogEveryMs));
 }
 
+// T4.2: the turns that would change a master stay serial; a bound bot, a leader and a lone bot without a master do not.
+static void TestMasterChangePending()
+{
+    CHECK(MasterChangePending(false, false, true, false));  // fresh in a group: adopts the leader
+    CHECK(!MasterChangePending(false, false, true, true));  // the leader itself
+    CHECK(!MasterChangePending(false, false, false, false)); // alone, no master
+    CHECK(!MasterChangePending(true, true, true, false));   // bound to the leader already
+    CHECK(MasterChangePending(true, false, true, false));   // a master that is not the leader: strip or rebind
+    CHECK(MasterChangePending(true, false, false, false));  // a master and no group: strip
+}
+
 int main()
 {
+    TestMasterChangePending();
     TestScope();
     TestThrottle();
     std::printf("test_t4_parallel_audit: %d checks passed\n", checks);

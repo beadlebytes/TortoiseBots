@@ -122,6 +122,19 @@ inline bool NoteHit(SiteLog& s, std::uint32_t nowMs)
     return true;
 }
 
+// T4.2 eligibility (R122's 22 sites: BotManager::BindBotMaster + BotActivityLeaseManager::ClaimForMaster from map 36
+// turns): a bot whose turn would change its master (PlayerbotAI::UpdateAIInternal adopts its group's leader, or strips
+// a master that is not the leader) writes BotManager's records and the lease table, shared across maps. Such a turn is
+// not eligible for the parallel phase; it runs in the serial rest with today's code (once per bot per bind).
+//   hasMaster: the AI has a master other than the bot itself; masterIsLeader: that master is the group's leader;
+//   grouped / selfIsLeader: the bot's group, and whether the bot leads it.
+inline bool MasterChangePending(bool hasMaster, bool masterIsLeader, bool grouped, bool selfIsLeader)
+{
+    if (hasMaster)
+        return !grouped || !masterIsLeader; // a strip, or a rebind to the leader
+    return grouped && !selfIsLeader;        // an adoption of the leader
+}
+
 // BotManager.cpp. ReportOtherMap reports only when the map or the copy differs from the turn's bot. NoteStaticInit
 // reports a function-local static first built under the flag; it returns true (the T4_STATIC_INIT marker's value).
 void ReportUnsafe(const char* site);
