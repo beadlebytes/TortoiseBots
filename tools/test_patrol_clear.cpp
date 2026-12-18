@@ -181,12 +181,79 @@ static void TestReleaseMargin()
     CHECK(Tick(fresh, f) == "pullback 79144"); // never waited: 35 yd is clear
 }
 
+// R9c patrol mode 2 (patrol first), a step-74-style pair (Overseer 634 + Evoker 1729 in one formation): near the pack it
+// waits; once its live spot is 40 yd from every pack and in the tank's shot and sight, the patrol itself is pulled (a
+// hop pull, no pull of the step), then the pack's own pull goes once it is gone. No window: the rest lines, the
+// budget, a patrol that never came, and the wait cap's fallback to mode 1.
+static void TestPatrolFirst()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30, {598})};
+    auto pair = [](float x, float y)
+    {
+        std::vector<UnitFact> p = {Patrol(79188, 1729, x, y, 79188), Patrol(79151, 634, x + 1, y + 1, 79188)};
+        for (UnitFact& u : p)
+            u.losLead = true;
+        return p;
+    };
+    Facts f = Party();
+    f.patrolMode = 2;
+    f.leadShotYd = 36;
+    f.units = {Miner()};
+    f.patrolPackSpots = {StandHostile{30.0f, 0.0f, 0.0f, 598}};
+    Run r = Start(&plan);
+    f.standPatrols = pair(10, 15); // 25 yd from the miner: not alone yet
+    CHECK(Tick(r, f).empty());
+    CHECK(r.note.find("; patrol first: ") != std::string::npos && r.note.find(" yd from a pack, needs 40") != std::string::npos);
+    CHECK(r.patrolModeLines.size() == 1 && r.patrolModeLines[0].find("patrol mode 2: wait patrol 1729 ") == 0);
+    f.standPatrols = pair(-12, 22); // 25 yd from the party, 48 yd from the miner
+    CHECK(Tick(r, f) == "pullback 79188");
+    CHECK(r.pulls == 0 && r.pullHop && r.note.find("patrol first: pulling the patrol 1729 ") == 0);
+    CHECK(r.joinerPack.count(79188) && r.joinerPack.count(79151)); // the Overseer walks with it: no joiner
+    CHECK(r.patrolModeLines.size() == 2 && r.patrolModeLines[1].find("patrol mode 2: pull-patrol patrol 1729 ") == 0);
+    CHECK(r.patrolModeLines[1].find(" yd from nearest pack) for 598 ") != std::string::npos);
+
+    // ... the pair is dead (gone from the read): the pack's pull goes.
+    Run after = Start(&plan);
+    f.standPatrols.clear();
+    CHECK(Tick(after, f) == "pullback 79144");
+
+    // No window: out of sight, the party under its rest lines, a formation over the budget, a patrol that never came.
+    Run w = Start(&plan);
+    f.standPatrols = pair(-12, 22);
+    for (UnitFact& u : f.standPatrols)
+        u.losLead = false;
+    CHECK(Tick(w, f).empty() && w.note.find("patrol first: out of the tank's sight") != std::string::npos);
+    f.standPatrols = pair(-12, 22);
+    f.minHealthPct = 70;
+    CHECK(Tick(w, f).empty() && w.note.find("patrol first: the party is not at its rest lines") != std::string::npos);
+    f.minHealthPct = 100;
+    w.pullBudget = 1;
+    CHECK(Tick(w, f).empty() && w.note.find("patrol first: 2 bodies, over the pull budget of 1") != std::string::npos);
+    w.pullBudget = 0;
+    w.neverCame.insert(79188);
+    CHECK(Tick(w, f).empty() && w.note.find("patrol first: it cannot be pulled") != std::string::npos);
+
+    // The wait cap (patrolWaitCapMs) with no window: mode 1 for the step, one fallback line.
+    Run fb = Start(&plan);
+    f.standPatrols = pair(10, 15);
+    std::string order;
+    int ticks = 0;
+    while ((order = Tick(fb, f)).empty() && fb.patrolClearMs <= f.patrolWaitCapMs && ticks < 1000)
+        ++ticks;
+    CHECK(order.empty() && fb.note.find("patrol first: no window in 60 s, waiting it out") != std::string::npos);
+    CHECK(fb.patrolModeLines.size() == 2 && fb.patrolModeLines[1].find("patrol mode 2: fallback-wait patrol 1729 ") == 0);
+    f.standPatrols = pair(-12, 22); // a window now: too late, the step waits it out as mode 1
+    CHECK(Tick(fb, f).empty() && fb.patrolModeLines.size() == 2);
+}
+
 int main()
 {
     TestReleaseMargin();
     TestWaitsForThePatrolToWalkOff();
     TestWhatHolds();
     TestWaitIsBounded();
+    TestPatrolFirst();
     std::cout << "test_patrol_clear: ok\n";
     return 0;
 }

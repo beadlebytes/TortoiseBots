@@ -11540,6 +11540,10 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
             farthest = std::max(farthest, u.distLead);
         // ... the release margin, not the hold distance: a patrol between the two still holds a step that waited.
         radius = std::min(std::max(radius, farthest + PatrolClearReleaseYd(f)), kPatrolClearReadMaxYd);
+        // Patrol mode 2 judges a patrol in the tank's shot against every pack within patrolClearYd + 10 yd of it.
+        if (PatrolModeOf(f) >= 2)
+            radius = std::min(std::max(radius, f.leadShotYd + f.patrolClearYd + kPatrolFirstPackMarginYd),
+                kPatrolClearReadMaxYd);
     }
     HostileCreaturesAround(lead, radius, found);
     for (Unit* unit : found)
@@ -11557,6 +11561,12 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
         u.hostile = true;
         u.formation = RunFormationOf(c);
         u.patrols = true; // every unit of this read walks a patrol (RunWalksPatrol above): PatrolClearHolder asks it
+        // Patrol mode 2 (DungeonRun::PatrolFirstWindow): whether the tank can shoot it, and whether it runs home.
+        if (patrolClear && PatrolModeOf(f) >= 2)
+        {
+            u.losLead = lead->IsWithinLOSInMap(c);
+            u.evading = c->IsInEvadeMode();
+        }
         f.standPatrols.push_back(u);
     }
     // R9c: the packs the same search found (living, out of combat, walking no patrol), for the patrol mode line.

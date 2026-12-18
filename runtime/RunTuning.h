@@ -25,7 +25,7 @@ namespace TortoiseBots
 // row does about another patrol near its pull. 0: pull at once; 1: wait for it to walk off (the old patrolClear on);
 // 2: pull the patrol first; 3: pull the pack back to a cleared spot; 4: clear the patrol's path. The genome's
 // patrolMode is clamped to the highest mode this build has (logged at startup: "patrol modes built 0-N").
-constexpr std::uint32_t kPatrolModeBuilt = 1;
+constexpr std::uint32_t kPatrolModeBuilt = 2;
 
 struct RunTuning
 {

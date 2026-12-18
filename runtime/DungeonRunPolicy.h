@@ -3321,6 +3321,8 @@ struct Run
     std::string patrolModeAction;
     std::uint64_t patrolModeGuid = 0;
     std::vector<std::string> patrolModeLines;
+    // ... patrol mode 2's rest rule: the party at its rest lines this tick (TickBody sets it before the step's rules).
+    bool patrolPullRested = true;
     bool nearWiped = false;
     // The near-wipe stop: one mark per wipe event (a near wipe, a wipe, the revive after either: the event latch
     // holds until the party is below the wipe level). A resume clears the marks.
@@ -16600,6 +16602,53 @@ inline void NotePatrolMode(Run& r, const Facts& f, const char* action, const Uni
         std::to_string(pick.entry) + " " + GuidArg(pick.guid));
 }
 
+// Patrol mode 2 (patrol first): how far past the patrol clear distance (Facts::patrolClearYd) the patrol must be from
+// every pack (Facts::patrolPackSpots) before it is pulled alone. 40 yd with the default.
+constexpr float kPatrolFirstPackMarginYd = 10.0f;
+
+// Patrol mode 2's window: the holding patrol may be pulled now. In the tank's shot and sight (ShootableFromLead), not
+// given up on (Pullable; Run::neverCame: a pull of it drew no fight), its live spot at least patrolClearYd +
+// kPatrolFirstPackMarginYd from every pack unit read, its formation (the patrols of the read walking in it) within the
+// pull budget (the run's, else pullBudgetMax), and the party at its rest lines (Run::patrolPullRested), out of an
+// event. False: `why` says what is missing (the wait note).
+inline bool PatrolFirstWindow(const Run& r, const Facts& f, const UnitFact& patrol, std::string& why)
+{
+    if (!Pullable(r, patrol) || r.neverCame.count(patrol.guid) || InEvent(r))
+    {
+        why = "it cannot be pulled";
+        return false;
+    }
+    if (f.leadShotYd <= kShotMarginYd || !ShootableFromLead(f, patrol))
+    {
+        why = patrol.losLead ? Num(patrol.distLead) + " yd off, past the tank's shot" : "out of the tank's sight";
+        return false;
+    }
+    float const packYd = PatrolNearestPackYd(f, patrol);
+    float const needYd = f.patrolClearYd + kPatrolFirstPackMarginYd;
+    if (packYd >= 0.0f && packYd < needYd)
+    {
+        why = Num(packYd) + " yd from a pack, needs " + Num(needYd);
+        return false;
+    }
+    std::uint32_t bodies = 1;
+    if (patrol.formation)
+        for (const UnitFact& u : f.standPatrols)
+            if (u.guid != patrol.guid && u.formation == patrol.formation && u.hostile)
+                ++bodies;
+    std::uint32_t const budget = r.pullBudget ? r.pullBudget : f.pullBudgetMax;
+    if (budget && bodies > budget)
+    {
+        why = std::to_string(bodies) + " bodies, over the pull budget of " + std::to_string(budget);
+        return false;
+    }
+    if (!r.patrolPullRested)
+    {
+        why = "the party is not at its rest lines";
+        return false;
+    }
+    return true;
+}
+
 // pull and boss steps: approach until seen, then pull in order until nothing
 // hostile of the step is left. `order` lists the entries in kill order (empty:
 // any entry, nearest first).
@@ -16787,7 +16836,46 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             {
                 if (r.patrolClearMs < f.patrolClearWaitMs)
                 {
-                    NotePatrolMode(r, f, "wait", *holder, yd, *pick);
+                    // Patrol mode 2: the patrol itself is pulled (a hop pull: it is not the step's target) once its
+                    // window opens (PatrolFirstWindow), within the patrol wait cap; then mode 1 for the step. The
+                    // fight kills it, and the pack's pull goes once no patrol holds it. A later step that owns it
+                    // finds it dead.
+                    std::string firstWhy;
+                    const char* waitAction = "wait";
+                    if (PatrolModeOf(f) >= 2)
+                    {
+                        if (r.patrolClearMs >= f.patrolWaitCapMs)
+                        {
+                            waitAction = "fallback-wait";
+                            firstWhy = "; patrol first: no window in " + std::to_string(f.patrolWaitCapMs / 1000) +
+                                " s, waiting it out";
+                        }
+                        else if (PatrolFirstWindow(r, f, *holder, firstWhy))
+                        {
+                            std::uint32_t const pulls = r.pulls;
+                            r.standPullShotGuid = holder->guid; // in shot and in sight: no stand walk for it
+                            // Its formation is its pack: the joiner count reads only others as joiners.
+                            UnitFact patrol = *holder;
+                            if (patrol.formation)
+                                for (const UnitFact& mate : f.standPatrols)
+                                    if (mate.guid != patrol.guid && mate.formation == patrol.formation)
+                                        patrol.packGuids.push_back(mate.guid);
+                            UnitFact const forPick = *pick;
+                            PullUnit(r, f, patrol, order, nullptr, false, dt, true);
+                            r.pulls = pulls; // no pull of the step's pack (its pull cap, the fruitless count)
+                            if (order.compare(0, 9, "pullback ") == 0)
+                            {
+                                NotePatrolMode(r, f, "pull-patrol", patrol, yd, forPick);
+                                r.note = "patrol first: pulling the patrol " + std::to_string(patrol.entry) + " " +
+                                    GuidArg(patrol.guid) + " (" + Num(yd) + " yd from " +
+                                    std::to_string(forPick.entry) + " or its way) before the pack";
+                            }
+                            return;
+                        }
+                        else
+                            firstWhy = "; patrol first: " + firstWhy;
+                    }
+                    NotePatrolMode(r, f, waitAction, *holder, yd, *pick);
                     r.patrolClearMs += dt;
                     r.standPullShotGuid = 0; // the pull never went out
                     if (!peelNote.empty())
@@ -16795,7 +16883,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                     r.note = "waiting for the patrol " + std::to_string(holder->entry) + " to walk past (" + Num(yd) +
                         " yd from " + std::to_string(pick->entry) + " or its way; " +
                         std::to_string(r.patrolClearMs / 1000) + " of " + std::to_string(f.patrolClearWaitMs / 1000) +
-                        " s; clear at " + Num(releaseYd) + " yd)";
+                        " s; clear at " + Num(releaseYd) + " yd)" + firstWhy;
                     r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
                     return;
                 }
@@ -24379,6 +24467,8 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
         r.fightForwardDue = false;
     else if (FightForwardTick(r, f))
         return order;
+    // Patrol mode 2's rest rule (PatrolFirstWindow): the lines the next fight rests to.
+    r.patrolPullRested = Rested(f, lightAhead ? light : lines);
     switch (s->kind)
     {
         case PlanStepKind::Move:

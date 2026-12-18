@@ -2626,7 +2626,9 @@ AiPlayerbot.DungeonRunPatrolClear = 0
 
 # The patrol mode (replaces DungeonRunPatrolClear; a tune=<id> genome's patrolMode overrides it for its run). What a
 # plain pull row does about another patrol near its pull: 0 pulls at once, 1 waits for it to walk off (as
-# DungeonRunPatrolClear = 1). Not set: DungeonRunPatrolClear's 0/1. The highest mode this build has is logged at
+# DungeonRunPatrolClear = 1), 2 pulls the patrol itself first (with its formation) once it is in the tank's shot and
+# sight, 10 yd past the patrol clear distance from every pack, within the pull budget and the party rested; no such
+# window within the patrol wait cap (patrolWaitS, 60 s): mode 1 for the rest of the step. Not set: DungeonRunPatrolClear's 0/1. The highest mode this build has is logged at
 # startup ("patrol modes built 0-N"); a higher value is clamped to it. One line per decision:
 # "patrol mode M: <action> patrol ...". Read once; needs a restart.
 # AiPlayerbot.DungeonRunPatrolMode = 0
