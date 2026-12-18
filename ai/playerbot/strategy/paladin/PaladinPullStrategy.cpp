@@ -9,6 +9,7 @@
 #include "PaladinPullStrategy.h"
 #include "PlayerbotAI.h"
 #include "Playerbots.h"
+#include "playerbot/strategy/actions/BossTacticsActions.h"
 
 std::string PaladinPullStrategy::GetPullActionName() const
 {
@@ -18,6 +19,14 @@ std::string PaladinPullStrategy::GetPullActionName() const
     {
         return PullStrategy::GetPullActionName();
     }
+
+    // Turtle's paladin taunt, Hand of Reckoning (trainer spell 51303 teaches 51302 at level 10), pulls from
+    // its own range with no seal and no mana; Judgement needs a seal up first and reaches 10 yd, so a
+    // paladin tank walked in on the pack or stood casting a seal (Deadmines 2026-12-17 G3 step 2, the
+    // pullback refused with "casting 1"). The taunt gate's refusals (a taunt-immune unit) keep Judgement.
+    if (botAI->CanCastSpell("hand of reckoning", target) &&
+        !TauntRefusedByGate(botAI, botAI->GetBot(), target, "hand of reckoning"))
+        return "hand of reckoning";
 
     if (botAI->CanCastSpell("judgement", target))
         return "judgement";
