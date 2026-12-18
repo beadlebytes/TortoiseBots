@@ -5486,7 +5486,8 @@ bool StepCommanderTask(CommanderTask& task, uint32 diff)
     facts.actStarted = task.actStarted;
     // The task ends on this look with one "unavailable" text for every cause: say which it was. (Deadmines step 195,
     // 2026-12-18: two loot orders ended so and the log could not tell a death from a teleport.)
-    if (!facts.botAvailable && bot)
+    // (Not for an item that teleports the bot: that task succeeds between maps, AdvanceTask.)
+    if (!facts.botAvailable && bot && !(facts.teleporting && facts.actStarted))
         sLog.outString("TortoiseBots: task bot %s unavailable: ai %u, alive %u, in world %u, teleporting %u, taxi %u, in combat %u, "
             "health %u/%u", bot->GetName(), ai ? 1u : 0u, bot->IsAlive() ? 1u : 0u, bot->IsInWorld() ? 1u : 0u,
             bot->IsBeingTeleported() ? 1u : 0u, bot->IsTaxiFlying() ? 1u : 0u, bot->IsInCombat() ? 1u : 0u,

@@ -17424,6 +17424,49 @@ inline std::string FirstSentence(const std::string& text)
     return out;
 }
 
+// The task's bot is dead: the carrier is the lead bot (Facts::leadAlive); another bot (a loot step's taskBot) is dead
+// when it is not among the living (Facts::members).
+inline bool TaskBotDead(const Facts& f, const std::string& bot)
+{
+    if (bot.empty() || bot == f.carrier)
+        return !f.leadAlive;
+    for (const MemberFact& m : f.members)
+        if (m.name == bot)
+            return false;
+    return true;
+}
+
+// Under the rez hold, a task step sends no order to a dead bot: it waits for it to be up (the order would come back
+// "unavailable" on its first look). The step's idle ceiling and the rez hold's own limits bound the wait.
+inline bool HoldForDeadTaskBot(Run& r, const Facts& f, const std::string& what, const std::string& bot)
+{
+    if (!f.rezHold || !TaskBotDead(f, bot))
+        return false;
+    r.note = what + ": waiting for " + (bot.empty() ? std::string("the lead bot") : bot) + " to be up again (it is dead)";
+    return true;
+}
+
+// Under the rez hold, an "unavailable" answer (TaskUnavailable) sends the step back to Begin for the same order. With
+// the bot dead no resend is counted (HoldForDeadTaskBot holds Begin until it is up: wow's review of 745ea8300, two
+// resends would burn in two ticks before any rez lands); alive, it counts against `cap`. False: not handled.
+inline bool ResendUnavailable(Run& r, const Facts& f, const std::string& what, const std::string& bot, std::uint32_t cap)
+{
+    if (!f.rezHold || !TaskUnavailable(f.taskText))
+        return false;
+    bool const dead = TaskBotDead(f, bot);
+    if (!dead && r.taskResends >= cap)
+        return false;
+    if (!dead)
+        ++r.taskResends;
+    r.orderSent = false;
+    EnterPhase(r, Phase::Begin);
+    r.note = dead ? what + ": " + (bot.empty() ? std::string("the lead bot") : bot) +
+                        " is dead: the order goes out again once it is up"
+                  : what + ": " + FirstSentence(f.taskText) + ": sending it again (" + std::to_string(r.taskResends) +
+                        " of " + std::to_string(cap) + ")";
+    return true;
+}
+
 inline std::string OpenProofName(const PlanStep& s)  // "object 148883 within 10 yd"
 {
     std::uint32_t const proof = s.entries.empty() ? 0 : s.entries.front();
@@ -17569,9 +17612,11 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             r.note = kind + ": waiting for " + f.carrier + " to finish an earlier order";
             return;
         }
+        std::string const bot = s.kind == PlanStepKind::Loot && !r.taskBot.empty() ? r.taskBot : f.carrier;
+        if (HoldForDeadTaskBot(r, f, kind, bot))
+            return;
         r.orderSent = true;
         EnterPhase(r, Phase::AwaitTask);
-        std::string const bot = s.kind == PlanStepKind::Loot && !r.taskBot.empty() ? r.taskBot : f.carrier;
         if (s.kind == PlanStepKind::Loot)
             r.lootTried.push_back(bot);
         r.note = kind + " by " + bot;
@@ -17606,11 +17651,13 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             LootRefused(r, kind + " failed: " + f.taskText);
             return;
         }
-        if ((TaskResendable(f.taskText) || (f.rezHold && TaskUnavailable(f.taskText))) && r.taskResends < kTaskResends)
+        if (ResendUnavailable(r, f, kind, s.kind == PlanStepKind::Loot && !r.taskBot.empty() ? r.taskBot : f.carrier,
+                kTaskResends))
+            return;
+        if (TaskResendable(f.taskText) && r.taskResends < kTaskResends)
         {
             // An interrupted cast or an in-combat answer: the run leader fights first (it already does), then the
-            // same order goes out again, to the same bot (taskBot and lootTried stay). Under the rez hold an
-            // "unavailable" answer (TaskUnavailable) goes the same way.
+            // same order goes out again, to the same bot (taskBot and lootTried stay).
             ++r.taskResends;
             r.orderSent = false;
             EnterPhase(r, Phase::Begin);
@@ -17780,6 +17827,8 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
             r.note = what + ": waiting for " + f.carrier + " to finish an earlier order";
             return;
         }
+        if (HoldForDeadTaskBot(r, f, what, f.carrier))
+            return;
         r.orderSent = true;
         EnterPhase(r, Phase::AwaitTask);
         order = "gossip " + std::to_string(s.entry) + " " + f.carrier + " " + std::to_string(s.param);
@@ -17789,6 +17838,8 @@ inline void GossipStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t 
     if (f.taskReply == 2)
     {
         if (GossipDeadIsDone(r, &s, f.taskText))
+            return;
+        if (ResendUnavailable(r, f, what, f.carrier, kTaskResends))
             return;
         std::string const dead = GossipNpcDeadNote(what, f.taskText);
         Pause(r, dead.empty() ? what + " failed: " + f.taskText : dead);
@@ -17879,6 +17930,8 @@ inline void UseOnStep(Run& r, const Facts& f, const PlanStep& s, std::string& or
             r.note = what + ": waiting for " + f.carrier + " to finish an earlier order";
             return;
         }
+        if (HoldForDeadTaskBot(r, f, what, f.carrier))
+            return;
         r.orderSent = true;
         EnterPhase(r, Phase::AwaitTask);
         order = "use " + std::to_string(s.item) + " " + f.carrier + " " + EntryArg(s.entry, s.x, s.y, s.z);
@@ -17894,6 +17947,8 @@ inline void UseOnStep(Run& r, const Facts& f, const PlanStep& s, std::string& or
                 "): not used again");
             return;
         }
+        if (!f.taskActStarted && ResendUnavailable(r, f, what, f.carrier, kUseOnResends))
+            return;
         if (TaskResendable(f.taskText) && !f.taskActStarted && r.taskResends < kUseOnResends)
         {
             ++r.taskResends;

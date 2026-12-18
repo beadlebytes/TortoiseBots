@@ -4772,6 +4772,33 @@ static void TestTaskResendAfterUnavailable()
     CHECK(Tick(off, g) == first);
     AnswerErr(off, g, text);
     CHECK(off.state == State::Paused && off.note.find("loot failed: unavailable:") == 0);
+
+    // The task bot dead: no resend is counted, and Begin holds the order until it is up; then it is sent and an
+    // "unavailable" answer counts 1 of 2.
+    Run d = Start(&plan);
+    Facts h = Party(0);
+    h.rezHold = true;
+    CHECK(Tick(d, h) == first);
+    CHECK(TaskBotDead(h, h.carrier) == false);
+    h.leadAlive = false;
+    CHECK(TaskBotDead(h, h.carrier) && TaskBotDead(h, ""));
+    Run probe = d;
+    CHECK(ResendUnavailable(probe, [&] { Facts x = h; x.taskText = text; return x; }(), "loot", h.carrier, kTaskResends));
+    CHECK(probe.taskResends == 0 && !probe.orderSent && probe.phase == Phase::Begin);
+    CHECK(probe.note == "loot: " + h.carrier + " is dead: the order goes out again once it is up");
+    CHECK(HoldForDeadTaskBot(probe, h, "loot", h.carrier));
+    CHECK(probe.note == "loot: waiting for " + h.carrier + " to be up again (it is dead)");
+    h.leadAlive = true;
+    CHECK(!HoldForDeadTaskBot(probe, h, "loot", h.carrier));
+    Facts alive = h;
+    alive.taskText = text;
+    CHECK(ResendUnavailable(probe, alive, "loot", h.carrier, kTaskResends) && probe.taskResends == 1);
+    CHECK(probe.note.find("sending it again (1 of 2)") != std::string::npos);
+    // Another bot than the carrier: dead when it is not among the living.
+    CHECK(TaskBotDead(h, "Nobody"));
+    h.rezHold = false;
+    h.leadAlive = false;
+    CHECK(!HoldForDeadTaskBot(probe, h, "loot", h.carrier)); // rez hold off: no hold
 }
 
 static void TestTaskResendAfterInterruptedCast()
