@@ -104,12 +104,49 @@ static void TestLine()
     d.botBinds = 0;
     d.groupBind = false;
     CHECK(Line("Tanky", "deadmines", 0, 0, 0, 0, d).find("teleported 4/5") != std::string::npos);
+    CHECK(Line("Tanky", "deadmines", 0, 1, 2, 3, d, true).find("to the staging point at= (map 0 1.0 2.0 3.0)") !=
+        std::string::npos);
+    CHECK(Line("Tanky", "deadmines", 0, 1, 2, 3, d).find("to the entrance (map 0 1.0 2.0 3.0)") != std::string::npos);
     CHECK(Line("Tanky", "deadmines", 0, 0, 0, 0, d).find("instance binds kept (a teleport was refused): reset again") !=
         std::string::npos);
 }
 
+static void TestArgs()
+{
+    Args a = ParseArgs("");
+    CHECK(a.error.empty() && a.plan.empty() && !a.atSet);
+    a = ParseArgs("deadmines");
+    CHECK(a.error.empty() && a.plan == "deadmines" && !a.atSet);
+    a = ParseArgs("deadmines at=0,-10508.5,1042,41.2");
+    CHECK(a.error.empty() && a.plan == "deadmines" && a.atSet && a.map == 0);
+    CHECK(std::fabs(a.x + 10508.5f) < 0.01f && std::fabs(a.y - 1042.0f) < 0.01f && std::fabs(a.z - 41.2f) < 0.01f);
+    a = ParseArgs("  AT=0,-10508,1042,41   ");
+    CHECK(a.error.empty() && a.plan.empty() && a.atSet);
+    a = ParseArgs("at=0,-10508,1042,41 deadmines");
+    CHECK(a.error.empty() && a.plan == "deadmines" && a.atSet);
+    CHECK(!ParseArgs("at=0,-10508,1042").error.empty());
+    CHECK(!ParseArgs("at=0,-10508,1042,41,5").error.empty());
+    CHECK(!ParseArgs("at=0,-10508,x,41").error.empty());
+    CHECK(!ParseArgs("at=0.5,-10508,1042,41").error.empty());
+    CHECK(!ParseArgs("at=-1,-10508,1042,41").error.empty());
+    CHECK(!ParseArgs("at=0,,1042,41").error.empty());
+    CHECK(!ParseArgs("at=").error.empty());
+    CHECK(!ParseArgs("at=0,1,2,3 at=0,1,2,3").error.empty());
+    CHECK(!ParseArgs("deadmines wailing").error.empty());
+
+    // The checks: map, range, distance from the Deadmines go-back spot.
+    Args s = ParseArgs("at=0,-10508,1042,41");
+    CHECK(AtRefusal(s, 0, -11208.7f, 1675.9f, 24.6f, true).empty()); // Sentinel Hill: ~945 yd
+    CHECK(!AtRefusal(s, 1, -11208.7f, 1675.9f, 24.6f, true).empty());
+    CHECK(!AtRefusal(s, 0, -11208.7f, 1675.9f, 24.6f, false).empty());
+    Args far = ParseArgs("at=0,-8913,554,94"); // Stormwind: ~2400 yd
+    CHECK(AtRefusal(far, 0, -11208.7f, 1675.9f, 24.6f, true).find("yd from the entrance") != std::string::npos);
+    CHECK(AtRefusal(ParseArgs("deadmines"), 1, 0, 0, 0, false).empty()); // no at=: nothing to check
+}
+
 int main()
 {
+    TestArgs();
     TestDecide();
     TestTransitWords();
     TestLine();

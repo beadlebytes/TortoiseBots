@@ -14,9 +14,12 @@
 //
 // Plain standard library, so tools/test_run_reset_policy.cpp exercises it on its own.
 
+#include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace TortoiseBots {
@@ -129,6 +132,109 @@ inline bool IsTransitOrder(const std::string& order)
     return word == "summon" || word == "enter";
 }
 
+// `reset [plan] [at=<map>,<x>,<y>,<z>]` (WOW Desktop 2026-12-18: the Deadmines go-back spot -11208,1678,24 has 16
+// Defias within 60 yd, so a party reset there was pulled into fights while it waited). at= lands the five at a staging
+// point of the caller's instead of the entrance; the binds are removed as always. Only on the entrance's own map and
+// within kMaxAtYd of the entrance (a staging point near the dungeon, not a free teleport). Without at= nothing changes.
+constexpr float kMaxAtYd = 1500.0f;
+
+struct Args
+{
+    std::string plan;   // empty: the bound run's, else the one on the lead's map
+    bool atSet = false;
+    std::uint32_t map = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    std::string error;  // non-empty: refuse with code "bad-at"
+};
+
+inline bool ParseNumber(const std::string& s, float& out)
+{
+    if (s.empty())
+        return false;
+    char* end = nullptr;
+    out = std::strtof(s.c_str(), &end);
+    return end && *end == '\0' && std::isfinite(out);
+}
+
+inline Args ParseArgs(const std::string& rest)
+{
+    Args a;
+    std::size_t i = 0;
+    while (i < rest.size())
+    {
+        while (i < rest.size() && std::isspace(static_cast<unsigned char>(rest[i])))
+            ++i;
+        std::size_t const start = i;
+        while (i < rest.size() && !std::isspace(static_cast<unsigned char>(rest[i])))
+            ++i;
+        if (start == i)
+            break;
+        std::string const word = rest.substr(start, i - start);
+        std::string lower = word.substr(0, 3);
+        for (char& c : lower)
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (lower == "at=")
+        {
+            float v[4];
+            std::size_t from = 3, n = 0;
+            while (n < 4)
+            {
+                std::size_t const comma = word.find(',', from);
+                std::string const part = word.substr(from, comma == std::string::npos ? std::string::npos : comma - from);
+                if (!ParseNumber(part, v[n]))
+                    break;
+                ++n;
+                if (comma == std::string::npos)
+                    break;
+                from = comma + 1;
+            }
+            if (n != 4 || std::count(word.begin(), word.end(), ',') != 3 || v[0] < 0.0f || v[0] != std::floor(v[0]))
+            {
+                a.error = "at= wants <map>,<x>,<y>,<z> (e.g. at=0,-10508,1042,41)";
+                return a;
+            }
+            if (a.atSet)
+            {
+                a.error = "at= given twice";
+                return a;
+            }
+            a.atSet = true;
+            a.map = static_cast<std::uint32_t>(v[0]);
+            a.x = v[1];
+            a.y = v[2];
+            a.z = v[3];
+        }
+        else if (a.plan.empty())
+            a.plan = word;
+        else
+        {
+            a.error = "one plan name only (then at=<map>,<x>,<y>,<z>)";
+            return a;
+        }
+    }
+    return a;
+}
+
+// The staging point's check against the entrance (map and distance) and the map's coordinate range. Empty: fine.
+inline std::string AtRefusal(const Args& a, std::uint32_t entranceMap, float ex, float ey, float ez, bool validCoord)
+{
+    if (!a.atSet)
+        return "";
+    if (a.map != entranceMap)
+        return "at= must be on the entrance's map (map " + std::to_string(entranceMap) + ")";
+    if (!validCoord)
+        return "at= is off the map";
+    float const dx = a.x - ex, dy = a.y - ey, dz = a.z - ez;
+    float const yd = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (yd > kMaxAtYd)
+    {
+        char text[96];
+        std::snprintf(text, sizeof(text), "at= is %.0f yd from the entrance (at most %.0f)", yd, kMaxAtYd);
+        return text;
+    }
+    return "";
+}
+
 struct Done
 {
     std::uint32_t members = 0;
@@ -143,14 +249,14 @@ struct Done
 
 // The one log line (after "TortoiseBots: run reset: ").
 inline std::string Line(const std::string& lead, const std::string& plan, std::uint32_t map, float x, float y, float z,
-    const Done& d)
+    const Done& d, bool at = false)
 {
     char where[96];
     std::snprintf(where, sizeof(where), "map %u %.1f %.1f %.1f", static_cast<unsigned>(map), x, y, z);
     return "party of " + lead + " (" + plan + "): " + std::to_string(d.members) + " bots, revived " +
         std::to_string(d.revived) + ", repaired " + std::to_string(d.repaired) + ", restocked " +
         std::to_string(d.restocked) + ", teleported " + std::to_string(d.teleported) + "/" +
-        std::to_string(d.members) + " to the entrance (" + where + "), " +
+        std::to_string(d.members) + (at ? " to the staging point at= (" : " to the entrance (") + where + "), " +
         (d.bindsKept ? std::string("instance binds kept (a teleport was refused): reset again") :
             "instance binds removed: " + std::to_string(d.botBinds) + " bots, group " + (d.groupBind ? "yes" : "no") +
             "; next: bind again, cmd enter near, start");

@@ -15955,13 +15955,15 @@ struct PlayerLedStartGuard
     }
 };
 
-// `.bot run system <Lead> reset [plan]` (RunResetPolicy.h, planner Track T3): readies the party for its next run.
+// `.bot run system <Lead> reset [plan] [at=<map>,<x>,<y>,<z>]` (RunResetPolicy.h, planner Track T3): readies the
+// party for its next run. at=: the five land at that staging point instead of the entrance (same map, at most
+// RunReset::kMaxAtYd from it).
 // Refused (RunReset::Decide) while the run goes or is paused, while a bot is being teleported or summoned, or within
 // 30 s of the party's last transit. Then, for each of the five: revived if dead, health and mana filled, combat
 // dropped, repaired, restocked (PlayerbotFactory::RestockCompanion), teleported to the plan's go-back trigger (outside
 // the entrance; a headless bot acks its own teleport); then the plan map's instance binds are removed (each bot's and
 // the group's), so the next `cmd enter near` makes a fresh copy. One "run reset:" line. World thread (a command).
-static bool SystemRunReset(ChatHandler* console, Player* lead, uint64 key, std::string const& planName)
+static bool SystemRunReset(ChatHandler* console, Player* lead, uint64 key, std::string const& planArgs)
 {
     using namespace TortoiseBots;
     // Every reply (refusal, ACK, the line) goes to the server log as "TortoiseBots: system run of <Lead>: ..." and is
@@ -15969,6 +15971,13 @@ static bool SystemRunReset(ChatHandler* console, Player* lead, uint64 key, std::
     ServerLogChatHandler logEcho(lead, console);
     ChatHandler* const handler = &logEcho;
     std::string const intent = "run reset";
+    RunReset::Args const args = RunReset::ParseArgs(planArgs);
+    if (!args.error.empty())
+    {
+        SendActionError(handler, intent, "bad-at", (args.error + ".").c_str());
+        return true;
+    }
+    std::string const& planName = args.plan;
     RunReset::Facts facts;
     // A done, stopped or timed-out system run releases its binding, so the party need not be bound: the lead bot's
     // group must be bots only (no real player: the system binding's L6 rule) and bound by no one else (a commander's
@@ -16025,6 +16034,20 @@ static bool SystemRunReset(ChatHandler* console, Player* lead, uint64 key, std::
             RunReset::RefusalText(refusal, facts.sinceTransitMs).c_str());
         return true;
     }
+    std::string const atRefusal = RunReset::AtRefusal(args, back->destination.mapId, back->destination.x,
+        back->destination.y, back->destination.z, MaNGOS::IsValidMapCoord(args.x, args.y, args.z));
+    if (!atRefusal.empty())
+    {
+        SendActionError(handler, intent, "bad-at", (atRefusal + ".").c_str());
+        return true;
+    }
+    WorldLocation dest = back->destination;
+    if (args.atSet)
+    {
+        dest.x = args.x;
+        dest.y = args.y;
+        dest.z = args.z;
+    }
     RunReset::Done done;
     done.members = static_cast<uint32>(bots.size());
     NoteRunTransit(key); // the reset's own teleports
@@ -16057,7 +16080,7 @@ static bool SystemRunReset(ChatHandler* console, Player* lead, uint64 key, std::
         }
         bot->GetMotionMaster()->Clear(false);
         bot->StopMoving();
-        if (!bot->TeleportTo(back->destination))
+        if (!bot->TeleportTo(dest))
             continue;
         ForgetBotMovePath(bot); // its walk from before the teleport must not hop it back (MinimalMove)
         if (bot->GetSession() && bot->GetSession()->IsHeadless())
@@ -16084,8 +16107,8 @@ static bool SystemRunReset(ChatHandler* console, Player* lead, uint64 key, std::
             group->UnbindInstance(plan->map);
             done.groupBind = true;
         }
-    std::string const line = RunReset::Line(lead->GetName(), plan->name, back->destination.mapId, back->destination.x,
-        back->destination.y, back->destination.z, done);
+    std::string const line = RunReset::Line(lead->GetName(), plan->name, dest.mapId, dest.x, dest.y, dest.z, done,
+        args.atSet);
     TB_LOG_BASIC("TortoiseBots: run reset: %s", line.c_str());
     console->PSendSysMessage("run reset: %s", line.c_str()); // the log has it once already (TB_LOG_BASIC)
     SendActionAck(handler, intent, "reset", done.teleported, lead->GetName());
