@@ -16115,9 +16115,11 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         }
         std::size_t const sentBefore = r.ccSent.size();
         PullUnit(r, f, *pick, order, ccPick.unit, false, dt);
+        // The pull itself went out (not a pre-pull crowd control mark, which PullUnit sends first: wow's review).
+        bool const pullSent = order.compare(0, 9, "pullback ") == 0 || order.compare(0, 5, "pull ") == 0;
         if (!peelNote.empty())
-            r.peelPick = order.empty() ? pick->guid : 0;
-        if (!peelNote.empty() && !order.empty())
+            r.peelPick = pullSent ? 0 : pick->guid;
+        if (!peelNote.empty() && pullSent)
         {
             r.pullBudgetPullSent = true;
             r.note += "; " + peelNote;

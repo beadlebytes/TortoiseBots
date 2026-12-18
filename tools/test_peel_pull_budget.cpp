@@ -229,8 +229,28 @@ static void TestHeldPickStays()
     CHECK(PickPeel(r, f, note)->guid == 82);
 }
 
+// A pre-pull crowd control mark is no pull: the pick stays held, no pull counts, no peel note; the pullback for the
+// same unit follows on the next tick.
+static void TestCcMarkIsNoPull()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(40, {1, 100})};
+    plan.ccPriority = {100};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.members[3].polymorph = true; // Zappy
+    f.units = {Unit(1, 1, 10, 0), Unit(2, 100, 20, 0)};
+    for (UnitFact& u : f.units)
+        u.creatureType = kCreatureHumanoid;
+    CHECK(Tick(r, f) == "cc moon 2 Zappy");
+    CHECK(r.peelPick == 1 && !r.pullBudgetPullSent && r.note.find("peel:") == std::string::npos);
+    CHECK(Tick(r, f) == "pullback 1");
+    CHECK(r.peelPick == 0 && r.pullBudgetPullSent && r.note.find("peel: 1 brings 1 body") != std::string::npos);
+}
+
 int main()
 {
+    TestCcMarkIsNoPull();
     TestHeldPickStays();
     TestPeelTakesTheSmallestPull();
     TestWithinTheBudgetTheUsualOrder();
