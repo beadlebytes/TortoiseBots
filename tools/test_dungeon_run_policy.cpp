@@ -17393,6 +17393,85 @@ static bool Has(const std::string& text, const std::string& part)
     return text.find(part) != std::string::npos;
 }
 
+// The line-of-sight pull (AiPlayerbot.DungeonRunLosPull, HoldForLosStand): a caster pack's pull asks the glue for a
+// corner, the party walks there, and the pullback goes out from it; no corner, or no caster: the pull as before.
+static void TestLosPull()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(40, {1729})};
+    std::string order;
+    // A caster: asked, walked, gathered, then the pullback from the corner.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.losPull = true;
+        UnitFact u = Unit(31, 1729, 24.0f);
+        u.caster = true;
+        f.units = {u};
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(order.empty() && r.losStandFor == 31 && Has(r.note, "line of sight: looking for a cleared corner"));
+        f.losStandGuid = 31;
+        f.losStandKnown = true;
+        f.losStandX = f.leadX + 10.0f;
+        f.losStandY = f.leadY;
+        f.losStandZ = f.leadZ;
+        f.losStandUnitYd = 20.0f;
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(r.losState == kLosWalking && Has(r.note, "line of sight: to the corner") && !order.empty());
+        CHECK(r.losStandFor == 0);
+        f.losStandGuid = 0;
+        f.losStandKnown = false;
+        f.leadX += 10.0f; // arrived
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(r.losUsed && r.losState == kLosDone && Has(r.note, "at the corner"));
+        CHECK(r.anchorKnown && r.anchorX == f.leadX);
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(order == "pullback 31" && Has(r.note, "pulling 1729 from the line-of-sight corner"));
+        // The re-pull of the same unit does not walk again.
+        CHECK(r.losStandFor == 0);
+    }
+    // No cleared corner: the pull goes out the same tick the answer comes, the note says why.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.losPull = true;
+        UnitFact u = Unit(31, 1729, 24.0f);
+        u.healer = true;
+        f.units = {u};
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(order.empty() && r.losStandFor == 31);
+        f.losStandGuid = 31;
+        f.losStandWhy = "598 can reach the corner";
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(order == "pullback 31" && !r.losUsed);
+        CHECK(Has(r.note, "(line of sight: no cleared corner (598 can reach the corner))"));
+    }
+    // A pack with no caster or healer, or the key off: the pull as before.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.losPull = true;
+        f.units = {Unit(31, 598, 24.0f)};
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(order == "pullback 31" && r.note == "pulling 598" && r.losStandFor == 0);
+        Run off = Start(&plan);
+        Facts g = Party(0);
+        UnitFact c = Unit(31, 1729, 24.0f);
+        c.caster = true;
+        g.units = {c};
+        order.clear();
+        PullUnit(off, g, g.units[0], order);
+        CHECK(order == "pullback 31" && off.note == "pulling 1729");
+    }
+}
+
 // The glue's read of a stand for the unit the policy asked for (Run::shotStandFor).
 static void TestPullNoteCarriesTheJoinerCount()
 {
@@ -38561,6 +38640,7 @@ int main()
     TestAggroEstimateAndRezHoldDoNotCrossTheirResets();
     TestBothKeysOffChangeNothing();
     TestPullNoteCarriesTheJoinerCount();
+    TestLosPull();
     TestPullJoinersReported();
     TestPullJoinerWindowStartsWithTheFight();
     TestPullShootsFromStand();

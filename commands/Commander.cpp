@@ -10749,6 +10749,138 @@ uint64 RunFormationOf(Creature* creature);
 // Whether the core links the creature to the boss of the step (defined with the patrol readers below).
 bool RunLinkedToBoss(Creature* creature, TortoiseBots::DungeonRun::BossEncounter const& boss);
 
+// The line-of-sight pull's corner (AiPlayerbot.DungeonRunLosPull, DungeonRun::HoldForLosStand), on the tick after the
+// policy asked for it (Run::losStandFor): the lead bot's navmesh path to the unit, walked back from the unit end to the
+// first point the unit cannot see (the core's sight heights), then kLosStandPastYd further toward the lead bot. Taken
+// only when no unit of the step's pack sees it, it stands kLosStandMinUnitYd or more from the unit and at most
+// kLosStandMaxWalkYd from the lead bot, and it and the way to it are clear of every other live pack (cleared ground
+// only, Jeff 2026-12-17: ReadStandClearance's packs, DungeonRun::StandBlocker). One path and a few sight rays, for one
+// unit, on one tick.
+static void ReadLosStand(DungeonRunSlot const& slot, Player* lead, std::vector<Player*> const& bots,
+    TortoiseBots::DungeonRun::Facts& f)
+{
+    using namespace TortoiseBots::DungeonRun;
+    uint64 const guid = slot.run.losStandFor;
+    if (!f.losPull || !guid || !lead->IsAlive() || !lead->IsInWorld())
+        return;
+    f.losStandGuid = guid; // read: known or not, the policy goes on
+    Map* const map = lead->GetMap();
+    Creature* const unit = map ? map->GetCreature(ObjectGuid(guid)) : nullptr;
+    if (!unit || !unit->IsAlive() || !unit->IsInWorld() || lead->GetTransport())
+    {
+        f.losStandWhy = "the unit is gone";
+        return;
+    }
+    PathFinder path(lead);
+    ai::WorldPosition::ExcludeSteepSlopes(path);
+    path.calculate(unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(), false);
+    if (path.getPathType() != PATHFIND_NORMAL && path.getPathType() != PATHFIND_INCOMPLETE)
+    {
+        f.losStandWhy = "no path to the unit";
+        return;
+    }
+    std::vector<ai::ApproachPoint> points;
+    points.push_back(ai::ApproachPoint{lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ()});
+    for (Vector3 const& p : path.getPath())
+        points.push_back(ai::ApproachPoint{p.x, p.y, p.z});
+    float const leadHeight = lead->GetCollisionHeight();
+    // The step's pack: the pulled unit and every unit the step lists (each must not see the corner).
+    std::vector<Creature*> members;
+    PullPack pack;
+    for (UnitFact const& u : f.units)
+        if (Creature* const member = map->GetCreature(ObjectGuid(u.guid)))
+            if (member->IsAlive())
+            {
+                members.push_back(member);
+                pack.guids.insert(u.guid);
+                pack.formations.insert(RunFormationOf(member));
+            }
+    pack.guids.insert(guid);
+    pack.formations.insert(RunFormationOf(unit));
+    if (std::find(members.begin(), members.end(), unit) == members.end())
+        members.push_back(unit);
+    auto const seenBy = [map, leadHeight](Creature* c, float x, float y, float z)
+    {
+        return map->isInLineOfSight(x, y, z + leadHeight, c->GetPositionX(), c->GetPositionY(),
+            c->GetPositionZ() + c->GetCollisionHeight(), true);
+    };
+    // From the unit end back: the first point the unit cannot see.
+    std::size_t blocked = points.size();
+    for (std::size_t i = points.size(); i-- > 0;)
+        if (!seenBy(unit, points[i].x, points[i].y, points[i].z))
+        {
+            blocked = i;
+            break;
+        }
+    if (blocked == points.size())
+    {
+        f.losStandWhy = "the unit sees the whole way";
+        return;
+    }
+    // kLosStandPastYd further toward the lead bot (the path's front), never past it.
+    ai::ApproachPoint stand = points[blocked];
+    std::size_t standIndex = blocked;
+    float left = kLosStandPastYd;
+    while (standIndex > 0 && left > 0.0f)
+    {
+        ai::ApproachPoint const& a = points[standIndex];
+        ai::ApproachPoint const& b = points[standIndex - 1];
+        float const seg = std::sqrt(ai::ApproachDistanceSq(a, b));
+        if (seg >= left && seg > 0.0f)
+        {
+            float const t = left / seg;
+            stand = ai::ApproachPoint{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+            left = 0.0f;
+            break;
+        }
+        left -= seg;
+        --standIndex;
+        stand = points[standIndex];
+    }
+    // The stand's own floor height: an interpolated point may float or sink a little on a slope.
+    float groundZ = map->GetHeight(stand.x, stand.y, stand.z + 2.0f);
+    if (groundZ > INVALID_HEIGHT && std::fabs(groundZ - stand.z) < 3.0f)
+        stand.z = groundZ;
+    float const unitYd = ai::PlanDistance(stand.x, stand.y, stand.z, unit->GetPositionX(), unit->GetPositionY(),
+        unit->GetPositionZ());
+    float const walkYd = ai::PlanDistance(stand.x, stand.y, stand.z, lead->GetPositionX(), lead->GetPositionY(),
+        lead->GetPositionZ());
+    if (unitYd < kLosStandMinUnitYd)
+    {
+        f.losStandWhy = "the corner is " + std::to_string(int(unitYd)) + " yd from the unit";
+        return;
+    }
+    if (walkYd > kLosStandMaxWalkYd)
+    {
+        f.losStandWhy = "the corner is " + std::to_string(int(walkYd)) + " yd away";
+        return;
+    }
+    for (Creature* member : members)
+        if (seenBy(member, stand.x, stand.y, stand.z))
+        {
+            f.losStandWhy = std::to_string(member->GetEntry()) + " of the pack sees the corner";
+            return;
+        }
+    // Cleared ground: the other live packs (their spots and loops) keep clear of the corner and of the way to it.
+    if (f.standOthers.empty())
+        ReadStandClearance(lead, bots, pack, members, f, BossEncounter(), nullptr);
+    for (std::size_t i = 0; i <= standIndex && i < points.size(); ++i)
+    {
+        ai::ApproachPoint const& p = i == standIndex ? stand : points[i];
+        if (StandOther const* const other = StandBlocker(p.x, p.y, p.z, f.standOthers))
+        {
+            f.losStandWhy = std::to_string(other->entry) + (i == standIndex ? " can reach the corner" :
+                " can reach the way to the corner");
+            return;
+        }
+    }
+    f.losStandKnown = true;
+    f.losStandX = stand.x;
+    f.losStandY = stand.y;
+    f.losStandZ = stand.z;
+    f.losStandUnitYd = unitYd;
+}
+
 void ReadPullStand(DungeonRunSlot const& slot, Player* lead, std::vector<Player*> const& bots,
     TortoiseBots::DungeonRun::Facts& f)
 {
@@ -11861,6 +11993,8 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.stragglerPull = sPlayerbotAIConfig.dungeonRunStragglerPull;
     // The pull stand (DungeonRun::HoldForShot): off, no sight ray, range or stand is read.
     f.pullStand = sPlayerbotAIConfig.dungeonRunPullStand;
+    // The line-of-sight pull (DungeonRun::HoldForLosStand): off, no corner is asked for or read.
+    f.losPull = sPlayerbotAIConfig.dungeonRunLosPull;
     // The stand's clearance (DungeonRun::PullStandRuleOn): it owns an authored stand-pull step's stand rule.
     f.standClearance = sPlayerbotAIConfig.dungeonRunStandClearance;
     // The stand discipline (DungeonRun::HoldForShot, StandDisciplineOutOfPlace): the plan's stand is the only one a
@@ -13037,6 +13171,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     ReadTimeSinkWays(slot, lead, f);
     ReadStragglerWay(lead, slot.run, f);
     ReadPullStand(slot, lead, bots, f);
+    ReadLosStand(slot, lead, bots, f);
     ReadStandPullHold(slot, lead, bots, f);
     // The ring estimate's look-ahead (AiPlayerbot.DungeonRunAggroWalkRing), on the row before a pull.
     ReadPullAhead(slot, lead, bots, f);

@@ -1998,6 +1998,17 @@ struct Facts
     // AiPlayerbot.DungeonRunPullStand (HoldForShot): the key is on. Off (the
     // default) nothing below is read and the pull goes out as before, byte for byte.
     bool pullStand = false;
+    // AiPlayerbot.DungeonRunLosPull (HoldForLosStand): before the pull of a pack with a caster or healer the party
+    // waits behind a corner out of the pack's sight, so the casters must walk round it into melee. The glue's answer
+    // to Run::losStandFor: losStandGuid the unit it read for (0: none read this tick); known false: no cleared corner
+    // (losStandWhy says why). The corner: the first point of the navmesh path from the unit back to the lead bot that
+    // the unit cannot see, then kLosStandPastYd further toward the lead bot; losStandUnitYd its distance from the unit.
+    bool losPull = false;
+    std::uint64_t losStandGuid = 0;
+    bool losStandKnown = false;
+    float losStandX = 0.0f, losStandY = 0.0f, losStandZ = 0.0f;
+    float losStandUnitYd = 0.0f;
+    std::string losStandWhy;
     // AiPlayerbot.DungeonRunStandClearance: the key is on. It owns the stand
     // rule of an authored stand-pull step's own pull (PullStandRuleOn) and
     // the glue's clearance read of the stands it offers.
@@ -2849,6 +2860,16 @@ struct Run
     // stand rule; the pull's fruitless count is not taken again until it goes out.
     std::uint64_t shotStandFor = 0;
     std::unordered_map<std::uint64_t, std::uint32_t> shotStandTries;
+    // AiPlayerbot.DungeonRunLosPull (HoldForLosStand): the unit a corner is asked for (one tick), the unit the corner
+    // work is for, its state (LosState), the corner, the walk's time, whether the pull goes out from the corner, and
+    // how the corner went (the order's note).
+    std::uint64_t losStandFor = 0;
+    std::uint64_t losGuid = 0;
+    std::uint8_t losState = 0;
+    float losX = 0.0f, losY = 0.0f, losZ = 0.0f;
+    std::uint32_t losWalkMs = 0;
+    bool losUsed = false;
+    std::string losHow;
     // AiPlayerbot.DungeonRunStandDiscipline (StandDisciplineOutOfPlace): the unit whose pull row waits for the tanks
     // and melee to reach the plan's stand, and how long it has waited (kStandDisciplineWaitMs).
     std::uint64_t standDisciplineGuid = 0;
@@ -3840,6 +3861,12 @@ inline void ResetStep(Run& r)
     r.holdAheadMs = 0;
     r.holdAheadDone = false;
     r.standApproachReached = false;
+    r.losStandFor = 0;
+    r.losGuid = 0;
+    r.losState = 0;
+    r.losUsed = false;
+    r.losWalkMs = 0;
+    r.losHow.clear();
     r.ccOrderMs = 0;
     r.standPullStatic.clear();
     r.hpWatch.clear();
@@ -11298,6 +11325,112 @@ inline std::uint32_t ExpectedJoiners(const Run& r, const UnitFact& u)
     return it == r.joinerSeen.end() ? 0 : it->second;
 }
 
+// The line-of-sight pull (AiPlayerbot.DungeonRunLosPull; Jeff 2026-12-17: "try to get them to get in your melee range
+// ... use line of sight to make the mob chase the group back behind a wall"). Before the pullback of a pack with a
+// caster or healer, the glue reads a corner (Run::losStandFor, one tick): the navmesh path from the lead bot to the
+// unit, walked back from the unit end to the first point the unit cannot see, then kLosStandPastYd further toward the
+// lead bot, on cleared ground only (no other live pack can reach it or the way to it). The party walks there (WalkTo)
+// and the pullback goes out from the corner: its anchor is where the tank stands, so the tank walks out to shoot, runs
+// back round the corner, and the casters must come round it to see anyone. No corner, a stuck walk or a walk past
+// kShotWalkCapMs: the pull goes out as before. Once per unit and step; the firing stand rule (HoldForShot) is skipped
+// for a pull from the corner (its stand would walk the party back into the pack's sight).
+constexpr float kLosStandPastYd = 5.0f;      // the corner stand: this far past the first unseen point, toward the party
+constexpr float kLosStandMinUnitYd = 12.0f;  // ... and at least this far from the unit (never in its face)
+constexpr float kLosStandMaxWalkYd = 35.0f;  // ... and at most this far from the lead bot (no long walks)
+enum LosState : std::uint8_t { kLosNone = 0, kLosAsked = 1, kLosWalking = 2, kLosDone = 3 };
+
+// A pack worth a corner: the pulled unit or a unit of the step that casts (a mana user) or heals.
+inline bool LosPackWanted(const Facts& f, const UnitFact& u)
+{
+    if (u.caster || u.healer)
+        return true;
+    for (const UnitFact& other : f.units)
+        if (other.caster || other.healer)
+            return true;
+    return false;
+}
+
+// True while the pull waits for the corner (`order` may hold the move); false: the pull goes on (from the corner when
+// Run::losUsed is set for this unit).
+inline bool HoldForLosStand(Run& r, const Facts& f, const UnitFact& u, std::uint32_t dt, std::string& order)
+{
+    std::string const what = std::to_string(u.entry) + " " + GuidArg(u.guid);
+    // A held tick is this pull getting ready (the fruitless count waits) and is driven every tick (no way-back read in
+    // between), the way the stand rule's hold is (HoldForShot).
+    auto hold = [&](const std::string& note)
+    {
+        r.shotStandPrep = true;
+        r.shotHoldGuid = u.guid;
+        r.note = note;
+        return true;
+    };
+    if (r.losGuid != u.guid)
+    {
+        r.losGuid = u.guid;
+        r.losState = kLosAsked;
+        r.losUsed = false;
+        r.losWalkMs = 0;
+        r.losHow.clear();
+        r.losStandFor = u.guid;
+        return hold("line of sight: looking for a cleared corner before the pull of " + what);
+    }
+    if (r.losState == kLosAsked)
+    {
+        bool const answered = f.losStandGuid == u.guid;
+        r.losStandFor = 0;
+        if (!answered || !f.losStandKnown)
+        {
+            r.losState = kLosDone;
+            r.losHow = "no cleared corner" + (answered && !f.losStandWhy.empty() ? " (" + f.losStandWhy + ")" : "");
+            r.note = "line of sight: " + r.losHow + " for " + what + ": the pull as before";
+            return false;
+        }
+        r.losX = f.losStandX;
+        r.losY = f.losStandY;
+        r.losZ = f.losStandZ;
+        r.losState = kLosWalking;
+        r.losHow = "corner " + Num(r.losX) + " " + Num(r.losY) + " " + Num(r.losZ) + ", " + Num(f.losStandUnitYd) +
+            " yd from " + std::to_string(u.entry) + " out of its sight";
+    }
+    if (r.losState == kLosWalking)
+    {
+        float const dist = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.losX, r.losY, r.losZ);
+        if (dist > kArriveYd)
+        {
+            bool const gaining = dist < r.walkBestYd - kWalkProgressYd;
+            r.losWalkMs += dt;
+            bool const walking = r.phase == Phase::Walk && r.walkX == r.losX && r.walkY == r.losY && r.walkZ == r.losZ;
+            if ((walking && !gaining && r.walkStillMs + dt >= kWalkRetryMs && dist > kStalledArriveYd) ||
+                r.losWalkMs >= kShotWalkCapMs)
+            {
+                r.losState = kLosDone;
+                r.losHow = "corner unreachable";
+                EnterPhase(r, Phase::Begin);
+                r.shotStandPrep = false;
+                r.note = "line of sight: the corner for " + what + " is unreachable: the pull as before";
+                return true; // one tick more: the way back is checked from here
+            }
+            if (!WalkTo(r, f, r.losX, r.losY, r.losZ, false, dt, order))
+            {
+                if (r.state != State::Running)
+                    return true; // stuck: WalkTo paused the run with its reason
+                return hold("line of sight: to the " + r.losHow);
+            }
+        }
+        EnterPhase(r, Phase::Begin); // arrived: the anchor is the corner now
+        r.anchorKnown = true;
+        r.anchorX = r.losX;
+        r.anchorY = r.losY;
+        r.anchorZ = r.losZ;
+        r.losState = kLosDone;
+        r.losUsed = true;
+        r.shotStandPrep = false; // the gather at the corner reads the way back as usual
+        r.note = "line of sight: at the " + r.losHow + "; gathering before the pull";
+        return true; // the gather runs at the corner next tick
+    }
+    return false;
+}
+
 // The pull stand (AiPlayerbot.DungeonRunPullStand; PLAN-PULLBACK-RANGE F1):
 // `pullback` goes out only when the tank's shot can go out from where it
 // stands. In the WC runs of 19z17 the tank, ordered from a spot it could not
@@ -11782,7 +11915,14 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
     bool const authored = !body && f.standClearance && !hop && AuthoredStandStep(r);
     // AiPlayerbot.DungeonRunStandDiscipline alone: the plan's stand is enforced for a pull row with an authored approach.
     bool const discipline = !body && f.standDiscipline && !hop && AuthoredApproach(r) != nullptr;
-    if (!body && (f.pullStand || authored || discipline) && r.standPullShotGuid != u.guid)
+    // The line-of-sight pull (HoldForLosStand): the corner first, for a pack with a caster or healer.
+    if (f.losPull && !body && !hop && !InEvent(r) && LosPackWanted(f, u) && HoldForLosStand(r, f, u, dt, order))
+    {
+        r.standPullShotGuid = 0; // the pull never went out (the corner first)
+        return;
+    }
+    bool const fromCorner = r.losUsed && r.losGuid == u.guid;
+    if (!body && !fromCorner && (f.pullStand || authored || discipline) && r.standPullShotGuid != u.guid)
     {
         auto const done = r.pullTries.find(u.guid);
         if ((done == r.pullTries.end() || done->second < kMaxPullsPerTarget) && HoldForShot(r, f, u, dt, order, hop))
@@ -11871,6 +12011,8 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
     EndBigWalk(r);
     EnterPhase(r, Phase::AwaitPull);
     r.note = "pulling " + std::to_string(u.entry);
+    if (r.losGuid == u.guid && !r.losHow.empty())
+        r.note += r.losUsed ? " from the line-of-sight " + r.losHow : " (line of sight: " + r.losHow + ")";
     order = body ? "pull " + std::to_string(u.guid) + " body" : "pullback " + std::to_string(u.guid);
     if (body)
         r.note += " (" + GuidArg(u.guid) + " body pull)" + (outOfPlace.empty() ? std::string() : outOfPlace);

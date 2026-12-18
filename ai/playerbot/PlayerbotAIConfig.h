@@ -1242,6 +1242,9 @@ public:
     // waited for at that stand or clear of the next pull's pack before the row fires (DungeonRunPolicy.h
     // HoldForShot, StandDisciplineOutOfPlace; default off).
     bool dungeonRunStandDiscipline;
+    // Before the pull of a pack with a caster or healer, the party waits behind a cleared corner out of the pack's
+    // sight, and the pullback goes out from there (DungeonRunPolicy.h HoldForLosStand; default off).
+    bool dungeonRunLosPull;
     // The run leader marks crowd control on a pack from what the raid has when the pull brings more than
     // dungeonRunAutoCcAbove bodies (DungeonRunPolicy.h RunAutoCcPickOrder; default off), the fear families only with
     // dungeonRunAutoCcRisky.
