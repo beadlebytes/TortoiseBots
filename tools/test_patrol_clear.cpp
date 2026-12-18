@@ -1,0 +1,150 @@
+// The patrol clear (DungeonRunPolicy.h PatrolClearHolder; AiPlayerbot.DungeonRunPatrolClear): a plain pull row's pull
+// waits while another patrol walks near the pulled unit or its way. Deadmines 2026-12-17: the Overseer + Evoker pair
+// and a second Evoker walked past group 0's miner and joined its pulls in every group.
+#include "../runtime/DungeonRunPolicy.h"
+
+#include <cstdlib>
+#include <iostream>
+
+#define CHECK(x) do { \
+    if (!(x)) { \
+        std::cerr << "Assertion failed at line " << __LINE__ << ": " #x "\n"; \
+        std::exit(1); \
+    } \
+} while (0)
+
+using namespace TortoiseBots::DungeonRun;
+using ai::DungeonPlan;
+using ai::PlanStep;
+using ai::PlanStepKind;
+
+static PlanStep PullStep(float x, std::vector<std::uint32_t> entries, std::uint32_t flags = 0)
+{
+    PlanStep s;
+    s.kind = PlanStepKind::Pull;
+    s.x = x;
+    s.radius = 13;
+    s.entries = entries;
+    s.flags = flags;
+    ai::NormalizePlanStep(s);
+    return s;
+}
+
+static Facts Party()
+{
+    Facts f;
+    f.total = 5;
+    f.alive = 5;
+    f.carrier = "Tanky";
+    f.seen = true;
+    f.patrolClear = true;
+    return f;
+}
+
+// The miner 79144's spot: 30 yd east of the party.
+static UnitFact Miner()
+{
+    UnitFact u;
+    u.guid = 79144;
+    u.entry = 598;
+    u.distLead = 30;
+    u.x = 30;
+    u.y = 0;
+    u.hostile = true;
+    u.formation = 79144;
+    return u;
+}
+
+static UnitFact Patrol(std::uint64_t guid, std::uint32_t entry, float x, float y, std::uint64_t formation)
+{
+    UnitFact u;
+    u.guid = guid;
+    u.entry = entry;
+    u.x = x;
+    u.y = y;
+    u.distLead = std::hypot(x, y);
+    u.hostile = true;
+    u.formation = formation;
+    u.patrols = true;
+    return u;
+}
+
+// The pair at its east turn, 12 yd from the miner: the pull waits; once the pair walked 95 yd west it goes.
+static void TestWaitsForThePatrolToWalkOff()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30, {598})};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.units = {Miner()};
+    f.standPatrols = {Patrol(79188, 1729, 42, -2, 79188), Patrol(79151, 634, 44, -1, 79188)};
+    CHECK(Tick(r, f).empty());
+    CHECK(r.note.find("waiting for the patrol 1729 to walk past (") == 0);
+    CHECK(r.patrolClearMs > 0);
+    f.standPatrols = {Patrol(79188, 1729, -65, -20, 79188), Patrol(79151, 634, -63, -21, 79188)};
+    CHECK(Tick(r, f) == "pullback 79144");
+}
+
+// Near the way to the party (not the unit) holds too; one on another floor, the pick's own formation, one of the step's
+// own units and a passed one do not.
+static void TestWhatHolds()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30, {598})};
+    Facts f = Party();
+    f.units = {Miner()};
+    float yd = 0.0f;
+    Run r = Start(&plan);
+    f.standPatrols = {Patrol(1, 1729, 15, 20, 1)}; // 20 yd off the middle of the way
+    CHECK(PatrolClearHolder(r, f, f.units[0], yd) && yd > 19.0f && yd < 21.0f);
+    f.standPatrols = {Patrol(1, 1729, 15, 40, 1)}; // 40 yd off: clear
+    CHECK(!PatrolClearHolder(r, f, f.units[0], yd));
+    UnitFact up = Patrol(1, 1729, 32, 2, 1);
+    up.z = 15; // a floor above
+    f.standPatrols = {up};
+    CHECK(!PatrolClearHolder(r, f, f.units[0], yd));
+    f.standPatrols = {Patrol(2, 598, 33, 2, 79144)}; // walks in the miner's own formation: it comes anyway
+    CHECK(!PatrolClearHolder(r, f, f.units[0], yd));
+    UnitFact stepUnit = Patrol(3, 598, 35, 3, 3);
+    f.units.push_back(stepUnit); // the step's own patroller: pulled by the step itself
+    f.standPatrols = {stepUnit};
+    CHECK(!PatrolClearHolder(r, f, f.units[0], yd));
+    f.units.pop_back();
+    f.standPatrols = {Patrol(4, 1729, 33, 2, 4)};
+    r.passed.insert(4);
+    CHECK(!PatrolClearHolder(r, f, f.units[0], yd));
+    r.passed.clear();
+    CHECK(PatrolClearHolder(r, f, f.units[0], yd));
+}
+
+// A patrol that never leaves: the wait ends at kPatrolClearWaitMs and the pull goes with a note; off, no wait at all;
+// a stand-pull row keeps its own rule.
+static void TestWaitIsBounded()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30, {598})};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.units = {Miner()};
+    f.standPatrols = {Patrol(79188, 1729, 42, -2, 79188)};
+    std::string order;
+    int ticks = 0;
+    while ((order = Tick(r, f)).empty() && ticks < 1000)
+        ++ticks;
+    CHECK(order == "pullback 79144" && r.patrolClearMs >= kPatrolClearWaitMs);
+    CHECK(r.note.find("patrol clear: waited 90 s, the patrol 1729 is still") != std::string::npos);
+    CHECK(r.state == State::Running);
+    Run off = Start(&plan);
+    Facts g = f;
+    g.patrolClear = false;
+    CHECK(Tick(off, g) == "pullback 79144");
+}
+
+int main()
+{
+    TestWaitsForThePatrolToWalkOff();
+    TestWhatHolds();
+    TestWaitIsBounded();
+    std::cout << "test_patrol_clear: ok\n";
+    return 0;
+}

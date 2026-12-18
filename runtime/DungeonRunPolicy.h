@@ -1978,6 +1978,8 @@ struct Facts
     // up, or for an over-levelled party (AiPlayerbot.DungeonRunPullBudgetMax).
     bool peel = false;
     std::uint32_t pullBudgetMax = 4;
+    // The patrol clear (AiPlayerbot.DungeonRunPatrolClear, PatrolClearHolder): plain pull rows read standPatrols too.
+    bool patrolClear = false;
     // AiPlayerbot.DungeonRunAggroWalkRing: the ring estimate (ai::EstimateAggroRing) judges the units by
     // their bodies against the row's own ceiling (a pull row's `item`, else joinerCeiling + 1), and the
     // look-ahead estimate below is read. Off: every joiner note stays as it was.
@@ -3178,6 +3180,8 @@ struct Run
     // discipline). Kept while it stays pullable and within the budget (or still the smallest pull), so an estimate a
     // passing patrol shifts does not flip the stand walk between units. Cleared when the order goes out and by ResetStep.
     std::uint64_t peelPick = 0;
+    // The patrol clear's wait this step (kPatrolClearWaitMs at most; ResetStep clears it).
+    std::uint32_t patrolClearMs = 0;
     bool nearWiped = false;
     // The near-wipe stop: one mark per wipe event (a near wipe, a wipe, the revive after either: the event latch
     // holds until the party is below the wipe level). A resume clears the marks.
@@ -3767,6 +3771,7 @@ inline void ResetStep(Run& r)
 {
     r.reviveJoinOrder.clear();
     r.peelPick = 0;
+    r.patrolClearMs = 0;
     ++r.stepPass;
     r.aheadNotedStep = static_cast<std::size_t>(-1); // a step entered again notes its walk again
     EnterPhase(r, Phase::Begin);
@@ -15678,9 +15683,6 @@ inline SpawnEventGate SpawnEventsOff(const std::vector<std::vector<int>>& events
     return gate;
 }
 
-// pull and boss steps: approach until seen, then pull in order until nothing
-// hostile of the step is left. `order` lists the entries in kill order (empty:
-// any entry, nearest first).
 // The pull budget (Facts::peel). It starts at kPullBudgetStart, at 1 for an under-levelled party (its lowest level
 // kPullBudgetUnderLevels or more below the step's highest unit). Its ceiling is kPullBudgetLowCap below
 // kPullBudgetTrustLevel, unless the party is over-levelled (its lowest level kPullBudgetOverLevels or more above the
@@ -15844,6 +15846,53 @@ inline const UnitFact* PickPeel(const Run& r, const Facts& f, std::string& note)
     return best;
 }
 
+// The patrol clear (Facts::patrolClear, AiPlayerbot.DungeonRunPatrolClear): a plain pull row's pull waits while another
+// patrol (Facts::standPatrols, read for it on such rows) walks within kPatrolClearYd of the pulled unit or of the line
+// from it to the lead bot, on the way's floor. Not the pick's own formation, not one of the step's own units (the
+// step pulls those itself), not a passed one. Deadmines 2026-12-17: the Overseer 79151 + Evoker 79188 pair and the
+// Evoker 79139 walked past group 0's miner and joined its pulls in every group (joiners 3-9, leads dead).
+constexpr float kPatrolClearYd = 30.0f;
+// ... at most this long a step (cumulative), about one Deadmines patrol loop; then the pull goes as before.
+constexpr std::uint32_t kPatrolClearWaitMs = 90000;
+
+// The patrol that holds a pull of `pull`, or null. `yd`: its distance to the pulled unit or to the way, whichever is less.
+inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const UnitFact& pull, float& yd)
+{
+    yd = 0.0f;
+    if (pull.x == 0.0f && pull.y == 0.0f)
+        return nullptr; // its position not read
+    const UnitFact* holder = nullptr;
+    float const ax = pull.x, ay = pull.y, bx = f.leadX, by = f.leadY;
+    float const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
+    for (const UnitFact& u : f.standPatrols)
+    {
+        if (!u.hostile || u.guid == pull.guid || r.passed.count(u.guid) || (pull.formation && u.formation == pull.formation))
+            continue;
+        bool own = false;
+        for (const UnitFact& s : f.units)
+            own = own || s.guid == u.guid;
+        if (own)
+            continue;
+        float t = len2 > 0.0f ? ((u.x - ax) * dx + (u.y - ay) * dy) / len2 : 0.0f;
+        t = std::max(0.0f, std::min(1.0f, t));
+        float const wayZ = pull.z + t * (f.leadZ - pull.z);
+        if (std::fabs(u.z - wayZ) > kPackResidueZYd)
+            continue; // another floor
+        float const way = std::hypot(u.x - (ax + t * dx), u.y - (ay + t * dy));
+        if (way > kPatrolClearYd)
+            continue;
+        if (!holder || way < yd)
+        {
+            holder = &u;
+            yd = way;
+        }
+    }
+    return holder;
+}
+
+// pull and boss steps: approach until seen, then pull in order until nothing
+// hostile of the step is left. `order` lists the entries in kill order (empty:
+// any entry, nearest first).
 inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vector<std::uint32_t>& killOrder,
     std::uint32_t dt, std::string& order)
 {
@@ -16013,6 +16062,29 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             r.note = "checking the way back to " + Num(r.anchorX) + " " + Num(r.anchorY) + " " + Num(r.anchorZ);
             return;
         }
+        // The patrol clear: another patrol near the pulled unit or its way holds the pull, kPatrolClearWaitMs a step.
+        std::string patrolNote;
+        if (f.patrolClear && s.kind == PlanStepKind::Pull && !(s.flags & ai::kPlanFlagStandPull) && !f.anyInCombat)
+        {
+            float yd = 0.0f;
+            if (const UnitFact* holder = PatrolClearHolder(r, f, *pick, yd))
+            {
+                if (r.patrolClearMs < kPatrolClearWaitMs)
+                {
+                    r.patrolClearMs += dt;
+                    r.standPullShotGuid = 0; // the pull never went out
+                    if (!peelNote.empty())
+                        r.peelPick = pick->guid; // the peel's pick waits with it
+                    r.note = "waiting for the patrol " + std::to_string(holder->entry) + " to walk past (" + Num(yd) +
+                        " yd from " + std::to_string(pick->entry) + " or its way; " +
+                        std::to_string(r.patrolClearMs / 1000) + " of " + std::to_string(kPatrolClearWaitMs / 1000) + " s)";
+                    r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+                    return;
+                }
+                patrolNote = "patrol clear: waited " + std::to_string(kPatrolClearWaitMs / 1000) + " s, the patrol " +
+                    std::to_string(holder->entry) + " is still " + Num(yd) + " yd from the pull";
+            }
+        }
         // The aggro estimate (off at joinerCeiling 0): more joiners than the
         // ceiling and the party not rested yet waits once per unit, on the
         // rest wait that already exists (TickBody), no movement. At most
@@ -16119,6 +16191,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         bool const pullSent = order.compare(0, 9, "pullback ") == 0 || order.compare(0, 5, "pull ") == 0;
         if (!peelNote.empty())
             r.peelPick = pullSent ? 0 : pick->guid;
+        if (!patrolNote.empty() && pullSent)
+            r.note += "; " + patrolNote;
         if (!peelNote.empty() && pullSent)
         {
             r.pullBudgetPullSent = true;

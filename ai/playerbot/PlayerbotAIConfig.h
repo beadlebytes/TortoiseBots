@@ -1189,6 +1189,9 @@ public:
     // budget's ceiling at level 30+ or for an over-levelled party.
     bool dungeonRunPeel;
     uint32 dungeonRunPullBudgetMax;
+    // The patrol clear (DungeonRunPolicy.h PatrolClearHolder): a plain pull row's pull waits, up to 90 s a step, while
+    // another patrol walks within 30 yd of the pulled unit or its way to the party (opt-in).
+    bool dungeonRunPatrolClear;
     // ... the ring estimate (EstimateAggroRing): the walk to the pull, the stand and the fight point wake a pack, and
     // every member calls for help within dungeonRunAggroRingYd (only read with dungeonRunAggroEstimate).
     bool dungeonRunAggroWalkRing;

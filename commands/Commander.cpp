@@ -11801,6 +11801,8 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.aggroWalkRing = sPlayerbotAIConfig.dungeonRunAggroEstimate && sPlayerbotAIConfig.dungeonRunAggroWalkRing;
     // The peel (DungeonRun::PickPeel): it needs the joiner estimate, which is read for it with the estimate's rest off.
     f.peel = sPlayerbotAIConfig.dungeonRunPeel;
+    // The patrol clear (DungeonRun::PatrolClearHolder): plain pull rows read the other patrols and their units' spots.
+    f.patrolClear = sPlayerbotAIConfig.dungeonRunPatrolClear;
     f.pullBudgetMax = sPlayerbotAIConfig.dungeonRunPullBudgetMax;
     // The pack-cleared gate (DungeonRun::ClassifyPullRead): read every tick, so a reload switches it mid-run.
     f.packClearMarginYd = sPlayerbotAIConfig.dungeonRunPackClearMarginYd;
@@ -12572,6 +12574,13 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
                         ReadPatrolLoop(creature, unit);
                         unit.spawnOwned = SpawnOwned(read, step->radius); // the pack's formations (ScopeStandPullFacts)
                     }
+                    else if (f.patrolClear && step->kind == ai::PlanStepKind::Pull)
+                    {
+                        // The patrol clear's way and the pick's own formation (DungeonRun::PatrolClearHolder).
+                        unit.x = creature->GetPositionX();
+                        unit.y = creature->GetPositionY();
+                        unit.formation = RunFormationOf(creature);
+                    }
                     if (residue)
                     {
                         unit.x = creature->GetPositionX();
@@ -12988,6 +12997,11 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     if (!f.anyInCombat && StandThisStep(slot) && step == &slot.run.plan->steps[slot.run.step] &&
         step->kind == ai::PlanStepKind::Pull &&
         (TortoiseBots::DungeonRun::StandPullPackInShot(f) || !slot.run.standPullStatic.empty()))
+        ReadStandPatrols(lead, f);
+    // The patrol clear: a plain pull row reads the other patrols on every tick out of a fight (its wait needs to see
+    // them walk off). One grid search a tick, on such rows only.
+    else if (f.patrolClear && !f.anyInCombat && step == &slot.run.plan->steps[slot.run.step] &&
+        step->kind == ai::PlanStepKind::Pull && !(step->flags & ai::kPlanFlagStandPull) && !f.units.empty())
         ReadStandPatrols(lead, f);
     // The pack a pull of one of the step's units brings, by guid (the joiner count reads the fight against it): the
     // target's own creature group and its creature_linking mates, never the whole read. Read only on a tick a pull

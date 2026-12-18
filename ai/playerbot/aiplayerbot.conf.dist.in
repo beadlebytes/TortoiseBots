@@ -2537,6 +2537,14 @@ AiPlayerbot.DungeonRunPeel = 0
 # 4 - default; 2 and up. Only read while AiPlayerbot.DungeonRunPeel = 1.
 AiPlayerbot.DungeonRunPullBudgetMax = 4
 
+# The run leader's patrol clear: before a plain pull row's pull (stand-pull rows have their own rule), the run waits
+# while another patrol (not the pulled unit's own formation, not one of the step's own units) walks within 30 yd of
+# the pulled unit or of the line from it to the party, on that floor. Note: "waiting for the patrol <entry> to walk
+# past". At most 90 s a step, then the pull goes as before (a patrol that never leaves cannot be waited out).
+# 0 - off (Default)
+# 1 - on
+AiPlayerbot.DungeonRunPatrolClear = 0
+
 # The ring estimate: instead of counting only from where the party stands, the estimate also
 # counts every creature the walk to the pull, the stand and the fight point would wake, and
 # every creature within the ring below of one already counted (a call for help carries: two
