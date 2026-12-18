@@ -166,6 +166,7 @@
 #include <set>
 #include <string>
 #include <tuple>
+#include "../ai/playerbot/policy/dungeon/RunPetLeashPolicy.h"
 #include <map>
 #include <unordered_map>
 #include <unordered_set>
@@ -260,7 +261,9 @@ struct DungeonRunSlot
     std::deque<CommanderTelemetry::RunNoteInfo> notes; // the run's last status lines, oldest first
     int64_t changedAt = 0;                             // unix seconds the last line went out
     uint64 carrierRaw = 0;    // the bot of the run's last loot/open/use order
-    bool leadDeathLogged = false; // the lead bot's current death is logged with its killer (cleared while it lives)
+    bool leadDeathLogged = false;
+    std::map<uint64, uint32> petAwayMs; // RunPetLeash: each party pet's time away from its owner (by the pet's guid)
+    uint32 petLeashMs = 0;              // the last leash tick (WorldTimer ms; 0: none yet) // the lead bot's current death is logged with its killer (cleared while it lives)
     int taskReply = 0;        // its task's answer since then: 0 none, 1 ACK, 2 ERR
     std::string taskText;
     bool taskActStarted = false;    // ... whose act (the cast) had started when it ended (DungeonRun::Facts::taskActStarted)
@@ -8934,6 +8937,75 @@ void ReadEngagedUnits(Player* lead, std::vector<Player*> const& bots, TortoiseBo
     f.engagedRead = true;
 }
 
+// The run's pet leash (ai::RunPetLeashTick): a party bot's pet away from its owner (another floor, or far off on a
+// fight that is not the party's) is called back, and fetched to it when still away kRunPetFetchMs later. Deadmines
+// 2026-12-17 G1: Seliara's pet fought on the floor below and held her there through four pauses.
+void LeashRunPets(DungeonRunSlot& slot, std::vector<Player*> const& bots)
+{
+    uint32 const now = WorldTimer::getMSTime();
+    uint32 const dt = slot.petLeashMs ? WorldTimer::getMSTimeDiff(slot.petLeashMs, now) : 1000;
+    slot.petLeashMs = now;
+    std::unordered_set<uint64> partyBots, partyVictims, live;
+    for (Player* bot : bots)
+        if (bot && bot->IsInWorld())
+        {
+            partyBots.insert(bot->GetObjectGuid().GetRawValue());
+            if (bot->IsAlive())
+                if (Unit* const victim = bot->GetVictim())
+                    partyVictims.insert(victim->GetObjectGuid().GetRawValue());
+        }
+    for (Player* bot : bots)
+    {
+        if (!bot || !bot->IsInWorld())
+            continue;
+        Pet* const pet = bot->GetPet();
+        if (!pet || !pet->IsInWorld())
+            continue;
+        uint64 const petRaw = pet->GetObjectGuid().GetRawValue();
+        live.insert(petRaw);
+        Unit* const victim = pet->GetVictim();
+        Unit* const victimVictim = victim ? victim->GetVictim() : nullptr;
+        ai::RunPetLeashFacts f;
+        f.petAlive = pet->IsAlive();
+        f.ownerAlive = bot->IsAlive();
+        f.ownerReady = !bot->IsBeingTeleported() && !bot->IsTaxiFlying() && pet->GetMap() == bot->GetMap();
+        f.yd = f.ownerReady ? pet->GetDistance(bot) : 0.0f;
+        f.dz = f.ownerReady ? pet->GetPositionZ() - bot->GetPositionZ() : 0.0f;
+        f.partyFight = victim && (partyVictims.count(victim->GetObjectGuid().GetRawValue()) ||
+            (victimVictim && victimVictim != pet && partyBots.count(victimVictim->GetObjectGuid().GetRawValue())));
+        uint32& away = slot.petAwayMs[petRaw];
+        switch (ai::RunPetLeashTick(f, dt, away))
+        {
+            case ai::RunPetLeash::None:
+                break;
+            case ai::RunPetLeash::Recall:
+                sLog.outString("TortoiseBots: run pet leash: %s's pet %s is %.1f yd away (%.1f yd %s): called back",
+                    bot->GetName(), pet->GetName(), f.yd, std::fabs(f.dz), f.dz < 0.0f ? "below" : "above");
+                if (pet->GetVictim())
+                    pet->AttackStop();
+                if (CharmInfo* const charm = pet->GetCharmInfo())
+                    charm->SetCommandState(COMMAND_FOLLOW);
+                pet->GetMotionMaster()->MoveFollow(bot, PET_FOLLOW_DIST, PET_FOLLOW_ANGLE);
+                break;
+            case ai::RunPetLeash::Fetch:
+            {
+                bool const canFetch = bot->GetTemporaryUnsummonedPetNumber() == 0 && !bot->IsPetNeedBeTemporaryUnsummoned();
+                sLog.outString("TortoiseBots: run pet leash: %s's pet %s still %.1f yd away (%.1f yd %s) after %u s: %s",
+                    bot->GetName(), pet->GetName(), f.yd, std::fabs(f.dz), f.dz < 0.0f ? "below" : "above",
+                    ai::kRunPetFetchMs / 1000, canFetch ? "brought to its owner" : "cannot be brought (the core would not resummon it)");
+                if (canFetch)
+                {
+                    bot->UnsummonPetTemporaryIfAny();
+                    bot->ResummonPetTemporaryUnSummonedIfAny();
+                }
+                break;
+            }
+        }
+    }
+    for (auto it = slot.petAwayMs.begin(); it != slot.petAwayMs.end();)
+        it = live.count(it->first) ? std::next(it) : slot.petAwayMs.erase(it);
+}
+
 // The run's own holds read (DungeonRun::RunCcBreakTick, and the own-fight step end): its held units that are still
 // in combat, one object lookup a hold and no grid scan, with the time left on each hold. A held unit out of combat
 // keeps no fight open and is none. The party's own read (partyHits) is the unit's attacker set only, no scan.
@@ -13873,6 +13945,7 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
     RetireLostCarrier(slot, lead, bots);
     TortoiseBots::DungeonRun::Facts facts;
     ReadRunFacts(slot, lead, bots, facts, binding->raid);
+    LeashRunPets(slot, bots);
     // The lead bot's death, first read on the main path (its own edge: the policy's leadDown is set only on running
     // ticks that reach NoteWipes): who killed it (PlayerbotAI::SetLastKiller, from the unit death hook). Deadmines
     // 2026-12-17: both groups' tanks died within 3 s on a move step with no fight in the run's lines, and nothing said
