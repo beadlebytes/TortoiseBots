@@ -246,6 +246,7 @@ void PushDynObjHazard(PlayerbotAI* ai, Player* bot, DynamicObject* dyn, std::vec
     hazard.y = dyn->GetPositionY();
     hazard.z = dyn->GetPositionZ();
     hazard.radius = radius;
+    hazard.spellId = dyn->GetSpellId();
     out.push_back(hazard);
 }
 
@@ -353,6 +354,50 @@ void ai::CollectDamagingDynObjHazards(PlayerbotAI* ai, Player* bot, std::vector<
     AiObjectContext* context = ai->GetAiObjectContext();
     for (ObjectGuid const& guid : AI_VALUE(std::list<ObjectGuid>, "nearest dynamic objects no los"))
         PushDynObjHazard(ai, bot, map->GetDynamicObject(guid), out, creatureCastersOnly);
+}
+
+bool ai::FindIncomingGroundCast(PlayerbotAI* ai, Player* bot, AoeHazardCircle& out)
+{
+    if (!ai || !bot)
+        return false;
+    AiObjectContext* context = ai->GetAiObjectContext();
+    for (ObjectGuid const& guid : AI_VALUE(std::list<ObjectGuid>, "attackers"))
+    {
+        Unit* unit = ai->GetUnit(guid);
+        if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || unit->GetCharmerOrOwnerPlayerOrPlayerItself())
+            continue;
+        Spell* const spell = unit->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+        SpellEntry const* const proto = spell ? spell->m_spellInfo : nullptr;
+        if (!proto)
+            continue;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        if (spell->m_targets.m_targetMask & TARGET_FLAG_DEST_LOCATION)
+            spell->m_targets.getDestination(x, y, z);
+        else if (Unit* const target = spell->m_targets.getUnitTarget())
+        {
+            x = target->GetPositionX();
+            y = target->GetPositionY();
+            z = target->GetPositionZ();
+        }
+        else
+            continue;
+        for (int i = 0; i < MAX_EFFECT_INDEX; ++i)
+        {
+            if (!IsGroundCastEffect((int)proto->Effect[i], (int)proto->EffectImplicitTargetA[i],
+                    (int)proto->EffectImplicitTargetB[i], proto->IsPositiveEffect(SpellEffectIndex(i))))
+                continue;
+            SpellRadiusEntry const* const radiusEntry = sSpellRadiusStore.LookupEntry(proto->EffectRadiusIndex[i]);
+            float const radius = radiusEntry ? radiusEntry->Radius : 0.0f;
+            if (!IsAvoidableAoeRadius(radius))
+                continue;
+            AoeHazardCircle const circle{x, y, z, radius + kIncomingCastMarginYd, proto->Id};
+            if (!InsideAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
+                continue;
+            out = circle;
+            return true;
+        }
+    }
+    return false;
 }
 
 void ai::CollectDamagingDynObjHazardsAt(PlayerbotAI* ai, Player* bot, float x, float y, float z,

@@ -21,6 +21,8 @@ using ai::ChooseClearAoeLanding;
 using ai::DynObjIsHostileHazard;
 using ai::HazardsHoldMove;
 using ai::IsAvoidableAoeRadius;
+using ai::IsGroundCastEffect;
+using ai::LandingKeepsToParty;
 using ai::kAoeAtSourceTargetA;
 using ai::kAoeAtSourceTargetB;
 using ai::kAoeFallbackHeadings;
@@ -46,6 +48,18 @@ using ai::TankLandingDragsTargetOut;
 int main()
 {
     std::cout << "Starting TortoiseBots avoid-aoe policy tests...\n";
+
+    // The incoming ground cast (AvoidAoePredict): Flamestrike 11829 (school damage at target 16, then effect 27 with
+    // target 28) is one; a self-centred Arcane Explosion (target 22) and a positive effect are not.
+    CHECK(IsGroundCastEffect(2, 16, 0, false));
+    CHECK(IsGroundCastEffect(27, 28, 0, false));
+    CHECK(!IsGroundCastEffect(2, 22, 0, false));
+    CHECK(!IsGroundCastEffect(27, 28, 0, true));
+    CHECK(!IsGroundCastEffect(0, 16, 0, false));
+    // The party side: a landing may not take the bot more than 2 yd farther from the party's middle.
+    CHECK(LandingKeepsToParty(10.0f, 6.0f));
+    CHECK(LandingKeepsToParty(10.0f, 12.0f));
+    CHECK(!LandingKeepsToParty(10.0f, 12.5f));
 
     // Radius gate: positive and within the 15yd cap.
     CHECK(IsAvoidableAoeRadius(5.0f));

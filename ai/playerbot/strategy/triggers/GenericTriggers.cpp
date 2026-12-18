@@ -1755,6 +1755,13 @@ bool AoeThreatNearbyTrigger::IsActive()
         if (InsideAoeHazard(cloud, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
             return true;
     }
+    // A creature's ground cast whose circle covers the bot (AiPlayerbot.AvoidAoePredict): step out while it casts.
+    if (sPlayerbotAIConfig.avoidAoePredict)
+    {
+        AoeHazardCircle incoming;
+        if (FindIncomingGroundCast(ai, bot, incoming))
+            return true;
+    }
     if (AI_VALUE2(bool, "has area debuff", "self target"))
         return true;
     if (!AI_VALUE(std::list<ObjectGuid>, "nearest damaging traps").empty())

@@ -1278,6 +1278,10 @@ public:
     bool botLfgChat;
     // Bots stay out of listed creatures' permanent damaging auras, e.g. Maraudon's Creeping Sludge (opt-in).
     bool avoidCreatureAuras;
+    // The step-out (avoid aoe) also leaves a hostile ground cast's circle while its cast bar runs (Flamestrike).
+    bool avoidAoePredict;
+    // The step-out's first landing may not take the bot away from its party (cleared ground).
+    bool avoidAoePartySide;
     // Bots may fly the taxi paths a core repair fixes (TaxiPathPolicy.h).
     bool allowRepairedTaxiPaths;
     // Test shortcut: a bot that boards a taxi arrives at the destination

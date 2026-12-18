@@ -5137,6 +5137,8 @@ bool AvoidAoeAction::isUseful()
     // and trigger scans run only when no aura already marks the bot.
     if (AvoidAuraWithDynamicObj(radius, center))
         return true;
+    if (AvoidIncomingGroundCast(radius, center))
+        return true;
     if (AvoidDamagingTrap(radius, center))
         return true;
     if (!AvoidTriggerNpc(radius, center))
@@ -5154,7 +5156,10 @@ bool AvoidAoeAction::Execute(Event& event)
     WorldPosition center;
     keepoutSource = ObjectGuid();
     keepoutRow = nullptr;
+    hazardKind = "";
+    hazardSpellId = 0;
     if (!AvoidAuraWithDynamicObj(radius, center) &&
+        !AvoidIncomingGroundCast(radius, center) &&
         !AvoidDamagingTrap(radius, center) &&
         !AvoidTriggerNpc(radius, center))
         return false;
@@ -5162,10 +5167,35 @@ bool AvoidAoeAction::Execute(Event& event)
     // the bot when it stands inside the hazard. Packet only, no stance
     // change (the CC-discipline passive gate in CanPetAttack is untouched).
     RecallPetFromHazard(radius, center);
+    landingYd = 0.0f;
+    landingKind = "";
     bool const moved = StrafeToSafety(center, radius);
     if (!moved && !keepoutSource.IsEmpty() && keepoutRow)
         keepoutNoLandingUntilMs = CreatureAuraNoLandingUntilMs(*keepoutRow, WorldTimer::getMSTime());
+    // One line a step-out in a dungeon (DungeonRun counts them; the open world stays quiet).
+    if (moved && bot->GetMap() && bot->GetMap()->IsDungeon())
+    {
+        SpellEntry const* const spell = hazardSpellId ? sServerFacade.LookupSpellInfo(hazardSpellId) : nullptr;
+        sLog.outString("avoid aoe: %s left a %s %s %u (%.1f yd) -> moved %.1f yd (%s)", bot->GetName(), hazardKind,
+            spell ? spell->SpellName[0] : "-", hazardSpellId, radius, landingYd, landingKind);
+    }
     return moved;
+}
+
+bool AvoidAoeAction::AvoidIncomingGroundCast(float& outRadius, WorldPosition& outCenter)
+{
+    // A creature's ground cast (Flamestrike) whose circle covers the bot: step out while the cast bar runs, before
+    // the first hit and the burn (AiPlayerbot.AvoidAoePredict).
+    if (!sPlayerbotAIConfig.avoidAoePredict)
+        return false;
+    AoeHazardCircle circle;
+    if (!FindIncomingGroundCast(ai, bot, circle))
+        return false;
+    outRadius = circle.radius;
+    outCenter = WorldPosition(bot->GetMapId(), circle.x, circle.y, circle.z);
+    hazardKind = "cast";
+    hazardSpellId = circle.spellId;
+    return true;
 }
 
 void AvoidAoeAction::RecallPetFromHazard(float radius, const WorldPosition& center)
@@ -5210,6 +5240,8 @@ bool AvoidAoeAction::AvoidAuraWithDynamicObj(float& outRadius, WorldPosition& ou
             continue;
         outRadius = circle.radius;
         outCenter = WorldPosition(bot->GetMapId(), circle.x, circle.y, circle.z);
+        hazardKind = "cloud";
+        hazardSpellId = circle.spellId;
         return true;
     }
     return false;
@@ -5236,6 +5268,7 @@ bool AvoidAoeAction::AvoidDamagingTrap(float& outRadius, WorldPosition& outCente
             continue;
         outRadius = radius;
         outCenter = WorldPosition(go->GetMapId(), go->GetPositionX(), go->GetPositionY(), go->GetPositionZ());
+        hazardKind = "trap";
         return true;
     }
     return false;
@@ -5266,6 +5299,7 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
                 continue;
             keepoutSource = guid;
             keepoutRow = row;
+            hazardKind = "keep-out";
             outRadius = row->keepoutRadius;
             outCenter = WorldPosition(unit->GetMapId(), unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
             return true;
@@ -5310,6 +5344,8 @@ bool AvoidAoeAction::AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter)
                     continue;
                 outRadius = radius;
                 outCenter = WorldPosition(unit->GetMapId(), unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ());
+                hazardKind = "pulse";
+                hazardSpellId = triggerProto->Id;
                 return true;
             }
         }
@@ -5398,6 +5434,34 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
     std::vector<AoeHazardCircle> dynObjHazards;
     CollectDamagingDynObjHazards(ai, bot, dynObjHazards);
     damagingHazards.insert(damagingHazards.end(), dynObjHazards.begin(), dynObjHazards.end());
+    // The party side (AiPlayerbot.AvoidAoePartySide): the middle of the living party members within 40 yd, the
+    // ground the group stands on and has cleared. None near: no rule.
+    bool partySide = false;
+    float partyX = 0.0f, partyY = 0.0f;
+    if (sPlayerbotAIConfig.avoidAoePartySide)
+    {
+        if (Group* const group = bot->GetGroup())
+        {
+            int n = 0;
+            for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+            {
+                Player* const member = ref->getSource();
+                if (!member || member == bot || !member->IsInWorld() || member->GetMapId() != bot->GetMapId() ||
+                    !sServerFacade.IsAlive(member) || !sServerFacade.IsDistanceLessThan(sServerFacade.GetDistance2d(bot, member), 40.0f))
+                    continue;
+                partyX += member->GetPositionX();
+                partyY += member->GetPositionY();
+                ++n;
+            }
+            if (n)
+            {
+                partyX /= n;
+                partyY /= n;
+                partySide = true;
+            }
+        }
+    }
+    float const botToParty = partySide ? std::hypot(botPos.getX() - partyX, botPos.getY() - partyY) : 0.0f;
     // Candidate point for a heading: `stepYd` from the bot, on the ground.
     auto candidateAt = [&](int i, float stepYd)
     {
@@ -5445,6 +5509,8 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             {
                 float checkHeading = botPos.GetAngleTo(cand);
                 if (!lastMove.fleeFailures.IsHeadingFree(checkHeading, nowMs))
+                    continue;
+                if (partySide && !LandingKeepsToParty(botToParty, std::hypot(cand.getX() - partyX, cand.getY() - partyY)))
                     continue;
             }
             // The landing must leave the circle being stepped out of (the
@@ -5507,6 +5573,10 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             lastMove.fleeFailures.BeginAttempt(target ? target->GetObjectGuid().GetRawValue() : 0,
                 bot->GetMapId(), botPos.GetAngleTo(out),
                 target ? sServerFacade.getDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
+            landingYd = botPos.distance(out);
+            landingKind = dragTargetOut ? "tank drag, clear of unpulled mobs" :
+                relaxed ? "clear of unpulled mobs, relaxed" : partySide ? "cleared ground by the party" :
+                "clear of unpulled mobs";
             return true;
         }
     }
@@ -5526,7 +5596,11 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         if (bot->IsWithinLOS(away.getX(), away.getY(), away.getZ() + bot->GetCollisionHeight()) &&
             botPos.canPathTo(away, bot) &&
             MoveTo(bot->GetMapId(), away.getX(), away.getY(), away.getZ(), false, IsReaction(), false, true))
+        {
+            landingYd = botPos.distance(away);
+            landingKind = "keep-out step away";
             return true;
+        }
     }
     // Every ordered landing stands in fire: widen the search before giving up.
     // Sixteen headings all round the bot at three step lengths, nearest first,
@@ -5563,6 +5637,8 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 lastMove.fleeFailures.BeginAttempt(target ? target->GetObjectGuid().GetRawValue() : 0,
                     bot->GetMapId(), botPos.GetAngleTo(WorldPosition(bot->GetMapId(), out.x, out.y, out.z)),
                     target ? sServerFacade.getDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
+                landingYd = botPos.distance(WorldPosition(bot->GetMapId(), out.x, out.y, out.z));
+                landingKind = "fallback ring, may be near unpulled mobs";
                 return true;
             }
         }

@@ -313,6 +313,7 @@ namespace ai
         bool AvoidAuraWithDynamicObj(float& outRadius, WorldPosition& outCenter);
         bool AvoidDamagingTrap(float& outRadius, WorldPosition& outCenter);
         bool AvoidTriggerNpc(float& outRadius, WorldPosition& outCenter);
+        bool AvoidIncomingGroundCast(float& outRadius, WorldPosition& outCenter);
         bool StrafeToSafety(const WorldPosition& hazardCenter, float radius);
         void RecallPetFromHazard(float radius, const WorldPosition& center);
 
@@ -323,6 +324,12 @@ namespace ai
         ObjectGuid keepoutSource;
         CreatureAuraKeepout const* keepoutRow = nullptr; // the row of keepoutSource
         uint32 keepoutNoLandingUntilMs = 0;
+
+        // The step-out's log line (dungeons only): what it left, the spell when known, and the landing.
+        char const* hazardKind = "";
+        uint32 hazardSpellId = 0;
+        float landingYd = 0.0f;
+        char const* landingKind = "";
     };
 
     // Steps away from the roaming elite of the "dangerous elite" value.

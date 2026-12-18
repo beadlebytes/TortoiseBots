@@ -60,6 +60,8 @@ namespace ai
         float y = 0.0f;
         float z = 0.0f;
         float radius = 0.0f;
+        // The spell behind the circle when known (a dynamic object's, an incoming cast's): the step-out's log line.
+        unsigned spellId = 0;
     };
 
     // Implicit target pair of an effect that hits enemies around its source
@@ -153,6 +155,33 @@ namespace ai
         if (isWalkOut || targetIsSelf || !hasDestination)
             return false;
         return LandingInsideHazard(hazards, x, y, z);
+    }
+
+    // The incoming ground cast (AiPlayerbot.AvoidAoePredict): a creature's cast that will land a hostile circle at a
+    // point (Flamestrike 11829: school damage at the destination, target 16, then a persistent area aura, effect 27).
+    // The bot steps out while the cast bar runs, before the first hit, when it stands inside the circle plus a margin.
+    constexpr int kSpellEffectPersistentAreaAura = 27;
+    constexpr int kTargetEnemyAoeAtDestLoc = 16;
+    constexpr int kTargetEnemyAoeAtDynObjLoc = 28;
+    constexpr float kIncomingCastMarginYd = 1.5f;
+
+    inline bool IsGroundCastEffect(int effect, int targetA, int targetB, bool positiveEffect)
+    {
+        if (positiveEffect || effect == 0)
+            return false;
+        return effect == kSpellEffectPersistentAreaAura ||
+            targetA == kTargetEnemyAoeAtDestLoc || targetB == kTargetEnemyAoeAtDestLoc ||
+            targetA == kTargetEnemyAoeAtDynObjLoc || targetB == kTargetEnemyAoeAtDynObjLoc;
+    }
+
+    // The party side (AiPlayerbot.AvoidAoePartySide): the strict pass's landing may not take the bot more than this
+    // farther from the middle of its party (Jeff 2026-12-17: "Back up to a cleared area"; the party stands on ground
+    // the run has cleared). The relaxed passes drop it, as they drop the heading veto.
+    constexpr float kPartySideSlackYd = 2.0f;
+
+    inline bool LandingKeepsToParty(float botToPartyYd, float landingToPartyYd)
+    {
+        return landingToPartyYd <= botToPartyYd + kPartySideSlackYd;
     }
 
     // Radius gate shared by all three sensor cases.

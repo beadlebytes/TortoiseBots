@@ -2821,6 +2821,20 @@ AiPlayerbot.BotAreaTriggers =
 # 1 - stay out of listed creature auras (Default)
 AiPlayerbot.AvoidCreatureAuras = 1
 
+# The step-out from ground effects (avoid aoe) also leaves the circle of a creature's ground cast while its cast bar
+# runs, before the first hit: Flamestrike (the Deadmines Defias Evoker 1729 casts it every 3-17 s on its victim's
+# spot). The circle is the spell's radius plus 1.5 yd. Without it the bot steps out only once the burning ground exists.
+# 0 - off (Default)
+# 1 - on
+AiPlayerbot.AvoidAoePredict = 0
+
+# The step-out's first, strict pass only takes a landing that keeps the bot as close to the middle of its party as
+# before (2 yd slack): the party stands on ground the group has cleared, so a step away from it can walk into the next
+# pack. The wider retries drop the rule. A bot with no party member near keeps the old order.
+# 0 - off (Default)
+# 1 - on
+AiPlayerbot.AvoidAoePartySide = 0
+
 # Two taxi paths in the 1.18.1 client data have missing nodes, and a bot that
 # flies one crashes the world server: 355 (Shimmerstar Lake -> Valormok) and
 # 274 (an unused dev path). Bots never take them unless this is on.

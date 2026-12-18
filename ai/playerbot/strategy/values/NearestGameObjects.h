@@ -97,6 +97,11 @@ namespace ai
     void CollectDamagingDynObjHazardsAt(PlayerbotAI* ai, Player* bot, float x, float y, float z,
         std::vector<AoeHazardCircle>& out, bool creatureCastersOnly = false);
 
+    // The incoming ground cast (AiPlayerbot.AvoidAoePredict, AvoidAoePolicy.h IsGroundCastEffect): an attacker that is
+    // not player-controlled is casting a spell that lands a hostile circle at a point (its destination, else its unit
+    // target's spot) and the bot stands inside it plus kIncomingCastMarginYd. `out` is that circle with its spell.
+    bool FindIncomingGroundCast(PlayerbotAI* ai, Player* bot, AoeHazardCircle& out);
+
     class NearestDynamicObjects : public ObjectGuidListCalculatedValue
     {
     public:

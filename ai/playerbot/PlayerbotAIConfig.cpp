@@ -1506,6 +1506,8 @@ bool PlayerbotAIConfig::Initialize()
     raidReactions = config.GetBoolDefault("AiPlayerbot.RaidReactions", false);
     LoadDungeonRunKeys();
     avoidCreatureAuras = config.GetBoolDefault("AiPlayerbot.AvoidCreatureAuras", true);
+    avoidAoePredict = config.GetBoolDefault("AiPlayerbot.AvoidAoePredict", false);
+    avoidAoePartySide = config.GetBoolDefault("AiPlayerbot.AvoidAoePartySide", false);
     allowRepairedTaxiPaths = config.GetBoolDefault("AiPlayerbot.AllowRepairedTaxiPaths", false);
     botInstantFlight = config.GetBoolDefault("AiPlayerbot.BotInstantFlight", false);
     turnInRpg = config.GetBoolDefault("AiPlayerbot.TurnInRpg", false);
