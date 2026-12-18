@@ -5964,6 +5964,12 @@ static bool CommanderTaskGuard(ChatHandler* handler, std::string const& intent, 
     }
     if (!bot->IsAlive() || bot->IsTaxiFlying() || bot->IsBeingTeleported())
     {
+        // One text for three causes: say which (as the task's own look does, StepCommanderTask). Deadmines step 195,
+        // 2026-12-18 00:38:56: a loot order refused so right after a resume, with no lead-death line in the run.
+        sLog.outString("TortoiseBots: order bot %s unavailable: alive %u, in world %u, teleporting %u, taxi %u, in combat %u, "
+            "health %u/%u", bot->GetName(), bot->IsAlive() ? 1u : 0u, bot->IsInWorld() ? 1u : 0u,
+            bot->IsBeingTeleported() ? 1u : 0u, bot->IsTaxiFlying() ? 1u : 0u, bot->IsInCombat() ? 1u : 0u,
+            bot->GetHealth(), bot->GetMaxHealth());
         SendActionError(handler, intent, RemoteCommander::kCodeUnavailable,
             "That bot is dead, on a taxi or teleporting.");
         return false;
