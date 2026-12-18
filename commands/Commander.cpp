@@ -300,6 +300,9 @@ struct DungeonRunSlot
     // The look-ahead aggro estimate of the row before a pull (DungeonRun::AheadEstimate, ReadPullAhead): read
     // once per row, refilled into the facts on later ticks.
     mutable TortoiseBots::DungeonRun::AheadEstimate aheadCache;
+    // The last look-ahead line logged (step and text): a recompute with the same answer for the same step logs
+    // nothing (telemetry register row 19).
+    mutable std::string aheadLogged;
     // The pull row's ring estimate per unit (DungeonRun::PullEstimateCache, ReadPullJoiners): one read a row,
     // refilled into the unit facts on later ticks.
     mutable TortoiseBots::DungeonRun::PullEstimateCache pullEstCache;
@@ -12189,10 +12192,15 @@ static void ReadPullAhead(DungeonRunSlot const& slot, Player* lead, std::vector<
             if (target == static_cast<std::size_t>(-1))
             {
                 cache.unavailable = true;
-                TB_LOG_DETAIL("TortoiseBots: run leader: look-ahead estimate for step %u: no listed creature "
-                    "within %.0f yd of the pull row", static_cast<uint32>(slot.run.step + 1),
-                    DistanceTo(lead, pull->x, pull->y, pull->z) + pull->radius + kAggroScanYd +
-                        ringYd * ai::kAggroRingHops);
+                std::string const key = std::to_string(slot.run.step) + " none";
+                if (slot.aheadLogged != key)
+                {
+                    slot.aheadLogged = key;
+                    TB_LOG_DETAIL("TortoiseBots: run leader: look-ahead estimate for step %u: no listed creature "
+                        "within %.0f yd of the pull row", static_cast<uint32>(slot.run.step + 1),
+                        DistanceTo(lead, pull->x, pull->y, pull->z) + pull->radius + kAggroScanYd +
+                            ringYd * ai::kAggroRingHops);
+                }
             }
             else
             {
@@ -12225,9 +12233,16 @@ static void ReadPullAhead(DungeonRunSlot const& slot, Player* lead, std::vector<
                     list += (list.empty() ? "" : ", ") + std::to_string(mobs[member.index].guid) + " " +
                         ai::AggroWhyName(member.why);
                 }
-                TB_LOG_DETAIL("TortoiseBots: run leader: look-ahead estimate for step %u: %u bodies, ceiling %u%s: %s",
-                    static_cast<uint32>(slot.run.step + 1), estimate.bodies, cache.ceiling,
-                    estimate.losBudgetSpent ? ", LOS budget spent" : "", list.c_str());
+                // Logged when the answer for this step changed (bodies, ceiling, members), not on each recompute.
+                std::string const key = std::to_string(slot.run.step) + " " + std::to_string(estimate.bodies) + " " +
+                    std::to_string(cache.ceiling) + " " + list;
+                if (slot.aheadLogged != key)
+                {
+                    slot.aheadLogged = key;
+                    TB_LOG_DETAIL("TortoiseBots: run leader: look-ahead estimate for step %u: %u bodies, ceiling %u%s: %s",
+                        static_cast<uint32>(slot.run.step + 1), estimate.bodies, cache.ceiling,
+                        estimate.losBudgetSpent ? ", LOS budget spent" : "", list.c_str());
+                }
             }
         }
     }
