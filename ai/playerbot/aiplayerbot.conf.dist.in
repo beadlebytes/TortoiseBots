@@ -2478,6 +2478,15 @@ AiPlayerbot.DungeonRunRetreatAt2Dead = 0
 # Only read while AiPlayerbot.DungeonSelfClear = 1.
 AiPlayerbot.DungeonRunWalkBackRescue = 1
 
+# The late-turn hold (analyst, R100: with 1000 pool bots the bot turns ran seconds late and 17 runs paused "the lead
+# bot is stuck"). 1: while the lead bot's AI has had no turn for 2 s or more, a walk neither counts still time nor
+# spends a try; one log line per hold ("late turn hold:"). The step's idle limit still applies. 0: as before.
+# AiPlayerbot.DungeonRunLateTurnHold = 0
+
+# A stuck move or walk's rescue. 1: a plain move or walk whose tries are spent takes the walk back's safe-point
+# teleport (needs DungeonRunWalkBackRescue = 1; out of combat, once a step) instead of the pause. 0: the pause.
+# AiPlayerbot.DungeonRunWalkStuckRescue = 0
+
 # The run leader's dry walk. A walk whose own way would swim after leaving the
 # lead bot's own water goes in dry legs first (at most 24 a walk), and the
 # approach hops and firing stand it picks come from a ground-only navmesh path

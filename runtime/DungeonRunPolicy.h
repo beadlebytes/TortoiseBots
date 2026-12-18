@@ -1717,6 +1717,14 @@ struct Facts
     // AiPlayerbot.DungeonRunWalkBackRescue (default 1): a stuck walk back, and a placed run's lead bot revived behind
     // its start step, are teleported to a safe point (WalkBackStuckRescue, PlacedRunRescue). Off: the old pause.
     bool walkBackRescue = true;
+    // AiPlayerbot.DungeonRunLateTurnHold (LateTurnHold, default off): the lead bot's AI turn age (ms since its AI last
+    // ran, BotManager::GetAiVisitInfo; 0 unknown). While it is kLateTurnMs or more, a walk's still clock and tries wait:
+    // a bot whose AI has had no turn cannot have moved (R100: turns 1.5-10 s late with 1000 pool bots, 17 false stucks).
+    bool lateTurnHold = false;
+    std::uint32_t leadAiAgeMs = 0;
+    // AiPlayerbot.DungeonRunWalkStuckRescue (WalkStuckRescue, default off): a plain move or walk whose tries are spent
+    // takes the walk back's safe-point teleport (WalkBackStuckRescue) instead of the pause; under RescueAllowed's bounds.
+    bool walkStuckRescue = false;
     // AiPlayerbot.DungeonRunDryWalk (default 0): the run leader's route picks stay off deep water (the glue's
     // DryWayPath and DryWayFor; the policy's DryWalkWanted and DryLegPick).
     bool dryWalk = false;
@@ -2366,6 +2374,11 @@ struct Run
     float walkX = 0.0f, walkY = 0.0f, walkZ = 0.0f;
     std::uint32_t walkTries = 0;
     std::uint32_t walkStillMs = 0;
+    // LateTurnHold: the walk holds for the lead bot's late AI turn now; lateTurnHolds counts the holds this run, and
+    // lateTurnLogDue asks the glue for the hold's one log line (cleared by the glue).
+    bool lateTurnHeld = false;
+    std::uint32_t lateTurnHolds = 0;
+    bool lateTurnLogDue = false;
     // The core PathFinder's type for the last plain `cmd move` the run sent
     // (CommanderMove's check; NoteMovePathType), for the stuck note. Known:
     // a plain move was acked since the run started.
@@ -9038,6 +9051,55 @@ inline bool SpeedLeashTick(Run& r, const Facts& f, float x, float y, float z, bo
     return true;
 }
 
+// AiPlayerbot.DungeonRunLateTurnHold (analyst, R100: with 1000 pool bots the bot turns ran 1.5-10 s late, max 27 s, and
+// 17 runs paused "the lead bot is stuck N yd" in a move or walk; the move orders reached the lead bot seconds late).
+// While the lead bot's AI has had no turn for kLateTurnMs or more, a walk neither counts still time nor spends a try:
+// the lead bot could not have moved. True while it holds. The step's idle clock is not refunded, so a hold that never
+// ends still pauses the run at kStepIdleCapMs with the step's reason.
+constexpr std::uint32_t kLateTurnMs = 2000;
+inline bool LateTurnHold(Run& r, const Facts& f)
+{
+    if (!f.lateTurnHold || f.leadAiAgeMs < kLateTurnMs)
+    {
+        r.lateTurnHeld = false;
+        return false;
+    }
+    if (!r.lateTurnHeld)
+    {
+        r.lateTurnHeld = true;
+        ++r.lateTurnHolds;
+        r.lateTurnLogDue = true;
+    }
+    r.note = "the lead bot's AI turn is " + Num(f.leadAiAgeMs / 1000.0f) + " s late: the walk waits for it";
+    return true;
+}
+
+// AiPlayerbot.DungeonRunWalkStuckRescue: a plain move or walk (not the walk back, which has WalkBackStuckRescue) stuck
+// with its tries spent is not paused: the lead bot is teleported to the latest point at or before the last one it
+// reached on the plan that is out of every live pack's reach (SafePointAtOrBefore), out of combat, under the stranded
+// lead bot's bounds (RescueAllowed: AiPlayerbot.DungeonRunWalkBackRescue on, once a step, kStrandTries tries), and the
+// run walks the plan's points on from there (RescueDue sets the walk back). No safe point, or the lead bot standing
+// on it already: false, and the pause as before. True when the rescue is due.
+inline bool WalkStuckRescue(Run& r, const Facts& f, float dist, float x, float y, float z)
+{
+    if (!f.walkStuckRescue || r.walkBack || !RescueAllowed(r, f))
+        return false;
+    std::size_t const last = LastReachedBefore(r, r.step);
+    if (last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
+        return false;
+    std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f);
+    if (target == static_cast<std::size_t>(-1))
+        return false;
+    const PlanStep& p = r.plan->steps[target];
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= kArriveYd)
+        return false;
+    RescueDue(r, f, target);
+    r.note = "the lead bot is stuck " + Num(dist) + " yd from " + Num(x) + " " + Num(y) + " " + Num(z) +
+        StuckNote(r, f) + ": it is teleported to a safe point on the way it came (step " + std::to_string(target + 1) +
+        ") out of combat, and the run walks on from there";
+    return true;
+}
+
 // Walks the party to a point. True once the lead bot is there; otherwise
 // `order` may hold the move to send. Pauses after kWalkTries moves without
 // progress.
@@ -9088,6 +9150,8 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         return false;
     }
     if (SpeedLeashTick(r, f, x, y, z, direct, dist, dt, order))
+        return false;
+    if (LateTurnHold(r, f))
         return false;
     r.walkStillMs += dt;
     bool const moved = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.walkMoveX, r.walkMoveY, r.walkMoveZ) >= kWalkProgressYd;
@@ -9165,6 +9229,8 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
             if (WalkBackStuckRescue(r, f, dist, x, y, z))
                 return false;
             if (ApproachWalkStuck(r, f, dist, x, y, z))
+                return false;
+            if (WalkStuckRescue(r, f, dist, x, y, z))
                 return false;
             Pause(r, "the lead bot is stuck " + Num(dist) + " yd from " + Num(x) + " " + Num(y) + " " + Num(z) +
                 StuckNote(r, f));

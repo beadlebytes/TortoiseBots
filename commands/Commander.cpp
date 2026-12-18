@@ -11589,6 +11589,41 @@ static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*
 
 // AiPlayerbot.DungeonRunRegroupForceReturn (default 0), read like TravelLinkFloor: no PlayerbotAIConfig member (that
 // header rebuilds most of the module). Read again every 10 s, so a conf reload takes.
+// A module switch read like RegroupForceReturnOn (FindConfigEntries, else sConfig; no PlayerbotAIConfig member),
+// cached in the caller's statics and read again every 10 s, so a conf reload takes.
+static bool RunConfSwitchOn(char const* key, uint32& readAt, bool& on)
+{
+    uint32 const now = WorldTimer::getMSTime();
+    if (readAt && WorldTimer::getMSTimeDiff(readAt, now) < 10000)
+        return on;
+    readAt = now ? now : 1;
+    std::string const full = std::string("AiPlayerbot.") + key;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(key))
+        if (entry.first == full)
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(full.c_str(), "0");
+    on = !value.empty() && std::atoi(value.c_str()) != 0;
+    return on;
+}
+
+// AiPlayerbot.DungeonRunLateTurnHold (default 0; DungeonRun::LateTurnHold).
+static bool LateTurnHoldOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    return RunConfSwitchOn("DungeonRunLateTurnHold", readAt, on);
+}
+
+// AiPlayerbot.DungeonRunWalkStuckRescue (default 0; DungeonRun::WalkStuckRescue).
+static bool WalkStuckRescueOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    return RunConfSwitchOn("DungeonRunWalkStuckRescue", readAt, on);
+}
+
 static bool RegroupForceReturnOn()
 {
     static uint32 readAt = 0;
@@ -12361,6 +12396,15 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.walkBackAfterWonFight = sPlayerbotAIConfig.dungeonRunWalkBackAfterWonFight;
     f.retreatAt2Dead = sPlayerbotAIConfig.dungeonRunRetreatAt2Dead;
     f.walkBackRescue = sPlayerbotAIConfig.dungeonRunWalkBackRescue;
+    // The late-turn hold (DungeonRun::LateTurnHold): the lead bot's AI turn age, read only with the switch on.
+    f.lateTurnHold = LateTurnHoldOn();
+    if (f.lateTurnHold && lead)
+    {
+        uint32 visits = 0;
+        BotManager::Instance().GetAiVisitInfo(lead->GetGUIDLow(), visits, f.leadAiAgeMs);
+    }
+    // A stuck move or walk's safe-point teleport (DungeonRun::WalkStuckRescue).
+    f.walkStuckRescue = WalkStuckRescueOn();
     // The dry walk (AiPlayerbot.DungeonRunDryWalk): the run leader's route picks stay off deep water. Read every
     // tick, so a reload switches it mid-run.
     f.dryWalk = sPlayerbotAIConfig.dungeonRunDryWalk;
@@ -14625,6 +14669,17 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         TortoiseBots::DecisionCaptureService::Instance().BeforeTick(commanderRaw, slot.run, facts, dt);
         order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt, TortoiseBots::DungeonRun::RestLinesOf(
             slot.tuning ? *slot.tuning : TortoiseBots::RunTuning()));
+        // The late-turn hold's one line per hold (DungeonRun::LateTurnHold).
+        if (slot.run.lateTurnLogDue)
+        {
+            slot.run.lateTurnLogDue = false;
+            TB_LOG_BASIC("TortoiseBots: run leader of %s: late turn hold: the lead bot %s's AI turn is %u ms late at step %u "
+                "(%.1f yd from the walk's point): the walk waits (hold %u this run)",
+                commander ? commander->GetName() : "?", lead->GetName(), facts.leadAiAgeMs,
+                static_cast<uint32>(slot.run.step + 1),
+                ai::PlanDistance(facts.leadX, facts.leadY, facts.leadZ, slot.run.walkX, slot.run.walkY, slot.run.walkZ),
+                slot.run.lateTurnHolds);
+        }
         TortoiseBots::DecisionCaptureService::Instance().AfterTick(commanderRaw, slot.run, order);
     }
     // The linked_death state changes of this tick (hold, release armed, released, reset): one bot_events.csv row each,

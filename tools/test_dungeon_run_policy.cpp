@@ -14022,6 +14022,93 @@ static void TestTheStrandRescueRearmsWhenTheLeadIsMovedAway()
     CHECK(near.note.find(": on to the next") != std::string::npos);
 }
 
+// R100 (analyst): with 1000 pool bots the lead bot's AI turns ran seconds late and 17 runs paused "the lead bot is
+// stuck" in a move or walk. AiPlayerbot.DungeonRunLateTurnHold: while the lead's AI turn is kLateTurnMs or more late,
+// the walk neither counts still time nor spends a try; once the turns are on time the stuck test runs as before. Off,
+// or a turn on time, nothing changes.
+static void TestLateTurnHold()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Rest)};
+    Facts late = Party(16.0f);
+    late.lateTurnHold = true;
+    late.leadAiAgeMs = 5000;
+    Run r = Start(&plan);
+    CHECK(Tick(r, late) == "move 0.0 0.0 0.0");
+    for (int i = 0; i < 100; ++i)
+        Tick(r, late);
+    CHECK(r.state == State::Running && r.walkStillMs == 0 && r.walkTries == 1);
+    CHECK(r.note == "the lead bot's AI turn is 5.0 s late: the walk waits for it");
+    CHECK(r.lateTurnHeld && r.lateTurnHolds == 1 && r.lateTurnLogDue);
+    // Turns on time again: the hold ends, and a lead that still does not move is stuck as before.
+    Facts onTime = late;
+    onTime.leadAiAgeMs = 300;
+    for (int i = 0; i < 300 && r.state == State::Running; ++i)
+        Tick(r, onTime);
+    CHECK(r.state == State::Paused && !r.lateTurnHeld);
+    CHECK(r.note.find("the lead bot is stuck 16.0 yd from 0.0 0.0 0.0") == 0);
+    // A second late spell counts a second hold.
+    Run again = Start(&plan);
+    Tick(again, late);
+    Tick(again, late);
+    Tick(again, onTime);
+    Tick(again, late);
+    CHECK(again.lateTurnHolds == 2);
+
+    // Off, or a turn under kLateTurnMs: the walk is judged as before.
+    Facts off = late;
+    off.lateTurnHold = false;
+    Facts quick = late;
+    quick.leadAiAgeMs = kLateTurnMs - 1;
+    for (Facts const& f : {off, quick})
+    {
+        Run plain = Start(&plan);
+        for (int i = 0; i < 300 && plain.state == State::Running; ++i)
+            Tick(plain, f);
+        CHECK(plain.state == State::Paused && plain.lateTurnHolds == 0);
+    }
+}
+
+// AiPlayerbot.DungeonRunWalkStuckRescue: a plain move or walk stuck with its tries spent takes the walk back's
+// safe-point teleport (to the latest safe point at or before the last one reached) instead of the pause; off, on a
+// walk back (WalkBackStuckRescue's), in a fight or with the rescue off, it does not.
+static void TestWalkStuckRescue()
+{
+    DungeonPlan plan;
+    for (int i = 0; i < 8; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, 20.0f * i, 0.0f, 0.0f));
+    plan.steps.push_back(Step(PlanStepKind::Rest));
+    auto stuckRun = [&]()
+    {
+        Run r = Start(&plan, 6);
+        NoteCheckpoint(r, 5);
+        return r;
+    };
+    Facts f = StrandFacts(100.0f, 60.0f, 0.0f);
+    f.walkStuckRescue = true;
+    Run r = stuckRun();
+    CHECK(WalkStuckRescue(r, f, 60.0f, 120.0f, 0.0f, 0.0f));
+    CHECK(r.state == State::Running && r.strandDue && r.walkBack && r.strandIdx <= 5);
+    CHECK(r.note.find("the lead bot is stuck 60.0 yd from 120.0 0.0 0.0") == 0);
+    CHECK(r.note.find("and the run walks on from there") != std::string::npos);
+
+    Facts off = f;
+    off.walkStuckRescue = false;
+    Run a = stuckRun();
+    CHECK(!WalkStuckRescue(a, off, 60.0f, 120.0f, 0.0f, 0.0f) && !a.strandDue);
+    Run back = stuckRun();
+    back.walkBack = true; // the walk back has its own rescue
+    CHECK(!WalkStuckRescue(back, f, 60.0f, 120.0f, 0.0f, 0.0f) && !back.strandDue);
+    Facts busy = f;
+    busy.anyInCombat = true;
+    Run b = stuckRun();
+    CHECK(!WalkStuckRescue(b, busy, 60.0f, 120.0f, 0.0f, 0.0f) && !b.strandDue);
+    Facts noRescue = f;
+    noRescue.walkBackRescue = false;
+    Run c = stuckRun();
+    CHECK(!WalkStuckRescue(c, noRescue, 60.0f, 120.0f, 0.0f, 0.0f) && !c.strandDue);
+}
+
 // Deadmines 2026-12-17 G1 step 95: the walk back's rescue put the lead bot at step 81's point, the walk back went on
 // to step 88's and stuck again; the step's latch was used, so the run paused. A walk back stuck past the point its
 // rescue went to arms the latch again (kStrandRearmsPerStep a step, shared with the moved-away rearm); stuck at that
@@ -39007,6 +39094,8 @@ int main()
     TestTheRescueReadFiltersTriggerCreatures();
     TestTheStrandRescueRearmsWhenTheLeadIsMovedAway();
     TestWalkBackStuckPastTheRescuedPointRescuesAgain();
+    TestLateTurnHold();
+    TestWalkStuckRescue();
     TestTheStrandRearmIsCappedPerStep();
     TestPullStandNeedsMoreRangeThanTheMargin();
     TestStandRequestIsReadOnce();
