@@ -904,6 +904,9 @@ struct UnitFact
     // the nearest living creature outside its pack; -1 not read (no room).
     // Read on Facts::engagedUnits too: the pack focus's first class (PickPackFocus).
     bool caster = false;
+    // A healing mob (a heal in its creature_spells list, or casting one now; Facts::engagedUnits only): the pack
+    // focus's first class, before every other caster (PickPackFocus).
+    bool healer = false;
     std::uint32_t level = 0;
     float fleeRoomYd = -1.0f;
     // Its creature_template rank is CREATURE_ELITE_NORMAL: a dungeon's trivial trash is no automatic crowd control's
@@ -11076,7 +11079,7 @@ inline bool PackFocusSparesEntry(const Run& r, const std::vector<std::uint32_t>&
 // The pack's own focus. The run's skull otherwise comes from the plan's kill_first list alone, so a wing whose list
 // names one entry (scarlet_library: 4291, its Scarlet Diviner) had a skull on that entry's pulls and none on the
 // others — "the tank only marks the Scarlet Diviners". When no kill_first unit of this fight is eligible, the step's
-// pack gets the skull on its best engaged unit: a mana user (a healer or a caster) before the rest, and the nearest of
+// pack gets the skull on its best engaged unit: a healing mob, then any other mana user, then the rest, and the nearest of
 // that class to the lead bot. A pull or move step (a pack that aggros on the way) takes any engaged unit; a boss step
 // only an add: never the boss, never an add a kill_first or linked_death row names, and no fallback skull at all once
 // only the boss is left. Only a unit of this fight: alive (the read lists living ones), not friendly, attackable, not
@@ -11105,9 +11108,9 @@ inline const UnitFact* PickPackFocus(const Run& r, const Facts& f)
     if (sparesTacticUnits)
         tacticKeys = PackFocusTacticKeys(*s, f.engagedUnits);
     const UnitFact* best = nullptr;
-    int bestClass = 2;
+    int bestClass = 3;
     const UnitFact* held = nullptr;
-    int heldClass = 2;
+    int heldClass = 3;
     for (const UnitFact& u : f.engagedUnits)
     {
         if (!u.hostile || !u.attackable || u.evading || !u.engaged || u.polymorphed || r.ccSent.count(u.guid))
@@ -11125,7 +11128,8 @@ inline const UnitFact* PickPackFocus(const Run& r, const Facts& f)
             continue;
         if (u.guid != r.focusGuid && u.distLead > kKillFirstMaxYd)
             continue;
-        int const cls = u.caster ? 0 : 1;
+        // A healing mob, then any other caster, then the rest (Jeff 2026-12-17, DECISIONS 19:35).
+        int const cls = u.healer ? 0 : u.caster ? 1 : 2;
         if (u.guid == r.focusGuid)
         {
             held = &u;

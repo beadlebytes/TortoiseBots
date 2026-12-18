@@ -8612,6 +8612,41 @@ bool RunNormalRank(Unit* unit)
     return info && info->rank == CREATURE_ELITE_NORMAL;
 }
 
+// A healing mob (DungeonRun::UnitFact::healer, PickPackFocus's first class): its creature_spells list holds a heal
+// (PlayerbotAI::IsHealSpell), read once per spell list and kept; or it is casting or channelling a heal now.
+bool RunHealerMob(Unit* unit)
+{
+    Creature* const creature = unit ? unit->ToCreature() : nullptr;
+    if (!creature)
+        return false;
+    for (CurrentSpellTypes type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
+        if (Spell* const spell = creature->GetCurrentSpell(type))
+            if (spell->m_spellInfo && PlayerbotAI::IsHealSpell(spell->m_spellInfo))
+                return true;
+    CreatureInfo const* const info = creature->GetCreatureInfo();
+    uint32 const listId = info ? info->spell_list_id : 0;
+    if (!listId)
+        return false;
+    static std::mutex lock;
+    static std::unordered_map<uint32, bool> known;
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        auto const it = known.find(listId);
+        if (it != known.end())
+            return it->second;
+    }
+    bool heals = false;
+    if (CreatureSpellsList const* list = sObjectMgr.GetCreatureSpellsList(listId))
+        for (CreatureSpellsEntry const& entry : *list)
+        {
+            SpellEntry const* const spell = entry.spellId ? sSpellMgr.GetSpellEntry(entry.spellId) : nullptr;
+            heals = heals || (spell && PlayerbotAI::IsHealSpell(spell));
+        }
+    std::lock_guard<std::mutex> guard(lock);
+    known[listId] = heals;
+    return heals;
+}
+
 // The run cc families a creature is immune to (DungeonRun::UnitFact::ccImmune):
 // the mechanic of each family's first rank against its creature_template
 // mechanic_immune_mask (Creature::IsImmuneToSpell's test) or a live mechanic
@@ -8918,6 +8953,9 @@ void ReadEngagedWith(Player* lead, Player* judge, Player* factLead, Unit* unit, 
         // A mana user is a healer or a caster: the automatic crowd control's first pick (RunAutoCcBetter), and the
         // pack focus's first class when the plan's kill_first list names no unit of the fight (PickPackFocus).
         fact.caster = other->GetMaxPower(POWER_MANA) > 0;
+        // ... and a healing mob before every other caster (Jeff 2026-12-17: "Casters out in the open especially healing
+        // mobs should be targeted").
+        fact.healer = fact.caster && RunHealerMob(other);
         // The nest read: only a fast respawn needs its home position (InRespawnNest).
         if (TortoiseBots::DungeonRun::RespawnsQuickly(fact.respawnSec))
             fact.homeYd = RunHomeYd(other);
