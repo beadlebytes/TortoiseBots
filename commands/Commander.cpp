@@ -11701,6 +11701,14 @@ static bool WalkStuckRescueOn()
     return RunConfSwitchOn("DungeonRunWalkStuckRescue", readAt, on);
 }
 
+// AiPlayerbot.DungeonRunStragglerWait (default 0; DungeonRun::StragglerPullTick).
+static bool StragglerWaitOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    return RunConfSwitchOn("DungeonRunStragglerWait", readAt, on);
+}
+
 // AiPlayerbot.DungeonRunFetchLoopCap (default 0; DungeonRun::FarReturnTick).
 static bool FetchLoopCapOn()
 {
@@ -12454,6 +12462,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     // The straggler pull (DungeonRun::StragglerPullTick): a unit the step waits for is pulled by the tank instead of
     // the pause. Read every tick, like the gate's keys.
     f.stragglerPull = sPlayerbotAIConfig.dungeonRunStragglerPull;
+    f.stragglerWait = StragglerWaitOn(); // the straggler pull's wait when its tries run out
     // The pull stand (DungeonRun::HoldForShot): off, no sight ray, range or stand is read.
     f.pullStand = sPlayerbotAIConfig.dungeonRunPullStand;
     // The line-of-sight pull (DungeonRun::HoldForLosStand): off, no corner is asked for or read.

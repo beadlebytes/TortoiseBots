@@ -2675,6 +2675,15 @@ AiPlayerbot.DungeonRunPackClearRepulls = 3
 # Only read while AiPlayerbot.DungeonSelfClear = 1.
 AiPlayerbot.DungeonRunStragglerPull = 0
 
+# The straggler pull's wait (R113 step 74: the tank died killing one of two patrollers and the pull of the other
+# paused within a second, "no living tank is left to pull it", or found "no path that ends at the point" while the
+# patrol walked a lower floor). 1: a straggler pull whose tries run out waits up to 90 s instead: it tries again as
+# soon as a tank lives again, else every 30 s with fresh tries, and a unit that walks back into the step's circle is
+# pulled as one of the step's own. Its line: "pack not cleared: the pull of <entry> <guid> waits (<why>): ... up to
+# N s more for a living tank or for its loop to bring it back"; after 90 s it pauses as before, the reason ending
+# "waited 90 s for a living tank or for it to come back". Needs DungeonRunStragglerPull = 1. 0: as before.
+# AiPlayerbot.DungeonRunStragglerWait = 0
+
 # The run leader's near-wipe stop: this many wipe events (a near wipe, a wipe, the
 # revive after either) within the window below pause the run once the fight is over,
 # instead of regrouping and walking into the same cost again. A resume starts a

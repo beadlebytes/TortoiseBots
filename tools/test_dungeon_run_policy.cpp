@@ -21460,6 +21460,85 @@ static void TestStragglerPullPausesWhenTheWayPassesAnotherPack()
     CHECK(r.spawnPatrolGaveUp.count(0xd001) == 1);
 }
 
+// R113 step 74: the tank died, and the pull of the other patroller paused within a second ("no living tank is left to
+// pull it"). With DungeonRunStragglerWait the pull waits for a tank (or the unit), up to 90 s.
+static void TestStragglerWaitsForATankOrTheUnit()
+{
+    DungeonPlan plan = StragglerPlan();
+    auto toTheTry = [&](Run& r, Facts& f)
+    {
+        f.patrollers = {StragglerUnit()};
+        for (int i = 0; i < 60; ++i)
+            CHECK(Tick(r, f).empty());
+    };
+    {
+        // No tank alive: it waits, and the pull goes out once the tank lives again.
+        Run r = Start(&plan);
+        Facts f = StragglerFacts();
+        f.stragglerWait = true;
+        toTheTry(r, f);
+        f.leadIsTank = false; // the tank is dead: no one to send
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.stragglerWaiting);
+        CHECK(r.note == "pack not cleared: the pull of 11365 0x000000000000d001 waits (no living tank is left to pull "
+            "it): no living tank, up to 90 s more for a living tank or for its loop to bring it back");
+        for (int i = 0; i < 20; ++i)
+            CHECK(Tick(r, f).empty() && r.state == State::Running);
+        f.leadIsTank = true; // revived
+        CHECK(Tick(r, f).empty());
+        CHECK(!r.stragglerWaiting && r.stragglerPathWanted == 0xd001);
+        CHECK(r.note == "pack not cleared: Tanky walks to 11365 0x000000000000d001 (12.7 0.0 0.0) and pulls it (try 1)");
+        StragglerWayClear(f, 0xd001, "Tanky");
+        CHECK(Tick(r, f) == "attack 53249 Tanky");
+    }
+    {
+        // No tank for the whole wait: the pause comes after 90 s, saying so.
+        Run r = Start(&plan);
+        Facts f = StragglerFacts();
+        f.stragglerWait = true;
+        toTheTry(r, f);
+        f.leadIsTank = false;
+        CHECK(Tick(r, f).empty() && r.stragglerWaiting);
+        for (std::uint32_t t = kTickMs; t < kStragglerWaitMs; t += kTickMs)
+            CHECK(Tick(r, f).empty() && r.state == State::Running);
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused);
+        CHECK(r.note.find("no living tank is left to pull it; waited 90 s for a living tank or for it to come back") !=
+            std::string::npos);
+    }
+    {
+        // A way with no path: tried again every 30 s with a tank up, then paused after 90 s.
+        Run r = Start(&plan);
+        Facts f = StragglerFacts();
+        f.stragglerWait = true;
+        toTheTry(r, f);
+        CHECK(Tick(r, f).empty()); // the way is read
+        StragglerWayClear(f, 0xd001, "Tanky");
+        f.stragglerPathOk = false;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Running && r.stragglerWaiting);
+        CHECK(r.note.find("waits (the walk to it has no path that ends at the point") != std::string::npos);
+        for (int i = 0; i < 29; ++i)
+            CHECK(Tick(r, f).empty() && r.stragglerWaiting);
+        CHECK(Tick(r, f).empty()); // 30 s: a fresh try, its way read again
+        CHECK(!r.stragglerWaiting && r.stragglerTry == 1);
+        f.stragglerPathRead = false;
+        CHECK(Tick(r, f).empty()); // waiting for the glue's read
+        StragglerWayClear(f, 0xd001, "Tanky");
+        f.stragglerPathOk = true;
+        CHECK(Tick(r, f) == "attack 53249 Tanky"); // the path is there now
+    }
+    {
+        // The switch off: the pause at once, as before.
+        Run r = Start(&plan);
+        Facts f = StragglerFacts();
+        toTheTry(r, f);
+        f.leadIsTank = false;
+        CHECK(Tick(r, f).empty());
+        CHECK(r.state == State::Paused);
+    }
+}
+
 static void TestStragglerPullFallsBackToTheOffTank()
 {
     Facts f = StragglerFacts();
@@ -38841,6 +38920,7 @@ int main()
     TestStragglerPullLeavesTheInShotWaitAlone();
     TestStragglerPullPausesWhenTheWayPassesAnotherPack();
     TestStragglerPullFallsBackToTheOffTank();
+    TestStragglerWaitsForATankOrTheUnit();
     TestStragglerPullRefusedLeadOrderFallsBackToTheOffTank();
     TestStragglerPullLeadPathFailureFallsBackToTheOffTank();
     TestStragglerPullBothTanksFailPauses();

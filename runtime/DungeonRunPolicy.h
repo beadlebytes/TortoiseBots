@@ -639,6 +639,11 @@ constexpr float kPatrolSeeYd = 30.0f;             // the glue reads patrollers o
 // come is pulled by the acting tank instead of the pause. Each try's walk in and pull, and the clearance the walk
 // keeps off another not-yet-pulled pack's aggro reach (the pack's own reach plus this).
 constexpr std::uint32_t kStragglerPullMs = 45000;
+// AiPlayerbot.DungeonRunStragglerWait: how long a straggler pull with no try left waits for a living tank or for the
+// unit's loop to bring it back (R113 step 74: loops pass the centre about every 2 min), and how often it tries again
+// meanwhile with a tank up.
+constexpr std::uint32_t kStragglerWaitMs = 90000;
+constexpr std::uint32_t kStragglerWaitRetryMs = 30000;
 constexpr float kStragglerPullAggroMarginYd = 5.0f;
 // The way is re-read right before a movement order and every this often while the tank walks or waits (a pack that
 // comes into the way after the first read aborts that tank's try, as a blocked way does).
@@ -1864,6 +1869,9 @@ struct Facts
     // AiPlayerbot.DungeonRunStragglerPull: a unit the step waits for that did not come is pulled by the acting tank
     // (StragglerPullTick) instead of the pause.
     bool stragglerPull = false;
+    // AiPlayerbot.DungeonRunStragglerWait (default 0; StragglerPullTick): a straggler pull that runs out of tries
+    // waits up to kStragglerWaitMs for a living tank or for the unit to come back, trying again, before it pauses.
+    bool stragglerWait = false;
     // ... the walk of the tank to the unit or to the patrol's loop point (Run::stragglerPathWanted), read by the glue
     // on the tick after the policy asked (again right before movement and every kStragglerRecheckMs during the pull): a
     // path that ends at the point, and the first living hostile of another pack it passes within its aggro reach plus
@@ -2537,6 +2545,13 @@ struct Run
     std::string stragglerPause;
     std::string stragglerAdvice;
     bool stragglerLost = false; // an order of it was refused: the try moves to the next tank (or pauses)
+    // AiPlayerbot.DungeonRunStragglerWait: the pull's tries ran out and it waits (StragglerPullTick); the wait's time
+    // for this unit, the time since the last try, why the tries failed, and whether no tank lived then.
+    bool stragglerWaiting = false;
+    std::uint32_t stragglerWaitMs = 0;
+    std::uint32_t stragglerRetryMs = 0;
+    std::string stragglerWaitWhy;
+    bool stragglerWaitNoTank = false;
     // A big pack's stand walk (BigPackWalkGate): the walk's unit, stand and
     // joiner count; the hold for the party, its time, and whether its ceiling
     // was spent (the walk then goes on without the gate).
@@ -15439,6 +15454,11 @@ inline void ResetStragglerPull(Run& r)
     r.stragglerPause.clear();
     r.stragglerAdvice.clear();
     r.stragglerLost = false;
+    r.stragglerWaiting = false;
+    r.stragglerWaitMs = 0;
+    r.stragglerRetryMs = 0;
+    r.stragglerWaitWhy.clear();
+    r.stragglerWaitNoTank = false;
 }
 
 // The order that walks the acting tank to a point: the lead bot's own `move`, another bot's `walk` (RunBotWalk).
@@ -15512,7 +15532,7 @@ inline bool StragglerNextTank(Run& r, const Facts& f, const UnitFact& u, bool lo
 // patrol, pulled at the nearest point of its loop on the party's side. Held: the pull holds this tick (the way is
 // being read, the tank walks, or the attack is out); Failed: the caller pauses as it did, `r.stragglerFail` saying
 // why; NotThis: the pull never applies (the key off, a boss, a kill_first or linked_death unit).
-inline StragglerVerdict StragglerPullTick(Run& r, const Facts& f, const UnitFact& u, bool loopPoint, std::uint32_t dt,
+inline StragglerVerdict StragglerPullTry(Run& r, const Facts& f, const UnitFact& u, bool loopPoint, std::uint32_t dt,
     std::string& order)
 {
     std::string const never = StragglerNever(r, f, u);
@@ -15638,6 +15658,59 @@ inline StragglerVerdict StragglerPullTick(Run& r, const Facts& f, const UnitFact
         r.stragglerAttackPath = loopPoint;
         r.stragglerRecheckMs = 0;
     }
+    return StragglerVerdict::Held;
+}
+
+// StragglerPullTry, and with AiPlayerbot.DungeonRunStragglerWait the wait when its tries run out (R113 step 74, three of
+// seven runs: the tank died killing one of two patrollers, and the pull of the other paused within a second, "no living
+// tank is left to pull it"; or the way had "no path that ends at the point" while the patrol was on a lower floor).
+// Instead of Failed the pull holds up to kStragglerWaitMs for the unit: with no tank alive it tries again as soon as
+// one lives (a healer's or the run's revive), else every kStragglerWaitRetryMs with fresh tries (all tanks again, the
+// way read again); a unit that walks back into the radius is the step's own and the plain pull takes it. A loop that
+// was not read never waits. The wait is the step's work, not idling (the step's idle clock is refunded).
+inline StragglerVerdict StragglerPullTick(Run& r, const Facts& f, const UnitFact& u, bool loopPoint, std::uint32_t dt,
+    std::string& order)
+{
+    std::string const what = std::to_string(u.entry) + " " + GuidArg(u.guid);
+    if (f.stragglerWait && r.stragglerWaiting && r.stragglerGuid == u.guid && StragglerNever(r, f, u).empty())
+    {
+        r.stragglerWaitMs += dt;
+        r.stragglerRetryMs += dt;
+        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
+        bool const tankUp = !StragglerTankName(f, std::unordered_set<std::string>()).empty();
+        bool const retry = tankUp && (r.stragglerWaitNoTank || r.stragglerRetryMs >= kStragglerWaitRetryMs);
+        if (!retry)
+        {
+            if (r.stragglerWaitMs < kStragglerWaitMs)
+                return StragglerVerdict::Held;
+            r.stragglerWaiting = false;
+            r.stragglerFail = r.stragglerWaitWhy + "; waited " + std::to_string(kStragglerWaitMs / 1000) +
+                " s for a living tank or for it to come back";
+            return StragglerVerdict::Failed;
+        }
+        r.stragglerWaiting = false;
+        r.stragglerTried.clear();
+        r.stragglerTry = 0;
+        r.stragglerTank.clear();
+        r.stragglerLost = false;
+        r.stragglerFail.clear();
+    }
+    StragglerVerdict const v = StragglerPullTry(r, f, u, loopPoint, dt, order);
+    if (v != StragglerVerdict::Failed || !f.stragglerWait || r.stragglerWaitMs >= kStragglerWaitMs)
+        return v;
+    float lx = 0.0f, ly = 0.0f, lz = 0.0f;
+    if (loopPoint && !StragglerLoopPoint(f, u, lx, ly, lz))
+        return v; // no loop read: nothing to wait for
+    bool const noTank = StragglerTankName(f, std::unordered_set<std::string>()).empty();
+    bool const first = r.stragglerWaitWhy.empty();
+    r.stragglerWaiting = true;
+    r.stragglerRetryMs = 0;
+    r.stragglerWaitWhy = r.stragglerFail;
+    r.stragglerWaitNoTank = noTank;
+    r.note = "pack not cleared: the pull of " + what + " waits (" + r.stragglerFail + "): " +
+        (noTank ? "no living tank, " : std::string()) + "up to " +
+        std::to_string((kStragglerWaitMs - std::min(r.stragglerWaitMs, kStragglerWaitMs)) / 1000) +
+        " s more for a living tank or for its loop to bring it back" + (first ? "" : " (again)");
     return StragglerVerdict::Held;
 }
 
