@@ -28,10 +28,10 @@ STATUS = re.compile(
 BOUND = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) TortoiseBots: (?:system )?run of (\w+): bound: (.*)$')
 LEAD_DEATH = re.compile(
     r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) TortoiseBots: run lead (\w+) died at step (\d+)/\d+ \((\w+), (\w+)\) '
-    r'at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+): killed by (.+?)(?: \(entry (\d+), level (\d+)\))?$')
+    r'at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+): killed by (.+?)(?: \(entry (\d+), level (\d+)\))?(?:; guid \d+)?$')
 MEMBER_DEATH = re.compile(
     r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) TortoiseBots: run member (\w+) \((\w+)\) of (\w+) died at step (\d+)/\d+ '
-    r'\((\w+), (\w+)\) at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+): killed by (.+?)(?: \(entry (\d+), level (\d+)\))?$')
+    r'\((\w+), (\w+)\) at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+): killed by (.+?)(?: \(entry (\d+), level (\d+)\))?(?:; guid \d+)?$')
 JOINERS = re.compile(r'joiners (\d+)(?: \(entry ([^)]*)\))?')
 STATE = re.compile(r'state: tank (\d+)% hp, party low (\d+)% hp, healer (\d+)% mana, others (\d+)% mana')
 PULLING = re.compile(r'pulling (\d+)')

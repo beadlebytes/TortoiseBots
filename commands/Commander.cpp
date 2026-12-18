@@ -11660,6 +11660,21 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
 // a paused run returns before the main path, so a death during a pause was logged only at the first tick after the
 // resume, or never when a .revive came first. Deadmines step 195, 2026-12-18 00:38: the lead bot was found dead
 // in a paused run with no death line).
+// The death line's killer (R1b): "Name (entry N, level N); guid N" (danger_map.py reads the part before the ";"),
+// "the environment", or "unknown" (no killer recorded within 60 s: a death the core's kill hook never saw).
+static std::string RunKillerText(bool fresh, PlayerbotAI::LastKillerInfo const* killer)
+{
+    if (!fresh || !killer)
+        return "unknown";
+    if (killer->isEnvironment)
+        return "the environment";
+    std::string text = killer->name + " (entry " + std::to_string(killer->entry) + ", level " +
+        std::to_string(killer->level) + ")";
+    if (killer->guid)
+        text += "; guid " + std::to_string(static_cast<unsigned long long>(killer->guid));
+    return text;
+}
+
 static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*> const& bots)
 {
     if (!lead || !slot.run.plan)
@@ -11674,16 +11689,13 @@ static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*
     {
         slot.leadDeathLogged = true;
         PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(lead);
-        PlayerbotAI::LastKillerInfo const* killer = leadAi ? &leadAi->GetLastKiller() : nullptr;
+        PlayerbotAI::LastKillerInfo const* killer = leadAi ? &leadAi->GetDeathKiller() : nullptr;
         bool const fresh = killer && killer->time && WorldTimer::getMSTimeDiff(killer->time, WorldTimer::getMSTime()) <= 60000;
         auto const* step = TortoiseBots::DungeonRun::Current(slot.run);
         sLog.outString("TortoiseBots: run lead %s died at step %u/%u (%s, %s) at %.1f %.1f %.1f: killed by %s",
             lead->GetName(), static_cast<uint32>(slot.run.step + 1), static_cast<uint32>(slot.run.plan->steps.size()),
             step ? ai::PlanStepKindName(step->kind) : "-", TortoiseBots::DungeonRun::PhaseName(slot.run.phase),
-            lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(),
-            !fresh ? "unknown" : killer->isEnvironment ? "the environment" :
-            (killer->name + " (entry " + std::to_string(killer->entry) + ", level " + std::to_string(killer->level) +
-                ")").c_str());
+            lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), RunKillerText(fresh, killer).c_str());
     }
     // The other bots' deaths, one line each with the role and the killer (tools/danger_map.py counts them per step:
     // bot_events.csv restarts with the server, so the 2026-12-17 baseline had no member deaths at all).
@@ -11700,10 +11712,9 @@ static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*
         if (!slot.memberDeathLogged.insert(raw).second)
             continue;
         PlayerbotAI* const botAi = PlayerbotAIStorage::Instance().GetAI(bot);
-        PlayerbotAI::LastKillerInfo const* killer = botAi ? &botAi->GetLastKiller() : nullptr;
+        PlayerbotAI::LastKillerInfo const* killer = botAi ? &botAi->GetDeathKiller() : nullptr;
         bool const fresh = killer && killer->time && WorldTimer::getMSTimeDiff(killer->time, WorldTimer::getMSTime()) <= 60000;
-        std::string const by = !fresh ? std::string("unknown") : killer->isEnvironment ? std::string("the environment") :
-            killer->name + " (entry " + std::to_string(killer->entry) + ", level " + std::to_string(killer->level) + ")";
+        std::string const by = RunKillerText(fresh, killer);
         auto const* step = TortoiseBots::DungeonRun::Current(slot.run);
         sLog.outString("TortoiseBots: run member %s (%s) of %s died at step %u/%u (%s, %s) at %.1f %.1f %.1f: killed by %s",
             bot->GetName(), PlayerbotAI::IsHeal(bot) ? "healer" : PlayerbotAI::IsTank(bot) ? "tank" : "dps",
