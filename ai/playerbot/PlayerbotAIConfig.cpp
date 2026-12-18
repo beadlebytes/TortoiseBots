@@ -253,6 +253,7 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunStandPullPreCc = config.GetBoolDefault("AiPlayerbot.DungeonRunStandPullPreCc", false);
     dungeonRunLosPull = config.GetBoolDefault("AiPlayerbot.DungeonRunLosPull", false);
     dungeonRunPullPlanChat = config.GetBoolDefault("AiPlayerbot.DungeonRunPullPlanChat", false);
+    dungeonRunPatrolWaitFromRow = config.GetBoolDefault("AiPlayerbot.DungeonRunPatrolWaitFromRow", false);
     dungeonRunStandDiscipline = config.GetBoolDefault("AiPlayerbot.DungeonRunStandDiscipline", false);
     dungeonRunAutoCc = config.GetBoolDefault("AiPlayerbot.DungeonRunAutoCc", false);
     dungeonRunAutoCcAbove = static_cast<uint32>(std::min(40, std::max(2,

@@ -12041,6 +12041,8 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.pullStand = sPlayerbotAIConfig.dungeonRunPullStand;
     // The line-of-sight pull (DungeonRun::HoldForLosStand): off, no corner is asked for or read.
     f.losPull = sPlayerbotAIConfig.dungeonRunLosPull && !slot.playerLed.on;
+    // The patroller wait from the row (DungeonRun::PatrolWaitCapMs).
+    f.patrolWaitFromRow = sPlayerbotAIConfig.dungeonRunPatrolWaitFromRow;
     // The stand's clearance (DungeonRun::PullStandRuleOn): it owns an authored stand-pull step's stand rule.
     f.standClearance = sPlayerbotAIConfig.dungeonRunStandClearance;
     // The stand discipline (DungeonRun::HoldForShot, StandDisciplineOutOfPlace): the plan's stand is the only one a

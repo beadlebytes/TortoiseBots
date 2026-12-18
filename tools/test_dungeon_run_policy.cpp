@@ -17522,6 +17522,15 @@ static void TestLosPull()
     }
 }
 
+// The patroller wait's cap (PatrolWaitCapMs): a shorter row cuts it; with the key a longer row lengthens it to 180 s.
+static void TestPatrolWaitCap()
+{
+    CHECK(PatrolWaitCapMs(0, false) == 60000 && PatrolWaitCapMs(0, true) == 60000);
+    CHECK(PatrolWaitCapMs(30, false) == 30000 && PatrolWaitCapMs(30, true) == 30000);
+    CHECK(PatrolWaitCapMs(120, false) == 60000 && PatrolWaitCapMs(120, true) == 120000);
+    CHECK(PatrolWaitCapMs(300, true) == 180000);
+}
+
 // The pull plan line (AiPlayerbot.DungeonRunPullPlanChat): the pack's kill order (kill_first, healers, casters, the
 // rest; crowd control apart), the puller's way, the corner.
 static void TestPullPlanLine()
@@ -38734,6 +38743,7 @@ int main()
     TestPullNoteCarriesTheJoinerCount();
     TestLosPull();
     TestPullPlanLine();
+    TestPatrolWaitCap();
     TestPullJoinersReported();
     TestPullJoinerWindowStartsWithTheFight();
     TestPullShootsFromStand();

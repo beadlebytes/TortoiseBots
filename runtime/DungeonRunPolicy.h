@@ -617,6 +617,21 @@ constexpr std::uint32_t kHpHeldMs = 60000;
 // radius, so the step said "pack cleared" in 0 s in r8, r9 and r10, and where
 // the patrol was decided whether it came alone or into the Keeper's fight.
 constexpr std::uint32_t kPatrolWaitMs = 60000;    // ... waited for this long at most (a shorter timeout_s of the step caps it)
+// AiPlayerbot.DungeonRunPatrolWaitFromRow: a row's longer timeout_s lengthens the wait, up to this (Deadmines leg 7:
+// the patrolling golem 2582923 walks a ~150 yd loop, and a 60 s wait called step 126 cleared with it 72 yd away).
+constexpr std::uint32_t kPatrolWaitMaxMs = 180000;
+
+// The patroller wait's cap for a row: its timeout_s when shorter than kPatrolWaitMs; with `fromRow` also when longer,
+// up to kPatrolWaitMaxMs; else kPatrolWaitMs.
+inline std::uint32_t PatrolWaitCapMs(std::uint32_t timeoutS, bool fromRow)
+{
+    std::uint32_t const rowMs = timeoutS * 1000u;
+    if (!timeoutS)
+        return kPatrolWaitMs;
+    if (rowMs < kPatrolWaitMs)
+        return rowMs;
+    return fromRow ? (rowMs < kPatrolWaitMaxMs ? rowMs : kPatrolWaitMaxMs) : kPatrolWaitMs;
+}
 constexpr float kPatrolSeeYd = 30.0f;             // the glue reads patrollers of the step's entries this far outside its radius
 // The straggler pull (AiPlayerbot.DungeonRunStragglerPull): a pack unit or a patrol the step waits for that did not
 // come is pulled by the acting tank instead of the pause. Each try's walk in and pull, and the clearance the walk
@@ -2005,6 +2020,9 @@ struct Facts
     // (losStandWhy says why). The corner: the first point of the navmesh path from the unit back to the lead bot that
     // the unit cannot see, then kLosStandPastYd further toward the lead bot; losStandUnitYd its distance from the unit.
     bool losPull = false;
+    // AiPlayerbot.DungeonRunPatrolWaitFromRow (PatrolWaitCapMs): a pull row's timeout_s past 60 s lengthens its
+    // patroller wait (up to kPatrolWaitMaxMs). Off: 60 s at most, as before.
+    bool patrolWaitFromRow = false;
     std::uint64_t losStandGuid = 0;
     bool losStandKnown = false;
     float losStandX = 0.0f, losStandY = 0.0f, losStandZ = 0.0f;
@@ -15381,7 +15399,7 @@ inline bool WaitForPatroller(Run& r, const Facts& f, const PlanStep& s, std::uin
     }
     if (!p)
         return false;
-    std::uint32_t const capMs = s.timeoutS && s.timeoutS * 1000u < kPatrolWaitMs ? s.timeoutS * 1000u : kPatrolWaitMs;
+    std::uint32_t const capMs = PatrolWaitCapMs(s.timeoutS, f.patrolWaitFromRow);
     std::string const what = std::to_string(p->entry) + " " + GuidArg(p->guid);
     if (r.patrolWaitMs >= capMs)
     {

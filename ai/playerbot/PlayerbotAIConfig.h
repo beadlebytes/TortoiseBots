@@ -1248,6 +1248,9 @@ public:
     // The puller says the pull plan in party chat before each pullback the run sends (DungeonRunPolicy.h
     // PullPlanLine; default off).
     bool dungeonRunPullPlanChat;
+    // A pull row's timeout_s past 60 s lengthens its patroller wait, up to 180 s (DungeonRunPolicy.h PatrolWaitCapMs;
+    // default off).
+    bool dungeonRunPatrolWaitFromRow;
     // The run leader marks crowd control on a pack from what the raid has when the pull brings more than
     // dungeonRunAutoCcAbove bodies (DungeonRunPolicy.h RunAutoCcPickOrder; default off), the fear families only with
     // dungeonRunAutoCcRisky.
