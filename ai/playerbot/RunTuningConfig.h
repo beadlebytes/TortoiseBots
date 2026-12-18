@@ -52,6 +52,32 @@ inline std::uint32_t PatrolModeFromConfig()
     return mode;
 }
 
+// AiPlayerbot.DungeonRunSummonerFirst and AiPlayerbot.DungeonRunEstimateSummons (H5, H2; default 0): read once at the
+// first use (FindConfigEntries, then mangosd.conf), not PlayerbotAIConfig members. A genome's fields override them.
+inline std::uint32_t RunTuningConfFlag(char const* key)
+{
+    std::string const full = std::string("AiPlayerbot.") + key;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(key))
+        if (entry.first == full)
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(full.c_str(), "0");
+    return !value.empty() && std::atoi(value.c_str()) != 0 ? 1u : 0u;
+}
+
+inline std::uint32_t SummonerFirstFromConfig()
+{
+    static std::uint32_t const on = RunTuningConfFlag("DungeonRunSummonerFirst");
+    return on;
+}
+
+inline std::uint32_t EstimateSummonsFromConfig()
+{
+    static std::uint32_t const on = RunTuningConfFlag("DungeonRunEstimateSummons");
+    return on;
+}
+
 inline RunTuning RunTuningFromConfig()
 {
     RunTuning t; // the constants' defaults
@@ -72,6 +98,8 @@ inline RunTuning RunTuningFromConfig()
     t.paladinJudgementCrusader = sPlayerbotAIConfig.paladinJudgementCrusader ? 1 : 0;
     t.paladinBlessingOwners = sPlayerbotAIConfig.paladinBlessingOwners ? 1 : 0;
     t.tankHealBias = TankHealBiasFromConfig();
+    t.summonerFirst = SummonerFirstFromConfig();
+    t.estimateSummons = EstimateSummonsFromConfig();
     return t;
 }
 

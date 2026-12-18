@@ -17873,6 +17873,46 @@ static bool Has(const std::string& text, const std::string& part)
 
 // AiPlayerbot.DungeonRunLosCornerReachMargin: the cap a spell pull's corner stands within, and a corner a pull of the
 // same unit already went out from on this step (it drew no fight) is not taken again (step 48 of R119, Jared Voss).
+// H5 (pull tactics s8): with RunTuning summonerFirst the pack focus takes a summoner after a healer and before every
+// other caster (the Deadmines engineer 622 before the golem it summons, before a plain caster); off, a summoner is
+// whatever its mana says.
+static void TestPackFocusSummonerFirst()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(10, {622, 4296, 2520})};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.units = {Unit(1, 622, 10), Unit(2, 4296, 12), Unit(3, 2520, 14)};
+    CHECK(Tick(r, f) == "pullback 1");
+    f.anyInCombat = true;
+    f.engagedUnits = {Engaged(Unit(1, 622, 9)), Engaged(Unit(2, 4296, 3)), Engaged(Unit(3, 2520, 2))};
+    f.engagedUnits[0].caster = true;
+    f.engagedUnits[0].summoner = true;
+    f.engagedUnits[1].caster = true;
+    f.engagedUnits[2].summonOwner = 1; // the golem: a summon, no summoner
+    // Off: the nearer caster.
+    CHECK(PickPackFocus(r, f) && PickPackFocus(r, f)->guid == 2);
+    // On: the engineer, though farther.
+    f.summonerFirst = true;
+    CHECK(PickPackFocus(r, f) && PickPackFocus(r, f)->guid == 1);
+    // A healer still comes first.
+    f.engagedUnits[1].healer = true;
+    CHECK(PickPackFocus(r, f) && PickPackFocus(r, f)->guid == 2);
+    f.engagedUnits[1].healer = false;
+    // A summoner with no mana (a melee summoner) still ranks before a caster.
+    f.engagedUnits[0].caster = false;
+    CHECK(PickPackFocus(r, f) && PickPackFocus(r, f)->guid == 1);
+    // The tuning carries it.
+    TortoiseBots::RunTuning t;
+    t.summonerFirst = 1;
+    t.estimateSummons = 1;
+    Facts g;
+    ApplyRunTuning(g, t);
+    CHECK(g.summonerFirst && g.estimateSummons);
+    ApplyRunTuning(g, TortoiseBots::RunTuning());
+    CHECK(!g.summonerFirst && !g.estimateSummons);
+}
+
 static void TestLosCornerReach()
 {
     CHECK(LosCornerCapYd(29.5f, 8.0f) == 21.5f);
@@ -39428,6 +39468,7 @@ int main()
     TestPullNoteCarriesTheJoinerCount();
     TestLosPull();
     TestLosCornerReach();
+    TestPackFocusSummonerFirst();
     TestPullPlanLine();
     TestPatrolWaitCap();
     TestPullStateNote();

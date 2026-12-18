@@ -582,6 +582,36 @@ int main()
         CHECK(ai::EngagePoint(0.0f, 0.0f, 0.0f, ai::AggroPoint{10.0f, 0.0f, 0.0f}, 10.0f).x == 0.0f);
     }
 
+    // H2 (RunTuning estimateSummons): a summoner adds its summons and its assist neighbours, one hop.
+    {
+        std::vector<AggroMob> mobs = {Target(), Mob(105.0f, 0.0f), Mob(112.0f, 0.0f), Mob(118.0f, 0.0f),
+                                      Mob(103.0f, 0.0f), Mob(100.0f, 40.0f)};
+        mobs[4].faction = 15;    // another faction: no assist
+        mobs[2].normalRank = true;
+        std::vector<std::uint32_t> summon = {1, 0, 0, 0, 0, 0}; // the target summons one body
+        // The estimate holds the target and mob 1; the summoner's 15 yd reaches mob 2 (12 yd), not mob 3 (18 yd).
+        ai::SummonAdd add = ai::AddSummonBodies(mobs, {0, 1}, summon, 15.0f);
+        CHECK(add.summons == 1 && add.summoners == 1);
+        CHECK(add.neighbours.size() == 1 && add.neighbours[0] == 2 && add.neighboursElite == 0);
+        // No summoner in the estimate: nothing added.
+        add = ai::AddSummonBodies(mobs, {1}, summon, 15.0f);
+        CHECK(add.summons == 0 && add.neighbours.empty());
+        // One hop only: mob 2's own neighbour (mob 3, 6 yd from it) is not added; the neighbour is not a summoner.
+        add = ai::AddSummonBodies(mobs, {0}, summon, 15.0f);
+        CHECK(add.neighbours.size() == 2 && add.neighbours[0] == 1 && add.neighbours[1] == 2);
+        // No-assist and no-aggro creatures never join; an elite neighbour counts in the elite bodies.
+        mobs[1].noAssist = true;
+        mobs[2].noAggro = true;
+        add = ai::AddSummonBodies(mobs, {0}, summon, 15.0f);
+        CHECK(add.neighbours.empty());
+        mobs[1].noAssist = false;
+        add = ai::AddSummonBodies(mobs, {0}, summon, 15.0f);
+        CHECK(add.neighbours.size() == 1 && add.neighboursElite == 1);
+        // Out-of-range indices are ignored.
+        add = ai::AddSummonBodies(mobs, {0, 99}, {2}, 15.0f);
+        CHECK(add.summons == 2);
+    }
+
     std::cout << "pull aggro estimate policy: ok\n";
     return 0;
 }

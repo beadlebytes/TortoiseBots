@@ -930,6 +930,12 @@ struct UnitFact
     // every other caster (PickPackFocus). Read for Facts::engagedUnits and for the step's units (Facts::units: the
     // pull plan's kill order, the line-of-sight pull's pack test).
     bool healer = false;
+    // H5: a summoner (ai::IsSummoner: a summon in its creature_spells list, or casting one now); with
+    // Facts::summonerFirst the pack focus's second class, after a healer (PickPackFocus).
+    bool summoner = false;
+    // H5: a creature's summon (a guardian's owner, a temporary summon's summoner, when that is a creature): its
+    // owner's raw guid, else 0. Read for Facts::engagedUnits (the glue's SummonWatch lines).
+    std::uint64_t summonOwner = 0;
     std::uint32_t level = 0;
     float fleeRoomYd = -1.0f;
     // Its creature_template rank is CREATURE_ELITE_NORMAL: a dungeon's trivial trash is no automatic crowd control's
@@ -1786,6 +1792,10 @@ struct Facts
     // AiPlayerbot.DungeonRunLightRest (default 1): the light rest lines before a small pull (LightRestAhead). Off:
     // the full lines everywhere, as before.
     bool lightRest = true;
+    // RunTuning summonerFirst (H5): the pack focus ranks a summoner after a healer, before every other caster.
+    bool summonerFirst = false;
+    // RunTuning estimateSummons (H2): the glue's pull estimate adds the summons of its summoners (ReadPullJoiners).
+    bool estimateSummons = false;
     // Fight forward's way, read by the glue on the tick after the policy asked (Run::fightForwardWanted) for that
     // pull step (forwardFor): the lead bot's navmesh path to the pack's point does not end short (PathEndsShort) and
     // is at most kPathDetourFactor times the straight line (forwardPathOk); the lead bot sees the pack's point
@@ -8660,6 +8670,8 @@ inline void ApplyRunTuning(Facts& f, const RunTuning& t)
     f.losStandMinUnitYd = static_cast<float>(t.losStandMinUnitYd);
     f.losStandMaxWalkYd = static_cast<float>(t.losStandMaxWalkYd);
     f.lightRest = t.lightRest != 0;
+    f.summonerFirst = t.summonerFirst != 0;
+    f.estimateSummons = t.estimateSummons != 0;
 }
 
 inline RestLines LightLines(const RestLines& full)
@@ -11463,9 +11475,9 @@ inline const UnitFact* PickPackFocus(const Run& r, const Facts& f)
     if (sparesTacticUnits)
         tacticKeys = PackFocusTacticKeys(*s, f.engagedUnits);
     const UnitFact* best = nullptr;
-    int bestClass = 3;
+    int bestClass = 4;
     const UnitFact* held = nullptr;
-    int heldClass = 3;
+    int heldClass = 4;
     for (const UnitFact& u : f.engagedUnits)
     {
         if (!u.hostile || !u.attackable || u.evading || !u.engaged || u.polymorphed || r.ccSent.count(u.guid))
@@ -11483,8 +11495,10 @@ inline const UnitFact* PickPackFocus(const Run& r, const Facts& f)
             continue;
         if (u.guid != r.focusGuid && u.distLead > kKillFirstMaxYd)
             continue;
-        // A healing mob, then any other caster, then the rest (Jeff 2026-12-17, DECISIONS 19:35).
-        int const cls = u.healer ? 0 : u.caster ? 1 : 2;
+        // A healing mob, then any other caster, then the rest (Jeff 2026-12-17, DECISIONS 19:35); with summonerFirst
+        // (H5, Jeff 2026-12-18: "Goblin Engineers summon golems that get nasty if not handled") a summoner before
+        // every other caster.
+        int const cls = u.healer ? 0 : (f.summonerFirst && u.summoner) ? 1 : u.caster ? 2 : 3;
         if (u.guid == r.focusGuid)
         {
             held = &u;

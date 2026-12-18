@@ -695,4 +695,46 @@ namespace ai
         e.patrolIsTheCause = ifPass <= ceiling;
         return true;
     }
+
+    // RunTuning estimateSummons (H2, pull tactics s8): what a pull's summoners add. `in`: the estimate's bodies (indices
+    // into mobs); `summonBodies[i]`: the bodies mob i summons (ai::CreatureSummonBodies, 0 for none). Each summoner
+    // adds its summons, and its summons fight beside it, so every creature within `assistYd` of a summoner (3D) that
+    // could assist it (same faction, not no-aggro, not no-assist) and is not a body yet joins too: one hop, no more.
+    struct SummonAdd
+    {
+        std::uint32_t summons = 0;            // summoned bodies
+        std::uint32_t summoners = 0;          // bodies of `in` that summon
+        std::vector<std::size_t> neighbours;  // the joined neighbours (indices into mobs)
+        std::uint32_t neighboursElite = 0;    // ... of them not CREATURE_ELITE_NORMAL
+    };
+
+    inline SummonAdd AddSummonBodies(std::vector<AggroMob> const& mobs, std::vector<std::size_t> const& in,
+        std::vector<std::uint32_t> const& summonBodies, float assistYd)
+    {
+        SummonAdd add;
+        std::vector<bool> body(mobs.size(), false);
+        for (std::size_t i : in)
+            if (i < mobs.size())
+                body[i] = true;
+        for (std::size_t i : in)
+        {
+            if (i >= mobs.size() || i >= summonBodies.size() || !summonBodies[i])
+                continue;
+            add.summons += summonBodies[i];
+            ++add.summoners;
+            for (std::size_t j = 0; j < mobs.size(); ++j)
+            {
+                AggroMob const& m = mobs[j];
+                if (body[j] || m.noAggro || m.noAssist || m.faction != mobs[i].faction)
+                    continue;
+                float const dx = m.x - mobs[i].x, dy = m.y - mobs[i].y, dz = m.z - mobs[i].z;
+                if (dx * dx + dy * dy + dz * dz > assistYd * assistYd)
+                    continue;
+                body[j] = true;
+                add.neighbours.push_back(j);
+                add.neighboursElite += m.normalRank ? 0u : 1u;
+            }
+        }
+        return add;
+    }
 }

@@ -1,6 +1,7 @@
 
 #include "playerbot/playerbot.h"
 #include "playerbot/RunTuningConfig.h"
+#include "playerbot/SummonerFacts.h"
 #include <unordered_map>
 #include "DpsTargetValue.h"
 #include "FankrissSpawnTarget.h"
@@ -25,14 +26,18 @@ namespace
     // channels a heal now, or a heal is in its creature_spells list (read once per list and kept; Commander's
     // RunHealerMob is the dungeon run's copy); a caster when it has mana.
     // `listOnly`: a heal cast now does not count (the pre-tank jump: a cast-only healer would pull melee there and back).
-    int HostileMobRole(Unit* unit, bool listOnly = false)
+    // `summonerFirst` (RunTuning, H5): a summoner (ai::IsSummoner) ranks after a healer, before every other caster, on
+    // MobRoleRankSummoner's scale (healer 0, summoner 1, caster 2, rest 3); off, the old scale (healer 0, caster 1,
+    // rest 2). Both units of one compare are ranked with the same switch.
+    int HostileMobRole(Unit* unit, bool listOnly = false, bool summonerFirst = false)
     {
         Creature* const creature = unit ? unit->ToCreature() : nullptr;
         if (!creature || creature->GetCharmerOrOwnerPlayerOrPlayerItself())
-            return 2;
+            return MobRoleRankSummoner(false, false, false, summonerFirst);
         bool const caster = creature->GetMaxPower(POWER_MANA) > 0;
+        bool const summoner = summonerFirst && ai::IsSummoner(creature);
         if (!caster)
-            return 2;
+            return MobRoleRankSummoner(false, summoner, false, summonerFirst);
         if (!listOnly)
             for (CurrentSpellTypes type : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
                 if (Spell* const spell = creature->GetCurrentSpell(type))
@@ -41,13 +46,13 @@ namespace
         CreatureInfo const* const info = creature->GetCreatureInfo();
         uint32 const listId = info ? info->spell_list_id : 0;
         if (!listId)
-            return 1;
+            return MobRoleRankSummoner(false, summoner, true, summonerFirst);
         // One copy per worker thread, no lock (every DPS bot's tournament reads it several times a tick; wow's review
         // of 84bfaef52). Never cleared: a creature_spells reload needs a restart.
         thread_local std::unordered_map<uint32, bool> known;
         auto const it = known.find(listId);
         if (it != known.end())
-            return it->second ? 0 : 1;
+            return MobRoleRankSummoner(it->second, summoner, true, summonerFirst);
         bool heals = false;
         if (CreatureSpellsList const* list = sObjectMgr.GetCreatureSpellsList(listId))
             for (CreatureSpellsEntry const& entry : *list)
@@ -56,7 +61,7 @@ namespace
                 heals = heals || (spell && PlayerbotAI::IsHealSpell(spell));
             }
         known[listId] = heals;
-        return heals ? 0 : 1;
+        return MobRoleRankSummoner(heals, summoner, true, summonerFirst);
     }
 
     // Four Horsemen mark rotation (FourHorsemenRotateAction): while the
@@ -281,8 +286,11 @@ namespace
         // AiPlayerbot.DpsHealerCasterFirst: healer, caster, rest (MobRoleCompare).
         int RoleCompare(Unit* newUnit, Unit* oldUnit) const
         {
-            bool const on = TortoiseBots::RunTuningFor(ai->GetBot()->GetObjectGuid().GetRawValue()).dpsHealerCasterFirst != 0;
-            return MobRoleCompare(on, on ? HostileMobRole(newUnit) : 2, on ? HostileMobRole(oldUnit) : 2);
+            TortoiseBots::RunTuning const tuning = TortoiseBots::RunTuningFor(ai->GetBot()->GetObjectGuid().GetRawValue());
+            bool const on = tuning.dpsHealerCasterFirst != 0;
+            bool const summonerFirst = tuning.summonerFirst != 0; // H5: a summoner after a healer
+            return MobRoleCompare(on, on ? HostileMobRole(newUnit, false, summonerFirst) : 2,
+                on ? HostileMobRole(oldUnit, false, summonerFirst) : 2);
         }
 
         float groupDps;

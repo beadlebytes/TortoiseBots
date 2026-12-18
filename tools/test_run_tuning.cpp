@@ -32,13 +32,14 @@ static void TestDefaults()
     CHECK(t.protSealWisdomManaPct == 50 && t.protSealWisdomEmergencyPct == 20);
     CHECK(t.paladinJudgementCrusader == 1 && t.paladinBlessingOwners == 1);
     CHECK(t.tankHealBias == 10);
+    CHECK(t.summonerFirst == 0 && t.estimateSummons == 0);
     // Every default lies inside its own range and keeps the rules: the JSON of the defaults reads back unchanged.
     RunTuning back;
     std::string err;
     CHECK(RunTuningFromJson(RunTuningToJson(t), back, err) && err.empty() && back == t);
     std::size_t count = 0;
     RunTuningDetail::Fields(count);
-    CHECK(count == 34);
+    CHECK(count == 37); // 35 before H5 (patrolPullMarginYd had not bumped it)
 }
 
 static void TestJsonRoundTrip()

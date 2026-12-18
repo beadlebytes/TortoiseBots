@@ -7,6 +7,8 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/actions/GenericSpellActions.h"
 #include "AttackersValue.h"
+#include "playerbot/RunTuningConfig.h"
+#include "playerbot/SummonerFacts.h"
 
 using namespace ai;
 
@@ -48,6 +50,8 @@ Unit* InterruptTargetValue::Calculate()
         }
     }
 
+    // RunTuning summonerFirst (H5): a summon cast (622's 3605, a 3 s cast) is a priority cast too.
+    bool const summonerFirst = TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue()).summonerFirst != 0;
     CcGuard ccGuard(ai);
     Unit* best = NULL;
     int bestTier = 0;
@@ -79,7 +83,8 @@ Unit* InterruptTargetValue::Calculate()
             cast = unit->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
         bool const priority = cast && cast->m_spellInfo &&
             (PlayerbotAI::IsHealSpell(cast->m_spellInfo) ||
-             FindNonCcTargetStrategy::IsCcSpell(cast->m_spellInfo));
+             FindNonCcTargetStrategy::IsCcSpell(cast->m_spellInfo) ||
+             (summonerFirst && ai::IsSummonSpell(cast->m_spellInfo)));
 
         bool const claimed = bot->GetGroup() &&
             BuffClaimRegistry::IsClaimedByOther(bot->GetObjectGuid(), unit->GetObjectGuid(), InterruptClaimKey());

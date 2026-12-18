@@ -66,6 +66,9 @@ struct RunTuning
     std::uint32_t paladinJudgementCrusader = 1;
     std::uint32_t paladinBlessingOwners = 1;
     std::uint32_t tankHealBias = 10;        // HealingBands::tankBias (AiPlayerbot.DungeonRunTankHealBias)
+    // --- H5 / H2 (pull tactics s8): the one summoner fact (ai::IsSummoner) ---
+    std::uint32_t summonerFirst = 0;        // AiPlayerbot.DungeonRunSummonerFirst: healer > summoner > caster > rest
+    std::uint32_t estimateSummons = 0;      // AiPlayerbot.DungeonRunEstimateSummons: a pull's summoners add their summons
 };
 
 namespace RunTuningDetail
@@ -117,6 +120,8 @@ inline const Field* Fields(std::size_t& count)
         {"paladinJudgementCrusader", &RunTuning::paladinJudgementCrusader, 0, 1},
         {"paladinBlessingOwners", &RunTuning::paladinBlessingOwners, 0, 1},
         {"tankHealBias", &RunTuning::tankHealBias, 0, 30},
+        {"summonerFirst", &RunTuning::summonerFirst, 0, 1},
+        {"estimateSummons", &RunTuning::estimateSummons, 0, 1},
     };
     count = sizeof(kFields) / sizeof(kFields[0]);
     return kFields;

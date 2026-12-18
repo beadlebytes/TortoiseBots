@@ -155,6 +155,8 @@
 #include "Creature.h"
 // pi-lens-ignore: clang:pp_file_not_found
 #include "TemporarySummon.h" // a boss's summoned adds carry their summoner's guid
+#include "../ai/playerbot/SummonerFacts.h"
+#include "../runtime/SummonWatchPolicy.h"
 // pi-lens-ignore: clang:pp_file_not_found
 #include "Spell.h"
 // pi-lens-ignore: clang:pp_file_not_found
@@ -305,6 +307,8 @@ struct DungeonRunSlot
     mutable std::string aheadLogged;
     // The run's wipes the "run wipe:" line has told (AiPlayerbot.SystemRunLogCut).
     std::uint32_t wipesLogged = 0;
+    // H5: the creature summons this run fought and their owners (SummonWatchPolicy.h, log only).
+    TortoiseBots::SummonWatch::Tracker summonWatch;
     // The pull row's ring estimate per unit (DungeonRun::PullEstimateCache, ReadPullJoiners): one read a row,
     // refilled into the unit facts on later ticks.
     mutable TortoiseBots::DungeonRun::PullEstimateCache pullEstCache;
@@ -8819,6 +8823,21 @@ bool RunNormalRank(Unit* unit)
     return info && info->rank == CREATURE_ELITE_NORMAL;
 }
 
+// H5: a creature summon's owner (DungeonRun::UnitFact::summonOwner): a guardian's owner (the Deadmines golem 2520's
+// engineer 622) or a temporary summon's summoner, when that is a creature; else 0.
+std::uint64_t RunSummonOwner(Unit* unit)
+{
+    Creature* const creature = unit ? unit->ToCreature() : nullptr;
+    if (!creature)
+        return 0;
+    ObjectGuid owner;
+    if (creature->IsPet())
+        owner = creature->GetOwnerGuid();
+    else if (creature->IsTemporarySummon())
+        owner = static_cast<TemporarySummon*>(creature)->GetSummonerGuid();
+    return owner.IsCreature() ? owner.GetRawValue() : 0;
+}
+
 // A healing mob (DungeonRun::UnitFact::healer, PickPackFocus's first class): its creature_spells list holds a heal
 // (PlayerbotAI::IsHealSpell), read once per spell list and kept; or it is casting or channelling a heal now.
 bool RunHealerMob(Unit* unit)
@@ -9163,6 +9182,9 @@ void ReadEngagedWith(Player* lead, Player* judge, Player* factLead, Unit* unit, 
         // ... and a healing mob before every other caster (Jeff 2026-12-17: "Casters out in the open especially healing
         // mobs should be targeted").
         fact.healer = fact.caster && RunHealerMob(other);
+        // H5: a summoner (the pack focus's second class with RunTuning summonerFirst), and a summon's owner.
+        fact.summoner = ai::IsSummoner(other);
+        fact.summonOwner = RunSummonOwner(other);
         // The nest read: only a fast respawn needs its home position (InRespawnNest).
         if (TortoiseBots::DungeonRun::RespawnsQuickly(fact.respawnSec))
             fact.homeYd = RunHomeYd(other);
@@ -10801,6 +10823,35 @@ void ReadPullJoiners(Player* lead, std::vector<Player*> const& bots, ai::PlanSte
             unit.estBodies = estimate.joiners + 1; // the cache's count (the refill puts joiners = bodies - 1 back)
         }
         unit.estBodiesElite = estimate.bodiesElite;
+        // RunTuning estimateSummons (H2): the pull's summoners add their summons, and the creatures within the
+        // assist radius of a summoner join (one hop; ai::AddSummonBodies). The plain estimate knows only its target.
+        if (f.estimateSummons)
+        {
+            std::vector<std::size_t> in;
+            if (walkRing)
+                for (ai::AggroMember const& member : estimate.members)
+                    in.push_back(member.index);
+            else
+                in.push_back(it->second);
+            std::vector<std::uint32_t> summonBodies(creatures.size(), 0);
+            for (std::size_t i : in)
+                if (i < creatures.size())
+                    summonBodies[i] = ai::CreatureSummonBodies(creatures[i]);
+            ai::SummonAdd const add = ai::AddSummonBodies(mobs, in, summonBodies, params.familyAssistYd);
+            if (add.summons)
+            {
+                std::uint32_t const more = add.summons + static_cast<std::uint32_t>(add.neighbours.size());
+                unit.estBodies += more;
+                unit.joiners += more;
+                unit.estBodiesElite += add.neighboursElite;
+                if (walkRing)
+                    for (std::size_t j : add.neighbours)
+                        unit.estGuids.push_back(mobs[j].guid);
+                TB_LOG_BASIC("TortoiseBots: run leader: pull estimate for %u: %u summoners add %u summons and %u "
+                    "assist neighbours: %u bodies", unit.entry, add.summoners, add.summons,
+                    static_cast<uint32>(add.neighbours.size()), unit.estBodies);
+            }
+        }
         if (cached)
         {
             TortoiseBots::DungeonRun::PullUnitEstimate& store = estimates.At(stepIndex, stepPass, unit.guid);
@@ -15088,6 +15139,39 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
                         static_cast<uint32>(TortoiseBots::DungeonRun::StatusParts(slot.run).step),
                         slot.run.wipes).c_str());
             slot.wipesLogged = slot.run.wipes;
+        }
+        // H5: the creature summons fought and their owners' deaths (SummonWatchPolicy.h), one line each.
+        if (Map* const watchMap = lead->FindMap())
+        {
+            std::vector<TortoiseBots::SummonWatch::Seen> seen;
+            for (TortoiseBots::DungeonRun::UnitFact const& u : facts.engagedUnits)
+            {
+                if (!u.summonOwner)
+                    continue;
+                TortoiseBots::SummonWatch::Seen s;
+                s.guid = u.guid;
+                s.entry = u.entry;
+                s.owner = u.summonOwner;
+                Creature* const owner = watchMap->GetAnyTypeCreature(ObjectGuid(u.summonOwner));
+                s.ownerEntry = owner ? owner->GetEntry() : 0;
+                // The core ties no summon to its owner's death in a fight: a guardian goes only when its owner is
+                // dead AND it has no one to fight (Pet::Update), a temporary summon on its own timer. Engaged, so
+                // fighting: the tank picks it up (the "summoner died" line checks it).
+                s.diesWithOwner = false;
+                seen.push_back(s);
+            }
+            for (std::string const& line : TortoiseBots::SummonWatch::NoteSummons(slot.summonWatch, seen))
+                TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", commander ? commander->GetName() : "?",
+                    line.c_str());
+            if (!slot.summonWatch.owners.empty())
+                for (std::string const& line : TortoiseBots::SummonWatch::NoteOwners(slot.summonWatch,
+                         WorldTimer::getMSTime(), [watchMap](std::uint64_t raw)
+                         {
+                             Creature* const c = watchMap->GetAnyTypeCreature(ObjectGuid(raw));
+                             return c && c->IsInWorld() && c->IsAlive();
+                         }))
+                    TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", commander ? commander->GetName() : "?",
+                        line.c_str());
         }
         // The late-turn hold's one line per hold (DungeonRun::LateTurnHold).
         if (slot.run.lateTurnLogDue)

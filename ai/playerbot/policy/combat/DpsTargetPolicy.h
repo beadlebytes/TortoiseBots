@@ -46,6 +46,15 @@ namespace ai
     // targeted"): a healing mob, then any other mana user, then the rest. Lower wins; only within one range bucket.
     inline int MobRoleRank(bool healer, bool caster) { return healer ? 0 : caster ? 1 : 2; }
 
+    // RunTuning summonerFirst (H5): a healing mob, then a summoner, then any other mana user, then the rest. Off:
+    // MobRoleRank. Both sides of one compare use the same switch, so the two scales never meet.
+    inline int MobRoleRankSummoner(bool healer, bool summoner, bool caster, bool summonerFirst)
+    {
+        if (!summonerFirst)
+            return MobRoleRank(healer, caster);
+        return healer ? 0 : summoner ? 1 : caster ? 2 : 3;
+    }
+
     // -1: the new unit's role is better, 1: worse, 0: the same (or the switch off).
     inline int MobRoleCompare(bool on, int newRank, int oldRank)
     {
