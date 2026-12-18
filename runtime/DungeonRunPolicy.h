@@ -17403,6 +17403,16 @@ inline bool TaskResendable(const std::string& text)
     return starts("in-combat:") || starts("busy:") || starts("failed: The opening cast was interrupted");
 }
 
+// "unavailable": the task's bot died, left the map or is teleporting while the order ran (RemoteCommanderTasks.h
+// AdvanceTask). Level-23 round 2026-12-18, Deadmines step 195 (the cannon's powder), two runs: "loot failed:
+// unavailable: ..." paused the run 5 s and 2 s after the order, each needing a .revive and a resume by hand. With
+// the rez hold on, the run has a way back from a death, so the step goes back to Begin (the run's own wipe, rez and
+// regroup handling runs first) and the order goes out again, at most kTaskResends times.
+inline bool TaskUnavailable(const std::string& text)
+{
+    return text.compare(0, 12, "unavailable:") == 0;
+}
+
 // The first sentence of a module answer, for a note ("2.5 s" does not end it: a full stop ends it when a space or
 // the end follows).
 inline std::string FirstSentence(const std::string& text)
@@ -17596,10 +17606,11 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
             LootRefused(r, kind + " failed: " + f.taskText);
             return;
         }
-        if (TaskResendable(f.taskText) && r.taskResends < kTaskResends)
+        if ((TaskResendable(f.taskText) || (f.rezHold && TaskUnavailable(f.taskText))) && r.taskResends < kTaskResends)
         {
             // An interrupted cast or an in-combat answer: the run leader fights first (it already does), then the
-            // same order goes out again, to the same bot (taskBot and lootTried stay).
+            // same order goes out again, to the same bot (taskBot and lootTried stay). Under the rez hold an
+            // "unavailable" answer (TaskUnavailable) goes the same way.
             ++r.taskResends;
             r.orderSent = false;
             EnterPhase(r, Phase::Begin);

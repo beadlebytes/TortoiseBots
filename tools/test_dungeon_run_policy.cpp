@@ -4745,6 +4745,35 @@ static std::string AnswerErr(Run& r, Facts& f, const std::string& text)
     return order;
 }
 
+// "unavailable" (the task's bot died, left the map or is teleporting): with the rez hold on, the loot order goes out
+// again after the run's own handling, twice at most, then the old pause; with it off, the old pause at once.
+static void TestTaskResendAfterUnavailable()
+{
+    const std::string text = "unavailable: The bot died, left the map or is teleporting.";
+    DungeonPlan plan;
+    plan.steps = {GraveStep(PlanStepKind::Loot, 0), Step(PlanStepKind::Move, 9)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.rezHold = true;
+    std::string const first = Tick(r, f);
+    CHECK(first.compare(0, 5, "loot ") == 0);
+    AnswerErr(r, f, text);
+    CHECK(r.state == State::Running && r.step == 0 && r.phase == Phase::Begin && !r.orderSent);
+    CHECK(r.note.find("The bot died, left the map or is teleporting: sending it again (1 of 2)") != std::string::npos);
+    CHECK(Tick(r, f) == first);
+    AnswerErr(r, f, text);
+    CHECK(r.state == State::Running && r.note.find("sending it again (2 of 2)") != std::string::npos);
+    CHECK(Tick(r, f) == first);
+    AnswerErr(r, f, text);
+    CHECK(r.state == State::Paused && r.note.find("loot failed: unavailable:") == 0);
+
+    Run off = Start(&plan);
+    Facts g = Party(0);
+    CHECK(Tick(off, g) == first);
+    AnswerErr(off, g, text);
+    CHECK(off.state == State::Paused && off.note.find("loot failed: unavailable:") == 0);
+}
+
 static void TestTaskResendAfterInterruptedCast()
 {
     for (PlanStepKind kind : {PlanStepKind::Loot, PlanStepKind::Open})
@@ -38548,6 +38577,7 @@ int main()
     TestOpenProofCreatureName();
     TestPlainOpenStillPausesWithoutChange();
     TestTaskResendNotForOtherFailures();
+    TestTaskResendAfterUnavailable();
     TestTaskResendAfterInterruptedCast();
     TestTaskResendInCombatAndBusy();
     TestTaskResendCounterResetsPerStep();
