@@ -7789,6 +7789,27 @@ inline void RearmStrandIfLeadMovedAway(Run& r, const Facts& f)
     r.strandStep = static_cast<std::size_t>(-1);
 }
 
+// The latch is armed again for a walk back stuck a second time past the point its rescue teleported the lead bot to:
+// that is a new spot, not the one the rescue was for. Deadmines 2026-12-17 G1 step 95: the rescue put the lead bot at
+// step 81's point, the walk back went on to step 88's and stuck again 65.9 yd short of it, and with the step's latch
+// used the run paused. Called only from WalkBackStuckRescue (the walk's tries spent), out of combat, in the same step;
+// it shares kStrandRearmsPerStep with RearmStrandIfLeadMovedAway, and the step's failed tries stay counted.
+inline void RearmStrandPastRescuedPoint(Run& r, const Facts& f)
+{
+    if (r.strandStep != r.step || r.strandOn || r.strandDue || !r.walkBack || !r.plan ||
+        r.strandIdx >= r.plan->steps.size() || r.walkBackIdx <= r.strandIdx || f.anyInCombat)
+        return;
+    if (r.strandRearmStep != r.step)
+    {
+        r.strandRearmStep = r.step;
+        r.strandRearms = 0;
+    }
+    if (r.strandRearms >= kStrandRearmsPerStep)
+        return;
+    ++r.strandRearms;
+    r.strandStep = static_cast<std::size_t>(-1);
+}
+
 // A failed teleport of the stranded lead bot (refused, or the lead bot not at the
 // point after it): due again on the next tick, kStrandTries times a step; then the
 // walk back goes on as before (the point is passed when refused again) — or as the replay when the failed teleport
@@ -8709,7 +8730,10 @@ inline bool OtherPartRescue(Run& r, const Facts& f)
 // bot at that point already. True when the rescue is due.
 inline bool WalkBackStuckRescue(Run& r, const Facts& f, float dist, float x, float y, float z)
 {
-    if (!r.walkBack || !RescueAllowed(r, f) || r.walkBackIdx >= r.step)
+    if (!r.walkBack || r.walkBackIdx >= r.step)
+        return false;
+    RearmStrandPastRescuedPoint(r, f);
+    if (!RescueAllowed(r, f))
         return false;
     std::size_t const last = LastReachedBefore(r, r.step);
     if (last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
