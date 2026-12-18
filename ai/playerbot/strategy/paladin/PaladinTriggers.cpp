@@ -197,7 +197,7 @@ bool JudgementUpkeepTrigger::IsActive()
     // A Seal step fires only for the owner of its own debuff.
     JudgementKind const mine = step == Step::SealWisdom ? JudgementKind::Wisdom :
         step == Step::SealLight ? JudgementKind::Light : JudgementKind::Crusader;
-    bool const refillEmptySlot = !ai->IsTank(bot);
+    bool const refillEmptySlot = UpkeepRefillsEmptySlot(ai->IsTank(bot), mine);
     return state.kind == mine &&
         ShouldCastUpkeepSeal(state.kind, state.anySealUp, state.wantedSealUp, state.needsRefresh, state.judgementReady, refillEmptySlot);
 }

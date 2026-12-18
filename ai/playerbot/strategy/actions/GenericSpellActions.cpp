@@ -830,7 +830,7 @@ bool CastBuffSpellAction::Execute(Event& event)
         if (int const at = spent->Get())
         {
             uint32 const gapMs = WorldTimer::getMSTimeDiff((uint32)at, WorldTimer::getMSTime());
-            if (gapMs < 60000)
+            if (gapMs < 60000 && (bot->GetGroup() || (bot->GetMap() && bot->GetMap()->IsDungeon())))
                 sPlayerbotAIConfig.logEvent(ai, "SealAfterJudgement", GetSpellName(), std::to_string(gapMs));
             spent->Set(0);
         }

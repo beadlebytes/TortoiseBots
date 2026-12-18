@@ -192,6 +192,14 @@ inline bool ShouldCastUpkeepSeal(JudgementKind kind, bool anySealUp, bool wanted
     return needsRefresh && judgementReady;
 }
 
+// Does the owner's Seal refill an empty slot (after a Judgement)? Not for a tank (its own seal rule fills it), and not
+// for the Crusader owner: Seal of the Crusader is no use to a damage dealer between Judgements, so it swaps in only
+// when the debuff needs a refresh and Judgement is ready (wow's review of f42e7770f).
+inline bool UpkeepRefillsEmptySlot(bool tank, JudgementKind kind)
+{
+    return !tank && kind != JudgementKind::Crusader;
+}
+
 // Judge now? The owner's Seal is up and the debuff needs a refresh.
 inline bool ShouldCastUpkeepJudgement(JudgementKind kind, bool wantedSealUp, bool needsRefresh)
 {
@@ -213,6 +221,7 @@ enum class ProtPaladinSeal : uint8_t
 // Righteousness.
 constexpr uint8_t kProtSealWisdomLeaveMarginPct = 20;
 constexpr uint8_t kProtSealLightLeavePct = 85;
+constexpr uint8_t kProtSealEmergencyLeaveMarginPct = 10;
 // At most one reseal this often (each costs mana and a global cooldown); an empty seal slot is filled at once.
 constexpr uint32_t kProtSealResealMs = 10000;
 // A fight's first seconds count as threat not yet secured.
@@ -235,7 +244,10 @@ inline ProtPaladinSeal ProtPaladinBalancedSeal(const ProtSealInput& in)
 {
     // Below the emergency line Wisdom comes first, threat or not; above it, only once aggro is established (Jeff via
     // WOW Desktop 2026-12-17: "once agro is established ... switch to light and wisdom").
-    if (in.knowsWisdom && in.manaPct < in.wisdomEmergencyPct)
+    // Kept while up until kProtSealEmergencyLeaveMarginPct above the line (no flip at 19/21%).
+    unsigned const emergencyLine = in.current == ProtPaladinSeal::Wisdom
+        ? unsigned(in.wisdomEmergencyPct) + kProtSealEmergencyLeaveMarginPct : unsigned(in.wisdomEmergencyPct);
+    if (in.knowsWisdom && in.manaPct < emergencyLine)
         return ProtPaladinSeal::Wisdom;
     if (!in.threatSecured)
         return ProtPaladinSeal::Righteousness;

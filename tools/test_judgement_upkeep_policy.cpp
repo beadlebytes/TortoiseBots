@@ -362,6 +362,22 @@ static void TestCrusaderOwner()
     CHECK(JudgementKindFor(13, p, 4, false, true) == JudgementKind::Crusader);
     CHECK(JudgementKindFor(13, p, 4, false, false) == JudgementKind::None); // switch off
     CHECK(JudgementKindFor(10, p, 4, false, true) == JudgementKind::None); // never the tank
+    // The Crusader owner never refills an empty slot: with no seal up and no refresh due it casts nothing.
+    CHECK(!UpkeepRefillsEmptySlot(false, JudgementKind::Crusader));
+    CHECK(UpkeepRefillsEmptySlot(false, JudgementKind::Wisdom));
+    CHECK(!UpkeepRefillsEmptySlot(true, JudgementKind::Wisdom));
+    CHECK(!ShouldCastUpkeepSeal(JudgementKind::Crusader, false, false, false, true,
+        UpkeepRefillsEmptySlot(false, JudgementKind::Crusader)));
+    CHECK(ShouldCastUpkeepSeal(JudgementKind::Crusader, false, false, true, true,
+        UpkeepRefillsEmptySlot(false, JudgementKind::Crusader)));
+    // The emergency line's hysteresis: Wisdom up at 25% (under 20 + 10) is kept even unsecured.
+    ProtSealInput in;
+    in.knowsWisdom = in.knowsLight = true;
+    in.manaPct = 25;
+    in.current = ProtPaladinSeal::Wisdom;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Wisdom);
+    in.current = ProtPaladinSeal::Righteousness;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness);
 }
 
 int main()
