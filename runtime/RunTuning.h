@@ -172,6 +172,16 @@ inline void RepairRunTuning(RunTuning& t, std::string& warnings)
     RepairLines(t, &RunTuning::restStartHealerMana, &RunTuning::restEndHealerMana, "restStartHealerMana",
         "restEndHealerMana", warnings);
     RepairLines(t, &RunTuning::restStartMana, &RunTuning::restEndMana, "restStartMana", "restEndMana", warnings);
+    // The prot seal's emergency line releases 10 above itself (JudgementUpkeepPolicy.h
+    // kProtSealEmergencyLeaveMarginPct): kept at least 10 under the Wisdom line, or the pick flips between ticks at
+    // one mana value (wow's review of 0284b38cc). The emergency line comes down.
+    if (t.protSealWisdomEmergencyPct + 10 > t.protSealWisdomManaPct)
+    {
+        std::uint32_t const lowered = t.protSealWisdomManaPct >= 10 ? t.protSealWisdomManaPct - 10 : 0;
+        Warn(warnings, "protSealWisdomEmergencyPct lowered to " + std::to_string(lowered) +
+            " (10 below protSealWisdomManaPct)");
+        t.protSealWisdomEmergencyPct = lowered;
+    }
 }
 
 // A genome's JSON over `out` (the caller starts it from the defaults or from FromConfig): one flat object of

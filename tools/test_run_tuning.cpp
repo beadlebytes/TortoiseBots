@@ -130,6 +130,15 @@ static void TestClampAndRepair()
     RepairRunTuning(top, warnings);
     CHECK(top.restEndMana == 90 && top.restStartMana == 80);
     CHECK(warnings == "restStartMana lowered to 80 (10 below restEndMana 90)");
+
+    // The seal's emergency line stays 10 under the Wisdom line: 30 with 30 becomes 20; 20 with 30 is kept.
+    t = RunTuning();
+    CHECK(RunTuningFromJson("{\"protSealWisdomEmergencyPct\":30,\"protSealWisdomManaPct\":30}", t, err));
+    CHECK(t.protSealWisdomEmergencyPct == 20 && t.protSealWisdomManaPct == 30);
+    CHECK(err == "protSealWisdomEmergencyPct lowered to 20 (10 below protSealWisdomManaPct)");
+    t = RunTuning();
+    CHECK(RunTuningFromJson("{\"protSealWisdomEmergencyPct\":20,\"protSealWisdomManaPct\":30}", t, err) && err.empty());
+    CHECK(t.protSealWisdomEmergencyPct == 20);
 }
 
 // The registry: a bound bot reads its run's tuning; an unbound one, and every bot after the unbind, the global one.
