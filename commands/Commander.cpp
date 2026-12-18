@@ -11743,6 +11743,15 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
         if (PatrolModeOf(f) >= 2)
             radius = std::min(std::max(radius, f.leadShotYd + kPatrolPullNearYd), kPatrolClearReadMaxYd);
     }
+    // Patrol mode 2: the lead bot's pull range, whatever its pull spell (the pull stand's leadShotYd is read only with
+    // the pull stand or the stand discipline on; DungeonRun::Facts::patrolShotYd).
+    if (patrolClear && PatrolModeOf(f) >= 2 && lead->IsAlive())
+    {
+        PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(lead);
+        PullStrategy* const pull = leadAi ? PullStrategy::Get(leadAi) : nullptr;
+        if (pull && pull->GetPullActionName() != "reach pull")
+            f.patrolShotYd = pull->GetRange();
+    }
     HostileCreaturesAround(lead, radius, found);
     for (Unit* unit : found)
     {

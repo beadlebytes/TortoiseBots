@@ -226,7 +226,8 @@ static void TestPatrolFirst()
     CHECK(r.joinerPack.count(79188) && r.joinerPack.count(79151)); // the Overseer walks with it: no joiner
     CHECK(r.patrolModeLines.size() == 2 && r.patrolModeLines[1].find("patrol mode 2: pull-patrol patrol 1729 ") == 0);
     CHECK(r.patrolModeLines[1].find(" yd from nearest pack) for 598 ") != std::string::npos);
-    CHECK(r.patrolModeLines[1].find("; refused sight=0 dist=1 budget=0, best pack clearance 30.0 yd") != std::string::npos);
+    CHECK(r.patrolModeLines[1].find("; refused sight=0 (no shot 0, past shot 0, out of sight 0; sightFrom=lead 0.0 0.0 0.0, "
+                                    "shot 36.0 yd) dist=1 budget=0, best pack clearance 30.0 yd") != std::string::npos);
 
     // ... the pair is dead (gone from the read): the pack's pull goes.
     Run after = Start(&plan);
@@ -278,6 +279,56 @@ static void TestPatrolFirst()
     while ((order = Tick(seen, f)).empty() && seen.patrolClearMs <= f.patrolWaitCapMs && ticks < 1000)
         ++ticks;
     CHECK(seen.patrolRefusedSight > 0 && !PatrolRemembers(seen, 79188, kPatrolNeverClear));
+}
+
+// R122: with the pull stand and the stand discipline off, Facts::leadShotYd is never read, and every mode-2 window
+// failed on "sight" (59 of 59). Mode 2 reads its own pull range (Facts::patrolShotYd); none read, past it, and out of
+// sight are told apart on the mode line.
+static void TestPatrolFirstShotRange()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30, {598})};
+    auto pair = [](float x, float y, bool sight)
+    {
+        std::vector<UnitFact> p = {Patrol(79188, 1729, x, y, 79188), Patrol(79151, 634, x + 1, y + 1, 79188)};
+        for (UnitFact& u : p)
+            u.losLead = sight;
+        return p;
+    };
+    Facts f = Party();
+    f.patrolMode = 2;
+    f.units = {Miner()};
+    f.patrolPackSpots = {StandHostile{30.0f, 0.0f, 0.0f, 598}};
+    f.standPatrols = pair(-12, 22, true); // 25 yd off, 48 yd from the miner: a window, given a shot
+    {
+        Run r = Start(&plan); // nothing read: the R122 case
+        CHECK(Tick(r, f).empty() && r.note.find("patrol first: no pull range read for the tank") != std::string::npos);
+        CHECK(r.patrolRefusedSight == 1 && r.patrolRefusedNoShot == 1 && r.patrolRefusedRange == 0);
+    }
+    {
+        Run r = Start(&plan);
+        f.patrolShotYd = 36; // mode 2's own read (a 30 yd shot less its margin falls short of 25.1 yd)
+        CHECK(Tick(r, f) == "pullback 79188");
+        CHECK(r.patrolModeLines.back().find("patrol mode 2: pull-patrol patrol 1729 ") == 0);
+        CHECK(r.patrolModeLines.back().find("shot 36.0 yd)") != std::string::npos);
+    }
+    {
+        Run r = Start(&plan);
+        f.patrolShotYd = 20; // in sight, past the shot
+        CHECK(Tick(r, f).empty() && r.note.find("yd off, past the tank's shot") != std::string::npos);
+        CHECK(r.patrolRefusedSight == 1 && r.patrolRefusedRange == 1 && r.patrolRefusedNoShot == 0);
+        f.standPatrols = pair(-12, 22, false);
+        f.patrolShotYd = 36;
+        CHECK(Tick(r, f).empty() && r.note.find("out of the tank's sight") != std::string::npos);
+        CHECK(r.patrolRefusedSight == 2 && r.patrolRefusedRange == 1 && r.patrolRefusedNoShot == 0);
+    }
+    {
+        Run r = Start(&plan);
+        f.standPatrols = pair(-12, 22, true);
+        f.patrolShotYd = 20;
+        f.leadShotYd = 36; // the pull stand's read goes first: no "past the shot" from the 20
+        CHECK(Tick(r, f) == "pullback 79188");
+    }
 }
 
 // Telemetry register row 7: a patrol mode decision logs once per step, even when two patrols take turns holding the
@@ -362,6 +413,7 @@ int main()
     TestWhatHolds();
     TestWaitIsBounded();
     TestPatrolFirst();
+    TestPatrolFirstShotRange();
     TestHoldOncePerRun();
     std::cout << "test_patrol_clear: ok\n";
     return 0;

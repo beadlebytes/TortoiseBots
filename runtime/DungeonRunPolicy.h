@@ -2144,6 +2144,12 @@ struct Facts
     // no ranged weapon, skill, spell or ammo) or when it could not be read. At or
     // under kShotMarginYd it keeps the old order too (PullStandOn).
     float leadShotYd = 0.0f;
+    // Patrol mode 2's own read of the lead bot's pull range (PullStrategy::GetRange of its pull spell, shoot or a
+    // spell; 0 for a body pull), read with the patrols (ReadStandPatrols). leadShotYd is read only with the pull stand
+    // or the stand discipline on, so with both off every mode-2 window failed on "sight" (R122: sight=59 of 59).
+    // PatrolFirstWindow takes leadShotYd when it is read, else this.
+    // The same fact as leadShotYd read a second time: R8 step 2 ("one scene") merges the two into one read.
+    float patrolShotYd = 0.0f;
     // The firing stand the policy asked for (Run::shotStandFor), read this
     // tick: the lead bot's navmesh path to that unit walked back from the unit
     // end to the first point within leadShotYd - kShotMarginYd that sees it
@@ -3356,7 +3362,9 @@ struct Run
     std::vector<std::string> patrolModeLines;
     // Patrol mode 2 this step (ResetStep clears them): the window's refusals by cause, and the farthest the patrol's
     // nearest pack got (-1: none read), for the mode line.
-    std::uint32_t patrolRefusedSight = 0;
+    std::uint32_t patrolRefusedSight = 0;   // ... every shot or sight refusal; of them:
+    std::uint32_t patrolRefusedNoShot = 0;  // ... no pull range read (body pull, nothing read)
+    std::uint32_t patrolRefusedRange = 0;   // ... in sight, past the shot
     std::uint32_t patrolRefusedDist = 0;
     std::uint32_t patrolRefusedBudget = 0;
     float patrolBestPackYd = -1.0f;
@@ -3965,6 +3973,8 @@ inline void ResetStep(Run& r)
     r.patrolModeAction.clear();
     r.patrolModeGuid = 0;
     r.patrolRefusedSight = 0;
+    r.patrolRefusedNoShot = 0;
+    r.patrolRefusedRange = 0;
     r.patrolRefusedDist = 0;
     r.patrolRefusedBudget = 0;
     r.patrolBestPackYd = -1.0f;
@@ -16731,7 +16741,11 @@ inline void NotePatrolMode(Run& r, const Facts& f, const char* action, const Uni
     // it logs once per step at the first tick (patrolModeLogged), before anything was counted (wow's review of
     // 3bd71e9e0); the step's counts ride its later line (pull-patrol, fallback-wait, mode1-never-clear).
     if (PatrolModeOf(f) >= 2 && std::string(action) != "wait")
-        line += "; refused sight=" + std::to_string(r.patrolRefusedSight) + " dist=" +
+        line += "; refused sight=" + std::to_string(r.patrolRefusedSight) + " (no shot " +
+            std::to_string(r.patrolRefusedNoShot) + ", past shot " + std::to_string(r.patrolRefusedRange) +
+            ", out of sight " + std::to_string(r.patrolRefusedSight - r.patrolRefusedNoShot - r.patrolRefusedRange) +
+            "; sightFrom=lead " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) + ", shot " +
+            Num(f.leadShotYd > kShotMarginYd ? f.leadShotYd : f.patrolShotYd) + " yd) dist=" +
             std::to_string(r.patrolRefusedDist) + " budget=" + std::to_string(r.patrolRefusedBudget) +
             ", best pack clearance " + (r.patrolBestPackYd < 0.0f ? std::string("none read") :
                 Num(r.patrolBestPackYd) + " yd") + " (needs " + Num(f.assistRadiusYd + f.patrolPullMarginYd) + ")";
@@ -16747,7 +16761,9 @@ enum class PatrolFirstMiss
 {
     None,
     Pullable,
-    Sight,
+    Sight,  // out of the tank's sight
+    NoShot, // no pull range read (Facts::leadShotYd and patrolShotYd at or under kShotMarginYd)
+    Range,  // in sight, past the shot
     Dist,
     Budget,
     Rest,
@@ -16769,10 +16785,18 @@ inline bool PatrolFirstWindow(const Run& r, const Facts& f, const UnitFact& patr
         miss = PatrolFirstMiss::Pullable;
         return false;
     }
-    if (f.leadShotYd <= kShotMarginYd || !ShootableFromLead(f, patrol))
+    // The lead bot's pull range: the pull stand's read when it ran, else mode 2's own (Facts::patrolShotYd).
+    float const shotYd = f.leadShotYd > kShotMarginYd ? f.leadShotYd : f.patrolShotYd;
+    if (shotYd <= kShotMarginYd)
+    {
+        why = "no pull range read for the tank";
+        miss = PatrolFirstMiss::NoShot;
+        return false;
+    }
+    if (!patrol.losLead || patrol.distLead > shotYd - kShotMarginYd)
     {
         why = patrol.losLead ? Num(patrol.distLead) + " yd off, past the tank's shot" : "out of the tank's sight";
-        miss = PatrolFirstMiss::Sight;
+        miss = patrol.losLead ? PatrolFirstMiss::Range : PatrolFirstMiss::Sight;
         return false;
     }
     float const packYd = PatrolNearestPackYd(f, patrol);
@@ -17055,8 +17079,15 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                         else
                         {
                             firstWhy = "; patrol first: " + firstWhy;
-                            if (miss == PatrolFirstMiss::Sight)
+                            if (miss == PatrolFirstMiss::Sight || miss == PatrolFirstMiss::NoShot ||
+                                miss == PatrolFirstMiss::Range)
+                            {
                                 ++r.patrolRefusedSight;
+                                if (miss == PatrolFirstMiss::NoShot)
+                                    ++r.patrolRefusedNoShot;
+                                else if (miss == PatrolFirstMiss::Range)
+                                    ++r.patrolRefusedRange;
+                            }
                             else if (miss == PatrolFirstMiss::Dist)
                                 ++r.patrolRefusedDist;
                             else if (miss == PatrolFirstMiss::Budget)
