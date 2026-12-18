@@ -4131,17 +4131,36 @@ static bool CommanderRevive(ChatHandler* handler, CommanderOrder const& order, P
 // One refusal text stands for several causes (dead, in combat, teleporting, a taxi, another map): the log says which,
 // with what holds the bot in combat. Deadmines step 225, 2026-12-18 00:54: Hliftra stood 50.3 yd from the lead bot for
 // minutes, its summon and its walk refused every time, and nothing told a stuck teleport from a stuck fight or a body.
-static void LogBotUnavailable(char const* what, Player* bot, Player* lead)
+// At most one line per bot and kind in kBotUnavailableLogMs: the walk's refusal repeats on every gather tick (wow's
+// review of 4bc1fcbf7). BotManager's own view of the bot stands beside the core's: a headless bot's teleport is
+// acknowledged only on a turn whose record is InWorld with a usable AI (BotManager::UpdateBots), so a bot that gets
+// no turn keeps its teleport flag for good. The core's IsBeingTeleported() is near || far || a pending far teleport:
+// it can read 1 with near 0 and far 0.
+static constexpr uint32 kBotUnavailableLogMs = 10000;
+static void LogBotUnavailable(uint32 kind, Player* bot, Player* lead)
 {
+    static std::unordered_map<uint64, uint32> lastLog[3];
+    char const* const what = kind == 0 ? "summon" : kind == 1 ? "walk to the lead" : "forced return";
+    uint32 const now = WorldTimer::getMSTime();
+    uint32& last = lastLog[kind < 3 ? kind : 0][bot->GetObjectGuid().GetRawValue()];
+    if (last && WorldTimer::getMSTimeDiff(last, now) < kBotUnavailableLogMs)
+        return;
+    last = now ? now : 1;
     Unit* const victim = bot->GetVictim();
+    BotRecord const* const record = BotManager::Instance().FindBot(bot->GetObjectGuid());
+    uint32 visits = 0, aiAgeMs = 0;
+    BotManager::Instance().GetAiVisitInfo(bot->GetGUIDLow(), visits, aiAgeMs);
     sLog.outString("TortoiseBots: %s of %s refused: alive %u, in world %u, in combat %u (attackers %u, victim %s), "
-        "teleporting near %u far %u, taxi %u, map %u (lead %u), %.1f yd from the lead, at %.1f %.1f %.1f, health %u/%u",
+        "teleporting %u (near %u, far %u), taxi %u, map %u (lead %u), %.1f yd from the lead, at %.1f %.1f %.1f, health %u/%u; "
+        "bot manager: lifecycle %d, controllable %u, ai updates %u, last %u ms ago",
         what, bot->GetName(), bot->IsAlive() ? 1u : 0u, bot->IsInWorld() ? 1u : 0u, bot->IsInCombat() ? 1u : 0u,
         static_cast<uint32>(bot->GetAttackers().size()), victim ? victim->GetName() : "-",
-        bot->IsBeingTeleportedNear() ? 1u : 0u, bot->IsBeingTeleportedFar() ? 1u : 0u, bot->IsTaxiFlying() ? 1u : 0u,
-        bot->GetMapId(), lead ? lead->GetMapId() : 0u,
+        bot->IsBeingTeleported() ? 1u : 0u, bot->IsBeingTeleportedNear() ? 1u : 0u, bot->IsBeingTeleportedFar() ? 1u : 0u,
+        bot->IsTaxiFlying() ? 1u : 0u, bot->GetMapId(), lead ? lead->GetMapId() : 0u,
         lead && lead->GetMapId() == bot->GetMapId() ? lead->GetDistance(bot) : -1.0f,
-        bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetHealth(), bot->GetMaxHealth());
+        bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetHealth(), bot->GetMaxHealth(),
+        record ? static_cast<int>(record->lifecycle) : -1, BotManager::Instance().IsControllableBot(bot) ? 1u : 0u,
+        visits, aiAgeMs);
 }
 
 // summon: the `.bot summon` flow (3 s, portal, follow restored on arrival),
@@ -4162,7 +4181,7 @@ static bool CommanderSummon(ChatHandler* handler, CommanderOrder const& order, P
     }
     if (!bot->IsAlive() || bot->IsInCombat() || bot->IsTaxiFlying() || bot->IsBeingTeleported())
     {
-        LogBotUnavailable("summon", bot, lead);
+        LogBotUnavailable(0, bot, lead);
         SendActionError(handler, intent, "unavailable", "That bot is dead, in combat, on a taxi or teleporting.");
         return true;
     }
@@ -7848,7 +7867,7 @@ bool RunBotWalk(Player* commander, std::string const& order, std::string& answer
     }
     if (!bot->IsAlive() || bot->IsInCombat() || bot->GetMapId() != lead->GetMapId() || bot->IsBeingTeleported())
     {
-        LogBotUnavailable("walk to the lead", bot, lead);
+        LogBotUnavailable(1, bot, lead);
         answer = "unavailable: " + std::string(name) + " is dead, in a fight, teleporting or on another map";
         return false;
     }
