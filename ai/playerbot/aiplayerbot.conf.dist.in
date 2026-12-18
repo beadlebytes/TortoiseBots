@@ -2853,6 +2853,16 @@ AiPlayerbot.DungeonRunLosPull = 0
 # 0 - off (Default)
 # AiPlayerbot.DungeonRunPatrolHoldOnce = 0
 
+# A wait_clear row that runs out its timeout_s with a hostile still near its spot
+# pauses the run. With this on, a hostile there that is out of combat, on the spot's
+# floor (|dz| <= 10) and within the pull budget is pulled once (nearest first) and the
+# wait starts over; one already pulled this step, over the budget, or any counted
+# hostile fighting the party: the pause as before. Line "wait clear: pulled idle
+# <entry> <guid> at N yd" on the run note; the pause note names the counted units
+# either way. Read at load.
+# 0 - off (Default)
+# AiPlayerbot.DungeonRunWaitClearPullIdle = 0
+
 # A system run's lead bot gets the tank role back at bind when it has no forced
 # role, does not read as a tank now, and its talent tree reads tank. The role is memory only, so a bot logged
 # back in (.bot make login) lost it, and a feral druid played Cat and read as DPS

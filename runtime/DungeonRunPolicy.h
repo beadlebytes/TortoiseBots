@@ -1495,6 +1495,8 @@ struct HostileSpot
     // EngagedWithParty: a party bot is its victim or attacks it): at the
     // timeout such a hostile still pauses the step, whatever its dz.
     bool engaged = false;
+    std::uint64_t guid = 0;  // the timeout's pause note names it (R122 run 263: "1 hostiles" named none)
+    std::uint32_t entry = 0;
 };
 // One tank of the raid order (GetRaidTankRoles), as the assigning row's `priority` slot counts it, and the state the
 // guard's assignment grace reads: a tank that is dead or charmed holds nothing. The order already drops a dead tank,
@@ -1985,6 +1987,11 @@ struct Facts
     std::vector<HostileSpot> clearUnits; // wait_clear: the living hostiles within the 2D radius of the step's
                                          // point, with z and whether engaged with the party; the wait counts every
                                          // one, and only the timeout boundary drops all-off-floor bystanders.
+    // AiPlayerbot.DungeonRunWaitClearPullIdle (WaitClearIdlePull; read with the switch on only): the counted hostiles
+    // out of combat and not engaged, as pull targets (estBodies: it and the hostiles out of combat within the assist
+    // radius of it or in its formation).
+    std::vector<UnitFact> clearIdleUnits;
+    bool waitClearPullIdle = false;
     std::string carrier;                // the bot that does object and item steps (the lead bot)
     // open / use_item: the step's inputs (its item, and `param` when set) are
     // split between bots, none carries them all: who holds what (PickItemCarrier).
@@ -3362,6 +3369,9 @@ struct Run
     std::vector<std::string> patrolModeLines;
     // Patrol mode 2 this step (ResetStep clears them): the window's refusals by cause, and the farthest the patrol's
     // nearest pack got (-1: none read), for the mode line.
+    // AiPlayerbot.DungeonRunWaitClearPullIdle: the idle hostiles this step's wait_clear timeout pulled (once each;
+    // ResetStep clears it).
+    std::unordered_set<std::uint64_t> waitClearPulled;
     std::uint32_t patrolRefusedSight = 0;   // ... every shot or sight refusal; of them:
     std::uint32_t patrolRefusedNoShot = 0;  // ... no pull range read (body pull, nothing read)
     std::uint32_t patrolRefusedRange = 0;   // ... in sight, past the shot
@@ -3967,6 +3977,7 @@ inline void DropStaleFocusIcon(Run& r)
 inline void ResetStragglerPull(Run& r); // defined below (the straggler pull)
 inline void ResetStep(Run& r)
 {
+    r.waitClearPulled.clear();
     r.reviveJoinOrder.clear();
     r.peelPick = 0;
     r.patrolClearMs = 0;
@@ -8868,6 +8879,68 @@ inline std::uint32_t WaitClearCount(const PlanStep& s, const Facts& f)
             ++nearCount;
     }
     return nearCount;
+}
+
+// The wait_clear timeout's pause note: the counted hostiles by name, nearest first (at most 3).
+inline std::string WaitClearNames(const PlanStep& s, const Facts& f)
+{
+    std::vector<const HostileSpot*> spots;
+    for (const HostileSpot& h : f.clearUnits)
+        if (std::hypot(h.x - s.x, h.y - s.y) <= s.radius)
+            spots.push_back(&h);
+    std::sort(spots.begin(), spots.end(), [&](const HostileSpot* a, const HostileSpot* b) {
+        return std::hypot(a->x - s.x, a->y - s.y) < std::hypot(b->x - s.x, b->y - s.y);
+    });
+    std::string out;
+    for (std::size_t i = 0; i < spots.size() && i < 3; ++i)
+    {
+        const HostileSpot& h = *spots[i];
+        out += (i ? ", " : ": ") + std::to_string(h.entry) + " " + GuidArg(h.guid) + " " +
+            Num(std::hypot(h.x - s.x, h.y - s.y)) + " yd, dz " + Num(h.z - s.z) + (h.engaged ? ", engaged" : ", idle");
+    }
+    return out;
+}
+
+// AiPlayerbot.DungeonRunWaitClearPullIdle (the planner's pick (b), R122 run 263): at a wait_clear row's timeout, with
+// no counted hostile fighting the party, the nearest idle one on the spot's floor (|dz| <= kWaitClearMaxDz) not pulled
+// yet this step is pulled once, if its bodies fit the pull budget (the run's, else pullBudgetMax; none set: no cap).
+// Null: none, with `why` for the pause note.
+inline const UnitFact* WaitClearIdlePull(const Run& r, const PlanStep& s, const Facts& f, std::string& why)
+{
+    for (const HostileSpot& h : f.clearUnits)
+        if (h.engaged && std::hypot(h.x - s.x, h.y - s.y) <= s.radius)
+        {
+            why = "a counted hostile fights the party";
+            return nullptr;
+        }
+    const UnitFact* best = nullptr;
+    bool tried = false;
+    for (const UnitFact& u : f.clearIdleUnits)
+    {
+        if (std::fabs(u.z - s.z) > kWaitClearMaxDz)
+            continue;
+        if (r.waitClearPulled.count(u.guid))
+        {
+            tried = true;
+            continue;
+        }
+        if (!best || u.distLead < best->distLead)
+            best = &u;
+    }
+    if (!best)
+    {
+        why = tried ? "pulled once already this step" : "no idle hostile on the spot's floor";
+        return nullptr;
+    }
+    std::uint32_t const bodies = std::max<std::uint32_t>(1, best->estBodies);
+    std::uint32_t const budget = r.pullBudget ? r.pullBudget : f.pullBudgetMax;
+    if (budget && bodies > budget)
+    {
+        why = std::to_string(best->entry) + " " + GuidArg(best->guid) + ": " + std::to_string(bodies) +
+            " bodies, over the pull budget of " + std::to_string(budget);
+        return nullptr;
+    }
+    return best;
 }
 
 // Whether every remaining hostile stands on another floor and none fights the
@@ -24742,6 +24815,13 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             break;
         case PlanStepKind::WaitClear:
         {
+            // AiPlayerbot.DungeonRunWaitClearPullIdle: the idle pull below waits for its fight like a pull row.
+            if (f.waitClearPullIdle && r.phase == Phase::AwaitPull)
+            {
+                AwaitPull(r);
+                if (r.phase == Phase::AwaitPull)
+                    break;
+            }
             if (!f.seen)
             {
                 ApproachHop(r, f, *s, dt, order, "spot to watch");
@@ -24762,8 +24842,27 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     NextStep(r, "the spot is clear on its floor: " + std::to_string(nearCount) +
                         " hostiles left on other floors (|dz| > 10)");
                 else
+                {
+                    // AiPlayerbot.DungeonRunWaitClearPullIdle: one idle hostile on the spot's floor is pulled once;
+                    // the wait starts over after its fight.
+                    std::string why;
+                    const UnitFact* const idle = f.waitClearPullIdle ? WaitClearIdlePull(r, *s, f, why) : nullptr;
+                    if (idle)
+                    {
+                        r.waitClearPulled.insert(idle->guid);
+                        PullUnit(r, f, *idle, order, nullptr, false, dt);
+                        if (!order.empty())
+                        {
+                            r.note += "; wait clear: pulled idle " + std::to_string(idle->entry) + " " +
+                                GuidArg(idle->guid) + " at " + Num(idle->distLead) + " yd";
+                            break;
+                        }
+                        why = "its pull did not go out";
+                    }
                     Pause(r, "waited " + std::to_string(s->timeoutS) + " s; " + std::to_string(nearCount) +
-                        " hostiles still near the spot");
+                        " hostiles still near the spot" + WaitClearNames(*s, f) +
+                        (f.waitClearPullIdle ? "; idle pull: " + why : std::string()));
+                }
             }
             else
                 r.note = "waiting for the spot to clear";

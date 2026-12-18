@@ -11093,6 +11093,23 @@ static float LosCornerReachMarginYd()
 }
 
 // AiPlayerbot.DungeonRunPatrolHoldOnce (default 0, read once; Facts::patrolHoldOnce).
+static bool WaitClearPullIdleOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunWaitClearPullIdle"))
+            if (entry.first == "AiPlayerbot.DungeonRunWaitClearPullIdle")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunWaitClearPullIdle", "0");
+        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.DungeonRunWaitClearPullIdle: %s", v ? "on" : "off");
+        return v;
+    }();
+    return on;
+}
+
 static bool PatrolHoldOnceOn()
 {
     static bool const on = []()
@@ -12750,6 +12767,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.losPull = tuning.losPull && !slot.playerLed.on;
     f.losCornerReachMarginYd = LosCornerReachMarginYd(); // the corner cap and the no-fight corner (0: off)
     f.patrolHoldOnce = PatrolHoldOnceOn(); // a patrol's clear hold once per run (0: off)
+    f.waitClearPullIdle = WaitClearPullIdleOn(); // a wait_clear timeout pulls one idle hostile once (0: off)
     // The patroller wait from the row (DungeonRun::PatrolWaitCapMs).
     f.patrolWaitFromRow = sPlayerbotAIConfig.dungeonRunPatrolWaitFromRow;
     // The stand's clearance (DungeonRun::PullStandRuleOn): it owns an authored stand-pull step's stand rule.
@@ -13782,7 +13800,35 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
                 {
                     HostileSpot spot{unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ()};
                     spot.engaged = EngagedWithParty(unit, party);
+                    spot.guid = unit->GetObjectGuid().GetRawValue();
+                    spot.entry = unit->GetEntry();
                     f.clearUnits.push_back(spot);
+                    // AiPlayerbot.DungeonRunWaitClearPullIdle: an idle one as a pull target, with its bodies.
+                    Creature* const c = unit->ToCreature();
+                    if (f.waitClearPullIdle && c && !spot.engaged && c->IsAlive() && !c->IsInCombat())
+                    {
+                        UnitFact u;
+                        u.guid = spot.guid;
+                        u.entry = spot.entry;
+                        u.x = spot.x;
+                        u.y = spot.y;
+                        u.z = spot.z;
+                        u.distLead = lead->GetDistance(c);
+                        u.hostile = true;
+                        u.losLead = lead->IsWithinLOSInMap(c);
+                        u.formation = RunFormationOf(c);
+                        float const assistYd = f.assistRadiusYd > 0.0f ? f.assistRadiusYd : 10.0f;
+                        u.estBodies = 1;
+                        for (Unit* other : hostiles)
+                        {
+                            Creature* const o = other->ToCreature();
+                            if (!o || o == c || !o->IsAlive() || o->IsInCombat())
+                                continue;
+                            if ((u.formation && RunFormationOf(o) == u.formation) || c->GetDistance(o) <= assistYd)
+                                ++u.estBodies;
+                        }
+                        f.clearIdleUnits.push_back(u);
+                    }
                 }
             }
             break;

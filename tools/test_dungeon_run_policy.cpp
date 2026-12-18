@@ -10313,6 +10313,91 @@ static void TestWaitClearTimeoutDropsOffFloorBystanders()
     CHECK(rf.note.find("the spot is clear on its floor: 1 hostiles left on other floors (|dz| > 10)") != std::string::npos);
 }
 
+// AiPlayerbot.DungeonRunWaitClearPullIdle (R122 run 263, Sneed: one idle 641 held the wait_clear to its timeout and
+// paused the run): at the timeout an idle hostile on the spot's floor is pulled once, the wait starts over after it;
+// pulled already, over the budget, or a counted hostile fighting the party: the pause, naming the units.
+static void TestWaitClearPullsIdleOnce()
+{
+    DungeonPlan plan;
+    PlanStep clear = Step(PlanStepKind::WaitClear, -289.5f, -513.0f, 49.7f);
+    clear.radius = 30.0f;
+    clear.timeoutS = 2;
+    plan.steps = {clear, Step(PlanStepKind::Move, 9)};
+    HostileSpot spot{-289.5f, -536.6f, 49.9f};
+    spot.guid = 0xF130000281013575ull;
+    spot.entry = 641;
+    UnitFact idle;
+    idle.guid = spot.guid;
+    idle.entry = 641;
+    idle.x = spot.x;
+    idle.y = spot.y;
+    idle.z = spot.z;
+    idle.distLead = 23.6f;
+    idle.losLead = true;
+    idle.estBodies = 1;
+    auto ToTimeout = [](Run& r, const Facts& f) {
+        std::string order;
+        for (int i = 0; i < 3 && order.empty() && r.state == State::Running; ++i)
+            order = Tick(r, f);
+        return order;
+    };
+    Facts f = Party(0);
+    f.seen = true;
+    f.clearUnits = {spot};
+    f.clearIdleUnits = {idle};
+    {
+        // Off (the default): today's pause, now naming the unit.
+        Run r = Start(&plan);
+        CHECK(ToTimeout(r, f).empty() && r.state == State::Paused);
+        CHECK(r.note.find("waited 2 s; 1 hostiles still near the spot: 641 ") != std::string::npos);
+        CHECK(r.note.find(" 23.6 yd, dz 0.2, idle") != std::string::npos);
+        CHECK(r.note.find("idle pull") == std::string::npos);
+    }
+    f.waitClearPullIdle = true;
+    {
+        Run r = Start(&plan);
+        std::string const order = ToTimeout(r, f);
+        CHECK(!order.empty() && r.state == State::Running && r.phase == Phase::AwaitPull);
+        CHECK(r.waitClearPulled.count(spot.guid) == 1);
+        CHECK(r.note.find("; wait clear: pulled idle 641 ") != std::string::npos);
+        // It never came (still there, idle): the wait starts over and its timeout pauses, pulled once already.
+        int ticks = 0;
+        while (r.state == State::Running && ticks++ < 200)
+            Tick(r, f);
+        CHECK(r.state == State::Paused && r.note.find("idle pull: pulled once already this step") != std::string::npos);
+        // The step again (a resume): one pull again.
+        ResetStep(r);
+        CHECK(r.waitClearPulled.empty());
+    }
+    {
+        Run r = Start(&plan);
+        r.pullBudget = 2;
+        Facts g = f;
+        g.clearIdleUnits[0].estBodies = 3;
+        CHECK(ToTimeout(r, g).empty() && r.state == State::Paused);
+        CHECK(r.note.find("bodies, over the pull budget of 2") != std::string::npos);
+    }
+    {
+        Run r = Start(&plan);
+        Facts g = f;
+        g.clearUnits[0].engaged = true;
+        CHECK(ToTimeout(r, g).empty() && r.state == State::Paused);
+        CHECK(r.note.find("idle pull: a counted hostile fights the party") != std::string::npos);
+    }
+    {
+        Run r = Start(&plan);
+        Facts g = f;
+        g.clearIdleUnits[0].z = 70.0f; // another floor: not pulled
+        g.clearUnits[0].engaged = true;  // ... and the engaged one keeps the pause
+        CHECK(ToTimeout(r, g).empty() && r.state == State::Paused);
+        g.clearUnits[0].engaged = false;
+        g.clearUnits.push_back(spot);    // a second, on the floor, not idle-listed
+        Run r2 = Start(&plan);
+        CHECK(ToTimeout(r2, g).empty() && r2.state == State::Paused);
+        CHECK(r2.note.find("idle pull: no idle hostile on the spot's floor") != std::string::npos);
+    }
+}
+
 // Round 2: the engaged flag still matters, but only at the boundary now. An
 // engaged hostile at dz 27 holds the normal wait (as does any hostile), and at
 // the timeout it pauses the step; bystanders alone finish it (covered above).
@@ -39248,6 +39333,7 @@ int main()
     TestPlayerOrderAndRefusalPause();
     TestStepIdleCeiling();
     TestWaitClearCountsEveryHostileInRadius();
+    TestWaitClearPullsIdleOnce();
     TestWaitClearTimeoutDropsOffFloorBystanders();
     TestWaitClearEngagedPausesAtTimeout();
     TestTeamFlags();
