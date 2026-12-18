@@ -15666,14 +15666,21 @@ inline StragglerVerdict StragglerPullTry(Run& r, const Facts& f, const UnitFact&
 // tank is left to pull it"; or the way had "no path that ends at the point" while the patrol was on a lower floor).
 // Instead of Failed the pull holds up to kStragglerWaitMs for the unit: with no tank alive it tries again as soon as
 // one lives (a healer's or the run's revive), else every kStragglerWaitRetryMs with fresh tries (all tanks again, the
-// way read again); a unit that walks back into the radius is the step's own and the plain pull takes it. A loop that
-// was not read never waits. The wait is the step's work, not idling (the step's idle clock is refunded).
+// way read again); a unit that walks back into the step's circle (Facts::units) ends the wait with NotThis, so the
+// caller's own row takes it (the stand gate's dragging search reads f.units too). A loop that was not read never waits. The wait is the step's work, not idling (the step's idle clock is refunded).
 inline StragglerVerdict StragglerPullTick(Run& r, const Facts& f, const UnitFact& u, bool loopPoint, std::uint32_t dt,
     std::string& order)
 {
     std::string const what = std::to_string(u.entry) + " " + GuidArg(u.guid);
     if (f.stragglerWait && r.stragglerWaiting && r.stragglerGuid == u.guid && StragglerNever(r, f, u).empty())
     {
+        for (const UnitFact& in : f.units)
+            if (in.guid == u.guid)
+            {
+                ResetStragglerPull(r); // back inside the circle: the step's own pull, not the straggler's
+                r.note = "pack not cleared: " + what + " came back into the step's circle: the step pulls it";
+                return StragglerVerdict::NotThis;
+            }
         r.stragglerWaitMs += dt;
         r.stragglerRetryMs += dt;
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;

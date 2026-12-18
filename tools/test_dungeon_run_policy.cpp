@@ -21529,6 +21529,21 @@ static void TestStragglerWaitsForATankOrTheUnit()
         CHECK(Tick(r, f) == "attack 53249 Tanky"); // the path is there now
     }
     {
+        // While it waits, the unit walks back into the circle: the wait ends and the caller's own row takes it.
+        Run r = Start(&plan);
+        Facts f = StragglerFacts();
+        f.stragglerWait = true;
+        f.leadIsTank = false;
+        UnitFact u = StragglerUnit();
+        std::string order;
+        CHECK(StragglerPullTick(r, f, u, false, kTickMs, order) == StragglerVerdict::Held && r.stragglerWaiting);
+        CHECK(StragglerPullTick(r, f, u, false, kTickMs, order) == StragglerVerdict::Held);
+        f.units = {u};
+        CHECK(StragglerPullTick(r, f, u, false, kTickMs, order) == StragglerVerdict::NotThis);
+        CHECK(r.stragglerGuid == 0 && !r.stragglerWaiting && order.empty());
+        CHECK(r.note == "pack not cleared: 11365 0x000000000000d001 came back into the step's circle: the step pulls it");
+    }
+    {
         // The switch off: the pause at once, as before.
         Run r = Start(&plan);
         Facts f = StragglerFacts();
