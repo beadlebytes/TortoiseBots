@@ -161,6 +161,13 @@ int main()
     // Cross-map goal from the Freewind top: down (leave the mesa first).
     CHECK(MesaLiftFor(1, -5441.9f, -2432.0f, 89.6f, 0, 0, 1600.0f, 200.0f, -50.0f, 0).dir == MesaLiftDir::Down);
 
+    // A ride cut short away from the car is forgotten, never ended by a move back to the car.
+    CHECK(ai::LiftRideEndPlacesOnCar(true, -5399.19f, -2504.62f, -5399.19f, -2504.62f));
+    CHECK(ai::LiftRideEndPlacesOnCar(true, -5395.0f, -2500.0f, -5399.19f, -2504.62f));
+    CHECK(!ai::LiftRideEndPlacesOnCar(true, 4519.7f, 410.5f, -5399.19f, -2504.62f));
+    CHECK(!ai::LiftRideEndPlacesOnCar(true, -5420.0f, -2504.62f, -5399.19f, -2504.62f));
+    CHECK(!ai::LiftRideEndPlacesOnCar(false, -5399.19f, -2504.62f, -5399.19f, -2504.62f));
+
     if (failures)
     {
         std::cerr << failures << " check(s) failed\n";

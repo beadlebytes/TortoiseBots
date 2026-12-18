@@ -1000,7 +1000,8 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
         bot->m_movementInfo.ClearTransportData();
         bot->m_movementInfo.RemoveMovementFlag(MOVEFLAG_ONTRANSPORT);
     }
-    if (placeable)
+    bool const atCar = ai::LiftRideEndPlacesOnCar(placeable, bot->GetPositionX(), bot->GetPositionY(), car.x, car.y);
+    if (atCar)
     {
         // Off the car where it stands, then walk onto the station floor.
         float const levelZ = ai::LiftLevelZ(car, top);
@@ -1016,7 +1017,7 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
             SetDuration(uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + 300);
         }
     }
-    sPlayerbotAIConfig.logEvent(ai, "MesaLift", rideLift->name, std::string(arrived ? (top ? "arrived-up:" : "arrived-down:") : "aborted:") +
+    sPlayerbotAIConfig.logEvent(ai, "MesaLift", rideLift->name, std::string(arrived ? (top ? "arrived-up:" : "arrived-down:") : atCar || !placeable ? "aborted:" : "aborted-away-from-car:") +
         LiftLogPos(WorldPosition(bot)) + ">" + LiftLogPos(rideGoal));
     rideLift = nullptr;
     return true;
