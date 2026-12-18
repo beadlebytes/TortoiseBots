@@ -1,5 +1,6 @@
 #include <array>
 #include "runtime/T4ParallelAudit.h"
+#include "playerbot/SlowTurnNote.h"
 #include <atomic>
 #include <cstdlib>
 #include <numeric>
@@ -2777,6 +2778,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                 {
                     static uint16_t profEndSlot = 0;
                     ai::turnprof::SectionScope profEndSection(profEndSlot, "route end walk");
+                    std::uint64_t const endWalkStartUs = ai::slowturn::NowUs(); // the "slow end walk" line
 
                     // The walk from a node to a target is the same whoever asks: both ends are
                     // fixed places and the navmesh does not change. With the graph joined up
@@ -2859,6 +2861,23 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                             sqEndWalk < 1000.0f * 1000.0f ? 2 : 3;
                         ai::turnprof::SectionScope profCount(profEndWalkSlots[hasPath ? 1 : 0][profEndBand],
                             profEndWalkNames[hasPath ? 1 : 0][profEndBand]);
+                    }
+                    {
+                        std::uint64_t const nowUs = ai::slowturn::NowUs();
+                        std::uint64_t const walkUs = nowUs - endWalkStartUs;
+                        ai::slowturn::TurnNote& slowNote = ai::slowturn::Current();
+                        ++slowNote.endWalks;
+                        slowNote.endWalkUs += walkUs;
+                        slowNote.endWalkMaxUs = std::max(slowNote.endWalkMaxUs, walkUs);
+                        static std::atomic<std::uint64_t> lastSlowWalkUs{0};
+                        if (walkUs >= ai::slowturn::kSlowEndWalkUs && ai::slowturn::LineDue(lastSlowWalkUs, nowUs))
+                            sLog.outString("TortoiseBots: slow end walk: %s map %u: %u ms from node %s (%.1f %.1f %.1f) "
+                                "to %.1f %.1f %.1f, %.0f yd straight, path %u points, %s, memo %s",
+                                unit ? unit->GetName() : "-", endPos.getMapId(), uint32(walkUs / 1000),
+                                endNode->getName().c_str(), endNodePosition.getX(), endNodePosition.getY(),
+                                endNodePosition.getZ(), endPos.getX(), endPos.getY(), endPos.getZ(),
+                                std::sqrt(endNodePosition.sqDistance(endPos)), uint32(endPath.size()),
+                                hasPath ? "reached" : "no path", memoHit ? "hit" : (memoUsable ? "miss" : "not used"));
                     }
                     if (!hasPath)
                     {

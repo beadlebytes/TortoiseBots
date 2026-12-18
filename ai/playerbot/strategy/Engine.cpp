@@ -1,6 +1,7 @@
 
 #include "playerbot/playerbot.h"
 #include "playerbot/TurnProfile.h"
+#include "playerbot/SlowTurnNote.h"
 #include <stdarg.h>
 #include <cstring>
 #include <iomanip>
@@ -261,8 +262,45 @@ void Engine::Init()
 
 }
 
+namespace
+{
+// The "slow turn" line (playerbot/SlowTurnNote.h) of a top-level DoNextAction.
+struct SlowTurnGuard
+{
+    PlayerbotAI* ai;
+    bool on;
+    std::uint64_t startUs;
+    SlowTurnGuard(PlayerbotAI* a, bool top) : ai(a), on(top), startUs(top ? slowturn::NowUs() : 0)
+    {
+        if (on)
+            slowturn::Current() = slowturn::TurnNote();
+    }
+    ~SlowTurnGuard()
+    {
+        if (!on)
+            return;
+        std::uint64_t const nowUs = slowturn::NowUs();
+        std::uint64_t const us = nowUs - startUs;
+        if (us < slowturn::kSlowTurnUs)
+            return;
+        static std::atomic<std::uint64_t> lastLineUs{0};
+        if (!slowturn::LineDue(lastLineUs, nowUs))
+            return;
+        slowturn::TurnNote const& note = slowturn::Current();
+        Player* const bot = ai ? ai->GetBot() : nullptr;
+        std::string const action = note.slowAction ? note.slowAction->getName() : std::string("none");
+        sLog.outString("TortoiseBots: slow turn: %s map %u instance %u: %u ms, slowest action %s %u ms, "
+            "end walks %u (%u ms, longest %u ms)",
+            bot ? bot->GetName() : "-", bot ? bot->GetMapId() : 0u, bot ? bot->GetInstanceId() : 0u,
+            uint32(us / 1000), action.c_str(), uint32(note.slowActionUs / 1000), note.endWalks,
+            uint32(note.endWalkUs / 1000), uint32(note.endWalkMaxUs / 1000));
+    }
+};
+}
+
 bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
 {
+    SlowTurnGuard const slowTurn(ai, depth == 0);
     // Turn profile sections (AiPlayerbot.TurnProfile): they split the part of a turn that is
     // not inside a trigger, value or action. Each costs one branch when the profile is off.
     static uint16_t profSlot = 0;
@@ -1135,7 +1173,15 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
         if (actionExecutionListeners.AllowExecution(action, event))
         {
             turnprof::ObjectScope profile(action, turnprof::KIND_ACTION);
+            std::uint64_t const executeStartUs = slowturn::NowUs();
             actionExecuted = action->Execute(event);
+            std::uint64_t const executeUs = slowturn::NowUs() - executeStartUs;
+            slowturn::TurnNote& slowNote = slowturn::Current();
+            if (executeUs > slowNote.slowActionUs)
+            {
+                slowNote.slowActionUs = executeUs;
+                slowNote.slowAction = action;
+            }
         }
         else
             actionExecuted = true;
