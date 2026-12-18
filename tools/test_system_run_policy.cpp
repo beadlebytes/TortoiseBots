@@ -169,6 +169,39 @@ static void TestLogLine()
     CHECK(LogLine("Tankbot", "TBM:RUN|x") == "TortoiseBots: system run of Tankbot: TBM:RUN|x");
 }
 
+// AiPlayerbot.SystemRunLogCut: which un-echoed replies reach the log (format agreed with dungeon-groups).
+static void TestLogCut()
+{
+    RunPushLog last;
+    std::string const a = "TBM:RUN|deadmines|running|48/253|laboratory|boss|begin|arrived|genome 31";
+    CHECK(LogRunPush(last, a, 1000));                                                         // the first
+    CHECK(!LogRunPush(last, "TBM:RUN|deadmines|running|48/253|laboratory|boss|pull|pulling 61961", 2000)); // note/phase
+    CHECK(!LogRunPush(last, "TBM:RUN|deadmines|running|48/253|laboratory|boss|pull|fighting", 3000));
+    CHECK(LogRunPush(last, "TBM:RUN|deadmines|running|49/253|laboratory|move|walk|-", 4000));   // the step
+    CHECK(LogRunPush(last, "TBM:RUN|deadmines|paused|49/253|laboratory|move|walk|stuck", 5000)); // the state
+    CHECK(LogRunPush(last, "TBM:RUN|deadmines|paused|49/253|laboratory|move|gather|x", 6000));   // into gather
+    CHECK(!LogRunPush(last, "TBM:RUN|deadmines|paused|49/253|laboratory|move|gather|y", 7000));
+    CHECK(LogRunPush(last, "TBM:RUN|deadmines|paused|49/253|laboratory|move|walk|z", 8000));     // out of gather
+    CHECK(!LogRunPush(last, "TBM:RUN|deadmines|paused|49/253|laboratory|move|walk|z2", 67999));
+    CHECK(LogRunPush(last, "TBM:RUN|deadmines|paused|49/253|laboratory|move|walk|z3", 68000));   // the 60 s trail
+    CHECK(LogRunPush(last, "TBM:ACTION_ERR|cmd focus|party|x|y", 68001));                         // not a push
+    RunPushLog wrap;
+    wrap.any = true;
+    wrap.state = "running";
+    wrap.step = "1/2";
+    wrap.phase = "walk";
+    wrap.loggedMs = 0xFFFFFF00u;
+    CHECK(!LogRunPush(wrap, "TBM:RUN|p|running|1/2|l|k|walk|n", 0x10u));                         // timer wrap
+    CHECK(QuietRunAck("TBM:ACTION_ACK|cmd focus|party|1|-"));
+    CHECK(QuietRunAck("TBM:ACTION_ACK|cmd pull|party|1|-"));
+    CHECK(!QuietRunAck("TBM:ACTION_ACK|cmd pullbackx|party|1|-"));
+    CHECK(!QuietRunAck("TBM:ACTION_ACK|cmd summon|party|1|-"));
+    CHECK(!QuietRunAck("TBM:ACTION_ACK|run status|party|48|deadmines"));
+    CHECK(!QuietRunAck("TBM:ACTION_ERR|cmd focus|party|x|y"));
+    CHECK(!QuietRunAck("TBM:ACTION_PENDING|cmd loot|party|1|-"));
+    CHECK(WipeLine("Maeevra", 48, 2) == "TortoiseBots: run wipe: Maeevra step 48 wipes=2");
+}
+
 int main()
 {
     TestSystemBindGate();
@@ -178,6 +211,7 @@ int main()
     TestBindRestoreTrace();
     TestParseArgs();
     TestLogLine();
+    TestLogCut();
     std::printf("system run policy: %d checks passed\n", checks);
     return 0;
 }

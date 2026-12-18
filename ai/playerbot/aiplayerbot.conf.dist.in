@@ -4139,6 +4139,16 @@ AiPlayerbot.TargetWorldTickMs = 100
 # the cast's age and whether the target evades). 0: nothing.
 # AiPlayerbot.PullCastProbe = 0
 
+# System run log cut (read every 10 s; telemetry register row 21, format agreed with
+# dungeon-groups.ps1). 1: of a console-owned run's replies that answer no console
+# command (its pushes and its own orders' answers), a TBM:RUN status push is logged
+# only when its state or step changed, or its phase went to or from "gather", or 60 s
+# after the lead's last logged one; the ACKs of the run's own cmd focus, move, attack,
+# pullback, rest, cc, pull, revive, loot and open are not logged; and each wipe logs
+# "run wipe: <Lead> step N wipes=K". Every ERR, PENDING and console answer stays.
+# 0 - off (Default)
+# AiPlayerbot.SystemRunLogCut = 0
+
 # Route end in air (T4c 2, read at load). 1: in a dungeon, a travel route whose target is more than 10 yd over the
 # floor under it, or over no floor (and is not in water), is refused before its end walks, which could never reach
 # it (five navmesh walks of 35-55 ms each; R119's 200-255 ms "formation station" turns). Logs "TortoiseBots: route
