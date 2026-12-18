@@ -117,6 +117,18 @@ inline uint32_t TravelLegWaitMs(uint32_t legMs, uint32_t moveWaitCapMs, bool sle
     return std::min(legMs, cap);
 }
 
+// AiPlayerbot.PoolRunBotsAwake (default 0). R108: run leads walking in a dungeon waited 10-12 s between turns (104
+// late-turn holds in 20 min at Deadmines steps 125-138; "AI turn is 2015 ms late (last ran 12015 ms ago)"). In an
+// instance the activity gate counts a bot as always active only while it has no walk path (enableMinimalMove), so a
+// walking lead falls to a scaled type, its turn runs minimal, and with no real player in wake range the scan made
+// it Passive: the 10 s cap. With the switch on, a bot bound to an active run (`heldByRun`) is never Passive for idling
+// or a travel leg; it keeps the Normal cap (3 s). A taxi flight still sleeps (`flying`). Asked only for a Passive
+// verdict, so the run lookup is one per would-be sleeper.
+inline bool RunBotStaysAwake(TurnSituation situation, bool switchOn, bool flying, bool heldByRun)
+{
+    return switchOn && situation == TurnSituation::Passive && !flying && heldByRun;
+}
+
 // A change of situation makes a bot due at once, so a fight, a death or a
 // real player walking up never waits out the old cap. Going passive is the
 // one change that does not: it is a reason to wait longer, and the bot's

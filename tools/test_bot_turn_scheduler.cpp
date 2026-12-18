@@ -443,8 +443,27 @@ static void TestOverloadedPoolStarvesNobody()
     CHECK(normalMax < 5000);
 }
 
+// R108: a walking run lead slept 10 s (Passive). PoolRunBotsAwake keeps a run-bound bot at the Normal cap; a taxi
+// flight, a bot not in a run, a non-passive verdict or the switch off are unchanged.
+static void TestRunBotsStayAwake()
+{
+    CHECK(RunBotStaysAwake(TurnSituation::Passive, true, false, true));
+    CHECK(!RunBotStaysAwake(TurnSituation::Passive, false, false, true)); // switch off
+    CHECK(!RunBotStaysAwake(TurnSituation::Passive, true, true, true));   // on a taxi: sleeps
+    CHECK(!RunBotStaysAwake(TurnSituation::Passive, true, false, false)); // not in a run
+    CHECK(!RunBotStaysAwake(TurnSituation::Normal, true, false, true));   // awake already
+    CHECK(!RunBotStaysAwake(TurnSituation::Combat, true, false, true));
+    TurnFacts facts;
+    facts.passive = true;
+    CHECK(TurnSituationFrom(facts) == TurnSituation::Passive);
+    facts.passive = false; // what the scan reads again with sleep not allowed
+    CHECK(TurnSituationFrom(facts) == TurnSituation::Normal);
+    CHECK(TurnMaxWaitMs(TurnSituation::Normal) == 3000);
+}
+
 int main()
 {
+    TestRunBotsStayAwake();
     TestRunBotsFirst();
     TestNextDueCapsTheAiDelay();
     TestAiCombatCountsAsCombat();

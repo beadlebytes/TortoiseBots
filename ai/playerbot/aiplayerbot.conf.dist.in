@@ -4035,6 +4035,12 @@ AiPlayerbot.TargetWorldTickMs = 100
 # 0: today's order.
 # AiPlayerbot.PoolRunBotsFirst = 0
 
+# Run bots awake (R108: walking run leads waited 10-12 s between turns, 104 late-turn holds in 20 min). In a dungeon
+# a walking bot's turn can run minimal, and with no real player near the pool let it sleep (the 10 s passive cap).
+# 1: a bot bound to an active dungeon run never gets the passive cap (taxi flights still sleep); it keeps the normal
+# 3 s cap. One "run bots awake:" line a minute while it acts. 0: as before.
+# AiPlayerbot.PoolRunBotsAwake = 0
+
 # Near teleport loop (R105: two lead bots stood "in teleport" for 15 min, their near teleport acked 8 times a second
 # and re-armed to their own spot each time). 40 acks in a row that land a bot where it stood, on one spot, each
 # within 2 s: one "near teleport loop:" line saying what could be re-arming it (transport, walk path, motion), the

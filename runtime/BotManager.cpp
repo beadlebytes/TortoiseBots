@@ -109,6 +109,35 @@ static bool NearTeleportLoopBreakOn()
     return on;
 }
 
+// AiPlayerbot.PoolRunBotsAwake (default 0; BotTurnScheduler.h RunBotStaysAwake): a bot bound to an active run never
+// gets the Passive turn cap. Read like the other pool switches, again every 10 s.
+static bool PoolRunBotsAwakeOn()
+{
+    static uint32_t readAt = 0;
+    static bool on = false;
+    uint32_t const now = WorldTimer::getMSTime();
+    if (readAt && WorldTimer::getMSTimeDiff(readAt, now) < 10000)
+        return on;
+    readAt = now ? now : 1;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("PoolRunBotsAwake"))
+        if (entry.first == "AiPlayerbot.PoolRunBotsAwake")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.PoolRunBotsAwake", "0");
+    on = !value.empty() && std::atoi(value.c_str()) != 0;
+    return on;
+}
+
+// The switch's minute line: passive verdicts of run-bound bots kept at the Normal cap, and the last such bot.
+struct RunAwakePerf
+{
+    uint32_t kept = 0;
+    std::string lastName;
+    uint32_t lineMs = 0;
+};
+static RunAwakePerf s_runAwake;
+
 // Per bot (registry key), the run of near acks on its own spot. World thread only (UpdateBots' bot visits).
 static std::unordered_map<uint32_t, TortoiseBots::NearTeleportLoop::State>& NearTeleportLoops()
 {
@@ -3020,6 +3049,7 @@ void BotManager::UpdateBots(uint32_t diff)
     uint32_t const turnNowMs = WorldTimer::getMSTime();
     bool const runFirst = PoolRunBotsFirstOn();
     bool const t4On = ParallelInstanceTurnsOn();
+    bool const runAwake = PoolRunBotsAwakeOn();
     uint32_t passiveBots = 0;
     uint32_t cruisingBots = 0;
     m_dueTurns.clear();
@@ -3035,9 +3065,18 @@ void BotManager::UpdateBots(uint32_t diff)
         // passive: nothing is known about who can see it.
         entry.passiveAllowed = passiveSleep && poolBot && poolBot->IsInWorld() &&
             !BotNearRealPlayer(poolBot, wakeSq);
+        TurnSituation situation = TurnSituationOf(poolBot, poolAi, entry.passiveAllowed);
+        // PoolRunBotsAwake: a run-bound bot is not let sleep (the Normal cap); asked only for a Passive verdict.
+        if (runAwake && situation == TurnSituation::Passive && poolBot &&
+            RunBotStaysAwake(situation, runAwake, poolBot->IsTaxiFlying(), RunReleaseHold::HeldByRun(poolBot)))
+        {
+            entry.passiveAllowed = false;
+            situation = TurnSituationOf(poolBot, poolAi, false);
+            ++s_runAwake.kept;
+            s_runAwake.lastName = poolBot->GetName();
+        }
         if (poolAi)
             poolAi->SetPoolSleepAllowed(entry.passiveAllowed);
-        TurnSituation const situation = TurnSituationOf(poolBot, poolAi, entry.passiveAllowed);
         if (situation != entry.turnSituation || entry.turnDueMs == 0)
         {
             // Going passive only lengthens the wait; every other change
@@ -3089,6 +3128,14 @@ void BotManager::UpdateBots(uint32_t diff)
             if (runFirst && poolBot && poolBot->IsInWorld())
                 m_dueTurns.back().runBound = RunReleaseHold::HeldByRun(poolBot);
         }
+    }
+    if (runAwake && (!s_runAwake.lineMs || WorldTimer::getMSTimeDiff(s_runAwake.lineMs, turnNowMs) >= 60000))
+    {
+        if (s_runAwake.lineMs && s_runAwake.kept)
+            sLog.outString("TortoiseBots: run bots awake: %u passive verdicts of run-bound bots kept at the normal "
+                "turn cap in the last minute (last: %s)", s_runAwake.kept, s_runAwake.lastName.c_str());
+        s_runAwake.kept = 0;
+        s_runAwake.lineMs = turnNowMs ? turnNowMs : 1;
     }
     OrderDueTurns(m_dueTurns, turnNowMs, runFirst);
 
