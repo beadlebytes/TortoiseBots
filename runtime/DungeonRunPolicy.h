@@ -3171,6 +3171,13 @@ struct Run
     bool pullBudgetDied = false;
     bool pullBudgetWiped = false;
     std::string pullBudgetNote;
+    // A peel pull went out since the last fight ended: only such a fight grows the budget (a patrol or walk fight
+    // proves nothing; its deaths cut all the same; wow's review of 4ec755083).
+    bool pullBudgetPullSent = false;
+    // The peel's pick whose pull has not gone out yet (PullUnit held it: the shot stand, its walk, the stand
+    // discipline). Kept while it stays pullable and within the budget (or still the smallest pull), so an estimate a
+    // passing patrol shifts does not flip the stand walk between units. Cleared when the order goes out and by ResetStep.
+    std::uint64_t peelPick = 0;
     bool nearWiped = false;
     // The near-wipe stop: one mark per wipe event (a near wipe, a wipe, the revive after either: the event latch
     // holds until the party is below the wipe level). A resume clears the marks.
@@ -3759,6 +3766,7 @@ inline void ResetStragglerPull(Run& r); // defined below (the straggler pull)
 inline void ResetStep(Run& r)
 {
     r.reviveJoinOrder.clear();
+    r.peelPick = 0;
     ++r.stepPass;
     r.aheadNotedStep = static_cast<std::size_t>(-1); // a step entered again notes its walk again
     EnterPhase(r, Phase::Begin);
@@ -15752,11 +15760,13 @@ inline void PullBudgetTick(Run& r, const Facts& f)
     if (!r.pullBudgetFight)
         return;
     r.pullBudgetFight = false;
+    bool const pulled = r.pullBudgetPullSent;
+    r.pullBudgetPullSent = false;
     if (r.pullBudgetWiped)
         SetPullBudget(r, 1, "a wipe");
     else if (r.pullBudgetDied)
         SetPullBudget(r, std::max<std::uint32_t>(1, r.pullBudget / 2), "a death in the fight");
-    else if (++r.cleanPulls >= kCleanPullsToGrow)
+    else if (pulled && ++r.cleanPulls >= kCleanPullsToGrow)
     {
         std::uint32_t const ceiling = PullBudgetCeiling(f);
         if (r.pullBudget < ceiling)
@@ -15812,6 +15822,21 @@ inline const UnitFact* PickPeel(const Run& r, const Facts& f, std::string& note)
             bestIn = in;
         }
     }
+    // The pick held from an earlier tick stays while it is still pullable and within the budget, or no bigger than
+    // this tick's best.
+    if (best && r.peelPick && r.peelPick != best->guid)
+        for (const UnitFact& u : f.units)
+        {
+            if (u.guid != r.peelPick || !Pullable(r, u) || (cc && u.guid == cc->guid) || r.ccSent.count(u.guid))
+                continue;
+            std::uint32_t const bodies = PeelBodies(f, u);
+            if (bodies && (bodies <= budget || bodies <= bestBodies))
+            {
+                best = &u;
+                bestBodies = bodies;
+                bestIn = bodies <= budget;
+            }
+        }
     if (best)
         note = "peel: " + std::to_string(best->entry) + " brings " + std::to_string(bestBodies) +
             (bestBodies == 1 ? " body" : " bodies") + (bestIn ? " (budget " : ", over the budget of ") +
@@ -16090,8 +16115,11 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         }
         std::size_t const sentBefore = r.ccSent.size();
         PullUnit(r, f, *pick, order, ccPick.unit, false, dt);
+        if (!peelNote.empty())
+            r.peelPick = order.empty() ? pick->guid : 0;
         if (!peelNote.empty() && !order.empty())
         {
+            r.pullBudgetPullSent = true;
             r.note += "; " + peelNote;
             if (!r.pullBudgetNote.empty())
             {

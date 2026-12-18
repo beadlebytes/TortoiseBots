@@ -10382,6 +10382,9 @@ void ReadPullJoiners(Player* lead, std::vector<Player*> const& bots, ai::PlanSte
     // stand and the fight point wake a pack, and every member calls within ringYd for kAggroRingHops
     // hops, so the read reaches that much further.
     bool const walkRing = sPlayerbotAIConfig.dungeonRunAggroWalkRing && sPlayerbotAIConfig.dungeonRunAggroEstimate;
+    // Read for the peel alone (the estimate's rest off): the plain estimate is cached per row too, as the ring is
+    // (a raycast per mob in reach for every unit, every tick, otherwise; wow's review of 4ec755083).
+    bool const cached = walkRing || !f.joinerCeiling;
     float const ringYd = walkRing ? sPlayerbotAIConfig.dungeonRunAggroRingYd : 0.0f;
     std::list<Unit*> found;
     HostileCreaturesAround(lead, std::min(toPoint + step.radius + kAggroScanYd + ringYd * ai::kAggroRingHops,
@@ -10460,7 +10463,7 @@ void ReadPullJoiners(Player* lead, std::vector<Player*> const& bots, ai::PlanSte
         // A unit that already had its rest this step is not judged again (its raycasts are saved).
         if (held.count(unit.guid))
             continue;
-        if (walkRing)
+        if (cached)
         {
             // One estimate a row (spec A7): a unit read on an earlier tick of this row is refilled from
             // the cache, not pathfound, raycast and estimated again every tick.
@@ -10550,9 +10553,10 @@ void ReadPullJoiners(Player* lead, std::vector<Player*> const& bots, ai::PlanSte
             ai::JoinersOverCeiling(estimate, ceiling);
             unit.joiners = estimate.joiners;
             unit.joinersPatrol = estimate.patrolIsTheCause;
+            unit.estBodies = estimate.joiners + 1; // the cache's count (the refill puts joiners = bodies - 1 back)
         }
         unit.estBodiesElite = estimate.bodiesElite;
-        if (walkRing)
+        if (cached)
         {
             TortoiseBots::DungeonRun::PullUnitEstimate& store = estimates.At(stepIndex, stepPass, unit.guid);
             store.read = true;

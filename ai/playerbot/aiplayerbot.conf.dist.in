@@ -2524,7 +2524,11 @@ AiPlayerbot.DungeonRunAggroCeiling = 6
 # DungeonRunAggroEstimate off), within a run-wide pull budget. The budget starts at 2 (1 for a party 2+ levels under
 # the pack), grows by 1 after 3 fights in a row with nobody dead, halves on a death and drops to 1 on a wipe. Below
 # level 30 it stays at 2 unless the party is 5+ levels over the pack. Every change is on the run note
-# ("pull budget N -> M: why").
+# ("pull budget N -> M: why"). The budget orders the picks; it does not hold a pull: with every unit over it, the
+# smallest pull goes. Only fights a peel pull started grow it; any fight's deaths cut it.
+# The peel also turns on two readers of the joiner estimate that were off with DungeonRunAggroEstimate = 0: the
+# automatic crowd control counts the estimate's elite bodies (DungeonRunAutoCc), and the big-pack walk gate holds a
+# walk past a pack its estimate says brings many. Read A/B runs with that in mind.
 # 0 - off, the pull step's pick as before (Default)
 # 1 - on
 AiPlayerbot.DungeonRunPeel = 0

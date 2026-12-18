@@ -149,8 +149,9 @@ static void TestBudgetStartAndCeiling()
 }
 
 // One fight: in combat, then out.
-static void Fight(Run& r, Facts f, std::uint32_t dead = 0, bool wipe = false)
+static void Fight(Run& r, Facts f, std::uint32_t dead = 0, bool wipe = false, bool pulled = true)
 {
+    r.pullBudgetPullSent = pulled;
     f.anyInCombat = true;
     f.dead = wipe ? f.total : dead;
     f.alive = f.total - f.dead;
@@ -192,6 +193,15 @@ static void TestBudgetGrowsAndShrinks()
     for (int i = 0; i < 12; ++i)
         Fight(l, low);
     CHECK(l.pullBudget == 2);
+    // A fight no peel pull started (a patrol, a walk attacker): no growth; a death in it still halves.
+    Run p;
+    p.pullBudget = 1;
+    for (int i = 0; i < 6; ++i)
+        Fight(p, low, 0, false, false);
+    CHECK(p.pullBudget == 1 && p.cleanPulls == 0);
+    p.pullBudget = 2;
+    Fight(p, low, 1, false, false);
+    CHECK(p.pullBudget == 1);
     // The peel off: nothing changes.
     Facts offF = low;
     offF.peel = false;
@@ -201,8 +211,27 @@ static void TestBudgetGrowsAndShrinks()
     CHECK(o.pullBudget == 2);
 }
 
+// The pick held while its pull has not gone out: a shifted estimate does not flip it while it stays within the budget.
+static void TestHeldPickStays()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(40, {598})};
+    Run r = Start(&plan);
+    r.pullBudget = 2;
+    Facts f = Party();
+    f.units = {Unit(81, 598, 30, 1), Unit(82, 598, 40, 0)};
+    r.peelPick = 81;
+    std::string note;
+    CHECK(PickPeel(r, f, note)->guid == 81); // 2 bodies, within the budget: kept over the 1-body unit
+    f.units[0].joiners = 3;                  // a patrol walked up to it: 4 bodies, over
+    CHECK(PickPeel(r, f, note)->guid == 82);
+    r.peelPick = 0;
+    CHECK(PickPeel(r, f, note)->guid == 82);
+}
+
 int main()
 {
+    TestHeldPickStays();
     TestPeelTakesTheSmallestPull();
     TestWithinTheBudgetTheUsualOrder();
     TestAllOverTheBudgetTakesTheSmallest();
