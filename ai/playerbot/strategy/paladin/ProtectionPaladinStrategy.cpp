@@ -71,7 +71,17 @@ void ProtectionPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& trig
         "prot seal of wisdom",
         NextAction::array(0, new NextAction("seal of wisdom", ACTION_NORMAL + 4), NULL)));
 
-    // Only with AiPlayerbot.ProtPaladinSealBalance (the trigger is off otherwise).
+    // Only with AiPlayerbot.ProtPaladinSealBalance (the triggers are off otherwise). A Judgement spends the seal: the
+    // empty slot is refilled first, above the shield and the strikes (Jeff 2026-12-17).
+    triggers.push_back(new TriggerNode(
+        "prot seal refill righteousness",
+        NextAction::array(0, new NextAction("seal of righteousness", ACTION_HIGH + 5), NULL)));
+    triggers.push_back(new TriggerNode(
+        "prot seal refill light",
+        NextAction::array(0, new NextAction("seal of light", ACTION_HIGH + 5), NULL)));
+    triggers.push_back(new TriggerNode(
+        "prot seal refill wisdom",
+        NextAction::array(0, new NextAction("seal of wisdom", ACTION_HIGH + 5), NULL)));
     triggers.push_back(new TriggerNode(
         "prot seal of light",
         NextAction::array(0, new NextAction("seal of light", ACTION_NORMAL + 4), NULL)));

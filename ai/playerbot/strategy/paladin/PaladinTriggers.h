@@ -89,16 +89,20 @@ namespace ai
     class ProtPaladinSealTrigger : public Trigger
     {
     public:
-        ProtPaladinSealTrigger(PlayerbotAI* ai, std::string const& name, bool wisdom, bool light = false)
-            : Trigger(ai, name, 1), wisdom(wisdom), light(light) {}
+        // `refill` (ProtPaladinSealBalance only): fires only into an empty seal slot (a Judgement spends the seal), on
+        // a high-priority row; the plain trigger then only swaps a seal that is up.
+        ProtPaladinSealTrigger(PlayerbotAI* ai, std::string const& name, bool wisdom, bool light = false, bool refill = false)
+            : Trigger(ai, name, 1), wisdom(wisdom), light(light), refill(refill) {}
         bool IsActive() override;
 
     private:
         bool BalancedIsActive();
         bool wisdom;
         bool light;
+        bool refill;
         // The balanced seal (AiPlayerbot.ProtPaladinSealBalance): the fight's start and the last seal change seen.
         uint32 combatStartMs = 0;
+        uint32 lastEvalMs = 0;
         uint32 sealChangeMs = 0;
         uint8 lastSeal = 3; // ProtPaladinSeal::None
     };

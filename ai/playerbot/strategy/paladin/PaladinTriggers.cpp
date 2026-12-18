@@ -202,8 +202,11 @@ bool ProtPaladinSealTrigger::BalancedIsActive()
         combatStartMs = 0;
         return false;
     }
-    if (!combatStartMs)
+    // A combat trigger is not evaluated out of combat, so a gap since the last evaluation marks a new fight (wow's
+    // review of ac8243ccd: the first fight's start stayed, and every later fight skipped the opening).
+    if (!combatStartMs || !lastEvalMs || WorldTimer::getMSTimeDiff(lastEvalMs, now) >= 3000)
         combatStartMs = now;
+    lastEvalMs = now;
     ProtPaladinSeal current = ProtPaladinSeal::None;
     if (ai->HasAura("seal of wisdom", bot))
         current = ProtPaladinSeal::Wisdom;
@@ -256,9 +259,16 @@ bool ProtPaladinSealTrigger::BalancedIsActive()
     ProtPaladinSeal const mine = wisdom ? ProtPaladinSeal::Wisdom : light ? ProtPaladinSeal::Light : ProtPaladinSeal::Righteousness;
     if (wanted != mine)
         return false;
+    bool const otherSealUp = current == ProtPaladinSeal::None &&
+        ai->HasAnyAuraOf(bot, "seal of justice", "seal of command", NULL);
+    // An empty slot (a Judgement spent the seal): the refill row casts at once, whatever the reseal pacing.
+    if (refill)
+        return current == ProtPaladinSeal::None && !otherSealUp;
+    if (current == ProtPaladinSeal::None && !otherSealUp)
+        return false; // the refill row's
     // Seal of Justice or Command up: the slot is not empty, so the reseal waits like any swap.
     uint32 const sinceChange = WorldTimer::getMSTimeDiff(sealChangeMs, now);
-    if (current == ProtPaladinSeal::None && ai->HasAnyAuraOf(bot, "seal of justice", "seal of command", NULL))
+    if (otherSealUp)
         return sinceChange >= kProtSealResealMs;
     return ProtPaladinResealNow(wanted, current, sinceChange);
 }
@@ -268,7 +278,7 @@ bool ProtPaladinSealTrigger::IsActive()
     using namespace TortoiseBots;
     if (sPlayerbotAIConfig.protPaladinSealBalance)
         return BalancedIsActive();
-    if (light)
+    if (light || refill)
         return false;
     if (!AI_VALUE2(bool, "combat", "self target"))
         return false;
