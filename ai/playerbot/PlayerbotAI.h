@@ -910,6 +910,7 @@ public:
         uint32 time = 0;
         uint32 entry = 0;       // creature entry, 0 for players and the environment
         float healthPct = 100.0f; // killer's health at the killing blow (deaths.csv fight-back proxy)
+        uint64 guid = 0;          // the killer's raw guid (R1b: the run's death lines name the very unit)
     };
     // Live attacker snapshot for the deaths.csv 'adds' column: sampled from
     // bot->GetAttackers() while fighting (NoteFightAttackers, throttled),
@@ -1024,6 +1025,10 @@ public:
     uint32 avoidPlayerKillerMs_ = 0;
     void SetLastKiller(Unit* killer);
     const LastKillerInfo& GetLastKiller() const { return lastKiller_; }
+    // R1b: the killer of the bot's current death. OnDeath clears lastKiller_ on the bot's own next update, which often
+    // came before the run tick that logs the death (R119: 160 of the run death lines said "killed by unknown"); the
+    // copy taken there lives until the bot is alive again.
+    const LastKillerInfo& GetDeathKiller() const { return lastKiller_.time ? lastKiller_ : deathKiller_; }
     void ClearLastKiller() { lastKiller_ = LastKillerInfo(); lastDamager_ = LastKillerInfo(); }
     // Last non-self damager, fed by the UNITHOOK_ON_DAMAGE hook: the death
     // hook alone cannot name the killer when the core self-kills (Spirit of
@@ -1273,6 +1278,7 @@ protected:
     ai::Event lastEvent;
     SpellCastResult lastCastCheckFail = SPELL_CAST_OK;
     LastKillerInfo lastKiller_;
+    LastKillerInfo deathKiller_; // lastKiller_ as OnDeath found it, kept until the bot is alive again (GetDeathKiller)
     LastKillerInfo lastDamager_; // last non-self damager (UNITHOOK_ON_DAMAGE); SoR fallback for SetLastKiller
     bool deathHandled_ = false; // this death was logged and counted; cleared when the bot is seen alive again
     ai::PullJoinWindow pullWindow_; // see StartPullWindow

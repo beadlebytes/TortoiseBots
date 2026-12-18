@@ -2125,6 +2125,7 @@ void PlayerbotAI::NoteDamager(Unit* damager)
     lastDamager_.time = WorldTimer::getMSTime();
     lastDamager_.entry = damager->IsCreature() ? damager->GetEntry() : 0;
     lastDamager_.healthPct = damager->GetHealthPercent();
+    lastDamager_.guid = damager->GetObjectGuid().GetRawValue();
 }
 
 void PlayerbotAI::SetLastKiller(Unit* killer)
@@ -2151,9 +2152,11 @@ void PlayerbotAI::SetLastKiller(Unit* killer)
         lastKiller_.level = 0;
         lastKiller_.isEnvironment = true;
         lastKiller_.entry = 0;
+        lastKiller_.guid = 0;
     }
     else
     {
+        lastKiller_.guid = killer->GetObjectGuid().GetRawValue();
         lastKiller_.name = killer->GetName();
         lastKiller_.level = killer->GetLevel();
         lastKiller_.isEnvironment = false;
@@ -2594,6 +2597,7 @@ void PlayerbotAI::OnDeath()
             }
         }
 
+        deathKiller_ = lastKiller_; // R1b: the run's death line reads it after this clear (GetDeathKiller)
         ClearLastKiller();
         deathAttackers_.clear();
         deathAttackersMs_ = 0;
@@ -2618,6 +2622,7 @@ void PlayerbotAI::OnResurrected()
     if (sServerFacade.IsAlive(bot))
     {
         deathHandled_ = false; // alive again: the next death is a new one
+        deathKiller_ = LastKillerInfo();
         // 60 s full-rate scan grace after revive (spawn-camp guard): the revive
         // lands at 50% HP on the death spot and re-dies fast live, so the first
         // minute runs the full scan. Teleport grace stays 15 s (HandleTeleportAck).
