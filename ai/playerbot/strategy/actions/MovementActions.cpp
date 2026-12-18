@@ -1,6 +1,7 @@
 
 #include "playerbot/GroupMembers.h"
 #include "playerbot/TurnProfile.h"
+#include "playerbot/RunTuningConfig.h"
 #include "playerbot/TaxiRouteGuard.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/PerformanceMonitor.h"
@@ -5227,8 +5228,8 @@ bool AvoidAoeAction::Execute(Event& event)
 bool AvoidAoeAction::AvoidIncomingGroundCast(float& outRadius, WorldPosition& outCenter)
 {
     // A creature's ground cast (Flamestrike) whose circle covers the bot: step out while the cast bar runs, before
-    // the first hit and the burn (AiPlayerbot.AvoidAoePredict).
-    if (!sPlayerbotAIConfig.avoidAoePredict)
+    // the first hit and the burn (AiPlayerbot.AvoidAoePredict; the bot's run tuning, RunTuningFor).
+    if (!TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue()).avoidAoePredict)
         return false;
     AoeHazardCircle circle;
     if (!FindIncomingGroundCast(ai, bot, circle))
@@ -5480,7 +5481,7 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
     // ground the group stands on and has cleared. None near: no rule.
     bool partySide = false;
     float partyX = 0.0f, partyY = 0.0f;
-    if (sPlayerbotAIConfig.avoidAoePartySide)
+    if (TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue()).avoidAoePartySide)
     {
         if (Group* const group = bot->GetGroup())
         {

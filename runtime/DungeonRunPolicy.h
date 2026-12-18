@@ -61,6 +61,7 @@
 #include "../ai/playerbot/policy/combat/RangedApproachPolicy.h"
 #include "../ai/playerbot/policy/dungeon/ReturnHoldPolicy.h"
 #include "CcOrderFamily.h"
+#include "RunTuning.h"
 #include "GossipOrderPolicy.h"
 #include "InstanceLimitText.h"
 #include "RemoteCommanderTasks.h"
@@ -621,16 +622,16 @@ constexpr std::uint32_t kPatrolWaitMs = 60000;    // ... waited for this long at
 // the patrolling golem 2582923 walks a ~150 yd loop, and a 60 s wait called step 126 cleared with it 72 yd away).
 constexpr std::uint32_t kPatrolWaitMaxMs = 180000;
 
-// The patroller wait's cap for a row: its timeout_s when shorter than kPatrolWaitMs; with `fromRow` also when longer,
-// up to kPatrolWaitMaxMs; else kPatrolWaitMs.
-inline std::uint32_t PatrolWaitCapMs(std::uint32_t timeoutS, bool fromRow)
+// The patroller wait's cap for a row: its timeout_s when shorter than `baseMs` (kPatrolWaitMs, or the run's own:
+// Facts::patrolWaitCapMs); with `fromRow` also when longer, up to kPatrolWaitMaxMs; else `baseMs`.
+inline std::uint32_t PatrolWaitCapMs(std::uint32_t timeoutS, bool fromRow, std::uint32_t baseMs = kPatrolWaitMs)
 {
     std::uint32_t const rowMs = timeoutS * 1000u;
     if (!timeoutS)
-        return kPatrolWaitMs;
-    if (rowMs < kPatrolWaitMs)
+        return baseMs;
+    if (rowMs < baseMs)
         return rowMs;
-    return fromRow ? (rowMs < kPatrolWaitMaxMs ? rowMs : kPatrolWaitMaxMs) : kPatrolWaitMs;
+    return fromRow ? (rowMs < kPatrolWaitMaxMs ? rowMs : kPatrolWaitMaxMs) : baseMs;
 }
 constexpr float kPatrolSeeYd = 30.0f;             // the glue reads patrollers of the step's entries this far outside its radius
 // The straggler pull (AiPlayerbot.DungeonRunStragglerPull): a pack unit or a patrol the step waits for that did not
@@ -1999,6 +2000,20 @@ struct Facts
     // up, or for an over-levelled party (AiPlayerbot.DungeonRunPullBudgetMax).
     bool peel = false;
     std::uint32_t pullBudgetMax = 4;
+    // The run's own tuning (runtime/RunTuning.h, the training ground's genome): the glue copies them from the run's
+    // slot (ReadRunFacts). The defaults are the constants they replace (kPullBudgetStart, kPullBudgetLowCap,
+    // kCleanPullsToGrow, kPatrolClearYd, kPatrolClearWaitMs, kPatrolWaitMs, kLosStandPastYd, kLosStandMinUnitYd,
+    // kLosStandMaxWalkYd; tools/test_dungeon_run_policy.cpp TestTuningDefaults holds them equal), so a Facts that sets
+    // none of them behaves as before.
+    std::uint32_t pullBudgetStart = 2;
+    std::uint32_t pullBudgetLowCap = 2;
+    std::uint32_t cleanPullsToGrow = 3;
+    float patrolClearYd = 30.0f;
+    std::uint32_t patrolClearWaitMs = 90000;
+    std::uint32_t patrolWaitCapMs = 60000; // the patroller wait's base cap (PatrolWaitCapMs)
+    float losStandPastYd = 5.0f;
+    float losStandMinUnitYd = 12.0f;
+    float losStandMaxWalkYd = 35.0f;
     // The patrol clear (AiPlayerbot.DungeonRunPatrolClear, PatrolClearHolder): plain pull rows read standPatrols too.
     bool patrolClear = false;
     // AiPlayerbot.DungeonRunAggroWalkRing: the ring estimate (ai::EstimateAggroRing) judges the units by
@@ -2938,6 +2953,10 @@ struct Run
     // never changed by the run). Above 1.0 the glue gives the party's bots and pets this rate while the run walks
     // (SpeedRateNow); 1.0, every clear, touches nothing. The status line and the done note say it (SpeedLabel).
     float testSpeed = 1.0f;
+    // The genome the run runs (`.bot run ... start <plan> tune=<id>`, the training ground; set by the glue next to
+    // Start, never changed by the run): 0 for none (the config's tuning). The status line and the done note name it
+    // (GenomeLabel), so every result is tied to its genome.
+    std::uint32_t genomeId = 0;
     // The stop the start asked for (`.bot run start ... until boss|step N|leg X`): the step it stops before (-1: no
     // until), the clause as typed ("until boss"), and whether the stop happened (StopAtUntil; NextStep returns at once
     // once it did). The glue resolves it with ResolveUntilStep, never the run.
@@ -4135,14 +4154,19 @@ inline std::string UntilLabel(const Run& r)
         return std::string();
     return r.untilText + " (step " + std::to_string(r.untilStep + 1) + ")";
 }
-// StatusLine's trailing label field: the test speed and the until clause, "; "-joined; "" for neither.
+// The genome for the status line and the done note: "genome 7"; "" for none.
+inline std::string GenomeLabel(const Run& r)
+{
+    return r.genomeId ? "genome " + std::to_string(r.genomeId) : std::string();
+}
+// StatusLine's trailing label field: the genome, the test speed and the until clause, "; "-joined; "" for none.
 inline std::string TrailLabel(const Run& r)
 {
-    std::string const speed = SpeedLabel(r);
-    std::string const until = UntilLabel(r);
-    if (speed.empty())
-        return until;
-    return until.empty() ? speed : speed + "; " + until;
+    std::string out = GenomeLabel(r);
+    for (std::string const& part : {SpeedLabel(r), UntilLabel(r)})
+        if (!part.empty())
+            out += (out.empty() ? "" : "; ") + part;
+    return out;
 }
 // Forward: the item-need gates (spec item-leg-skip C2/C2b, defined beside
 // PausePlayer, past NextStep) for the reports above.
@@ -4196,6 +4220,9 @@ inline std::string DoneNote(const Run& r)
     std::string const speed = SpeedLabel(r);
     if (!speed.empty())
         all = all.empty() ? speed : speed + "; " + all;
+    std::string const genome = GenomeLabel(r);
+    if (!genome.empty())
+        all = all.empty() ? genome : genome + "; " + all;
     std::string const bosses = UnclearedBosses(r);
     std::string const named = bosses.empty() ? std::string() : "boss skipped, not seen killed: " + bosses;
     std::string const done = all.empty() ? named : named.empty() ? all : all + "; " + named;
@@ -8480,6 +8507,39 @@ inline bool Rested(const Facts& f, const RestLines& l)
 // Uldaman pulls 17 and 61) or the party is under the light end lines.
 constexpr std::size_t kRestLookaheadSteps = 8;
 constexpr RestLines kLightRestLines{60, 35, 25, 75, 60, 45};
+
+// The full rest lines of a run's tuning (RunTuning's rest fields; the defaults are RestLines' own).
+inline RestLines RestLinesOf(const RunTuning& t)
+{
+    RestLines l;
+    l.startHealth = t.restStartHealth;
+    l.endHealth = t.restEndHealth;
+    l.startHealerMana = t.restStartHealerMana;
+    l.endHealerMana = t.restEndHealerMana;
+    l.startMana = t.restStartMana;
+    l.endMana = t.restEndMana;
+    return l;
+}
+
+// The run leader's fields of a run's tuning into its Facts (ReadRunFacts, each tick): the switches the glue read from
+// the config before, and the constants that became Facts fields. A default RunTuning gives the Facts defaults.
+inline void ApplyRunTuning(Facts& f, const RunTuning& t)
+{
+    f.peel = t.peel != 0;
+    f.pullBudgetMax = t.pullBudgetMax;
+    f.pullBudgetStart = t.pullBudgetStart;
+    f.pullBudgetLowCap = t.pullBudgetLowCap;
+    f.cleanPullsToGrow = t.cleanPullsToGrow;
+    f.patrolClear = t.patrolClear != 0;
+    f.patrolClearYd = static_cast<float>(t.patrolClearYd);
+    f.patrolClearWaitMs = t.patrolClearWaitS * 1000u;
+    f.patrolWaitCapMs = t.patrolWaitS * 1000u;
+    f.losPull = t.losPull != 0;
+    f.losStandPastYd = static_cast<float>(t.losStandPastYd);
+    f.losStandMinUnitYd = static_cast<float>(t.losStandMinUnitYd);
+    f.losStandMaxWalkYd = static_cast<float>(t.losStandMaxWalkYd);
+    f.lightRest = t.lightRest != 0;
+}
 
 inline RestLines LightLines(const RestLines& full)
 {
@@ -15416,7 +15476,7 @@ inline bool WaitForPatroller(Run& r, const Facts& f, const PlanStep& s, std::uin
     }
     if (!p)
         return false;
-    std::uint32_t const capMs = PatrolWaitCapMs(s.timeoutS, f.patrolWaitFromRow);
+    std::uint32_t const capMs = PatrolWaitCapMs(s.timeoutS, f.patrolWaitFromRow, f.patrolWaitCapMs);
     std::string const what = std::to_string(p->entry) + " " + GuidArg(p->guid);
     if (r.patrolWaitMs >= capMs)
     {
@@ -15452,7 +15512,7 @@ inline bool WaitForPatroller(Run& r, const Facts& f, const PlanStep& s, std::uin
     // The wait past kPatrolWaitMs (a longer row, AiPlayerbot.DungeonRunPatrolWaitFromRow) is the step's work, not
     // idling: it is refunded from the step's idle clock (kStepIdleCapMs 300 s), as the other waits are, so a 170 s wait
     // never pauses the step. The first 60 s count as before (the key off is unchanged); the wait stays bounded by capMs.
-    if (r.patrolWaitMs >= kPatrolWaitMs)
+    if (r.patrolWaitMs >= f.patrolWaitCapMs)
         r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
     r.patrolWaitMs += dt;
     r.note = "waiting for the patroller " + what + (f.packClearMarginYd > 0.0f && p->spawnOwned
@@ -15996,8 +16056,8 @@ inline std::uint32_t PullBudgetCeiling(const Facts& f)
     PullBudgetLevels(f, partyLow, unitHigh);
     bool const over = partyLow && unitHigh && partyLow >= unitHigh + kPullBudgetOverLevels;
     if ((partyLow && partyLow >= kPullBudgetTrustLevel) || over)
-        return std::max(kPullBudgetLowCap, f.pullBudgetMax);
-    return kPullBudgetLowCap;
+        return std::max(f.pullBudgetLowCap, f.pullBudgetMax);
+    return f.pullBudgetLowCap;
 }
 
 inline void SetPullBudget(Run& r, std::uint32_t budget, const std::string& why)
@@ -16017,7 +16077,7 @@ inline void PullBudgetStart(Run& r, const Facts& f)
     std::uint32_t partyLow = 0, unitHigh = 0;
     PullBudgetLevels(f, partyLow, unitHigh);
     bool const under = partyLow && unitHigh && partyLow + kPullBudgetUnderLevels <= unitHigh;
-    SetPullBudget(r, under ? 1 : std::min(kPullBudgetStart, PullBudgetCeiling(f)),
+    SetPullBudget(r, under ? 1 : std::min(f.pullBudgetStart, PullBudgetCeiling(f)),
         under ? "the party (level " + std::to_string(partyLow) + ") is under the pack's level " +
                 std::to_string(unitHigh) : "the run starts");
 }
@@ -16051,13 +16111,13 @@ inline void PullBudgetTick(Run& r, const Facts& f)
         SetPullBudget(r, 1, "a wipe");
     else if (r.pullBudgetDied)
         SetPullBudget(r, std::max<std::uint32_t>(1, r.pullBudget / 2), "a death in the fight");
-    else if (pulled && ++r.cleanPulls >= kCleanPullsToGrow)
+    else if (pulled && ++r.cleanPulls >= f.cleanPullsToGrow)
     {
         std::uint32_t const ceiling = PullBudgetCeiling(f);
         if (r.pullBudget < ceiling)
-            SetPullBudget(r, r.pullBudget + 1, std::to_string(kCleanPullsToGrow) + " clean fights");
+            SetPullBudget(r, r.pullBudget + 1, std::to_string(f.cleanPullsToGrow) + " clean fights");
         else
-            r.cleanPulls = kCleanPullsToGrow; // at the ceiling: stays earned
+            r.cleanPulls = f.cleanPullsToGrow; // at the ceiling: stays earned
     }
 }
 
@@ -16140,6 +16200,12 @@ constexpr float kPatrolClearYd = 30.0f;
 // and came back into the fight (joiners 3, the tank dead in 23 s). A patrol turns round; one yard past the hold
 // distance is not past the pull.
 constexpr float kPatrolClearReleaseYd = 40.0f;
+// The release distance for a run: its own hold distance (Facts::patrolClearYd) plus the margin between the two
+// constants. 40 yd with the default.
+inline float PatrolClearReleaseYd(const Facts& f)
+{
+    return f.patrolClearYd + (kPatrolClearReleaseYd - kPatrolClearYd);
+}
 // ... at most this long a step (cumulative), about one Deadmines patrol loop; then the pull goes as before.
 constexpr std::uint32_t kPatrolClearWaitMs = 90000;
 // ... and the glue's patrol read reaches at most this far from the lead bot (the farthest unit of the row + kPatrolClearYd).
@@ -16373,12 +16439,13 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             float yd = 0.0f;
             // The release margin: a step that has waited lets its pull go only past kPatrolClearReleaseYd.
             bool const waited = r.patrolClearMs > 0;
-            float const clearYd = waited ? kPatrolClearReleaseYd : kPatrolClearYd;
+            float const releaseYd = PatrolClearReleaseYd(f);
+            float const clearYd = waited ? releaseYd : f.patrolClearYd;
             const UnitFact* nearest = nullptr;
             float nearestYd = 0.0f;
             if (const UnitFact* holder = PatrolClearHolder(r, f, *pick, yd, clearYd, &nearest, &nearestYd))
             {
-                if (r.patrolClearMs < kPatrolClearWaitMs)
+                if (r.patrolClearMs < f.patrolClearWaitMs)
                 {
                     r.patrolClearMs += dt;
                     r.standPullShotGuid = 0; // the pull never went out
@@ -16386,12 +16453,12 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                         r.peelPick = pick->guid; // the peel's pick waits with it
                     r.note = "waiting for the patrol " + std::to_string(holder->entry) + " to walk past (" + Num(yd) +
                         " yd from " + std::to_string(pick->entry) + " or its way; " +
-                        std::to_string(r.patrolClearMs / 1000) + " of " + std::to_string(kPatrolClearWaitMs / 1000) +
-                        " s; clear at " + Num(kPatrolClearReleaseYd) + " yd)";
+                        std::to_string(r.patrolClearMs / 1000) + " of " + std::to_string(f.patrolClearWaitMs / 1000) +
+                        " s; clear at " + Num(releaseYd) + " yd)";
                     r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
                     return;
                 }
-                patrolNote = "patrol clear: waited " + std::to_string(kPatrolClearWaitMs / 1000) + " s, the patrol " +
+                patrolNote = "patrol clear: waited " + std::to_string(f.patrolClearWaitMs / 1000) + " s, the patrol " +
                     std::to_string(holder->entry) + " is still " + Num(yd) + " yd from the pull";
             }
             // The wait ended because the patrol walked clear: say how far off it is now, so a round can tell a
@@ -16401,7 +16468,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                     (nearest ? "the patrol " + std::to_string(nearest->entry) + " walked clear, now " + Num(nearestYd) +
                             " yd from the pull"
                         : std::string("no patrol in the read any more")) +
-                    " (clear at " + Num(kPatrolClearReleaseYd) + " yd)";
+                    " (clear at " + Num(releaseYd) + " yd)";
         }
         // The aggro estimate (off at joinerCeiling 0): more joiners than the
         // ceiling and the party not rested yet waits once per unit, on the

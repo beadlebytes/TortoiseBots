@@ -31,6 +31,7 @@
 #include "../../runtime/AltBotPolicy.h"
 #include "../../runtime/AltBotService.h"
 #include "../../runtime/RunTrace.h"
+#include "RunTuningConfig.h"
 #include "../../runtime/WhyTrace.h"
 #include "../../runtime/BotActivityLease.h"
 #include "../../runtime/HireLifecycle.h"
@@ -1704,7 +1705,12 @@ void PlayerbotAI::StartFightStartHold()
     const char* skip = ai::FightStartHoldSkipReason(facts);
     if (skip == nullptr)
     {
-        StartPullWindow(ai::kFightStartHoldSeconds, true, ai::kFightStartMinSeconds, true);
+        // The hold's seconds: the bot's run tuning (its genome's while bound, else kFightStartHoldSeconds and
+        // kFightStartMinSeconds), the minimum kept below the hold.
+        TortoiseBots::RunTuning const tuning = TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue());
+        unsigned const holdS = tuning.fightStartHoldS;
+        unsigned const minS = std::min<unsigned>(tuning.fightStartMinS, holdS > 0 ? holdS - 1 : 0);
+        StartPullWindow(holdS, true, minS, true);
         RestampPullWindow(true);
         sLog.outBasic("[BOT] fight-start-hold open %s", bot->GetName());
     }

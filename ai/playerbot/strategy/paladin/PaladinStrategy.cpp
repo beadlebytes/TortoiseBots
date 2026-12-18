@@ -101,10 +101,12 @@ void PaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         triggers.push_back(new TriggerNode(
             "judgement upkeep seal of light",
             NextAction::array(0, new NextAction("seal of light", ACTION_NORMAL + 6), NULL)));
-        if (sPlayerbotAIConfig.paladinJudgementCrusader)
-            triggers.push_back(new TriggerNode(
-                "judgement upkeep seal of the crusader",
-                NextAction::array(0, new NextAction("seal of the crusader", ACTION_NORMAL + 6), NULL)));
+        // Always registered: the trigger fires only for the crusader owner, and there is none while the bot's run
+        // tuning has paladinJudgementCrusader off (PaladinTriggers.cpp JudgementKindFor), so a genome run may turn it
+        // on or off per party; with the config's tuning nothing changes.
+        triggers.push_back(new TriggerNode(
+            "judgement upkeep seal of the crusader",
+            NextAction::array(0, new NextAction("seal of the crusader", ACTION_NORMAL + 6), NULL)));
         triggers.push_back(new TriggerNode(
             "judgement upkeep",
             NextAction::array(0, new NextAction("judgement", ACTION_NORMAL + 7), NULL)));

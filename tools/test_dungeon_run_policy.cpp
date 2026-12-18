@@ -4747,6 +4747,82 @@ static std::string AnswerErr(Run& r, Facts& f, const std::string& text)
 
 // "unavailable" (the task's bot died, left the map or is teleporting): with the rez hold on, the loot order goes out
 // again after the run's own handling, twice at most, then the old pause; with it off, the old pause at once.
+// The run's own tuning (Facts' tuning fields, runtime/RunTuning.h): the defaults are the constants they replaced, and
+// a run that sets them reads them.
+static void TestTuningDefaults()
+{
+    Facts f;
+    CHECK(f.pullBudgetStart == kPullBudgetStart && f.pullBudgetLowCap == kPullBudgetLowCap);
+    CHECK(f.cleanPullsToGrow == kCleanPullsToGrow && f.patrolClearYd == kPatrolClearYd);
+    CHECK(f.patrolClearWaitMs == kPatrolClearWaitMs && f.patrolWaitCapMs == kPatrolWaitMs);
+    CHECK(f.losStandPastYd == kLosStandPastYd && f.losStandMinUnitYd == kLosStandMinUnitYd);
+    CHECK(f.losStandMaxWalkYd == kLosStandMaxWalkYd);
+    CHECK(PatrolClearReleaseYd(f) == kPatrolClearReleaseYd);
+    CHECK(PatrolWaitCapMs(0, false) == kPatrolWaitMs && PatrolWaitCapMs(0, false, 90000) == 90000);
+    CHECK(PatrolWaitCapMs(45, false, 90000) == 45000 && PatrolWaitCapMs(170, true, 90000) == 170000);
+    CHECK(PatrolWaitCapMs(170, false, 90000) == 90000);
+    f.patrolClearYd = 36.0f;
+    CHECK(PatrolClearReleaseYd(f) == 46.0f);
+    // The pull budget's low cap and ceiling come from the run's tuning.
+    Facts low = Party(0);
+    low.pullBudgetLowCap = 1;
+    CHECK(PullBudgetCeiling(low) == 1 || PullBudgetCeiling(low) == low.pullBudgetMax);
+    Facts three = Party(0);
+    three.pullBudgetLowCap = 3;
+    three.pullBudgetMax = 2;
+    CHECK(PullBudgetCeiling(three) == 3);
+}
+
+// Two runs with different tunings read different Facts and rest lines (ApplyRunTuning, RestLinesOf); a default
+// tuning gives the Facts and RestLines defaults; the genome rides the status line's label and the done note.
+static void TestRunTuningFacts()
+{
+    Facts plain;
+    Facts control;
+    ApplyRunTuning(control, TortoiseBots::RunTuning());
+    CHECK(control.peel && control.patrolClear && control.losPull && !control.lightRest);
+    CHECK(control.pullBudgetMax == plain.pullBudgetMax && control.pullBudgetStart == plain.pullBudgetStart);
+    CHECK(control.pullBudgetLowCap == plain.pullBudgetLowCap && control.cleanPullsToGrow == plain.cleanPullsToGrow);
+    CHECK(control.patrolClearYd == plain.patrolClearYd && control.patrolClearWaitMs == plain.patrolClearWaitMs);
+    CHECK(control.patrolWaitCapMs == plain.patrolWaitCapMs && control.losStandPastYd == plain.losStandPastYd);
+    CHECK(control.losStandMinUnitYd == plain.losStandMinUnitYd && control.losStandMaxWalkYd == plain.losStandMaxWalkYd);
+    RestLines const defaults;
+    RestLines const lines = RestLinesOf(TortoiseBots::RunTuning());
+    CHECK(lines.startHealth == defaults.startHealth && lines.endHealth == defaults.endHealth);
+    CHECK(lines.startHealerMana == defaults.startHealerMana && lines.endHealerMana == defaults.endHealerMana);
+    CHECK(lines.startMana == defaults.startMana && lines.endMana == defaults.endMana);
+
+    TortoiseBots::RunTuning genome;
+    std::string err;
+    CHECK(TortoiseBots::RunTuningFromJson("{\"peel\":0,\"patrolClearYd\":36,\"patrolClearWaitS\":45,\"patrolWaitS\":120,"
+        "\"pullBudgetStart\":1,\"cleanPullsToGrow\":5,\"losStandMaxWalkYd\":25,\"lightRest\":1,"
+        "\"restStartHealth\":60,\"restEndHealth\":75}", genome, err) && err.empty());
+    Facts tuned;
+    ApplyRunTuning(tuned, genome);
+    CHECK(!tuned.peel && tuned.lightRest && tuned.patrolClearYd == 36.0f && tuned.patrolClearWaitMs == 45000);
+    CHECK(tuned.patrolWaitCapMs == 120000 && tuned.pullBudgetStart == 1 && tuned.cleanPullsToGrow == 5);
+    CHECK(tuned.losStandMaxWalkYd == 25.0f && PatrolClearReleaseYd(tuned) == 46.0f);
+    CHECK(RestLinesOf(genome).startHealth == 60 && RestLinesOf(genome).endHealth == 75);
+    CHECK(tuned.peel != control.peel && tuned.patrolClearYd != control.patrolClearYd);
+
+    // The rest lines reach the tick: a party at 70% health rests under the default lines, not under 60/75.
+    Facts hurt = Party(0);
+    hurt.minHealthPct = 70;
+    hurt.minHealerManaPct = 100;
+    hurt.minManaPct = 100;
+    CHECK(NeedsRest(hurt, defaults) && !NeedsRest(hurt, RestLinesOf(genome)));
+
+    Run r;
+    CHECK(GenomeLabel(r).empty() && TrailLabel(r).empty());
+    r.genomeId = 7;
+    CHECK(GenomeLabel(r) == "genome 7" && TrailLabel(r) == "genome 7");
+    r.testSpeed = 2.0f;
+    CHECK(TrailLabel(r) == "genome 7; speed 2.0 (test)");
+    CHECK(DoneNote(r) == "plan done (genome 7; speed 2.0 (test))");
+    r.testSpeed = 1.0f;
+    CHECK(DoneNote(r) == "plan done (genome 7)");
+}
+
 static void TestTaskResendAfterUnavailable()
 {
     const std::string text = "unavailable: The bot died, left the map or is teleporting.";
@@ -38640,6 +38716,8 @@ int main()
     TestOpenProofCreatureName();
     TestPlainOpenStillPausesWithoutChange();
     TestTaskResendNotForOtherFailures();
+    TestTuningDefaults();
+    TestRunTuningFacts();
     TestTaskResendAfterUnavailable();
     TestOpenResendAfterNoChange();
     TestTaskResendAfterInterruptedCast();

@@ -23,6 +23,7 @@
 #include "playerbot/strategy/generic/ThreatStrategy.h"
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/RunTuningConfig.h"
 #include "playerbot/strategy/generic/PullStrategy.h"
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/AoeValues.h"
@@ -1755,8 +1756,9 @@ bool AoeThreatNearbyTrigger::IsActive()
         if (InsideAoeHazard(cloud, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
             return true;
     }
-    // A creature's ground cast whose circle covers the bot (AiPlayerbot.AvoidAoePredict): step out while it casts.
-    if (sPlayerbotAIConfig.avoidAoePredict)
+    // A creature's ground cast whose circle covers the bot (AiPlayerbot.AvoidAoePredict, the bot's run tuning): step out
+    // while it casts.
+    if (TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue()).avoidAoePredict)
     {
         AoeHazardCircle incoming;
         if (FindIncomingGroundCast(ai, bot, incoming))

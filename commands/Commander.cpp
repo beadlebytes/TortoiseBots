@@ -55,6 +55,7 @@
 #include "playerbot/PlayerbotFactory.h"
 // pi-lens-ignore: clang:pp_file_not_found
 #include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/RunTuningConfig.h"
 #include "playerbot/SurvivePolicy.h"
 #include "playerbot/policy/combat/MealGatePolicy.h"
 #include "playerbot/policy/combat/RunnerFinishPolicy.h"
@@ -269,6 +270,11 @@ struct DungeonRunSlot
     std::unordered_set<uint64> memberDeathLogged;
     // AiPlayerbot.DungeonRunRegroupForceReturn: each bot's summons refused in a row (ForceReturnMember).
     std::unordered_map<std::string, uint32> summonRefused;
+    // The run's genome (`.bot run ... start <plan> tune=<id>`, the training ground, runtime/RunTuning.h): its tuning,
+    // read by ReadRunFacts and bound to the party's bots (SyncRunTuningRegistry); null and 0 for a run without one,
+    // which reads the config as before (RunTuningFromConfig).
+    std::shared_ptr<const TortoiseBots::RunTuning> tuning;
+    uint32 genomeId = 0;
     std::map<uint64, uint32> petAwayMs; // RunPetLeash: each party pet's time away from its owner (by the pet's guid)
     uint32 petLeashMs = 0;              // the last leash tick (WorldTimer ms; 0: none yet)
     int taskReply = 0;        // its task's answer since then: 0 none, 1 ACK, 2 ERR
@@ -10966,7 +10972,7 @@ static void ReadLosStand(DungeonRunSlot const& slot, Player* lead, std::vector<P
     // kLosStandPastYd further toward the lead bot (the path's front), never past it.
     ai::ApproachPoint stand = points[blocked];
     std::size_t standIndex = blocked;
-    float left = kLosStandPastYd;
+    float left = f.losStandPastYd;
     while (standIndex > 0 && left > 0.0f)
     {
         ai::ApproachPoint const& a = points[standIndex];
@@ -10991,12 +10997,12 @@ static void ReadLosStand(DungeonRunSlot const& slot, Player* lead, std::vector<P
         unit->GetPositionZ());
     float const walkYd = ai::PlanDistance(stand.x, stand.y, stand.z, lead->GetPositionX(), lead->GetPositionY(),
         lead->GetPositionZ());
-    if (unitYd < kLosStandMinUnitYd)
+    if (unitYd < f.losStandMinUnitYd)
     {
         f.losStandWhy = "the corner is " + std::to_string(int(unitYd)) + " yd from the unit";
         return;
     }
-    if (walkYd > kLosStandMaxWalkYd)
+    if (walkYd > f.losStandMaxWalkYd)
     {
         f.losStandWhy = "the corner is " + std::to_string(int(walkYd)) + " yd away";
         return;
@@ -11499,7 +11505,7 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
         for (UnitFact const& u : f.units)
             farthest = std::max(farthest, u.distLead);
         // ... the release margin, not the hold distance: a patrol between the two still holds a step that waited.
-        radius = std::min(std::max(radius, farthest + kPatrolClearReleaseYd), kPatrolClearReadMaxYd);
+        radius = std::min(std::max(radius, farthest + PatrolClearReleaseYd(f)), kPatrolClearReadMaxYd);
     }
     HostileCreaturesAround(lead, radius, found);
     for (Unit* unit : found)
@@ -12301,15 +12307,16 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
 {
     using namespace TortoiseBots::DungeonRun;
     f = Facts();
+    // The run's tuning (its genome's, else the config's): the run leader's switches and the former constants.
+    TortoiseBots::RunTuning const tuning = slot.tuning ? *slot.tuning : TortoiseBots::RunTuningFromConfig();
+    ApplyRunTuning(f, tuning);
     // The pull aggro estimate (PullAggroEstimatePolicy.h): off at 0, nothing is read and no pull waits for it.
     f.joinerCeiling = sPlayerbotAIConfig.dungeonRunAggroEstimate ? sPlayerbotAIConfig.dungeonRunAggroCeiling : 0;
     // The ring estimate (EstimateAggroRing): inside the estimate's key, the walk and the ring judge the pull.
     f.aggroWalkRing = sPlayerbotAIConfig.dungeonRunAggroEstimate && sPlayerbotAIConfig.dungeonRunAggroWalkRing;
     // The peel (DungeonRun::PickPeel): it needs the joiner estimate, which is read for it with the estimate's rest off.
-    f.peel = sPlayerbotAIConfig.dungeonRunPeel;
     // The patrol clear (DungeonRun::PatrolClearHolder): plain pull rows read the other patrols and their units' spots.
-    f.patrolClear = sPlayerbotAIConfig.dungeonRunPatrolClear;
-    f.pullBudgetMax = sPlayerbotAIConfig.dungeonRunPullBudgetMax;
+    // Both, and the pull budget's ceiling, come from the run's tuning (ApplyRunTuning above).
     // The pack-cleared gate (DungeonRun::ClassifyPullRead): read every tick, so a reload switches it mid-run.
     f.packClearMarginYd = sPlayerbotAIConfig.dungeonRunPackClearMarginYd;
     f.packClearRepulls = sPlayerbotAIConfig.dungeonRunPackClearRepulls;
@@ -12319,7 +12326,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     // The pull stand (DungeonRun::HoldForShot): off, no sight ray, range or stand is read.
     f.pullStand = sPlayerbotAIConfig.dungeonRunPullStand;
     // The line-of-sight pull (DungeonRun::HoldForLosStand): off, no corner is asked for or read.
-    f.losPull = sPlayerbotAIConfig.dungeonRunLosPull && !slot.playerLed.on;
+    f.losPull = tuning.losPull && !slot.playerLed.on;
     // The patroller wait from the row (DungeonRun::PatrolWaitCapMs).
     f.patrolWaitFromRow = sPlayerbotAIConfig.dungeonRunPatrolWaitFromRow;
     // The stand's clearance (DungeonRun::PullStandRuleOn): it owns an authored stand-pull step's stand rule.
@@ -12363,7 +12370,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     if (slot.run.fetchReadWanted && lead->IsAlive() && lead->IsInWorld())
         ReadFetchFacts(lead, bots, f);
     f.fightForward = sPlayerbotAIConfig.dungeonRunFightForward;
-    f.lightRest = sPlayerbotAIConfig.dungeonRunLightRest;
+    f.lightRest = tuning.lightRest != 0;
     // A loot step's free-for-all detour (DungeonRun::LootFfaStep, AiPlayerbot.DungeonRunLootFfa): off, and no detour
     // left the method on ffa, no group is read. The method is read while a detour is live even when the key was
     // switched off meanwhile (a config reload): -1 means only "no group".
@@ -12724,7 +12731,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
             f.minManaPct = TortoiseBots::RaidLayout::RestFloor(raidManas, TortoiseBots::RaidLayout::kRaidRestIgnorePct);
     }
 
-    if (sPlayerbotAIConfig.dungeonRunRezHold && f.dead > 0)
+    if (tuning.rezHold && f.dead > 0)
         ReadRezRoster(lead, bots, f);
 
     // The lead bot's way back to the run's anchor (DungeonRun::CheckAnchor):
@@ -14558,7 +14565,8 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         // Decision capture (off unless enabled): the facts exactly as the tick
         // reads them and the run right before it, then what it ordered.
         TortoiseBots::DecisionCaptureService::Instance().BeforeTick(commanderRaw, slot.run, facts, dt);
-        order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);
+        order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt, TortoiseBots::DungeonRun::RestLinesOf(
+            slot.tuning ? *slot.tuning : TortoiseBots::RunTuning()));
         TortoiseBots::DecisionCaptureService::Instance().AfterTick(commanderRaw, slot.run, order);
     }
     // The linked_death state changes of this tick (hold, release armed, released, reset): one bot_events.csv row each,
@@ -14744,7 +14752,8 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         s_runLosAnchor.set = TortoiseBots::DungeonRun::LosAnchorFor(it->second.run, s_runLosAnchor.guid,
             s_runLosAnchor.x, s_runLosAnchor.y, s_runLosAnchor.z);
         s_runPullPlan = RunPullPlan();
-        if (sPlayerbotAIConfig.dungeonRunPullPlanChat && order.compare(0, 9, "pullback ") == 0 &&
+        if ((it->second.tuning ? it->second.tuning->pullPlanChat != 0 : sPlayerbotAIConfig.dungeonRunPullPlanChat) &&
+            order.compare(0, 9, "pullback ") == 0 &&
             it->second.run.plan)
             for (TortoiseBots::DungeonRun::UnitFact const& u : facts.units)
                 if (u.guid == it->second.run.pullGuid)
@@ -15300,9 +15309,55 @@ void SettleRunRejoinNow(Player* player)
 void SettleRunRejoinOnLogout(Player* player) { SettleRunRejoinNow(player); }
 void SettleRunRejoinOnLogin(Player* player) { SettleRunRejoinNow(player); }
 
+// The training ground's registry (runtime/RunTuningRegistry.h): every bot of a genome run's party (the lead bot and
+// the group's bots) bound to the run's tuning while the run is not done, so each bot's own AI reads its genome's
+// bot-level fields (RunTuningFor). Rebuilt on the world thread at a genome run's start (`force`) and once a second,
+// swapped in only when it changed: a stop, an erase, a done run or a bot leaving the group unbinds within a second.
+// With no genome run and nothing bound it reads nothing.
+static void SyncRunTuningRegistry(uint32 diff, bool force = false)
+{
+    namespace Registry = TortoiseBots::RunTuningRegistry;
+    static uint32 sinceMs = 0;
+    sinceMs += diff;
+    if (!force && sinceMs < 1000)
+        return;
+    sinceMs = 0;
+    bool anyGenome = false;
+    for (auto const& entry : DungeonRuns())
+        anyGenome = anyGenome || entry.second.tuning != nullptr;
+    std::shared_ptr<const Registry::Map> const current = Registry::Snapshot();
+    if (!anyGenome && current->empty())
+        return;
+    auto next = std::make_shared<Registry::Map>();
+    std::size_t runs = 0;
+    for (auto const& entry : DungeonRuns())
+    {
+        DungeonRunSlot const& slot = entry.second;
+        if (!slot.tuning || slot.run.state == TortoiseBots::DungeonRun::State::Done)
+            continue;
+        RemoteCommander::Binding const* binding = CommanderBindings().FindByCommander(entry.first);
+        Player* lead = binding ? FindCharacter(binding->leadGuid) : nullptr;
+        if (!lead)
+            continue;
+        ++runs;
+        (*next)[lead->GetObjectGuid().GetRawValue()] = slot.tuning;
+        if (Group* group = lead->GetGroup())
+            for (Group::MemberSlot const& member : group->GetMemberSlots())
+                if (BotManager::Instance().IsBot(member.guid))
+                    (*next)[member.guid.GetRawValue()] = slot.tuning;
+    }
+    if (Registry::Same(*next, *current))
+        return;
+    std::size_t const before = current->size(), after = next->size();
+    Registry::Replace(std::move(next));
+    TB_LOG_BASIC("TortoiseBots: run tuning: %u bots bound to %u genome runs (was %u bots)", static_cast<uint32>(after),
+        static_cast<uint32>(runs), static_cast<uint32>(before));
+}
+
 static void UpdateDungeonRuns(uint32 diff)
 {
     RebuildRunGroups();
+    SyncRunTuningRegistry(diff);
     // The test speed: listed bots whose run stopped walking fast, or that fight, go back (every world update).
     if (!RunSpeedBots().empty())
         SyncRunSpeed();
@@ -15924,8 +15979,11 @@ static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const
     // commander's party; the rest of the start is the bot-led one, with the tank as the lead bot. A start refused
     // after the bind releases it again (PlayerLedStartGuard).
     SpeedArgs const speedArgs = verb == "start" ? TakeSpeed(rawArg) : SpeedArgs();
+    // The genome (`tune=<id>`, the training ground): taken out of the start's words like speed=.
+    TortoiseBots::TuneArgs const tuneArgs =
+        verb == "start" ? TortoiseBots::TakeTune(speedArgs.rest) : TortoiseBots::TuneArgs();
     TortoiseBots::PlayerLed::StartArgs const playerLedStart =
-        verb == "start" ? TortoiseBots::PlayerLed::TakeStart(speedArgs.rest) : TortoiseBots::PlayerLed::StartArgs();
+        verb == "start" ? TortoiseBots::PlayerLed::TakeStart(tuneArgs.rest) : TortoiseBots::PlayerLed::StartArgs();
     PlayerLedStartGuard playerLedGuard;
     if (playerLedStart.playerLed)
     {
@@ -15993,8 +16051,48 @@ static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const
             SendActionError(handler, intent, speedRefusal.code.c_str(), speedRefusal.text.c_str());
             return true;
         }
+        // The genome (`tune=<id>`): its JSON from ai_run_genome (characters DB) over the config's tuning. A missing id or
+        // bad JSON refuses the start with the reason; a value out of its range is clamped and the start says so.
+        std::shared_ptr<const TortoiseBots::RunTuning> genomeTuning;
+        std::string genomeWarn;
+        if (tuneArgs.given)
+        {
+            if (!tuneArgs.ok)
+            {
+                SendActionError(handler, intent, "invalid", "Usage: .bot run start [plan] ... tune=<genome id> (one whole number above 0)");
+                return true;
+            }
+            if (playerLedStart.playerLed)
+            {
+                SendActionError(handler, intent, "invalid", "tune= is for bot-led runs: a player-led run follows the player.");
+                return true;
+            }
+            std::unique_ptr<QueryResult> row(CharacterDatabase.PQuery(
+                "SELECT `json` FROM ai_run_genome WHERE `id` = '%u'", tuneArgs.id));
+            if (!row)
+            {
+                std::string const text = "No genome " + std::to_string(tuneArgs.id) +
+                    " in ai_run_genome (characters DB): the run does not start.";
+                TB_LOG_BASIC("TortoiseBots: run tuning: genome %u refused: not in ai_run_genome", tuneArgs.id);
+                SendActionError(handler, intent, "genome", text.c_str());
+                return true;
+            }
+            std::string const json = row->Fetch()[0].GetCppString();
+            TortoiseBots::RunTuning genome = TortoiseBots::RunTuningFromConfig();
+            std::string err;
+            if (!TortoiseBots::RunTuningFromJson(json, genome, err))
+            {
+                std::string const text = "Genome " + std::to_string(tuneArgs.id) + " is not usable (" + err +
+                    "): the run does not start.";
+                TB_LOG_BASIC("TortoiseBots: run tuning: genome %u refused: %s", tuneArgs.id, err.c_str());
+                SendActionError(handler, intent, "genome", text.c_str());
+                return true;
+            }
+            genomeTuning = std::make_shared<const TortoiseBots::RunTuning>(genome);
+            genomeWarn = err;
+        }
         if (!playerLedStart.playerLed)
-            arg = LowerCopy(speedArgs.rest);
+            arg = LowerCopy(tuneArgs.rest);
         // The until clause (`.bot run start ... until boss|step N|leg X`): a bot-led run's stop before a step.
         // `arg` is the player-led start's rest for that mode, already lower-cased.
         UntilArgs const untilArgs = TakeUntil(arg);
@@ -16140,8 +16238,22 @@ static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const
         slot.playerLed.on = playerLedStart.playerLed;
         if (slot.playerLed.on)
             slot.playerLed.tank = lead->GetName();
+        slot.tuning = genomeTuning;
+        slot.genomeId = genomeTuning ? tuneArgs.id : 0;
+        slot.run.genomeId = slot.genomeId; // the status line and the done note name it (DungeonRun::GenomeLabel)
         DungeonRunSlot& stored = DungeonRuns()[commanderRaw] = slot;
         RebuildRunGroups(); // one index rebuild per start (BotAreaTriggerWiringTest pins this adjacency)
+        if (stored.tuning)
+        {
+            // The bind line: the genome and what it changes from the server's config ("as the config" for none).
+            std::string const diff = TortoiseBots::RunTuningDiff(*stored.tuning, TortoiseBots::RunTuningFromConfig());
+            TB_LOG_BASIC("TortoiseBots: run tuning: genome %u (%s) for %s, plan %s%s%s", stored.genomeId,
+                diff.empty() ? "as the config" : diff.c_str(), commander->GetName(), plan->name.c_str(),
+                genomeWarn.empty() ? "" : "; repaired: ", genomeWarn.c_str());
+            handler->PSendSysMessage("Genome %u: %s%s%s", stored.genomeId, diff.empty() ? "as the config" : diff.c_str(),
+                genomeWarn.empty() ? "" : " (repaired: ", genomeWarn.empty() ? "" : (genomeWarn + ")").c_str());
+            SyncRunTuningRegistry(0, true);
+        }
         // Decision capture (off unless enabled): the capture exists before the
         // first tick of the run, and the start line below names it. A
         // player-led run ticks through PlayerLed::Tick, which it does not record.
