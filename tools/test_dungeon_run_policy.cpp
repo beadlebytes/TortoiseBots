@@ -13823,6 +13823,50 @@ static void TestTheStrandRescueRearmsWhenTheLeadIsMovedAway()
     CHECK(near.note.find(": on to the next") != std::string::npos);
 }
 
+// Deadmines 2026-12-17 G1 step 95: the walk back's rescue put the lead bot at step 81's point, the walk back went on
+// to step 88's and stuck again; the step's latch was used, so the run paused. A walk back stuck past the point its
+// rescue went to arms the latch again (kStrandRearmsPerStep a step, shared with the moved-away rearm); stuck at that
+// same point, in a fight, or past the cap, it does not.
+static void TestWalkBackStuckPastTheRescuedPointRescuesAgain()
+{
+    DungeonPlan plan;
+    for (int i = 0; i < 8; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, 20.0f * i, 0.0f, 0.0f));
+    plan.steps.push_back(Step(PlanStepKind::Rest));
+    auto rescued = [&](std::size_t walkBackIdx)
+    {
+        Run r = Start(&plan, 8);
+        NoteCheckpoint(r, 5);
+        r.walkBack = true;
+        r.walkBackStart = 1;
+        r.walkBackIdx = walkBackIdx;
+        r.strandIdx = 2;       // the first rescue's point
+        r.strandStep = r.step; // ... used on this step
+        return r;
+    };
+    Facts f = StrandFacts(100.0f, 60.0f, 0.0f); // 60 yd off step 6's point
+    Run r = rescued(5);
+    CHECK(WalkBackStuckRescue(r, f, 60.0f, 100.0f, 0.0f, 0.0f));
+    CHECK(r.state == State::Running && r.strandDue && r.strandRearms == 1);
+    CHECK(r.note.find("it is teleported to a safe point on the way it came") != std::string::npos);
+
+    Run same = rescued(2); // stuck at the rescued point itself: the latch holds
+    CHECK(!WalkBackStuckRescue(same, f, 60.0f, 40.0f, 0.0f, 0.0f));
+    CHECK(!same.strandDue && same.strandStep == same.step);
+
+    Run fight = rescued(5);
+    Facts busy = f;
+    busy.anyInCombat = true;
+    CHECK(!WalkBackStuckRescue(fight, busy, 60.0f, 100.0f, 0.0f, 0.0f));
+    CHECK(!fight.strandDue && fight.strandStep == fight.step);
+
+    Run capped = rescued(5);
+    capped.strandRearmStep = capped.step;
+    capped.strandRearms = kStrandRearmsPerStep;
+    CHECK(!WalkBackStuckRescue(capped, f, 60.0f, 100.0f, 0.0f, 0.0f));
+    CHECK(!capped.strandDue);
+}
+
 // The rescue read's creature filter: a trigger NPC no one can attack, one that never aggros, a summoned thing, one
 // running home or one a storey up or down holds no point. Each used to give a false "held" and a needless party jump
 // or pause.
@@ -38527,6 +38571,7 @@ int main()
     TestAFetchedMemberIsNotTeleportedIntoAFight();
     TestTheRescueReadFiltersTriggerCreatures();
     TestTheStrandRescueRearmsWhenTheLeadIsMovedAway();
+    TestWalkBackStuckPastTheRescuedPointRescuesAgain();
     TestTheStrandRearmIsCappedPerStep();
     TestPullStandNeedsMoreRangeThanTheMargin();
     TestStandRequestIsReadOnce();
