@@ -300,7 +300,11 @@ bool ParallelInstanceTurnsOn()
 // Built at the first parallel pass, joined at exit.
 T4::WorkerPool& T4Pool()
 {
-    static T4::WorkerPool pool(ParallelInstanceThreads() - 1);
+    // Named "T4 pool N" (a crash dump's thread list, AiPlayerbot.CrashDumps).
+    static T4::WorkerPool pool(ParallelInstanceThreads() - 1, [](unsigned slot)
+    {
+        thread_name(("T4 pool " + std::to_string(slot)).c_str());
+    });
     return pool;
 }
 

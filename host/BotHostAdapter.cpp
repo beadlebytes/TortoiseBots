@@ -44,6 +44,8 @@
 #include <string>
 
 namespace TortoiseBots {
+// AiPlayerbot.CrashDumps (below, at the end of this file: it needs windows.h).
+void InstallCrashDumps();
 
 namespace
 {
@@ -139,6 +141,8 @@ void BotHostAdapter::OnStartup()
     ai::WarmSpellListCaches();
     // T4.1: the custom strategy lines too (one character-DB read), so a bot logging in mid-run reads no DB in its turn.
     ai::WarmCustomStrategies();
+    // T4.2's stop rule needs a readable crash: the dump writer (AiPlayerbot.CrashDumps).
+    InstallCrashDumps();
     // R9c: the patrol modes this build has (the training driver clamps a genome's patrolMode to them).
     TB_LOG_BASIC("TortoiseBots: run tuning: patrol modes built 0-%u (patrolMode; the config's is %u)",
         TortoiseBots::kPatrolModeBuilt, TortoiseBots::PatrolModeFromConfig());
@@ -321,3 +325,123 @@ void BotHostAdapter::OnShutdown()
 }
 
 } // namespace TortoiseBots
+
+// AiPlayerbot.CrashDumps (T4.2's stop rule: "the analyst reads the dump before any retry"). The core writes no dump of
+// its own and WER keeps none for mangosd.exe, so a crash left nothing to read. 1: at startup the process gets an
+// unhandled-exception filter, a terminate handler and a SIGABRT handler; the first of them to run writes one minidump
+// (every thread's stack and registers, thread names, the data segments and the memory the stacks point at) to
+// <exe folder>\..\Crashes\mangosd_<date>_<time>_<pid>_tb.dmp, then the crash goes on as before (WER, the console).
+// The read is dump-tools in the shared notes; the pool threads are named "T4 pool N". 0: none (default).
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <dbghelp.h>
+#include <csignal>
+#include <exception>
+#pragma comment(lib, "dbghelp.lib")
+
+namespace
+{
+char g_crashDir[MAX_PATH] = {};
+volatile LONG g_crashWritten = 0;
+std::terminate_handler g_oldTerminate = nullptr;
+
+// Async-signal tolerant: no allocation, no locks of ours, Win32 calls only. Once per process.
+void WriteCrashDump(EXCEPTION_POINTERS* info)
+{
+    if (InterlockedExchange(&g_crashWritten, 1) != 0)
+        return;
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    char path[MAX_PATH * 2];
+    _snprintf_s(path, sizeof(path), _TRUNCATE, "%s\\mangosd_%04u-%02u-%02u_%02u-%02u-%02u_%lu_tb.dmp", g_crashDir,
+        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond, GetCurrentProcessId());
+    HANDLE const file = CreateFileA(path, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE)
+        return;
+    MINIDUMP_EXCEPTION_INFORMATION exception;
+    exception.ThreadId = GetCurrentThreadId();
+    exception.ExceptionPointers = info;
+    exception.ClientPointers = FALSE;
+    MINIDUMP_TYPE const type = static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithDataSegs |
+        MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithUnloadedModules | MiniDumpWithHandleData);
+    MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, type, info ? &exception : nullptr, nullptr,
+        nullptr);
+    CloseHandle(file);
+    char note[MAX_PATH * 2 + 64];
+    _snprintf_s(note, sizeof(note), _TRUNCATE, "TortoiseBots: crash dump written: %s (thread %lu)\n", path,
+        GetCurrentThreadId());
+    DWORD written = 0;
+    WriteFile(GetStdHandle(STD_ERROR_HANDLE), note, static_cast<DWORD>(strlen(note)), &written, nullptr);
+}
+
+LONG WINAPI OnUnhandledException(EXCEPTION_POINTERS* info)
+{
+    WriteCrashDump(info);
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// abort() (an assert, std::terminate's default) and an exception that leaves a pool thread (std::terminate): no
+// exception record; the dump's crashing thread is the one in here, its stack below this frame.
+void OnAbortSignal(int)
+{
+    WriteCrashDump(nullptr);
+}
+
+void OnTerminate()
+{
+    WriteCrashDump(nullptr);
+    if (g_oldTerminate)
+        g_oldTerminate();
+    std::abort();
+}
+}
+
+namespace TortoiseBots
+{
+void InstallCrashDumps()
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("CrashDumps"))
+        if (entry.first == "AiPlayerbot.CrashDumps")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.CrashDumps", "0");
+    if (value.empty() || std::atoi(value.c_str()) == 0)
+    {
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.CrashDumps: off");
+        return;
+    }
+    char exe[MAX_PATH] = {};
+    DWORD const n = GetModuleFileNameA(nullptr, exe, MAX_PATH);
+    std::string dir(exe, n);
+    std::size_t const slash = dir.find_last_of("\\/");
+    dir = slash == std::string::npos ? std::string(".") : dir.substr(0, slash);
+    dir += "\\..\\Crashes";
+    CreateDirectoryA(dir.c_str(), nullptr);
+    char full[MAX_PATH] = {};
+    if (!GetFullPathNameA(dir.c_str(), MAX_PATH, full, nullptr))
+        strncpy_s(full, dir.c_str(), _TRUNCATE);
+    strncpy_s(g_crashDir, full, _TRUNCATE);
+    // The dump writer's own code and dbghelp, loaded now: a crash must not be the first to load them.
+    LoadLibraryA("dbghelp.dll");
+    SetUnhandledExceptionFilter(OnUnhandledException);
+    g_oldTerminate = std::set_terminate(OnTerminate);
+    std::signal(SIGABRT, OnAbortSignal);
+    TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.CrashDumps: on (a crash writes one minidump to %s)",
+        g_crashDir);
+}
+} // namespace TortoiseBots
+#else
+namespace TortoiseBots
+{
+void InstallCrashDumps()
+{
+}
+} // namespace TortoiseBots
+#endif

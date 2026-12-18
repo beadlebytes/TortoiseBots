@@ -4204,6 +4204,12 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.ParallelInstanceTurns = 0
 # AiPlayerbot.ParallelInstanceThreads = 4
 
+# Crash dumps (T4.2's stop rule: a crash must be readable). 1: at startup the server gets a crash handler that writes
+# one minidump (every thread's stack, thread names such as "T4 pool 1") to <bin>\..\Crashes\mangosd_<date>_<time>
+# _<pid>_tb.dmp on an unhandled exception, an abort (an assert) or std::terminate; line "run switch
+# AiPlayerbot.CrashDumps: on (a crash writes one minidump to <folder>)". Read at startup. 0: none (default).
+# AiPlayerbot.CrashDumps = 0
+
 # Melee flank probe (TEMPORARY, read at load; remove once 2 rounds show the share). 1: counters for dungeon-run bots
 # (melee non-tanks' swing and ability arcs on the target, parries / blocks / dodges, "rear flank" moves, from-behind
 # spells cast or refused not behind; tanks' hits taken and parries), one "melee flank (last 10 min) <class>:" line per

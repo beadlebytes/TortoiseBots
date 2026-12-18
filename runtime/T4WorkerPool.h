@@ -29,12 +29,16 @@ public:
     using Job = std::function<void(unsigned slot, std::size_t index)>;
     using KeepGoing = std::function<bool()>;
 
-    // `threads` pool threads besides the caller.
-    explicit WorkerPool(unsigned threads)
+    // `threads` pool threads besides the caller. `onStart(slot)` runs first on each pool thread (its name, for a dump).
+    explicit WorkerPool(unsigned threads, std::function<void(unsigned)> onStart = nullptr)
     {
         m_threads.reserve(threads);
         for (unsigned i = 0; i < threads; ++i)
-            m_threads.emplace_back([this, i] { Loop(i + 1); });
+            m_threads.emplace_back([this, i, onStart] {
+                if (onStart)
+                    onStart(i + 1);
+                Loop(i + 1);
+            });
     }
 
     ~WorkerPool()
