@@ -3372,6 +3372,10 @@ struct Run
     // AiPlayerbot.DungeonRunWaitClearPullIdle: the idle hostiles this step's wait_clear timeout pulled (once each;
     // ResetStep clears it).
     std::unordered_set<std::uint64_t> waitClearPulled;
+    // ... the one getting ready (PullUnit's gather, the way back read, a stand walk: no pull order yet) and for how
+    // long; 0: none. Driven every tick until it goes out (WaitClearIdlePullTick).
+    std::uint64_t waitClearPullGuid = 0;
+    std::uint32_t waitClearPullMs = 0;
     std::uint32_t patrolRefusedSight = 0;   // ... every shot or sight refusal; of them:
     std::uint32_t patrolRefusedNoShot = 0;  // ... no pull range read (body pull, nothing read)
     std::uint32_t patrolRefusedRange = 0;   // ... in sight, past the shot
@@ -3978,6 +3982,8 @@ inline void ResetStragglerPull(Run& r); // defined below (the straggler pull)
 inline void ResetStep(Run& r)
 {
     r.waitClearPulled.clear();
+    r.waitClearPullGuid = 0;
+    r.waitClearPullMs = 0;
     r.reviveJoinOrder.clear();
     r.peelPick = 0;
     r.patrolClearMs = 0;
@@ -19195,6 +19201,50 @@ inline bool SameStandNames(const std::vector<HoldStand>& a, const std::vector<Ho
     return true;
 }
 
+// AiPlayerbot.DungeonRunWaitClearPullIdle: how long the idle pull may get ready (PullUnit's gather has its own 30 s cap)
+// before it counts as not gone out.
+constexpr std::uint32_t kWaitClearPullReadyMs = 45000;
+
+// One tick of the idle pull Run::waitClearPullGuid (wow's review of 089bf3fdc: PullUnit may send no pull order on a
+// tick and still be on its way, so "went out" is PullUnit arming the pull, not an order). True: it took the tick (the
+// pull went out, is getting ready, PullUnit paused, or the unit is no longer idle here and the wait starts over).
+// False: given up (`why`); the caller pauses. The unit counts as pulled once (Run::waitClearPulled) when its pull went
+// out, it left, or it was given up: never while it is getting ready.
+inline bool WaitClearIdlePullTick(Run& r, const Facts& f, std::uint32_t dt, std::string& order, std::string& why)
+{
+    std::uint64_t const guid = r.waitClearPullGuid;
+    const UnitFact* u = nullptr;
+    for (const UnitFact& c : f.clearIdleUnits)
+        if (c.guid == guid)
+            u = &c;
+    if (!u)
+    {
+        r.waitClearPullGuid = 0;
+        r.waitClearPulled.insert(guid);
+        EnterPhase(r, Phase::Wait);
+        r.note = "wait clear: idle " + GuidArg(guid) + " is no longer idle near the spot: waiting again";
+        return true;
+    }
+    if (r.waitClearPullMs >= kWaitClearPullReadyMs)
+    {
+        r.waitClearPullGuid = 0;
+        r.waitClearPulled.insert(guid);
+        why = std::to_string(u->entry) + " " + GuidArg(guid) + ": its pull did not go out in " +
+            std::to_string(kWaitClearPullReadyMs / 1000) + " s";
+        return false;
+    }
+    r.waitClearPullMs += dt;
+    PullUnit(r, f, *u, order, nullptr, false, dt);
+    if (r.phase == Phase::AwaitPull && r.pullGuid == guid)
+    {
+        r.waitClearPullGuid = 0;
+        r.waitClearPulled.insert(guid);
+        r.note += "; wait clear: pulled idle " + std::to_string(u->entry) + " " + GuidArg(guid) + " at " +
+            Num(u->distLead) + " yd";
+    }
+    return true;
+}
+
 // hold: walks to the spot, then stands there and lets the bots fight what the
 // event sends (no pulls of its own, but for an awake unit of the event that
 // does not come within kHoldIdlePullMs), walks back to the spot after a fight
@@ -24827,6 +24877,16 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                 ApproachHop(r, f, *s, dt, order, "spot to watch");
                 break;
             }
+            // AiPlayerbot.DungeonRunWaitClearPullIdle: an idle pull getting ready keeps the tick (its phase, say a
+            // gather, is not reset to the wait).
+            if (f.waitClearPullIdle && r.waitClearPullGuid)
+            {
+                std::string why;
+                if (!WaitClearIdlePullTick(r, f, dt, order, why))
+                    Pause(r, "waited " + std::to_string(s->timeoutS) + " s; " + std::to_string(WaitClearCount(*s, f)) +
+                        " hostiles still near the spot" + WaitClearNames(*s, f) + "; idle pull: " + why);
+                break;
+            }
             if (r.phase != Phase::Wait)
                 EnterPhase(r, Phase::Wait);
             std::uint32_t const nearCount = WaitClearCount(*s, f);
@@ -24849,15 +24909,10 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
                     const UnitFact* const idle = f.waitClearPullIdle ? WaitClearIdlePull(r, *s, f, why) : nullptr;
                     if (idle)
                     {
-                        r.waitClearPulled.insert(idle->guid);
-                        PullUnit(r, f, *idle, order, nullptr, false, dt);
-                        if (!order.empty())
-                        {
-                            r.note += "; wait clear: pulled idle " + std::to_string(idle->entry) + " " +
-                                GuidArg(idle->guid) + " at " + Num(idle->distLead) + " yd";
+                        r.waitClearPullGuid = idle->guid;
+                        r.waitClearPullMs = 0;
+                        if (WaitClearIdlePullTick(r, f, dt, order, why))
                             break;
-                        }
-                        why = "its pull did not go out";
                     }
                     Pause(r, "waited " + std::to_string(s->timeoutS) + " s; " + std::to_string(nearCount) +
                         " hostiles still near the spot" + WaitClearNames(*s, f) +

@@ -10367,7 +10367,40 @@ static void TestWaitClearPullsIdleOnce()
         CHECK(r.state == State::Paused && r.note.find("idle pull: pulled once already this step") != std::string::npos);
         // The step again (a resume): one pull again.
         ResetStep(r);
-        CHECK(r.waitClearPulled.empty());
+        CHECK(r.waitClearPulled.empty() && r.waitClearPullGuid == 0);
+    }
+    {
+        // wow's review: a pull that gets ready first (the party away: PullUnit's gather, no pull order) neither pauses
+        // nor spends the unit, and the gather is not reset to the wait; once gathered, it goes out.
+        Run r = Start(&plan);
+        Facts g = f;
+        g.maxMemberYd = 100.0f;
+        std::string order;
+        for (int i = 0; i < 3 && r.state == State::Running && r.phase != Phase::Gather; ++i)
+            order = Tick(r, g);
+        CHECK(r.state == State::Running && r.phase == Phase::Gather);
+        CHECK(r.waitClearPullGuid == spot.guid && r.waitClearPulled.empty());
+        CHECK(Tick(r, g).empty() || r.phase == Phase::Gather);
+        CHECK(r.state == State::Running && r.waitClearPullGuid == spot.guid);
+        g.maxMemberYd = 0.0f;
+        order.clear();
+        for (int i = 0; i < 5 && order.find("pull") == std::string::npos && r.state == State::Running; ++i)
+            order = Tick(r, g);
+        CHECK(order.find(std::to_string(spot.guid)) != std::string::npos && r.phase == Phase::AwaitPull);
+        CHECK(r.waitClearPulled.count(spot.guid) == 1 && r.waitClearPullGuid == 0);
+        CHECK(r.note.find("; wait clear: pulled idle 641 ") != std::string::npos);
+    }
+    {
+        // Getting ready and it fights or leaves meanwhile: the wait starts over, no pause.
+        Run r = Start(&plan);
+        Facts g = f;
+        g.maxMemberYd = 100.0f;
+        for (int i = 0; i < 3 && r.state == State::Running && r.phase != Phase::Gather; ++i)
+            Tick(r, g);
+        g.clearIdleUnits.clear();
+        Tick(r, g);
+        CHECK(r.state == State::Running && r.phase == Phase::Wait && r.waitClearPullGuid == 0);
+        CHECK(r.waitClearPulled.count(spot.guid) == 1);
     }
     {
         Run r = Start(&plan);
