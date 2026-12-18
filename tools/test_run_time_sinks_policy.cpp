@@ -1694,7 +1694,20 @@ static void TestRevivedLeadGoesBackToTheParty()
     CHECK(order.compare(0, 16, "rescue from 0.0 ") == 0);
     CHECK(order.find(" to " + Num(px + 3.0f) + " 0.0 0.0") != std::string::npos);
     CHECK(!r.regroup && r.note.find("teleporting it back to the party (Healy's spot, 4 out of combat") != std::string::npos);
-    CHECK(!r.leadDied);
+    CHECK(!r.leadDied && r.reviveJoinOrder == order);
+    // The join refused ("wait": a party bot came into combat): the old regroup, none of the stranded teleport's state.
+    {
+        Run q = r;
+        std::uint32_t const waits = q.strandWaits;
+        OrderRefused(q, order, "wait: a party bot is in combat");
+        CHECK(q.regroup && q.walkBackDue && q.autoRegroups == 1 && !q.strandDue && q.strandWaits == waits);
+        CHECK(q.reviveJoinOrder.empty() && q.note.find("the teleport back to the party was refused (wait") == 0);
+        // Any other order refused keeps the stranded branch's own handling (unchanged).
+        Run o = r;
+        o.reviveJoinOrder.clear();
+        OrderRefused(o, order, "wait: a party bot is in combat");
+        CHECK(!o.regroup);
+    }
     // One member in combat: the regroup, as before.
     Run c = Start(&plan, wipe);
     revived(c);

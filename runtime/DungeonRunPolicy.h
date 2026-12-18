@@ -2634,6 +2634,9 @@ struct Run
     // the hold's clock while there is neither a safe point nor a group to join.
     bool strandParty = false;
     float strandPartyX = 0.0f, strandPartyY = 0.0f, strandPartyZ = 0.0f;
+    // The revived lead bot's teleport back to the party (LeadRevivedAway, RevivedLeadJoinsParty): the order sent, so
+    // its refusal is told from the stranded teleport's (OrderRefused). Cleared by ResetStep and NextStep.
+    std::string reviveJoinOrder;
     std::uint32_t rescueHoldMs = 0;
     // Summons the portal dropped (UpdateSummonOutcomes): each bot's count as last seen, and this tick's new ones.
     std::unordered_map<std::string, std::uint32_t> summonCancelSeen;
@@ -3738,6 +3741,7 @@ inline void DropStaleFocusIcon(Run& r)
 inline void ResetStragglerPull(Run& r); // defined below (the straggler pull)
 inline void ResetStep(Run& r)
 {
+    r.reviveJoinOrder.clear();
     ++r.stepPass;
     r.aheadNotedStep = static_cast<std::size_t>(-1); // a step entered again notes its walk again
     EnterPhase(r, Phase::Begin);
@@ -5735,6 +5739,7 @@ inline void NextStep(Run& r, const std::string& note)
 {
     if (r.untilHit)
         return;
+    r.reviveJoinOrder.clear();
     r.pendingMissing = 0;
     r.unreachableSkips.clear(); // a step done (MoveRefusedUnreachable puts its own skips back)
     ClearApproachStand(r);
@@ -7904,6 +7909,27 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         r.speedLeashOrder.clear();
         r.walkStillMs = 0;
         r.note = "test speed: the hold for the party was refused (" + answer + "): walking on";
+        return;
+    }
+    // The revived lead bot's teleport back to the party refused (a party bot in combat, the lead bot moved since the
+    // read, ...): none of the stranded teleport's state is this order's, so it takes the old wipe recovery instead
+    // (the regroup and its walk back), within the step's kAutoRegroupsPerStep (wow's review of 1c305ac31).
+    if (!r.reviveJoinOrder.empty() && order == r.reviveJoinOrder)
+    {
+        r.reviveJoinOrder.clear();
+        RearmRescueAfterDeath(r);
+        if (r.autoRegroups >= kAutoRegroupsPerStep)
+        {
+            Pause(r, "the revived lead bot's teleport back to the party was refused (" + answer + ") and " +
+                std::to_string(kAutoRegroupsPerStep) + " regroups by itself at this step did not hold: .bot run resume");
+            return;
+        }
+        ++r.autoRegroups;
+        r.fighting = false;
+        BeginRegroup(r);
+        r.walkBackDue = true;
+        r.note = "the teleport back to the party was refused (" + answer + "): regrouping by itself (" +
+            std::to_string(r.autoRegroups) + " of " + std::to_string(kAutoRegroupsPerStep) + " at this step)";
         return;
     }
     // The stranded lead bot's teleport (StrandedTeleportTick): nothing changed on
@@ -20243,6 +20269,7 @@ inline bool LeadRevivedAway(Run& r, const Facts& f, std::string& order)
         ResetStep(r);
         order = "rescue from " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) + " to " + Num(group.x) + " " +
             Num(group.y) + " " + Num(group.z);
+        r.reviveJoinOrder = order;
         r.note = "the lead bot came back to life away from the party: teleporting it back to the party (" +
             group.nearest + "'s spot, " + std::to_string(group.count) + " out of combat, " +
             Num(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, group.x, group.y, group.z)) + " yd)";
