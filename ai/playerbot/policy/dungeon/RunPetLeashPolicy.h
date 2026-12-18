@@ -8,7 +8,8 @@
 // or below) is first called back (stop its attack, follow the owner); one still away kRunPetFetchMs later is fetched
 // (the core's temporary unsummon and resummon, which puts it beside the owner). A pet far out on the same fight as
 // the party (its victim the owner's or another party bot's victim, or attacking a party bot) is not called back for
-// the distance alone, only for another floor. No core includes: tools/test_run_pet_leash_policy.cpp tests these.
+// the distance alone, and on another floor only when farther than kRunPetPartyFloorYd: a party fight on a ramp or a
+// stair landing puts the party's target 9+ yd below the tank, with the pet on it (wow review). No core includes: tools/test_run_pet_leash_policy.cpp tests these.
 
 #include <cmath>
 #include <cstdint>
@@ -17,6 +18,7 @@ namespace ai
 {
     constexpr float kRunPetLeashYd = 45.0f;
     constexpr float kRunPetFloorDz = 8.0f;
+    constexpr float kRunPetPartyFloorYd = 20.0f;
     constexpr std::uint32_t kRunPetFetchMs = 8000;
 
     enum class RunPetLeash : std::uint8_t
@@ -40,7 +42,7 @@ namespace ai
     {
         if (!f.petAlive || !f.ownerAlive || !f.ownerReady)
             return false;
-        if (std::fabs(f.dz) > kRunPetFloorDz)
+        if (std::fabs(f.dz) > kRunPetFloorDz && (f.yd > kRunPetPartyFloorYd || !f.partyFight))
             return true;
         return f.yd > kRunPetLeashYd && !f.partyFight;
     }
