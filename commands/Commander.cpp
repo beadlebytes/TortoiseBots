@@ -10838,10 +10838,12 @@ void ReadPullJoiners(Player* lead, std::vector<Player*> const& bots, ai::PlanSte
                 if (i < creatures.size())
                     summonBodies[i] = ai::CreatureSummonBodies(creatures[i]);
             ai::SummonAdd const add = ai::AddSummonBodies(mobs, in, summonBodies, params.familyAssistYd);
-            // H5b: a party with an interrupt stops the summon cast (its first interrupt target with summonerFirst):
-            // its estimate counts no summons. Only a party without one counts the golem.
+            // H5b: with summonerFirst a party with an interrupt stops the summon cast (its first interrupt target): its
+            // estimate counts no summons, only a party without one counts the golem. Without summonerFirst the summon
+            // cast is an ordinary interrupt target behind heals and crowd control: the summons are counted (wow's
+            // review of b74301be6).
             Player* interrupter = nullptr;
-            if (add.summons)
+            if (add.summons && f.summonerFirst)
                 for (Player* bot : bots)
                     if (!interrupter && bot->IsAlive())
                         for (std::uint32_t spell : ai::kSummonInterruptSpells)

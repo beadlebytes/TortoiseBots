@@ -2847,8 +2847,9 @@ AiPlayerbot.DungeonRunLosPull = 0
 # AiPlayerbot.DungeonRunSummonerFirst = 0
 
 # The pull estimate counts summons (H2): each summoner of a pull adds the bodies it
-# summons and the creatures within the assist radius of it (one hop), unless the
-# party has an interrupt (Kick, Pummel, Shield Bash, Earth Shock, Counterspell). Read at load;
+# summons and the creatures within the assist radius of it (one hop), unless
+# DungeonRunSummonerFirst = 1 and the party has an interrupt (Kick, Pummel, Shield
+# Bash, Earth Shock, Counterspell): the summon cast is then its first interrupt. Read at load;
 # a run genome's estimateSummons overrides it. Line: "pull estimate for N: N summoners
 # add N summons and N assist neighbours".
 # 0 - off (Default)
