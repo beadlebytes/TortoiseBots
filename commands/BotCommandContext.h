@@ -47,6 +47,9 @@ struct BotCommandContext
     // away from it). Unset for every other order.
     bool anchorSet = false;
     float anchorX = 0.0f, anchorY = 0.0f, anchorZ = 0.0f;
+    // The run leader's pull plan line (AiPlayerbot.DungeonRunPullPlanChat): called once a pull is accepted, with the
+    // bot that pulls and its pull action. Empty for every other order.
+    std::function<void(Player*, std::string const&)> notePull;
 };
 
 // Every command path uses these checks. A BotRecord alone is not sufficient:

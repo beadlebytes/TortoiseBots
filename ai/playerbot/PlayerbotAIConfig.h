@@ -1245,6 +1245,9 @@ public:
     // Before the pull of a pack with a caster or healer, the party waits behind a cleared corner out of the pack's
     // sight, and the pullback goes out from there (DungeonRunPolicy.h HoldForLosStand; default off).
     bool dungeonRunLosPull;
+    // The puller says the pull plan in party chat before each pullback the run sends (DungeonRunPolicy.h
+    // PullPlanLine; default off).
+    bool dungeonRunPullPlanChat;
     // The run leader marks crowd control on a pack from what the raid has when the pull brings more than
     // dungeonRunAutoCcAbove bodies (DungeonRunPolicy.h RunAutoCcPickOrder; default off), the fear families only with
     // dungeonRunAutoCcRisky.

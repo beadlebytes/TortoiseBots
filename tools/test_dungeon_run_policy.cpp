@@ -17522,6 +17522,48 @@ static void TestLosPull()
     }
 }
 
+// The pull plan line (AiPlayerbot.DungeonRunPullPlanChat): the pack's kill order (kill_first, healers, casters, the
+// rest; crowd control apart), the puller's way, the corner.
+static void TestPullPlanLine()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(40, {1729, 634, 598})};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    UnitFact evoker = Unit(31, 1729, 24.0f);
+    evoker.caster = true;
+    evoker.formation = 9;
+    UnitFact evoker2 = Unit(32, 1729, 26.0f);
+    evoker2.caster = true;
+    evoker2.formation = 9;
+    UnitFact overseer = Unit(33, 634, 25.0f);
+    overseer.formation = 9;
+    UnitFact priest = Unit(34, 1732, 25.0f);
+    priest.healer = true;
+    priest.caster = true;
+    priest.formation = 9;
+    UnitFact miner = Unit(35, 598, 40.0f); // another pack
+    f.units = {overseer, evoker, evoker2, priest, miner};
+    auto name = [](std::uint32_t entry)
+    {
+        return entry == 1729 ? std::string("Evoker") : entry == 634 ? std::string("Overseer") :
+            entry == 1732 ? std::string("Priest") : std::string("Miner");
+    };
+    PullPlanPack pack = PullPlanPackOf(r, f, f.units[1], std::vector<std::uint32_t>{634}, name);
+    CHECK(pack.crowdControl.empty());
+    CHECK(pack.killOrder == (std::vector<std::string>{"Overseer", "Priest", "Evoker x2"}));
+    r.ccSent.insert(34);
+    pack = PullPlanPackOf(r, f, f.units[1], std::vector<std::uint32_t>{}, name);
+    CHECK(pack.crowdControl == std::vector<std::string>{"Priest"});
+    CHECK(pack.killOrder == (std::vector<std::string>{"Evoker x2", "Overseer"}));
+    CHECK(PullPlanLine("Valorstorm", "shoot", "Evoker", true, pack) ==
+        "Pull plan: Valorstorm shoots Evoker, the rest of us wait round the corner; crowd control on Priest; "
+        "kill order: Evoker x2 > Overseer");
+    CHECK(PullPlanLine("Cyra", "reach pull", "Evoker", false, PullPlanPack()) == "Pull plan: Cyra walks in on Evoker");
+    CHECK(PullPlanLine("Cyra", "hand of reckoning", "Evoker", false, PullPlanPack()) ==
+        "Pull plan: Cyra pulls Evoker with hand of reckoning");
+}
+
 // The glue's read of a stand for the unit the policy asked for (Run::shotStandFor).
 static void TestPullNoteCarriesTheJoinerCount()
 {
@@ -38691,6 +38733,7 @@ int main()
     TestBothKeysOffChangeNothing();
     TestPullNoteCarriesTheJoinerCount();
     TestLosPull();
+    TestPullPlanLine();
     TestPullJoinersReported();
     TestPullJoinerWindowStartsWithTheFight();
     TestPullShootsFromStand();

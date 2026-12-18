@@ -11343,21 +11343,96 @@ enum LosState : std::uint8_t { kLosNone = 0, kLosAsked = 1, kLosWalking = 2, kLo
 
 // A pack worth a corner: the pulled unit, or a unit of its own pack (its core grouping, the ring estimate's bodies,
 // or its formation), casts (a mana user) or heals. A caster elsewhere on the row is no reason (wow's review).
+// A unit of the pulled unit's own pack: its formation, its core grouping (packGuids) or the ring estimate's bodies.
+inline bool PackMate(const UnitFact& u, const UnitFact& other)
+{
+    return other.guid != u.guid && ((u.formation && other.formation == u.formation) ||
+        std::find(u.packGuids.begin(), u.packGuids.end(), other.guid) != u.packGuids.end() ||
+        std::find(u.estGuids.begin(), u.estGuids.end(), other.guid) != u.estGuids.end());
+}
+
 inline bool LosPackWanted(const Facts& f, const UnitFact& u)
 {
     if (u.caster || u.healer)
         return true;
     for (const UnitFact& other : f.units)
-    {
-        if (other.guid == u.guid || !(other.caster || other.healer))
-            continue;
-        bool const mate = (u.formation && other.formation == u.formation) ||
-            std::find(u.packGuids.begin(), u.packGuids.end(), other.guid) != u.packGuids.end() ||
-            std::find(u.estGuids.begin(), u.estGuids.end(), other.guid) != u.estGuids.end();
-        if (mate)
+        if ((other.caster || other.healer) && PackMate(u, other))
             return true;
-    }
     return false;
+}
+
+// The pull plan said in party chat (AiPlayerbot.DungeonRunPullPlanChat; pull tactics note section 6, Jeff 2026-12-17:
+// "before a fight there's a communication with the team"). It says what the run really does with this pull: who
+// pulls and how, where the party waits (the line-of-sight corner), the crowd control already marked on the pack,
+// and the kill order the focus follows (the plan's kill_first, then healers, then casters, then the rest; a unit
+// under crowd control last). One line per pullback the run sends.
+struct PullPlanPack
+{
+    std::vector<std::string> crowdControl;  // names of the pack's units under a mark this step
+    std::vector<std::string> killOrder;     // "Name" or "Name x2", most wanted first
+};
+
+template <typename NameFn>
+inline PullPlanPack PullPlanPackOf(const Run& r, const Facts& f, const UnitFact& u,
+    const std::vector<std::uint32_t>& killFirst, NameFn name)
+{
+    std::vector<const UnitFact*> pack{&u};
+    for (const UnitFact& other : f.units)
+        if (PackMate(u, other))
+            pack.push_back(&other);
+    auto rank = [&](const UnitFact& x)
+    {
+        if (r.ccSent.count(x.guid))
+            return 4;
+        if (std::find(killFirst.begin(), killFirst.end(), x.entry) != killFirst.end())
+            return 0;
+        return x.healer ? 1 : x.caster ? 2 : 3;
+    };
+    std::stable_sort(pack.begin(), pack.end(),
+        [&](const UnitFact* a, const UnitFact* b) { return rank(*a) < rank(*b); });
+    PullPlanPack out;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> counts; // entry, count, in kill order
+    for (const UnitFact* x : pack)
+    {
+        if (rank(*x) == 4)
+        {
+            out.crowdControl.push_back(name(x->entry));
+            continue;
+        }
+        auto it = std::find_if(counts.begin(), counts.end(),
+            [x](const std::pair<std::uint32_t, std::uint32_t>& c) { return c.first == x->entry; });
+        if (it == counts.end())
+            counts.push_back({x->entry, 1});
+        else
+            ++it->second;
+    }
+    for (const auto& c : counts)
+        out.killOrder.push_back(name(c.first) + (c.second > 1 ? " x" + std::to_string(c.second) : std::string()));
+    return out;
+}
+
+// The line: "Pull plan: <puller> <how> <target>[, the rest of us wait round the corner][; crowd control on A, B];
+// kill order: A x2 > B > C". `action` is the puller's pull action ("shoot", "reach pull", or a spell).
+inline std::string PullPlanLine(const std::string& puller, const std::string& action, const std::string& target,
+    bool corner, const PullPlanPack& pack)
+{
+    std::string how = action == "shoot" ? " shoots " + target :
+        action == "reach pull" || action.empty() ? " walks in on " + target : " pulls " + target + " with " + action;
+    std::string line = "Pull plan: " + puller + how;
+    if (corner)
+        line += ", the rest of us wait round the corner";
+    auto join = [](const std::vector<std::string>& items, const std::string& sep)
+    {
+        std::string text;
+        for (const std::string& item : items)
+            text += (text.empty() ? std::string() : sep) + item;
+        return text;
+    };
+    if (!pack.crowdControl.empty())
+        line += "; crowd control on " + join(pack.crowdControl, ", ");
+    if (!pack.killOrder.empty())
+        line += "; kill order: " + join(pack.killOrder, " > ");
+    return line;
 }
 
 // The pullback's return point for this pull: the corner when the party stood there (the glue sends it as the pull's

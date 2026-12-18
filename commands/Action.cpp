@@ -1106,6 +1106,9 @@ bool RunPullOrder(ChatHandler* handler, BotCommandContext const& context, Player
         executorDetail += " body-pull";
     if (!openingNote.empty())
         executorDetail += " " + openingNote;
+    // The run leader's pull plan, said by the puller (AiPlayerbot.DungeonRunPullPlanChat).
+    if (context.notePull)
+        context.notePull(executor, pullActionName);
     SendActionAck(handler, reportIntent, scope, 1, executorDetail);
     return true;
 }

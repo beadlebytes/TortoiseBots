@@ -474,6 +474,24 @@ struct RunLosAnchor
     float x = 0.0f, y = 0.0f, z = 0.0f;
 };
 RunLosAnchor s_runLosAnchor;
+// The run leader's pull plan for the order being sent (AiPlayerbot.DungeonRunPullPlanChat, DungeonRun::PullPlanLine):
+// the target's name, the corner, the pack's crowd control and kill order. The puller says it once the pull is
+// accepted (CommanderContext's notePull). Set only around IssueRunOrder of the run's own pullback.
+struct RunPullPlan
+{
+    bool set = false;
+    uint64 guid = 0;
+    std::string target;
+    bool corner = false;
+    TortoiseBots::DungeonRun::PullPlanPack pack;
+};
+RunPullPlan s_runPullPlan;
+
+static std::string RunCreatureName(uint32 entry)
+{
+    CreatureInfo const* info = sObjectMgr.GetCreatureTemplate(entry);
+    return info && !info->name.empty() ? info->name : std::to_string(entry);
+}
 bool s_runGather = false;     // ... and it is a gather on the lead bot's own spot (`cmd move` lets it through)
 
 // The run leader's own orders (`.bot run`): while it sends one, the first answer is also kept here so the run
@@ -2931,6 +2949,17 @@ BotCommandContext CommanderContext(CommanderOrder const& order, Unit* target)
         context.anchorX = s_runLosAnchor.x;
         context.anchorY = s_runLosAnchor.y;
         context.anchorZ = s_runLosAnchor.z;
+    }
+    // The run leader's pull plan: the puller says it in party chat once the pull is accepted.
+    if (s_runIssuing && s_runPullPlan.set && target && target->GetObjectGuid().GetRawValue() == s_runPullPlan.guid)
+    {
+        RunPullPlan const plan = s_runPullPlan;
+        context.notePull = [plan](Player* puller, std::string const& action)
+        {
+            if (PlayerbotAI* ai = puller ? PlayerbotAIStorage::Instance().GetAI(puller) : nullptr)
+                ai->SayToParty(TortoiseBots::DungeonRun::PullPlanLine(puller->GetName(), action, plan.target,
+                    plan.corner, plan.pack));
+        };
     }
     // The run leader's own orders hold the healer on its stand too.
     if (s_runIssuing)
@@ -14439,8 +14468,23 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         s_runLosAnchor.guid = it->second.run.pullGuid;
         s_runLosAnchor.set = TortoiseBots::DungeonRun::LosAnchorFor(it->second.run, s_runLosAnchor.guid,
             s_runLosAnchor.x, s_runLosAnchor.y, s_runLosAnchor.z);
+        s_runPullPlan = RunPullPlan();
+        if (sPlayerbotAIConfig.dungeonRunPullPlanChat && order.compare(0, 9, "pullback ") == 0 &&
+            it->second.run.plan)
+            for (TortoiseBots::DungeonRun::UnitFact const& u : facts.units)
+                if (u.guid == it->second.run.pullGuid)
+                {
+                    s_runPullPlan.set = true;
+                    s_runPullPlan.guid = u.guid;
+                    s_runPullPlan.target = RunCreatureName(u.entry);
+                    s_runPullPlan.corner = s_runLosAnchor.set;
+                    s_runPullPlan.pack = TortoiseBots::DungeonRun::PullPlanPackOf(it->second.run, facts, u,
+                        it->second.run.plan->killFirst, RunCreatureName);
+                    break;
+                }
         bool accepted = IssueRunOrder(commander, order, answer,
             TortoiseBots::DungeonRun::IsGatherOrder(it->second.run, order), &captured);
+        s_runPullPlan = RunPullPlan();
         s_runLosAnchor = RunLosAnchor();
         // The order may have released the binding (and the run with it): `slot`
         // is not to be touched before the run is looked up again.
