@@ -44,6 +44,7 @@ enum class JudgementKind : uint8_t
     None = 0,
     Wisdom,
     Light,
+    Crusader, // Judgement of the Crusader (AiPlayerbot.PaladinJudgementCrusader)
 };
 
 // A paladin bot of the group, as the owner rule needs to see it.
@@ -54,6 +55,7 @@ struct JudgementPaladin
     bool tank = false;     // tank role (PlayerbotAI::IsTank): never owns a judgement
     bool canWisdom = false; // knows Seal of Wisdom
     bool canLight = false;  // knows Seal of Light
+    bool canCrusader = false; // knows Seal of the Crusader
 };
 
 // Re-judge when the debuff has this long left or less (ms). The debuff lasts
@@ -74,7 +76,8 @@ inline constexpr std::size_t kMaxJudgementPaladins = 40;
 // bot of the group that is alive and in reach, `self` included. When
 // `tankMayOwnWisdom` is true (5-man dungeon with ProtPaladinDungeonWisdom),
 // a tank paladin may backfill Wisdom if no non-tank paladin can own it.
-inline JudgementKind JudgementKindFor(uint64_t self, const JudgementPaladin* paladins, std::size_t count, bool tankMayOwnWisdom = false)
+inline JudgementKind JudgementKindFor(uint64_t self, const JudgementPaladin* paladins, std::size_t count, bool tankMayOwnWisdom = false,
+    bool crusaderOwner = false)
 {
     if (!paladins || count == 0)
         return JudgementKind::None;
@@ -125,6 +128,22 @@ inline JudgementKind JudgementKindFor(uint64_t self, const JudgementPaladin* pal
         return JudgementKind::Wisdom;
     if (light && light->id == self)
         return JudgementKind::Light;
+    // A third owner (AiPlayerbot.PaladinJudgementCrusader): the lowest-guid non-tank, non-healing paladin that owns
+    // neither debuff keeps Judgement of the Crusader up (the extra Retribution paladins' job).
+    if (crusaderOwner)
+    {
+        const JudgementPaladin* crusader = nullptr;
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const JudgementPaladin& p = paladins[i];
+            if (p.tank || p.healer || !p.canCrusader || (wisdom && p.id == wisdom->id) || (light && p.id == light->id))
+                continue;
+            if (!crusader || p.id < crusader->id)
+                crusader = &p;
+        }
+        if (crusader && crusader->id == self)
+            return JudgementKind::Crusader;
+    }
     return JudgementKind::None;
 }
 
@@ -189,8 +208,9 @@ enum class ProtPaladinSeal : uint8_t
 
 // The balanced prot seal (AiPlayerbot.ProtPaladinSealBalance; Jeff 2026-12-17: "seal of righteousness is good for
 // threat. Keep that when health is high but once agro is established and health lower switch to light and wisdom").
-// Wisdom under the mana line (kept until 20 points above it); else Righteousness while threat is not secured; else
-// Light under the health line (kept until kProtSealLightLeavePct); else Righteousness.
+// Wisdom under the emergency mana line; else Righteousness while threat is not secured; else Wisdom under the mana line
+// (kept until 20 points above it); else Light under the health line (kept until kProtSealLightLeavePct); else
+// Righteousness.
 constexpr uint8_t kProtSealWisdomLeaveMarginPct = 20;
 constexpr uint8_t kProtSealLightLeavePct = 85;
 // At most one reseal this often (each costs mana and a global cooldown); an empty seal slot is filled at once.
@@ -207,11 +227,18 @@ struct ProtSealInput
     bool threatSecured = false;
     ProtPaladinSeal current = ProtPaladinSeal::None;
     uint8_t wisdomManaPct = 50;
+    uint8_t wisdomEmergencyPct = 20;
     uint8_t lightHealthPct = 70;
 };
 
 inline ProtPaladinSeal ProtPaladinBalancedSeal(const ProtSealInput& in)
 {
+    // Below the emergency line Wisdom comes first, threat or not; above it, only once aggro is established (Jeff via
+    // WOW Desktop 2026-12-17: "once agro is established ... switch to light and wisdom").
+    if (in.knowsWisdom && in.manaPct < in.wisdomEmergencyPct)
+        return ProtPaladinSeal::Wisdom;
+    if (!in.threatSecured)
+        return ProtPaladinSeal::Righteousness;
     if (in.knowsWisdom)
     {
         unsigned const wisdomLine = in.current == ProtPaladinSeal::Wisdom
@@ -219,8 +246,6 @@ inline ProtPaladinSeal ProtPaladinBalancedSeal(const ProtSealInput& in)
         if (in.manaPct < wisdomLine)
             return ProtPaladinSeal::Wisdom;
     }
-    if (!in.threatSecured)
-        return ProtPaladinSeal::Righteousness;
     if (in.knowsLight)
     {
         unsigned const lightLine = in.current == ProtPaladinSeal::Light ? kProtSealLightLeavePct : in.lightHealthPct;

@@ -114,7 +114,7 @@ namespace ai
     class JudgementUpkeepTrigger : public Trigger
     {
     public:
-        enum class Step { SealWisdom, SealLight, Judge };
+        enum class Step { SealWisdom, SealLight, Judge, SealCrusader };
 
         JudgementUpkeepTrigger(PlayerbotAI* ai, std::string const& name, Step step)
             : Trigger(ai, name, 1), step(step) {}

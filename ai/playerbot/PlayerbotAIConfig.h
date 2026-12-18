@@ -818,6 +818,9 @@ public:
     bool protPaladinSealBalance;
     uint32 protPaladinSealLightHealthPct;
     uint32 protPaladinSealWisdomManaPct;
+    uint32 protPaladinSealWisdomEmergencyPct;
+    // A third non-tank paladin keeps Judgement of the Crusader up beside the Wisdom and Light owners (opt-in).
+    bool paladinJudgementCrusader;
     // Holy paladin bots in groups walk into melee to weave Holy Strike and Seal of Wisdom (on by default).
     bool holyPaladinMeleeWeave;
     // Onyxia phase 2 whelp duty for AoE ranged DPS and egg-cave avoidance (opt-in).

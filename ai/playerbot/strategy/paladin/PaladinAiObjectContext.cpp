@@ -251,6 +251,7 @@ namespace ai
                 creators["prot seal refill wisdom"] = [](PlayerbotAI* ai) { return new ProtPaladinSealTrigger(ai, "prot seal refill wisdom", true, false, true); };
                 creators["judgement upkeep seal of wisdom"] = [](PlayerbotAI* ai) { return new JudgementUpkeepTrigger(ai, "judgement upkeep seal of wisdom", JudgementUpkeepTrigger::Step::SealWisdom); };
                 creators["judgement upkeep seal of light"] = [](PlayerbotAI* ai) { return new JudgementUpkeepTrigger(ai, "judgement upkeep seal of light", JudgementUpkeepTrigger::Step::SealLight); };
+                creators["judgement upkeep seal of the crusader"] = [](PlayerbotAI* ai) { return new JudgementUpkeepTrigger(ai, "judgement upkeep seal of the crusader", JudgementUpkeepTrigger::Step::SealCrusader); };
                 creators["judgement upkeep"] = [](PlayerbotAI* ai) { return new JudgementUpkeepTrigger(ai, "judgement upkeep", JudgementUpkeepTrigger::Step::Judge); };
                 creators["art of war"] = [](PlayerbotAI* ai) { return new ArtOfWarTrigger(ai); };
                 creators["blessing"] = [](PlayerbotAI* ai) { return new BlessingTrigger(ai); };
@@ -395,6 +396,7 @@ namespace ai
                 creators["frost resistance aura"] = [](PlayerbotAI* ai) { return new CastFrostResistanceAuraAction(ai); };
                 creators["sanctity aura"] = [](PlayerbotAI* ai) { return new CastSanctityAuraAction(ai); };
                 creators["seal of light"] = [](PlayerbotAI* ai) { return new CastSealOfLightAction(ai); };
+                creators["seal of the crusader"] = [](PlayerbotAI* ai) { return new CastSealOfTheCrusaderAction(ai); };
                 creators["holy wrath"] = [](PlayerbotAI* ai) { return new CastHolyWrathAction(ai); };
                 creators["consecration"] = [](PlayerbotAI* ai) { return new CastConsecrationAction(ai); };
                 creators["cleanse disease"] = [](PlayerbotAI* ai) { return new CastCleanseDiseaseAction(ai); };

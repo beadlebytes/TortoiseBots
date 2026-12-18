@@ -320,12 +320,18 @@ static void TestBalancedSeal()
     CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness);
     in.manaPct = 40;
     in.threatSecured = false;
-    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Wisdom); // mana before threat
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness); // threat before mana above 20%
+    in.manaPct = 15;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Wisdom); // the emergency line
+    in.manaPct = 40;
+    in.threatSecured = true;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Wisdom);
     in.current = ProtPaladinSeal::Wisdom;
     in.manaPct = 65;
     CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Wisdom); // kept until 70
     in.manaPct = 72;
     CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness);
+    in.threatSecured = false;
     in.knowsWisdom = false;
     in.manaPct = 10;
     CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness);
@@ -340,9 +346,28 @@ static void TestBalancedSeal()
     CHECK(!ProtPaladinResealNow(ProtPaladinSeal::Light, ProtPaladinSeal::Light, 60000));
 }
 
+// The Crusader owner: the third non-tank paladin (two rets and a holy: ret 1 Wisdom, holy Light, ret 2 Crusader).
+static void TestCrusaderOwner()
+{
+    JudgementPaladin p[4];
+    for (int i = 0; i < 4; ++i)
+    {
+        p[i].id = 10 + i;
+        p[i].canWisdom = p[i].canLight = p[i].canCrusader = true;
+    }
+    p[0].tank = true;
+    p[1].healer = true;
+    CHECK(JudgementKindFor(12, p, 4, false, true) == JudgementKind::Wisdom);
+    CHECK(JudgementKindFor(11, p, 4, false, true) == JudgementKind::Light);
+    CHECK(JudgementKindFor(13, p, 4, false, true) == JudgementKind::Crusader);
+    CHECK(JudgementKindFor(13, p, 4, false, false) == JudgementKind::None); // switch off
+    CHECK(JudgementKindFor(10, p, 4, false, true) == JudgementKind::None); // never the tank
+}
+
 int main()
 {
     TestBalancedSeal();
+    TestCrusaderOwner();
     TestOwnership();
     TestTankNeverOwns();
     TestTankDungeonWisdom();

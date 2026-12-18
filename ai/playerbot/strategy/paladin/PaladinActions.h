@@ -8,6 +8,7 @@ namespace ai
 	BUFF_ACTION(CastSealOfRighteousnessAction, "seal of righteousness");
 	BUFF_ACTION(CastSealOfJusticeAction, "seal of justice");
 	BUFF_ACTION(CastSealOfLightAction, "seal of light");
+	BUFF_ACTION(CastSealOfTheCrusaderAction, "seal of the crusader");
 	BUFF_ACTION(CastSealOfWisdomAction, "seal of wisdom");
 	BUFF_ACTION(CastSealOfCommandAction, "seal of command");
 
@@ -21,6 +22,8 @@ namespace ai
 		// Wisdom (see the "medium mana" triggers) - judging it away throws out the one thing
 		// that refills the bar. Keep the seal, keep swinging.
 		virtual bool isUseful();
+		// Logs a "Judgement" bot event with the seal it spends (the sealless time: SealAfterJudgement).
+		virtual bool Execute(Event& event) override;
 	};
 
 	// judgements

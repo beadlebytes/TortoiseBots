@@ -1501,6 +1501,9 @@ bool PlayerbotAIConfig::Initialize()
     protPaladinSealBalance = config.GetBoolDefault("AiPlayerbot.ProtPaladinSealBalance", false);
     protPaladinSealLightHealthPct = std::min<uint32>(100, config.GetIntDefault("AiPlayerbot.ProtPaladinSealLightHealthPct", 70));
     protPaladinSealWisdomManaPct = std::min<uint32>(80, config.GetIntDefault("AiPlayerbot.ProtPaladinSealWisdomManaPct", 50));
+    protPaladinSealWisdomEmergencyPct = std::min<uint32>(protPaladinSealWisdomManaPct,
+        config.GetIntDefault("AiPlayerbot.ProtPaladinSealWisdomEmergencyPct", 20));
+    paladinJudgementCrusader = config.GetBoolDefault("AiPlayerbot.PaladinJudgementCrusader", false);
     holyPaladinMeleeWeave = config.GetBoolDefault("AiPlayerbot.HolyPaladinMeleeWeave", true);
     onyxiaWhelpsAndEggs = config.GetBoolDefault("AiPlayerbot.OnyxiaWhelpsAndEggs", true);
     dungeonTactics = config.GetBoolDefault("AiPlayerbot.DungeonTactics", true);

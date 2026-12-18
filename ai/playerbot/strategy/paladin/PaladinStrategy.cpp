@@ -101,6 +101,10 @@ void PaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& triggers)
         triggers.push_back(new TriggerNode(
             "judgement upkeep seal of light",
             NextAction::array(0, new NextAction("seal of light", ACTION_NORMAL + 6), NULL)));
+        if (sPlayerbotAIConfig.paladinJudgementCrusader)
+            triggers.push_back(new TriggerNode(
+                "judgement upkeep seal of the crusader",
+                NextAction::array(0, new NextAction("seal of the crusader", ACTION_NORMAL + 6), NULL)));
         triggers.push_back(new TriggerNode(
             "judgement upkeep",
             NextAction::array(0, new NextAction("judgement", ACTION_NORMAL + 7), NULL)));

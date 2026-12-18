@@ -1514,16 +1514,25 @@ AiPlayerbot.PaladinJudgementUpkeep = 1
 AiPlayerbot.ProtPaladinDungeonWisdom = 1
 
 # Protection paladin tanks balance their seal in combat (replaces the rule above while on):
-# - Seal of Wisdom under ProtPaladinSealWisdomManaPct mana (kept until 20 points above it);
+# - Seal of Wisdom under ProtPaladinSealWisdomEmergencyPct mana, threat or not;
 # - else Seal of Righteousness while threat is not secured: the fight's first 5 s, a mob within 30 yd fighting the
 #   party that is not on the tank, or someone at 90% or more of the tank's threat on its target;
+# - else Seal of Wisdom under ProtPaladinSealWisdomManaPct mana (kept until 20 points above it);
 # - else Seal of Light under ProtPaladinSealLightHealthPct health (kept until 85%);
-# - else Seal of Righteousness. At most one reseal every 10 s; an empty seal slot is filled at once.
+# - else Seal of Righteousness. At most one swap every 10 s; a seal a Judgement spent is replaced at once, at high
+#   priority.
 # 0 - off (Default)
 # 1 - on
 AiPlayerbot.ProtPaladinSealBalance = 0
 AiPlayerbot.ProtPaladinSealLightHealthPct = 70
 AiPlayerbot.ProtPaladinSealWisdomManaPct = 50
+AiPlayerbot.ProtPaladinSealWisdomEmergencyPct = 20
+
+# With PaladinJudgementUpkeep: a third non-tank, non-healing paladin (one that owns neither Judgement of Wisdom nor of
+# Light) keeps Judgement of the Crusader up on the same target (more Holy damage taken). Groups of 3+ paladins only.
+# 0 - off (Default)
+# 1 - on
+AiPlayerbot.PaladinJudgementCrusader = 0
 
 # Holy Paladin melee-weave.
 # When enabled, a grouped Holy Paladin bot whose groupmates are all at or above

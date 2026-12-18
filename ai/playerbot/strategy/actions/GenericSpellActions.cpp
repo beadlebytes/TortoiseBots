@@ -822,6 +822,19 @@ bool CastBuffSpellAction::Execute(Event& event)
     }
     lastAttemptTime = time(0);
 
+    // A paladin's seal after a Judgement spent the last one: how long the slot stayed empty (unthrottled; the
+    // SelfBuff row below is throttled per spell and hides it).
+    if (target && target == bot && bot->GetClass() == CLASS_PALADIN && GetSpellName().rfind("seal of", 0) == 0)
+    {
+        Value<int>* const spent = context->GetValue<int>("manual int", "judgement spent seal ms");
+        if (int const at = spent->Get())
+        {
+            uint32 const gapMs = WorldTimer::getMSTimeDiff((uint32)at, WorldTimer::getMSTime());
+            if (gapMs < 60000)
+                sPlayerbotAIConfig.logEvent(ai, "SealAfterJudgement", GetSpellName(), std::to_string(gapMs));
+            spent->Set(0);
+        }
+    }
     if (target && target == bot)
     {
         time_t const now = time(0);

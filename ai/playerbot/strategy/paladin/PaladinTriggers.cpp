@@ -83,7 +83,7 @@ struct JudgementUpkeepState
 // (toggle, group, target, spells known); the group walk and the aura read only
 // run for a grouped paladin on a boss / elite in judging range. No DB access,
 // no world scan: the group list and the target's aura list only.
-JudgementUpkeepState ReadJudgementUpkeep(PlayerbotAI* ai, Player* bot, bool wantWisdom, bool wantLight)
+JudgementUpkeepState ReadJudgementUpkeep(PlayerbotAI* ai, Player* bot, bool wantWisdom, bool wantLight, bool wantCrusader = false)
 {
     using namespace TortoiseBots;
     JudgementUpkeepState state;
@@ -97,7 +97,8 @@ JudgementUpkeepState ReadJudgementUpkeep(PlayerbotAI* ai, Player* bot, bool want
     Unit* target = AI_VALUE(Unit*, "current target");
     if (!target || target->IsPlayer() || !sServerFacade.IsAlive(target) || bot->GetDistance(target) > kJudgementRangeYd)
         return state;
-    if ((wantWisdom && !ai->HasSpell("seal of wisdom")) || (wantLight && !ai->HasSpell("seal of light")) || !ai->HasSpell("judgement"))
+    if ((wantWisdom && !ai->HasSpell("seal of wisdom")) || (wantLight && !ai->HasSpell("seal of light")) ||
+        (wantCrusader && !ai->HasSpell("seal of the crusader")) || !ai->HasSpell("judgement"))
         return state;
 
     Creature* creature = dynamic_cast<Creature*>(target);
@@ -155,23 +156,29 @@ JudgementUpkeepState ReadJudgementUpkeep(PlayerbotAI* ai, Player* bot, bool want
         entry.tank = PlayerbotAI::IsTank(member);
         entry.canWisdom = paladinAi->HasSpell("seal of wisdom");
         entry.canLight = paladinAi->HasSpell("seal of light");
+        entry.canCrusader = paladinAi->HasSpell("seal of the crusader");
     }
 
     if (!IsJudgementUpkeepTarget(true, eliteOrBoss, tankTarget && inInstance, (uint8)target->GetHealthPercent()))
         return state;
 
     bool const tankMayOwnWisdom = sPlayerbotAIConfig.protPaladinDungeonWisdom && inFiveMan;
-    state.kind = JudgementKindFor(bot->GetObjectGuid().GetRawValue(), paladins, paladinCount, tankMayOwnWisdom);
+    state.kind = JudgementKindFor(bot->GetObjectGuid().GetRawValue(), paladins, paladinCount, tankMayOwnWisdom,
+        sPlayerbotAIConfig.paladinJudgementCrusader);
     if (state.kind == JudgementKind::None)
         return state;
 
-    bool const wisdom = state.kind == JudgementKind::Wisdom;
+    char const* const debuffName = state.kind == JudgementKind::Wisdom ? "judgement of wisdom" :
+        state.kind == JudgementKind::Light ? "judgement of light" : "judgement of the crusader";
+    char const* const sealName = state.kind == JudgementKind::Wisdom ? "seal of wisdom" :
+        state.kind == JudgementKind::Light ? "seal of light" : "seal of the crusader";
     // The debuff counts whoever applied it: a player paladin's still-fresh
     // Judgement is left alone and refreshed only once it is about to lapse.
-    Aura* debuff = ai->GetAura(wisdom ? "judgement of wisdom" : "judgement of light", target);
+    Aura* debuff = ai->GetAura(debuffName, target);
     state.needsRefresh = JudgementNeedsRefresh(debuff != nullptr, debuff ? debuff->GetAuraDuration() : 0);
-    state.anySealUp = ai->HasAnyAuraOf(bot, "seal of justice", "seal of command", "seal of righteousness", "seal of light", "seal of wisdom", NULL);
-    state.wantedSealUp = ai->HasAura(wisdom ? "seal of wisdom" : "seal of light", bot);
+    state.anySealUp = ai->HasAnyAuraOf(bot, "seal of justice", "seal of command", "seal of righteousness", "seal of light", "seal of wisdom",
+        "seal of the crusader", NULL);
+    state.wantedSealUp = ai->HasAura(sealName, bot);
     uint32 const judgementId = AI_VALUE2(uint32, "spell id", "judgement");
     state.judgementReady = judgementId && !bot->HasSpellCooldown(judgementId);
     return state;
@@ -181,13 +188,15 @@ JudgementUpkeepState ReadJudgementUpkeep(PlayerbotAI* ai, Player* bot, bool want
 bool JudgementUpkeepTrigger::IsActive()
 {
     using namespace TortoiseBots;
-    JudgementUpkeepState const state = ReadJudgementUpkeep(ai, bot, step == Step::SealWisdom, step == Step::SealLight);
+    JudgementUpkeepState const state = ReadJudgementUpkeep(ai, bot, step == Step::SealWisdom, step == Step::SealLight,
+        step == Step::SealCrusader);
 
     if (step == Step::Judge)
         return ShouldCastUpkeepJudgement(state.kind, state.wantedSealUp, state.needsRefresh);
 
     // A Seal step fires only for the owner of its own debuff.
-    JudgementKind const mine = step == Step::SealWisdom ? JudgementKind::Wisdom : JudgementKind::Light;
+    JudgementKind const mine = step == Step::SealWisdom ? JudgementKind::Wisdom :
+        step == Step::SealLight ? JudgementKind::Light : JudgementKind::Crusader;
     bool const refillEmptySlot = !ai->IsTank(bot);
     return state.kind == mine &&
         ShouldCastUpkeepSeal(state.kind, state.anySealUp, state.wantedSealUp, state.needsRefresh, state.judgementReady, refillEmptySlot);
@@ -254,13 +263,14 @@ bool ProtPaladinSealTrigger::BalancedIsActive()
     in.threatSecured = secured;
     in.current = current;
     in.wisdomManaPct = uint8(sPlayerbotAIConfig.protPaladinSealWisdomManaPct);
+    in.wisdomEmergencyPct = uint8(sPlayerbotAIConfig.protPaladinSealWisdomEmergencyPct);
     in.lightHealthPct = uint8(sPlayerbotAIConfig.protPaladinSealLightHealthPct);
     ProtPaladinSeal const wanted = ProtPaladinBalancedSeal(in);
     ProtPaladinSeal const mine = wisdom ? ProtPaladinSeal::Wisdom : light ? ProtPaladinSeal::Light : ProtPaladinSeal::Righteousness;
     if (wanted != mine)
         return false;
     bool const otherSealUp = current == ProtPaladinSeal::None &&
-        ai->HasAnyAuraOf(bot, "seal of justice", "seal of command", NULL);
+        ai->HasAnyAuraOf(bot, "seal of justice", "seal of command", "seal of the crusader", NULL);
     // An empty slot (a Judgement spent the seal): the refill row casts at once, whatever the reseal pacing.
     if (refill)
         return current == ProtPaladinSeal::None && !otherSealUp;
