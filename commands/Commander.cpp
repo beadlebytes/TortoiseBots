@@ -4128,6 +4128,22 @@ static bool CommanderRevive(ChatHandler* handler, CommanderOrder const& order, P
     return true;
 }
 
+// One refusal text stands for several causes (dead, in combat, teleporting, a taxi, another map): the log says which,
+// with what holds the bot in combat. Deadmines step 225, 2026-12-18 00:54: Hliftra stood 50.3 yd from the lead bot for
+// minutes, its summon and its walk refused every time, and nothing told a stuck teleport from a stuck fight or a body.
+static void LogBotUnavailable(char const* what, Player* bot, Player* lead)
+{
+    Unit* const victim = bot->GetVictim();
+    sLog.outString("TortoiseBots: %s of %s refused: alive %u, in world %u, in combat %u (attackers %u, victim %s), "
+        "teleporting near %u far %u, taxi %u, map %u (lead %u), %.1f yd from the lead, at %.1f %.1f %.1f, health %u/%u",
+        what, bot->GetName(), bot->IsAlive() ? 1u : 0u, bot->IsInWorld() ? 1u : 0u, bot->IsInCombat() ? 1u : 0u,
+        static_cast<uint32>(bot->GetAttackers().size()), victim ? victim->GetName() : "-",
+        bot->IsBeingTeleportedNear() ? 1u : 0u, bot->IsBeingTeleportedFar() ? 1u : 0u, bot->IsTaxiFlying() ? 1u : 0u,
+        bot->GetMapId(), lead ? lead->GetMapId() : 0u,
+        lead && lead->GetMapId() == bot->GetMapId() ? lead->GetDistance(bot) : -1.0f,
+        bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetHealth(), bot->GetMaxHealth());
+}
+
 // summon: the `.bot summon` flow (3 s, portal, follow restored on arrival),
 // with the lead bot as the summon point instead of the commander.
 static bool CommanderSummon(ChatHandler* handler, CommanderOrder const& order, Player* bot,
@@ -4146,6 +4162,7 @@ static bool CommanderSummon(ChatHandler* handler, CommanderOrder const& order, P
     }
     if (!bot->IsAlive() || bot->IsInCombat() || bot->IsTaxiFlying() || bot->IsBeingTeleported())
     {
+        LogBotUnavailable("summon", bot, lead);
         SendActionError(handler, intent, "unavailable", "That bot is dead, in combat, on a taxi or teleporting.");
         return true;
     }
@@ -7831,6 +7848,7 @@ bool RunBotWalk(Player* commander, std::string const& order, std::string& answer
     }
     if (!bot->IsAlive() || bot->IsInCombat() || bot->GetMapId() != lead->GetMapId() || bot->IsBeingTeleported())
     {
+        LogBotUnavailable("walk to the lead", bot, lead);
         answer = "unavailable: " + std::string(name) + " is dead, in a fight, teleporting or on another map";
         return false;
     }
