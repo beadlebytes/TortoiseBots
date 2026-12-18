@@ -1,6 +1,7 @@
 #include "BotOrderService.h"
 
 #include "BotManager.h"
+#include "BotActivityLease.h"
 #include "HireProvisionService.h"
 #include "PlayerbotAIStorage.h"
 #include "RandomBotService.h"
@@ -111,9 +112,9 @@ void BotOrderService::Update(uint32_t diff)
     uint32_t kitBudget = 1;
     for (Entry& e : m_entries)
     {
-        if (e.step == Step::WaitWorld || e.step == Step::WaitPlace)
+        if (e.step == Step::WaitWorld || e.step == Step::WaitPlace || e.step == Step::WaitFinish)
             StepEntry(e, diff, kitBudget);
-        if (e.step == Step::Queued || e.step == Step::WaitWorld || e.step == Step::WaitPlace)
+        if (e.step != Step::Done && e.step != Step::Failed)
             open = true;
     }
     if (!open)
@@ -155,8 +156,16 @@ void BotOrderService::CreateNext()
     // bots: this one gets the order's level and kit once it is in the world (Kit).
     sRandomBotFacade.SetValue(e.guid.GetCounter(), "levelSeeded", 1);
     sRandomBotFacade.SetValue(e.guid.GetCounter(), "seeded", 1);
+    // As the pool's own logins (MaintainOnlinePool): a pool bot holds the Grinding lease.
+    uint32_t const guidLow = e.guid.GetCounter();
+    if (!BotActivityLeaseManager::Instance().TryAcquire(guidLow, BotActivity::Grinding, 0))
+    {
+        Fail(e, "its activity lease is taken");
+        return;
+    }
     if (!BotManager::Instance().AddRandomBot(e.accountId, e.guid))
     {
+        BotActivityLeaseManager::Instance().Release(guidLow, BotActivity::Grinding);
         Fail(e, "the login could not start");
         return;
     }
@@ -192,6 +201,11 @@ void BotOrderService::StepEntry(Entry& e, uint32_t diff, uint32_t& kitBudget)
         Finish(e, bot);
         return;
     }
+    if (e.step == Step::WaitFinish)
+    {
+        Finish(e, ready ? bot : nullptr, e.stepMs >= kStepTimeoutMs);
+        return;
+    }
     // WaitPlace: on the order's map and the move done.
     if (ready && bot->GetMapId() == e.placeMap)
     {
@@ -202,7 +216,7 @@ void BotOrderService::StepEntry(Entry& e, uint32_t diff, uint32_t& kitBudget)
     {
         // Made and kitted, only not where asked: counted made, the reason logged.
         sLog.outString("TortoiseBots: bot make %s: the move to its place did not finish, left where it is", e.name.c_str());
-        Finish(e, bot && bot->IsInWorld() ? bot : nullptr);
+        Finish(e, bot && bot->IsInWorld() ? bot : nullptr, true);
     }
 }
 
@@ -320,17 +334,33 @@ bool BotOrderService::Place(Entry& e, Player* bot)
     return true;
 }
 
-void BotOrderService::Finish(Entry& e, Player* bot)
+void BotOrderService::Finish(Entry& e, Player* bot, bool timedOut)
 {
-    e.step = Step::Done;
-    if (!m_request.login && bot)
+    if (m_request.login)
     {
-        // Create mode: saved where it stands and logged out, to wait in the pool.
-        bot->SaveToDB();
-        BotManager::Instance().RemoveBot(e.guid, true);
-        // Not a quick logout the ladder sets aside for an hour.
-        RandomBotService::Instance().ForgetDeliberateLogout(e.guid);
+        e.step = Step::Done;
+        return;
     }
+    // Create mode: the next login after a restart takes a character with no played time and no seeding
+    // mark (in memory only) for a fresh pool bot and re-seeds its level and gear (NeedsInitialGearSeeding):
+    // so it logs out only once it has played a second (wow review). A bot not in the world (a timed-out
+    // move) is logged out anyway.
+    if (bot && !timedOut && bot->GetTotalPlayedTime() == 0)
+    {
+        if (e.step != Step::WaitFinish)
+        {
+            e.step = Step::WaitFinish;
+            e.stepMs = 0;
+        }
+        return;
+    }
+    e.step = Step::Done;
+    if (bot)
+        bot->SaveToDB();
+    BotManager::Instance().RemoveBot(e.guid, true);
+    BotActivityLeaseManager::Instance().Release(e.guid.GetCounter(), BotActivity::Grinding); // as the pool's own logouts
+    // Not a quick logout the ladder sets aside for an hour.
+    RandomBotService::Instance().ForgetDeliberateLogout(e.guid);
 }
 
 void BotOrderService::Fail(Entry& e, std::string const& why)

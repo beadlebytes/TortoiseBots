@@ -42,7 +42,7 @@ public:
     void Update(uint32_t diff);
 
 private:
-    enum class Step : uint8_t { Queued, WaitWorld, WaitPlace, Done, Failed };
+    enum class Step : uint8_t { Queued, WaitWorld, WaitPlace, WaitFinish, Done, Failed };
     struct Entry
     {
         BotOrder::Pick pick;
@@ -61,7 +61,8 @@ private:
     void Kit(Entry& e, class Player* bot);
     // Starts the move to the order's place; false: none (stays where it is).
     bool Place(Entry& e, class Player* bot);
-    void Finish(Entry& e, class Player* bot);
+    // timedOut: log out now even without played time (create mode).
+    void Finish(Entry& e, class Player* bot, bool timedOut = false);
     void Fail(Entry& e, std::string const& why);
     void Report() const;
 
