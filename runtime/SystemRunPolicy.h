@@ -456,5 +456,16 @@ inline std::string WipeLine(std::string const& leadName, std::uint32_t step, std
         tail;
 }
 
+// AiPlayerbot.SystemRunLeadTankRole (R121, 2026-12-18): a bot's forced role lives in memory only, so a pool bot the
+// driver logs back in (".bot make login" after a restart) comes back without the tank role its make order gave it. A
+// feral druid then plays its Cat default, and in cat form reads as DPS: "cmd pullback ... refused: no-tank" in every
+// nature group. A system run's lead bot is the party's tank: at bind, one with no forced role whose talent tree reads
+// tank gets the tank role back. A forced role already set (an operator's, a make order's) is never changed.
+// talentRoles: AiFactory::GetPlayerRoles(class, spec tab); tankBit: BOT_ROLE_TANK.
+inline bool LeadTankRoleRestore(bool on, std::uint8_t forcedRole, std::uint32_t talentRoles, std::uint32_t tankBit)
+{
+    return on && forcedRole == 0 && (talentRoles & tankBit) != 0;
+}
+
 } // namespace SystemRun
 } // namespace TortoiseBots

@@ -2853,6 +2853,14 @@ AiPlayerbot.DungeonRunLosPull = 0
 # 0 - off (Default)
 # AiPlayerbot.DungeonRunPatrolHoldOnce = 0
 
+# A system run's lead bot gets the tank role back at bind when it has no forced
+# role and its talent tree reads tank. The role is memory only, so a bot logged
+# back in (.bot make login) lost it, and a feral druid played Cat and read as DPS
+# ("pullback ... refused: no-tank"). Line "<lead>: lead tank role restored ...".
+# Read at load.
+# 0 - off (Default)
+# AiPlayerbot.SystemRunLeadTankRole = 0
+
 # Summoners (H5): a mob that summons (a summon in its spell list, or casting one now;
 # the Deadmines Goblin Engineer and its golems) is killed after a healing mob and
 # before every other caster: the run's pack focus and the dps target pick; its

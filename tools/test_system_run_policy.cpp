@@ -202,8 +202,22 @@ static void TestLogCut()
     CHECK(WipeLine("Maeevra", 48, 2) == "TortoiseBots: run wipe: Maeevra step 48 wipes=2");
 }
 
+// The lead tank role at bind: only with the switch, only a lead with no forced role, only a talent tree that reads tank
+// (a feral druid reads tank|dps, a fury warrior dps).
+static void TestLeadTankRoleRestore()
+{
+    std::uint32_t const tank = 1, dps = 4;
+    CHECK(LeadTankRoleRestore(true, 0, tank | dps, tank));
+    CHECK(LeadTankRoleRestore(true, 0, tank, tank));
+    CHECK(!LeadTankRoleRestore(false, 0, tank | dps, tank));
+    CHECK(!LeadTankRoleRestore(true, 4, tank | dps, tank));
+    CHECK(!LeadTankRoleRestore(true, 1, tank, tank)); // already a tank: nothing to rebuild
+    CHECK(!LeadTankRoleRestore(true, 0, dps, tank));
+}
+
 int main()
 {
+    TestLeadTankRoleRestore();
     TestSystemBindGate();
     TestJoinStep();
     TestStaleJoinFlag();

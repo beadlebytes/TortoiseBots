@@ -2633,6 +2633,43 @@ Group* GearRaidGroup(Player* commander)
     return commander->GetGroup();
 }
 
+// AiPlayerbot.SystemRunLeadTankRole (SystemRun::LeadTankRoleRestore): read once, like the run switches.
+static bool SystemRunLeadTankRoleOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("SystemRunLeadTankRole"))
+            if (entry.first == "AiPlayerbot.SystemRunLeadTankRole")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.SystemRunLeadTankRole", "0");
+        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.SystemRunLeadTankRole: %s", v ? "on" : "off");
+        return v;
+    }();
+    return on;
+}
+
+// The lead bot's tank role back after a re-login (the forced role is memory only): as `.bot role`, the stored
+// strategy snapshot is dropped and the strategies are rebuilt for the role (bear, not the Cat default).
+static void RestoreLeadTankRole(Player* lead)
+{
+    PlayerbotAI* const ai = lead ? PlayerbotAIStorage::Instance().GetAI(lead) : nullptr;
+    if (!ai)
+        return;
+    std::uint32_t const talentRoles = static_cast<std::uint32_t>(
+        AiFactory::GetPlayerRoles(lead->GetClass(), static_cast<uint8>(AiFactory::GetPlayerSpecTab(lead))));
+    if (!TortoiseBots::SystemRun::LeadTankRoleRestore(SystemRunLeadTankRoleOn(), ai->GetForcedRole(), talentRoles,
+            static_cast<std::uint32_t>(BOT_ROLE_TANK)))
+        return;
+    ai->SetForcedRole(static_cast<uint8>(BOT_ROLE_TANK));
+    sPlayerbotDbStore.InvalidateStrategySnapshots(ai);
+    ai->ResetStrategies();
+    TB_LOG_BASIC("%s", TortoiseBots::SystemRun::LogLine(lead->GetName(),
+        "lead tank role restored (no forced role; talents read tank)").c_str());
+}
+
 // A server-owned binding of a bot-only party (SystemRunPolicy.h): the lead bot
 // is its own commander key. The key (or 0 with code/message set).
 uint64 BindSystemParty(Player* lead, std::vector<Player*> const& joiners, std::string& code, std::string& message)
@@ -2785,6 +2822,7 @@ uint64 BindSystemParty(Player* lead, std::vector<Player*> const& joiners, std::s
         message = "Another commander already commands that group.";
         return 0;
     }
+    RestoreLeadTankRole(lead);
     std::vector<Player*> bots = CommandedBots(group, lead);
     FormUpOnLead(lead, lead, bots, true);
     for (Player* bot : bots)
