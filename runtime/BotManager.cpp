@@ -313,9 +313,14 @@ uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
 void BotManager::ParkBot(ObjectGuid guid)
 {
     uint32_t key = 0;
-    if (!BotRegistryKey(guid.GetRawValue(), key) || !m_bots.count(key))
-        return;
     ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(guid);
+    if (!BotRegistryKey(guid.GetRawValue(), key) || !m_bots.count(key))
+    {
+        // A park that did not take shows in the run logs (wow review of 1f45a5248).
+        sLog.outString("TortoiseBots: make park: %s not parked (not registered)",
+            bot ? bot->GetName() : std::to_string(guid.GetCounter()).c_str());
+        return;
+    }
     ParkedBot& parked = m_parked[key];
     parked.sinceMs = WorldTimer::getMSTime();
     if (!parked.sinceMs)
@@ -3181,15 +3186,17 @@ void BotManager::UpdateBots(uint32_t diff)
                 m_dueTurns.back().runBound = RunReleaseHold::HeldByRun(poolBot);
         }
     }
-    // A parked bot no longer in the pool (logged out, removed, owned): its park is gone.
+    // A parked bot no longer in the pool (logged out, removed; or owned by a player, which keeps it in m_bots and in
+    // the world but out of the pool scan: wow review of 1f45a5248): its park is gone.
     for (auto it = m_parked.begin(); it != m_parked.end();)
     {
         auto const bot = m_bots.find(it->first);
-        if (bot == m_bots.end() || bot->second.record.lifecycle != BotLifecycle::InWorld)
+        bool const gone = bot == m_bots.end() || bot->second.record.lifecycle != BotLifecycle::InWorld;
+        if (gone || IsPlayerOwnedBot(ClassifyBot(bot->second)))
         {
-            sLog.outString("TortoiseBots: make park: %s released (gone) after %u s, %u passes held",
-                it->second.name.c_str(), WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) / 1000,
-                it->second.held);
+            sLog.outString("TortoiseBots: make park: %s released (%s) after %u s, %u passes held",
+                it->second.name.c_str(), gone ? "gone" : "owned",
+                WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) / 1000, it->second.held);
             it = m_parked.erase(it);
         }
         else
