@@ -1,4 +1,5 @@
 #include "BotPacketAdapter.h"
+#include "../runtime/T4ParallelAudit.h"
 #include "BotPacketBacklog.h"
 #include "RaidBossDiagnostics.h"
 
@@ -136,9 +137,12 @@ WorldThreadMark& WorldThread()
     return mark;
 }
 
+// T4.2 (the concurrency lens): in the parallel bot phase the world thread is runner 0 and the packet's bot may be
+// mid-turn on another runner, so a hand-off then takes the deferred path (the world-thread drain after the pass),
+// as from a map thread.
 bool OnWorldThread()
 {
-    return WorldThread().IsCurrent();
+    return WorldThread().IsCurrent() && !TortoiseBots::T4::InParallelBotPhase();
 }
 
 // Issue #846: drops over a queue's cap are logged at debug level, once per bot

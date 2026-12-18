@@ -12079,6 +12079,9 @@ static bool RunConfSwitchOn(char const* key, uint32& readAt, bool& on)
     uint32 const now = WorldTimer::getMSTime();
     if (readAt && WorldTimer::getMSTimeDiff(readAt, now) < 10000)
         return on;
+    // T4.2 (the concurrency lens): the re-read writes the caller's statics and the shared `logged` set; a parallel
+    // dungeon turn reaches it (RunGroupKeepOn). The phase lock for the re-read only, once per 10 s per switch.
+    T4_SERIAL();
     readAt = now ? now : 1;
     std::string const full = std::string("AiPlayerbot.") + key;
     std::string value;

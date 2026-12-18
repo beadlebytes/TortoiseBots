@@ -4944,7 +4944,9 @@ static std::vector<ObjectGuid> const& RealPlayerGuids()
 {
     // T4.2 (the QA lens before the 2-thread go-live): the first call of a world loop rebuilds the shared list, and in
     // the parallel phase two runners can make it together (HasPlayerNearby in every dungeon turn's AllowActivity).
-    // The phase lock: one builds, the rest read the built list (no write after it within the loop).
+    // The phase lock: one builds, the rest read the built list. The caller reads the returned list unlocked: safe only
+    // because nothing writes it again within the world loop and the phase never spans a loop. Never add a mid-loop
+    // rebuild or invalidation (wow's review of fa28dcedd).
     T4_SERIAL();
     T4_STATIC_INIT("static PlayerbotAI.cpp:4929");
     static std::vector<ObjectGuid> guids;

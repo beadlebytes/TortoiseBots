@@ -18,14 +18,9 @@ namespace
     // Built once, on the world thread, from the loaded world; read-only after.
     // Only the audited allowlist (AiPlayerbot.BotAreaTriggers), dungeons only
     // (raid triggers wait until bots are tested in raids).
-    BotAreaTriggerIndex const& GetIndex()
+    BotAreaTriggerIndex BuildIndex()
     {
-        static BotAreaTriggerIndex index;
-        static bool built = false;
-        if (built)
-            return index;
-        built = true;
-
+        BotAreaTriggerIndex index;
         uint32 count = 0;
         uint32 listed = 0;
         for (auto const& itr : sObjectMgr.GetAreaTriggersMap())
@@ -59,6 +54,15 @@ namespace
         sLog.outString("TortoiseBots: %u listed area triggers on %u dungeon maps can fire for bots "
                        "(%u scripted in all; an unlisted one only at a run's move step that names it).",
                        listed, uint32(index.size()), count);
+        return index;
+    }
+
+    // T4.2 (the concurrency lens): its first build can come in a parallel dungeon turn after a restart, so it is a
+    // function-local static's initialisation (thread-safe since C++11: one builds, the rest wait), not a flag set
+    // before the fill.
+    BotAreaTriggerIndex const& GetIndex()
+    {
+        static BotAreaTriggerIndex const index = BuildIndex();
         return index;
     }
 }
