@@ -982,8 +982,37 @@ void TestOffCreatesNothing()
 
 } // namespace
 
+// AiPlayerbot.DecisionCapture.Leads / MaxRuns: a round of many groups captures only the named leads (any case) and
+// at most MaxRuns at once; a filtered run opens nothing and sets no error.
+void TestCaptureFilters()
+{
+    DecisionCaptureSettings plain;
+    CHECK(CaptureWanted(plain, "Anyone", 99));
+    DecisionCaptureSettings named;
+    named.leads = {"fionaa", "brakk"};
+    CHECK(CaptureWanted(named, "Fionaa", 0) && CaptureWanted(named, "BRAKK", 5) && !CaptureWanted(named, "Other", 0));
+    DecisionCaptureSettings capped;
+    capped.maxRuns = 2;
+    CHECK(CaptureWanted(capped, "A", 1) && !CaptureWanted(capped, "A", 2));
+
+    std::string const dir = (Root() / "filters").string();
+    DecisionCaptureSettings settings = SmallSettings(dir, 64);
+    settings.leads = {"fionaa", "brakk"};
+    settings.maxRuns = 1;
+    DecisionCaptureRegistry registry(settings);
+    CHECK(registry.Begin(1, "Other", "p", kStart).empty() && registry.lastError().empty() && !registry.Active());
+    std::string const id = registry.Begin(2, "Fionaa", "p", kStart);
+    CHECK(!id.empty());
+    CHECK(registry.Begin(3, "Brakk", "p", kStart).empty() && registry.lastError().empty()); // MaxRuns 1: one open
+    CHECK(!registry.Begin(2, "Fionaa", "p", kStart + kTickMs).empty()); // its own restart ends the old one first
+    registry.EndAll("test");
+    WaitRegistryIdle(registry);
+    registry.Shutdown();
+}
+
 int main()
 {
+    TestCaptureFilters();
     TestIds();
     TestSegmentsAndIndex();
     TestCaptureRetention();

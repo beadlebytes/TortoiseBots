@@ -652,6 +652,14 @@ AiPlayerbot.BotGearPresets = prebis=t1 ilvl=63;lkh=t2 ilvl=63;zg=t2 ilvl=63;aq20
 # (clamped to 1..600).
 #AiPlayerbot.DecisionCapture.KeyframeEvery = 60
 
+# Which runs are captured: only these run leaders (comma-separated character
+# names, any case; empty = every bot-led run), and at most this many captures at
+# once, the first runs started (0 = no limit). A round of many groups captures
+# a few: Leads for chosen groups, MaxRuns for "any N". Read at load; one line
+# "decision capture filters: ..." when capture is on.
+#AiPlayerbot.DecisionCapture.Leads =
+#AiPlayerbot.DecisionCapture.MaxRuns = 0
+
 # Issue #1012: `.bot cmd gossip <npc entry> <bot> <option>` lets a commanded bot
 # talk to an NPC and pick a gossip option (a commander's own order needs AiPlayerbot.RemoteCommander = 1; the run leader's gossip steps need only AiPlayerbot.DungeonSelfClear = 1). A gossip option can do anything its script says (take money,
 # give items, teleport), so a bot talks only to the creature entries listed

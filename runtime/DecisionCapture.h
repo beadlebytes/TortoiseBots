@@ -21,6 +21,7 @@
 #include "DecisionCaptureFiles.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -46,7 +47,26 @@ struct DecisionCaptureSettings
     std::uint32_t totalMiB = 4096;
     std::uint32_t recordKiB = 512;
     std::uint32_t keyframeEvery = 60;
+    // AiPlayerbot.DecisionCapture.Leads: only these commanders' runs are captured (lower case, the list's names);
+    // empty = every bot-led run. AiPlayerbot.DecisionCapture.MaxRuns: at most this many captures at once, the first
+    // runs started (0 = no limit). A run either filter leaves out is not captured, quietly: the capture start lines
+    // name the ones that are.
+    std::vector<std::string> leads;
+    std::uint32_t maxRuns = 0;
 };
+
+// Whether a run of `commander` is captured while `running` captures are open (the filters above).
+inline bool CaptureWanted(DecisionCaptureSettings const& settings, std::string const& commander, std::size_t running)
+{
+    if (settings.maxRuns && running >= settings.maxRuns)
+        return false;
+    if (settings.leads.empty())
+        return true;
+    std::string name = commander;
+    std::transform(name.begin(), name.end(), name.begin(),
+        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return std::find(settings.leads.begin(), settings.leads.end(), name) != settings.leads.end();
+}
 
 // Reads AiPlayerbot.DecisionCapture.* once, at construction (config load).
 DecisionCaptureSettings DecisionCaptureSettingsFromConfig();
@@ -199,6 +219,8 @@ inline std::string DecisionCaptureRegistry::Begin(std::uint64_t commanderRaw, st
     lastError_.clear();
     End(commanderRaw, "restarted");
     if (!settings_.enabled)
+        return std::string();
+    if (!CaptureWanted(settings_, commander, captures_.size()))
         return std::string();
     if (settings_.dir.empty())
     {
