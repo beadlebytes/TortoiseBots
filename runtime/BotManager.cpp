@@ -79,6 +79,7 @@
 #include "RunReleaseHold.h"
 #include "T4ParallelAudit.h"
 #include "T4WorkerPool.h"
+#include "MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include "BotParkPolicy.h"
 #include <string>
 #include <unordered_map>
@@ -3253,6 +3254,14 @@ void BotManager::UpdateBots(uint32_t diff)
             // Asked only with the switch on: one group lookup (RunSlotOf) per due bot.
             if (runFirst && poolBot && poolBot->IsInWorld())
                 m_dueTurns.back().runBound = RunReleaseHold::HeldByRun(poolBot);
+            // melee flank probe (temporary): what the bot is this turn, for the swing hook on the map threads.
+            if (MeleeFlankProbe::On() && poolBot && poolBot->IsInWorld() && poolAi)
+            {
+                bool const held = m_dueTurns.back().runBound || (!runFirst && RunReleaseHold::HeldByRun(poolBot));
+                bool const tank = held && PlayerbotAI::IsTank(poolBot);
+                MeleeFlankProbe::MarkMember(poolBot, held, tank,
+                    held && !tank && !PlayerbotAI::IsHeal(poolBot) && !poolAi->IsRanged(poolBot));
+            }
         }
     }
     // A parked bot no longer in the pool (logged out, removed; or owned by a player, which keeps it in m_bots and in
@@ -3554,6 +3563,7 @@ void BotManager::UpdateBots(uint32_t diff)
             s_t4Par.lineMs = lineNowMs ? lineNowMs : 1;
         }
     }
+    MeleeFlankProbe::MaybeLogSummary(WorldTimer::getMSTime()); // melee flank probe (temporary)
     m_perfTurnLoopUsSum += nowUs() - turnLoopStartUs;
     // Demand against supply: the queue is ordered, so the bots this pass did
     // not reach are its tail. Their wait never shows in the served-turn

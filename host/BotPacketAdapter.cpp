@@ -5,6 +5,7 @@
 #include "../runtime/BotChatGate.h"
 #include "../runtime/BotLfgWhisperInbox.h"
 #include "../runtime/BotManager.h"
+#include "../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include "../runtime/PlayerbotAIStorage.h"
 #include "../runtime/WorldThreadQueue.h"
 #include "../runtime/policy/infra/DeferredDeliveryPolicy.h"
@@ -261,6 +262,9 @@ bool BotPacketAdapter::CanPacketSend(WorldSession* session, WorldPacket const& p
         return true;
 
     RaidBossDiagnostics::ObservePacket(session, packet);
+    // melee flank probe (temporary): a swing a bot receives (as the attacker or the target).
+    if (packet.getOpcode() == SMSG_ATTACKERSTATEUPDATE && session->IsHeadless())
+        MeleeFlankProbe::OnAttackState(session, packet);
 
     if (session->IsHeadless())
     {

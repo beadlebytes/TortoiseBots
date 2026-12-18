@@ -57,6 +57,7 @@
 #include "playerbot/BotActionLog.h"
 #include "Database/DBCStores.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
+#include "../../../../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 
 #include <atomic>
 
@@ -6095,7 +6096,10 @@ bool RearFlankAction::Execute(Event& event)
     float const destZ = leftFirst ? leftZ : rightZ;
     if (!target->IsWithinLOS(destX, destY, destZ + bot->GetCollisionHeight(), true))
         return false;
-    return MoveTo(bot->GetMapId(), destX, destY, destZ);
+    bool const moved = MoveTo(bot->GetMapId(), destX, destY, destZ);
+    if (moved)
+        TortoiseBots::MeleeFlankProbe::NoteRearFlank(bot); // melee flank probe (temporary)
+    return moved;
 }
 
 bool TankFaceAwayAction::Execute(Event& event)

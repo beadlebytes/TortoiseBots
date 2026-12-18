@@ -19,6 +19,7 @@
 #include "playerbot/strategy/values/MountValues.h"
 #include "playerbot/MountDismountPolicy.h"
 #include "strategy/actions/BossTacticsActions.h"
+#include "../../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include <shared_mutex>
 #include <unordered_map>
 
@@ -791,6 +792,8 @@ bool PlayerbotAI::CheckCanCastSpell(uint32 spellid, Unit* target, uint8 effectMa
             {
                 *checkResult = fromBehindOnly && targetFacesCaster ? SPELL_FAILED_NOT_BEHIND : SPELL_FAILED_NOT_INFRONT;
             }
+            if (fromBehindOnly && targetFacesCaster)
+                TortoiseBots::MeleeFlankProbe::NoteBehindProbeRefused(bot, spellInfo); // melee flank probe (temporary)
 
             return false;
         }
@@ -1411,6 +1414,9 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
         }
     }
 
+    // melee flank probe (temporary): the cast's facing outcome.
+    TortoiseBots::MeleeFlankProbe::NoteCast(bot, target, pSpellInfo, spellSuccess == SPELL_CAST_OK,
+        spellSuccess == SPELL_FAILED_NOT_BEHIND);
     if (spellSuccess != SPELL_CAST_OK)
     {
         // The core's own refusal, kept for the caller (the remote commander's open order).

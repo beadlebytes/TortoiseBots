@@ -4116,6 +4116,12 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.ParallelInstanceTurns = 0
 # AiPlayerbot.ParallelInstanceThreads = 4
 
+# Melee flank probe (TEMPORARY, read at load; remove once 2 rounds show the share). 1: counters for dungeon-run bots
+# (melee non-tanks' swing and ability arcs on the target, parries / blocks / dodges, "rear flank" moves, from-behind
+# spells cast or refused not behind; tanks' hits taken and parries), one "melee flank (last 10 min) <class>:" line per
+# class every 10 min. No per-event lines. 0: nothing counted.
+# AiPlayerbot.MeleeFlankProbe = 0
+
 # Route end in air (T4c 2, read at load). 1: in a dungeon, a travel route whose target is more than 10 yd over the
 # floor under it, or over no floor (and is not in water), is refused before its end walks, which could never reach
 # it (five navmesh walks of 35-55 ms each; R119's 200-255 ms "formation station" turns). Logs "TortoiseBots: route
