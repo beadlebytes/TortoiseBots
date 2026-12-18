@@ -99,11 +99,43 @@ static void TestAuditLine()
     CHECK(empty == "run audit at 1/5 move: objects none; data none; before: rows 0/0 alive, route 0/0 alive");
 }
 
+static void TestStageAndDoneLine()
+{
+    std::vector<ai::PlanStep> plan = Plan();
+    CHECK(StagePoint(plan, 0) == -1);
+    CHECK(StagePoint(plan, 3) == 2); // the boss row at 3: staged where the move before it stood
+    CHECK(StagePoint(plan, 99) == 5);
+    plan[2] = Row(ai::PlanStepKind::Move, 0, 0, 0); // no point: the row before it
+    CHECK(StagePoint(plan, 3) == 1);
+
+    ClearCounts c;
+    c.ms = 4200;
+    c.killedRows = 12;
+    c.killedRoute = 3;
+    c.killedSweep = 1;
+    c.absent = 2;
+    c.objects = " 13965@26000=1";
+    c.staged = 5;
+    c.stageRow = 2;
+    c.x = 100.0f;
+    c.y = 0.04f;
+    c.z = 50.0f;
+    CHECK(ClearDoneLine(3, c) == "clear: steps 1-3 done in 4200 ms: killed 16 (rows 12, route 3, sweep 1), absent 2; "
+                                 "objects 13965@26000=1; staged 5 bots at 100.0 0.0 50.0 (step 3)");
+    c.stageRow = -1;
+    c.objects.clear();
+    c.left = {"object 17153@26185 not found"};
+    CHECK(ClearDoneLine(3, c) == "clear: steps 1-3 done in 4200 ms: killed 16 (rows 12, route 3, sweep 1), absent 2; "
+                                 "objects none; staged 5 bots at 100.0 0.0 50.0 (where they stood); left: object "
+                                 "17153@26185 not found");
+}
+
 int main()
 {
     TestOwnership();
     TestObjectRows();
     TestAuditLine();
+    TestStageAndDoneLine();
     std::cout << "test_segment_clear_policy: ok\n";
     return 0;
 }

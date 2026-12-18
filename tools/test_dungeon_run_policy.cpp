@@ -16579,6 +16579,14 @@ static void TestStartFromParsing()
     CHECK(!ParseStartArgs("uldaman from 3 4").ok);
     CHECK(!ParseStartArgs("uldaman two from 3").ok);
     CHECK(!ParseStartArgs("uldaman fromm 3").ok);
+    // S2: `clear` after the value only.
+    a = ParseStartArgs("deadmines from step 57 clear");
+    CHECK(a.ok && a.plan == "deadmines" && a.from == StartFrom::Step && a.value == "57" && a.clear);
+    CHECK(!ParseStartArgs("deadmines from step 57").clear);
+    a = ParseStartArgs("deadmines from clear"); // `clear` alone is the value (a leg named clear)
+    CHECK(a.ok && a.value == "clear" && !a.clear);
+    CHECK(!ParseStartArgs("deadmines from step 57 clear now").ok);
+    CHECK(!ParseStartArgs("deadmines clear from step 57").ok);
 }
 
 static void TestStartFromResolve()
