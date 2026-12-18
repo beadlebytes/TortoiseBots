@@ -907,6 +907,7 @@ bool TeleportMisplacedBot(::Player* bot, int32 areaLevel, const std::string& cau
 
 void BotManager::QueuePublicNote(uint64_t botGuidRaw, std::string text)
 {
+    T4_GUARD("call BotManager::QueuePublicNote");
     if (botGuidRaw == 0 || text.empty())
         return;
     std::lock_guard<std::mutex> lock(m_publicNoteMutex);
@@ -1185,6 +1186,7 @@ void BotManager::SweepDeadBots(uint32_t diff)
 
 bool BotManager::RelocateHopelessBot(::Player* bot)
 {
+    T4_GUARD("call BotManager::RelocateHopelessBot");
     // #404: both negatives below used TB_LOG_BASIC, i.e. one line per revive for every bot that is
     // correctly NOT relocated (~4k lines in one measurement, 24/min). Staying put needs no attention,
     // so these are TB_LOG_DEBUG; only the relocation itself stays loud (TeleportMisplacedBot, outString).
@@ -1243,6 +1245,7 @@ bool BotManager::RelocateStrandedBot(::Player* bot)
 
 bool BotManager::SendStrandedLowbieHome(::Player* bot)
 {
+    T4_GUARD("call BotManager::SendStrandedLowbieHome");
     if (!sPlayerbotAIConfig.relocateHopelessDeaths)
         return false;
     if (!bot || !bot->GetSession() || !bot->GetSession()->IsHeadless())
@@ -2394,6 +2397,7 @@ std::vector<OwnedCharacter> BotManager::GetOwnedCharacters(uint32_t ownerAccount
 
 bool BotManager::RemoveBot(::ObjectGuid guid, bool save)
 {
+    T4_GUARD("call BotManager::RemoveBot");
     uint32_t key = 0;
     if (!BotRegistryKey(guid.GetRawValue(), key))
         return false;
@@ -2562,6 +2566,7 @@ bool BotManager::IsControllableBot(::Player* player) const
 
 bool BotManager::BindBotMaster(::ObjectGuid botGuid, ::ObjectGuid masterGuid)
 {
+    T4_GUARD("call BotManager::BindBotMaster");
     if (masterGuid.IsEmpty() || botGuid == masterGuid)
         return false;
 
@@ -2621,6 +2626,7 @@ bool BotManager::BindBotMaster(::ObjectGuid botGuid, ::ObjectGuid masterGuid)
 
 bool BotManager::ClearBotMaster(::ObjectGuid botGuid)
 {
+    T4_GUARD("call BotManager::ClearBotMaster");
     auto it = FindByGuid(m_bots, botGuid);
     if (it == m_bots.end())
         return false;

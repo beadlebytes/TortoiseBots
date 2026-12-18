@@ -1,3 +1,4 @@
+#include "T4ParallelAudit.h"
 #include "BotActivityLease.h"
 
 #include "AhMarketService.h"
@@ -18,6 +19,7 @@ BotActivityLeaseManager& BotActivityLeaseManager::Instance()
 
 bool BotActivityLeaseManager::TryAcquire(uint32_t guidLow, BotActivity activity, uint32_t maxDurationMs)
 {
+    T4_GUARD("call BotActivityLeaseManager::TryAcquire");
     if (!guidLow || activity == BotActivity::Idle)
         return false;
     // PlayerMaster is absolute and can only be entered via ClaimForMaster.
@@ -60,6 +62,7 @@ bool BotActivityLeaseManager::TryAcquire(uint32_t guidLow, BotActivity activity,
 void BotActivityLeaseManager::Release(uint32_t guidLow, BotActivity expectedActivity,
     BotActivity restoreActivity)
 {
+    T4_GUARD("call BotActivityLeaseManager::Release");
     auto it = m_leases.find(guidLow);
     if (it == m_leases.end() || it->second.activity != expectedActivity)
         return;
@@ -72,6 +75,7 @@ void BotActivityLeaseManager::Release(uint32_t guidLow, BotActivity expectedActi
 
 void BotActivityLeaseManager::ClaimForMaster(uint32_t guidLow)
 {
+    T4_GUARD("call BotActivityLeaseManager::ClaimForMaster");
     if (!guidLow)
         return;
     auto it = m_leases.find(guidLow);
@@ -83,6 +87,7 @@ void BotActivityLeaseManager::ClaimForMaster(uint32_t guidLow)
 
 void BotActivityLeaseManager::ReleaseMaster(uint32_t guidLow)
 {
+    T4_GUARD("call BotActivityLeaseManager::ReleaseMaster");
     auto it = m_leases.find(guidLow);
     if (it != m_leases.end() && it->second.activity == BotActivity::PlayerMaster)
         m_leases.erase(it);
@@ -179,6 +184,7 @@ void BotActivityLeaseManager::Clear()
 
 void BotActivityLeaseManager::EvictService(uint32_t guidLow, BotActivity evictedActivity)
 {
+    T4_GUARD("call BotActivityLeaseManager::EvictService");
     // Active cleanup: a queued bot could pop a match before the evicted
     // service's next tick, so cancel synchronously. Hooks must not touch
     // the lease map (the manager owns the transition).
