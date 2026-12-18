@@ -5171,10 +5171,29 @@ ActStart BeginGossipAct(CommanderTask& task, Player* bot, TaskTarget const& targ
     return ActStart::Started;
 }
 
+// A druid's form or a shaman's Ghost Wolf refuses the Opening cast and most item uses (SPELL_FAILED_NOT_SHAPESHIFT,
+// the core's spell check 61). Level-23 round 2026-12-18, Deadmines step 195: the bear tank Orandris, alive and out of
+// combat, failed the powder's loot with "The opening cast failed (spell check 61)" on the order and on three resumes.
+// A loot, open or use order drops the form first, out of combat only (a tank keeps its bear form in a fight); the
+// bot's own strategy shifts back afterwards. Gossip works in a form and is left alone.
+static void DropFormForTask(CommanderTask const& task, Player* bot, PlayerbotAI* ai)
+{
+    if (task.state.kind == RemoteCommander::TaskKind::Gossip && !task.lootLike)
+        return;
+    if (bot->GetShapeshiftForm() == FORM_NONE || bot->IsInCombat() ||
+        (bot->GetClass() != CLASS_DRUID && bot->GetClass() != CLASS_SHAMAN))
+        return;
+    uint32 const form = static_cast<uint32>(bot->GetShapeshiftForm());
+    ai->RemoveShapeshift();
+    sLog.outString("TortoiseBots: task order of %s: left shapeshift form %u for the order (now form %u)", bot->GetName(),
+        form, static_cast<uint32>(bot->GetShapeshiftForm()));
+}
+
 ActStart BeginTaskAct(CommanderTask& task, Player* commander, Player* bot, PlayerbotAI* ai, TaskTarget const& target)
 {
     task.actStarted = false;
     ++task.actTries;
+    DropFormForTask(task, bot, ai);
     ActStart start;
     // Never start the cast on a bot that is still moving: the hold stopped it,
     // the retry on the next look starts the cast.
