@@ -18,6 +18,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#ifdef _WIN32
+#define NOMINMAX
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#undef small // rpcndr.h's macro; the test names a variable small
+#endif
 #include <iostream>
 #include <limits>
 #include <new>
@@ -436,9 +442,19 @@ struct CountingSink : Sink
 // machine's other load.
 static std::uint64_t ThreadCpuUs()
 {
+#ifdef _WIN32
+    // MSVC has no clock_gettime: the thread's kernel and user times, in 100 ns units.
+    FILETIME created, exited, kernel, user;
+    GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user);
+    auto const ticks = [](FILETIME const& t) {
+        return (static_cast<std::uint64_t>(t.dwHighDateTime) << 32) | t.dwLowDateTime;
+    };
+    return (ticks(kernel) + ticks(user)) / 10u;
+#else
     timespec ts{};
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
     return static_cast<std::uint64_t>(ts.tv_sec) * 1000000u + static_cast<std::uint64_t>(ts.tv_nsec) / 1000u;
+#endif
 }
 
 static void TestRecorderTickTime()
