@@ -1,6 +1,5 @@
 
 #include "playerbot/playerbot.h"
-#include <mutex>
 #include <unordered_map>
 #include "DpsTargetValue.h"
 #include "FankrissSpawnTarget.h"
@@ -24,7 +23,8 @@ namespace
     // A hostile creature's role for AiPlayerbot.DpsHealerCasterFirst (MobRoleRank): a healer when it casts or
     // channels a heal now, or a heal is in its creature_spells list (read once per list and kept; Commander's
     // RunHealerMob is the dungeon run's copy); a caster when it has mana.
-    int HostileMobRole(Unit* unit)
+    // `listOnly`: a heal cast now does not count (the pre-tank jump: a cast-only healer would pull melee there and back).
+    int HostileMobRole(Unit* unit, bool listOnly = false)
     {
         Creature* const creature = unit ? unit->ToCreature() : nullptr;
         if (!creature || creature->GetCharmerOrOwnerPlayerOrPlayerItself())
@@ -32,22 +32,21 @@ namespace
         bool const caster = creature->GetMaxPower(POWER_MANA) > 0;
         if (!caster)
             return 2;
-        for (CurrentSpellTypes type : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
-            if (Spell* const spell = creature->GetCurrentSpell(type))
-                if (spell->m_spellInfo && PlayerbotAI::IsHealSpell(spell->m_spellInfo))
-                    return 0;
+        if (!listOnly)
+            for (CurrentSpellTypes type : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
+                if (Spell* const spell = creature->GetCurrentSpell(type))
+                    if (spell->m_spellInfo && PlayerbotAI::IsHealSpell(spell->m_spellInfo))
+                        return 0;
         CreatureInfo const* const info = creature->GetCreatureInfo();
         uint32 const listId = info ? info->spell_list_id : 0;
         if (!listId)
             return 1;
-        static std::mutex lock;
-        static std::unordered_map<uint32, bool> known; // never cleared: a creature_spells reload needs a restart
-        {
-            std::lock_guard<std::mutex> guard(lock);
-            auto const it = known.find(listId);
-            if (it != known.end())
-                return it->second ? 0 : 1;
-        }
+        // One copy per worker thread, no lock (every DPS bot's tournament reads it several times a tick; wow's review
+        // of 84bfaef52). Never cleared: a creature_spells reload needs a restart.
+        thread_local std::unordered_map<uint32, bool> known;
+        auto const it = known.find(listId);
+        if (it != known.end())
+            return it->second ? 0 : 1;
         bool heals = false;
         if (CreatureSpellsList const* list = sObjectMgr.GetCreatureSpellsList(listId))
             for (CreatureSpellsEntry const& entry : *list)
@@ -55,7 +54,6 @@ namespace
                 SpellEntry const* const spell = entry.spellId ? sSpellMgr.GetSpellEntry(entry.spellId) : nullptr;
                 heals = heals || (spell && PlayerbotAI::IsHealSpell(spell));
             }
-        std::lock_guard<std::mutex> guard(lock);
         known[listId] = heals;
         return heals ? 0 : 1;
     }
@@ -652,7 +650,8 @@ Unit* DpsTargetValue::Calculate()
     }
 
     // AiPlayerbot.DpsHealerCasterFirst: out of a dungeon, a healing mob fighting the party within the bot's reach comes
-    // before the tank's victim (it heals that victim otherwise); the nearest one.
+    // before the tank's victim (it heals that victim otherwise); the nearest one. Only a mob with a heal in its list:
+    // one that merely casts a heal now ranks first in the tournaments below, not here.
     if (sPlayerbotAIConfig.dpsHealerCasterFirst && !(bot->GetMap() && bot->GetMap()->IsDungeon()))
     {
         float const reach = ai->IsRanged(bot) ? sPlayerbotAIConfig.spellDistance : sPlayerbotAIConfig.meleeDistance + 5.0f;
@@ -666,7 +665,7 @@ Unit* DpsTargetValue::Calculate()
             float const yd = bot->GetDistance(unit);
             if (yd > reach || (healer && yd >= bot->GetDistance(healer)))
                 continue;
-            if (HostileMobRole(unit) == 0)
+            if (HostileMobRole(unit, true) == 0)
                 healer = unit;
         }
         if (healer)
