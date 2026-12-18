@@ -637,9 +637,9 @@ ai::BlessingFamily OwnedBlessingFor(PlayerbotAI* ai, Player* bot, Player* member
         auto known = cache.strength.find(entry.id);
         if (known == cache.strength.end())
         {
-            // Improved Blessing of Might ranks 20042, 20045-20048; Improved Blessing of Wisdom 20244, 20245.
-            uint32 const improvedMight = TalentRank(p, { 20042, 20045, 20046, 20047, 20048 });
-            uint32 const improvedWisdom = TalentRank(p, { 20244, 20245 });
+            // Turtle's Improved Blessings (retribution tier 1, ranks 20042, 20045-20048) raises both Might and
+            // Wisdom; Turtle's talent trees have no Improved Blessing of Wisdom (20244/20245 never learned).
+            uint32 const improvedBlessings = TalentRank(p, { 20042, 20045, 20046, 20047, 20048 });
             std::vector<uint16> row(7, 0);
             for (int f = 1; f <= 6; ++f)
             {
@@ -647,7 +647,7 @@ ai::BlessingFamily OwnedBlessingFor(PlayerbotAI* ai, Player* bot, Player* member
                 SpellEntry const* const spell = id ? sSpellMgr.GetSpellEntry(id) : nullptr;
                 if (!spell)
                     continue;
-                uint32 const talent = f == 1 ? improvedMight : f == 2 ? improvedWisdom : f == 4 && entry.tank ? 4 : 0;
+                uint32 const talent = f == 1 || f == 2 ? improvedBlessings : f == 4 && entry.tank ? 4 : 0;
                 row[f] = ai::BlessingStrength(spell->spellLevel, talent);
             }
             known = cache.strength.emplace(entry.id, row).first;
