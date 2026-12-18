@@ -17424,6 +17424,17 @@ inline std::string FirstSentence(const std::string& text)
     return out;
 }
 
+// An open answered "no change": the bot used the object and its state did not change in the task's time. Level-23
+// round 2026-12-18, Deadmines step 198 (the cannon's door), 00:40:10: "open failed: failed: The object showed no
+// change after the bot used it." paused the run; one .bot run resume opened it. Under the rez hold the same order
+// goes out once more (kOpenNoChangeResends) before the pause, which is what the resume did by hand.
+constexpr std::uint32_t kOpenNoChangeResends = 1;
+inline bool TaskNoChange(const std::string& text)
+{
+    static const std::string kText = "failed: The object showed no change";
+    return text.compare(0, kText.size(), kText) == 0;
+}
+
 // The task's bot is dead: the carrier is the lead bot (Facts::leadAlive); another bot (a loot step's taskBot) is dead
 // when it is not among the living (Facts::members).
 inline bool TaskBotDead(const Facts& f, const std::string& bot)
@@ -17654,6 +17665,15 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         if (ResendUnavailable(r, f, kind, s.kind == PlanStepKind::Loot && !r.taskBot.empty() ? r.taskBot : f.carrier,
                 kTaskResends))
             return;
+        if (f.rezHold && s.kind == PlanStepKind::Open && TaskNoChange(f.taskText) && r.taskResends < kOpenNoChangeResends)
+        {
+            ++r.taskResends;
+            r.orderSent = false;
+            EnterPhase(r, Phase::Begin);
+            r.note = kind + ": " + FirstSentence(f.taskText) + ": sending it again (" + std::to_string(r.taskResends) +
+                " of " + std::to_string(kOpenNoChangeResends) + ")";
+            return;
+        }
         if (TaskResendable(f.taskText) && r.taskResends < kTaskResends)
         {
             // An interrupted cast or an in-combat answer: the run leader fights first (it already does), then the

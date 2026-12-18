@@ -4801,6 +4801,32 @@ static void TestTaskResendAfterUnavailable()
     CHECK(!HoldForDeadTaskBot(probe, h, "loot", h.carrier)); // rez hold off: no hold
 }
 
+// An open answered "no change": under the rez hold the same order goes out once more, then the old pause; off, the
+// pause at once; a loot step never takes this way.
+static void TestOpenResendAfterNoChange()
+{
+    const std::string text = "failed: The object showed no change after the bot used it.";
+    DungeonPlan plan;
+    plan.steps = {GraveStep(PlanStepKind::Open, 0), Step(PlanStepKind::Move, 9)};
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.rezHold = true;
+    std::string const first = Tick(r, f);
+    CHECK(first.compare(0, 5, "open ") == 0);
+    AnswerErr(r, f, text);
+    CHECK(r.state == State::Running && r.phase == Phase::Begin && !r.orderSent);
+    CHECK(r.note == "open: failed: The object showed no change after the bot used it: sending it again (1 of 1)");
+    CHECK(Tick(r, f) == first);
+    AnswerErr(r, f, text);
+    CHECK(r.state == State::Paused && r.note.find("open failed: failed: The object showed no change") == 0);
+
+    Run off = Start(&plan);
+    Facts g = Party(0);
+    CHECK(Tick(off, g) == first);
+    AnswerErr(off, g, text);
+    CHECK(off.state == State::Paused);
+}
+
 static void TestTaskResendAfterInterruptedCast()
 {
     for (PlanStepKind kind : {PlanStepKind::Loot, PlanStepKind::Open})
@@ -38605,6 +38631,7 @@ int main()
     TestPlainOpenStillPausesWithoutChange();
     TestTaskResendNotForOtherFailures();
     TestTaskResendAfterUnavailable();
+    TestOpenResendAfterNoChange();
     TestTaskResendAfterInterruptedCast();
     TestTaskResendInCombatAndBusy();
     TestTaskResendCounterResetsPerStep();
