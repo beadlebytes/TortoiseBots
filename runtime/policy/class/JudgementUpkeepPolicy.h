@@ -183,7 +183,63 @@ enum class ProtPaladinSeal : uint8_t
 {
     Righteousness = 0,
     Wisdom,
+    Light,
+    None, // no seal of the three up (another seal, or none)
 };
+
+// The balanced prot seal (AiPlayerbot.ProtPaladinSealBalance; Jeff 2026-12-17: "seal of righteousness is good for
+// threat. Keep that when health is high but once agro is established and health lower switch to light and wisdom").
+// Wisdom under the mana line (kept until 20 points above it); else Righteousness while threat is not secured; else
+// Light under the health line (kept until kProtSealLightLeavePct); else Righteousness.
+constexpr uint8_t kProtSealWisdomLeaveMarginPct = 20;
+constexpr uint8_t kProtSealLightLeavePct = 85;
+// At most one reseal this often (each costs mana and a global cooldown); an empty seal slot is filled at once.
+constexpr uint32_t kProtSealResealMs = 10000;
+// A fight's first seconds count as threat not yet secured.
+constexpr uint32_t kProtSealOpeningMs = 5000;
+
+struct ProtSealInput
+{
+    bool knowsWisdom = false;
+    bool knowsLight = false;
+    uint8_t manaPct = 100;
+    uint8_t healthPct = 100;
+    bool threatSecured = false;
+    ProtPaladinSeal current = ProtPaladinSeal::None;
+    uint8_t wisdomManaPct = 50;
+    uint8_t lightHealthPct = 70;
+};
+
+inline ProtPaladinSeal ProtPaladinBalancedSeal(const ProtSealInput& in)
+{
+    if (in.knowsWisdom)
+    {
+        unsigned const wisdomLine = in.current == ProtPaladinSeal::Wisdom
+            ? unsigned(in.wisdomManaPct) + kProtSealWisdomLeaveMarginPct : unsigned(in.wisdomManaPct);
+        if (in.manaPct < wisdomLine)
+            return ProtPaladinSeal::Wisdom;
+    }
+    if (!in.threatSecured)
+        return ProtPaladinSeal::Righteousness;
+    if (in.knowsLight)
+    {
+        unsigned const lightLine = in.current == ProtPaladinSeal::Light ? kProtSealLightLeavePct : in.lightHealthPct;
+        if (in.healthPct < lightLine)
+            return ProtPaladinSeal::Light;
+    }
+    return ProtPaladinSeal::Righteousness;
+}
+
+// Cast `wanted` now? Not when it is up; at once into an empty slot; else not within kProtSealResealMs of the last
+// seal change.
+inline bool ProtPaladinResealNow(ProtPaladinSeal wanted, ProtPaladinSeal current, uint32_t msSinceSealChange)
+{
+    if (wanted == current || wanted == ProtPaladinSeal::None)
+        return false;
+    if (current == ProtPaladinSeal::None)
+        return true;
+    return msSinceSealChange >= kProtSealResealMs;
+}
 
 // Single decision for which Seal a Protection paladin wants in combat, so
 // Seal of Righteousness and Seal of Wisdom triggers never flip-flop.

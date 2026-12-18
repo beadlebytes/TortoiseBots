@@ -813,6 +813,11 @@ public:
     bool paladinJudgementUpkeep;
     // Protection paladin tanks use Seal of Wisdom on 5-man dungeon trash and backfill Judgement of Wisdom.
     bool protPaladinDungeonWisdom;
+    // Protection paladin tanks balance their seal: Righteousness for threat, Light once threat is secured and health
+    // is low, Wisdom on low mana (JudgementUpkeepPolicy.h ProtPaladinBalancedSeal; opt-in).
+    bool protPaladinSealBalance;
+    uint32 protPaladinSealLightHealthPct;
+    uint32 protPaladinSealWisdomManaPct;
     // Holy paladin bots in groups walk into melee to weave Holy Strike and Seal of Wisdom (on by default).
     bool holyPaladinMeleeWeave;
     // Onyxia phase 2 whelp duty for AoE ranged DPS and egg-cave avoidance (opt-in).

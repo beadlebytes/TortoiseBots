@@ -1513,6 +1513,18 @@ AiPlayerbot.PaladinJudgementUpkeep = 1
 # 1 - use Seal of Wisdom on 5-man trash and backfill Judgement of Wisdom (Default)
 AiPlayerbot.ProtPaladinDungeonWisdom = 1
 
+# Protection paladin tanks balance their seal in combat (replaces the rule above while on):
+# - Seal of Wisdom under ProtPaladinSealWisdomManaPct mana (kept until 20 points above it);
+# - else Seal of Righteousness while threat is not secured: the fight's first 5 s, a mob within 30 yd fighting the
+#   party that is not on the tank, or someone at 90% or more of the tank's threat on its target;
+# - else Seal of Light under ProtPaladinSealLightHealthPct health (kept until 85%);
+# - else Seal of Righteousness. At most one reseal every 10 s; an empty seal slot is filled at once.
+# 0 - off (Default)
+# 1 - on
+AiPlayerbot.ProtPaladinSealBalance = 0
+AiPlayerbot.ProtPaladinSealLightHealthPct = 70
+AiPlayerbot.ProtPaladinSealWisdomManaPct = 50
+
 # Holy Paladin melee-weave.
 # When enabled, a grouped Holy Paladin bot whose groupmates are all at or above
 # AiPlayerbot.MediumHealth walks into melee of the tank's target (never solo

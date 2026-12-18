@@ -301,8 +301,48 @@ static void TestCycle()
     CHECK(ShouldCastUpkeepSeal(kind, anySealUp, wantedSealUp, needs, ready));
 }
 
+// The balanced prot seal (ProtPaladinSealBalance).
+static void TestBalancedSeal()
+{
+    ProtSealInput in;
+    in.knowsWisdom = in.knowsLight = true;
+    in.manaPct = 80;
+    in.healthPct = 50;
+    in.threatSecured = false;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness); // threat first
+    in.threatSecured = true;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Light);
+    in.healthPct = 80;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness);
+    in.current = ProtPaladinSeal::Light;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Light); // kept until 85%
+    in.healthPct = 90;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness);
+    in.manaPct = 40;
+    in.threatSecured = false;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Wisdom); // mana before threat
+    in.current = ProtPaladinSeal::Wisdom;
+    in.manaPct = 65;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Wisdom); // kept until 70
+    in.manaPct = 72;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness);
+    in.knowsWisdom = false;
+    in.manaPct = 10;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness);
+    in.knowsLight = false;
+    in.threatSecured = true;
+    in.healthPct = 20;
+    CHECK(ProtPaladinBalancedSeal(in) == ProtPaladinSeal::Righteousness);
+    // Reseal pacing.
+    CHECK(ProtPaladinResealNow(ProtPaladinSeal::Light, ProtPaladinSeal::None, 0));
+    CHECK(!ProtPaladinResealNow(ProtPaladinSeal::Light, ProtPaladinSeal::Righteousness, 9000));
+    CHECK(ProtPaladinResealNow(ProtPaladinSeal::Light, ProtPaladinSeal::Righteousness, 10000));
+    CHECK(!ProtPaladinResealNow(ProtPaladinSeal::Light, ProtPaladinSeal::Light, 60000));
+}
+
 int main()
 {
+    TestBalancedSeal();
     TestOwnership();
     TestTankNeverOwns();
     TestTankDungeonWisdom();

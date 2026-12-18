@@ -89,12 +89,18 @@ namespace ai
     class ProtPaladinSealTrigger : public Trigger
     {
     public:
-        ProtPaladinSealTrigger(PlayerbotAI* ai, std::string const& name, bool wisdom)
-            : Trigger(ai, name, 1), wisdom(wisdom) {}
+        ProtPaladinSealTrigger(PlayerbotAI* ai, std::string const& name, bool wisdom, bool light = false)
+            : Trigger(ai, name, 1), wisdom(wisdom), light(light) {}
         bool IsActive() override;
 
     private:
+        bool BalancedIsActive();
         bool wisdom;
+        bool light;
+        // The balanced seal (AiPlayerbot.ProtPaladinSealBalance): the fight's start and the last seal change seen.
+        uint32 combatStartMs = 0;
+        uint32 sealChangeMs = 0;
+        uint8 lastSeal = 3; // ProtPaladinSeal::None
     };
 
     // Opt-in Judgement upkeep (AiPlayerbot.PaladinJudgementUpkeep): the

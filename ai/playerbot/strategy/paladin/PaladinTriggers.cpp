@@ -193,9 +193,83 @@ bool JudgementUpkeepTrigger::IsActive()
         ShouldCastUpkeepSeal(state.kind, state.anySealUp, state.wantedSealUp, state.needsRefresh, state.judgementReady, refillEmptySlot);
 }
 
+bool ProtPaladinSealTrigger::BalancedIsActive()
+{
+    using namespace TortoiseBots;
+    uint32 const now = WorldTimer::getMSTime();
+    if (!AI_VALUE2(bool, "combat", "self target"))
+    {
+        combatStartMs = 0;
+        return false;
+    }
+    if (!combatStartMs)
+        combatStartMs = now;
+    ProtPaladinSeal current = ProtPaladinSeal::None;
+    if (ai->HasAura("seal of wisdom", bot))
+        current = ProtPaladinSeal::Wisdom;
+    else if (ai->HasAura("seal of light", bot))
+        current = ProtPaladinSeal::Light;
+    else if (ai->HasAura("seal of righteousness", bot))
+        current = ProtPaladinSeal::Righteousness;
+    if (uint8(current) != lastSeal)
+    {
+        lastSeal = uint8(current);
+        sealChangeMs = now;
+    }
+    // Threat secured: past the opening, every mob within 30 yd fighting the party is on the tank, and nobody is at
+    // 90% of the tank's threat on its target.
+    bool secured = WorldTimer::getMSTimeDiff(combatStartMs, now) >= kProtSealOpeningMs;
+    if (secured)
+    {
+        for (ObjectGuid const& guid : AI_VALUE(std::list<ObjectGuid>, "attackers"))
+        {
+            Unit* const unit = ai->GetUnit(guid);
+            if (!unit || !sServerFacade.IsAlive(unit) || !sServerFacade.IsDistanceLessThan(sServerFacade.GetDistance2d(bot, unit), 30.0f))
+                continue;
+            if (unit->GetVictim() && unit->GetVictim() != bot)
+            {
+                secured = false;
+                break;
+            }
+        }
+    }
+    Unit* const target = AI_VALUE(Unit*, "current target");
+    if (secured && target && target->CanHaveThreatList())
+    {
+        float const mine = target->GetThreatManager().getThreat(bot);
+        float other = 0.0f;
+        for (HostileReference* ref : target->GetThreatManager().getThreatList())
+            if (ref && ref->getTarget() && ref->getTarget() != bot)
+                other = std::max(other, ref->getThreat());
+        secured = mine > 0.0f && other < mine * 0.9f;
+    }
+    ProtSealInput in;
+    in.knowsWisdom = ai->HasSpell("seal of wisdom");
+    in.knowsLight = ai->HasSpell("seal of light");
+    in.manaPct = AI_VALUE2(uint8, "mana", "self target");
+    in.healthPct = AI_VALUE2(uint8, "health", "self target");
+    in.threatSecured = secured;
+    in.current = current;
+    in.wisdomManaPct = uint8(sPlayerbotAIConfig.protPaladinSealWisdomManaPct);
+    in.lightHealthPct = uint8(sPlayerbotAIConfig.protPaladinSealLightHealthPct);
+    ProtPaladinSeal const wanted = ProtPaladinBalancedSeal(in);
+    ProtPaladinSeal const mine = wisdom ? ProtPaladinSeal::Wisdom : light ? ProtPaladinSeal::Light : ProtPaladinSeal::Righteousness;
+    if (wanted != mine)
+        return false;
+    // Seal of Justice or Command up: the slot is not empty, so the reseal waits like any swap.
+    uint32 const sinceChange = WorldTimer::getMSTimeDiff(sealChangeMs, now);
+    if (current == ProtPaladinSeal::None && ai->HasAnyAuraOf(bot, "seal of justice", "seal of command", NULL))
+        return sinceChange >= kProtSealResealMs;
+    return ProtPaladinResealNow(wanted, current, sinceChange);
+}
+
 bool ProtPaladinSealTrigger::IsActive()
 {
     using namespace TortoiseBots;
+    if (sPlayerbotAIConfig.protPaladinSealBalance)
+        return BalancedIsActive();
+    if (light)
+        return false;
     if (!AI_VALUE2(bool, "combat", "self target"))
         return false;
 

@@ -71,6 +71,11 @@ void ProtectionPaladinStrategy::InitCombatTriggers(std::list<TriggerNode*>& trig
         "prot seal of wisdom",
         NextAction::array(0, new NextAction("seal of wisdom", ACTION_NORMAL + 4), NULL)));
 
+    // Only with AiPlayerbot.ProtPaladinSealBalance (the trigger is off otherwise).
+    triggers.push_back(new TriggerNode(
+        "prot seal of light",
+        NextAction::array(0, new NextAction("seal of light", ACTION_NORMAL + 4), NULL)));
+
     triggers.push_back(new TriggerNode(
         "exorcism",
         NextAction::array(0, new NextAction("exorcism", ACTION_NORMAL + 3), NULL)));
