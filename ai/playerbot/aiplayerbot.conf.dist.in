@@ -2624,6 +2624,13 @@ AiPlayerbot.DungeonRunPullBudgetMax = 4
 # 1 - on
 AiPlayerbot.DungeonRunPatrolClear = 0
 
+# The patrol mode (replaces DungeonRunPatrolClear; a tune=<id> genome's patrolMode overrides it for its run). What a
+# plain pull row does about another patrol near its pull: 0 pulls at once, 1 waits for it to walk off (as
+# DungeonRunPatrolClear = 1). Not set: DungeonRunPatrolClear's 0/1. The highest mode this build has is logged at
+# startup ("patrol modes built 0-N"); a higher value is clamped to it. One line per decision:
+# "patrol mode M: <action> patrol ...". Read once; needs a restart.
+# AiPlayerbot.DungeonRunPatrolMode = 0
+
 # The ring estimate: instead of counting only from where the party stands, the estimate also
 # counts every creature the walk to the pull, the stand and the fight point would wake, and
 # every creature within the ring below of one already counted (a call for help carries: two

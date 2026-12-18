@@ -81,6 +81,11 @@ static void TestWaitsForThePatrolToWalkOff()
     CHECK(Tick(r, f).empty());
     CHECK(r.note.find("waiting for the patrol 1729 to walk past (") == 0);
     CHECK(r.patrolClearMs > 0);
+    // R9c: one "patrol mode" line for the decision, not one a tick; the nearest pack is named when the read has one.
+    CHECK(r.patrolModeLines.size() == 1 && r.patrolModeLines[0].find("patrol mode 1: wait patrol 1729 ") == 0);
+    CHECK(r.patrolModeLines[0].find("no pack read) for 598 ") != std::string::npos);
+    f.patrolPackSpots = {StandHostile{30.0f, 0.0f, 0.0f, 598}};
+    CHECK(Tick(r, f).empty() && r.patrolModeLines.size() == 1);
     f.standPatrols = {Patrol(79188, 1729, -65, -20, 79188), Patrol(79151, 634, -63, -21, 79188)};
     CHECK(Tick(r, f) == "pullback 79144");
 }
@@ -141,6 +146,7 @@ static void TestWaitIsBounded()
     CHECK(order == "pullback 79144" && r.patrolClearMs >= kPatrolClearWaitMs);
     CHECK(r.note.find("patrol clear: waited 90 s, the patrol 1729 is still") != std::string::npos);
     CHECK(r.state == State::Running);
+    CHECK(r.patrolModeLines.size() == 2 && r.patrolModeLines[1].find("patrol mode 1: pull-at-once patrol 1729 ") == 0);
     Run off = Start(&plan);
     Facts g = f;
     g.patrolClear = false;

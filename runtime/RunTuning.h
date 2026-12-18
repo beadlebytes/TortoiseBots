@@ -21,6 +21,12 @@
 namespace TortoiseBots
 {
 
+// The patrol modes (R9c, DungeonRun::PatrolClearHolder; "Dungeon run - pull tactics" section 7): what a plain pull
+// row does about another patrol near its pull. 0: pull at once; 1: wait for it to walk off (the old patrolClear on);
+// 2: pull the patrol first; 3: pull the pack back to a cleared spot; 4: clear the patrol's path. The genome's
+// patrolMode is clamped to the highest mode this build has (logged at startup: "patrol modes built 0-N").
+constexpr std::uint32_t kPatrolModeBuilt = 1;
+
 struct RunTuning
 {
     // --- R: the run leader ---
@@ -29,7 +35,7 @@ struct RunTuning
     std::uint32_t pullBudgetMax = 4;        // AiPlayerbot.DungeonRunPullBudgetMax
     std::uint32_t pullBudgetLowCap = 2;     // DungeonRun::kPullBudgetLowCap
     std::uint32_t cleanPullsToGrow = 3;     // DungeonRun::kCleanPullsToGrow
-    std::uint32_t patrolClear = 1;          // AiPlayerbot.DungeonRunPatrolClear
+    std::uint32_t patrolMode = 1;           // AiPlayerbot.DungeonRunPatrolMode (kPatrolModeBuilt; was patrolClear 0/1)
     std::uint32_t patrolClearYd = 30;       // DungeonRun::kPatrolClearYd
     std::uint32_t patrolClearWaitS = 90;    // DungeonRun::kPatrolClearWaitMs
     std::uint32_t patrolWaitS = 60;         // DungeonRun::kPatrolWaitMs
@@ -80,7 +86,7 @@ inline const Field* Fields(std::size_t& count)
         {"pullBudgetMax", &RunTuning::pullBudgetMax, 2, 6},
         {"pullBudgetLowCap", &RunTuning::pullBudgetLowCap, 1, 3},
         {"cleanPullsToGrow", &RunTuning::cleanPullsToGrow, 2, 5},
-        {"patrolClear", &RunTuning::patrolClear, 0, 1},
+        {"patrolMode", &RunTuning::patrolMode, 0, kPatrolModeBuilt},
         {"patrolClearYd", &RunTuning::patrolClearYd, 20, 40},
         {"patrolClearWaitS", &RunTuning::patrolClearWaitS, 30, 150},
         {"patrolWaitS", &RunTuning::patrolWaitS, 30, 180},
@@ -116,6 +122,9 @@ inline const Field* Fields(std::size_t& count)
 
 inline const Field* FindField(const std::string& key)
 {
+    // The old boolean's key (genomes stored before R9c): its 0/1 are patrol modes 0 and 1.
+    if (key == "patrolClear")
+        return FindField("patrolMode");
     std::size_t count = 0;
     const Field* fields = Fields(count);
     for (std::size_t i = 0; i < count; ++i)

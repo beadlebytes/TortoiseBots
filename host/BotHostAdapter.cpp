@@ -21,6 +21,7 @@
 #include "../runtime/RunTrace.h"
 #include "../runtime/WhyTrace.h"
 #include "../runtime/DecisionCapture.h"
+#include "../ai/playerbot/RunTuningConfig.h"
 #include "BotChatAdapter.h"
 #include "BotPacketAdapter.h"
 #include "HireRecruiterScript.h"
@@ -132,6 +133,9 @@ void BotHostAdapter::OnStartup()
     GuildOrders::OpenBotBankTabForNextStart();
     // Run trace: mark the summaries of runs the last server never finalised.
     RunTraceService::Instance().Initialize();
+    // R9c: the patrol modes this build has (the training driver clamps a genome's patrolMode to them).
+    TB_LOG_BASIC("TortoiseBots: run tuning: patrol modes built 0-%u (patrolMode; the config's is %u)",
+        TortoiseBots::kPatrolModeBuilt, TortoiseBots::PatrolModeFromConfig());
 
     if (sConfig.GetBoolDefault("TortoiseBots.PendingAddRemoveTest", false))
     {

@@ -31,12 +31,33 @@ inline std::uint32_t TankHealBiasFromConfig()
     return bias;
 }
 
+// AiPlayerbot.DungeonRunPatrolMode (R9c, RunTuning patrolMode, 0-kPatrolModeBuilt): read once at the first use
+// (FindConfigEntries, then mangosd.conf), not a PlayerbotAIConfig member. Not set: the old
+// AiPlayerbot.DungeonRunPatrolClear's 0/1 (modes 0 and 1). A genome's patrolMode overrides it for its run's bots.
+inline std::uint32_t PatrolModeFromConfig()
+{
+    static std::uint32_t const mode = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunPatrolMode"))
+            if (entry.first == "AiPlayerbot.DungeonRunPatrolMode")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunPatrolMode", "");
+        if (value.empty())
+            return std::uint32_t(sPlayerbotAIConfig.dungeonRunPatrolClear ? 1 : 0);
+        int const read = std::atoi(value.c_str());
+        return std::uint32_t(read < 0 ? 0 : read > int(kPatrolModeBuilt) ? kPatrolModeBuilt : read);
+    }();
+    return mode;
+}
+
 inline RunTuning RunTuningFromConfig()
 {
     RunTuning t; // the constants' defaults
     t.peel = sPlayerbotAIConfig.dungeonRunPeel ? 1 : 0;
     t.pullBudgetMax = sPlayerbotAIConfig.dungeonRunPullBudgetMax;
-    t.patrolClear = sPlayerbotAIConfig.dungeonRunPatrolClear ? 1 : 0;
+    t.patrolMode = PatrolModeFromConfig();
     t.losPull = sPlayerbotAIConfig.dungeonRunLosPull ? 1 : 0;
     t.lightRest = sPlayerbotAIConfig.dungeonRunLightRest ? 1 : 0;
     t.rezHold = sPlayerbotAIConfig.dungeonRunRezHold ? 1 : 0;

@@ -22,7 +22,7 @@ static void TestDefaults()
 {
     RunTuning t;
     CHECK(t.peel == 1 && t.pullBudgetStart == 2 && t.pullBudgetMax == 4 && t.pullBudgetLowCap == 2);
-    CHECK(t.cleanPullsToGrow == 3 && t.patrolClear == 1 && t.patrolClearYd == 30 && t.patrolClearWaitS == 90);
+    CHECK(t.cleanPullsToGrow == 3 && t.patrolMode == 1 && t.patrolClearYd == 30 && t.patrolClearWaitS == 90);
     CHECK(t.patrolWaitS == 60 && t.losPull == 1 && t.losStandPastYd == 5 && t.losStandMinUnitYd == 12);
     CHECK(t.losStandMaxWalkYd == 35 && t.restStartHealth == 80 && t.restEndHealth == 90);
     CHECK(t.restStartHealerMana == 50 && t.restEndHealerMana == 80 && t.restStartMana == 35 && t.restEndMana == 60);
@@ -104,6 +104,13 @@ static void TestClampAndRepair()
     CHECK(t.pullBudgetMax == 6 && t.patrolClearYd == 20 && t.peel == 1 && t.pullPlanChat == 1);
     CHECK(err == "pullBudgetMax 9 clamped to 6; patrolClearYd 5 clamped to 20; peel 7 clamped to 1; "
         "pullPlanChat 0 clamped to 1");
+    // R9c: patrolMode is clamped to the modes this build has; the old key patrolClear still loads (its 0/1 are modes).
+    t = RunTuning();
+    CHECK(RunTuningFromJson("{\"patrolMode\":9}", t, err) && t.patrolMode == kPatrolModeBuilt);
+    CHECK(err == "patrolMode 9 clamped to " + std::to_string(kPatrolModeBuilt));
+    t = RunTuning();
+    CHECK(RunTuningFromJson("{\"patrolClear\":0}", t, err) && t.patrolMode == 0 && err.empty());
+    CHECK(RunTuningToJson(t).find("\"patrolMode\":0") != std::string::npos);
     t = RunTuning();
     CHECK(RunTuningFromJson("{\"cleanPullsToGrow\":-3}", t, err) && t.cleanPullsToGrow == 2);
     CHECK(err == "cleanPullsToGrow -3 clamped to 2");

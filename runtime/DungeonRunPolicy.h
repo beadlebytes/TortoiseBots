@@ -1587,6 +1587,13 @@ struct OwnUnitFact
     OwnUnitState state = OwnUnitState::Unknown;
 };
 
+// A hostile creature's spot (the approach stand's scan, ApproachStand; the patrol mode's packs, Facts::patrolPackSpots).
+struct StandHostile
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    std::uint32_t entry = 0;
+};
+
 // What the glue reads once a tick for the run's current step.
 struct Facts
 {
@@ -2055,6 +2062,12 @@ struct Facts
     float losStandMaxWalkYd = 35.0f;
     // The patrol clear (AiPlayerbot.DungeonRunPatrolClear, PatrolClearHolder): plain pull rows read standPatrols too.
     bool patrolClear = false;
+    // R9c, the patrol mode (RunTuning patrolMode; kPatrolModeBuilt): 0 pull at once, 1 wait (patrolClear on). Facts
+    // with patrolClear on and no mode act as mode 1 (PatrolModeOf).
+    std::uint32_t patrolMode = 0;
+    // Living hostile creatures out of combat that walk no patrol, from the patrol read's own search (the packs not
+    // cleared yet): the patrol mode line's "from nearest pack".
+    std::vector<StandHostile> patrolPackSpots;
     // AiPlayerbot.DungeonRunAggroWalkRing: the ring estimate (ai::EstimateAggroRing) judges the units by
     // their bodies against the row's own ceiling (a pull row's `item`, else joinerCeiling + 1), and the
     // look-ahead estimate below is read. Off: every joiner note stays as it was.
@@ -3303,6 +3316,11 @@ struct Run
     std::uint64_t peelPick = 0;
     // The patrol clear's wait this step (kPatrolClearWaitMs at most; ResetStep clears it).
     std::uint32_t patrolClearMs = 0;
+    // R9c: the last patrol mode decision this step (action and patrol; ResetStep clears it), and the lines the glue
+    // logs ("patrol mode M: ..."), once per decision.
+    std::string patrolModeAction;
+    std::uint64_t patrolModeGuid = 0;
+    std::vector<std::string> patrolModeLines;
     bool nearWiped = false;
     // The near-wipe stop: one mark per wipe event (a near wipe, a wipe, the revive after either: the event latch
     // holds until the party is below the wipe level). A resume clears the marks.
@@ -3893,6 +3911,8 @@ inline void ResetStep(Run& r)
     r.reviveJoinOrder.clear();
     r.peelPick = 0;
     r.patrolClearMs = 0;
+    r.patrolModeAction.clear();
+    r.patrolModeGuid = 0;
     ++r.stepPass;
     r.aheadNotedStep = static_cast<std::size_t>(-1); // a step entered again notes its walk again
     EnterPhase(r, Phase::Begin);
@@ -8592,7 +8612,8 @@ inline void ApplyRunTuning(Facts& f, const RunTuning& t)
     f.pullBudgetStart = t.pullBudgetStart;
     f.pullBudgetLowCap = t.pullBudgetLowCap;
     f.cleanPullsToGrow = t.cleanPullsToGrow;
-    f.patrolClear = t.patrolClear != 0;
+    f.patrolMode = std::min(t.patrolMode, kPatrolModeBuilt);
+    f.patrolClear = f.patrolMode != 0;
     f.patrolClearYd = static_cast<float>(t.patrolClearYd);
     f.patrolClearWaitMs = t.patrolClearWaitS * 1000u;
     f.patrolWaitCapMs = t.patrolWaitS * 1000u;
@@ -13236,12 +13257,7 @@ inline std::string PackCrossNote(const Run& r, const Facts& f)
 // candidates on rings of kApproachStandMinYd..kApproachStandYd around the step's point
 // (never inside the target's pull radius plus kApproachStandPullMarginYd), each with the
 // lead bot's navmesh path to it and a sight line to the pack's point. A hostile seen
-// near the pack (the glue's scan): its position and entry.
-struct StandHostile
-{
-    float x = 0.0f, y = 0.0f, z = 0.0f;
-    std::uint32_t entry = 0;
-};
+// near the pack (the glue's scan): its position and entry (StandHostile, defined before Facts).
 
 // The run leader's walk of one bot (RunBotWalk, the glue's `walk <bot> x y z`) on the bot's own navmesh path:
 // refused (the reason; empty: it goes) when the path is more than kDetourMaxPathYd longer than the straight line
@@ -16546,6 +16562,44 @@ inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const Uni
     return holder;
 }
 
+// R9c: the run's patrol mode (Facts::patrolMode; patrolClear on with no mode set acts as mode 1).
+inline std::uint32_t PatrolModeOf(const Facts& f)
+{
+    return std::max(f.patrolMode, f.patrolClear ? 1u : 0u);
+}
+
+// The nearest pack unit (Facts::patrolPackSpots: living, out of combat, walking no patrol) to a patrol, 2D on its floor
+// (kPackResidueZYd); -1 when none was read.
+inline float PatrolNearestPackYd(const Facts& f, const UnitFact& patrol)
+{
+    float best = -1.0f;
+    for (const StandHostile& h : f.patrolPackSpots)
+    {
+        if (std::fabs(h.z - patrol.z) > kPackResidueZYd)
+            continue;
+        float const d = std::hypot(h.x - patrol.x, h.y - patrol.y);
+        if (best < 0.0f || d < best)
+            best = d;
+    }
+    return best;
+}
+
+// One "patrol mode M: <action> patrol <entry> <guid> (<yd> yd from pull, <yd> yd from nearest pack) for <unit>" line per
+// decision (a new action or another patrol this step), queued for the glue (Run::patrolModeLines).
+inline void NotePatrolMode(Run& r, const Facts& f, const char* action, const UnitFact& patrol, float pullYd,
+    const UnitFact& pick)
+{
+    if (r.patrolModeAction == action && r.patrolModeGuid == patrol.guid)
+        return;
+    r.patrolModeAction = action;
+    r.patrolModeGuid = patrol.guid;
+    float const packYd = PatrolNearestPackYd(f, patrol);
+    r.patrolModeLines.push_back("patrol mode " + std::to_string(PatrolModeOf(f)) + ": " + action + " patrol " +
+        std::to_string(patrol.entry) + " " + GuidArg(patrol.guid) + " (" + Num(pullYd) + " yd from pull, " +
+        (packYd < 0.0f ? std::string("no pack read") : Num(packYd) + " yd from nearest pack") + ") for " +
+        std::to_string(pick.entry) + " " + GuidArg(pick.guid));
+}
+
 // pull and boss steps: approach until seen, then pull in order until nothing
 // hostile of the step is left. `order` lists the entries in kill order (empty:
 // any entry, nearest first).
@@ -16733,6 +16787,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             {
                 if (r.patrolClearMs < f.patrolClearWaitMs)
                 {
+                    NotePatrolMode(r, f, "wait", *holder, yd, *pick);
                     r.patrolClearMs += dt;
                     r.standPullShotGuid = 0; // the pull never went out
                     if (!peelNote.empty())
@@ -16744,6 +16799,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                     r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
                     return;
                 }
+                NotePatrolMode(r, f, "pull-at-once", *holder, yd, *pick);
                 patrolNote = "patrol clear: waited " + std::to_string(f.patrolClearWaitMs / 1000) + " s, the patrol " +
                     std::to_string(holder->entry) + " is still " + Num(yd) + " yd from the pull";
             }

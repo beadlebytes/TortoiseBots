@@ -11559,6 +11559,20 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
         u.patrols = true; // every unit of this read walks a patrol (RunWalksPatrol above): PatrolClearHolder asks it
         f.standPatrols.push_back(u);
     }
+    // R9c: the packs the same search found (living, out of combat, walking no patrol), for the patrol mode line.
+    if (patrolClear)
+        for (Unit* unit : found)
+        {
+            Creature* c = unit->ToCreature();
+            if (!c || !c->IsAlive() || c->IsInCombat() || RunWalksPatrol(c))
+                continue;
+            TortoiseBots::DungeonRun::StandHostile h;
+            h.x = c->GetPositionX();
+            h.y = c->GetPositionY();
+            h.z = c->GetPositionZ();
+            h.entry = c->GetEntry();
+            f.patrolPackSpots.push_back(h);
+        }
 }
 
 // The run's death lines, one per death: on the main path, and while the run is paused (wow's review of ae8af7980:
@@ -14947,6 +14961,10 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         if (slot.run.phase == TortoiseBots::DungeonRun::Phase::Gather || slot.run.strandOn || slot.run.strandDue ||
             TortoiseBots::RunReset::IsTransitNote(slot.run.note))
             NoteRunTransit(commanderRaw);
+        // R9c: the patrol mode's decisions (DungeonRun::NotePatrolMode), one line each.
+        for (std::string const& line : slot.run.patrolModeLines)
+            TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", commander ? commander->GetName() : "?", line.c_str());
+        slot.run.patrolModeLines.clear();
         // The late-turn hold's one line per hold (DungeonRun::LateTurnHold).
         if (slot.run.lateTurnLogDue)
         {
