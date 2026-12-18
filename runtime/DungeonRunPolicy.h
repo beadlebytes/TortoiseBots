@@ -67,6 +67,7 @@
 #include "RemoteCommanderTasks.h"
 #include "RaidLayoutPolicy.h"
 #include "RezHoldPolicy.h"
+#include "PathLeftPolicy.h"
 #include "../ai/playerbot/SwimPathPolicy.h" // kSwimSampleYd: the dry walk's water samples
 
 #include <algorithm>
@@ -1665,6 +1666,10 @@ struct Facts
     bool leadOffFloor = false;
     float leadFloorZ = 0.0f;
     bool leadMoving = false;           // the lead bot is moving now (Unit::IsMoving): an exact point's proof waits
+    // The way left along the lead bot's own walk path to the walk's point (PathLeft::Remaining, planner R7a), read while
+    // the run walks. Not known: no path, a path of another move, or the lead bot off it (the straight distance then).
+    bool leadPathLeftKnown = false;
+    float leadPathLeftYd = 0.0f;
     // The walk after a rest (Run::restWalkDue): the lead bot is in a rest state (a meal or drink aura up, or not
     // standing), or casting a spell (a heal, a buff: never cut, the walk waits for the cast to end).
     bool leadResting = false;
@@ -2394,6 +2399,9 @@ struct Run
     std::uint8_t stallFallback = 0;
     bool stallStandInWanted = false;
     float walkBestYd = 0.0f;
+    // The way left along the lead bot's path at the walk's last progress by it (Facts::leadPathLeftYd; < 0: not read
+    // yet this walk). A drop of PathLeft::kProgressYd from it is progress.
+    float walkPathBestYd = -1.0f;
     // A walk whose move was refused too-far (beyond AiPlayerbot.ReactDistance) goes in
     // legs (TooFarLegTaken): the leg under way and how many this walk sent. A fresh walk
     // clears them.
@@ -3881,6 +3889,7 @@ inline void ResetStep(Run& r)
     r.walkTries = 0;
     r.walkStillMs = 0;
     r.walkBestYd = 0.0f;
+    r.walkPathBestYd = -1.0f;
     r.walkX = r.walkY = r.walkZ = 0.0f;
     ResetExact(r);
     r.pullGuid = 0;
@@ -8661,7 +8670,11 @@ inline std::string StuckNote(const Run& r, const Facts& f)
     std::string const where = f.leadAiAgeMs == 0 ? std::string() :
         "; lead at " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) + ", closest on this walk " +
         Num(r.walkBestYd) + " yd, its AI turn " + std::to_string(f.leadAiAgeMs) + " ms ago, " +
-        std::to_string(f.leadTurnLateMs) + " ms late";
+        std::to_string(f.leadTurnLateMs) + " ms late; remaining path " +
+        (f.leadPathLeftKnown ? Num(f.leadPathLeftYd) + " yd (best " +
+            (r.walkPathBestYd >= 0.0f ? Num(r.walkPathBestYd) : Num(f.leadPathLeftYd)) + ")" : std::string("not read")) +
+        ", still " + std::to_string(r.walkStillMs / 1000) + " s, straight " +
+        Num(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.walkX, r.walkY, r.walkZ)) + " yd";
     return std::string(" (lead in water: ") + (f.leadInWater ? "yes" : "no") + "; cmd move path type " +
         (r.movePathKnown ? std::string(type) : std::string("not read")) + "; its own move " +
         (f.leadStayWalkResting ? "failing: stay walk resting after " + std::to_string(f.leadStayWalkFails) + " failed walks"
@@ -9143,6 +9156,7 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
         r.walkTries = 1;
         r.walkStillMs = 0;
         r.walkBestYd = dist;
+        r.walkPathBestYd = f.leadPathLeftKnown ? f.leadPathLeftYd : -1.0f;
         r.stallFallback = 0;
         r.stallStandInWanted = false;
         r.legOn = false;
@@ -9165,6 +9179,23 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     if (LateTurnHold(r, f))
         return false;
     r.walkStillMs += dt;
+    // A fight is not stillness (planner R7a): the lead bot in combat starts the still clock over. (A party fight ends
+    // the walk anyway: the step starts over after it, and a fresh walk's clock starts at 0, as after a wait or a rest.)
+    if (f.leadInCombat)
+        r.walkStillMs = 0;
+    // Progress along the lead bot's own path (planner R7a: at lab_tunnel the mesh way is 60-73 yd round a wall against
+    // 32 straight, and the straight distance grows on the first leg): the way left dropped PathLeft::kProgressYd.
+    if (f.leadPathLeftKnown)
+    {
+        if (r.walkPathBestYd < 0.0f)
+            r.walkPathBestYd = f.leadPathLeftYd; // the first read of this walk: the mark, no progress yet
+        else if (f.leadPathLeftYd <= r.walkPathBestYd - PathLeft::kProgressYd)
+        {
+            r.walkPathBestYd = f.leadPathLeftYd;
+            r.walkStillMs = 0;
+            r.restWalkDue = false; // the lead bot took the walk
+        }
+    }
     bool const moved = ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.walkMoveX, r.walkMoveY, r.walkMoveZ) >= kWalkProgressYd;
     if (dist < r.walkBestYd - kWalkProgressYd)
     {

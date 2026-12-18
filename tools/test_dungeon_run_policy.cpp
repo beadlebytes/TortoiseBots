@@ -14026,6 +14026,72 @@ static void TestTheStrandRescueRearmsWhenTheLeadIsMovedAway()
 // stuck" in a move or walk. AiPlayerbot.DungeonRunLateTurnHold: while the lead's AI turn is kLateTurnMs or more late,
 // the walk neither counts still time nor spends a try; once the turns are on time the stuck test runs as before. Off,
 // or a turn on time, nothing changes.
+// Planner R7a (Deadmines lab_tunnel, 2026-12-18): a lead walking the mesh's detour (the straight distance growing, its
+// spot not moving 2 yd between looks) is judged by the way left on its own path; a fight is not stillness.
+static void TestWalkPathProgress()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Rest)};
+    // The lead stands 32 yd off (straight) and never gets nearer, but its way left drops 4 yd every 10 s.
+    Facts f = Party(32.0f);
+    f.leadPathLeftKnown = true;
+    f.leadPathLeftYd = 65.0f;
+    Run r = Start(&plan);
+    CHECK(Tick(r, f) == "move 0.0 0.0 0.0");
+    CHECK(r.walkPathBestYd == 65.0f);
+    for (int s = 0; s < 120 && r.state == State::Running; ++s)
+    {
+        if (s % 10 == 9 && f.leadPathLeftYd > 10.0f)
+            f.leadPathLeftYd -= 4.0f;
+        Tick(r, f, 1000);
+    }
+    CHECK(r.state == State::Running);
+    CHECK(r.walkPathBestYd < 20.0f);
+    // The way left stops dropping (under 3 yd in all): stuck after the tries, with the way left in the note.
+    f.leadPathLeftYd -= 2.0f;
+    for (int s = 0; s < 120 && r.state == State::Running; ++s)
+        Tick(r, f, 1000);
+    CHECK(r.state == State::Paused);
+    CHECK(r.note.find("the lead bot is stuck 32.0 yd from 0.0 0.0 0.0") == 0);
+
+    // The note names the way left, its best, the still time and the straight distance once the turn age is known.
+    Facts g = Party(32.0f);
+    g.leadAiAgeMs = 300;
+    g.leadPathLeftKnown = true;
+    g.leadPathLeftYd = 50.0f;
+    Run q = Start(&plan);
+    Tick(q, g);
+    for (int s = 0; s < 200 && q.state == State::Running; ++s)
+        Tick(q, g, 1000);
+    CHECK(q.state == State::Paused);
+    CHECK(q.note.find("remaining path 50.0 yd (best 50.0), still 12 s, straight 32.0 yd)") != std::string::npos);
+
+    // A drop under 3 yd is no progress: the same tries and the same pause as with no path read.
+    Facts h = Party(32.0f);
+    h.leadPathLeftKnown = true;
+    h.leadPathLeftYd = 50.0f;
+    Run small = Start(&plan);
+    Tick(small, h);
+    std::uint32_t ms = 0;
+    for (; ms < 200000 && small.state == State::Running; ms += 1000)
+    {
+        h.leadPathLeftYd -= 0.05f;
+        Tick(small, h, 1000);
+    }
+    CHECK(small.state == State::Paused && ms < 60000);
+
+    // The lead bot in combat: the still clock starts over each look (a fight is not stillness).
+    Facts c = Party(32.0f);
+    c.leadInCombat = true;
+    Run fight = Start(&plan);
+    Tick(fight, c);
+    for (int s = 0; s < 5; ++s)
+    {
+        Tick(fight, c, 1000);
+        CHECK(fight.walkStillMs == 0);
+    }
+}
+
 static void TestLateTurnHold()
 {
     DungeonPlan plan;
@@ -14058,8 +14124,8 @@ static void TestLateTurnHold()
     CHECK(again.lateTurnHolds == 2);
 
     // The stuck note names the lead's spot, its closest on the walk and the turn age once the age is known.
-    CHECK(r.note.find("; lead at 16.0 0.0 0.0, closest on this walk 16.0 yd, its AI turn 300 ms ago, 0 ms late)") !=
-        std::string::npos);
+    CHECK(r.note.find("; lead at 16.0 0.0 0.0, closest on this walk 16.0 yd, its AI turn 300 ms ago, 0 ms late; "
+        "remaining path not read, still 12 s, straight 16.0 yd)") != std::string::npos);
 
     // Off, or a turn under kLateTurnMs: the walk is judged as before.
     Facts off = late;
@@ -39105,6 +39171,7 @@ int main()
     TestTheStrandRescueRearmsWhenTheLeadIsMovedAway();
     TestWalkBackStuckPastTheRescuedPointRescuesAgain();
     TestLateTurnHold();
+    TestWalkPathProgress();
     TestWalkStuckRescue();
     TestTheStrandRearmIsCappedPerStep();
     TestPullStandNeedsMoreRangeThanTheMargin();

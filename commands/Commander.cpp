@@ -12579,6 +12579,26 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
         f.leadStayWalkFails = lastMove.stayWalk.fails;
         f.leadMoveFailed = ai::PositionMoveFailing(lastMove.positionMoveFailMs, WorldTimer::getMSTime()) || f.leadStayWalkResting;
         f.leadMoveFailReason = ai::MoveFailReasonName(lastMove.moveFailReason);
+        // The way left along the lead bot's own walk path (DungeonRun::WalkTo's progress, planner R7a): its walkable
+        // points on this map, up to the first that is not (a taxi or transport leg is no walk).
+        TortoiseBots::DungeonRun::Run const& walkRun = slot.run;
+        if (walkRun.phase == TortoiseBots::DungeonRun::Phase::Walk && lead->IsAlive() && !lead->GetTransport())
+        {
+            std::vector<TortoiseBots::PathLeft::Pt> points;
+            for (ai::PathNodePoint const& node : lastMove.lastPath.GetPath())
+            {
+                if (!node.isWalkable() || node.point.GetMapId() != lead->GetMapId())
+                    break;
+                points.push_back(TortoiseBots::PathLeft::Pt{ node.point.getX(), node.point.getY(), node.point.getZ() });
+            }
+            float left = 0.0f;
+            if (TortoiseBots::PathLeft::Remaining(points, TortoiseBots::PathLeft::Pt{ f.leadX, f.leadY, f.leadZ },
+                    TortoiseBots::PathLeft::Pt{ walkRun.walkX, walkRun.walkY, walkRun.walkZ }, left))
+            {
+                f.leadPathLeftKnown = true;
+                f.leadPathLeftYd = left;
+            }
+        }
     }
     // A stall's direct move (DungeonRun::StallFallback) only on a clear swim line: read near a
     // stall only, for the walk's point (one line test and one hostile search per walk).
