@@ -13326,9 +13326,17 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
                         direct ? &f.approachIncomplete : nullptr, f.dryWalk);
                     if (direct && f.approachKnown)
                     {
+                        // From where the lead bot stands: the start-inside case shows in the line (PackCrossNote).
+                        std::vector<PathPoint> fromLead;
+                        fromLead.push_back(PathPoint{lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ()});
+                        fromLead.insert(fromLead.end(), whole.begin(), whole.end());
                         f.directPathCrossesPack = PathCrossesUnclearedPack(*slot.run.plan,
                             TortoiseBots::DungeonRun::LiveFrom(slot.run, true), whole, f.team,
                             TortoiseBots::DungeonRun::UnclearedForPath(slot.run));
+                        if (f.directPathCrossesPack)
+                            PathCrossesUnclearedPack(*slot.run.plan, TortoiseBots::DungeonRun::LiveFrom(slot.run, true),
+                                fromLead, f.team, TortoiseBots::DungeonRun::UnclearedForPath(slot.run),
+                                &f.directPathBlockStep, &f.directPathBlockFromStart);
                         // Its length from where the lead bot stands (DungeonRun::WalkBackDetourRescue).
                         if (!whole.empty())
                         {

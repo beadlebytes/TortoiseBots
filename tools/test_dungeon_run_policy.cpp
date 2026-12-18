@@ -8067,6 +8067,12 @@ static void TestDirectWalkBackAvoidsUnclearedPacks()
     CHECK(PathCrossesUnclearedPack(plan, 2, straight, 0));
     CHECK(!PathCrossesUnclearedPack(plan, 2, around, 0));
     CHECK(!PathCrossesUnclearedPack(plan, 4, straight, 0)); // that pack is cleared (an earlier step)
+    // Which group, and whether the path starts inside its reach (the line names both; R108 Deadmines 135/136).
+    std::size_t hit = static_cast<std::size_t>(-1);
+    bool fromStart = true;
+    CHECK(PathCrossesUnclearedPack(plan, 2, straight, 0, {}, &hit, &fromStart) && hit == 3 && !fromStart);
+    std::vector<PathPoint> inside = {{60, 10, 0}, {120, 0, 0}};
+    CHECK(PathCrossesUnclearedPack(plan, 2, inside, 0, {}, &hit, &fromStart) && hit == 3 && fromStart);
 
     Run r = Start(&plan, 2);
     Facts f = Party(0);
@@ -8078,9 +8084,13 @@ static void TestDirectWalkBackAvoidsUnclearedPacks()
     f.approachX = 40;
     f.approachY = 0;
     f.directPathCrossesPack = true;
+    f.directPathBlockStep = 3;
+    f.directPathBlockFromStart = true;
     std::string order = Tick(r, f);
     CHECK(order.empty() && !r.walkBackDirect && r.walkBack && r.walkBackIdx == 0);
     CHECK(r.note.find("passes an uncleared pack") != std::string::npos);
+    CHECK(r.note.find("(step 4's group at 60.0 20.0 0.0, reach 25.0 yd, the lead bot inside it; lead at 0.0 0.0 0.0)") !=
+        std::string::npos);
     // The replay walks the plan's first point (30 0 0), not the hop toward the pack.
     f.seen = true;
     f.directPathCrossesPack = false;

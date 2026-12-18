@@ -1713,6 +1713,10 @@ struct Facts
     // for the next hop passes an uncleared pull or boss group
     // (PathCrossesUnclearedPack); the shortcut is dropped for the replay.
     bool directPathCrossesPack = false;
+    // ... the first such group (its step; npos: none read) and whether the path starts within its reach (the lead bot
+    // stands inside it): the line names both (analyst, R108 Deadmines steps 135/136).
+    std::size_t directPathBlockStep = static_cast<std::size_t>(-1);
+    bool directPathBlockFromStart = false;
     // ... and the navmesh path the glue read for that hop ends short of the point (PathEndsShort: no path, or partial
     // and ending more than kPathShortYd from it or kPathShortDzYd above or below it; a bare PATHFIND_INCOMPLETE is
     // also set at the path finder's polygon cap and for a point just off the mesh, and does not count). A straight
@@ -13152,9 +13156,21 @@ inline float SegmentDistance(const PathPoint& a, const PathPoint& b, float px, f
 // (`notCleared`: skipped, out of reach), of the party's team. The whole path
 // counts, its last leg too. The shortest navmesh path back
 // ignores packs: a straight walk past an uncleared one body-pulls it.
+// `hit` (when given): the first such group's step; `fromStart`: the path's first point is within its reach.
 inline bool PathCrossesUnclearedPack(const DungeonPlan& plan, std::size_t from, const std::vector<PathPoint>& path,
-    std::uint32_t team, const std::unordered_set<std::size_t>& notCleared = {})
+    std::uint32_t team, const std::unordered_set<std::size_t>& notCleared = {}, std::size_t* hit = nullptr,
+    bool* fromStart = nullptr)
 {
+    auto found = [&](std::size_t i, float reach) -> bool
+    {
+        if (hit)
+            *hit = i;
+        if (fromStart)
+            *fromStart = !path.empty() &&
+                ai::PlanDistance(path[0].x, path[0].y, path[0].z, plan.steps[i].x, plan.steps[i].y, plan.steps[i].z) <=
+                    reach;
+        return true;
+    };
     for (std::size_t i = 0; i < plan.steps.size(); ++i)
     {
         if (i < from && !notCleared.count(i))
@@ -13164,12 +13180,27 @@ inline bool PathCrossesUnclearedPack(const DungeonPlan& plan, std::size_t from, 
             continue;
         float const reach = g.radius + kPackClearanceYd;
         if (path.size() == 1 && ai::PlanDistance(path[0].x, path[0].y, path[0].z, g.x, g.y, g.z) <= reach)
-            return true;
+            return found(i, reach);
         for (std::size_t k = 1; k < path.size(); ++k)
             if (SegmentDistance(path[k - 1], path[k], g.x, g.y, g.z) <= reach)
-                return true;
+                return found(i, reach);
     }
     return false;
+}
+
+// What the "passes an uncleared pack" lines add (analyst, R108 Deadmines steps 135/136: the start-inside case could
+// not be read from the log): the group's step and centre, and where the lead bot stands.
+inline std::string PackCrossNote(const Run& r, const Facts& f)
+{
+    std::string out = " (";
+    if (r.plan && f.directPathBlockStep < r.plan->steps.size())
+    {
+        const PlanStep& g = r.plan->steps[f.directPathBlockStep];
+        out += "step " + std::to_string(f.directPathBlockStep + 1) + "'s group at " + Num(g.x) + " " + Num(g.y) + " " +
+            Num(g.z) + ", reach " + Num(g.radius + kPackClearanceYd) + " yd" +
+            (f.directPathBlockFromStart ? ", the lead bot inside it" : "") + "; ";
+    }
+    return out + "lead at " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) + ")";
 }
 
 // The approach stand's search (ApproachStand; the glue's ApproachStandSearch), after
@@ -14794,7 +14825,8 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
                     ++r.straightBackoffs;
                     r.walkBackIdx = r.walkBackStart = back;
                     r.approachHops = 0;
-                    r.note = "walk back: the straight way to " + what + " passes an uncleared pack: straight to step " +
+                    r.note = "walk back: the straight way to " + what + " passes an uncleared pack" + PackCrossNote(r, f) +
+                        ": straight to step " +
                         std::to_string(back + 1) + " instead (" + std::to_string(r.straightBackoffs) + " of " +
                         std::to_string(kStraightBackoffs) + ")";
                     return true;
@@ -14803,9 +14835,10 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
             if (ReplayRescue(r, f, "the straight way to " + what + " passes an uncleared pack"))
                 return true;
             if (ReplayWalkBack(r, f))
-                r.note = "walk back: the straight way to " + what + " passes an uncleared pack: replaying the plan's points";
+                r.note = "walk back: the straight way to " + what + " passes an uncleared pack" + PackCrossNote(r, f) +
+                    ": replaying the plan's points";
             else
-                r.note = "walk back: the straight way to " + what + " passes an uncleared pack";
+                r.note = "walk back: the straight way to " + what + " passes an uncleared pack" + PackCrossNote(r, f);
             return true;
         }
         // A backoff point whose whole way is a detour (WalkBackDetourRescue): the rescue now, not hop after hop.
