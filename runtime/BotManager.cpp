@@ -2171,6 +2171,17 @@ bool BotManager::IsRandomBot(::ObjectGuid guid) const
     return it != m_bots.end() && it->second.record.random;
 }
 
+uint32_t BotManager::PoolTurnLateMs(::ObjectGuid guid, uint32_t nowMs) const
+{
+    uint32_t key = 0;
+    if (!BotRegistryKey(guid.GetRawValue(), key))
+        return 0;
+    auto it = m_bots.find(key);
+    if (it == m_bots.end() || it->second.turnDueMs == 0 || !TurnIsDue(nowMs, it->second.turnDueMs))
+        return 0;
+    return nowMs - it->second.turnDueMs;
+}
+
 std::vector<::Player*> BotManager::GetBotsForMaster(::ObjectGuid masterGuid) const
 {
     std::vector<::Player*> result;
