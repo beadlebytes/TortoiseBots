@@ -8,6 +8,7 @@
 #include "runtime/BotActivityLease.h"
 #include "runtime/BotManager.h"
 #include "runtime/RunReleaseHold.h"
+#include "runtime/CommandedGroupQuery.h"
 #include "Group/Group.h"
 #include "MovementActions.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
@@ -228,9 +229,12 @@ namespace ai
             }
 
 
+            // A run's bot keeps its party (RunGroupKeep, R105: the paused lead Alyria repopped out of its group).
+            bool const keepsRunGroup = TortoiseBots::BotCommands::RunGroupKeepOn() &&
+                TortoiseBots::BotCommands::KeepsRunGroup(bot);
             if (ai::RepopLeavesGroup(ai->HasRealPlayerMaster(),
                     TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) ==
-                        TortoiseBots::BotActivity::Dungeon))
+                        TortoiseBots::BotActivity::Dungeon || keepsRunGroup))
             {
                 if (Group* group = bot->GetGroup())
                 {

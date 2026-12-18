@@ -8,6 +8,7 @@
 #include "playerbot/policy/combat/CombatStuckPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "runtime/BotManager.h"
+#include "runtime/CommandedGroupQuery.h"
 
 using namespace ai;
 
@@ -153,6 +154,22 @@ static bool LongStuckFallbackTeleport(PlayerbotAI* ai, Player* bot, Player* mast
 static bool LongStuckRescue(PlayerbotAI* ai, Event& event, Player* bot, Player* master, bool hearthAttemptLeftBotInPlace)
 {
     AiObjectContext* context = ai->GetAiObjectContext();
+
+    // A run owns its bots' way (RunGroupKeep): the hearth, repop or fallback teleport would take a bot of a bound
+    // party out of the instance and its group (R105 04:17:44: the paused lead Alyria repopped to Teldrassil and left
+    // its party, which ended the run). The run's own stuck handling and the driver decide instead.
+    if (TortoiseBots::BotCommands::RunGroupKeepOn() && TortoiseBots::BotCommands::KeepsRunGroup(bot))
+    {
+        static uint32 lastLineMs = 0;
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (!lastLineMs || WorldTimer::getMSTimeDiff(lastLineMs, nowMs) >= 10000)
+        {
+            lastLineMs = nowMs ? nowMs : 1;
+            sLog.outString("TortoiseBots: run group keep: %s long stuck in a run's party: no hearth, repop or teleport",
+                bot->GetName());
+        }
+        return false;
+    }
 
     if (AI_VALUE2(bool, "action useful", "hearthstone") && bot->IsAlive() &&
         !hearthAttemptLeftBotInPlace && HearthLeadsSomewhereUseful(ai, bot))

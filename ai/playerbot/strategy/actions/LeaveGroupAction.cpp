@@ -6,6 +6,7 @@
 #include "../../../../runtime/BotActivityLease.h"
 #include "../../../../runtime/HireLifecycle.h"
 #include "LeaveGroupAction.h"
+#include "../../../../runtime/CommandedGroupQuery.h"
 
 namespace ai
 {
@@ -84,7 +85,7 @@ namespace ai
         // own, whoever its master is at the moment.
         if (!ai::FarAwayLeaveAllowed(
                 TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid()),
-                TortoiseBots::BotCommands::IsInCommandedGroup(bot),
+                TortoiseBots::BotCommands::KeepsRunGroup(bot),
                 TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) == TortoiseBots::BotActivity::Dungeon))
             return false;
 

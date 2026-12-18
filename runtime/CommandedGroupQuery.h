@@ -22,6 +22,14 @@ namespace BotCommands {
 
 bool IsInCommandedGroup(Player* bot);
 
+// AiPlayerbot.RunGroupKeep (default 0; R105 2026-12-18: bots left system-run parties on their own). On: a bot of a
+// bound group is never taken out of it by the AI's repop or long-stuck rescue, and for kKeptRunGroupMs after a
+// server-owned run (.bot run system) released its binding, its bots still count as bound for the group sweeps and
+// the leave rules (the driver binds them again after its reset). KeepsRunGroup: IsInCommandedGroup, or (on) the
+// bot's group is such a released one. Off: IsInCommandedGroup alone. World thread only.
+bool RunGroupKeepOn();
+bool KeepsRunGroup(Player* bot);
+
 // The bot's bound party has a running run leader (`.bot run`): its crowd
 // control then takes only the run's ordered mark, never a free pick
 // (CcTargetValue). Cheap: a look over the few runs.

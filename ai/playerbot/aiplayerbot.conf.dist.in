@@ -4036,6 +4036,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AI's walk path, the motion). 0: the line only.
 # AiPlayerbot.NearTeleportLoopBreak = 0
 
+# Run parties stay together (R105: a paused run's lead repopped out of its party by the long-stuck rescue, and the
+# abandoned-instance sweep sent the bots of stopped runs home within minutes). 1: a bot of a bound party is never
+# hearthed, repopped or teleported away by the long-stuck rescue ("run group keep:" line), never leaves its party
+# on a repop, and for 15 min after a server-owned run released its binding its bots still count as bound for the
+# group sweeps and the leave rules. 0: as before.
+# AiPlayerbot.RunGroupKeep = 0
+
 # Value cache refresh (performance experiment, off by default).
 # A cached AI value with a check interval of N seconds has always refreshed
 # every N/2 seconds (whole seconds, rounded down), so it recalculates about

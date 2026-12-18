@@ -1232,7 +1232,7 @@ void BotManager::SweepAbandonedInstanceBots(uint32_t diff)
         // "abandoned" here and evacuated mid-pull (Deadmines 2026-12-17 13:18: the tank sent
         // home, the group disbanded, the run unbound). The binding's own release ends it.
         facts.dungeonCrew = BotActivityLeaseManager::Instance().GetActivity(key) == BotActivity::Dungeon ||
-            (p && BotCommands::IsInCommandedGroup(p));
+            (p && BotCommands::KeepsRunGroup(p));
         facts.groupHasRealPlayer = p && GroupHasRealPlayer(p);
         facts.hasMaster = !rec.masterGuid.IsEmpty();
         if (facts.hasMaster && p)
@@ -1353,7 +1353,7 @@ void BotManager::SweepOrphanedBotGroups(uint32_t diff)
         facts.hired = HireLifecycle::Instance().IsHired(rec.characterGuid);
         facts.pinned = sRandomBotFacade.IsPinnedBot(key);
         facts.dungeonCrew = BotActivityLeaseManager::Instance().GetActivity(key) == BotActivity::Dungeon;
-        facts.commandedGroup = p && BotCommands::IsInCommandedGroup(p);
+        facts.commandedGroup = p && BotCommands::KeepsRunGroup(p);
         facts.inGroup = group != nullptr;
         facts.groupHasRealPlayer = hasRealPlayer;
 

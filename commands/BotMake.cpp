@@ -5,9 +5,14 @@
 #include "CommandShared.h"
 #include "../runtime/BotOrderPolicy.h"
 #include "../runtime/BotOrderService.h"
+#include "../runtime/BotManager.h"
+#include "../runtime/HireLifecycle.h"
+#include "../runtime/CommandedGroupQuery.h"
 #include "../ai/playerbot/PlayerbotAIConfig.h"
 
 #include "Chat.h"
+#include "Group/Group.h"
+#include "Log.h"
 #include "ObjectAccessor.h"
 #include "ObjectMgr.h"
 #include "Player.h"
@@ -26,8 +31,71 @@ char const* const kMakeUsage =
     "Usage: .bot make <count> [faction=alliance|horde] [race=<race>] [class=<class>] [role=tank|healer|dps] "
     "[spec=<word>] [gender=male|female] [level=N|N-M] [spread] [gear=green|blue|purple | ilvl=N | tier=N] "
     "[zone=<zone id> | at=<map>,<x>,<y>,<z> | near=<player>] [names=mixed|rp|compound|fun] [login|create] "
-    "[seed=N] [dry]  |  .bot make status  |  .bot make stop";
+    "[seed=N] [dry]  |  .bot make status  |  .bot make stop  |  .bot make remove <name> [name...]";
 constexpr uint32_t kDryLinesShown = 50;
+
+// `.bot make remove <name> [name...]` (WOW Desktop 2026-12-18: the training driver's replaced groups piled up in the
+// pool): each named online pool bot leaves its party and is logged out (BotManager::RemoveBot, saved; the character
+// stays). Not a hire, a bot of a bound run (unbind first) or a bot being teleported (a logout mid-teleport is the
+// 2026-12-17 crash path). One "make remove:" line per name to the server log (the driver reads only that).
+void MakeRemove(ChatHandler* handler, std::string const& names)
+{
+    std::vector<std::string> list;
+    std::string word;
+    for (char c : names + " ")
+    {
+        if (c == ' ' || c == ',')
+        {
+            if (!word.empty())
+                list.push_back(word);
+            word.clear();
+        }
+        else
+            word += c;
+    }
+    if (list.empty())
+    {
+        handler->PSendSysMessage("Usage: .bot make remove <name> [name...]");
+        return;
+    }
+    uint32_t removed = 0;
+    for (std::string name : list)
+    {
+        char const* refusal = nullptr;
+        Player* bot = normalizePlayerName(name) ? sObjectAccessor.FindPlayerByName(name.c_str()) : nullptr;
+        BotRecord const* const record = bot ? BotManager::Instance().FindBot(bot->GetObjectGuid()) : nullptr;
+        if (!bot || !bot->IsInWorld())
+            refusal = "not online";
+        else if (!record || !record->random)
+            refusal = "not a pool bot";
+        else if (HireLifecycle::Instance().IsHired(bot->GetObjectGuid()))
+            refusal = "hired";
+        else if (IsInCommandedGroup(bot))
+            refusal = "in a bound run's party: unbind first";
+        else if (bot->IsBeingTeleported())
+            refusal = "being teleported: try again";
+        if (!refusal)
+        {
+            // Out of its party first, so the party keeps no offline member.
+            if (bot->GetGroup() && bot->GetSession())
+            {
+                WorldPacket leave;
+                bot->GetSession()->HandleGroupDisbandOpcode(leave);
+            }
+            if (!BotManager::Instance().RemoveBot(bot->GetObjectGuid(), true))
+                refusal = "the logout was refused";
+        }
+        if (refusal)
+        {
+            sLog.outString("TortoiseBots: make remove: %s not removed (%s)", name.c_str(), refusal);
+            handler->PSendSysMessage("Bot make remove: %s not removed (%s).", name.c_str(), refusal);
+            continue;
+        }
+        ++removed;
+        sLog.outString("TortoiseBots: make remove: %s left its party and is logging out", name.c_str());
+    }
+    handler->PSendSysMessage("Bot make remove: %u of %u logging out.", removed, uint32_t(list.size()));
+}
 }
 
 bool HandleMake(ChatHandler* handler, char const* args)
@@ -52,6 +120,11 @@ bool HandleMake(ChatHandler* handler, char const* args)
     if (lower == "status")
     {
         handler->PSendSysMessage("%s", service.Status().c_str());
+        return true;
+    }
+    if (lower.compare(0, 7, "remove ") == 0 || lower == "remove")
+    {
+        MakeRemove(handler, text.size() > 6 ? text.substr(6) : std::string());
         return true;
     }
     if (lower == "stop")

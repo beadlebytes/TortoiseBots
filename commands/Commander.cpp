@@ -183,6 +183,8 @@
 namespace TortoiseBots {
 namespace BotCommands {
 
+static void NoteReleasedRunGroup(uint32 groupId); // RunGroupKeep (defined with IsInCommandedGroup)
+
 // ---------------------------------------------------------------------------
 // Remote commander (issue #884, phase 1)
 //
@@ -1301,6 +1303,9 @@ uint32 ReleaseBinding(uint64 commanderRaw, RemoteCommander::ReleaseReason reason
     HireLifecycle::Instance().EndCommand(::ObjectGuid(commanderRaw));
     if (removed.groupId)
         TortoiseBots::CombatMonitorService::Instance().Forget(removed.groupId);
+    // A server-owned run's party is kept a while for the driver's next bind (RunGroupKeep).
+    if (removed.system)
+        NoteReleasedRunGroup(removed.groupId);
     TB_LOG_DETAIL("TortoiseBots: %s %s released group of %s: %s",
         removed.system ? "system run" : "remote commander",
         commander ? commander->GetName() : "(offline)", lead ? lead->GetName() : "(offline)",
@@ -18607,6 +18612,43 @@ bool IsRunKillFirst(Player* bot, uint32_t entry)
 {
     TortoiseBots::DungeonRun::Run const* run = RunningRunOf(bot);
     return run && run->plan && run->plan->KillFirstRank(entry) >= 0;
+}
+
+// The groups server-owned runs released (RunGroupKeep): group id -> release time (WorldTimer ms).
+constexpr uint32 kKeptRunGroupMs = 15 * MINUTE * IN_MILLISECONDS;
+static std::unordered_map<uint32, uint32>& KeptRunGroups()
+{
+    static std::unordered_map<uint32, uint32> groups;
+    return groups;
+}
+
+bool RunGroupKeepOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    return RunConfSwitchOn("RunGroupKeep", readAt, on);
+}
+
+static void NoteReleasedRunGroup(uint32 groupId)
+{
+    if (!groupId || !RunGroupKeepOn())
+        return;
+    uint32 const now = WorldTimer::getMSTime();
+    auto& kept = KeptRunGroups();
+    for (auto it = kept.begin(); it != kept.end();)
+        it = WorldTimer::getMSTimeDiff(it->second, now) >= kKeptRunGroupMs ? kept.erase(it) : std::next(it);
+    kept[groupId] = now;
+}
+
+bool KeepsRunGroup(Player* bot)
+{
+    if (IsInCommandedGroup(bot))
+        return true;
+    if (!bot || !bot->GetGroup() || !RunGroupKeepOn())
+        return false;
+    auto const it = KeptRunGroups().find(bot->GetGroup()->GetId());
+    return it != KeptRunGroups().end() &&
+        WorldTimer::getMSTimeDiff(it->second, WorldTimer::getMSTime()) < kKeptRunGroupMs;
 }
 
 bool IsInCommandedGroup(Player* bot)
