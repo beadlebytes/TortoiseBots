@@ -12847,7 +12847,9 @@ inline bool PullbackRefusedUnreachable(Run& r, const std::string& order, const s
         auto const tried = r.pullTries.find(guid);
         if (tried != r.pullTries.end() && tried->second > 0)
             --tried->second;
-        if (r.walkBack && r.walkBackPulls > 0)
+        // PullUnit counts a ranged pull only (a body pull is no pull): a walk back's in walkBackPulls, a move row's in
+        // pulls.
+        if (ranged && r.walkBack && r.walkBackPulls > 0)
             --r.walkBackPulls;
         else if (ranged && !r.walkBack && r.pulls > 0)
             --r.pulls;

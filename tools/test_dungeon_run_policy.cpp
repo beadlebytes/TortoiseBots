@@ -3358,7 +3358,9 @@ static void TestHopPullRefusedFallsBack()
     CHECK(r.note.find("hop pull: cmd pullback 9 refused: unreachable: ") == 0);
     CHECK(r.note.find(": retrying once as a body pull") != std::string::npos);
     CHECK(Tick(r, f) == "pull 9 body");
+    CHECK(r.pulls == 0); // a body pull is no pull: nothing to undo below
     OrderRefused(r, "pull 9 body", "unreachable: The tank could not reach the target.");
+    CHECK(r.pulls == 0 && r.walkBackPulls == 0);
     CHECK(r.state == State::Running && r.neverCame.count(9) == 1);
     CHECK(r.note.find("hop pull: unit ") == 0 && r.note.find(" passed: cmd pull 9 body refused") != std::string::npos);
     CHECK(Tick(r, f) == "move 40.0 0.0 0.0"); // passed: the walk goes on
