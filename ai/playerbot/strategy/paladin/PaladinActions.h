@@ -310,6 +310,13 @@ namespace ai
         CastRaidGreaterBlessingAction(PlayerbotAI* ai) : CastRaidBlessingAction(ai, "raid greater blessing", true) {}
     };
 
+    // The blessing owners' strength table (AiPlayerbot.PaladinBlessingOwners): per paladin guid, per family, kept 10 s.
+    struct BlessingStrengthCache
+    {
+        uint32 builtMs = 0;
+        std::map<uint64, std::vector<uint16>> strength;
+    };
+
     // Pick the best blessing based on target
     class CastBlessingOnPartyAction : public CastSpellAction
     {
@@ -328,6 +335,7 @@ namespace ai
 
     private:
         bool greater;
+        BlessingStrengthCache strengthCache;
     };
 
     class CastPveBlessingOnPartyAction : public CastBlessingOnPartyAction

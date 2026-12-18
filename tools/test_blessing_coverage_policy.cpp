@@ -219,6 +219,13 @@ static void TestBlessingOwners()
     playerMight[M] = true;
     CHECK(AssignedBlessing(1, melee, two, 2, playerMight) == BlessingFamily::Wisdom);
     CHECK(AssignedBlessing(2, melee, two, 2, playerMight) == BlessingFamily::None);
+    // A holder of a family the member no longer wants (Salvation on a tank) is free: it gives a wanted family.
+    BlessingPaladin salv[1] = { Pal(1) };
+    salv[0].strength[M] = BlessingStrength(40, 0);
+    salv[0].strength[int(BlessingFamily::Salvation)] = BlessingStrength(26, 0);
+    salv[0].holds = BlessingFamily::Salvation;
+    std::vector<BlessingFamily> tankList = { BlessingFamily::Might, BlessingFamily::Kings, BlessingFamily::Sanctuary };
+    CHECK(AssignedBlessing(1, tankList, salv, 1, none) == BlessingFamily::Might);
 }
 
 int main()

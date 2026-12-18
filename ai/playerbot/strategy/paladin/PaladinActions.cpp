@@ -590,7 +590,23 @@ namespace
 {
 // The blessing owners (AiPlayerbot.PaladinBlessingOwners): the family this bot gives `member` by the group's split
 // (BlessingCoveragePolicy.h AssignedBlessing), from `wanted` (the action's role list, most wanted first).
-ai::BlessingFamily OwnedBlessingFor(PlayerbotAI* ai, Player* bot, Player* member, std::vector<std::string> const& wanted)
+// The highest rank held of a talent whose ranks are separate spells (learning a rank removes the one below).
+uint32 TalentRank(Player* p, std::initializer_list<uint32> rankSpells)
+{
+    uint32 rank = 0, i = 0;
+    for (uint32 spell : rankSpells)
+    {
+        ++i;
+        if (p->HasSpell(spell))
+            rank = i;
+    }
+    return rank;
+}
+
+// `wanted` must depend only on the member (role and class), so every paladin computes the same split: the pve, pvp
+// and raid lists differ by the caller's strategy, which is the same for a group of bots sharing one setup.
+ai::BlessingFamily OwnedBlessingFor(PlayerbotAI* ai, Player* bot, Player* member, std::vector<std::string> const& wanted,
+    BlessingStrengthCache& cache)
 {
     using ai::BlessingFamily;
     static char const* const kNames[7] = { "", "blessing of might", "blessing of wisdom", "blessing of kings",
@@ -598,6 +614,13 @@ ai::BlessingFamily OwnedBlessingFor(PlayerbotAI* ai, Player* bot, Player* member
     Group* const group = bot->GetGroup();
     if (!group)
         return BlessingFamily::None;
+    // The strength table does not depend on the member: built once per paladin and kept 10 s.
+    uint32 const now = WorldTimer::getMSTime();
+    if (!cache.builtMs || WorldTimer::getMSTimeDiff(cache.builtMs, now) >= 10000)
+    {
+        cache.strength.clear();
+        cache.builtMs = now | 1;
+    }
     std::vector<ai::BlessingPaladin> paladins;
     bool held[7] = {};
     for (Player* p : LiveGroupMembers(group))
@@ -611,20 +634,27 @@ ai::BlessingFamily OwnedBlessingFor(PlayerbotAI* ai, Player* bot, Player* member
         ai::BlessingPaladin entry;
         entry.id = p->GetObjectGuid().GetRawValue();
         entry.tank = PlayerbotAI::IsTank(p);
-        uint32 improved = 0;
-        for (uint32 spell = 20042; spell <= 20048; ++spell)
-            improved += p->HasSpell(spell) ? 1 : 0;
-        uint32 const improvedWisdom = (p->HasSpell(20244) ? 1 : 0) + (p->HasSpell(20245) ? 1 : 0);
+        auto known = cache.strength.find(entry.id);
+        if (known == cache.strength.end())
+        {
+            // Improved Blessing of Might ranks 20042, 20045-20048; Improved Blessing of Wisdom 20244, 20245.
+            uint32 const improvedMight = TalentRank(p, { 20042, 20045, 20046, 20047, 20048 });
+            uint32 const improvedWisdom = TalentRank(p, { 20244, 20245 });
+            std::vector<uint16> row(7, 0);
+            for (int f = 1; f <= 6; ++f)
+            {
+                uint32 const id = pai->GetAiObjectContext()->GetValue<uint32>("spell id", kNames[f])->Get();
+                SpellEntry const* const spell = id ? sSpellMgr.GetSpellEntry(id) : nullptr;
+                if (!spell)
+                    continue;
+                uint32 const talent = f == 1 ? improvedMight : f == 2 ? improvedWisdom : f == 4 && entry.tank ? 4 : 0;
+                row[f] = ai::BlessingStrength(spell->spellLevel, talent);
+            }
+            known = cache.strength.emplace(entry.id, row).first;
+        }
         for (int f = 1; f <= 6; ++f)
         {
-            uint32 const id = pai->GetAiObjectContext()->GetValue<uint32>("spell id", kNames[f])->Get();
-            SpellEntry const* const spell = id ? sSpellMgr.GetSpellEntry(id) : nullptr;
-            if (spell)
-            {
-                uint32 const talent = f == 1 ? improved : f == 2 ? improved + improvedWisdom :
-                    f == 4 && entry.tank ? 4 : 0;
-                entry.strength[f] = ai::BlessingStrength(spell->spellLevel, talent);
-            }
+            entry.strength[f] = known->second[f];
             if (pai->HasMyAura(kNames[f], member) || pai->HasMyAura(std::string("greater ") + kNames[f], member))
             {
                 entry.holds = BlessingFamily(f);
@@ -677,7 +707,7 @@ std::string CastBlessingOnPartyAction::GetBlessingForTarget(Unit* target)
     if (sPlayerbotAIConfig.paladinBlessingOwners && target->IsPlayer() && bot->GetGroup())
     {
         std::vector<std::string> const wanted = GetPossibleBlessingsForTarget(target);
-        ai::BlessingFamily const family = OwnedBlessingFor(ai, bot, static_cast<Player*>(target), wanted);
+        ai::BlessingFamily const family = OwnedBlessingFor(ai, bot, static_cast<Player*>(target), wanted, strengthCache);
         if (family == ai::BlessingFamily::None)
             return std::string();
         std::string const base = ai::BlessingBaseName(family);

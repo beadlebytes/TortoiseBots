@@ -209,10 +209,16 @@ namespace ai
     {
         std::vector<int> assigned(count, 0);
         int owner[7] = { -1, -1, -1, -1, -1, -1, -1 };
+        bool wanted[7] = {};
+        for (BlessingFamily family : priority)
+            wanted[int(family)] = true;
         for (std::size_t i = 0; i < count; ++i)
         {
             int const f = int(paladins[i].holds);
-            if (!f)
+            // A held family the member no longer wants (Salvation on a member that became the tank, a left-over from
+            // an old order) pins nobody: the holder is free and its next cast replaces its own blessing (wow's
+            // review of 92f2f930f).
+            if (!f || !wanted[f] || presentFromOthers[f])
                 continue;
             assigned[i] = f;
             if (owner[f] < 0 || paladins[i].strength[f] > paladins[owner[f]].strength[f])
