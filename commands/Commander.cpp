@@ -5193,11 +5193,15 @@ ActStart BeginTaskAct(CommanderTask& task, Player* commander, Player* bot, Playe
 {
     task.actStarted = false;
     ++task.actTries;
-    DropFormForTask(task, bot, ai);
     ActStart start;
     // Never start the cast on a bot that is still moving: the hold stopped it,
     // the retry on the next look starts the cast.
-    if (HoldForAct(task, ai, bot))
+    bool const held = HoldForAct(task, ai, bot);
+    // The form goes right before the cast, not on a held look: in that second the bot's own strategy would shift
+    // back (wow's review of dc5e728ef).
+    if (!held)
+        DropFormForTask(task, bot, ai);
+    if (held)
         start = RefuseAct(task, ActStart::Retry, RemoteCommander::CastReasonCode("moving"),
             RemoteCommander::OpenRefusalText("moving", 0));
     else if (task.lootLike)
