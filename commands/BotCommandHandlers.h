@@ -72,6 +72,7 @@ bool HandleAutogear(ChatHandler* handler, char const* args);
 bool HandleBotGear(ChatHandler* handler, char const* args);
 bool HandleHire(ChatHandler* handler, char const* args);
 bool HandlePool(ChatHandler* handler, char const* args);
+bool HandleMake(ChatHandler* handler, char const* args); // BotMake.cpp: pool bots made to order
 bool HandleWalkTest(ChatHandler* handler, char const* args); // WalkTest.cpp: the swarm walk test
 bool HandleNavIslands(ChatHandler* handler, char const* args); // NavIslands.cpp: unreachable navmesh pieces
 bool HandleTravelRoute(ChatHandler* handler, char const* args); // TravelRoute.cpp: the route planned from A to B

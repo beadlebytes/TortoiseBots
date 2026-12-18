@@ -1,0 +1,353 @@
+#include "BotOrderService.h"
+
+#include "BotManager.h"
+#include "HireProvisionService.h"
+#include "PlayerbotAIStorage.h"
+#include "RandomBotService.h"
+#include "../ai/playerbot/PlayerbotAI.h"
+#include "../ai/playerbot/PlayerbotAIConfig.h"
+#include "../ai/playerbot/PlayerbotFactory.h"
+#include "../ai/playerbot/RandomBotFacade.h"
+#include "../ai/playerbot/TravelMgr.h"
+#include "../ai/playerbot/WorldPosition.h"
+#include "../host/ModuleLog.h"
+
+#include "Database/DBCStores.h"
+#include "Log.h"
+#include "ObjectAccessor.h"
+#include "Player.h"
+
+#include <cmath>
+
+namespace TortoiseBots
+{
+
+namespace
+{
+// `.bot make names=`: one style only (BotNames.h order: rp, compound, fun).
+uint32_t const kNamesRp[3] = {1, 0, 0};
+uint32_t const kNamesCompound[3] = {0, 1, 0};
+uint32_t const kNamesFun[3] = {0, 0, 1};
+
+constexpr float kSpotScatterYd = 6.0f;   // at= / near=: bots stand within this of the spot
+constexpr float kSpotMaxStepYd = 8.0f;   // a scattered spot whose ground is further off uses the spot itself
+}
+
+BotOrderService& BotOrderService::Instance()
+{
+    static BotOrderService instance;
+    return instance;
+}
+
+std::string BotOrderService::Start(BotOrder::Request const& request, std::vector<BotOrder::Pick> const& picks, uint32_t seed)
+{
+    if (m_running)
+        return "an order is running: .bot make status, or .bot make stop";
+    if (!RandomBotService::Instance().IsPoolAvailable())
+        return "the bot pool is not available (a pool reset is running)";
+    m_request = request;
+    m_entries.clear();
+    for (BotOrder::Pick const& p : picks)
+    {
+        Entry e;
+        e.pick = p;
+        m_entries.push_back(e);
+    }
+    m_zonePoints.clear();
+    m_zonePointsLoaded = false;
+    m_seed = seed;
+    m_rng.seed(seed ^ 0x5eedu); // the placement draw, apart from the picks' draw
+    m_createMs = kCreateEveryMs;
+    m_nextCreate = 0;
+    m_running = true;
+    sLog.outString("TortoiseBots: bot make started: %u bots, %s, seed %u", uint32(m_entries.size()),
+        request.login ? "login" : "create", seed);
+    return std::string();
+}
+
+void BotOrderService::Stop()
+{
+    if (!m_running)
+        return;
+    // Bots already made stay; the queued ones are not made.
+    for (Entry& e : m_entries)
+        if (e.step == Step::Queued)
+            Fail(e, "stopped");
+    sLog.outString("TortoiseBots: bot make stopped");
+}
+
+std::string BotOrderService::Status() const
+{
+    if (m_entries.empty())
+        return "Bot make: no order yet.";
+    uint32_t queued = 0, busy = 0, done = 0, failed = 0;
+    for (Entry const& e : m_entries)
+    {
+        if (e.step == Step::Queued)
+            ++queued;
+        else if (e.step == Step::Done)
+            ++done;
+        else if (e.step == Step::Failed)
+            ++failed;
+        else
+            ++busy;
+    }
+    return std::string("Bot make ") + (m_running ? "running" : "finished") + ": " + std::to_string(done) + " made, " +
+        std::to_string(busy) + " in progress, " + std::to_string(queued) + " queued, " + std::to_string(failed) +
+        " failed, of " + std::to_string(m_entries.size()) + " (seed " + std::to_string(m_seed) + ").";
+}
+
+void BotOrderService::Update(uint32_t diff)
+{
+    if (!m_running)
+        return;
+    m_createMs += diff;
+    if (m_createMs >= kCreateEveryMs && m_nextCreate < m_entries.size())
+    {
+        m_createMs = 0;
+        CreateNext();
+    }
+    bool open = m_nextCreate < m_entries.size();
+    uint32_t kitBudget = 1;
+    for (Entry& e : m_entries)
+    {
+        if (e.step == Step::WaitWorld || e.step == Step::WaitPlace)
+            StepEntry(e, diff, kitBudget);
+        if (e.step == Step::Queued || e.step == Step::WaitWorld || e.step == Step::WaitPlace)
+            open = true;
+    }
+    if (!open)
+    {
+        m_running = false;
+        Report();
+    }
+}
+
+void BotOrderService::CreateNext()
+{
+    // A queued entry Stop() failed is skipped.
+    while (m_nextCreate < m_entries.size() && m_entries[m_nextCreate].step != Step::Queued)
+        ++m_nextCreate;
+    if (m_nextCreate >= m_entries.size())
+        return;
+    Entry& e = m_entries[m_nextCreate++];
+    HireSelection sel;
+    sel.classId = e.pick.cls;
+    sel.race = e.pick.race;
+    sel.gender = e.pick.gender;
+    sel.role = e.pick.role;
+    sel.specIndex = e.pick.specIndex;
+    sel.level = e.pick.level;
+    switch (m_request.names)
+    {
+        case BotOrder::Names::Rp: sel.nameWeights = kNamesRp; break;
+        case BotOrder::Names::Compound: sel.nameWeights = kNamesCompound; break;
+        case BotOrder::Names::Fun: sel.nameWeights = kNamesFun; break;
+        default: break;
+    }
+    if (!HireProvisionService::Instance().CreateOrderedCharacter(sel, e.accountId, e.guid))
+    {
+        Fail(e, "the character could not be created (no pool account with room, or no free name)");
+        return;
+    }
+    RandomBotService::Instance().AddOrderedCandidate(e.accountId, e.guid, e.pick.race);
+    // The login's fresh-bot seeding (a random start level and its gear) is for the pool's own
+    // bots: this one gets the order's level and kit once it is in the world (Kit).
+    sRandomBotFacade.SetValue(e.guid.GetCounter(), "levelSeeded", 1);
+    sRandomBotFacade.SetValue(e.guid.GetCounter(), "seeded", 1);
+    if (!BotManager::Instance().AddRandomBot(e.accountId, e.guid))
+    {
+        Fail(e, "the login could not start");
+        return;
+    }
+    e.step = Step::WaitWorld;
+    e.stepMs = 0;
+}
+
+void BotOrderService::StepEntry(Entry& e, uint32_t diff, uint32_t& kitBudget)
+{
+    e.stepMs += diff;
+    Player* bot = sObjectAccessor.FindPlayer(e.guid);
+    bool const ready = bot && bot->IsInWorld() && !bot->IsBeingTeleported();
+    if (e.step == Step::WaitWorld)
+    {
+        PlayerbotAI* ai = ready ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+        if (!ai)
+        {
+            if (e.stepMs >= kStepTimeoutMs)
+                Fail(e, "it never came into the world");
+            return;
+        }
+        if (!kitBudget)
+            return;
+        --kitBudget;
+        e.name = bot->GetName();
+        Kit(e, bot);
+        if (Place(e, bot))
+        {
+            e.step = Step::WaitPlace;
+            e.stepMs = 0;
+            return;
+        }
+        Finish(e, bot);
+        return;
+    }
+    // WaitPlace: on the order's map and the move done.
+    if (ready && bot->GetMapId() == e.placeMap)
+    {
+        Finish(e, bot);
+        return;
+    }
+    if (e.stepMs >= kStepTimeoutMs)
+    {
+        // Made and kitted, only not where asked: counted made, the reason logged.
+        sLog.outString("TortoiseBots: bot make %s: the move to its place did not finish, left where it is", e.name.c_str());
+        Finish(e, bot && bot->IsInWorld() ? bot : nullptr);
+    }
+}
+
+void BotOrderService::Kit(Entry& e, Player* bot)
+{
+    PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+    uint8 tier = 0;
+    if (m_request.gear == BotOrder::Gear::Tier)
+    {
+        if (e.pick.level == BotOrder::kMaxLevel && sPlayerbotAIConfig.hireGearTiersEnabled)
+            tier = static_cast<uint8>(m_request.gearValue);
+        else
+            TB_LOG_DETAIL("TortoiseBots: bot make %s: tier gear needs level 60 and AiPlayerbot.HireGearTiersEnabled, normal gear instead",
+                bot->GetName());
+    }
+    // Level, the spec's talents, spells and the level's gear (a hire's provisioning).
+    HireProvisionService::Instance().ProvisionOrderedBot(bot, ai, e.pick.level, e.pick.role, e.pick.specIndex, tier);
+    PlayerbotFactory factory(bot, bot->GetLevel());
+    // What the login gives a pool bot of this level, which it skipped at level 1: skills and
+    // professions, the profession tools, a mount from 18.
+    factory.InitAllSkills();
+    factory.AddTools();
+    if (bot->GetLevel() >= 18)
+        factory.InitMounts();
+    factory.EnsureSpecializations();
+    if (m_request.gear == BotOrder::Gear::Quality)
+        factory.AutogearOwned(m_request.gearValue, 0);
+    else if (m_request.gear == BotOrder::Gear::Ilvl)
+        factory.AutogearOwned(4, m_request.gearValue);
+    bot->SaveToDB();
+    sLog.outString("TortoiseBots: bot make %s: %s", bot->GetName(), BotOrder::Describe(e.pick).c_str());
+}
+
+bool BotOrderService::Place(Entry& e, Player* bot)
+{
+    float x = 0, y = 0, z = 0;
+    uint32_t map = 0;
+    switch (m_request.place)
+    {
+        case BotOrder::Place::At:
+        case BotOrder::Place::Near:
+        {
+            map = m_request.map;
+            x = m_request.x;
+            y = m_request.y;
+            z = m_request.z;
+            // A few yards apart, on the ground there; the spot itself where that ground is unclear.
+            std::uniform_real_distribution<float> angle(0.0f, 6.2831853f), dist(0.0f, kSpotScatterYd);
+            float const a = angle(m_rng), d = dist(m_rng);
+            ai::WorldPosition spread(map, x + d * std::cos(a), y + d * std::sin(a), z + 2.0f);
+            float const ground = spread.getHeight();
+            if (std::fabs(ground - z) <= kSpotMaxStepYd)
+            {
+                x = spread.getX();
+                y = spread.getY();
+                z = ground + 0.5f;
+            }
+            break;
+        }
+        case BotOrder::Place::Zone:
+        {
+            if (!m_zonePointsLoaded)
+            {
+                m_zonePointsLoaded = true;
+                auto& travelMgr = MaNGOS::Singleton<ai::TravelMgr>::Instance();
+                ai::PlayerTravelInfo info(bot);
+                for (ai::TravelDestination* destination :
+                    travelMgr.GetDestinations(info, (uint32)ai::TravelDestinationPurpose::GenericRpg, {}, false, 0))
+                {
+                    if (!destination)
+                        continue;
+                    for (ai::WorldPosition* point : destination->GetPoints())
+                    {
+                        if (!point || point->getAreaFlag() == 0)
+                            continue;
+                        AreaTableEntry const* area = point->GetArea();
+                        if (area && (area->ZoneId ? area->ZoneId : area->Id) == m_request.zone)
+                            m_zonePoints.push_back(point);
+                    }
+                }
+                sLog.outString("TortoiseBots: bot make: zone %u has %u travel points to place bots on", m_request.zone,
+                    uint32(m_zonePoints.size()));
+            }
+            if (m_zonePoints.empty())
+            {
+                sLog.outString("TortoiseBots: bot make %s: zone %u has no travel points, left where it is", bot->GetName(),
+                    m_request.zone);
+                return false;
+            }
+            ai::WorldPosition const* point =
+                m_zonePoints[std::uniform_int_distribution<size_t>(0, m_zonePoints.size() - 1)(m_rng)];
+            map = point->getMapId();
+            x = point->getX();
+            y = point->getY();
+            z = point->getZ();
+            break;
+        }
+        case BotOrder::Place::Default:
+        default:
+            // As the login scatter does for a pool bot of 10+: a zone that fits its level.
+            if (bot->GetLevel() >= 10 && BotManager::Instance().TeleportToLevelFittingZone(bot))
+            {
+                e.placeMap = bot->GetTeleportDest().mapId;
+                return true;
+            }
+            return false;
+    }
+    if (!bot->TeleportTo(map, x, y, z, bot->GetOrientation(), 0))
+    {
+        sLog.outString("TortoiseBots: bot make %s: the move to map %u %.1f %.1f %.1f failed, left where it is",
+            bot->GetName(), map, x, y, z);
+        return false;
+    }
+    e.placeMap = map;
+    return true;
+}
+
+void BotOrderService::Finish(Entry& e, Player* bot)
+{
+    e.step = Step::Done;
+    if (!m_request.login && bot)
+    {
+        // Create mode: saved where it stands and logged out, to wait in the pool.
+        bot->SaveToDB();
+        BotManager::Instance().RemoveBot(e.guid, true);
+        // Not a quick logout the ladder sets aside for an hour.
+        RandomBotService::Instance().ForgetDeliberateLogout(e.guid);
+    }
+}
+
+void BotOrderService::Fail(Entry& e, std::string const& why)
+{
+    e.step = Step::Failed;
+    e.why = why;
+    if (why != "stopped")
+        sLog.outString("TortoiseBots: bot make failed for %s: %s", BotOrder::Describe(e.pick).c_str(), why.c_str());
+}
+
+void BotOrderService::Report() const
+{
+    uint32_t done = 0, failed = 0;
+    for (Entry const& e : m_entries)
+        (e.step == Step::Done ? done : failed) += 1;
+    sLog.outString("TortoiseBots: bot make finished: %u made, %u failed, of %u (seed %u, %s)", done, failed,
+        uint32(m_entries.size()), m_seed, m_request.login ? "logged in" : "created and logged out");
+}
+
+} // namespace TortoiseBots

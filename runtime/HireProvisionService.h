@@ -34,6 +34,8 @@ struct HireSelection
     uint8 level = 0;
     // Set by a neutral-inn recruiter: the race may be of the other faction.
     bool anyFaction = false;
+    // `.bot make names=`: the name style weights (BotNames.h order); nullptr keeps the server's.
+    uint32_t const* nameWeights = nullptr;
 };
 
 enum class HireStatus
@@ -180,6 +182,13 @@ public:
     static bool ClassCanRole(uint8 classId, uint8 role);
     static uint8 DefaultRoleForClass(uint8 classId);
 
+    // `.bot make` (BotOrderService): a pool character made to order on a managed pool account, the way a
+    // hire's is made (CreateCandidate), and its one-time kit once it is in the world: level, the spec's
+    // premade talents, spells and gear (ProvisionHeavy without a hire's tank strategies: it stays a free
+    // pool bot). gearTier needs level 60 and the hire gear tiers, as for a hire.
+    bool CreateOrderedCharacter(HireSelection const& sel, uint32_t& accountId, ObjectGuid& guid);
+    void ProvisionOrderedBot(Player* bot, PlayerbotAI* ai, uint8 level, uint8 role, int specIndex, uint8 gearTier);
+
     // Highest known spell of a chain: the spell map holds every rank the
     // bot learned, but the client activates the top one, so the intro names
     // that. Walks the core chain down from the known ranks via
@@ -270,7 +279,8 @@ public:
     static bool EquipHireGearSet(Player* bot, PlayerbotAI* ai, uint8_t classId, char const* specKey, uint8_t race, uint8_t tier,
         uint32_t ilvlCap = 0, bool enchants = true, std::vector<uint8_t>* cappedSlots = nullptr);
     // Issue #281: heavy one-shot work (level/talents/spells/gear/SaveToDB).
-    void ProvisionHeavy(Player* bot, PendingProvision const& pending, PlayerbotAI* ai, Player* master);
+    // poolOrder: a `.bot make` pool bot, which keeps the pool's strategies (no hire tank kit).
+    void ProvisionHeavy(Player* bot, PendingProvision const& pending, PlayerbotAI* ai, Player* master, bool poolOrder = false);
     // Issue #281: teleport + grouping only; safe to retry every tick.
     bool Reunite(Player* bot, Player* master);
     void DropStalePending();

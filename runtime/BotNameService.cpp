@@ -82,9 +82,14 @@ bool UsableCharacterName(std::string const& name)
 
 std::string PickBotCharacterName(uint8_t race, uint8_t cls, uint8_t gender)
 {
+    return PickBotCharacterName(race, cls, gender, sPlayerbotAIConfig.randomBotNameStyleWeights);
+}
+
+std::string PickBotCharacterName(uint8_t race, uint8_t cls, uint8_t gender, uint32_t const weights[3])
+{
     for (int attempt = 0; attempt < 20; ++attempt)
     {
-        std::string name = Pools().Generate(race, cls, gender, sPlayerbotAIConfig.randomBotNameStyleWeights, Roll);
+        std::string name = Pools().Generate(race, cls, gender, weights, Roll);
         if (UsableCharacterName(name))
             return name;
     }

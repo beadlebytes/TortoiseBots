@@ -8,6 +8,7 @@
 #include "../runtime/GuildOrderAccess.h"
 #include "../runtime/GuildOrderStore.h"
 #include "../runtime/HireProvisionService.h"
+#include "../runtime/BotOrderService.h"
 #include "../runtime/HireGearCache.h"
 #include "../runtime/RandomBotService.h"
 #include "../runtime/AhBotService.h"
@@ -265,6 +266,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     PlayerConvenience::Instance().Update(diff);
     RandomBotService::Instance().Update(diff);
     BotCommands::UpdateWalkTest(diff); // the swarm walk test, when one was started by command
+    BotOrderService::Instance().Update(diff); // `.bot make`, when an order runs
     // Issue #192: complete queued hire provisions, then sweep grace timers.
     HireProvisionService::Instance().Update(diff);
     HireLifecycle::Instance().Update(diff);

@@ -1048,7 +1048,8 @@ bool HireProvisionService::CreateCandidate(HireSelection const& sel, uint32_t re
             if (!BotAppearanceCountsFor(sel.race, sel.gender, look))
                 continue;
 
-            std::string norm = PickBotCharacterName(sel.race, sel.classId, sel.gender);
+            std::string norm = sel.nameWeights ? PickBotCharacterName(sel.race, sel.classId, sel.gender, sel.nameWeights) :
+                PickBotCharacterName(sel.race, sel.classId, sel.gender);
             if (norm.empty())
                 continue;
 
@@ -1299,7 +1300,25 @@ bool HireProvisionService::ProvisionNow(Player* bot, PendingProvision& pending)
 // Issue #281: runs exactly once per hire. Level/talents/spells/gear/SaveToDB
 // are the heavy world-thread work; re-running them on every group retry
 // (plus the seeding in BotManager::OnPlayerLogin) cost 2-3 full passes.
-void HireProvisionService::ProvisionHeavy(Player* bot, PendingProvision const& pending, PlayerbotAI* ai, Player* master)
+bool HireProvisionService::CreateOrderedCharacter(HireSelection const& sel, uint32_t& accountId, ObjectGuid& guid)
+{
+    return CreateCandidate(sel, Player::TeamForRace(sel.race), accountId, guid);
+}
+
+void HireProvisionService::ProvisionOrderedBot(Player* bot, PlayerbotAI* ai, uint8 level, uint8 role, int specIndex, uint8 gearTier)
+{
+    if (!bot || !ai)
+        return;
+    PendingProvision pending;
+    pending.botGuid = bot->GetObjectGuid();
+    pending.targetLevel = level;
+    pending.role = role;
+    pending.specIndex = specIndex;
+    pending.gearTier = gearTier;
+    ProvisionHeavy(bot, pending, ai, nullptr, true);
+}
+
+void HireProvisionService::ProvisionHeavy(Player* bot, PendingProvision const& pending, PlayerbotAI* ai, Player* master, bool poolOrder)
 {
     // Level sync: GiveLevel runs the full stat/talent-point pipeline (and
     // UpdateSkillsForLevel rides along inside it); the bot keeps its
@@ -1416,7 +1435,7 @@ void HireProvisionService::ProvisionHeavy(Player* bot, PendingProvision const& p
 
     // Role strategies mirror `.bot role`: tank hires hold the protection kit
     // on both engines. Heal/DPS kits come from the spec-driven defaults.
-    if (forcedRole == ai::BOT_ROLE_TANK)
+    if (forcedRole == ai::BOT_ROLE_TANK && !poolOrder)
     {
         ai->ChangeStrategy("+protection,+tank feral,+tank assist", BotState::BOT_STATE_NON_COMBAT);
         ai->ChangeStrategy("+protection,+tank feral,+tank assist,+pull,+pull back,+close", BotState::BOT_STATE_COMBAT);

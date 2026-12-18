@@ -763,6 +763,32 @@ RandomBotService::AutoCreateCharResult RandomBotService::TryCreateCharacterOnAcc
     return AutoCreateCharResult::TransientName;
 }
 
+void RandomBotService::AddOrderedCandidate(uint32_t accountId, ObjectGuid guid, uint8_t race)
+{
+    // The same direct writes as TryCreateCharacterOnAccount, before the headless login reads them.
+    int const startZone = StartZoneIndexForRace(race);
+    if (IsFlexibleStartRace(race) && startZone >= 0 && startZone < int(kStartZoneCount))
+    {
+        StartZoneSpawn const& spawn = kStartZoneSpawns[startZone];
+        CharacterDatabase.DirectPExecute(
+            "UPDATE characters SET map = %u, zone = %u, position_x = %f, position_y = %f, position_z = %f, orientation = %f WHERE guid = '%u'",
+            spawn.map, spawn.area, spawn.x, spawn.y, spawn.z, spawn.o, guid.GetCounter());
+        CharacterDatabase.DirectPExecute(
+            "REPLACE INTO character_homebind (guid, map, zone, position_x, position_y, position_z) VALUES ('%u', %u, %u, %f, %f, %f)",
+            guid.GetCounter(), spawn.map, spawn.area, spawn.x, spawn.y, spawn.z);
+    }
+    Candidate created;
+    created.accountId = accountId;
+    created.characterGuid = guid;
+    created.race = race;
+    created.team = Player::TeamForRace(race);
+    created.lastSeen = int64_t(time(nullptr));
+    m_candidates.push_back(created);
+    m_ageMs.push_back(0);
+    m_strategyAgeMs.push_back(0);
+    m_randomizeAgeMs.push_back(0);
+}
+
 bool RandomBotService::TryAutoCreate(LineageRequest const* lineage)
 {
     if (!sPlayerbotAIConfig.randomBotAutoCreate && !lineage)

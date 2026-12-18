@@ -64,6 +64,11 @@ public:
     };
     PoolHealth const& GetPoolHealth() const { return m_poolHealth; }
 
+    // `.bot make`: a character the module just made on a managed pool account joins the pool's
+    // candidates (logged in by the ladder like any other later on). A goblin or high elf gets the
+    // start zone of its faction, as auto-create gives it.
+    void AddOrderedCandidate(uint32_t accountId, ObjectGuid guid, uint8_t race);
+
 private:
     struct Candidate
     {
