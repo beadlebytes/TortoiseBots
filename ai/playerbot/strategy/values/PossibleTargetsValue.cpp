@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "PossibleTargetsValue.h"
 #include "PossibleAttackTargetsValue.h"
 #include "FreeMoveValues.h"
@@ -284,6 +285,9 @@ bool PossibleTriggersValue::SnapshotRingedAt(PlayerbotAI* ai, float x, float y, 
     float const maxHazard = CreatureAuraMaxHazardRadiusOnMap(mapId);
     if (maxHazard <= 0.0f)
         return false; // no listed creature on this map: never a grid visit
+    // T4.2 (the QA lens): the snapshot cache is shared by every bot and a lookup can insert or prune; on a listed map
+    // (Maraudon, AQ20, Naxxramas) two runners' turns would write it at once. The phase lock to the end of the call.
+    T4_SERIAL();
     Map* map = bot->GetMap();
     if (!map)
         return false;
