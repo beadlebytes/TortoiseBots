@@ -1,4 +1,5 @@
 #include "CampMgr.h"
+#include "runtime/T4ParallelAudit.h"
 #include "Database/DatabaseEnv.h"
 #include "Log.h"
 #include <algorithm>
@@ -17,6 +18,7 @@ CampMgr& CampMgr::Instance()
 void CampMgr::Load()
 {
     std::vector<CampSpot> loaded;
+    T4_GUARD("db CampMgr.cpp:20");
     std::unique_ptr<QueryResult> result(WorldDatabase.Query(
         "SELECT `id`, `map`, `x`, `y`, `z`, `orientation`, `zone_id`, `name`, `note`, `source` FROM `ai_playerbot_camp_spot` ORDER BY `id`"));
     if (result)

@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/AmmoBagPolicy.h"
 #include "ItemUsageValue.h"
 #include "CraftValues.h"
@@ -89,6 +90,7 @@ ItemQualifier::ItemQualifier(std::string qualifier) : itemId(0), enchantId(0), r
 
 bool ItemUsageValue::IsCraftingTool(uint32 itemId)
 {
+    T4_STATIC_INIT("static ItemUsageValue.cpp:92");
     static std::unordered_set<uint32> const tools = []()
     {
         std::unordered_set<uint32> ids;
@@ -1845,6 +1847,7 @@ void ItemUsageValue::PopulateReagentItemIdsForCraftableItemIds()
 
 void ItemUsageValue::PopulateSoldByVendorItemIds()
 {
+    T4_GUARD("db ItemUsageValue.cpp:1848");
     if (auto result = WorldDatabase.PQuery("%s", "SELECT distinct item FROM npc_vendor UNION SELECT distinct item FROM npc_vendor_template"))
     {
         BarGoLink bar(result->GetRowCount());
@@ -1863,6 +1866,7 @@ void ItemUsageValue::PopulateSoldByVendorItemIds()
         } while (result->NextRow());
     }
 
+    T4_GUARD("db ItemUsageValue.cpp:1866");
     if (auto result = WorldDatabase.PQuery("%s", "SELECT distinct item FROM npc_vendor WHERE maxcount > 0 UNION SELECT distinct item FROM npc_vendor_template WHERE maxcount > 0"))
     {
         BarGoLink bar(result->GetRowCount());
@@ -1881,6 +1885,7 @@ void ItemUsageValue::PopulateSoldByVendorItemIds()
         } while (result->NextRow());
     }
 
+    T4_GUARD("db ItemUsageValue.cpp:1884");
     if (auto result = WorldDatabase.PQuery("%s", "SELECT distinct item FROM npc_vendor WHERE maxcount = 0 UNION SELECT distinct item FROM npc_vendor_template WHERE maxcount = 0"))
     {
         BarGoLink bar(result->GetRowCount());

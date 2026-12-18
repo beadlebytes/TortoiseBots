@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIPackets.h"
 #include "../../runtime/BotChatGate.h"
@@ -426,6 +427,7 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                                 {
                                     // `help` from outside the group: one line with the public questions,
                                     // not the full list of orders and strategies (live test 2026-12-14).
+                                    T4_STATIC_INIT("static PlayerbotAIPackets.cpp:429");
                                     static std::vector<std::string> const helpOnly = { "help" };
                                     if (!isAuthorized && ai::IsPublicWhisperQuestion(ai::StripChatColours(message), helpOnly))
                                         TellPlayerNoFacing(sender, ai::PublicWhisperHelp(sPlayerbotAIConfig.publicWhisperWords),

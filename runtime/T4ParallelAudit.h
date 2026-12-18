@@ -1,0 +1,105 @@
+#pragma once
+
+// T4.0, the audit before parallel bot turns (planner, "Bot module - T4 parallel bot turns", Stages). No change in
+// behaviour: with AiPlayerbot.ParallelInstanceTurns = 1, BotManager::UpdateBots runs the eligible dungeon turns serially,
+// batched by instance, with InParallelBotPhase() on (PhaseScope). T4_GUARD marks a site that would be unsafe on a worker
+// thread (another map's player, a synchronous DB call, a far teleport, a group write, an insert or erase in m_bots or
+// DungeonRuns, a lazy static); with the flag on it logs "TortoiseBots: T4 unsafe: <site> bot=<name> map=<id>", once
+// per site a minute with the hits since (ReportUnsafe, BotManager.cpp). With the flag off a guard is one thread-local
+// read.
+//
+// The flag and the throttle are plain C++ (tools/test_t4_parallel_audit.cpp); the reports are BotManager.cpp's.
+
+#include <cstdint>
+
+namespace TortoiseBots
+{
+namespace T4
+{
+
+// The bot whose turn runs under the flag (its name lives in the Player for the turn).
+struct BotInPhase
+{
+    const char* name = nullptr;
+    std::uint32_t mapId = 0;
+    std::uint32_t instanceId = 0;
+};
+
+inline bool& PhaseFlag()
+{
+    thread_local bool on = false;
+    return on;
+}
+
+inline BotInPhase& PhaseBot()
+{
+    thread_local BotInPhase bot;
+    return bot;
+}
+
+inline bool InParallelBotPhase()
+{
+    return PhaseFlag();
+}
+
+// The flag on for one turn, off again on any exit.
+struct PhaseScope
+{
+    PhaseScope(const char* name, std::uint32_t mapId, std::uint32_t instanceId)
+    {
+        PhaseBot() = BotInPhase{name, mapId, instanceId};
+        PhaseFlag() = true;
+    }
+    ~PhaseScope()
+    {
+        PhaseFlag() = false;
+        PhaseBot() = BotInPhase{};
+    }
+    PhaseScope(const PhaseScope&) = delete;
+    PhaseScope& operator=(const PhaseScope&) = delete;
+};
+
+// One line per site a minute.
+constexpr std::uint32_t kLogEveryMs = 60000;
+
+struct SiteLog
+{
+    std::uint32_t lastMs = 0;
+    std::uint32_t hits = 0;      // since the server started
+    std::uint32_t sinceLine = 0; // since the site's last line (the line reports and clears it)
+    bool logged = false;
+};
+
+// A hit at a site: true when its line is due (the first hit, then once a kLogEveryMs). Wrap-safe.
+inline bool NoteHit(SiteLog& s, std::uint32_t nowMs)
+{
+    ++s.hits;
+    ++s.sinceLine;
+    if (s.logged && nowMs - s.lastMs < kLogEveryMs)
+        return false;
+    s.logged = true;
+    s.lastMs = nowMs;
+    return true;
+}
+
+// BotManager.cpp. ReportOtherMap reports only when the map or the copy differs from the turn's bot. NoteStaticInit
+// reports a function-local static first built under the flag; it returns true (the T4_STATIC_INIT marker's value).
+void ReportUnsafe(const char* site);
+void ReportOtherMap(const char* site, std::uint32_t mapId, std::uint32_t instanceId);
+bool NoteStaticInit(const char* site);
+
+} // namespace T4
+} // namespace TortoiseBots
+
+#define T4_GUARD(site) \
+    do { if (::TortoiseBots::T4::InParallelBotPhase()) ::TortoiseBots::T4::ReportUnsafe(site); } while (0)
+// Another map's (or copy's) player in the turn: its pointer is not the turn's to read on a worker thread.
+#define T4_GUARD_PLAYER(site, player) \
+    do { if (::TortoiseBots::T4::InParallelBotPhase() && (player)) \
+        ::TortoiseBots::T4::ReportOtherMap(site, (player)->GetMapId(), (player)->GetInstanceId()); } while (0)
+#define T4_CAT2(a, b) a##b
+#define T4_CAT(a, b) T4_CAT2(a, b)
+// Before a function-local static: reports when the first pass through it (its lazy build) is in the phase.
+#define T4_STATIC_INIT(site) \
+    static bool const T4_CAT(t4StaticInit_, __LINE__) = ::TortoiseBots::T4::NoteStaticInit(site); \
+    (void)T4_CAT(t4StaticInit_, __LINE__)

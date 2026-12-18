@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "CustomStrategyEditAction.h"
 #include "playerbot/strategy/CustomStrategy.h"
 
@@ -26,6 +27,7 @@ bool CustomStrategyEditAction::PrintHelp(Player* requester)
 {
     ai->TellPlayer(requester, "=== Custom strategies ===");
     uint32 owner = (uint32)ai->GetBot()->GetGUIDLow();
+    T4_GUARD("db CustomStrategyEditAction.cpp:29");
     auto results = CharacterDatabase.PQuery("SELECT distinct name FROM ai_playerbot_custom_strategy WHERE owner = '%u'", owner);
     if (results)
     {
@@ -54,6 +56,7 @@ bool CustomStrategyEditAction::Print(std::string name, Player* requester)
     ai->TellPlayer(requester, out.str());
 
     uint32 owner = (uint32)ai->GetBot()->GetGUIDLow();
+    T4_GUARD("db CustomStrategyEditAction.cpp:57");
     auto results = CharacterDatabase.PQuery("SELECT idx, action_line FROM ai_playerbot_custom_strategy WHERE name = '%s' and owner = '%u' order by idx", safeName.c_str(), owner);
     if (results)
     {
@@ -81,20 +84,24 @@ bool CustomStrategyEditAction::Edit(std::string name, uint32 idx, std::string co
     CharacterDatabase.escape_string(safeCommand);
 
     uint32 owner = (uint32)ai->GetBot()->GetGUIDLow();
+    T4_GUARD("db CustomStrategyEditAction.cpp:84");
     auto results = CharacterDatabase.PQuery("SELECT action_line FROM ai_playerbot_custom_strategy WHERE name = '%s' and owner = '%u' and idx = '%u'", safeName.c_str(), owner, idx);
     if (results)
     {
         if (command.empty())
         {
+            T4_GUARD("db CustomStrategyEditAction.cpp:89");
             CharacterDatabase.DirectPExecute("DELETE FROM ai_playerbot_custom_strategy WHERE name = '%s' and owner = '%u' and idx = '%u'", safeName.c_str(), owner, idx);
         }
         else
         {
+            T4_GUARD("db CustomStrategyEditAction.cpp:93");
             CharacterDatabase.DirectPExecute("UPDATE ai_playerbot_custom_strategy SET action_line = '%s' WHERE name = '%s' and owner = '%u' and idx = '%u'", safeCommand.c_str(), safeName.c_str(), owner, idx);
         }
     }
     else
     {
+        T4_GUARD("db CustomStrategyEditAction.cpp:98");
         CharacterDatabase.DirectPExecute("INSERT INTO ai_playerbot_custom_strategy (name, owner, idx, action_line) VALUES ('%s', '%u', '%u', '%s')", safeName.c_str(), owner, idx, safeCommand.c_str());
     }
 

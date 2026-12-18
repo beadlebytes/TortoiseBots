@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "DebugAction.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include <playerbot/TravelNode.h>
@@ -79,6 +80,7 @@ bool DebugAction::HandleItem(Event& event, Player* requester, const std::string&
     std::ostringstream out2;
 
     // Print class and subclass string equivalents
+    T4_STATIC_INIT("static DebugItemCommands.cpp:82");
     static const std::unordered_map<uint32, std::string> itemClassNames = {
         { ITEM_CLASS_CONSUMABLE, "Consumable" },
         { ITEM_CLASS_CONTAINER, "Container" },
@@ -98,6 +100,7 @@ bool DebugAction::HandleItem(Event& event, Player* requester, const std::string&
         { ITEM_CLASS_MISC, "Miscellaneous" },
     };
 
+    T4_STATIC_INIT("static DebugItemCommands.cpp:101");
     static const std::unordered_map<uint32, std::unordered_map<uint32, std::string>> itemSubclassNames = {
         { ITEM_CLASS_CONSUMABLE, {
             { 0, "Consumable" }, { 1, "Potion" }, { 2, "Elixir" }, { 3, "Flask" }, { 4, "Scroll" }, { 5, "Food" },

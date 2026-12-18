@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "PetitionSignAction.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "runtime/AltBotPolicy.h"
@@ -46,6 +47,7 @@ bool PetitionSignAction::Execute(Event& event)
         }
 
         // check for same acc id
+        T4_GUARD("db PetitionSignAction.cpp:49");
         /*QueryResult* result = CharacterDatabase.PQuery("SELECT playerguid FROM petition_sign WHERE player_account = '%u' AND petitionguid = '%u'", bot->GetSession()->GetAccountId(), petitionGuid.GetCounter());
 
         if (result)

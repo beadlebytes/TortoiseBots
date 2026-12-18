@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "AutoCompleteQuestAction.h"
 #include "../../../runtime/HireLifecycle.h"
 #include "../../../runtime/policy/hire/HireQuestPolicy.h"
@@ -13,10 +14,12 @@ bool AutoCompleteQuestAction::Execute(Event& event)
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
 
     // Static list of quest IDs to auto-complete
+    T4_STATIC_INIT("static AutoCompleteQuestAction.cpp:16");
     static const std::vector<uint32> autoCompleteQuests = {
         0,     //Dummy quest : please remove when a classic quest is found that needs to be skipped.
     };
 
+    T4_STATIC_INIT("static AutoCompleteQuestAction.cpp:20");
     static const std::vector<std::pair<uint32, uint8>> autoCompleteObjectives = {
         {0,     0}
     };

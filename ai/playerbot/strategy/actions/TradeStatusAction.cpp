@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "../../runtime/PlayerbotAIStorage.h" // Headless storage shim
 #include "TradeStatusAction.h"
 
@@ -690,6 +691,7 @@ namespace
 bool EnchantVerdictIsNew(uint32_t botGuidLow, uint32_t verdict, uint32_t itemGuidLow)
 {
     static std::mutex lock;
+    T4_STATIC_INIT("static TradeStatusAction.cpp:693");
     static std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> last;
     std::lock_guard<std::mutex> guard(lock);
     auto& seen = last[botGuidLow];

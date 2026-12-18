@@ -1,4 +1,5 @@
 #include "host/ModuleLog.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/LootObjectStack.h"
@@ -116,6 +117,7 @@ namespace
     // destinations. Same predicates as the per-point filters below.
     std::vector<int32> const& GuildBankerEntries()
     {
+        T4_STATIC_INIT("static ChooseTravelTargetAction.cpp:119");
         static std::vector<int32> entries = []()
         {
             std::vector<int32> found = { 62008, 62009, 62010, 62011, 62012, 80917, 80918 };
@@ -146,6 +148,7 @@ namespace
 
     std::vector<int32> const& AuctioneerEntries()
     {
+        T4_STATIC_INIT("static ChooseTravelTargetAction.cpp:149");
         static std::vector<int32> entries = []()
         {
             std::vector<int32> found;
@@ -1695,6 +1698,7 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
         time_t expires;
     };
     static std::mutex cacheMutex;
+    T4_STATIC_INIT("static ChooseTravelTargetAction.cpp:1698");
     static std::unordered_map<std::string, Verdict> cache;
 
     PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot);

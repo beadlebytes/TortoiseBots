@@ -1,5 +1,6 @@
 
 #include <mutex>
+#include "runtime/T4ParallelAudit.h"
 #include <map>
 #include "playerbot/playerbot.h"
 #include "AddLootAction.h"
@@ -52,6 +53,7 @@ void AddAllLootAction::TellBlocked(Player* requester, ObjectGuid objectGuid, con
     // outside a group) and the object: the first companion to notice tells
     // the group, the rest stay quiet, and nobody repeats it for 10 minutes.
     static std::mutex blockedMutex;
+    T4_STATIC_INIT("static AddLootAction.cpp:55");
     static std::map<std::pair<uint64_t, uint64_t>, time_t> blockedTold;
 
     Group* group = requester->GetGroup();

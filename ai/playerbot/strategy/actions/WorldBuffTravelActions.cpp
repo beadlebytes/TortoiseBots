@@ -1,5 +1,6 @@
 ﻿#include "playerbot/playerbot.h"
 #include "playerbot/TaxiRouteGuard.h"
+#include "runtime/T4ParallelAudit.h"
 #include "WorldBuffTravelActions.h"
 #include "ChooseTravelTargetAction.h"
 #include "playerbot/TravelMgr.h"
@@ -257,6 +258,7 @@ bool WorldBuffTravelApplyAction::TrySummonFarAwayMembers(WorldBuffTravelStep ste
     if (!group)
         return false;
 
+    T4_STATIC_INIT("static WorldBuffTravelActions.cpp:260");
     static std::map<ObjectGuid, time_t> lastSummonAttempt;
     time_t now = time(nullptr);
     ObjectGuid botGuid = bot->getObjectGuid();

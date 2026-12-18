@@ -1,4 +1,5 @@
 #include "playerbot/strategy/actions/ViscidusActions.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/playerbot.h"
 #include "PlayerbotAI.h"
 #include "playerbot/strategy/actions/FankrissFocusActions.h"
@@ -1970,6 +1971,7 @@ bool PlayerbotAI::IsSpreadingAura(const SpellEntry* entry)
         return false;
 
     static std::shared_mutex sCacheMutex;
+    T4_STATIC_INIT("static PlayerbotAISpells.cpp:1973");
     static std::unordered_map<uint32, bool> sSpreadingCache;
 
     {

@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "PlayerbotTextMgr.h"
 
@@ -38,6 +39,7 @@ void PlayerbotTextMgr::LoadBotTexts()
 {
     botTexts.clear();
     sLog.outBasic("Loading playerbot texts...");
+    T4_GUARD("db PlayerbotTextMgr.cpp:41");
     auto results = WorldDatabase.PQuery("SELECT `name`, `text`, `text_loc1`, `text_loc2`, `text_loc3`, `text_loc4`, `text_loc5`, `text_loc6`, `text_loc7`, `text_loc8` FROM `ai_playerbot_texts`");
     int count = 0;
     if (results)

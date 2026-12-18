@@ -1,0 +1,72 @@
+// Tests for runtime/T4ParallelAudit.h (T4.0: the phase flag and the per-site line throttle).
+//
+// Build: cl /EHsc /std:c++17 /Iruntime tools/test_t4_parallel_audit.cpp
+
+#include "../runtime/T4ParallelAudit.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+
+static int checks = 0;
+#define CHECK(cond) do { \
+    ++checks; \
+    if (!(cond)) { \
+        std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        std::exit(1); \
+    } \
+} while (0)
+
+using namespace TortoiseBots::T4;
+
+static void TestScope()
+{
+    CHECK(!InParallelBotPhase());
+    {
+        PhaseScope scope("Tanky", 36, 7);
+        CHECK(InParallelBotPhase());
+        CHECK(PhaseBot().mapId == 36 && PhaseBot().instanceId == 7);
+        // Another thread has its own flag.
+        bool other = true;
+        std::thread t([&] { other = InParallelBotPhase(); });
+        t.join();
+        CHECK(!other);
+    }
+    CHECK(!InParallelBotPhase());
+    CHECK(PhaseBot().name == nullptr && PhaseBot().mapId == 0);
+    // Off on an unwind too.
+    try
+    {
+        PhaseScope scope("Tanky", 36, 7);
+        throw 1;
+    }
+    catch (int)
+    {
+    }
+    CHECK(!InParallelBotPhase());
+}
+
+static void TestThrottle()
+{
+    SiteLog s;
+    CHECK(NoteHit(s, 1000));            // the first hit: a line
+    CHECK(!NoteHit(s, 2000));
+    CHECK(!NoteHit(s, 1000 + kLogEveryMs - 1));
+    CHECK(s.hits == 3 && s.sinceLine == 3);
+    s.sinceLine = 0;                    // the line was written
+    CHECK(NoteHit(s, 1000 + kLogEveryMs));
+    CHECK(s.hits == 4 && s.sinceLine == 1);
+    // The clock wraps.
+    SiteLog w;
+    CHECK(NoteHit(w, 0xFFFFFF00u));
+    CHECK(!NoteHit(w, 0x00000100u));
+    CHECK(NoteHit(w, 0xFFFFFF00u + kLogEveryMs));
+}
+
+int main()
+{
+    TestScope();
+    TestThrottle();
+    std::printf("test_t4_parallel_audit: %d checks passed\n", checks);
+    return 0;
+}

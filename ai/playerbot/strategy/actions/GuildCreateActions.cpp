@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "GuildCreateActions.h"
 #include "runtime/BotActivityLease.h"
 #include "playerbot/LootObjectStack.h"
@@ -139,6 +140,7 @@ bool PetitionOfferAction::Execute(Event& event)
     data << petitions.front()->getObjectGuid();
     data << guid;
 
+    T4_GUARD("db GuildCreateActions.cpp:142");
     auto result = CharacterDatabase.PQuery("SELECT playerguid FROM petition_sign WHERE player_account = '%u' AND petitionguid = '%u'", player->GetSession()->GetAccountId(), petitions.front()->getObjectGuid().GetCounter());
 
     if (result)
@@ -148,6 +150,7 @@ bool PetitionOfferAction::Execute(Event& event)
 
     bot->GetSession()->HandleOfferPetitionOpcode(data);
 
+    T4_GUARD("db GuildCreateActions.cpp:151");
     result = CharacterDatabase.PQuery("SELECT playerguid FROM petition_sign WHERE petitionguid = '%u'", petitions.front()->getObjectGuid().GetCounter());
     uint8 signs = result ? (uint8)result->GetRowCount() : 0;
 

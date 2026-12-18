@@ -24,6 +24,7 @@
 // guid per step.
 
 #include <list>
+#include "runtime/T4ParallelAudit.h"
 
 // pi-lens-ignore: clang:pp_file_not_found
 #include "ObjectAccessor.h"
@@ -70,6 +71,7 @@ public:
             while (m_it != m_slots.end())
             {
                 m_current = ObjectAccessor::FindPlayer(m_it->guid);
+                T4_GUARD_PLAYER("player GroupMembers.h (group member)", m_current);
                 if (m_current)
                     return;
                 ++m_it;

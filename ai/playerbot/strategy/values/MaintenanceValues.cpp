@@ -1,5 +1,6 @@
 
 #include "MaintenanceValues.h"
+#include "runtime/T4ParallelAudit.h"
 #include <mutex>
 #include <unordered_set>
 #include "playerbot/strategy/actions/SellAction.h"
@@ -147,6 +148,7 @@ bool ai::AhBuyerTripNeeded(PlayerbotAI* ai)
     // Precalculated static map set (Issue #518): populated once on first evaluation via
     // zero-copy reference lookups, avoiding per-bot map queries in the hot path.
     // Overworld auction house locations are assumed static across server runtime.
+    T4_STATIC_INIT("static MaintenanceValues.cpp:150");
     static std::unordered_set<uint32> ahMaps;
     static std::once_flag ahMapsInitOnce;
     std::call_once(ahMapsInitOnce, []() {

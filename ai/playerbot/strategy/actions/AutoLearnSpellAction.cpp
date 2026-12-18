@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "AutoLearnSpellAction.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/TravelMgr.h"
@@ -175,7 +176,9 @@ void AutoLearnSpellAction::LearnTrainerSpells(std::ostringstream* out)
         uint8 trainerClass;
         TrainerSpellData const* spells;
     };
+    T4_STATIC_INIT("static AutoLearnSpellAction.cpp:178");
     static std::map<uint8, std::vector<CachedTrainer>> s_classTrainers;
+    T4_STATIC_INIT("static AutoLearnSpellAction.cpp:179");
     static std::vector<CachedTrainer> s_tradeskillTrainers;
     static bool s_trainersCached = false;
     if (!s_trainersCached)

@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "BossStandMgr.h"
 
 #include <memory>
@@ -16,6 +17,7 @@ std::uint32_t ai::ReadBossStandRows(BossStandTable& table)
 {
     uint32 skipped = 0;
     // The core's Query hands over a raw QueryResult* the caller frees (src/shared/Database/Database.h).
+    T4_GUARD("db BossStandMgr.cpp:19");
     std::unique_ptr<QueryResult> result(WorldDatabase.Query(
         "SELECT `map`, `boss_entry`, `anchor`, `anchor_x`, `anchor_y`, `anchor_r`, `role`, `window_spell`, `aura`, `side`, "
         "`seq`, `x`, `y`, `z`, `dx`, `dy`, `slots`, `hold_ms`, `release_anchor`, `window_signal` FROM `ai_boss_stand`"));

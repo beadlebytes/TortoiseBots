@@ -3,6 +3,7 @@
 //
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "BotActionLog.h"
 #include "PlayerbotAI.h"
 #include "BotDiagnostics.h"  // for SC_LOG + IsActionLogEnabled
@@ -780,6 +781,7 @@ void BotActionLog_LogDamage(Unit* attacker, Unit* victim, uint32 damage, uint32 
 {
     // Throttle: only log every Nth damage event per bot to avoid log-spam in
     // raid-trash scenarios. Per-bot counter via thread_local map keyed by guid.
+    T4_STATIC_INIT("static BotActionLog.cpp:783");
     static thread_local std::unordered_map<uint64, uint32> sCounter;
     constexpr uint32 kSampleEvery = 5;
 

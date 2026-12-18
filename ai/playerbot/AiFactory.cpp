@@ -1,4 +1,5 @@
 #include "../../runtime/PlayerbotAIStorage.h"
+#include "runtime/T4ParallelAudit.h"
 #include "../../runtime/policy/class/ShamanTankDetectionPolicy.h"
 #include "../../runtime/BotManager.h"
 #include "../../runtime/HireLifecycle.h"
@@ -111,6 +112,7 @@ namespace
 {
     std::vector<AiContextAugmenter>& Augmenters()
     {
+        T4_STATIC_INIT("static AiFactory.cpp:114");
         static std::vector<AiContextAugmenter> augmenters;
         return augmenters;
     }
@@ -1214,6 +1216,7 @@ bool AiFactory::IsWorldPvpSeekEligible(Player* player, PlayerbotAI* const facade
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
         {
             Player* member = sObjectAccessor.FindPlayer(slot.guid);
+            T4_GUARD_PLAYER("player AiFactory.cpp:1218", member);
             if (member && member != player && member->IsInWorld() && facade->IsRealPlayer(member))
             {
                 inputs.groupedWithRealPlayer = true;

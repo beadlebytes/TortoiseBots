@@ -1,4 +1,5 @@
 #include "playerbot/strategy/actions/ViscidusActions.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/CastCancelLog.h"
 #include <vector>
@@ -293,6 +294,7 @@ Player* PlayerbotAI::GetLiveMaster()
         return nullptr;
 
     Player* live = masterGuid ? sObjectAccessor.FindPlayer(masterGuid) : nullptr;
+    T4_GUARD_PLAYER("player PlayerbotAI.cpp:296", live);
     if (live != master)
     {
         master = nullptr;
@@ -330,6 +332,7 @@ Player* PlayerbotAI::GetGroupMaster()
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
         {
             Player* member = ObjectAccessor::FindPlayer(slot.guid);
+            T4_GUARD_PLAYER("player PlayerbotAI.cpp:333", member);
             if (member && member->IsInWorld() && IsRealPlayer(member))
                 return member;
         }
@@ -475,6 +478,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     if (master)
     {
         Player* live = masterGuid ? sObjectAccessor.FindPlayer(masterGuid) : nullptr;
+        T4_GUARD_PLAYER("player PlayerbotAI.cpp:478", live);
         if (live != master)
         {
             master = nullptr;
@@ -1369,6 +1373,7 @@ void PlayerbotAI::SetActionDuration(uint32 duration)
 
 std::string const& PlayerbotAI::GetLastExecutedTrigger(BotState state) const
 {
+    T4_STATIC_INIT("static PlayerbotAI.cpp:1372");
     static std::string const empty;
     const Engine* engine = engines[(uint8)state];
     return engine ? engine->GetLastExecutedTrigger() : empty;
@@ -1996,6 +2001,7 @@ bool PlayerbotAI::IsAutonomousCampEligible()
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
         {
             Player* member = ObjectAccessor::FindPlayer(slot.guid);
+            T4_GUARD_PLAYER("player PlayerbotAI.cpp:2000", member);
             if (member && member->IsInWorld() && IsRealPlayer(member))
             {
                 hasRealPlayerInGroup = true;
@@ -3660,6 +3666,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
             for (Group::MemberSlot const& slot : group->GetMemberSlots())
             {
                 Player* member = ObjectAccessor::FindPlayer(slot.guid);
+                T4_GUARD_PLAYER("player PlayerbotAI.cpp:3664", member);
                 if (member && member->IsInWorld() && IsRealPlayer(member))
                 {
                     realPlayerGuid = slot.guid;
@@ -4926,6 +4933,7 @@ uint32 PlayerbotAI::GetMaxPreferedGuildSize()
 // nearby bot as a watching player.
 static std::vector<ObjectGuid> const& RealPlayerGuids()
 {
+    T4_STATIC_INIT("static PlayerbotAI.cpp:4929");
     static std::vector<ObjectGuid> guids;
     static uint32 builtAtLoop = 0;
     static bool built = false;
@@ -4955,6 +4963,7 @@ bool PlayerbotAI::HasPlayerNearby(WorldPosition pos, float range)
     for (ObjectGuid const& guid : RealPlayerGuids())
     {
         Player* player = sObjectAccessor.FindPlayer(guid);
+        T4_GUARD_PLAYER("player PlayerbotAI.cpp:4960", player);
         if (!player || !player->IsInWorld())
             continue;
 

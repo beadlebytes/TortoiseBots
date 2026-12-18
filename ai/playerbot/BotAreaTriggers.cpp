@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "BotAreaTriggers.h"
 
 #include "ObjectMgr.h"
@@ -105,6 +106,7 @@ void ai::UpdateBotAreaTriggers(Player* bot, BotAreaTriggerState& state, std::vec
         for (Group::MemberSlot const& slot : bot->GetGroup()->GetMemberSlots())
         {
             Player* member = ObjectAccessor::FindPlayer(slot.guid);
+            T4_GUARD_PLAYER("player BotAreaTriggers.cpp:107", member);
             if (member && member != bot && member->IsInWorld() && member->GetSession() &&
                 member->GetSession()->HasNetworkTransport() && member->GetMapId() == bot->GetMapId() &&
                 member->GetInstanceId() == bot->GetInstanceId() &&

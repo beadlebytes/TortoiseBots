@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "AcceptQuestAction.h"
 #include "playerbot/policy/pull/PullRegenPolicy.h"
 #include "playerbot/policy/quest/QuestLogPolicy.h"
@@ -88,6 +89,7 @@ bool AcceptAllQuestsAction::WouldAcceptQuest(PlayerbotAI* ai, Player* bot, Quest
         return false;
 
     // Tortoise-wow rogue-only quests with excessive walking and poor reward.
+    T4_STATIC_INIT("static AcceptQuestAction.cpp:91");
     static const std::unordered_set<uint32> tortoiseOnlyBlacklist = {
         50000, // Professor Malkovich
         50003, // Professor Papucho

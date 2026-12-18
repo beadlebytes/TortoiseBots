@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "BossTacticsMgr.h"
 
 #include <cstdlib>
@@ -23,6 +24,7 @@ std::uint32_t ai::ReadBossTacticRows(BossTacticTable& table, std::uint64_t* rows
 {
     uint32 skipped = 0;
     // The core's Query hands over a raw QueryResult* the caller frees (src/shared/Database/Database.h).
+    T4_GUARD("db BossTacticsMgr.cpp:26");
     std::unique_ptr<QueryResult> result(WorldDatabase.Query(
         "SELECT `map`, `boss_entry`, `kind`, `target_entry`, `spell_id`, `priority`, `param`, `burn_order`, "
         "`hp_min`, `hp_max`, `bot_aura`, `tactic_mode`, `window_s`, `cycle_spell`, `cycle_s`, `spot_x`, `spot_y`, "

@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "DungeonPlanMgr.h"
 #include "BossTacticsMgr.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
@@ -36,6 +37,7 @@ namespace
 static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts, const BossTacticTable& tactics)
 {
     std::uint32_t& skippedPlans = counts.skippedPlans;
+    T4_GUARD("db DungeonPlanMgr.cpp:39");
     if (std::unique_ptr<QueryResult> result{WorldDatabase.Query(
         "SELECT `plan`, `map`, `cc_priority`, `cc_always`, `kill_first`, `cc_never` FROM `ai_dungeon_plan`")})
     {
@@ -64,6 +66,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
         } while (result->NextRow());
     }
 
+    T4_GUARD("db DungeonPlanMgr.cpp:67");
     if (std::unique_ptr<QueryResult> result{WorldDatabase.Query("SELECT `plan`, `leg`, `name` FROM `ai_dungeon_leg`")})
     {
         do
@@ -84,6 +87,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
     }
 
     std::uint32_t& skippedSteps = counts.skippedSteps;
+    T4_GUARD("db DungeonPlanMgr.cpp:87");
     if (std::unique_ptr<QueryResult> result{WorldDatabase.Query(
         "SELECT `plan`, `leg`, `seq`, `kind`, `entry`, `x`, `y`, `z`, `radius`, `item`, `param`, `flags`, "
         "`timeout_s`, `entries`, `comment` FROM `ai_dungeon_step`")})
@@ -123,6 +127,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
     // Leg needs after the steps (AddLegNeed checks the leg against the step rows). A null result
     // (an old database without the table) is no needs and no error: the startup must not lose every plan.
     std::uint32_t& skippedNeeds = counts.skippedNeeds;
+    T4_GUARD("db DungeonPlanMgr.cpp:126");
     if (std::unique_ptr<QueryResult> result{WorldDatabase.Query(
         "SELECT `plan`, `leg`, `item`, `mode`, `pick`, `object`, `name`, `how` FROM `ai_dungeon_leg_need`")})
     {
@@ -153,6 +158,7 @@ static void ReadDungeonPlanRows(DungeonPlanTable& table, PlanLoadCounts& counts,
 
     // Bosses no boss step names (the telemetry's boss rank, DungeonPlanTable::IsBossEntry).
     std::uint32_t& skippedBosses = counts.skippedBosses;
+    T4_GUARD("db DungeonPlanMgr.cpp:156");
     if (std::unique_ptr<QueryResult> result{WorldDatabase.Query("SELECT `map`, `entry` FROM `ai_dungeon_boss`")})
     {
         do
@@ -199,6 +205,7 @@ static TableFingerprint ReadTableFingerprint(char const* table, char const* colu
 {
     TableFingerprint fp;
     std::string const sql = TableFingerprintSql(table, columns);
+    T4_GUARD("db DungeonPlanMgr.cpp:202");
     std::unique_ptr<QueryResult> result(WorldDatabase.Query(sql.c_str()));
     if (!result)
         return fp;

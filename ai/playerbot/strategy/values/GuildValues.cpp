@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "GuildValues.h"
 #include "playerbot/strategy/values/BudgetValues.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
@@ -69,6 +70,7 @@ struct SupplyCandidate
 inline constexpr uint32_t kSupplyRefreshCoalesceMs = 1500;
 inline std::unordered_map<uint32_t, uint32_t>& SupplyRefreshMsByBot()
 {
+    T4_STATIC_INIT("static GuildValues.cpp:72");
     static std::unordered_map<uint32_t, uint32_t> refreshedMs;
     return refreshedMs;
 }
@@ -1281,6 +1283,7 @@ bool HasGuildTravelOrderValue::Calculate()
     // its order travel, so a bot that stands still can be explained.
     auto blocked = [&](char const* why)
     {
+        T4_STATIC_INIT("static GuildValues.cpp:1284");
         static std::unordered_map<uint32_t, time_t> lastNote;
         time_t& last = lastNote[bot->GetGUIDLow()];
         if (time(nullptr) - last < 60)
@@ -1354,6 +1357,7 @@ bool HasGuildTravelOrderValue::Calculate()
     if (!mailLeg && !orderItemInMail && !OrderStillNeedsWork(bot, order))
     {
         {
+            T4_STATIC_INIT("static GuildValues.cpp:1357");
             static std::unordered_map<uint32_t, time_t> lastCount;
             time_t& at = lastCount[bot->GetGUIDLow()];
             if (time(nullptr) - at >= 60)
@@ -1618,6 +1622,7 @@ uint8 PetitionSignsValue::Calculate()
     if (petitions.empty())
         return 0;
 
+    T4_GUARD("db GuildValues.cpp:1621");
     auto result = CharacterDatabase.PQuery("SELECT playerguid FROM petition_sign WHERE petitionguid = '%u'", petitions.front()->getObjectGuid().GetCounter());
 
     return result ? (uint8)result->GetRowCount() : 0;

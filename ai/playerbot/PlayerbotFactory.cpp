@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/PlayerbotFactory.h"
 #include <map>
 #include "playerbot/PerformanceMonitor.h"
@@ -131,6 +132,7 @@ void PlayerbotFactory::MakeComplete(bool freshSeed)
 static std::string const& WorldDatabaseName()
 {
     // Resolved once (thread-safe static init); a bad value is logged here once.
+    T4_STATIC_INIT("static PlayerbotFactory.cpp:134");
     static std::string const name = []() -> std::string
     {
         std::string const info = sConfig.GetStringDefault("WorldDatabase.Info", "");
@@ -160,6 +162,7 @@ void PlayerbotFactory::PruneDuplicateEquipRows()
     std::string const& worldDb = WorldDatabaseName();
     if (!worldDb.empty())
     {
+        T4_GUARD("db PlayerbotFactory.cpp:163");
         CharacterDatabase.PExecute(
             "DELETE ci FROM character_inventory ci WHERE ci.guid = %u AND ci.bag = 0 "
             "AND ci.slot IN (4,6,7,15,16,17) "
@@ -169,6 +172,7 @@ void PlayerbotFactory::PruneDuplicateEquipRows()
             "WHERE x.guid = %u AND x.bag = 0 AND x.slot IN (4,6,7,15,16,17)) t WHERE t.rn = 1)",
             guid, worldDb.c_str(), guid);
     }
+    T4_GUARD("db PlayerbotFactory.cpp:172");
     CharacterDatabase.PExecute(
         "DELETE ii FROM item_instance ii LEFT JOIN character_inventory ci ON ci.item = ii.guid "
         "WHERE ci.item IS NULL AND ii.owner_guid = %u",
@@ -506,9 +510,11 @@ void PlayerbotFactory::AddConsumables()
          // spec-aware: shadow priests imbue spellpower, holy/disc imbue
          // mana; mages/warlocks always spellpower). Two separate families
          // so holding one line never purges the other.
+         T4_STATIC_INIT("static PlayerbotFactory.cpp:509");
          static std::vector<uint32> const wizardFamily = {
              CONSUM_ID_MINOR_WIZARD_OIL, CONSUM_ID_LESSER_WIZARD_OIL,
              CONSUM_ID_WIZARD_OIL, CONSUM_ID_BRILLIANT_WIZARD_OIL };
+         T4_STATIC_INIT("static PlayerbotFactory.cpp:512");
          static std::vector<uint32> const manaFamily = {
              CONSUM_ID_MINOR_MANA_OIL, CONSUM_ID_LESSER_MANA_OIL,
              CONSUM_ID_BRILLIANT_MANA_OIL };
@@ -532,11 +538,13 @@ void PlayerbotFactory::AddConsumables()
       case CLASS_WARRIOR:
        {
          // Hunters get no melee stones (ranged class; review MEDIUM-01).
+         T4_STATIC_INIT("static PlayerbotFactory.cpp:535");
          static std::vector<uint32> const sharpeningFamily = {
              CONSUM_ID_ROUGH_SHARPENING_STONE, CONSUM_ID_COARSE_SHARPENING_STONE,
              CONSUM_ID_HEAVY_SHARPENING_STONE, CONSUM_ID_SOL_SHARPENING_STONE,
              CONSUM_ID_DENSE_SHARPENING_STONE, CONSUM_ID_ELEMENTAL_SHARPENING_STONE,
              CONSUM_ID_CONSECRATED_SHARPENING_STONE };
+         T4_STATIC_INIT("static PlayerbotFactory.cpp:540");
          static std::vector<uint32> const weightFamily = {
              CONSUM_ID_ROUGH_WEIGHTSTONE, CONSUM_ID_COARSE_WEIGHTSTONE,
              CONSUM_ID_HEAVY_WEIGHTSTONE, CONSUM_ID_SOLID_WEIGHTSTONE,
@@ -555,16 +563,20 @@ void PlayerbotFactory::AddConsumables()
        break;
        case CLASS_ROGUE:
       {
+         T4_STATIC_INIT("static PlayerbotFactory.cpp:558");
          static std::vector<uint32> const instantFamily = {
              CONSUM_ID_INSTANT_POISON, CONSUM_ID_INSTANT_POISON_II, CONSUM_ID_INSTANT_POISON_III,
              CONSUM_ID_INSTANT_POISON_IV, CONSUM_ID_INSTANT_POISON_V, CONSUM_ID_INSTANT_POISON_VI,
              CONSUM_ID_INSTANT_POISON_VII };
+         T4_STATIC_INIT("static PlayerbotFactory.cpp:562");
          static std::vector<uint32> const deadlyFamily = {
              CONSUM_ID_DEADLY_POISON, CONSUM_ID_DEADLY_POISON_II, CONSUM_ID_DEADLY_POISON_III,
              CONSUM_ID_DEADLY_POISON_IV, CONSUM_ID_DEADLY_POISON_V,
              CONSUM_ID_DEADLY_POISON_VI, CONSUM_ID_DEADLY_POISON_VII };
+         T4_STATIC_INIT("static PlayerbotFactory.cpp:566");
          static std::vector<uint32> const cripplingFamily = {
              CONSUM_ID_CRIPPLING_POISON, CONSUM_ID_CRIPPLING_POISON_II };
+         T4_STATIC_INIT("static PlayerbotFactory.cpp:568");
          static std::vector<uint32> const mindFamily = {
              CONSUM_ID_MIND_POISON, CONSUM_ID_MIND_POISON_II, CONSUM_ID_MIND_POISON_III };
          uint32 instantTarget = 0, deadlyTarget = 0, cripplingTarget = 0, mindTarget = 0;
@@ -2871,6 +2883,7 @@ void PlayerbotFactory::LearnSpecializationRecipes()
 {
     if (!bot || !sRandomBotFacade.IsRandomBot(bot))
         return;
+    T4_STATIC_INIT("static PlayerbotFactory.cpp:2874");
     static std::vector<std::pair<uint32, uint32>> const s_specRecipes = []()
     {
         std::vector<std::pair<uint32, uint32>> rows;
@@ -3107,6 +3120,7 @@ void PlayerbotFactory::EnsureSkillRewardedSpells(Player* bot)
 
     // Rows that teach a spell to whoever gains the skill. Static for the whole
     // run - the table is loaded once at startup.
+    T4_STATIC_INIT("static PlayerbotFactory.cpp:3110");
     static std::vector<SkillLineAbilityEntry const*> s_skillRewardedSpells;
     if (s_skillRewardedSpells.empty())
     {
@@ -3338,6 +3352,7 @@ void PlayerbotFactory::LearnApprenticeProfession(uint16 skillId)
     // primary-profession rank 1. Magic static: thread-safe one-time init
     // (map threads ding here concurrently); the trainer tables are loaded
     // once at startup and read-only afterwards.
+    T4_STATIC_INIT("static PlayerbotFactory.cpp:3341");
     static std::map<uint16, uint32> const s_apprenticeTeachingSpell = []()
     {
         std::map<uint16, uint32> table;

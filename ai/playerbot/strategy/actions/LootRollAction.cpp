@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "LootRollAction.h"
 #include "../../policy/loot/LootHistoryPolicy.h"
 #include "../../policy/loot/LootRollPolicy.h"
@@ -74,6 +75,7 @@ namespace
         for (Group::MemberSlot const& slot : group->GetMemberSlots())
         {
             Player* member = ObjectAccessor::FindPlayer(slot.guid);
+            T4_GUARD_PLAYER("player LootRollAction.cpp:76", member);
             if (!member || member == bot || !member->IsInWorld() || !ai->IsRealPlayer(member))
                 continue;
             member->SendAddonMessage("TBM", wireLine);

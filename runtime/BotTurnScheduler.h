@@ -181,6 +181,9 @@ struct DueTurn
     // AiPlayerbot.PoolRunBotsFirst: bound to an active dungeon run (running or
     // paused) this pass. Served right after the near-player bots.
     bool runBound = false;
+    // AiPlayerbot.ParallelInstanceTurns (T4.0, T4ParallelAudit.h): the batch of an eligible dungeon turn (map id << 32 |
+    // instance id), 0 = not eligible or the switch off. Never read by the ordering.
+    uint64_t t4Key = 0;
 };
 
 // PoolRunBotsFirst's starvation guard: a bot not in a run that has waited this

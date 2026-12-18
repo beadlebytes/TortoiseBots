@@ -1,5 +1,6 @@
 // pi-lens-ignore-file: all
 #include "playerbot/GuildOrderEnchants.h"
+#include "runtime/T4ParallelAudit.h"
 
 #include "runtime/GuildOrderEnchantPolicy.h"
 
@@ -28,6 +29,7 @@ namespace
 {
 std::vector<EnchantEntry>& EnchantIndex()
 {
+    T4_STATIC_INIT("static GuildOrderEnchants.cpp:31");
     static std::vector<EnchantEntry> index;
     return index;
 }
@@ -113,6 +115,7 @@ bool GuildOrderTaughtByAnyTrainer(uint32_t spellId, uint32_t& reqSkill)
         uint32_t trainerType = 0;
         TrainerSpellData const* spells = nullptr;
     };
+    T4_STATIC_INIT("static GuildOrderEnchants.cpp:116");
     static std::vector<TrainerCache> tradeskillTrainers;
     static bool cached = false;
     if (!cached)

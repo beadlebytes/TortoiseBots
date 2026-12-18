@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "CustomStrategy.h"
 #include <memory>
 #include <regex>
@@ -117,6 +118,7 @@ void CustomStrategy::LoadActionLines(uint32 owner)
 {
     std::string safeQualifier = qualifier;
     CharacterDatabase.escape_string(safeQualifier);
+    T4_GUARD("db CustomStrategy.cpp:120");
     auto results = CharacterDatabase.PQuery("SELECT action_line FROM ai_playerbot_custom_strategy WHERE name = '%s' and owner = '%u' order by idx",
             safeQualifier.c_str(), owner);
     std::unique_ptr<QueryResult> results_guard(results);

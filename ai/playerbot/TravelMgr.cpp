@@ -1,4 +1,5 @@
 #include "playerbot/TravelMgr.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/GuildOrderSources.h"
 #include "runtime/GuildOrderSourcesPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
@@ -1921,12 +1922,14 @@ void TravelMgr::LoadAreaLevels()
     // AreaTable AreaLevel / parent fallback, so an empty ai_playerbot_zone_level
     // on a stock install does not make EnableRandomTeleports permanently no-op
     // while still avoiding creature scans and DB writes.
+    T4_GUARD("db TravelMgr.cpp:1924");
     if (!WorldDatabase.PQuery("SHOW TABLES LIKE 'ai_playerbot_zone_level'"))
     {
         sLog.outErrorDb("TortoiseBots: ai_playerbot_zone_level is missing; using uncached area levels");
         return;
     }
 
+    T4_GUARD("db TravelMgr.cpp:1930");
     auto result = WorldDatabase.PQuery("SELECT id, level FROM ai_playerbot_zone_level");
     if (!result)
     {
@@ -2821,6 +2824,7 @@ void TravelMgr::LoadFishLocations()
     fishSpotsByZone.clear();
     destinationMap[TravelDestinationPurpose::GatherFishing].clear();
 
+    T4_GUARD("db TravelMgr.cpp:2824");
     auto result = WorldDatabase.Query("SELECT `name`, `map_id`, `position_x`, `position_y`, `position_z`, `orientation`, `description` FROM `ai_playerbot_named_location` WHERE `name` LIKE 'FISH_LOCATION%'");
 
     if (!result)
@@ -2908,6 +2912,7 @@ void TravelMgr::SaveFishLocations()
         std::string description = std::to_string(fishPoint.GetAreaFlag());
         name.erase(remove(name.begin(), name.end(), '\''), name.end());
 
+        T4_GUARD("db TravelMgr.cpp:2911");
         WorldDatabase.PExecute("INSERT INTO `ai_playerbot_named_location` (`name`, `map_id`, `position_x`, `position_y`, `position_z`, `orientation`, `description`) VALUES ('%s', '%d', '%f', '%f', '%f', '%f', '%s')"
             , name.c_str(), fishPoint.GetMapId(), fishPoint.getX(), fishPoint.getY(), fishPoint.getZ(), fishPoint.getO(), description.c_str());
 
@@ -3471,6 +3476,7 @@ namespace
     // destructors may run after static destruction.
     std::unordered_map<TravelDestination*, uint32>& GrindSpotDemand()
     {
+        T4_STATIC_INIT("static TravelMgr.cpp:3474");
         static std::unordered_map<TravelDestination*, uint32>* demand = new std::unordered_map<TravelDestination*, uint32>();
         return *demand;
     }

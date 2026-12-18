@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "ListSpellsAction.h"
 #include "playerbot/strategy/ItemVisitors.h"
 #include "playerbot/policy/class/SpellListNamePolicy.h"
@@ -63,6 +64,7 @@ std::list<std::pair<uint32, std::string> > ListSpellsAction::GetSpellList(std::s
 
     if (vendorItems.empty())
     {
+        T4_GUARD("db ListSpellsAction.cpp:66");
         auto results = WorldDatabase.PQuery("SELECT item FROM npc_vendor where maxcount = 0");
         if (results)
         {

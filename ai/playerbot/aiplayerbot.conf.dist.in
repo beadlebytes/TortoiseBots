@@ -4048,6 +4048,12 @@ AiPlayerbot.TargetWorldTickMs = 100
 # ("minimal move: ... skipped" line) and cuts the walked steps by position. 0: as before.
 # AiPlayerbot.MinimalMoveHopCut = 0
 
+# T4.0, the parallel-turns audit (no change in behaviour; read once at startup). 1: the pool's eligible dungeon turns
+# (in a dungeon copy, not teleporting, every group member in the same copy) run serially, batched by instance, with the
+# parallel-phase flag on; each guarded site their code reaches logs "T4 unsafe: <site> bot=<name> map=<id>" once a
+# minute per site, and "T4 audit:" sums it up each minute. 0: as before.
+# AiPlayerbot.ParallelInstanceTurns = 0
+
 # Value cache refresh (performance experiment, off by default).
 # A cached AI value with a check interval of N seconds has always refreshed
 # every N/2 seconds (whole seconds, rounded down), so it recalculates about

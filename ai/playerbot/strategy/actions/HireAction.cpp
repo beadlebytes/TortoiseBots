@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "HireAction.h"
 
 using namespace ai;
@@ -14,6 +15,7 @@ bool HireAction::Execute(Event& event)
         return false;
 
     uint32 account = sObjectMgr.GetPlayerAccountIdByGUID(requester->getObjectGuid());
+    T4_GUARD("db HireAction.cpp:17");
     auto results = CharacterDatabase.PQuery("SELECT count(*) FROM characters where account = '%u'", account);
 
     uint32 charCount = 10;
@@ -50,6 +52,7 @@ bool HireAction::Execute(Event& event)
 
     bot->SetMoney(moneyReq);
     sRandomBotFacade.Remove(bot);
+    T4_GUARD("db HireAction.cpp:53");
     CharacterDatabase.PExecute("update characters set account = '%u' where guid = '%u'",
             account, bot->GetGUIDLow());
 

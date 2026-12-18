@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "../../policy/loot/SkinningLootPolicy.h"
 #include "../../policy/loot/LootWindowPolicy.h"
 #include "../../policy/loot/LootHistoryPolicy.h"
@@ -528,6 +529,7 @@ static void NotifyOwnerOfLoot(PlayerbotAI* ai, Player* bot, std::string item, ui
     for (Group::MemberSlot const& slot : group->GetMemberSlots())
     {
         Player* member = ObjectAccessor::FindPlayer(slot.guid);
+        T4_GUARD_PLAYER("player LootAction.cpp:530", member);
         if (!member || member == bot || !member->IsInWorld() || !ai->IsRealPlayer(member))
             continue;
         member->SendAddonMessage("TBM", wireLine);

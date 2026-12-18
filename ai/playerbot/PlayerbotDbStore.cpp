@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/PlayerbotFactory.h"
 #include "PlayerbotDbStore.h"
@@ -31,6 +32,7 @@ void PlayerbotDbStore::Load(PlayerbotAI *ai, std::string preset)
     // preset's own "wait for attack time" must win over the pre-pull one).
     ai->EndPullWindow("reload");
 
+    T4_GUARD("db PlayerbotDbStore.cpp:34");
     auto results = CharacterDatabase.PQuery("SELECT `key`,`value` FROM `ai_playerbot_db_store` WHERE `guid` = '%lu' AND `preset` = '%s'", guid, preset.c_str());
     if (results)
     {
@@ -205,6 +207,7 @@ void PlayerbotDbStore::Reset(PlayerbotAI *ai, std::string preset)
     uint32 account = sObjectMgr.GetPlayerAccountIdByGUID(ObjectGuid(guid));
     CharacterDatabase.escape_string(preset);
 
+    T4_GUARD("db PlayerbotDbStore.cpp:208");
     CharacterDatabase.PExecute("DELETE FROM `ai_playerbot_db_store` WHERE `guid` = '%lu' AND `preset` = '%s'", guid, preset.c_str());
 }
 
@@ -217,6 +220,7 @@ void PlayerbotDbStore::InvalidateStrategySnapshots(PlayerbotAI *ai)
     // Synchronous: both callers (`.bot role`, talent changes) call ResetStrategies() right after, and its Load()
     // reads these rows with a synchronous query. A queued DELETE ran too late, so the old kit was loaded back and
     // saved again -- a protection warrior sent as dps kept "protection" and taunted.
+    T4_GUARD("db PlayerbotDbStore.cpp:220");
     CharacterDatabase.DirectPExecute(
         "DELETE FROM `ai_playerbot_db_store` WHERE `guid` = '%lu' AND `key` IN ('co','nc','dead','react')",
         guid);
@@ -227,5 +231,6 @@ void PlayerbotDbStore::SaveValue(uint64 guid, std::string preset, std::string ke
     CharacterDatabase.escape_string(preset);
     CharacterDatabase.escape_string(key);
     CharacterDatabase.escape_string(value);
+    T4_GUARD("db PlayerbotDbStore.cpp:230");
     CharacterDatabase.PExecute("INSERT INTO `ai_playerbot_db_store` (`guid`, `preset`, `key`, `value`) VALUES ('%lu', '%s', '%s', '%s')", guid, preset.c_str(), key.c_str(), value.c_str());
 }

@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/CastCancelLog.h"
 #include "FankrissFocusActions.h"
 #include "playerbot/BossTacticsMgr.h"
@@ -113,6 +114,7 @@ std::mutex& BuffClaimMutex()
 
 std::map<std::pair<uint64, std::string>, BuffClaim>& BuffClaims()
 {
+    T4_STATIC_INIT("static GenericSpellActions.cpp:116");
     static std::map<std::pair<uint64, std::string>, BuffClaim> claims;
     return claims;
 }

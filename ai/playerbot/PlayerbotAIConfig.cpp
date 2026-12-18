@@ -1,5 +1,6 @@
 
 #include "playerbot/PlayerbotAIConfig.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/AmmoStackPolicy.h"
 #include "playerbot/PublicWhisperPolicy.h"
@@ -1798,6 +1799,7 @@ void PlayerbotAIConfig::loadFreeAltBotAccounts()
         return;
     }
 
+    T4_GUARD("db PlayerbotAIConfig.cpp:1801");
     auto results = LoginDatabase.PQuery("SELECT username, id FROM account");
     if (results)
     {
@@ -1822,6 +1824,7 @@ void PlayerbotAIConfig::loadFreeAltBotAccounts()
             if (std::find(toggleAlwaysOnlineAccounts.begin(), toggleAlwaysOnlineAccounts.end(), accountName) != toggleAlwaysOnlineAccounts.end())
                 accountToggle = true;
 
+            T4_GUARD("db PlayerbotAIConfig.cpp:1825");
             auto result = CharacterDatabase.PQuery("SELECT name, guid FROM characters WHERE account = '%u'", accountId);
             if (!result)
                 continue;

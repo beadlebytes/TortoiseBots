@@ -1,4 +1,5 @@
 #include "GuidPosition.h"
+#include "runtime/T4ParallelAudit.h"
 #include <numeric>
 #include <iomanip>
 #include <regex>
@@ -79,7 +80,11 @@ Unit* GuidPosition::GetUnit(uint32 instanceId) const
         return nullptr;
 
     if (IsPlayer())
-        return sObjectAccessor.FindPlayer(*this);
+    {
+        Player* const player = sObjectAccessor.FindPlayer(*this);
+        T4_GUARD_PLAYER("player GuidPosition::GetUnit", player);
+        return player;
+    }
 
     return GetCreature(instanceId);
 }
@@ -102,7 +107,11 @@ Player* GuidPosition::GetPlayer() const
         return nullptr;
 
     if (IsPlayer())
-        return sObjectAccessor.FindPlayer(*this);
+    {
+        Player* const player = sObjectAccessor.FindPlayer(*this);
+        T4_GUARD_PLAYER("player GuidPosition::GetPlayer", player);
+        return player;
+    }
 
     return nullptr;
 }

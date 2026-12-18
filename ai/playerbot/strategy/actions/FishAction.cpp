@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/strategy/values/FishValues.h"
 #include "Timer.h"
 #include "playerbot/ServerFacade.h"
@@ -142,6 +143,7 @@ namespace
     // never pays it again - whichever bot comes next reads the verdict.
     std::unordered_map<std::uint64_t, FishWaterCacheEntry>& FishWaterCache()
     {
+        T4_STATIC_INIT("static FishAction.cpp:145");
         static std::unordered_map<std::uint64_t, FishWaterCacheEntry> cache;
         return cache;
     }

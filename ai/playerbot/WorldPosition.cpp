@@ -1,4 +1,5 @@
 #include "WorldPosition.h"
+#include "runtime/T4ParallelAudit.h"
 #include "GuidPosition.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/TravelMgr.h"
@@ -272,6 +273,7 @@ void WorldPosition::set(const ObjectGuid& guid, const uint32 mapId, const uint32
     case HIGHGUID_PLAYER:
     {
         Player* player = sObjectAccessor.FindPlayer(guid);
+        T4_GUARD_PLAYER("player WorldPosition.cpp:275", player);
         if (player)
         {
             set(player);
@@ -1484,6 +1486,7 @@ bool WorldPosition::loadMapAndVMap(uint32 mapId, uint32 instanceId, int x, int y
 {
     // Static: every getMap() comes through here, and building the string on each call was a
     // heap allocation on one of the module's hottest paths.
+    T4_STATIC_INIT("static WorldPosition.cpp:1487");
     static std::string const logName = "load_map_grid.csv";
 
     bool hasMmap = false;

@@ -1,4 +1,5 @@
 #include <array>
+#include "runtime/T4ParallelAudit.h"
 #include <atomic>
 #include <cstdlib>
 #include <numeric>
@@ -195,6 +196,7 @@ bool TravelPlanSnapshot::Wanted(Unit* unit)
 // AreaTriggerAction records a refusal only for a trigger with a teleport). Static after startup.
 static std::vector<uint32> const& TeleportAreaTriggers()
 {
+    T4_STATIC_INIT("static TravelNode.cpp:198");
     static std::vector<uint32> const ids = []()
     {
         std::vector<uint32> found;
@@ -2400,6 +2402,7 @@ struct EndWalkMemoEntry
 constexpr size_t kEndWalkMemoMax = 8192; // emptied whole when full: a path is a few hundred bytes
 std::unordered_map<EndWalkMemoKey, EndWalkMemoEntry, EndWalkMemoKeyHash>& EndWalkMemo()
 {
+    T4_STATIC_INIT("static TravelNode.cpp:2403");
     static std::unordered_map<EndWalkMemoKey, EndWalkMemoEntry, EndWalkMemoKeyHash> memo;
     return memo;
 }
@@ -2413,6 +2416,7 @@ std::mutex& EndWalkMemoMutex()
 // from before (one that stands still, or whose last plan failed). Under the same mutex.
 std::unordered_map<EndWalkMemoKey, std::vector<WorldPosition>, EndWalkMemoKeyHash>& StartWalkMemo()
 {
+    T4_STATIC_INIT("static TravelNode.cpp:2416");
     static std::unordered_map<EndWalkMemoKey, std::vector<WorldPosition>, EndWalkMemoKeyHash> memo;
     return memo;
 }
@@ -4709,6 +4713,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                 fprintf(listFile, "node_id,to_node_id,distance,swim_distance,points,from,to\n");
             for (char const* table : { "ai_playerbot_travelnode_link", "ai_playerbot_travelnode_path" })
             {
+                T4_GUARD("db TravelNode.cpp:4712");
                 auto result = WorldDatabase.PQuery("SELECT DISTINCT node_id, to_node_id FROM %s", table);
                 if (result)
                 {
@@ -5108,6 +5113,7 @@ uint32 LogTravelShortcutDryRun(std::vector<TravelNode*> const& allNodes, bool sa
                     path->setCalculated(true);
                     path->setComplete(true);
                     std::vector<uint8> const levels = path->getMaxLevelCreature();
+                    T4_GUARD("db TravelNode.cpp:5111");
                     WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_link` (`node_id`, `to_node_id`, `type`, `object`, `distance`, `swim_distance`, `extra_cost`, `calculated`, `max_creature_0`, `max_creature_1`, `max_creature_2`) VALUES ('%u', '%u', '1', '0', '%f', '%f', '%f', '1', '%u', '%u', '%u')",
                         aId->second, bId->second, path->getDistance(), path->getSwimDistance(), path->getExtraCost(),
                         (uint32)levels[0], (uint32)levels[1], (uint32)levels[2]);
@@ -5708,6 +5714,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
             return made;
         }
         uint32 nextId = 0;
+        T4_GUARD("db TravelNode.cpp:5711");
         if (auto result = WorldDatabase.Query("SELECT MAX(`id`) FROM `ai_playerbot_travelnode`"))
             nextId = result->Fetch()[0].GetUInt32() + 1;
         if (!nextId)
@@ -5716,6 +5723,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
             return made;
         }
         std::set<std::pair<uint32, uint32>> storedKeys;
+        T4_GUARD("db TravelNode.cpp:5719");
         if (auto result = WorldDatabase.Query("SELECT DISTINCT `node_id`, `to_node_id` FROM `ai_playerbot_travelnode_link`"))
         {
             do
@@ -5750,6 +5758,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
             uint32 const id = nextId++;
             std::string name = node->getName();
             WorldDatabase.escape_string(name);
+            T4_GUARD("db TravelNode.cpp:5753");
             WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode` (`id`, `name`, `map_id`, `x`, `y`, `z`, `linked`) VALUES ('%u', '%s', '%u', '%f', '%f', '%f', '1')",
                 id, name.c_str(), node->GetMapId(), node->getPosition()->getX(), node->getPosition()->getY(), node->getPosition()->getZ());
             newIds[node] = id;
@@ -5771,6 +5780,7 @@ uint32 GenerateNavGraphInMemory(TravelNodeMap& graph, bool storeRewritePending, 
             storedKeys.insert({ fromId, toId });
             TravelNodePath* path = from->getPathTo(to);
             std::vector<uint8> const levels = path->getMaxLevelCreature();
+            T4_GUARD("db TravelNode.cpp:5774");
             WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_link` (`node_id`, `to_node_id`, `type`, `object`, `distance`, `swim_distance`, `extra_cost`, `calculated`, `max_creature_0`, `max_creature_1`, `max_creature_2`) VALUES ('%u', '%u', '1', '0', '%f', '%f', '%f', '1', '%u', '%u', '%u')",
                 fromId, toId, path->getDistance(), path->getSwimDistance(), path->getExtraCost(), (uint32)levels[0], (uint32)levels[1], (uint32)levels[2]);
             std::vector<WorldPosition> const saved = path->getPath();
@@ -5866,6 +5876,7 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
         {
             for (char const* table : { "ai_playerbot_travelnode_link", "ai_playerbot_travelnode_path" })
             {
+                T4_GUARD("db TravelNode.cpp:5869");
                 auto result = WorldDatabase.PQuery("SELECT DISTINCT node_id, to_node_id FROM %s", table);
                 if (result)
                 {
@@ -6296,6 +6307,7 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
                                 path->setCalculated(true);
                                 path->setComplete(true);
                                 std::vector<uint8> const levels = path->getMaxLevelCreature();
+                                T4_GUARD("db TravelNode.cpp:6299");
                                 WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_link` (`node_id`, `to_node_id`, `type`, `object`, `distance`, `swim_distance`, `extra_cost`, `calculated`, `max_creature_0`, `max_creature_1`, `max_creature_2`) VALUES ('%u', '%u', '1', '0', '%f', '%f', '%f', '1', '%u', '%u', '%u')",
                                     aId->second, bId->second, path->getDistance(), path->getSwimDistance(), path->getExtraCost(),
                                     (uint32)levels[0], (uint32)levels[1], (uint32)levels[2]);
@@ -7304,8 +7316,11 @@ void TravelNodeMap::saveNodeStore(bool force)
 
     WorldDatabase.BeginTransaction();
 
+    T4_GUARD("db TravelNode.cpp:7307");
     WorldDatabase.PExecute("DELETE FROM ai_playerbot_travelnode");
+    T4_GUARD("db TravelNode.cpp:7308");
     WorldDatabase.PExecute("DELETE FROM ai_playerbot_travelnode_link");
+    T4_GUARD("db TravelNode.cpp:7309");
     WorldDatabase.PExecute("DELETE FROM ai_playerbot_travelnode_path");
 
     BarGoLink bar(anodes.size());
@@ -7316,6 +7331,7 @@ void TravelNodeMap::saveNodeStore(bool force)
         std::string name = node->GetName();
         name.erase(remove(name.begin(), name.end(), '\''), name.end());
 
+        T4_GUARD("db TravelNode.cpp:7319");
         WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode` (`id`, `name`, `map_id`, `x`, `y`, `z`, `linked`) VALUES ('%u', '%s', '%d', '%f', '%f', '%f', '%d')"
             , i, name.c_str(), node->GetMapId(), node->getX(), node->getY(), node->getZ(), (node->IsLinked() ? 1 : 0));
 
@@ -7348,6 +7364,7 @@ void TravelNodeMap::saveNodeStore(bool force)
                 if (targetIt == saveNodes.end())
                     continue;
 
+                T4_GUARD("db TravelNode.cpp:7351");
                 WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_link` (`node_id`, `to_node_id`,`type`,`object`,`distance`,`swim_distance`, `extra_cost`,`calculated`, `max_creature_0`,`max_creature_1`,`max_creature_2`) VALUES ('%d','%d', '%d', '%llu', '%f', '%f', '%f', '%d', '%d', '%d', '%d')"
                     , i
                     , targetIt->second
@@ -7368,6 +7385,7 @@ void TravelNodeMap::saveNodeStore(bool force)
                 for (uint32 j = 0; j < ppath.size(); j++)
                 {
                     WorldPosition point = ppath[j];
+                    T4_GUARD("db TravelNode.cpp:7371");
                     WorldDatabase.PExecute("INSERT INTO `ai_playerbot_travelnode_path` (`node_id`, `to_node_id`, `nr`, `map_id`, `x`, `y`, `z`) VALUES ('%d', '%d', '%d','%d', '%f', '%f', '%f')"
                         , i
                         , targetIt->second
@@ -7397,6 +7415,7 @@ void TravelNodeMap::loadNodeStore()
     std::unordered_map<uint32, TravelNode*> saveNodes;
 
     {
+        T4_GUARD("db TravelNode.cpp:7400");
         auto result = WorldDatabase.PQuery("%s", query.c_str());
 
         if (result)
@@ -7436,6 +7455,7 @@ void TravelNodeMap::loadNodeStore()
         //                     0        1          2    3      4         5              6          7          8               9             10
         std::string query = "SELECT node_id, to_node_id,type,object,distance,swim_distance, extra_cost,calculated, max_creature_0,max_creature_1,max_creature_2 FROM ai_playerbot_travelnode_link";
 
+        T4_GUARD("db TravelNode.cpp:7439");
         auto result = WorldDatabase.PQuery("%s", query.c_str());
 
         uint32 flooredLinks = 0;
@@ -7506,6 +7526,7 @@ void TravelNodeMap::loadNodeStore()
         //                     0        1           2   3      4   5  6
         std::string query = "SELECT node_id, to_node_id, nr, map_id, x, y, z FROM ai_playerbot_travelnode_path order by node_id, to_node_id, nr";
 
+        T4_GUARD("db TravelNode.cpp:7509");
         auto result = WorldDatabase.PQuery("%s", query.c_str());
 
         if (result)

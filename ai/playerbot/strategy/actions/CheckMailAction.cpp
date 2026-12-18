@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "CheckMailAction.h"
 #include "Mail/Mail.h"
 #include "MapNodes/MasterPlayer.h"
@@ -60,7 +61,9 @@ bool CheckMailAction::Execute(Event& event)
     for (std::list<uint32>::iterator i = ids.begin(); i != ids.end(); ++i)
     {
         uint32 id = *i;
+        T4_GUARD("db CheckMailAction.cpp:63");
         CharacterDatabase.PExecute("DELETE FROM mail WHERE id = '%u'", id);
+        T4_GUARD("db CheckMailAction.cpp:64");
         CharacterDatabase.PExecute("DELETE FROM mail_items WHERE mail_id = '%u'", id);
         master->RemoveMail(id);
     }
@@ -260,7 +263,9 @@ void CheckMailAction::QueueDisenchantMail(Mail* mail)
         return;
     if (current->items.empty() && current->money == 0)
     {
+        T4_GUARD("db CheckMailAction.cpp:263");
         CharacterDatabase.PExecute("DELETE FROM mail WHERE id = '%u'", mail->messageID);
+        T4_GUARD("db CheckMailAction.cpp:264");
         CharacterDatabase.PExecute("DELETE FROM mail_items WHERE mail_id = '%u'", mail->messageID);
         master->RemoveMail(mail->messageID);
     }

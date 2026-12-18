@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "ResetAiAction.h"
 #include "playerbot/PlayerbotDbStore.h"
 
@@ -36,6 +37,7 @@ void ResetAiAction::ResetValues()
 {
     uint64 guid = ai->GetBot()->getObjectGuid().GetRawValue();
 
+    T4_GUARD("db ResetAiAction.cpp:39");
     auto results = CharacterDatabase.PQuery("SELECT `value` FROM `ai_playerbot_db_store` WHERE `guid` = '%lu' and `preset` = '' and `key` = 'value'", guid);
     if (results)
     {
@@ -61,6 +63,7 @@ void ResetAiAction::ResetValues()
 
         } while (results->NextRow());
 
+        T4_GUARD("db ResetAiAction.cpp:65");
         if(fullReset)
             CharacterDatabase.PExecute("DELETE FROM `ai_playerbot_db_store` WHERE `guid` = '%lu' and `key` = 'value'", guid);
     }
@@ -116,6 +119,7 @@ bool ListAiAction::Execute(Event& event)
 
       ai->TellError(requester, "### PRESETS AVAILABLE ###");
 
+      T4_GUARD("db ResetAiAction.cpp:119");
       auto results = CharacterDatabase.PQuery("SELECT DISTINCT `preset` FROM `ai_playerbot_db_store` WHERE `guid` = '%lu'", guid);
       if (results)
       {

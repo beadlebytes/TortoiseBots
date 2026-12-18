@@ -1,4 +1,5 @@
 #include "MountValues.h"
+#include "runtime/T4ParallelAudit.h"
 #include "MountManager.hpp"
 #include "playerbot/ChatHelper.h"
 #include "playerbot/strategy/AiObjectContext.h"
@@ -178,12 +179,14 @@ uint32 MountValue::GetMountSpell(uint32 itemId)
 
 std::vector<std::pair<uint32, uint32>> const& ai::CollectionMounts()
 {
+    T4_STATIC_INIT("static MountValues.cpp:181");
     static std::vector<std::pair<uint32, uint32>> mounts;
     static bool loaded = false;
     if (loaded)
         return mounts;
 
     loaded = true;
+    T4_GUARD("db MountValues.cpp:187");
     std::unique_ptr<QueryResult> result(WorldDatabase.Query("SELECT itemId, spellId FROM collection_mount"));
     if (!result)
         return mounts;
@@ -203,6 +206,7 @@ namespace
     // shop mount is only a spell, so this is how it is recognised.
     std::unordered_map<uint32, uint32> const& CollectionItemBySpell()
     {
+        T4_STATIC_INIT("static MountValues.cpp:206");
         static std::unordered_map<uint32, uint32> itemBySpell;
         static bool built = false;
         if (!built)
@@ -219,6 +223,7 @@ namespace
     // level 45 pool bot looks wrong (RandomBotShopMounts = 1 allows them).
     std::unordered_set<uint32> const& LootMountItems()
     {
+        T4_STATIC_INIT("static MountValues.cpp:222");
         static std::unordered_set<uint32> items;
         static bool built = false;
         if (!built)
@@ -230,6 +235,7 @@ namespace
             // on the world thread in the first bot turn that needed a mount: one 23-second
             // freeze about 80 s after every server start (profile of 2026-12-14). Same result
             // set: the collection mounts that appear in any of the three loot tables.
+            T4_GUARD("db MountValues.cpp:233");
             std::unique_ptr<QueryResult> result(WorldDatabase.Query(
                 "SELECT l.item FROM creature_loot_template l JOIN collection_mount c ON c.itemId = l.item "
                 "UNION "

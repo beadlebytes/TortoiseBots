@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "RandomItemMgr.h"
 #include "../../runtime/policy/provision/GearBlacklistPolicy.h"
@@ -185,6 +186,7 @@ RandomItemList RandomItemMgr::Query(uint32 level, RandomItemType type, RandomIte
 void RandomItemMgr::BuildRandomItemCache()
 {
     randomItemCache.clear();
+    T4_GUARD("db RandomItemMgr.cpp:188");
     auto results = CharacterDatabase.PQuery("select lvl, type, item from ai_playerbot_rnditem_cache");
     if (results)
     {
@@ -210,6 +212,7 @@ void RandomItemMgr::BuildRandomItemCache()
         // here is either an absent table or an empty one. The native module ships
         // the schema only, so a fresh install has an empty cache and reaches this
         // path; it is generated once and loaded from the database afterwards.
+        T4_GUARD("db RandomItemMgr.cpp:213");
         auto cacheCount = CharacterDatabase.PQuery("SELECT COUNT(*) FROM ai_playerbot_rnditem_cache");
         if (!cacheCount)
         {
@@ -236,6 +239,7 @@ void RandomItemMgr::BuildRandomItemCache()
             if (rows.empty())
                 return;
 
+            T4_GUARD("db RandomItemMgr.cpp:239");
             CharacterDatabase.PExecute("insert into ai_playerbot_rnditem_cache (lvl, type, item) values %s", rows.c_str());
             rows.clear();
         };
@@ -895,6 +899,7 @@ void RandomItemMgr::BuildItemInfoCache()
 
     // load weightscales
     sLog.outString("Loading weightscales info");
+    T4_GUARD("db RandomItemMgr.cpp:898");
     auto results = WorldDatabase.PQuery("select id, name, class from ai_playerbot_weightscales");
 
     if (results)
@@ -921,6 +926,7 @@ void RandomItemMgr::BuildItemInfoCache()
 
         sLog.outString("Loaded %d weightscale class specs", totalcount);
 
+        T4_GUARD("db RandomItemMgr.cpp:924");
         auto result = WorldDatabase.PQuery("select id, field, val from ai_playerbot_weightscale_data");
         if (result)
         {
@@ -956,6 +962,7 @@ void RandomItemMgr::BuildItemInfoCache()
     std::vector<uint32> allianceItems;
     std::vector<uint32> hordeItems;
     vendorItems.clear();
+    T4_GUARD("db RandomItemMgr.cpp:959");
     if (auto result = WorldDatabase.PQuery("%s", "SELECT item, entry FROM npc_vendor"))
     {
         BarGoLink bar(result->GetRowCount());
@@ -1236,6 +1243,7 @@ void RandomItemMgr::BuildItemInfoCache()
                         if (!crItem || !crItem->conditionId)
                             continue;
 
+                        T4_GUARD("db RandomItemMgr.cpp:1239");
                         if (auto result = WorldDatabase.PQuery("SELECT type, value1, value2 FROM conditions WHERE condition_entry = '%u'", crItem->conditionId))
                         {
                             do
@@ -2448,6 +2456,7 @@ void RandomItemMgr::BuildRaidSourceIndex()
     // Classify every spawn-table map through the DBC once.
     std::set<uint32> raidMaps;
     {
+        T4_GUARD("db RandomItemMgr.cpp:2451");
         std::unique_ptr<QueryResult> rows(WorldDatabase.Query("SELECT DISTINCT map FROM creature UNION SELECT DISTINCT map FROM gameobject"));
         if (rows)
         {
@@ -2472,6 +2481,7 @@ void RandomItemMgr::BuildRaidSourceIndex()
 
         auto collect = [&mapList](char const* table, std::set<uint32>& out)
         {
+            T4_GUARD("db RandomItemMgr.cpp:2475");
             std::unique_ptr<QueryResult> rows(WorldDatabase.PQuery(
                 "SELECT DISTINCT id FROM %s WHERE map IN (%s)", table, mapList.c_str()));
             if (!rows)
@@ -2540,6 +2550,7 @@ void RandomItemMgr::BuildSourceTierIndex()
 
     // Creature template -> min tier over its spawns (id..id4 columns).
     {
+        T4_GUARD("db RandomItemMgr.cpp:2543");
         std::unique_ptr<QueryResult> rows(WorldDatabase.Query(
             "SELECT id, id2, id3, id4, map FROM creature"));
         if (rows)
@@ -2563,6 +2574,7 @@ void RandomItemMgr::BuildSourceTierIndex()
 
     // GameObject template -> min tier over its spawns.
     {
+        T4_GUARD("db RandomItemMgr.cpp:2566");
         std::unique_ptr<QueryResult> rows(WorldDatabase.Query("SELECT id, map FROM gameobject"));
         if (rows)
         {
@@ -2617,6 +2629,7 @@ void RandomItemMgr::BuildSourceTierIndex()
     // The in-memory SpellEntry store carries the merged DBC+DB rows, so the
     // chain walks without world-DB spell queries.
     {
+        T4_GUARD("db RandomItemMgr.cpp:2620");
         std::unique_ptr<QueryResult> recipes(WorldDatabase.Query(
             "SELECT entry, spellid_1 FROM item_template WHERE class = 9 AND spellid_1 <> 0"));
         if (recipes)
@@ -3873,6 +3886,7 @@ void RandomItemMgr::BuildEquipCache()
 
     equipCache.clear();
 
+    T4_GUARD("db RandomItemMgr.cpp:3876");
     auto results = CharacterDatabase.PQuery("select clazz, spec, lvl, slot, quality, item from ai_playerbot_equip_cache");
     if (results)
     {
@@ -3907,6 +3921,7 @@ void RandomItemMgr::BuildEquipCache()
         // here is either an absent table or an empty one. The native module ships
         // the schema only, so a fresh install has an empty cache and reaches this
         // path; it is generated once and loaded from the database afterwards.
+        T4_GUARD("db RandomItemMgr.cpp:3910");
         auto cacheCount = CharacterDatabase.PQuery("SELECT COUNT(*) FROM ai_playerbot_equip_cache");
         if (!cacheCount)
         {
@@ -3957,6 +3972,7 @@ void RandomItemMgr::BuildEquipCache()
             if (rows.empty())
                 return;
 
+            T4_GUARD("db RandomItemMgr.cpp:3960");
             CharacterDatabase.PExecute("insert into ai_playerbot_equip_cache (clazz, spec, lvl, slot, quality, item) values %s", rows.c_str());
             rows.clear();
         };
@@ -4184,6 +4200,7 @@ void RandomItemMgr::BuildAmmoCache()
     // then lowest entry) is ai::PickAmmo, so it never depends on row order.
     auto pickAmmo = [](uint32 itemClass, uint32 subClass, uint32 level) -> uint32
     {
+        T4_GUARD("db RandomItemMgr.cpp:4187");
         auto rows = WorldDatabase.PQuery(
             "select entry, required_level, flags, name, dmg_min1, dmg_max1, delay from item_template"
             " where class = '%u' and subclass = '%u' and required_level <= '%u' and quality = '%u'",
@@ -4245,6 +4262,7 @@ void RandomItemMgr::BuildAmmoCache()
     {
         for (uint32 subClass = ItemSubclassQuiver::ITEM_SUBCLASS_QUIVER; subClass <= ItemSubclassQuiver::ITEM_SUBCLASS_AMMO_POUCH; ++subClass)
         {
+            T4_GUARD("db RandomItemMgr.cpp:4248");
             auto results = WorldDatabase.PQuery(
                     "SELECT it.entry FROM item_template it JOIN npc_vendor v ON v.item = it.entry"
                     " WHERE it.class = '%u' AND it.subclass = '%u' AND it.required_level <= '%u'"
@@ -4544,6 +4562,7 @@ void RandomItemMgr::LoadRandomEnchantments()
     randomEnchantsCache.clear();
 
     uint32 count = 0;
+    T4_GUARD("db RandomItemMgr.cpp:4547");
     auto queryResult = WorldDatabase.Query("SELECT entry, ench, chance FROM item_enchantment_template");
 
     if (queryResult)
@@ -4575,6 +4594,7 @@ void RandomItemMgr::LoadBotEnchantCandidates()
     botEnchantsLoaded = true;
 
     uint32 count = 0;
+    T4_GUARD("db RandomItemMgr.cpp:4578");
     auto queryResult = WorldDatabase.Query(
         "SELECT spellid, slotid, min_level, tier, rep, premium FROM ai_playerbot_enchant_candidates");
     if (queryResult)

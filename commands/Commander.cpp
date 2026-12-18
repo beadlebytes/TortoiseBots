@@ -46,6 +46,7 @@
 #include "../ai/playerbot/strategy/values/PossibleAttackTargetsValue.h"
 #include "../ai/playerbot/strategy/values/PositionValue.h"
 #include "../ai/playerbot/strategy/values/LastMovementValue.h"
+#include "../runtime/T4ParallelAudit.h"
 #include "../ai/playerbot/strategy/values/PartyMemberToHeal.h"
 #include "../ai/playerbot/MoveFailNotePolicy.h"
 #include "../ai/playerbot/strategy/values/ItemUsageValue.h"
@@ -860,6 +861,7 @@ void EraseRunSlot(uint64_t commanderRaw)
         return;
     TakeRunItems(it->second, 0);
     TortoiseBots::DecisionCaptureService::Instance().End(commanderRaw, "slot released");
+    T4_GUARD("DungeonRuns erase");
     DungeonRuns().erase(it);
 }
 // Every run slot at once (no commander bound any more, the module's clear): the given items go back first.
@@ -16767,6 +16769,7 @@ static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const
         slot.tuning = genomeTuning;
         slot.genomeId = genomeTuning ? tuneArgs.id : 0;
         slot.run.genomeId = slot.genomeId; // the status line and the done note name it (DungeonRun::GenomeLabel)
+        T4_GUARD("DungeonRuns insert");
         DungeonRunSlot& stored = DungeonRuns()[commanderRaw] = slot;
         RebuildRunGroups(); // one index rebuild per start (BotAreaTriggerWiringTest pins this adjacency)
         if (stored.tuning)
