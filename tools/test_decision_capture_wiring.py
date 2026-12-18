@@ -39,19 +39,19 @@ class TickHookTest(unittest.TestCase):
         self.assertLess(tick.index("liveTactics = &ai::GetBossTactics()"), before)
         self.assertLess(tick.index("ReadRunPlayers("), before)
         self.assertLess(tick.index("ApplyPlayerFacts("), before)
-        self.assertLess(before, tick.index("DungeonRun::Tick(slot.run, facts, dt)"))
+        self.assertLess(before, tick.index("DungeonRun::Tick(slot.run, facts, dt"))
 
     def test_before_tick_is_the_last_statement_before_the_tick(self):
         tick = self.tick
         before = tick.index(CAPTURE + ".BeforeTick(")
-        call = tick.index("DungeonRun::Tick(slot.run, facts, dt)")
+        call = tick.index("DungeonRun::Tick(slot.run, facts, dt")
         between = tick[before:call]
         self.assertEqual(between.count(";"), 1, between)
         self.assertEqual(between.count(".BeforeTick("), 1, between)
 
     def test_after_tick_sits_between_the_tick_and_take_say(self):
         tick = self.tick
-        call = tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt)")
+        call = tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt")
         after = tick.index(CAPTURE + ".AfterTick(")
         self.assertLess(call, after)
         self.assertLess(after, tick.index("TakeSay("))

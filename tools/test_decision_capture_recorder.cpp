@@ -196,18 +196,12 @@ static void TestSegmentRotation()
     CHECK(Flag(tick, "key"));
 }
 
-static void TestStubThenKeyframe()
+// The three ticks of TestStubThenKeyframe: an empty keyframe, a 30-unit delta, the units gone again.
+static void StubThenKeyframeTicks(Recorder& recorder)
 {
-    MemSink sink;
-    Limits limits;
-    // A delta record that does not fit becomes a stub; the next tick is a
-    // keyframe again and fits once the run is smaller. The budget sits above
-    // the empty keyframe (~18 kB) and below the 30-unit delta (~26 kB).
-    limits.recordBytes = 20000;
-    Recorder recorder(Header(), limits, sink);
-    Run run;
-    ai::DungeonPlan plan;
+    static ai::DungeonPlan plan;
     plan.name = "p";
+    Run run;
     run.plan = &plan;
     Facts facts;
     Tick(recorder, run, facts, 2000);
@@ -222,6 +216,31 @@ static void TestStubThenKeyframe()
     Tick(recorder, run, facts, 2001);
     facts.units.clear();
     Tick(recorder, run, facts, 2002);
+}
+
+static void TestStubThenKeyframe()
+{
+    // A delta record that does not fit becomes a stub; the next tick is a
+    // keyframe again and fits once the run is smaller. The budget sits between
+    // the empty keyframe and the 30-unit delta, measured first with no cap (a
+    // fixed number went stale whenever the schema grew: the 2026-12-18
+    // regeneration took the empty keyframe past the old 20000).
+    MemSink probe;
+    Limits open;
+    open.recordBytes = std::size_t(1) << 30;
+    {
+        Recorder sizes(Header(), open, probe);
+        StubThenKeyframeTicks(sizes);
+    }
+    CHECK(probe.lines.size() == 4);
+    std::size_t const keyframe = probe.lines[1].size();
+    std::size_t const delta = probe.lines[2].size();
+    CHECK(delta > keyframe + 2);
+    MemSink sink;
+    Limits limits;
+    limits.recordBytes = (keyframe + delta) / 2;
+    Recorder recorder(Header(), limits, sink);
+    StubThenKeyframeTicks(recorder);
 
     CHECK(sink.lines.size() == 4);
     MiniJson::Value const first = ParseLine(sink.lines[1]);
@@ -230,7 +249,7 @@ static void TestStubThenKeyframe()
     MiniJson::Value const stub = ParseLine(sink.lines[2]);
     CHECK(Str(stub, "k") == "stub");
     CHECK(Num(stub, "seq") == 2);
-    CHECK(Num(stub, "bytes") > 18000);
+    CHECK(Num(stub, "bytes") > limits.recordBytes);
     MiniJson::Value const third = ParseLine(sink.lines[3]);
     CHECK(Str(third, "k") == "tick");
     CHECK(Num(third, "seq") == 3);
