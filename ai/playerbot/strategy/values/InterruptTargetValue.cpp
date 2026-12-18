@@ -50,7 +50,8 @@ Unit* InterruptTargetValue::Calculate()
         }
     }
 
-    // RunTuning summonerFirst (H5): a summon cast (622's 3605, a 3 s cast) is a priority cast too.
+    // RunTuning summonerFirst (H5b): a summon cast (622's 3605, a 3 s cast) outranks every other cast
+    // (InterruptSummonTier: then tier 0 is a summon cast alone).
     bool const summonerFirst = TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue()).summonerFirst != 0;
     CcGuard ccGuard(ai);
     Unit* best = NULL;
@@ -83,15 +84,16 @@ Unit* InterruptTargetValue::Calculate()
             cast = unit->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
         bool const priority = cast && cast->m_spellInfo &&
             (PlayerbotAI::IsHealSpell(cast->m_spellInfo) ||
-             FindNonCcTargetStrategy::IsCcSpell(cast->m_spellInfo) ||
-             (summonerFirst && ai::IsSummonSpell(cast->m_spellInfo)));
+             FindNonCcTargetStrategy::IsCcSpell(cast->m_spellInfo));
 
         bool const claimed = bot->GetGroup() &&
             BuffClaimRegistry::IsClaimedByOther(bot->GetObjectGuid(), unit->GetObjectGuid(), InterruptClaimKey());
         // AiPlayerbot.DungeonRunCharmYield: a charmed group member's cast is never interrupted (Counterspell, Shield
         // Bash, Pummel on the ally are what killed four damage dealers in 109 s).
         bool const offLimits = AttackersValue::CharmedAllyOffLimits(unit, bot);
-        int const tier = InterruptTargetTier(priority, claimed, offLimits);
+        int tier = InterruptTargetTier(priority, claimed, offLimits);
+        if (summonerFirst)
+            tier = InterruptSummonTier(tier, cast && cast->m_spellInfo && ai::IsSummonSpell(cast->m_spellInfo));
         if (tier == kInterruptTargetRejected)
             continue;
         if (!best || tier < bestTier)
@@ -100,7 +102,7 @@ Unit* InterruptTargetValue::Calculate()
             bestTier = tier;
         }
         if (bestTier == 0)
-            break; // a free priority cast cannot be beaten
+            break; // a free priority cast (with summonerFirst: a free summon cast) cannot be beaten
     }
 
     // One interrupter per cast: claim the pick so the next interrupter that

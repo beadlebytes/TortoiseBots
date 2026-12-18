@@ -10838,7 +10838,22 @@ void ReadPullJoiners(Player* lead, std::vector<Player*> const& bots, ai::PlanSte
                 if (i < creatures.size())
                     summonBodies[i] = ai::CreatureSummonBodies(creatures[i]);
             ai::SummonAdd const add = ai::AddSummonBodies(mobs, in, summonBodies, params.familyAssistYd);
+            // H5b: a party with an interrupt stops the summon cast (its first interrupt target with summonerFirst):
+            // its estimate counts no summons. Only a party without one counts the golem.
+            Player* interrupter = nullptr;
             if (add.summons)
+                for (Player* bot : bots)
+                    if (!interrupter && bot->IsAlive())
+                        for (std::uint32_t spell : ai::kSummonInterruptSpells)
+                            if (bot->HasSpell(spell))
+                            {
+                                interrupter = bot;
+                                break;
+                            }
+            if (add.summons && interrupter)
+                TB_LOG_BASIC("TortoiseBots: run leader: pull estimate for %u: %u summoners, %s can interrupt: no "
+                    "summons counted (%u bodies)", unit.entry, add.summoners, interrupter->GetName(), unit.estBodies);
+            else if (add.summons)
             {
                 std::uint32_t const more = add.summons + static_cast<std::uint32_t>(add.neighbours.size());
                 unit.estBodies += more;
@@ -15144,8 +15159,13 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         if (Map* const watchMap = lead->FindMap())
         {
             std::vector<TortoiseBots::SummonWatch::Seen> seen;
+            std::vector<TortoiseBots::SummonWatch::CastSeen> casting; // H5b: the summon casts under way
             for (TortoiseBots::DungeonRun::UnitFact const& u : facts.engagedUnits)
             {
+                if (u.summoner)
+                    if (Creature* const caster = watchMap->GetAnyTypeCreature(ObjectGuid(u.guid)))
+                        if (std::uint32_t const spell = ai::SummonCastOf(caster))
+                            casting.push_back(TortoiseBots::SummonWatch::CastSeen{u.guid, u.entry, spell});
                 if (!u.summonOwner)
                     continue;
                 TortoiseBots::SummonWatch::Seen s;
@@ -15160,6 +15180,12 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
                 s.diesWithOwner = false;
                 seen.push_back(s);
             }
+            if (!casting.empty() || !slot.summonWatch.casts.empty())
+                for (std::string const& line : TortoiseBots::SummonWatch::NoteCasts(slot.summonWatch,
+                         WorldTimer::getMSTime(), casting, [](std::uint64_t raw)
+                         { return ai::TakeSummonInterrupter(raw, WorldTimer::getMSTime()); }))
+                    TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", commander ? commander->GetName() : "?",
+                        line.c_str());
             for (std::string const& line : TortoiseBots::SummonWatch::NoteSummons(slot.summonWatch, seen))
                 TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", commander ? commander->GetName() : "?",
                     line.c_str());

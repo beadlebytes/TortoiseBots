@@ -2,6 +2,7 @@
 #include "playerbot/playerbot.h"
 #include "runtime/T4ParallelAudit.h"
 #include "playerbot/CastCancelLog.h"
+#include "playerbot/SummonerFacts.h"
 #include "FankrissFocusActions.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/RaidTankHealing.h"
@@ -198,6 +199,16 @@ CastSpellAction::CastSpellAction(PlayerbotAI* ai, std::string spell)
     {
         range = spellRange;
     }
+}
+
+bool CastInterruptSpellAction::Execute(Event& event)
+{
+    Unit* const target = GetTarget();
+    bool const summonCast = target && ai::SummonCastOf(target) != 0;
+    bool const executed = CastSpellAction::Execute(event);
+    if (executed && summonCast)
+        ai::NoteSummonInterrupt(target->GetObjectGuid().GetRawValue(), bot->GetName(), WorldTimer::getMSTime());
+    return executed;
 }
 
 bool CastSpellAction::Execute(Event& event)

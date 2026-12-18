@@ -139,6 +139,10 @@ namespace ai
         // Death Coil) overrides this to false and keeps the gate.
         virtual bool IgnoresThreatCap() const { return true; }
 
+        // H5b: an interrupt that goes at a summon cast is noted for the run's "summon cast ... interrupted by" line
+        // (ai::NoteSummonInterrupt); the cast itself is CastSpellAction's.
+        bool Execute(Event& event) override;
+
     protected:
         virtual std::string GetTargetName() override { return "interrupt target"; }
         virtual std::string GetTargetQualifier() override { return GetSpellName(); }

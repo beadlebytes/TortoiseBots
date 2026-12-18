@@ -22,6 +22,24 @@ namespace SummonWatch
 
 constexpr std::uint32_t kSummonOwnerCheckMs = 3000;
 constexpr std::size_t kSummonToldCap = 512; // the told set is cleared past this (a long run's memory bound)
+// H5b: a watched summon cast that stopped is judged this long after (its summon may enter the fight a tick late).
+constexpr std::uint32_t kSummonCastGraceMs = 2000;
+
+// A summon cast under way this tick (the glue: an engaged summoner's current spell).
+struct CastSeen
+{
+    std::uint64_t owner = 0;
+    std::uint32_t ownerEntry = 0;
+    std::uint32_t spell = 0;
+};
+
+struct Cast
+{
+    std::uint32_t spell = 0;
+    std::uint32_t ownerEntry = 0;
+    std::uint32_t stoppedAtMs = 0; // 0: still casting at the last tick
+    std::string interrupter;       // asked when the stop was first seen
+};
 
 struct Seen
 {
@@ -43,7 +61,67 @@ struct Tracker
 {
     std::unordered_set<std::uint64_t> told;           // summons with their line
     std::unordered_map<std::uint64_t, Owner> owners;  // owners of a seen summon, until their death line
+    std::unordered_map<std::uint64_t, Cast> casts;    // H5b: summon casts by caster, until their outcome line
 };
+
+inline std::string CastLine(std::uint64_t owner, Cast const& c, std::string const& outcome)
+{
+    return "summon cast " + std::to_string(c.spell) + " by " + std::to_string(c.ownerEntry) + " (guid " +
+        std::to_string(owner) + "): " + outcome;
+}
+
+// H5b: "summon cast <spell> by <entry> (guid N): interrupted by <bot> | completed | stopped". Completed: a summon of
+// the caster entered the fight (NoteSummons, while the cast is watched). Interrupted: the cast stopped, no summon came
+// within kSummonCastGraceMs, and a bot's interrupt went at it (`interrupterOf`, asked once when the stop is first
+// seen). Stopped: neither (a stun, the caster's death, an interrupt the note missed).
+inline std::vector<std::string> NoteCasts(Tracker& t, std::uint32_t nowMs, std::vector<CastSeen> const& casting,
+    std::function<std::string(std::uint64_t)> const& interrupterOf)
+{
+    std::vector<std::string> lines;
+    std::unordered_set<std::uint64_t> now;
+    for (CastSeen const& c : casting)
+    {
+        if (!c.owner || !c.spell)
+            continue;
+        now.insert(c.owner);
+        auto const it = t.casts.find(c.owner);
+        if (it != t.casts.end() && !it->second.stoppedAtMs)
+            continue; // the same cast, still under way
+        if (it != t.casts.end()) // a new cast before the stopped one was judged: judge that one now
+        {
+            Cast const& old = it->second;
+            lines.push_back(CastLine(c.owner, old, old.interrupter.empty() ? "stopped" : "interrupted by " + old.interrupter));
+        }
+        Cast fresh;
+        fresh.spell = c.spell;
+        fresh.ownerEntry = c.ownerEntry;
+        t.casts[c.owner] = fresh;
+    }
+    for (auto it = t.casts.begin(); it != t.casts.end();)
+    {
+        Cast& c = it->second;
+        if (now.count(it->first))
+        {
+            ++it;
+            continue;
+        }
+        if (!c.stoppedAtMs)
+        {
+            c.stoppedAtMs = nowMs | 1;
+            c.interrupter = interrupterOf(it->first);
+            ++it;
+            continue;
+        }
+        if (nowMs - c.stoppedAtMs < kSummonCastGraceMs)
+        {
+            ++it;
+            continue;
+        }
+        lines.push_back(CastLine(it->first, c, c.interrupter.empty() ? "stopped" : "interrupted by " + c.interrupter));
+        it = t.casts.erase(it);
+    }
+    return lines;
+}
 
 inline std::string SummonLine(Seen const& s)
 {
@@ -75,7 +153,16 @@ inline std::vector<std::string> NoteSummons(Tracker& t, std::vector<Seen> const&
         if (!known)
             o.summons.push_back(s.guid);
         if (t.told.insert(s.guid).second)
+        {
             lines.push_back(SummonLine(s));
+            // H5b: a watched summon cast of its owner completed.
+            auto const cast = t.casts.find(s.owner);
+            if (cast != t.casts.end())
+            {
+                lines.push_back(CastLine(s.owner, cast->second, "completed"));
+                t.casts.erase(cast);
+            }
+        }
     }
     return lines;
 }

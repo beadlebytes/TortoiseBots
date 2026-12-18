@@ -37,4 +37,14 @@ namespace ai
             return kInterruptTargetRejected;
         return priorityCast ? 0 : 1;
     }
+
+    // RunTuning summonerFirst (H5b, pull tactics s8): a summon cast (the Deadmines engineer's 3605, a 3 s cast; one
+    // interrupt there is usually no golem in the fight) outranks every other cast: tier 0, the others one lower. A
+    // rejected cast stays rejected.
+    inline int InterruptSummonTier(int tier, bool summonCast)
+    {
+        if (tier == kInterruptTargetRejected)
+            return tier;
+        return summonCast ? 0 : tier + 1;
+    }
 } // namespace ai

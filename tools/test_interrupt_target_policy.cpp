@@ -47,6 +47,12 @@ int main()
     CHECK(InterruptTargetTier(true, false, true) == kInterruptTargetRejected);
     CHECK(InterruptTargetTier(false, false, true) == kInterruptTargetRejected);
     CHECK(InterruptTargetTier(false, true, true) == kInterruptTargetRejected);
+    // H5b summonerFirst: a summon cast is tier 0 alone, every other cast one lower, a rejected cast stays rejected.
+    CHECK(ai::InterruptSummonTier(InterruptTargetTier(false, false, false), true) == 0);
+    CHECK(ai::InterruptSummonTier(InterruptTargetTier(true, false, false), false) == 1);
+    CHECK(ai::InterruptSummonTier(InterruptTargetTier(false, false, false), false) == 2);
+    CHECK(ai::InterruptSummonTier(InterruptTargetTier(false, true, false), true) == kInterruptTargetRejected);
+    CHECK(ai::InterruptSummonTier(InterruptTargetTier(false, false, true), true) == kInterruptTargetRejected);
     CHECK(InterruptTargetTier(true, false, CharmedAllyIsOffLimits(false, true, true, false)) == 0);
     CHECK(InterruptTargetTier(true, false, CharmedAllyIsOffLimits(true, true, true, false)) == kInterruptTargetRejected);
     std::cout << "  [PASS] a charmed group member's cast is never interrupted\n";

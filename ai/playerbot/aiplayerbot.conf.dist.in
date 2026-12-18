@@ -2839,14 +2839,16 @@ AiPlayerbot.DungeonRunLosPull = 0
 
 # Summoners (H5): a mob that summons (a summon in its spell list, or casting one now;
 # the Deadmines Goblin Engineer and its golems) is killed after a healing mob and
-# before every other caster: the run's pack focus and the dps target pick, and its
-# summon cast is a priority interrupt. Read at load; a run genome's summonerFirst
-# overrides it. Lines: "summon <entry> of <owner entry> ..." and "summoner died: ...".
+# before every other caster: the run's pack focus and the dps target pick; its
+# summon cast outranks every other cast as an interrupt target. Read at load; a run
+# genome's summonerFirst overrides it. Lines: "summon <entry> of <owner entry> ...",
+# "summoner died: ..." and "summon cast <spell> by ...: interrupted by|completed|stopped".
 # 0 - off (Default)
 # AiPlayerbot.DungeonRunSummonerFirst = 0
 
 # The pull estimate counts summons (H2): each summoner of a pull adds the bodies it
-# summons and the creatures within the assist radius of it (one hop). Read at load;
+# summons and the creatures within the assist radius of it (one hop), unless the
+# party has an interrupt (Kick, Pummel, Shield Bash, Earth Shock, Counterspell). Read at load;
 # a run genome's estimateSummons overrides it. Line: "pull estimate for N: N summoners
 # add N summons and N assist neighbours".
 # 0 - off (Default)

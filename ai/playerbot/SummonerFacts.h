@@ -13,6 +13,9 @@
 #include "playerbot/playerbot.h" // the core's Creature, Spell, SpellMgr and ObjectMgr, as every bot source has them
 
 #include <cstdint>
+#include <iterator>
+#include <mutex>
+#include <string>
 #include <unordered_map>
 
 namespace ai
@@ -66,17 +69,74 @@ inline std::uint32_t CreatureSummonBodies(Creature const* creature)
     return bodies;
 }
 
+// The summon spell a creature is casting now (0: none).
+inline std::uint32_t SummonCastOf(Unit* unit)
+{
+    if (!unit)
+        return 0;
+    for (CurrentSpellTypes type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
+        if (Spell* const spell = unit->GetCurrentSpell(type))
+            if (spell->m_spellInfo && IsSummonSpell(spell->m_spellInfo))
+                return spell->m_spellInfo->Id;
+    return 0;
+}
+
+// The interrupts the H2 makeup check knows (rank 1 ids; a learned rank 1 stays in the spellbook): Kick, Pummel, Shield
+// Bash (needs a shield), Earth Shock, Counterspell. A party with one counts no summons in its pull estimate: the
+// summon cast (3605: 3 s) is its first interrupt target (InterruptTargetValue with summonerFirst).
+constexpr std::uint32_t kSummonInterruptSpells[] = {1766, 6552, 72, 8042, 2139};
+
+// H5b: which bot's interrupt went at a summon cast (CastInterruptSpellAction::Execute, any bot thread), read by the
+// run's "summon cast ... interrupted by" line (SummonWatch::NoteCasts). One lock, taken only when an interrupt goes at
+// a summon cast and when a watched summon cast stops: rare.
+struct SummonInterruptNote
+{
+    std::string bot;
+    std::uint32_t atMs = 0;
+};
+
+inline std::mutex& SummonInterruptLock()
+{
+    static std::mutex lock;
+    return lock;
+}
+
+inline std::unordered_map<std::uint64_t, SummonInterruptNote>& SummonInterruptNotes()
+{
+    static std::unordered_map<std::uint64_t, SummonInterruptNote> notes;
+    return notes;
+}
+
+inline void NoteSummonInterrupt(std::uint64_t casterRaw, std::string const& bot, std::uint32_t nowMs)
+{
+    std::lock_guard<std::mutex> guard(SummonInterruptLock());
+    auto& notes = SummonInterruptNotes();
+    if (notes.size() > 64) // a bound: notes nobody read (the caster left the run's read)
+        for (auto it = notes.begin(); it != notes.end();)
+            it = nowMs - it->second.atMs > 10000 ? notes.erase(it) : std::next(it);
+    notes[casterRaw] = SummonInterruptNote{bot, nowMs};
+}
+
+// The bot whose interrupt went at the caster's summon cast within `withinMs` before now ("" none); the note is used up.
+inline std::string TakeSummonInterrupter(std::uint64_t casterRaw, std::uint32_t nowMs, std::uint32_t withinMs = 3000)
+{
+    std::lock_guard<std::mutex> guard(SummonInterruptLock());
+    auto& notes = SummonInterruptNotes();
+    auto const it = notes.find(casterRaw);
+    if (it == notes.end())
+        return std::string();
+    std::string const bot = nowMs - it->second.atMs <= withinMs ? it->second.bot : std::string();
+    notes.erase(it);
+    return bot;
+}
+
 // A hostile creature that summons: a summon in its list, or a summon cast under way now. Never a player's pet.
 inline bool IsSummoner(Unit* unit)
 {
     Creature* const creature = unit ? unit->ToCreature() : nullptr;
     if (!creature || creature->GetCharmerOrOwnerPlayerOrPlayerItself())
         return false;
-    for (CurrentSpellTypes type : {CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL})
-        if (Spell* const spell = creature->GetCurrentSpell(type))
-            if (IsSummonSpell(spell->m_spellInfo))
-                return true;
-    return CreatureSummonBodies(creature) != 0;
+    return SummonCastOf(creature) != 0 || CreatureSummonBodies(creature) != 0;
 }
 
 } // namespace ai
