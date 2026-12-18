@@ -8223,10 +8223,27 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
     // 2, where the same refusal read `unreachable` and the step cleared with the miner alive, to join step 3's fight):
     // the pull goes out again from the step's start, kPullBusyRetries times a step; past that it pauses as before.
     // `busy` (a pull already under way) still pauses (TestRefusedPullOnlyForInvalidTarget).
+    // The refused order started no fight: its counts are undone as PullbackRefusedUnreachable's (the unit's
+    // kMaxPullsPerTarget tries, the step's ranged pulls, a residue pull's re-pull), and the Begin re-picks afresh, so
+    // the cap is pullBusyRetries alone (wow review: else the third retry found the unit's 3 tries spent and left it).
     if ((rangedPullOrder || bodyPullOrder) && answer.compare(0, 13, "tank-casting:") == 0 &&
         r.pullBusyRetries < kPullBusyRetries)
     {
         ++r.pullBusyRetries;
+        std::uint64_t const guid = std::strtoull(order.c_str() + (rangedPullOrder ? 9 : 5), nullptr, 10);
+        auto const tried = r.pullTries.find(guid);
+        if (tried != r.pullTries.end() && tried->second > 0)
+            --tried->second;
+        if (rangedPullOrder && r.pulls > 0)
+            --r.pulls;
+        if (r.residuePullGuid == guid)
+        {
+            r.residuePullGuid = 0;
+            if (r.packRepulls > 0)
+                --r.packRepulls;
+        }
+        r.pullGuid = 0;
+        r.bodyPullOrder.clear();
         EnterPhase(r, Phase::Begin);
         r.note = "pull refused (" + answer + "): sent again (" + std::to_string(r.pullBusyRetries) + " of " +
             std::to_string(kPullBusyRetries) + ")";

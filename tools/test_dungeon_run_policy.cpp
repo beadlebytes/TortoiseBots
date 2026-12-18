@@ -7605,14 +7605,23 @@ static void TestRefusedPullOnlyForInvalidTarget()
     CHECK(i.state == State::Running && i.unreachable.count(7) && i.note.find("left out") != std::string::npos);
     // A tank mid-cast (Deadmines 2026-12-17 G3 step 2): sent again kPullBusyRetries times a step, never left out;
     // then the pause as before. The count starts over at the next step.
+    // Ticked (wow review): each refusal undoes the send's counts, so the same pull goes out again every time and
+    // the unit's kMaxPullsPerTarget tries are never spent by refusals.
+    char const* casting = "tank-casting: The tank was casting and could not start moving for the pull.";
     Run c = Start(&plan);
+    Facts cf = Party(0);
+    cf.units = {Unit(7, 1, 10)};
+    CHECK(Tick(c, cf) == "pullback 7");
     for (std::uint32_t k = 1; k <= kPullBusyRetries; ++k)
     {
-        OrderRefused(c, "pullback 7", "tank-casting: The tank was casting and could not start moving for the pull.");
+        OrderRefused(c, "pullback 7", casting);
         CHECK(c.state == State::Running && !c.unreachable.count(7) && c.pullBusyRetries == k &&
             c.note.find("sent again") != std::string::npos);
+        CHECK(c.pullTries[7] == 0 && c.pulls == 0);
+        CHECK(Tick(c, cf) == "pullback 7");
     }
-    OrderRefused(c, "pullback 7", "tank-casting: The tank was casting and could not start moving for the pull.");
+    CHECK(!c.unreachable.count(7) && c.pullTries[7] == 1 && c.pulls == 1);
+    OrderRefused(c, "pullback 7", casting);
     CHECK(c.state == State::Paused && !c.unreachable.count(7));
     Run n = Start(&plan);
     n.pullBusyRetries = 2;
