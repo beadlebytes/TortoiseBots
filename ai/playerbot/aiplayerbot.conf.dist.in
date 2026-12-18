@@ -4118,6 +4118,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # count since the last line. 0: as before.
 # AiPlayerbot.RouteEndInAirSkip = 0
 
+# Attackers combat gate first (T4c 3, read at load). 1: when a bot builds its attackers list, an NPC that is not
+# fighting the group member being checked (nor the bot's pull, explicit attack or rti target) is refused before the
+# possible-target checks (visibility, free attack), which it would fail anyway at the end. Same list, less work:
+# R119's "attackers validate" was 10% of bot self time. BOTPROF counts "count attackers gate first refused". 0: as
+# before.
+# AiPlayerbot.AttackersCombatGateFirst = 0
+
 # Value cache refresh (performance experiment, off by default).
 # A cached AI value with a check interval of N seconds has always refreshed
 # every N/2 seconds (whole seconds, rounded down), so it recalculates about

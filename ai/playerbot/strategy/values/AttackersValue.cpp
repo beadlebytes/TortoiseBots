@@ -1,6 +1,9 @@
 
 #include "playerbot/playerbot.h"
 #include "AttackersValue.h"
+#include <atomic>
+#include <chrono>
+#include <cstdint>
 #include "playerbot/TurnProfile.h"
 #include "PossibleTargetsValue.h"
 #include "EnemyPlayerValue.h"
@@ -14,6 +17,50 @@
 
 using namespace ai;
 using namespace MaNGOS;
+
+namespace
+{
+// T4c 3: AiPlayerbot.AttackersCombatGateFirst (default 0), read once (restart to change it). R119 BOTPROF: "attackers
+// validate" was 10% of bot self time (2.5M calls, 28 us): every bot validates every hostile in sight range once per
+// group member, and an idle mob costs the full possible-target check (visibility, free attack) before the combat gate
+// refuses it. 1: IsValid asks an NPC's combat gate (fighting the member, the owner's explicit attack target, or the
+// member's rti target) first; a refusal there is the same false the gate gave at the end, so the list is unchanged.
+bool AttackersCombatGateFirstOn()
+{
+    static bool const on = []
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("AttackersCombatGateFirst"))
+            if (entry.first == "AiPlayerbot.AttackersCombatGateFirst")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.AttackersCombatGateFirst", "0");
+        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.AttackersCombatGateFirst: %s (T4c 3, read at load: an NPC "
+            "not fighting the member is refused before the possible-target checks; BOTPROF \"count attackers gate first "
+            "refused\")", v ? "on" : "off");
+        return v;
+    }();
+    return on;
+}
+
+// The sampled proof (planner): 1 in kGateFirstSampleEvery refusals by the gate also runs IsValid in the old order (the
+// gate at the end) and compares. Only a refusal can differ: a target the gate lets through goes on to the old checks
+// in the old order. A mismatch logs once a minute at most.
+constexpr std::uint32_t kGateFirstSampleEvery = 1000;
+
+bool& GateFirstSuppressed()
+{
+    thread_local bool suppressed = false; // set while the sample runs the old order
+    return suppressed;
+}
+
+bool GateFirstSampleDue()
+{
+    thread_local std::uint32_t refusals = 0;
+    return ++refusals % kGateFirstSampleEvery == 0;
+}
+}
 
 std::list<ObjectGuid> AttackersValue::Calculate()
 {
@@ -435,6 +482,55 @@ bool AttackersValue::IsValid(Unit* target, Player* player, Player* owner, bool c
         if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(playerToCheckAgainst))
             explicitAttackTarget = ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target")->Get() == target->getObjectGuid();
     }
+
+    // The NPC branch's combat gate below: true when it refuses the target (not fighting `player` or its pet, not the
+    // owner's pull or explicit attack target, not `player`'s rti target).
+    auto const npcCombatGateRefuses = [&]()
+    {
+        if (!checkInCombat || explicitAttackTarget || InCombat(target, player, (player == owner)))
+            return false;
+        if (PlayerbotAIStorage::Instance().GetAI(player) && !PlayerbotAIStorage::Instance().GetAI(player)->HasActivePlayerMaster())
+        {
+            Unit* rtiTarget = PAI_VALUE(Unit*, "rti target");
+            if (target == rtiTarget)
+                return false;
+        }
+        return true;
+    };
+
+    // T4c 3 (AttackersCombatGateFirst): the gate first for an NPC on the checker's map. Every check it skips is a
+    // plain test that only refuses, so the answer is the same; an idle mob no longer pays the visibility check.
+    bool npcGateAsked = false;
+    if (target && !dynamic_cast<Player*>(target) && target->IsInWorld() &&
+        target->GetMapId() == playerToCheckAgainst->GetMapId() && !GateFirstSuppressed() && AttackersCombatGateFirstOn())
+    {
+        npcGateAsked = true;
+        if (npcCombatGateRefuses())
+        {
+            static uint16_t profGateSlot = 0;
+            if (ai::turnprof::Active())
+                ai::turnprof::AddCount(profGateSlot, "count attackers gate first refused", 1);
+            if (GateFirstSampleDue())
+            {
+                GateFirstSuppressed() = true;
+                bool const oldAnswer = IsValid(target, player, owner, checkInCombat, validatePossibleTarget);
+                GateFirstSuppressed() = false;
+                if (oldAnswer)
+                {
+                    static std::atomic<std::uint64_t> lastMismatchUs{0};
+                    std::uint64_t const nowUs = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+                    std::uint64_t last = lastMismatchUs.load(std::memory_order_relaxed);
+                    if ((!last || nowUs - last >= 60000000ull) &&
+                        lastMismatchUs.compare_exchange_strong(last, nowUs, std::memory_order_relaxed))
+                        sLog.outString("TortoiseBots: attackers gate-first mismatch: %s %u old=valid new=refused (member %s)",
+                            playerToCheckAgainst->GetName(), target->GetEntry(), player ? player->GetName() : "-");
+                }
+            }
+            return false;
+        }
+    }
+
     // Validate possible target
     if (validatePossibleTarget && !PossibleTargetsValue::IsValid(target, playerToCheckAgainst))
     {
@@ -531,20 +627,10 @@ bool AttackersValue::IsValid(Unit* target, Player* player, Player* owner, bool c
             return false;
         }
 
-        // If the target is not fighting the player (and if the owner bot is not pulling the target)
-        if (checkInCombat && !explicitAttackTarget && !InCombat(target, player, (player == owner)))
-        {
-            bool isRtiTarget = false;
-            if (PlayerbotAIStorage::Instance().GetAI(player) && !PlayerbotAIStorage::Instance().GetAI(player)->HasActivePlayerMaster())
-            {
-                Unit* rtiTarget = PAI_VALUE(Unit*, "rti target");
-                if (target == rtiTarget)
-                    isRtiTarget = true;
-            }
-
-            if(!isRtiTarget)
-                return false;
-        }
+        // If the target is not fighting the player (and if the owner bot is not pulling the target); already asked
+        // above when AttackersCombatGateFirst is on.
+        if (!npcGateAsked && npcCombatGateRefuses())
+            return false;
 
         // If the target is a player's pet and in a PvP prohibited zone
         if (target->getObjectGuid().IsPet() && inPvPProhibitedZone)
