@@ -88,7 +88,7 @@ class CharmYieldWiring(unittest.TestCase):
         hold = body(PLAYERBOT_AI_CPP, "void PlayerbotAI::UpdateCharmedAllyPetHold()")
         self.assertIn("CharmedAllyParksPet(sPlayerbotAIConfig.dungeonRunCharmYield, charmedAllyUp)", hold)
         self.assertIn("for (Player* member : LiveGroupMembers(bot->GetGroup()))", hold)
-        self.assertIn("MemberHoldsPetHold(member->IsAlive(), member->IsInWorld(), member->GetMap() == bot->GetMap(),", hold)
+        self.assertIn("MemberHoldsPetHold(member->IsAlive(), member->IsInWorld(), SameMapNoAssert(member, bot),", hold)
         # The bot itself counts (Codex t1105c): its own charm parks its own pet and guardians, no `member == bot` skip.
         self.assertIn("ObjectGuid const ownCharmer = bot->GetCharmerGuid();", hold)
         self.assertIn("MemberHoldsPetHold(bot->IsAlive(), bot->IsInWorld(), true, !ownCharmer.IsEmpty(),", hold)
