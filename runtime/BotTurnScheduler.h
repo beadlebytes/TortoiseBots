@@ -178,18 +178,41 @@ struct DueTurn
     // BOTINST only, never read by the ordering: the dungeon copy the bot is in
     // (map id << 32 | instance id), 0 = not in one or the profile is off.
     uint64_t instanceKey = 0;
+    // AiPlayerbot.PoolRunBotsFirst: bound to an active dungeon run (running or
+    // paused) this pass. Served right after the near-player bots.
+    bool runBound = false;
 };
+
+// PoolRunBotsFirst's starvation guard: a bot not in a run that has waited this
+// long joins the run bots' class, so a run-heavy pass never starves the rest.
+constexpr uint32_t kRunFirstStarveMs = 5000;
+
+// The run-first class of a due turn: bound to a run, or starved past the guard.
+inline bool RunFirstClass(DueTurn const& turn, uint32_t nowMs)
+{
+    return turn.runBound || static_cast<uint32_t>(nowMs - turn.dueMs) >= kRunFirstStarveMs;
+}
 
 // Order due turns with player-visible bots first, then most overdue relative
 // to tolerance: (now - due) / maxWait, compared by cross-multiplication so no
 // floats. Ties go to the more urgent situation, then the lower guid
 // (deterministic). Distant bots keep today's order inside their group.
-inline void OrderDueTurns(std::vector<DueTurn>& due, uint32_t nowMs)
+// runFirst (AiPlayerbot.PoolRunBotsFirst): after the near-player bots, the
+// run-first class (RunFirstClass) goes before the rest; ordering only, no bot
+// gets a longer turn. Off: today's order exactly.
+inline void OrderDueTurns(std::vector<DueTurn>& due, uint32_t nowMs, bool runFirst = false)
 {
-    std::sort(due.begin(), due.end(), [nowMs](DueTurn const& a, DueTurn const& b)
+    std::sort(due.begin(), due.end(), [nowMs, runFirst](DueTurn const& a, DueTurn const& b)
     {
         if (a.nearPlayer != b.nearPlayer)
             return a.nearPlayer > b.nearPlayer;
+        if (runFirst)
+        {
+            bool const runA = RunFirstClass(a, nowMs);
+            bool const runB = RunFirstClass(b, nowMs);
+            if (runA != runB)
+                return runA;
+        }
         uint64_t const lateA = static_cast<uint32_t>(nowMs - a.dueMs);
         uint64_t const lateB = static_cast<uint32_t>(nowMs - b.dueMs);
         uint64_t const scoreA = lateA * TurnMaxWaitMs(b.situation);

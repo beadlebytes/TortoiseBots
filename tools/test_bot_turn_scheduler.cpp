@@ -212,6 +212,44 @@ static void TestNearPlayerRunsFirstWithoutStarving()
     CHECK(due[3].guidLow == 2);
 }
 
+// AiPlayerbot.PoolRunBotsFirst (R100: 1000 pool bots, run leaders' turns
+// seconds late behind idle bots): run-bound bots go right after the near-player
+// bots; a bot not in a run that has waited kRunFirstStarveMs joins them; off,
+// today's order exactly.
+static void TestRunBotsFirst()
+{
+    uint32_t const now = 50000;
+    auto make = [&]()
+    {
+        std::vector<DueTurn> due = {
+            {1, now - 3000, TurnSituation::Normal, false}, // idle, very late
+            {2, now - 100, TurnSituation::Normal, false},  // run bot, just late
+            {3, now - 200, TurnSituation::Combat, true},   // near a player
+            {4, now - kRunFirstStarveMs, TurnSituation::Normal, false}, // idle, starved
+            {5, now - 50, TurnSituation::Combat, false},   // run bot in combat
+        };
+        due[1].runBound = true;
+        due[4].runBound = true;
+        return due;
+    };
+    std::vector<DueTurn> on = make();
+    OrderDueTurns(on, now, true);
+    CHECK(on[0].guidLow == 3); // near-player first still
+    // Then the run-first class by today's score: 4 (5000/3000), 2 (100/3000), 5 (50/400 ranks above 2).
+    CHECK(on[1].guidLow == 4);
+    CHECK(on[2].guidLow == 5);
+    CHECK(on[3].guidLow == 2);
+    CHECK(on[4].guidLow == 1);
+
+    std::vector<DueTurn> off = make();
+    std::vector<DueTurn> plain = make();
+    OrderDueTurns(off, now, false);
+    OrderDueTurns(plain, now);
+    for (std::size_t i = 0; i < off.size(); ++i)
+        CHECK(off[i].guidLow == plain[i].guidLow);
+    CHECK(off[1].guidLow == 4 && off[2].guidLow == 1); // the idle late bot goes before the run bots when off
+}
+
 static void TestArrivalMakesDueAtOnce()
 {
     // Only the walk-to-WORK edge wakes the bot: failed moves (still en
@@ -407,6 +445,7 @@ static void TestOverloadedPoolStarvesNobody()
 
 int main()
 {
+    TestRunBotsFirst();
     TestNextDueCapsTheAiDelay();
     TestAiCombatCountsAsCombat();
     TestDueSurvivesClockWrap();

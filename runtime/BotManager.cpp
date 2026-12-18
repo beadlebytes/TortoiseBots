@@ -73,8 +73,50 @@
 #include <chrono>
 #include <ctime>
 #include "MapNoAssert.h"
+#include "RunReleaseHold.h"
 
 namespace TortoiseBots {
+
+namespace {
+// AiPlayerbot.PoolRunBotsFirst (default 0): bots bound to an active dungeon run
+// go first in the pool's turn queue (BotTurnScheduler.h OrderDueTurns). Read
+// like the run leader's switches (FindConfigEntries, else sConfig; no
+// PlayerbotAIConfig member), again every 10 s so a conf reload takes.
+bool PoolRunBotsFirstOn()
+{
+    static uint32_t readAt = 0;
+    static bool on = false;
+    uint32_t const now = WorldTimer::getMSTime();
+    if (readAt && WorldTimer::getMSTimeDiff(readAt, now) < 10000)
+        return on;
+    readAt = now ? now : 1;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("PoolRunBotsFirst"))
+        if (entry.first == "AiPlayerbot.PoolRunBotsFirst")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.PoolRunBotsFirst", "0");
+    bool const next = !value.empty() && std::atoi(value.c_str()) != 0;
+    static bool logged = false;
+    if (!logged || next != on)
+        TB_LOG_BASIC("TortoiseBots: pool run bots first: %s", next ? "on (run-bound bots go first in the turn queue)" : "off");
+    logged = true;
+    on = next;
+    return on;
+}
+
+// BOTPERF runFirst window (only counted with the switch on): run-bound turns
+// served and their lateness, run-bound due turns the budget left unserved.
+struct RunFirstPerf
+{
+    uint32_t served = 0;
+    uint64_t lateMsSum = 0;
+    uint32_t lateMsMax = 0;
+    uint32_t unserved = 0;
+    uint32_t starvedServed = 0;
+};
+RunFirstPerf s_runFirstPerf;
+} // namespace
 
 namespace {
 // Upper bound on the elapsed time one AI update may consume; a bot parked
@@ -2759,6 +2801,7 @@ void BotManager::UpdateBots(uint32_t diff)
 
 
     uint32_t const turnNowMs = WorldTimer::getMSTime();
+    bool const runFirst = PoolRunBotsFirstOn();
     uint32_t passiveBots = 0;
     uint32_t cruisingBots = 0;
     m_dueTurns.clear();
@@ -2818,9 +2861,12 @@ void BotManager::UpdateBots(uint32_t diff)
         {
             bool const nearNow = BotNearRealPlayer(poolBot, nearSq);
             m_dueTurns.push_back({guidLow, entry.turnDueMs, situation, nearYd > 0.0f && nearNow, nearNow, instanceKey});
+            // Asked only with the switch on: one group lookup (RunSlotOf) per due bot.
+            if (runFirst && poolBot && poolBot->IsInWorld())
+                m_dueTurns.back().runBound = RunReleaseHold::HeldByRun(poolBot);
         }
     }
-    OrderDueTurns(m_dueTurns, turnNowMs);
+    OrderDueTurns(m_dueTurns, turnNowMs, runFirst);
 
     auto const nowUs = []()
     {
@@ -2858,6 +2904,17 @@ void BotManager::UpdateBots(uint32_t diff)
         else if (turn.situation == TurnSituation::Passive)
             ++m_perfPassiveTurns;
         (turn.nearForStats ? m_perfWaitNear : m_perfWaitFar).Add(lateMs);
+        if (runFirst)
+        {
+            if (turn.runBound)
+            {
+                ++s_runFirstPerf.served;
+                s_runFirstPerf.lateMsSum += lateMs;
+                s_runFirstPerf.lateMsMax = std::max(s_runFirstPerf.lateMsMax, lateMs);
+            }
+            else if (lateMs >= kRunFirstStarveMs)
+                ++s_runFirstPerf.starvedServed;
+        }
         if (turn.instanceKey)
         {
             // BOTINST: this turn's whole cost, on the dungeon copy's account.
@@ -2886,6 +2943,8 @@ void BotManager::UpdateBots(uint32_t diff)
         ++m_perfUnservedSum;
         if (waiting.nearForStats)
             ++m_perfNearUnservedSum;
+        if (runFirst && waiting.runBound)
+            ++s_runFirstPerf.unserved;
         m_perfUnservedLateMsMax = std::max(m_perfUnservedLateMsMax, static_cast<uint32_t>(turnNowMs - waiting.dueMs));
     }
     ai::turnprof::End();
@@ -2999,6 +3058,13 @@ void BotManager::UpdateBots(uint32_t diff)
                 static_cast<unsigned long long>(think.ran ? think.runUsSum / think.ran : 0),
                 static_cast<unsigned long long>(think.runUsMax));
         }
+        if (runFirst)
+            TB_LOG_BASIC("TortoiseBots: BOTPERF runFirst runTurns=%u runLateAvgMs=%u runLateMaxMs=%u runUnserved=%u "
+                "starvedServed=%u",
+                s_runFirstPerf.served,
+                s_runFirstPerf.served ? static_cast<uint32_t>(s_runFirstPerf.lateMsSum / s_runFirstPerf.served) : 0u,
+                s_runFirstPerf.lateMsMax, s_runFirstPerf.unserved, s_runFirstPerf.starvedServed);
+        s_runFirstPerf = RunFirstPerf();
         m_perfPassUsSum = 0;
         m_perfPassUsMax = 0;
         m_perfPassCount = 0;

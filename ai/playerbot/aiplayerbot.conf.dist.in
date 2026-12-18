@@ -4002,6 +4002,14 @@ AiPlayerbot.PoolBudgetWhenTickOverMs = 0
 AiPlayerbot.CombatTickBudgetUs = 15000
 AiPlayerbot.TargetWorldTickMs = 100
 
+# Run bots first (R100: with 1000 pool bots, run leaders' AI turns waited
+# seconds behind idle bots). 1: bots bound to an active dungeon run (running or
+# paused) go right after the near-player bots in the pool's turn queue; a bot
+# not in a run that has waited 5 s joins them, so none starves. Ordering only:
+# no bot gets a longer turn. One "BOTPERF runFirst" line per BOTPERF window.
+# 0: today's order.
+# AiPlayerbot.PoolRunBotsFirst = 0
+
 # Value cache refresh (performance experiment, off by default).
 # A cached AI value with a check interval of N seconds has always refreshed
 # every N/2 seconds (whole seconds, rounded down), so it recalculates about
