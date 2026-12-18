@@ -1095,7 +1095,9 @@ namespace
             uint32 const lateMs = BotManager::Instance().PoolTurnLateMs(test.bot, now);
             if (lateMs > kCheckEveryMs && sinceCheck)
             {
-                uint32 const skip = std::min(sinceCheck, lateMs - kCheckEveryMs);
+                // At most the time allowed in all, so a bot that is never served still times out (wow review).
+                uint32 const room = test.allowedMs > test.unservedMs ? test.allowedMs - test.unservedMs : 0;
+                uint32 const skip = std::min({ sinceCheck, lateMs - kCheckEveryMs, room });
                 test.unservedMs += skip;
                 test.markMs += skip;
                 test.startedMs += skip;
