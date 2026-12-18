@@ -203,7 +203,10 @@ void BotOrderService::StepEntry(Entry& e, uint32_t diff, uint32_t& kitBudget)
     }
     if (e.step == Step::WaitFinish)
     {
-        Finish(e, ready ? bot : nullptr, e.stepMs >= kStepTimeoutMs);
+        bool const timedOut = e.stepMs >= kStepTimeoutMs;
+        if (!ready && !timedOut)
+            return; // a moment out of the world: the played-time check waits for it
+        Finish(e, ready ? bot : nullptr, timedOut);
         return;
     }
     // WaitPlace: on the order's map and the move done.
