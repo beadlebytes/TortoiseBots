@@ -76,6 +76,27 @@ static void TestWedgeRings()
 // Every formation's spot goes through the same ground rule: a point over a
 // drop of more than four yards (the measured ledge cases are 8+ yd) is
 // refused, a step of up to four yards is not.
+// T4c 2b: a slot far off its leader's height snaps to a floor near the leader, or falls back to the leader.
+static void TestFollowSlotFloor()
+{
+    // R119: the leader on Rhahk'Zor's floor (54.4), the slot on the outdoor terrain (302.2).
+    CHECK(ai::FollowSlotFarFromLeader(54.4f, 302.2f));
+    CHECK(ai::PlanFollowSlotFloor(54.4f, 302.2f, 302.2f) == ai::FollowSlotFloor::Leader); // only the far terrain found
+    CHECK(ai::PlanFollowSlotFloor(54.4f, 302.2f, 53.0f) == ai::FollowSlotFloor::Snap);    // a floor near the leader
+    CHECK(ai::PlanFollowSlotFloor(54.4f, 302.2f, -100000.0f) == ai::FollowSlotFloor::Leader); // no floor at all
+    CHECK(ai::PlanFollowSlotFloor(54.4f, 302.2f, 20.0f) == ai::FollowSlotFloor::Leader);  // a floor far below
+    CHECK(ai::PlanFollowSlotFloor(54.4f, 302.2f, std::nanf("")) == ai::FollowSlotFloor::Leader);
+    // A slot under the leader too (terrain fallback below a bridge).
+    CHECK(ai::PlanFollowSlotFloor(54.4f, 20.0f, 55.0f) == ai::FollowSlotFloor::Snap);
+    // Normal slots: within 10 yd of the leader, kept whatever the floor read says.
+    CHECK(ai::PlanFollowSlotFloor(54.4f, 55.0f, -100000.0f) == ai::FollowSlotFloor::Keep);
+    CHECK(ai::PlanFollowSlotFloor(54.0f, 64.0f, 302.2f) == ai::FollowSlotFloor::Keep);  // exactly 10 yd up
+    CHECK(ai::PlanFollowSlotFloor(54.0f, 44.0f, 302.2f) == ai::FollowSlotFloor::Keep);  // exactly 10 yd down
+    CHECK(ai::PlanFollowSlotFloor(54.0f, 64.5f, 302.2f) == ai::FollowSlotFloor::Leader);
+    CHECK(ai::PlanFollowSlotFloor(std::nanf(""), 302.2f, 54.0f) == ai::FollowSlotFloor::Keep);
+    CHECK(ai::PlanFollowSlotFloor(54.0f, std::nanf(""), 54.0f) == ai::FollowSlotFloor::Keep);
+}
+
 static void TestDropRejected()
 {
     CHECK(ai::FollowSpotGroundRejected(10.0f, 2.0f));   // 8 yd drop: the ledge
@@ -189,6 +210,7 @@ int main()
     TestWedgeNeverInFront();
     TestWedgeRings();
     TestDropRejected();
+    TestFollowSlotFloor();
     TestFarFollowerWalksTheTrail();
     TestTrailRecording();
     std::printf("ok %d checks\n", checks);

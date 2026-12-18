@@ -41,4 +41,45 @@ namespace ai
             return false;
         return groundZ < leadZ - kFollowSpotMaxGroundDropYd;
     }
+
+    // T4c 2b (AiPlayerbot.FormationSlotFloorCheck): a dungeon formation slot far above or below its leader. Without the
+    // raid wedge (the live conf) the chaos formation takes the slot's height from UpdateAllowedPositionZ; a slot point
+    // outside the cave walls has no vmap floor under it, and the core then falls back to the terrain height map, the
+    // outdoor land above the instance (R119 Deadmines: a slot at z 302 over Rhahk'Zor's floor at 54, so formation
+    // station walked five failed route ends of 35-55 ms each). The decision:
+    //   Keep:   the slot is within the window of the leader's height (every normal slot; no floor read is needed);
+    //   Snap:   the floor read under the slot from the leader's height is within the window: the slot goes there;
+    //   Leader: neither: the slot is the leader's own spot.
+    // `groundZ` is Map::GetHeight at the slot's x, y from leadZ + kFollowSpotStairHeadroomYd; with vmap.enableHeight it
+    // searches without limit, so it may return a floor far away, which the window refuses. NaN keeps the slot.
+    constexpr float kFollowSlotFloorWindowYd = 10.0f;
+
+    enum class FollowSlotFloor
+    {
+        Keep,
+        Snap,
+        Leader,
+    };
+
+    inline bool FollowSlotFarFromLeader(float leadZ, float slotZ, float windowYd = kFollowSlotFloorWindowYd)
+    {
+        if (leadZ != leadZ || slotZ != slotZ)
+            return false;
+        float const gap = slotZ > leadZ ? slotZ - leadZ : leadZ - slotZ;
+        return gap > windowYd;
+    }
+
+    inline FollowSlotFloor PlanFollowSlotFloor(float leadZ, float slotZ, float groundZ,
+        float windowYd = kFollowSlotFloorWindowYd)
+    {
+        if (!FollowSlotFarFromLeader(leadZ, slotZ, windowYd))
+            return FollowSlotFloor::Keep;
+        if (groundZ == groundZ && groundZ > -100000.0f)
+        {
+            float const gap = groundZ > leadZ ? groundZ - leadZ : leadZ - groundZ;
+            if (gap <= windowYd)
+                return FollowSlotFloor::Snap;
+        }
+        return FollowSlotFloor::Leader;
+    }
 }

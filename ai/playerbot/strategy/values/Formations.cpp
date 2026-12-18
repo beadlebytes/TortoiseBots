@@ -6,6 +6,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/FollowSpotSafetyPolicy.h"
+#include "playerbot/SlowTurnNote.h"
 #include "playerbot/RaidFollowWedgePolicy.h"
 #include "Arrow.h"
 #include "../../../../runtime/BotManager.h"
@@ -141,6 +142,31 @@ WorldLocation FollowFormation::GetLocation()
     return WorldLocation(bot->GetMapId(), x, y, z);
 }
 
+namespace
+{
+// T4c 2b: AiPlayerbot.FormationSlotFloorCheck (default 0), read once (restart to change it). 1: a dungeon slot more than
+// kFollowSlotFloorWindowYd off its leader's height snaps to a floor near the leader, else it is the leader's spot
+// (PlanFollowSlotFloor, FollowSpotSafetyPolicy.h).
+bool FormationSlotFloorCheckOn()
+{
+    static bool const on = []
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("FormationSlotFloorCheck"))
+            if (entry.first == "AiPlayerbot.FormationSlotFloorCheck")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.FormationSlotFloorCheck", "0");
+        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.FormationSlotFloorCheck: %s (T4c 2b, read at load: a dungeon "
+            "formation slot more than %.0f yd off its leader's height snaps to a floor near the leader, else the "
+            "leader's spot)", v ? "on" : "off", ai::kFollowSlotFloorWindowYd);
+        return v;
+    }();
+    return on;
+}
+}
+
 WorldLocation MoveAheadFormation::GetLocation()
 {
     Unit* followTarget = AI_VALUE(Unit*, "follow target");
@@ -148,6 +174,40 @@ WorldLocation MoveAheadFormation::GetLocation()
         return WorldLocation();
 
     WorldLocation loc = GetLocationInternal();
+
+    // T4c 2b: a slot far off the leader's height (the terrain fallback above an underground dungeon) is snapped to a
+    // floor near the leader, or is the leader's spot. Only a far slot pays the floor read.
+    float const leadZ = followTarget->GetPositionZ();
+    if (!Formation::IsNullLocation(loc) && loc.mapId == followTarget->GetMapId() &&
+        ai::FollowSlotFarFromLeader(leadZ, loc.z) && FormationSlotFloorCheckOn())
+    {
+        Map* const map = followTarget->FindMap();
+        float const fromZ = leadZ + kStairSearchHeadroom;
+        if (map && map->IsDungeon() && MaNGOS::IsValidMapCoord(loc.x, loc.y, fromZ))
+        {
+            float const ground = map->GetHeight(loc.x, loc.y, fromZ);
+            ai::FollowSlotFloor const plan = ai::PlanFollowSlotFloor(leadZ, loc.z, ground);
+            if (plan != ai::FollowSlotFloor::Keep)
+            {
+                float const slotX = loc.x, slotY = loc.y, slotZ = loc.z;
+                if (plan == ai::FollowSlotFloor::Snap)
+                    loc.z = ground;
+                else
+                    loc = WorldLocation(followTarget->GetMapId(), followTarget->GetPositionX(),
+                        followTarget->GetPositionY(), leadZ);
+                static std::atomic<std::uint32_t> inAirSince{0};
+                static std::atomic<std::uint64_t> lastInAirUs{0};
+                std::uint32_t const since = inAirSince.fetch_add(1, std::memory_order_relaxed) + 1;
+                if (ai::slowturn::LineDue(lastInAirUs, ai::slowturn::NowUs()))
+                {
+                    inAirSince.fetch_sub(since, std::memory_order_relaxed);
+                    sLog.outString("TortoiseBots: formation slot in air: %s map %u slot=%.1f,%.1f,%.1f leader z %.1f -> %s "
+                        "(%s formation, %u since the last line)", bot->GetName(), loc.mapId, slotX, slotY, slotZ, leadZ,
+                        plan == ai::FollowSlotFloor::Snap ? "floor" : "leader", getName().c_str(), since);
+                }
+            }
+        }
+    }
 
     return loc;
 

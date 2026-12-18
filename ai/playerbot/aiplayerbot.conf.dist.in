@@ -4118,6 +4118,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # count since the last line. 0: as before.
 # AiPlayerbot.RouteEndInAirSkip = 0
 
+# Formation slot floor check (T4c 2b, read at load). 1: in a dungeon, a formation slot more than 10 yd above or below
+# its leader (the chaos formation without the raid wedge takes the outdoor terrain height when the slot point is
+# outside the cave walls: R119's slot at z 302 over a floor at 54) snaps to a floor within 10 yd of the leader's
+# height, else it is the leader's own spot. Logs "TortoiseBots: formation slot in air: <bot> map <id> slot=<x,y,z>
+# leader z <z> -> floor|leader" at most once a second, with the count since the last line. 0: as before.
+# AiPlayerbot.FormationSlotFloorCheck = 0
+
 # Attackers combat gate first (T4c 3, read at load). 1: when a bot builds its attackers list, an NPC that is not
 # fighting the group member being checked (nor the bot's pull, explicit attack or rti target) is refused before the
 # possible-target checks (visibility, free attack), which it would fail anyway at the end. Same list, less work:
