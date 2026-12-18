@@ -9,6 +9,7 @@
 #include "../runtime/BotActivityLease.h"
 #include "../runtime/RunReleaseHold.h"
 #include "../runtime/DecisionCapture.h"
+#include "../runtime/PeelReactionPolicy.h"
 #include "../runtime/HireLifecycle.h"
 #include "../runtime/ClaimLifecycle.h"
 #include "../runtime/AltBotPolicy.h"
@@ -288,6 +289,8 @@ struct DungeonRunSlot
         uint32 seenMs = 0;
     };
     mutable std::unordered_map<uint64, KillFirstSpan> killFirstSeen;
+    // The PeelReaction measurement (PeelReactionPolicy.h): the open spans of mobs on the healer or cloth.
+    TortoiseBots::PeelReaction::Tracker peel;
     // A player-led run (`.bot run start ... player`, PlayerLedPolicy.h): its own state beside the run.
     TortoiseBots::PlayerLed::State playerLed;
     // A system run paused by L6 (SystemRun::DecideJoinStep).
@@ -14023,6 +14026,46 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
             if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(linkedLead))
                 for (TortoiseBots::DungeonRun::Run::LinkedEvent const& event : linkedEvents)
                     sPlayerbotAIConfig.logEvent(ai, "BossTacticsLinkedDeath", event.kind, event.detail);
+    // PeelReaction (PeelReactionPolicy.h): how long a mob on the healer or a cloth damage dealer stays there before a
+    // tank has it. A measurement only, read while bot_events.csv is on; one row per closed span, from the lead bot.
+    if (sPlayerbotAIConfig.hasLog("bot_events.csv"))
+    {
+        std::vector<TortoiseBots::PeelReaction::Sample> peelSamples;
+        for (Player* bot : bots)
+        {
+            if (!bot || !bot->IsAlive() || !bot->IsInWorld())
+                continue;
+            bool const healer = PlayerbotAI::IsHeal(bot);
+            bool const tank = bot == lead || PlayerbotAI::IsTank(bot);
+            uint8 const cls = bot->GetClass();
+            bool const cloth = !healer && !tank && (cls == CLASS_MAGE || cls == CLASS_WARLOCK || cls == CLASS_PRIEST);
+            for (Unit* attacker : bot->GetAttackers())
+            {
+                if (!attacker || !attacker->IsAlive() || attacker->IsPlayer() || attacker->GetVictim() != bot)
+                    continue;
+                TortoiseBots::PeelReaction::Sample sample;
+                sample.mob = attacker->GetObjectGuid().GetRawValue();
+                sample.entry = attacker->GetEntry();
+                sample.victim = bot->GetName();
+                sample.onHealer = healer;
+                sample.onCloth = cloth;
+                sample.onTank = tank;
+                sample.victimHpPct = bot->GetHealthPercent();
+                peelSamples.push_back(sample);
+            }
+        }
+        std::vector<TortoiseBots::PeelReaction::Event> peelEvents;
+        TortoiseBots::PeelReaction::Update(slot.peel, peelSamples, dt, peelEvents);
+        if (!peelEvents.empty())
+            if (Player* peelLead = FindCharacter(binding->leadGuid))
+                if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(peelLead))
+                    for (TortoiseBots::PeelReaction::Event const& event : peelEvents)
+                        sPlayerbotAIConfig.logEvent(ai, "PeelReaction", TortoiseBots::PeelReaction::OutcomeName(event.outcome),
+                            TortoiseBots::PeelReaction::Subject(event), std::to_string(event.ms),
+                            TortoiseBots::PeelReaction::Pct(event.hpStart), TortoiseBots::PeelReaction::Pct(event.hpLow));
+    }
+    else
+        slot.peel.open.clear();
     // The lead bot says what the run needs on /s (a door's key, a skipped leg's item), once per event.
     if (std::string const say = TortoiseBots::DungeonRun::TakeSay(slot.run); !say.empty())
         if (Player* sayLead = FindCharacter(binding->leadGuid))
