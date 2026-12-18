@@ -272,12 +272,19 @@ struct SlowTurnGuard
     std::uint64_t startUs;
     SlowTurnGuard(PlayerbotAI* a, bool top) : ai(a), on(top), startUs(top ? slowturn::NowUs() : 0)
     {
-        if (on)
-            slowturn::Current() = slowturn::TurnNote();
+        if (!on)
+            return;
+        slowturn::TurnNote& note = slowturn::Current();
+        if (note.depth == 0)
+            note = slowturn::TurnNote();
+        ++note.depth;
     }
     ~SlowTurnGuard()
     {
         if (!on)
+            return;
+        // Only the outermost turn reports (a reaction engine's turn inside an action is part of it).
+        if (--slowturn::Current().depth != 0)
             return;
         std::uint64_t const nowUs = slowturn::NowUs();
         std::uint64_t const us = nowUs - startUs;
@@ -288,7 +295,7 @@ struct SlowTurnGuard
             return;
         slowturn::TurnNote const& note = slowturn::Current();
         Player* const bot = ai ? ai->GetBot() : nullptr;
-        std::string const action = note.slowAction ? note.slowAction->getName() : std::string("none");
+        std::string const action = note.slowAction.empty() ? std::string("none") : note.slowAction;
         sLog.outString("TortoiseBots: slow turn: %s map %u instance %u: %u ms, slowest action %s %u ms, "
             "end walks %u (%u ms, longest %u ms)",
             bot ? bot->GetName() : "-", bot ? bot->GetMapId() : 0u, bot ? bot->GetInstanceId() : 0u,
@@ -1180,7 +1187,7 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
             if (executeUs > slowNote.slowActionUs)
             {
                 slowNote.slowActionUs = executeUs;
-                slowNote.slowAction = action;
+                slowNote.slowAction = action->getName();
             }
         }
         else

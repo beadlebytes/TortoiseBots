@@ -11,11 +11,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <string>
 
 namespace ai
 {
-class Action;
-
 namespace slowturn
 {
 constexpr std::uint64_t kSlowTurnUs = 200000;
@@ -27,8 +26,9 @@ struct TurnNote
     std::uint32_t endWalks = 0;
     std::uint64_t endWalkUs = 0;
     std::uint64_t endWalkMaxUs = 0;
-    Action* slowAction = nullptr; // read only before the turn ends (actions live in the bot's context)
+    std::string slowAction; // copied on a new maximum: an action may reset the context it lives in
     std::uint64_t slowActionUs = 0;
+    std::uint32_t depth = 0; // top-level turns open (a second engine's turn inside an action keeps the note)
 };
 
 inline TurnNote& Current()
