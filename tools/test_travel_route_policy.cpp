@@ -202,16 +202,22 @@ int main()
 
     {
         float const invalid = -100000.0f;
-        // A dungeon target with no floor under it, for a walker out of water: refused.
-        CHECK(ai::RouteEndHangsInAir(true, true, false, invalid, invalid));
-        CHECK(ai::RouteEndHangsInAir(true, true, false, -200000.0f, invalid));
-        // A floor found under it: the end walks may reach it.
-        CHECK(!ai::RouteEndHangsInAir(true, true, false, 54.4f, invalid));
-        CHECK(!ai::RouteEndHangsInAir(true, true, false, -500.0f, invalid));
+        // R119: the slot 248 yd above Rhahk'Zor's floor (GetHeight's unlimited search finds the floor at ~54): refused.
+        CHECK(ai::RouteEndHangsInAir(true, true, false, 302.2f, 54.4f, invalid));
+        // No floor at all under it: refused.
+        CHECK(ai::RouteEndHangsInAir(true, true, false, 302.2f, invalid, invalid));
+        CHECK(ai::RouteEndHangsInAir(true, true, false, 302.2f, -200000.0f, invalid));
+        // On the floor, a step above it, or at the gap itself: the end walks may reach it.
+        CHECK(!ai::RouteEndHangsInAir(true, true, false, 55.9f, 54.4f, invalid));
+        CHECK(!ai::RouteEndHangsInAir(true, true, false, 54.4f, 54.4f, invalid));
+        CHECK(!ai::RouteEndHangsInAir(true, true, false, 64.0f, 54.0f, invalid));
+        CHECK(ai::RouteEndHangsInAir(true, true, false, 64.5f, 54.4f, invalid));
+        // A floor above the target (GetHeight's terrain fallback): not in the air.
+        CHECK(!ai::RouteEndHangsInAir(true, true, false, 40.0f, 54.4f, invalid));
         // In water (the surface fallback), not a walker, or not a dungeon: left to the end walks.
-        CHECK(!ai::RouteEndHangsInAir(true, true, true, invalid, invalid));
-        CHECK(!ai::RouteEndHangsInAir(true, false, false, invalid, invalid));
-        CHECK(!ai::RouteEndHangsInAir(false, true, false, invalid, invalid));
+        CHECK(!ai::RouteEndHangsInAir(true, true, true, 302.2f, 54.4f, invalid));
+        CHECK(!ai::RouteEndHangsInAir(true, false, false, 302.2f, 54.4f, invalid));
+        CHECK(!ai::RouteEndHangsInAir(false, true, false, 302.2f, 54.4f, invalid));
     }
     std::cout << "  [PASS] Test 8: A dungeon route end that hangs in the air is refused before the end walks\n";
 

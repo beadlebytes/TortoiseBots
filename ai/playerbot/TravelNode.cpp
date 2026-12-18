@@ -2641,7 +2641,8 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
 namespace
 {
 // T4c 2: AiPlayerbot.RouteEndInAirSkip (default 0), read once (restart to change it). 1: a dungeon route whose target
-// hangs in the air is refused before the end walks (RouteEndHangsInAir, TravelRoutePolicy.h).
+// hangs in the air (more than kRouteEndInAirGapYd over the floor under it, or no floor) is refused before the end
+// walks (RouteEndHangsInAir, TravelRoutePolicy.h).
 bool RouteEndInAirSkipOn()
 {
     static bool const on = []
@@ -2654,7 +2655,8 @@ bool RouteEndInAirSkipOn()
             value = sConfig.GetStringDefault("AiPlayerbot.RouteEndInAirSkip", "0");
         bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
         sLog.outString("TortoiseBots: run switch AiPlayerbot.RouteEndInAirSkip: %s (T4c 2, read at load: a dungeon route "
-            "to a target with no floor under it is refused before the end walks)", v ? "on" : "off");
+            "to a target more than %.0f yd over the floor under it is refused before the end walks)", v ? "on" : "off",
+            ai::kRouteEndInAirGapYd);
         return v;
     }();
     return on;
@@ -2690,7 +2692,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
             float const ground = map ? map->GetHeight(endPos.getX(), endPos.getY(), endPos.getZ()) : endPos.getHeight();
             bool const inWater = map ? map->GetTerrain()->IsInWater(endPos.getX(), endPos.getY(), endPos.getZ()) :
                 endPos.isInWater();
-            if (ai::RouteEndHangsInAir(true, true, inWater, ground, INVALID_HEIGHT))
+            if (ai::RouteEndHangsInAir(true, true, inWater, endPos.getZ(), ground, INVALID_HEIGHT))
             {
                 LastRouteFail() = "endinair";
                 {
@@ -2703,10 +2705,15 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                 if (ai::slowturn::LineDue(lastInAirUs, ai::slowturn::NowUs()))
                 {
                     inAirSince.fetch_sub(since, std::memory_order_relaxed);
-                    sLog.outString("TortoiseBots: route end in air: %s map %u: target %.1f %.1f %.1f has no floor within "
-                        "%.0f yd under it and is not in water; route refused before the end walks (%u since the last line)",
+                    char floorText[48];
+                    if (ground > INVALID_HEIGHT)
+                        snprintf(floorText, sizeof(floorText), "%.0f yd over the floor at %.1f", endPos.getZ() - ground, ground);
+                    else
+                        snprintf(floorText, sizeof(floorText), "over no floor");
+                    sLog.outString("TortoiseBots: route end in air: %s map %u: target %.1f %.1f %.1f is %s, not in water; "
+                        "route refused before the end walks (%u since the last line)",
                         unit ? unit->GetName() : "-", endPos.getMapId(), endPos.getX(), endPos.getY(), endPos.getZ(),
-                        DEFAULT_HEIGHT_SEARCH, since);
+                        floorText, since);
                 }
                 return TravelNodeRoute();
             }
