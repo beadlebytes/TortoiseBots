@@ -194,6 +194,17 @@ namespace ai
         { 0, 1530.0f, 250.0f, 400.0f, -15.0f, true, kUndercityLifts, 3 },
     };
 
+    // A ride that ends with the bot no longer at its car (a hearth, a rescue, the walk test's
+    // teleport or any same-map move cut it short) is only forgotten: putting the bot back on the
+    // car's level from wherever it now stands pulled walkers from Darkshore to Freewind and from
+    // Deadwind Pass to Undercity (1000-bot load test, 2026-12-17). A bot on the car stands at its
+    // x/y, since every ride tick places it there.
+    inline constexpr float kLiftAtCarYd = 10.0f;
+    inline bool LiftRideEndPlacesOnCar(bool placeable, float botX, float botY, float carX, float carY)
+    {
+        return placeable && std::hypot(botX - carX, botY - carY) <= kLiftAtCarYd;
+    }
+
     inline bool InMesa(Mesa const& mesa, uint32_t mapId, float x, float y, float z)
     {
         return mapId == mesa.mapId && (mesa.underground ? z < mesa.splitZ : z > mesa.splitZ) &&
