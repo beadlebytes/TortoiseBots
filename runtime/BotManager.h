@@ -324,6 +324,18 @@ private:
     // the change of situation instead and is not counted here.
     uint32_t m_perfPassiveTurns = 0;
     uint32_t m_perfWakeRequests = 0;
+    // BOTINST window (AiPlayerbot.TurnProfile): the pool turns of the bots in
+    // each dungeon copy, keyed map id << 32 | instance id.
+    struct InstanceTurnPerf
+    {
+        uint64_t botPasses = 0; // bots in the copy, summed over the passes
+        uint32_t turns = 0;
+        uint32_t combatTurns = 0;
+        uint64_t turnUsSum = 0;
+        uint32_t turnUsMax = 0;
+        uint32_t anyGuidLow = 0; // one of its bots: names the group's leader
+    };
+    std::unordered_map<uint64_t, InstanceTurnPerf> m_perfInstance;
     // Action-count snapshot cadence: cumulative per-(class, action) CSV dump
     // every 5 minutes of tick time (AiPlayerbot.ActionCountsLog only).
     uint32_t m_actionCountsElapsedMs = 0;

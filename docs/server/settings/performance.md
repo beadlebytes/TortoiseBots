@@ -637,6 +637,17 @@ The sample above predates `routeReuse`, `routeRebuild`, `keepoutScans`, `keepout
 - `cruisingBots`: Of `passiveBots`, those sleeping through a travel leg (`PoolTravelLegSleep`).
 - `wakeRequests`: Sleeping bots made due at once in the window by a chat order or a request (group or guild invite, trade, duel, resurrection, summon).
 
+**Dungeon copies (`BOTINST`):** with `AiPlayerbot.TurnProfile = 1`, each window also logs one `BOTINST` line per dungeon or raid copy that has pool bots in it: what that group's AI turns cost.
+
+- `map`, `instance`: The map id and the copy's instance id.
+- `lead`: The group leader's name (the run's lead bot for a dungeon run).
+- `bots`: Pool bots in the copy, averaged over the passes of the window.
+- `turns`, `combatTurns`: Turns served to those bots, and how many of them were combat turns.
+- `turnUs`, `avgTurnUs`, `maxTurnUs`: Their total, average and longest turn, in microseconds.
+- `usPerPass`: `turnUs` divided by the passes of the window: what this group's AI adds to one world tick.
+
+It times the whole turn of a bot, so the sum over copies compares with `turnLoopUs` times `turns` on the `BOTPERF` line. Bots owned by a player (alts, hired bots) are not pool turns and are not counted.
+
 **Turn profile (`BOTPROF`):** set `AiPlayerbot.TurnProfile = 1` to log, with each `BOTPERF` line, what the bot turns of that window spent their time on. One `BOTPROF window` line gives the total timed microseconds (all AI turns, player-owned bots included) and the pool turns of the window, then one `BOTPROF kind=... name=...` line per name, costliest first (`AiPlayerbot.TurnProfileTop` lines, default 40):
 
 - `kind`: `V` value (a `Calculate()`), `T` trigger (a `Check()`), `A` action (an `Execute()`), `S` section. The `turn` section is the whole AI update of one bot; its self time is what a turn spends outside any value, trigger or action.

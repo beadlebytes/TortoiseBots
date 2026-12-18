@@ -2791,10 +2791,23 @@ void BotManager::UpdateBots(uint32_t diff)
             entry.turnDueMs = turnNowMs;
             ++m_perfWakeRequests;
         }
+        // BOTINST: the dungeon copy this bot is in, counted every pass.
+        uint64_t instanceKey = 0;
+        if (sPlayerbotAIConfig.turnProfile && poolBot && poolBot->IsInWorld())
+        {
+            Map* const poolMap = poolBot->FindMap();
+            if (poolMap && poolMap->IsDungeon())
+            {
+                instanceKey = (static_cast<uint64_t>(poolMap->GetId()) << 32) | poolMap->GetInstanceId();
+                InstanceTurnPerf& perf = m_perfInstance[instanceKey];
+                ++perf.botPasses;
+                perf.anyGuidLow = guidLow;
+            }
+        }
         if (TurnIsDue(turnNowMs, entry.turnDueMs))
         {
             bool const nearNow = BotNearRealPlayer(poolBot, nearSq);
-            m_dueTurns.push_back({guidLow, entry.turnDueMs, situation, nearYd > 0.0f && nearNow, nearNow});
+            m_dueTurns.push_back({guidLow, entry.turnDueMs, situation, nearYd > 0.0f && nearNow, nearNow, instanceKey});
         }
     }
     OrderDueTurns(m_dueTurns, turnNowMs);
@@ -2835,7 +2848,21 @@ void BotManager::UpdateBots(uint32_t diff)
         else if (turn.situation == TurnSituation::Passive)
             ++m_perfPassiveTurns;
         (turn.nearForStats ? m_perfWaitNear : m_perfWaitFar).Add(lateMs);
-        updateOneBot(turn.guidLow);
+        if (turn.instanceKey)
+        {
+            // BOTINST: this turn's whole cost, on the dungeon copy's account.
+            uint64_t const turnStartUs = nowUs();
+            updateOneBot(turn.guidLow);
+            uint32_t const turnUs = static_cast<uint32_t>(nowUs() - turnStartUs);
+            InstanceTurnPerf& perf = m_perfInstance[turn.instanceKey];
+            ++perf.turns;
+            if (turn.situation == TurnSituation::Combat)
+                ++perf.combatTurns;
+            perf.turnUsSum += turnUs;
+            perf.turnUsMax = std::max(perf.turnUsMax, turnUs);
+        }
+        else
+            updateOneBot(turn.guidLow);
         ++poolProcessed;
     }
     m_perfTurnLoopUsSum += nowUs() - turnLoopStartUs;
@@ -2926,7 +2953,26 @@ void BotManager::UpdateBots(uint32_t diff)
                     line.kind, static_cast<unsigned long long>(line.calls),
                     static_cast<unsigned long long>(line.selfUs), static_cast<unsigned long long>(line.inclusiveUs),
                     static_cast<unsigned long long>(line.maxUs), line.name.c_str());
+            // BOTINST: one line per dungeon copy with pool bots in it. What its
+            // bots' turns cost in the window, and per pass (usPerPass: the
+            // share of one world tick this group's AI takes).
+            for (auto const& [key, perf] : m_perfInstance)
+            {
+                std::string leadName = "-";
+                auto const any = m_bots.find(perf.anyGuidLow);
+                ::Player* const anyBot = any != m_bots.end() ?
+                    sObjectAccessor.FindPlayerNotInWorld(any->second.record.characterGuid) : nullptr;
+                if (anyBot && anyBot->GetGroup())
+                    leadName = anyBot->GetGroup()->GetLeaderName();
+                TB_LOG_BASIC("TortoiseBots: BOTINST map=%u instance=%u lead=%s bots=%.1f turns=%u combatTurns=%u turnUs=%llu avgTurnUs=%u maxTurnUs=%u usPerPass=%u",
+                    static_cast<uint32_t>(key >> 32), static_cast<uint32_t>(key & 0xFFFFFFFFu), leadName.c_str(),
+                    static_cast<double>(perf.botPasses) / m_perfPassCount, perf.turns, perf.combatTurns,
+                    static_cast<unsigned long long>(perf.turnUsSum),
+                    perf.turns ? static_cast<uint32_t>(perf.turnUsSum / perf.turns) : 0u, perf.turnUsMax,
+                    static_cast<uint32_t>(perf.turnUsSum / m_perfPassCount));
+            }
         }
+        m_perfInstance.clear();
         // BOTTHINK: the think pool's window (AiPlayerbot.ThinkThreads > 0 only).
         // jobs ran on workers, refused = queue full (ran the old way instead),
         // dropped = never started (shutdown), wait = queue time, run = worker time.

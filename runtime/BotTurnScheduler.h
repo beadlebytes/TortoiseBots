@@ -175,6 +175,9 @@ struct DueTurn
     // BOTPERF only, never read by the ordering: near a real player by the
     // telemetry radius, which is measured even when PoolNearPlayerYd is off.
     bool nearForStats = false;
+    // BOTINST only, never read by the ordering: the dungeon copy the bot is in
+    // (map id << 32 | instance id), 0 = not in one or the profile is off.
+    uint64_t instanceKey = 0;
 };
 
 // Order due turns with player-visible bots first, then most overdue relative
