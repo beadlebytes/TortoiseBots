@@ -35,7 +35,9 @@ inline Kind Classify(const std::string& note)
 {
     if (note.find("refused: lead-unavailable: The lead bot is dead, on a taxi or teleporting") != std::string::npos ||
         note.find("refused: unavailable: That bot is dead, on a taxi or teleporting") != std::string::npos ||
-        note.find("loot failed: unavailable: The bot died, left the map or is teleporting") != std::string::npos)
+        note.find("loot failed: unavailable: The bot died, left the map or is teleporting") != std::string::npos ||
+        // R105: the open order's form of the same refusal (4 pauses).
+        note.find("open failed: unavailable: The bot died, left the map or is teleporting") != std::string::npos)
         return Kind::BotUnavailable;
     if (note.rfind("loot failed: failed: The opening cast failed", 0) == 0 ||
         note.rfind("open failed: failed: The object showed no change", 0) == 0)

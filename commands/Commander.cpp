@@ -11648,7 +11648,13 @@ static bool RunConfSwitchOn(char const* key, uint32& readAt, bool& on)
             value = entry.second;
     if (value.empty())
         value = sConfig.GetStringDefault(full.c_str(), "0");
-    on = !value.empty() && std::atoi(value.c_str()) != 0;
+    bool const next = !value.empty() && std::atoi(value.c_str()) != 0;
+    // One line at the first read and at each change (R105: AutoResume was on and wrote nothing; whether the key was
+    // read could not be told).
+    static std::set<std::string> logged;
+    if (logged.insert(full).second || next != on)
+        TB_LOG_BASIC("TortoiseBots: run switch %s: %s", full.c_str(), next ? "on" : "off");
+    on = next;
     return on;
 }
 

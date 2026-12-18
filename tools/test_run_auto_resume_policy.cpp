@@ -32,6 +32,8 @@ static void TestClassify()
     CHECK(Classify(kLeadUnavailable) == Kind::BotUnavailable);
     CHECK(Classify(kOpenUnavailable) == Kind::BotUnavailable);
     CHECK(Classify(kLootUnavailable) == Kind::BotUnavailable);
+    // R105: the open order's form of the same refusal.
+    CHECK(Classify("open failed: unavailable: The bot died, left the map or is teleporting.") == Kind::BotUnavailable);
     CHECK(Classify("cmd loot entry:17155@-106.4,-617.3,13.8 Firemane 5397 refused: unavailable: That bot is dead, on a "
         "taxi or teleporting. (item 5397 missing)") == Kind::BotUnavailable);
     CHECK(Classify(kLootCast) == Kind::RetryOnce);

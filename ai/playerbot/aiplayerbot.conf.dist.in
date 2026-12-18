@@ -4023,6 +4023,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # 0: today's order.
 # AiPlayerbot.PoolRunBotsFirst = 0
 
+# Near teleport loop (R105: two lead bots stood "in teleport" for 15 min, their near teleport acked 8 times a second
+# and re-armed to their own spot each time). 40 acks in a row that land a bot where it stood, on one spot, each
+# within 2 s: one "near teleport loop:" line saying what could be re-arming it (transport, walk path, motion), the
+# first loop and about once a minute after. 1: each loop also clears those (a transport the bot is not riding, the
+# AI's walk path, the motion). 0: the line only.
+# AiPlayerbot.NearTeleportLoopBreak = 0
+
 # Value cache refresh (performance experiment, off by default).
 # A cached AI value with a check interval of N seconds has always refreshed
 # every N/2 seconds (whole seconds, rounded down), so it recalculates about

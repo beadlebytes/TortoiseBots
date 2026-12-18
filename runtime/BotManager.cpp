@@ -25,6 +25,8 @@
 #include "../ai/playerbot/BotActionLog.h"
 #include "../ai/playerbot/TurnProfile.h"
 #include "ThinkPool.h"
+#include "NearTeleportLoopPolicy.h"
+#include "Transports/Transport.h"
 #include "../ai/playerbot/TravelAreaLevelFreeze.h"
 #include "../ai/playerbot/strategy/actions/MovementActions.h"
 #include "../ai/playerbot/RandomBotFacade.h"
@@ -82,6 +84,78 @@ namespace {
 // go first in the pool's turn queue (BotTurnScheduler.h OrderDueTurns). Read
 // like the run leader's switches (FindConfigEntries, else sConfig; no
 // PlayerbotAIConfig member), again every 10 s so a conf reload takes.
+// AiPlayerbot.NearTeleportLoopBreak (default 0; NearTeleportLoopPolicy.h): a bot whose near teleports keep landing
+// on its own spot (R105: 15 min, 8 acks a second) has what could re-arm them cleared. The loop's line is written
+// either way.
+static bool NearTeleportLoopBreakOn()
+{
+    static uint32_t readAt = 0;
+    static bool on = false;
+    uint32_t const now = WorldTimer::getMSTime();
+    if (readAt && WorldTimer::getMSTimeDiff(readAt, now) < 10000)
+        return on;
+    readAt = now ? now : 1;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("NearTeleportLoopBreak"))
+        if (entry.first == "AiPlayerbot.NearTeleportLoopBreak")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.NearTeleportLoopBreak", "0");
+    on = !value.empty() && std::atoi(value.c_str()) != 0;
+    return on;
+}
+
+// Per bot (registry key), the run of near acks on its own spot. World thread only (UpdateBots' bot visits).
+static std::unordered_map<uint32_t, TortoiseBots::NearTeleportLoop::State>& NearTeleportLoops()
+{
+    static std::unordered_map<uint32_t, TortoiseBots::NearTeleportLoop::State> loops;
+    return loops;
+}
+
+// A reported loop: one line with what could be re-arming the teleport, and with the break on, those cleared: a
+// transport pointer the bot is not riding (the AI's off-transport branch near-teleports it to its own spot and the
+// core keeps the pointer when the bot is not in the passenger set), the AI's walk path (a minimal-move hop) and
+// the motion.
+static void ReportNearTeleportLoop(::Player* p, PlayerbotAI* ai, TortoiseBots::NearTeleportLoop::State const& loop,
+    uint32_t acks, uint32_t nowMs)
+{
+    bool const breakOn = NearTeleportLoopBreakOn();
+    if (!TortoiseBots::NearTeleportLoop::LogLoop(loop.loops, breakOn))
+        return;
+    auto* transport = p->GetTransport();
+    uint32_t pathSteps = 0;
+    bool hopSet = false;
+    if (ai)
+    {
+        ai::LastMovement& last = ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get();
+        pathSteps = static_cast<uint32_t>(last.lastPath.GetPath().size());
+        hopSet = last.lastHopSet;
+    }
+    uint32_t const motion = static_cast<uint32_t>(p->GetMotionMaster()->GetCurrentMovementGeneratorType());
+    if (breakOn)
+    {
+        if (transport)
+        {
+            transport->RemovePassenger(p);
+            p->SetTransport(nullptr);
+        }
+        p->m_movementInfo.RemoveMovementFlag(MOVEFLAG_ONTRANSPORT);
+        p->m_movementInfo.ClearTransportData();
+        if (ai)
+            ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().clear();
+        p->GetMotionMaster()->Clear();
+        p->StopMoving();
+    }
+    TB_LOG_BASIC("TortoiseBots: near teleport loop: %s acked %u near teleports to its own spot (%.1f %.1f %.1f map %u) "
+        "in %u ms (loop %u, %u acks in all); transport %u (entry %u), self mover %u, charmed %u, "
+        "motion %u, walk path %u steps, hop set %u, combat %u: %s",
+        p->GetName(), TortoiseBots::NearTeleportLoop::kLoopAcks, loop.x, loop.y, loop.z, p->GetMapId(),
+        nowMs - loop.firstMs, loop.loops, acks, transport ? 1u : 0u, transport ? transport->GetEntry() : 0u,
+        p->IsSelfMover() ? 1u : 0u, p->GetCharmerGuid().IsEmpty() ? 0u : 1u, motion, pathSteps,
+        hopSet ? 1u : 0u, p->IsInCombat() ? 1u : 0u,
+        breakOn ? "cleared (transport, walk path, motion)" : "left as is (AiPlayerbot.NearTeleportLoopBreak 0)");
+}
+
 bool PoolRunBotsFirstOn()
 {
     static uint32_t readAt = 0;
@@ -2627,10 +2701,25 @@ void BotManager::UpdateBots(uint32_t diff)
             bool const nearTeleport = player->IsBeingTeleportedNear();
             if ((nearTeleport || player->IsBeingTeleportedFar()) && ai)
             {
+                // A near teleport to the bot's own spot, again and again (NearTeleportLoopPolicy.h): read before the
+                // ack moves it.
+                TortoiseBots::NearTeleportLoop::Ack loopAck{};
+                if (nearTeleport)
+                {
+                    WorldLocation const& dest = player->GetTeleportDest();
+                    loopAck = TortoiseBots::NearTeleportLoop::Ack{player->GetPositionX(), player->GetPositionY(),
+                        player->GetPositionZ(), dest.x, dest.y, dest.z, WorldTimer::getMSTime()};
+                }
                 ai->HandleTeleportAck();
                 ++entry.teleportAcks;
                 if (player->IsBeingTeleportedNear())
                     ++entry.teleportAcksIgnored;
+                if (nearTeleport)
+                {
+                    auto& loop = NearTeleportLoops()[it->first];
+                    if (TortoiseBots::NearTeleportLoop::Note(loop, loopAck) == TortoiseBots::NearTeleportLoop::Step::Report)
+                        ReportNearTeleportLoop(player, ai, loop, entry.teleportAcks, loopAck.nowMs);
+                }
             }
             // A near teleport completes inside the ack, so the bot may act in
             // this same visit. Returning here let anything that re-arms a
