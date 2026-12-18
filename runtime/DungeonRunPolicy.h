@@ -1718,7 +1718,7 @@ struct Facts
     // its start step, are teleported to a safe point (WalkBackStuckRescue, PlacedRunRescue). Off: the old pause.
     bool walkBackRescue = true;
     // AiPlayerbot.DungeonRunLateTurnHold (LateTurnHold, default off): the lead bot's AI turn age (ms since its AI last
-    // ran, BotManager::GetAiVisitInfo; 0 unknown). While it is kLateTurnMs or more, a walk's still clock and tries wait:
+    // ran, BotManager::GetAiVisitInfo; 0 unknown; read every tick, the stuck note shows it too). While it is kLateTurnMs or more, a walk's still clock and tries wait:
     // a bot whose AI has had no turn cannot have moved (R100: turns 1.5-10 s late with 1000 pool bots, 17 false stucks).
     bool lateTurnHold = false;
     std::uint32_t leadAiAgeMs = 0;
@@ -8647,15 +8647,21 @@ inline void NoteMovePathType(Run& r, const std::string& order, std::uint32_t pat
 // every such pause began with the lead bot in a deep pool, its own move failing
 // every 2 s, while `cmd move` had acked the point): whether it is in water, the
 // path type `cmd move` saw, and whether its own move is failing, and why.
+// With the lead bot's AI turn age known (Facts::leadAiAgeMs, the glue reads it every tick): where the lead bot
+// stands, the closest it came on this walk and how long ago its AI last ran, so a late-turn stuck (R100: turns
+// seconds late with 1000 pool bots) can be told from a real one in the log (analyst, R100 Vannara step 17).
 inline std::string StuckNote(const Run& r, const Facts& f)
 {
     char type[16];
     std::snprintf(type, sizeof(type), "0x%x", static_cast<unsigned>(r.movePathType));
+    std::string const where = f.leadAiAgeMs == 0 ? std::string() :
+        "; lead at " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) + ", closest on this walk " +
+        Num(r.walkBestYd) + " yd, its AI turn " + std::to_string(f.leadAiAgeMs) + " ms ago";
     return std::string(" (lead in water: ") + (f.leadInWater ? "yes" : "no") + "; cmd move path type " +
         (r.movePathKnown ? std::string(type) : std::string("not read")) + "; its own move " +
         (f.leadStayWalkResting ? "failing: stay walk resting after " + std::to_string(f.leadStayWalkFails) + " failed walks"
          : f.leadMoveFailed ? "failing: " + (f.leadMoveFailReason.empty() ? std::string("none") : f.leadMoveFailReason)
-                            : std::string("not failing")) + ")";
+                            : std::string("not failing")) + where + ")";
 }
 
 // Whether the lead bot's own move failed for want of a path (MoveFailReasonName):

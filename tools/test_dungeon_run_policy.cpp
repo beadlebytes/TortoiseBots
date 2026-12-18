@@ -14055,6 +14055,10 @@ static void TestLateTurnHold()
     Tick(again, late);
     CHECK(again.lateTurnHolds == 2);
 
+    // The stuck note names the lead's spot, its closest on the walk and the turn age once the age is known.
+    CHECK(r.note.find("; lead at 16.0 0.0 0.0, closest on this walk 16.0 yd, its AI turn 300 ms ago)") !=
+        std::string::npos);
+
     // Off, or a turn under kLateTurnMs: the walk is judged as before.
     Facts off = late;
     off.lateTurnHold = false;

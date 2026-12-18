@@ -12396,9 +12396,9 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.walkBackAfterWonFight = sPlayerbotAIConfig.dungeonRunWalkBackAfterWonFight;
     f.retreatAt2Dead = sPlayerbotAIConfig.dungeonRunRetreatAt2Dead;
     f.walkBackRescue = sPlayerbotAIConfig.dungeonRunWalkBackRescue;
-    // The late-turn hold (DungeonRun::LateTurnHold): the lead bot's AI turn age, read only with the switch on.
+    // The lead bot's AI turn age: the late-turn hold (DungeonRun::LateTurnHold, its own switch) and the stuck note.
     f.lateTurnHold = LateTurnHoldOn();
-    if (f.lateTurnHold && lead)
+    if (lead)
     {
         uint32 visits = 0;
         BotManager::Instance().GetAiVisitInfo(lead->GetGUIDLow(), visits, f.leadAiAgeMs);
