@@ -16687,8 +16687,10 @@ inline void NotePatrolMode(Run& r, const Facts& f, const char* action, const Uni
         std::to_string(patrol.entry) + " " + GuidArg(patrol.guid) + " (" + Num(pullYd) + " yd from pull, " +
         (packYd < 0.0f ? std::string("no pack read") : Num(packYd) + " yd from nearest pack") + ") for " +
         std::to_string(pick.entry) + " " + GuidArg(pick.guid);
-    // Mode 2: what refused the window so far this step, and how clear of its packs the patrol ever got.
-    if (PatrolModeOf(f) >= 2)
+    // Mode 2: what refused the window so far this step, and how clear of its packs the patrol ever got. Not on "wait":
+    // it logs once per step at the first tick (patrolModeLogged), before anything was counted (wow's review of
+    // 3bd71e9e0); the step's counts ride its later line (pull-patrol, fallback-wait, mode1-never-clear).
+    if (PatrolModeOf(f) >= 2 && std::string(action) != "wait")
         line += "; refused sight=" + std::to_string(r.patrolRefusedSight) + " dist=" +
             std::to_string(r.patrolRefusedDist) + " budget=" + std::to_string(r.patrolRefusedBudget) +
             ", best pack clearance " + (r.patrolBestPackYd < 0.0f ? std::string("none read") :
