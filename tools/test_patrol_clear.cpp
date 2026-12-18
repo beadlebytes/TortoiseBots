@@ -260,7 +260,7 @@ static void TestPatrolFirst()
         ++ticks;
     CHECK(order.empty() && fb.note.find("patrol first: no window in 60 s, waiting it out") != std::string::npos);
     CHECK(fb.patrolModeLines.size() == 2 && fb.patrolModeLines[1].find("patrol mode 2: fallback-wait patrol 1729 ") == 0);
-    CHECK(fb.patrolNeverClear.count(79188)); // never 12 yd clear of the miner in the whole cap
+    CHECK(PatrolRemembers(fb, 79188, kPatrolNeverClear)); // never 12 yd clear of the miner in the whole cap
     f.standPatrols = pair(-12, 22); // a window now: too late, the step waits it out as mode 1
     CHECK(Tick(fb, f).empty() && fb.patrolModeLines.size() == 2);
     // The step again (a resume): that patrol is mode 1 at once, no window asked even when one is open.
@@ -277,7 +277,7 @@ static void TestPatrolFirst()
     ticks = 0;
     while ((order = Tick(seen, f)).empty() && seen.patrolClearMs <= f.patrolWaitCapMs && ticks < 1000)
         ++ticks;
-    CHECK(seen.patrolRefusedSight > 0 && !seen.patrolNeverClear.count(79188));
+    CHECK(seen.patrolRefusedSight > 0 && !PatrolRemembers(seen, 79188, kPatrolNeverClear));
 }
 
 // Telemetry register row 7: a patrol mode decision logs once per step, even when two patrols take turns holding the
@@ -305,6 +305,50 @@ static void TestPatrolLineOncePerStep()
     CHECK(r.patrolModeLines.size() == 4);
 }
 
+// AiPlayerbot.DungeonRunPatrolHoldOnce (Mr. Smite step 218: two patrollers loop through the step, never both away, and
+// the 90 s hold restarted on every re-pull): a patrol's hold runs its full wait once per run; a re-pull of the step
+// pulls at once with that patrol near, one "patrol hold spent" line. Another patrol still gets its hold. Off: as before.
+static void TestHoldOncePerRun()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30, {598})};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.patrolHoldOnce = true;
+    f.units = {Miner()};
+    f.standPatrols = {Patrol(79188, 1729, 42, -2, 79188)};
+    std::string order;
+    int ticks = 0;
+    while ((order = Tick(r, f)).empty() && ticks < 1000)
+        ++ticks;
+    CHECK(order == "pullback 79144" && r.patrolClearMs >= kPatrolClearWaitMs);
+    CHECK(PatrolRemembers(r, 79188, kPatrolHoldSpent) && !PatrolRemembers(r, 79188, kPatrolNeverClear));
+    CHECK(r.patrolModeLines.size() == 3 && r.patrolModeLines[2] == "patrol hold spent: 0x0000000000013554 step 1");
+    // The re-pull (the step again): no second hold, the pull goes at once; no second line.
+    ResetStep(r);
+    r.patrolModeLines.clear();
+    CHECK(Tick(r, f) == "pullback 79144");
+    CHECK(r.note.find("patrol clear: the patrol 1729 held a pull its full 90 s earlier this run, pulling at once") !=
+        std::string::npos);
+    for (std::string const& line : r.patrolModeLines)
+        CHECK(line.find("patrol hold spent") == std::string::npos);
+    // Another patrol still holds its first pull.
+    ResetStep(r);
+    f.standPatrols = {Patrol(79200, 1730, 42, -2, 79200)};
+    CHECK(Tick(r, f).empty() && r.note.find("waiting for the patrol 1730 to walk past") == 0);
+    // Off: the re-pull waits again (the memory is not read).
+    Run off = Start(&plan);
+    Facts g = Party();
+    g.units = {Miner()};
+    g.standPatrols = {Patrol(79188, 1729, 42, -2, 79188)};
+    ticks = 0;
+    while ((order = Tick(off, g)).empty() && ticks < 1000)
+        ++ticks;
+    CHECK(order == "pullback 79144" && !PatrolRemembers(off, 79188, kPatrolHoldSpent));
+    ResetStep(off);
+    CHECK(Tick(off, g).empty() && off.note.find("waiting for the patrol 1729 to walk past") == 0);
+}
+
 int main()
 {
     TestPatrolLineOncePerStep();
@@ -313,6 +357,7 @@ int main()
     TestWhatHolds();
     TestWaitIsBounded();
     TestPatrolFirst();
+    TestHoldOncePerRun();
     std::cout << "test_patrol_clear: ok\n";
     return 0;
 }

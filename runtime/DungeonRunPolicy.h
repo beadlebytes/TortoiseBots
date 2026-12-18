@@ -2109,6 +2109,10 @@ struct Facts
     // pull of the same unit already went out from on this step (it drew no fight) is not taken again. Step 48 of
     // R119 (Jared Voss 61961): 0 of 11 faerie-fire pulls from a corner 27.1 yd out drew a fight, 8 of 9 from 21.3 yd.
     float losCornerReachMarginYd = 0.0f;
+    // AiPlayerbot.DungeonRunPatrolHoldOnce (default 0; the planner's pick for Mr. Smite step 218, whose two patrollers
+    // loop through the step and are never both away): a patrol's clear hold runs its full patrolClearWaitMs once per run;
+    // after that a pull it holds goes at once ("patrol hold spent: <guid> step N", once).
+    bool patrolHoldOnce = false;
     // AiPlayerbot.DungeonRunPatrolWaitFromRow (PatrolWaitCapMs): a pull row's timeout_s past 60 s lengthens its
     // patroller wait (up to kPatrolWaitMaxMs). Off: 60 s at most, as before.
     bool patrolWaitFromRow = false;
@@ -3356,8 +3360,11 @@ struct Run
     std::uint32_t patrolRefusedDist = 0;
     std::uint32_t patrolRefusedBudget = 0;
     float patrolBestPackYd = -1.0f;
-    // Patrols whose wait cap ran out with no tick clear of their packs: mode 2 is not tried for them again this run.
-    std::set<std::uint64_t> patrolNeverClear;
+    // The run's patrol memory, one for both modes (PatrolRemembers): kPatrolNeverClear, its mode-2 wait cap ran out
+    // with no tick clear of its packs (mode 2 is not tried for it again this run); kPatrolHoldSpent, a patrol clear hold
+    // for it ran its full Facts::patrolClearWaitMs (with Facts::patrolHoldOnce later holds for it are skipped this run,
+    // and a re-pull of the step never re-arms them). A new run starts empty.
+    std::map<std::uint64_t, std::uint8_t> patrolNeverClear;
     // The patrol mode decisions already logged this run, by step, action, patrol and pick (NotePatrolMode): a decision
     // logs once per step even when two patrols take turns holding it or the step is entered again (telemetry register
     // row 7). A new run starts empty.
@@ -16666,6 +16673,21 @@ inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const Uni
 }
 
 // R9c: the run's patrol mode (Facts::patrolMode; patrolClear on with no mode set acts as mode 1).
+// The run's patrol memory (Run::patrolNeverClear): one bit per fact a patrol earned this run.
+constexpr std::uint8_t kPatrolNeverClear = 1;
+constexpr std::uint8_t kPatrolHoldSpent = 2;
+
+inline bool PatrolRemembers(const Run& r, std::uint64_t guid, std::uint8_t bit)
+{
+    auto const it = r.patrolNeverClear.find(guid);
+    return it != r.patrolNeverClear.end() && (it->second & bit) != 0;
+}
+
+inline void PatrolRemember(Run& r, std::uint64_t guid, std::uint8_t bit)
+{
+    r.patrolNeverClear[guid] |= bit;
+}
+
 inline std::uint32_t PatrolModeOf(const Facts& f)
 {
     return std::max(f.patrolMode, f.patrolClear ? 1u : 0u);
@@ -16972,7 +16994,9 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             float nearestYd = 0.0f;
             if (const UnitFact* holder = PatrolClearHolder(r, f, *pick, yd, clearYd, &nearest, &nearestYd))
             {
-                if (r.patrolClearMs < f.patrolClearWaitMs)
+                // Its hold already ran out this run (patrolHoldOnce): no second hold, the pull goes at once.
+                bool const spent = f.patrolHoldOnce && PatrolRemembers(r, holder->guid, kPatrolHoldSpent);
+                if (r.patrolClearMs < f.patrolClearWaitMs && !spent)
                 {
                     // Patrol mode 2: the patrol itself is pulled (a hop pull: it is not the step's target) once its
                     // window opens (PatrolFirstWindow), within the patrol wait cap; then mode 1 for the step. The
@@ -16995,9 +17019,9 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                             firstWhy = "; patrol first: no window in " + std::to_string(f.patrolWaitCapMs / 1000) +
                                 " s, waiting it out";
                             if (r.patrolBestPackYd < needYd)
-                                r.patrolNeverClear.insert(holder->guid);
+                                PatrolRemember(r, holder->guid, kPatrolNeverClear);
                         }
-                        else if (r.patrolNeverClear.count(holder->guid))
+                        else if (PatrolRemembers(r, holder->guid, kPatrolNeverClear))
                         {
                             // It never got clear of its packs on an earlier step: mode 1 at once, no wait for a window.
                             waitAction = "mode1-never-clear";
@@ -17050,8 +17074,21 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                     return;
                 }
                 NotePatrolMode(r, f, "pull-at-once", *holder, yd, *pick);
-                patrolNote = "patrol clear: waited " + std::to_string(f.patrolClearWaitMs / 1000) + " s, the patrol " +
-                    std::to_string(holder->entry) + " is still " + Num(yd) + " yd from the pull";
+                if (spent)
+                    patrolNote = "patrol clear: the patrol " + std::to_string(holder->entry) + " held a pull its full " +
+                        std::to_string(f.patrolClearWaitMs / 1000) + " s earlier this run, pulling at once (" + Num(yd) +
+                        " yd from the pull)";
+                else
+                {
+                    patrolNote = "patrol clear: waited " + std::to_string(f.patrolClearWaitMs / 1000) + " s, the patrol " +
+                        std::to_string(holder->entry) + " is still " + Num(yd) + " yd from the pull";
+                    if (f.patrolHoldOnce)
+                    {
+                        PatrolRemember(r, holder->guid, kPatrolHoldSpent);
+                        r.patrolModeLines.push_back("patrol hold spent: " + GuidArg(holder->guid) + " step " +
+                            std::to_string(r.step + 1));
+                    }
+                }
             }
             // The wait ended because the patrol walked clear: say how far off it is now, so a round can tell a
             // clean release from one that let the patrol back in.

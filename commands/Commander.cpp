@@ -11054,6 +11054,24 @@ static float LosCornerReachMarginYd()
     return margin;
 }
 
+// AiPlayerbot.DungeonRunPatrolHoldOnce (default 0, read once; Facts::patrolHoldOnce).
+static bool PatrolHoldOnceOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunPatrolHoldOnce"))
+            if (entry.first == "AiPlayerbot.DungeonRunPatrolHoldOnce")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunPatrolHoldOnce", "0");
+        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.DungeonRunPatrolHoldOnce: %s", v ? "on" : "off");
+        return v;
+    }();
+    return on;
+}
+
 static void ReadLosStand(DungeonRunSlot const& slot, Player* lead, std::vector<Player*> const& bots,
     TortoiseBots::DungeonRun::Facts& f)
 {
@@ -12684,6 +12702,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     // The line-of-sight pull (DungeonRun::HoldForLosStand): off, no corner is asked for or read.
     f.losPull = tuning.losPull && !slot.playerLed.on;
     f.losCornerReachMarginYd = LosCornerReachMarginYd(); // the corner cap and the no-fight corner (0: off)
+    f.patrolHoldOnce = PatrolHoldOnceOn(); // a patrol's clear hold once per run (0: off)
     // The patroller wait from the row (DungeonRun::PatrolWaitCapMs).
     f.patrolWaitFromRow = sPlayerbotAIConfig.dungeonRunPatrolWaitFromRow;
     // The stand's clearance (DungeonRun::PullStandRuleOn): it owns an authored stand-pull step's stand rule.

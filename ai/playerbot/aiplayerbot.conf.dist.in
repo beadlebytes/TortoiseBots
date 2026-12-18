@@ -2837,6 +2837,13 @@ AiPlayerbot.DungeonRunLosPull = 0
 # Only read while AiPlayerbot.DungeonRunLosPull = 1.
 # AiPlayerbot.DungeonRunLosCornerReachMargin = 0
 
+# A patrol's clear hold once per run: a patrol that held a pull for the full
+# patrol clear wait (90 s) holds no later pull this run; the pull goes at once, and a
+# re-pull of the step never re-arms the hold. Line "patrol hold spent: <guid> step N"
+# once per patrol. Read at load. Only read while the patrol mode is 1 or 2.
+# 0 - off (Default)
+# AiPlayerbot.DungeonRunPatrolHoldOnce = 0
+
 # Summoners (H5): a mob that summons (a summon in its spell list, or casting one now;
 # the Deadmines Goblin Engineer and its golems) is killed after a healing mob and
 # before every other caster: the run's pack focus and the dps target pick; its
