@@ -23,7 +23,8 @@ int main()
     CHECK(!std::strcmp(CooldownUseEvent("divine protection"), "DefensiveCast"));
     CHECK(!std::strcmp(CooldownUseEvent("redemption"), "RezCast"));
     CHECK(!std::strcmp(CooldownUseEvent("ancestral spirit"), "RezCast"));
-    CHECK(!CooldownUseEvent("revive")); // a hunter's pet revive is no party resurrection
+    CHECK(!std::strcmp(CooldownUseEvent("revive"), "RezCast")); // the druid's (DruidActions.h CastReviveAction)
+    CHECK(!CooldownUseEvent("revive pet")); // a hunter's pet revive (HunterActions.h) is no party resurrection
     // No row: a damage spell, a spammed shock, a different case, an empty name.
     CHECK(!CooldownUseEvent("frostbolt"));
     CHECK(!CooldownUseEvent("earth shock"));

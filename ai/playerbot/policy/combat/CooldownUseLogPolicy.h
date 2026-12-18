@@ -16,8 +16,9 @@ namespace ai
     //   "InterruptCast": Kick, Pummel, Shield Bash, Counterspell, Silence.
     //   "DefensiveCast": the save-a-life cooldowns of a tank or a healer.
     //   "RezCast": a resurrection started on a dead party member (Redemption,
-    //   Resurrection, Ancestral Spirit, Rebirth), so a run's "revive in place"
-    //   can be told from a spirit-healer revive.
+    //   Resurrection, Ancestral Spirit, Rebirth, and the druid's out-of-combat
+    //   Revive, Turtle's), so a run's "revive in place" can be told from a
+    //   spirit-healer revive.
     // Earth Shock is left out: shamans cast it for damage every few seconds.
     inline const char* CooldownUseEvent(const std::string& spell)
     {
@@ -30,7 +31,7 @@ namespace ai
         for (const char* name : defensives)
             if (spell == name)
                 return "DefensiveCast";
-        static const char* const rezzes[] = {"redemption", "resurrection", "ancestral spirit", "rebirth"};
+        static const char* const rezzes[] = {"redemption", "resurrection", "ancestral spirit", "rebirth", "revive"};
         for (const char* name : rezzes)
             if (spell == name)
                 return "RezCast";
