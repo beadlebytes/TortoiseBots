@@ -157,8 +157,73 @@ static void TestBuckets()
     CHECK(SameBlessingBucket(mageA, mageB));
 }
 
+// The blessing owners (PaladinBlessingOwners): the strongest paladin gives each family, unique knowers first,
+// Sanctuary from the prot paladin on tanks, a stronger rank replaces a weaker held one, another caster's family stays.
+static BlessingPaladin Pal(std::uint64_t id, bool tank = false)
+{
+    BlessingPaladin p;
+    p.id = id;
+    p.tank = tank;
+    return p;
+}
+
+static void TestBlessingOwners()
+{
+    int const M = int(BlessingFamily::Might), W = int(BlessingFamily::Wisdom), K = int(BlessingFamily::Kings),
+        S = int(BlessingFamily::Sanctuary);
+    bool none[7] = {};
+    std::vector<BlessingFamily> melee = { BlessingFamily::Might, BlessingFamily::Kings, BlessingFamily::Light,
+        BlessingFamily::Wisdom, BlessingFamily::Sanctuary };
+    // Two paladins, A stronger at both: A gives Might, B Wisdom (no slot wasted).
+    BlessingPaladin two[2] = { Pal(1), Pal(2) };
+    two[0].strength[M] = BlessingStrength(60, 0);
+    two[0].strength[W] = BlessingStrength(60, 0);
+    two[1].strength[M] = BlessingStrength(30, 0);
+    two[1].strength[W] = BlessingStrength(30, 0);
+    CHECK(AssignedBlessing(1, melee, two, 2, none) == BlessingFamily::Might);
+    CHECK(AssignedBlessing(2, melee, two, 2, none) == BlessingFamily::Wisdom);
+    // Kings only the ret knows goes to it first, though it is the strongest at Might too.
+    BlessingPaladin rh[2] = { Pal(1), Pal(2) };
+    rh[0].strength[K] = BlessingStrength(20, 0);
+    rh[0].strength[M] = BlessingStrength(60, 0);
+    rh[1].strength[M] = BlessingStrength(40, 0);
+    CHECK(AssignedBlessing(1, melee, rh, 2, none) == BlessingFamily::Kings);
+    CHECK(AssignedBlessing(2, melee, rh, 2, none) == BlessingFamily::Might);
+    // A tank: Sanctuary moves up behind Kings; the prot paladin gives it, not Might.
+    std::vector<BlessingFamily> tank = BlessingPriorityWithSanctuary({ BlessingFamily::Kings, BlessingFamily::Might,
+        BlessingFamily::Sanctuary, BlessingFamily::Light, BlessingFamily::Wisdom }, true, true);
+    CHECK(tank[1] == BlessingFamily::Sanctuary);
+    BlessingPaladin pr[3] = { Pal(1, true), Pal(2), Pal(3) };
+    pr[0].strength[M] = BlessingStrength(40, 0);
+    pr[0].strength[S] = BlessingStrength(40, 4);
+    pr[1].strength[K] = BlessingStrength(20, 0);
+    pr[1].strength[M] = BlessingStrength(40, 0);
+    pr[2].strength[M] = BlessingStrength(40, 0);
+    pr[2].strength[S] = BlessingStrength(40, 0);
+    CHECK(AssignedBlessing(1, tank, pr, 3, none) == BlessingFamily::Sanctuary); // the tank's prot talent wins the tie
+    CHECK(AssignedBlessing(2, tank, pr, 3, none) == BlessingFamily::Kings);
+    CHECK(AssignedBlessing(3, tank, pr, 3, none) == BlessingFamily::Might);
+    // A stronger rank replaces a weaker held one; the old holder gives nothing until its blessing is gone.
+    BlessingPaladin held[2] = { Pal(1), Pal(2) };
+    held[0].strength[M] = BlessingStrength(60, 0);
+    held[1].strength[M] = BlessingStrength(10, 0);
+    held[1].holds = BlessingFamily::Might;
+    CHECK(AssignedBlessing(1, melee, held, 2, none) == BlessingFamily::Might);
+    CHECK(AssignedBlessing(2, melee, held, 2, none) == BlessingFamily::None);
+    // A held one at the same rank stays its holder's.
+    held[1].strength[M] = BlessingStrength(60, 0);
+    CHECK(AssignedBlessing(2, melee, held, 2, none) == BlessingFamily::Might);
+    CHECK(AssignedBlessing(1, melee, held, 2, none) == BlessingFamily::None);
+    // A player paladin's Might stays: nobody gives Might.
+    bool playerMight[7] = {};
+    playerMight[M] = true;
+    CHECK(AssignedBlessing(1, melee, two, 2, playerMight) == BlessingFamily::Wisdom);
+    CHECK(AssignedBlessing(2, melee, two, 2, playerMight) == BlessingFamily::None);
+}
+
 int main()
 {
+    TestBlessingOwners();
     TestCrossCasterStacks();
     TestOwnBlessingStands();
     TestSameFamilyCoverSkipsFamily();

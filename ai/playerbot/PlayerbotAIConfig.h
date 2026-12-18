@@ -818,6 +818,9 @@ public:
     // DPS bots' target pick prefers a healing mob, then a caster, within the range bucket; out of a dungeon a healing
     // mob within reach comes before the tank's victim (opt-in).
     bool dpsHealerCasterFirst;
+    // One owner per blessing family per group member: the strongest paladin (rank, talent, guid) gives it; the prot
+    // paladin gives Sanctuary to tanks (opt-in; class skill audit fix 20).
+    bool paladinBlessingOwners;
     bool protPaladinSealBalance;
     uint32 protPaladinSealLightHealthPct;
     uint32 protPaladinSealWisdomManaPct;

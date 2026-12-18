@@ -4,6 +4,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/GroupMembers.h"
 #include "PaladinBlessingOrderPolicy.h"
+#include "playerbot/policy/heal/BlessingCoveragePolicy.h"
 #include "../generic/ClassChoicePolicy.h"
 
 using namespace ai;
@@ -579,7 +580,76 @@ bool CastBlessingOnPartyAction::Execute(Event& event)
     // time) must not stand the other paladin down for the TTL.
     if (target)
         BuffClaimRegistry::Claim(bot->GetObjectGuid(), target->GetObjectGuid(), GetSpellName());
+    // One line per owner cast (the blessing owners' split, AiPlayerbot.PaladinBlessingOwners).
+    if (sPlayerbotAIConfig.paladinBlessingOwners && target && target->IsPlayer())
+        sLog.outString("blessing owner: %s gives %s to %s", bot->GetName(), GetSpellName().c_str(), target->GetName());
     return true;
+}
+
+namespace
+{
+// The blessing owners (AiPlayerbot.PaladinBlessingOwners): the family this bot gives `member` by the group's split
+// (BlessingCoveragePolicy.h AssignedBlessing), from `wanted` (the action's role list, most wanted first).
+ai::BlessingFamily OwnedBlessingFor(PlayerbotAI* ai, Player* bot, Player* member, std::vector<std::string> const& wanted)
+{
+    using ai::BlessingFamily;
+    static char const* const kNames[7] = { "", "blessing of might", "blessing of wisdom", "blessing of kings",
+        "blessing of sanctuary", "blessing of salvation", "blessing of light" };
+    Group* const group = bot->GetGroup();
+    if (!group)
+        return BlessingFamily::None;
+    std::vector<ai::BlessingPaladin> paladins;
+    bool held[7] = {};
+    for (Player* p : LiveGroupMembers(group))
+    {
+        if (!p || p->GetClass() != CLASS_PALADIN || !sServerFacade.IsAlive(p) || p->GetMapId() != bot->GetMapId() ||
+            (p != bot && bot->GetDistance(p) > 100.0f))
+            continue;
+        PlayerbotAI* const pai = p == bot ? ai : PlayerbotAIStorage::Instance().GetAI(p);
+        if (!pai)
+            continue; // a player paladin: its blessings count as another caster's
+        ai::BlessingPaladin entry;
+        entry.id = p->GetObjectGuid().GetRawValue();
+        entry.tank = PlayerbotAI::IsTank(p);
+        uint32 improved = 0;
+        for (uint32 spell = 20042; spell <= 20048; ++spell)
+            improved += p->HasSpell(spell) ? 1 : 0;
+        uint32 const improvedWisdom = (p->HasSpell(20244) ? 1 : 0) + (p->HasSpell(20245) ? 1 : 0);
+        for (int f = 1; f <= 6; ++f)
+        {
+            uint32 const id = pai->GetAiObjectContext()->GetValue<uint32>("spell id", kNames[f])->Get();
+            SpellEntry const* const spell = id ? sSpellMgr.GetSpellEntry(id) : nullptr;
+            if (spell)
+            {
+                uint32 const talent = f == 1 ? improved : f == 2 ? improved + improvedWisdom :
+                    f == 4 && entry.tank ? 4 : 0;
+                entry.strength[f] = ai::BlessingStrength(spell->spellLevel, talent);
+            }
+            if (pai->HasMyAura(kNames[f], member) || pai->HasMyAura(std::string("greater ") + kNames[f], member))
+            {
+                entry.holds = BlessingFamily(f);
+                held[f] = true;
+            }
+        }
+        paladins.push_back(entry);
+    }
+    bool presentFromOthers[7] = {};
+    bool sanctuaryKnown = false;
+    for (int f = 1; f <= 6; ++f)
+        presentFromOthers[f] = !held[f] &&
+            (ai->HasAura(kNames[f], member) || ai->HasAura(std::string("greater ") + kNames[f], member));
+    for (ai::BlessingPaladin const& p : paladins)
+        sanctuaryKnown = sanctuaryKnown || p.strength[4] != 0;
+    std::vector<BlessingFamily> priority;
+    for (std::string const& name : wanted)
+        for (int f = 1; f <= 6; ++f)
+            if (name == kNames[f])
+                priority.push_back(BlessingFamily(f));
+    // Salvation stays off tank classes as before (the caller's list never offers it to a tank).
+    priority = ai::BlessingPriorityWithSanctuary(priority, PlayerbotAI::IsTank(member), sanctuaryKnown);
+    return ai::AssignedBlessing(bot->GetObjectGuid().GetRawValue(), priority, paladins.data(), paladins.size(),
+        presentFromOthers);
+}
 }
 
 std::string CastBlessingOnPartyAction::GetBlessingForTarget(Unit* target)
@@ -602,6 +672,26 @@ std::string CastBlessingOnPartyAction::GetBlessingForTarget(Unit* target)
     std::string const ordered = OrderedBlessingFor(ai, target);
     if (!ordered.empty())
         return OrderedBlessingCast(ai, target, ordered, greater);
+
+    // The blessing owners: one family per paladin per member, the strongest paladin for each.
+    if (sPlayerbotAIConfig.paladinBlessingOwners && target->IsPlayer() && bot->GetGroup())
+    {
+        std::vector<std::string> const wanted = GetPossibleBlessingsForTarget(target);
+        ai::BlessingFamily const family = OwnedBlessingFor(ai, bot, static_cast<Player*>(target), wanted);
+        if (family == ai::BlessingFamily::None)
+            return std::string();
+        std::string const base = ai::BlessingBaseName(family);
+        if (ai->HasMyAura(base, target) || ai->HasMyAura("greater " + base, target))
+            return std::string(); // already given
+        if (greater && family == ai::BlessingFamily::Salvation)
+        {
+            uint8 const playerClass = static_cast<Player*>(target)->GetClass();
+            if (playerClass == CLASS_PALADIN || playerClass == CLASS_WARRIOR || playerClass == CLASS_DRUID)
+                return std::string();
+        }
+        std::string const spell = greater ? "greater " + base : base;
+        return ai->CanCastSpell(spell, target, 0, nullptr, true) ? spell : std::string();
+    }
 
     static char const* const kBlessings[] =
     {

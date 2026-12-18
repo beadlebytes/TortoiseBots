@@ -161,6 +161,129 @@ namespace ai
         return BlessingFamily::None;
     }
 
+    // The blessing owners (AiPlayerbot.PaladinBlessingOwners, class skill audit fix 20; Jeff 2026-12-17: the strongest
+    // paladin casts each blessing, Sanctuary from the prot paladin). Every paladin bot of the group computes the same
+    // split of one member's blessings, so each family comes from the strongest paladin that can give it and no slot
+    // is wasted on a family another paladin gives better.
+    struct BlessingPaladin
+    {
+        std::uint64_t id = 0;
+        bool tank = false;
+        // Per family (BlessingFamily index): 0 = not known; else the strength (the known rank's level * 8 + talent).
+        std::uint16_t strength[7] = {};
+        // The family this paladin's own live blessing on the member is (None: no slot used) and that cast's strength.
+        BlessingFamily holds = BlessingFamily::None;
+    };
+
+    // Strength of a known blessing rank: its spell level first, then a talent bonus (0..7: Improved Blessings ranks
+    // for Might and Wisdom, a tank's prot spec for Sanctuary).
+    inline std::uint16_t BlessingStrength(std::uint32_t spellLevel, std::uint32_t talent)
+    {
+        return std::uint16_t(spellLevel * 8 + (talent > 7 ? 7 : talent));
+    }
+
+    // A tank member's list with Sanctuary moved up behind the first entry when a paladin of the group knows it (the
+    // prot paladin's one slot on the tank goes to Sanctuary rather than Might).
+    inline std::vector<BlessingFamily> BlessingPriorityWithSanctuary(std::vector<BlessingFamily> priority, bool tank,
+        bool sanctuaryKnown)
+    {
+        if (!tank || !sanctuaryKnown || priority.size() < 2)
+            return priority;
+        for (std::size_t i = 2; i < priority.size(); ++i)
+            if (priority[i] == BlessingFamily::Sanctuary)
+            {
+                priority.erase(priority.begin() + i);
+                priority.insert(priority.begin() + 1, BlessingFamily::Sanctuary);
+                break;
+            }
+        return priority;
+    }
+
+    // The family `self` gives this member, None when none. `presentFromOthers`: families a caster outside `paladins`
+    // provides (a player paladin): never given. A held family stays its holder's unless a free paladin knows a higher
+    // rank of it (by spell level): then the stronger one casts over it and the holder takes another family next time.
+    // Then, in priority order: a family only one free paladin knows goes to that one; the rest to the strongest free
+    // knower (strength, then a tank for Sanctuary, then the lowest id).
+    inline BlessingFamily AssignedBlessing(std::uint64_t self, std::vector<BlessingFamily> const& priority,
+        BlessingPaladin const* paladins, std::size_t count, bool const* presentFromOthers)
+    {
+        std::vector<int> assigned(count, 0);
+        int owner[7] = { -1, -1, -1, -1, -1, -1, -1 };
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            int const f = int(paladins[i].holds);
+            if (!f)
+                continue;
+            assigned[i] = f;
+            if (owner[f] < 0 || paladins[i].strength[f] > paladins[owner[f]].strength[f])
+                owner[f] = int(i);
+        }
+        auto freeKnower = [&](int f, bool strongest) -> int
+        {
+            int best = -1;
+            int knowers = 0;
+            for (std::size_t i = 0; i < count; ++i)
+            {
+                if (assigned[i] || !paladins[i].strength[f])
+                    continue;
+                ++knowers;
+                if (best < 0)
+                {
+                    best = int(i);
+                    continue;
+                }
+                BlessingPaladin const& a = paladins[i];
+                BlessingPaladin const& b = paladins[best];
+                if (a.strength[f] != b.strength[f])
+                {
+                    if (a.strength[f] > b.strength[f])
+                        best = int(i);
+                }
+                else if (f == int(BlessingFamily::Sanctuary) && a.tank != b.tank)
+                {
+                    if (a.tank)
+                        best = int(i);
+                }
+                else if (a.id < b.id)
+                    best = int(i);
+            }
+            return strongest || knowers == 1 ? best : -1;
+        };
+        // A stronger rank replaces a weaker held one (spell level, not the talent: no churn over a talent point).
+        for (BlessingFamily family : priority)
+        {
+            int const f = int(family);
+            if (owner[f] < 0 || presentFromOthers[f])
+                continue;
+            int const j = freeKnower(f, true);
+            if (j >= 0 && paladins[j].strength[f] / 8 > paladins[owner[f]].strength[f] / 8)
+            {
+                owner[f] = j;
+                assigned[j] = f;
+            }
+        }
+        for (int pass = 0; pass < 2; ++pass)
+            for (BlessingFamily family : priority)
+            {
+                int const f = int(family);
+                if (owner[f] >= 0 || presentFromOthers[f])
+                    continue;
+                int const j = freeKnower(f, pass == 1);
+                if (j < 0)
+                    continue;
+                owner[f] = j;
+                assigned[j] = f;
+            }
+        for (std::size_t i = 0; i < count; ++i)
+            if (paladins[i].id == self)
+            {
+                int const f = assigned[i];
+                // Only a family it owns: a held one it lost to a stronger caster is no cast.
+                return f && owner[f] == int(i) ? BlessingFamily(f) : BlessingFamily::None;
+            }
+        return BlessingFamily::None;
+    }
+
     // Target search predicate for the on-party action: visit a member when
     // this bot holds no live blessing on it and at least one known family is
     // uncovered by any caster. Another paladin's aura never blocks the visit

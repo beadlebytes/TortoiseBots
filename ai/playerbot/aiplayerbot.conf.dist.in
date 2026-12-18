@@ -1542,6 +1542,14 @@ AiPlayerbot.PaladinJudgementCrusader = 0
 # 1 - on
 AiPlayerbot.DpsHealerCasterFirst = 0
 
+# Paladin bots split each group member's blessings by strength: every family the member wants comes from the paladin
+# with the highest rank of it (then Improved Blessings for Might and Wisdom, a tank's prot spec for Sanctuary, then
+# the lowest guid), and a family only one paladin knows (Kings) goes to that one first. On a tank, Sanctuary moves up
+# behind the first wanted blessing when a paladin of the group knows it. A stronger rank replaces a weaker one from
+# another paladin bot. A player paladin's blessing is left alone. Log: "blessing owner: <bot> gives <spell> to <member>".
+# Orders (.bot blessing) still win. 0 - off (Default)  1 - on
+AiPlayerbot.PaladinBlessingOwners = 0
+
 # Holy Paladin melee-weave.
 # When enabled, a grouped Holy Paladin bot whose groupmates are all at or above
 # AiPlayerbot.MediumHealth walks into melee of the tank's target (never solo
