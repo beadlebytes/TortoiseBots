@@ -230,6 +230,8 @@ void PlayerbotAIConfig::LoadDungeonRunKeys()
     dungeonRunMaxMinutes = static_cast<uint32>(std::max(0, config.GetIntDefault("AiPlayerbot.DungeonRunMaxMinutes", 180)));
     dungeonRunAggroEstimate = config.GetBoolDefault("AiPlayerbot.DungeonRunAggroEstimate", false);
     dungeonRunAggroCeiling = static_cast<uint32>(std::max(1, config.GetIntDefault("AiPlayerbot.DungeonRunAggroCeiling", 6)));
+    dungeonRunPeel = config.GetBoolDefault("AiPlayerbot.DungeonRunPeel", false);
+    dungeonRunPullBudgetMax = static_cast<uint32>(std::max(2, config.GetIntDefault("AiPlayerbot.DungeonRunPullBudgetMax", 4)));
     dungeonRunAggroWalkRing = config.GetBoolDefault("AiPlayerbot.DungeonRunAggroWalkRing", false);
     dungeonRunAggroRingYd = std::min(40.0f, std::max(5.0f,
         config.GetFloatDefault("AiPlayerbot.DungeonRunAggroRingYd", 20.0f)));

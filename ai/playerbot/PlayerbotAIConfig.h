@@ -1184,6 +1184,11 @@ public:
     // once before a pull that brings more than the ceiling (opt-in; ceiling default 6 joiners).
     bool dungeonRunAggroEstimate;
     uint32 dungeonRunAggroCeiling;
+    // The peel and the pull budget (DungeonRunPolicy.h PickPeel, PullBudgetTick): a pull step pulls the unit that
+    // brings the fewest others, within a run budget that starts at 2 and grows with clean fights (opt-in), and the
+    // budget's ceiling at level 30+ or for an over-levelled party.
+    bool dungeonRunPeel;
+    uint32 dungeonRunPullBudgetMax;
     // ... the ring estimate (EstimateAggroRing): the walk to the pull, the stand and the fight point wake a pack, and
     // every member calls for help within dungeonRunAggroRingYd (only read with dungeonRunAggroEstimate).
     bool dungeonRunAggroWalkRing;

@@ -10345,6 +10345,9 @@ bool OpenProofUp(Player* lead, ai::PlanStep const& step)
 // from the lead bot's spot, or ai::kAggroEngageYd short of the unit when it stands farther. A unit the scan did not
 // find keeps joiners 0 (not read).
 constexpr float kAggroScanYd = 40.0f;    // hostiles read beyond the step's radius (the widest aggro radius is ~45 yd)
+// The ceiling ReadPullJoiners is given when only the peel wants the estimate: never reached, so no joiner rest is
+// flagged (the policy's rest reads Facts::joinerCeiling, which stays 0).
+constexpr uint32 kPeelReadCeiling = 1000;
 
 // The lead bot's navmesh polyline to a point, sampled for the ring estimate (ai::SampleAggroWalk: at most
 // kAggroWalkSamples, the spacing grown with the path so its end is always kept). A path the navmesh did
@@ -11792,6 +11795,9 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.joinerCeiling = sPlayerbotAIConfig.dungeonRunAggroEstimate ? sPlayerbotAIConfig.dungeonRunAggroCeiling : 0;
     // The ring estimate (EstimateAggroRing): inside the estimate's key, the walk and the ring judge the pull.
     f.aggroWalkRing = sPlayerbotAIConfig.dungeonRunAggroEstimate && sPlayerbotAIConfig.dungeonRunAggroWalkRing;
+    // The peel (DungeonRun::PickPeel): it needs the joiner estimate, which is read for it with the estimate's rest off.
+    f.peel = sPlayerbotAIConfig.dungeonRunPeel;
+    f.pullBudgetMax = sPlayerbotAIConfig.dungeonRunPullBudgetMax;
     // The pack-cleared gate (DungeonRun::ClassifyPullRead): read every tick, so a reload switches it mid-run.
     f.packClearMarginYd = sPlayerbotAIConfig.dungeonRunPackClearMarginYd;
     f.packClearRepulls = sPlayerbotAIConfig.dungeonRunPackClearRepulls;
@@ -12604,7 +12610,8 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
                             f.standPullOwnAlive.push_back(formation);
                 }
             if (step->kind == ai::PlanStepKind::Pull)
-                ReadPullJoiners(lead, bots, *step, slot.run.step, slot.run.stepPass, toPoint, f.joinerCeiling, slot.run.joinerHeld, f,
+                ReadPullJoiners(lead, bots, *step, slot.run.step, slot.run.stepPass, toPoint,
+                    f.joinerCeiling ? f.joinerCeiling : (f.peel ? kPeelReadCeiling : 0), slot.run.joinerHeld, f,
                     slot.pullEstCache);
             break;
         }

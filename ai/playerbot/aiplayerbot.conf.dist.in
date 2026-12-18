@@ -2519,6 +2519,20 @@ AiPlayerbot.DungeonRunAggroEstimate = 0
 # 6 - default; 1 and up. Only read while AiPlayerbot.DungeonRunAggroEstimate = 1.
 AiPlayerbot.DungeonRunAggroCeiling = 6
 
+# The run leader's peel and pull budget (Jeff 2026-12-17: "Pull like 2 especially at these low levels."): a pull
+# step pulls the unit whose pull brings the fewest bodies (the joiner estimate, read for this even with
+# DungeonRunAggroEstimate off), within a run-wide pull budget. The budget starts at 2 (1 for a party 2+ levels under
+# the pack), grows by 1 after 3 fights in a row with nobody dead, halves on a death and drops to 1 on a wipe. Below
+# level 30 it stays at 2 unless the party is 5+ levels over the pack. Every change is on the run note
+# ("pull budget N -> M: why").
+# 0 - off, the pull step's pick as before (Default)
+# 1 - on
+AiPlayerbot.DungeonRunPeel = 0
+
+# The pull budget's ceiling at level 30 and up, or for an over-levelled party (bodies one pull may bring).
+# 4 - default; 2 and up. Only read while AiPlayerbot.DungeonRunPeel = 1.
+AiPlayerbot.DungeonRunPullBudgetMax = 4
+
 # The ring estimate: instead of counting only from where the party stands, the estimate also
 # counts every creature the walk to the pull, the stand and the fight point would wake, and
 # every creature within the ring below of one already counted (a call for help carries: two

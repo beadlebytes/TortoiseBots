@@ -1971,6 +1971,13 @@ struct Facts
     // (AiPlayerbot.DungeonRunAggroCeiling) while the estimate is on, 0 = off.
     // Off, the units carry no estimate and no pull ever waits for it.
     std::uint32_t joinerCeiling = 0;
+    // The peel and the pull budget (AiPlayerbot.DungeonRunPeel, Jeff 2026-12-17: "Don't pull a whole room if you can
+    // help it. Pull like 2 especially at these low levels."): a pull step's pick is the unit whose pull brings the
+    // fewest bodies (PickPeel), within the run's pull budget (Run::pullBudget). The glue reads the joiner estimate
+    // for it even with the estimate's own rest off. pullBudgetMax: the budget's ceiling at kPullBudgetTrustLevel and
+    // up, or for an over-levelled party (AiPlayerbot.DungeonRunPullBudgetMax).
+    bool peel = false;
+    std::uint32_t pullBudgetMax = 4;
     // AiPlayerbot.DungeonRunAggroWalkRing: the ring estimate (ai::EstimateAggroRing) judges the units by
     // their bodies against the row's own ceiling (a pull row's `item`, else joinerCeiling + 1), and the
     // look-ahead estimate below is read. Off: every joiner note stays as it was.
@@ -3154,6 +3161,16 @@ struct Run
     std::uint32_t wipes = 0;     // the whole party dead, counted once each time
     bool wiped = false;
     std::uint32_t nearWipes = 0; // kWipeDead or more dead with someone alive, counted once each time
+    // The pull budget (Facts::peel): the most bodies one pull may bring, kept for the whole run (the group's earned
+    // trust). 0 until the first pull step sets it (PullBudgetStart). pullBudgetFight: a fight is on that the budget
+    // judges at its end; pullBudgetDied / pullBudgetWiped: a member died / the party wiped in it. cleanPulls: fights
+    // in a row with nobody dead since the last change. pullBudgetNote: the last change, for the run's note.
+    std::uint32_t pullBudget = 0;
+    std::uint32_t cleanPulls = 0;
+    bool pullBudgetFight = false;
+    bool pullBudgetDied = false;
+    bool pullBudgetWiped = false;
+    std::string pullBudgetNote;
     bool nearWiped = false;
     // The near-wipe stop: one mark per wipe event (a near wipe, a wipe, the revive after either: the event latch
     // holds until the party is below the wipe level). A resume clears the marks.
@@ -15656,6 +15673,152 @@ inline SpawnEventGate SpawnEventsOff(const std::vector<std::vector<int>>& events
 // pull and boss steps: approach until seen, then pull in order until nothing
 // hostile of the step is left. `order` lists the entries in kill order (empty:
 // any entry, nearest first).
+// The pull budget (Facts::peel). It starts at kPullBudgetStart, at 1 for an under-levelled party (its lowest level
+// kPullBudgetUnderLevels or more below the step's highest unit). Its ceiling is kPullBudgetLowCap below
+// kPullBudgetTrustLevel, unless the party is over-levelled (its lowest level kPullBudgetOverLevels or more above the
+// step's highest unit); there and from that level on it may grow to Facts::pullBudgetMax. kCleanPullsToGrow fights in a
+// row with nobody dead add 1 up to the ceiling; a death halves it (at least 1); a wipe sets it to 1.
+constexpr std::uint32_t kPullBudgetStart = 2;
+constexpr std::uint32_t kPullBudgetLowCap = 2;
+constexpr std::uint32_t kPullBudgetTrustLevel = 30;
+constexpr std::uint32_t kPullBudgetUnderLevels = 2;
+constexpr std::uint32_t kPullBudgetOverLevels = 5;
+constexpr std::uint32_t kCleanPullsToGrow = 3;
+
+// The party's lowest level and the step's highest unit level (0 when none was read).
+inline void PullBudgetLevels(const Facts& f, std::uint32_t& partyLow, std::uint32_t& unitHigh)
+{
+    partyLow = 0;
+    unitHigh = 0;
+    for (const MemberFact& m : f.members)
+        if (m.level && (!partyLow || m.level < partyLow))
+            partyLow = m.level;
+    for (const UnitFact& u : f.units)
+        unitHigh = std::max(unitHigh, u.level);
+}
+
+inline std::uint32_t PullBudgetCeiling(const Facts& f)
+{
+    std::uint32_t partyLow = 0, unitHigh = 0;
+    PullBudgetLevels(f, partyLow, unitHigh);
+    bool const over = partyLow && unitHigh && partyLow >= unitHigh + kPullBudgetOverLevels;
+    if ((partyLow && partyLow >= kPullBudgetTrustLevel) || over)
+        return std::max(kPullBudgetLowCap, f.pullBudgetMax);
+    return kPullBudgetLowCap;
+}
+
+inline void SetPullBudget(Run& r, std::uint32_t budget, const std::string& why)
+{
+    if (budget == r.pullBudget)
+        return;
+    r.pullBudgetNote = "pull budget " + std::to_string(r.pullBudget) + " -> " + std::to_string(budget) + ": " + why;
+    r.pullBudget = budget;
+    r.cleanPulls = 0;
+}
+
+// The first pull step with the peel on sets the run's budget (once a run).
+inline void PullBudgetStart(Run& r, const Facts& f)
+{
+    if (!f.peel || r.pullBudget)
+        return;
+    std::uint32_t partyLow = 0, unitHigh = 0;
+    PullBudgetLevels(f, partyLow, unitHigh);
+    bool const under = partyLow && unitHigh && partyLow + kPullBudgetUnderLevels <= unitHigh;
+    SetPullBudget(r, under ? 1 : std::min(kPullBudgetStart, PullBudgetCeiling(f)),
+        under ? "the party (level " + std::to_string(partyLow) + ") is under the pack's level " +
+                std::to_string(unitHigh) : "the run starts");
+}
+
+inline std::uint32_t PartyDead(const Facts& f); // defined below
+inline bool PartyAllDead(const Facts& f);     // defined below
+
+// Every running tick (NoteWipes): a fight that ends judges the budget.
+inline void PullBudgetTick(Run& r, const Facts& f)
+{
+    if (!f.peel || !r.pullBudget)
+        return;
+    if (f.anyInCombat)
+    {
+        if (!r.pullBudgetFight)
+        {
+            r.pullBudgetFight = true;
+            r.pullBudgetDied = false;
+            r.pullBudgetWiped = false;
+        }
+        r.pullBudgetDied = r.pullBudgetDied || f.dead > 0 || !f.leadAlive;
+        r.pullBudgetWiped = r.pullBudgetWiped || PartyAllDead(f) || WipeLevel(f, PartyDead(f));
+        return;
+    }
+    if (!r.pullBudgetFight)
+        return;
+    r.pullBudgetFight = false;
+    if (r.pullBudgetWiped)
+        SetPullBudget(r, 1, "a wipe");
+    else if (r.pullBudgetDied)
+        SetPullBudget(r, std::max<std::uint32_t>(1, r.pullBudget / 2), "a death in the fight");
+    else if (++r.cleanPulls >= kCleanPullsToGrow)
+    {
+        std::uint32_t const ceiling = PullBudgetCeiling(f);
+        if (r.pullBudget < ceiling)
+            SetPullBudget(r, r.pullBudget + 1, std::to_string(kCleanPullsToGrow) + " clean fights");
+        else
+            r.cleanPulls = kCleanPullsToGrow; // at the ceiling: stays earned
+    }
+}
+
+// The bodies a unit's pull brings by the joiner estimate (the unit itself included); 0 when not read.
+inline std::uint32_t PeelBodies(const Facts& f, const UnitFact& u)
+{
+    if (!u.joinersRead)
+        return 0;
+    return f.aggroWalkRing ? std::max<std::uint32_t>(1, u.estBodies) : u.joiners + 1;
+}
+
+// The peel (Facts::peel): among the units PickPackPull would take, those whose pull brings no more bodies than the
+// budget go first, in PickPackPull's order (kill_first rank, then the nearest); with none within it, the smallest
+// pull. Null when no unit has an estimate (the caller keeps PickPackPull). `note` says what it chose.
+inline const UnitFact* PickPeel(const Run& r, const Facts& f, std::string& note)
+{
+    const UnitFact* cc = PickCc(r, f, 0);
+    const UnitFact* best = nullptr;
+    std::uint32_t bestBodies = 0;
+    int bestRank = -1;
+    bool bestIn = false;
+    std::uint32_t const budget = std::max<std::uint32_t>(1, r.pullBudget);
+    for (const UnitFact& u : f.units)
+    {
+        if (!Pullable(r, u) || (cc && u.guid == cc->guid) || r.ccSent.count(u.guid))
+            continue;
+        std::uint32_t const bodies = PeelBodies(f, u);
+        if (!bodies)
+            continue;
+        int const rank = r.plan ? r.plan->KillFirstRank(u.entry) : -1;
+        bool const in = bodies <= budget;
+        auto const rankBefore = [](int a, int b) { return a >= 0 && (b < 0 || a < b); };
+        bool better = !best;
+        if (best && in != bestIn)
+            better = in;
+        else if (best && !in && bodies != bestBodies)
+            better = bodies < bestBodies;
+        else if (best && rank != bestRank)
+            better = rankBefore(rank, bestRank);
+        else if (best)
+            better = u.distLead < best->distLead;
+        if (better)
+        {
+            best = &u;
+            bestBodies = bodies;
+            bestRank = rank;
+            bestIn = in;
+        }
+    }
+    if (best)
+        note = "peel: " + std::to_string(best->entry) + " brings " + std::to_string(bestBodies) +
+            (bestBodies == 1 ? " body" : " bodies") + (bestIn ? " (budget " : ", over the budget of ") +
+            std::to_string(budget) + (bestIn ? ")" : ": the smallest pull here");
+    return best;
+}
+
 inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vector<std::uint32_t>& killOrder,
     std::uint32_t dt, std::string& order)
 {
@@ -15761,6 +15924,12 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
     const UnitFact* pick = PatrolStandPullGate(r, f, s, dt, order, patrolHeld);
     if (patrolHeld)
         return;
+    std::string peelNote;
+    if (!pick && killOrder.empty() && f.peel && s.kind == PlanStepKind::Pull)
+    {
+        PullBudgetStart(r, f);
+        pick = PickPeel(r, f, peelNote);
+    }
     if (!pick && killOrder.empty())
         pick = PickPackPull(r, f);
     for (std::uint32_t entry : killOrder)
@@ -15921,6 +16090,15 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         }
         std::size_t const sentBefore = r.ccSent.size();
         PullUnit(r, f, *pick, order, ccPick.unit, false, dt);
+        if (!peelNote.empty() && !order.empty())
+        {
+            r.note += "; " + peelNote;
+            if (!r.pullBudgetNote.empty())
+            {
+                r.note += "; " + r.pullBudgetNote;
+                r.pullBudgetNote.clear();
+            }
+        }
         if (f.autoCc && r.ccSent.size() > sentBefore)
             ++r.ccAutoOrders;
         if (ccPick.noMarkEntry && order.compare(0, 9, "pullback ") == 0)
@@ -22047,6 +22225,7 @@ inline void NoteWipes(Run& r, const Facts& f)
             r.wipeStopDue = true;
     }
     r.wipeEventOn = eventNow;
+    PullBudgetTick(r, f);
 }
 
 // The pull's joiner report for the pull's line: "joiners N" and, with any,
