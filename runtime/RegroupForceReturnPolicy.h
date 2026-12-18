@@ -16,8 +16,8 @@
 //    (the GM teleport of 00:55 changed nothing), so the glue only runs the bot's own acknowledgement
 //    (PlayerbotAI::HandleTeleportAck, what BotManager does on the bot's turn) and looks again at the next refusal.
 //    A far teleport still in the core's pending queue (teleporting, neither near nor far yet) is left alone.
-//  - Force: alive, in the world, on the lead bot's map and not teleporting, so what refuses the summon is a fight
-//    the bot cannot leave. Out of combat, then to the lead bot (the off-map return's own steps).
+//  - Force: alive, in the world, on the lead bot's map, not teleporting and in combat: what refuses the summon is a
+//    fight the bot cannot leave. Out of combat, then to the lead bot (the off-map return's own steps).
 
 #include <cstdint>
 
@@ -41,6 +41,11 @@ struct Facts
     std::uint32_t refusals = 0; // this bot's summons refused in a row
     bool leadReady = false;     // the lead bot: alive, in the world with a map, not teleporting, not on a taxi
     bool isBot = false;         // a module-owned headless bot (never a player)
+    // BotManager's record of the bot is InWorld and the bot has its AI: the condition under which BotManager itself
+    // acknowledges a teleport. A record that is Removing has its session stop pending: an ack there could install
+    // a player on a map while its session is torn down (wow's review of bd356383d).
+    bool managerInWorld = false;
+    bool inCombat = false;
     bool inWorld = false;
     bool hasMap = false;        // FindMap() is not null
     bool alive = false;
@@ -73,6 +78,11 @@ inline Verdict Decide(const Facts& f, const char*& why)
     if (!f.isBot)
     {
         why = "not a module bot";
+        return Verdict::Skip;
+    }
+    if (!f.managerInWorld)
+    {
+        why = "not in world for the bot manager (its record is not InWorld)";
         return Verdict::Skip;
     }
     if (f.teleporting)
@@ -112,6 +122,13 @@ inline Verdict Decide(const Facts& f, const char*& why)
     if (!f.leadReady)
     {
         why = "the lead bot is not ready";
+        return Verdict::Skip;
+    }
+    // Force is for the fight the bot cannot leave, nothing else. The summon's own refusal (dead, in combat, a taxi,
+    // teleporting) should not leave another case; if one shows up, a log line beats a blind teleport.
+    if (!f.inCombat)
+    {
+        why = "no cause seen (not in combat, not teleporting)";
         return Verdict::Skip;
     }
     return Verdict::Force;

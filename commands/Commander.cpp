@@ -11602,6 +11602,8 @@ static bool RegroupForceReturnOn()
 // `refusals` summons refused in a row. True when the bot was acted on (its teleport acknowledged, or it was taken out
 // of combat and to the lead bot); `note` goes into the run's line. Every look past the count is logged with the
 // cause fields (LogBotUnavailable, at most one line per bot in 10 s) and its verdict.
+// World thread only (the run tick, as BotManager::UpdateBots): never from a map update. A far teleport's
+// acknowledgement adds the player to its new map.
 static bool ForceReturnMember(Player* lead, std::string const& name, uint32 refusals, std::string& note)
 {
     namespace FR = TortoiseBots::RegroupForceReturn;
@@ -11626,6 +11628,9 @@ static bool ForceReturnMember(Player* lead, std::string const& name, uint32 refu
         !lead->IsTaxiFlying();
     f.isBot = ai && BotManager::Instance().IsBot(bot->GetObjectGuid()) && bot->GetSession() &&
         bot->GetSession()->IsHeadless();
+    BotRecord const* const record = BotManager::Instance().FindBot(bot->GetObjectGuid());
+    f.managerInWorld = f.isBot && record && record->lifecycle == BotLifecycle::InWorld;
+    f.inCombat = bot->IsInCombat();
     f.inWorld = bot->IsInWorld();
     f.hasMap = bot->FindMap() != nullptr;
     f.alive = bot->IsAlive();
@@ -11644,8 +11649,8 @@ static bool ForceReturnMember(Player* lead, std::string const& name, uint32 refu
         return false;
     if (verdict == FR::Verdict::Skip)
     {
-        sLog.outString("TortoiseBots: forced return of %s after %u refused summons: skipped (%s)", bot->GetName(),
-            refusals, why);
+        sLog.outString("TortoiseBots: forced return of %s after %u refused summons: skipped (%s; lifecycle %d)",
+            bot->GetName(), refusals, why, record ? static_cast<int>(record->lifecycle) : -1);
         return false;
     }
     if (verdict == FR::Verdict::CompleteTeleport)

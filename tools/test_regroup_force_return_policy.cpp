@@ -24,6 +24,8 @@ static Facts Stuck()
     f.refusals = kRefusals;
     f.leadReady = true;
     f.isBot = true;
+    f.managerInWorld = true;
+    f.inCombat = true;
     f.inWorld = true;
     f.hasMap = true;
     f.alive = true;
@@ -79,6 +81,17 @@ int main()
     f = Stuck();
     f.isBot = false;
     CHECK(Decide(f, why) == Verdict::Skip && std::strstr(why, "module bot"));
+
+    // The bot manager's record is not InWorld (a logout pending): neither the ack nor the force.
+    f = Stuck();
+    f.managerInWorld = false;
+    CHECK(Decide(f, why) == Verdict::Skip && std::strstr(why, "bot manager"));
+    f.teleporting = f.teleportingFar = true;
+    CHECK(Decide(f, why) == Verdict::Skip && std::strstr(why, "bot manager"));
+    // Not in combat and not teleporting: no cause seen, no blind teleport.
+    f = Stuck();
+    f.inCombat = false;
+    CHECK(Decide(f, why) == Verdict::Skip && std::strstr(why, "no cause seen"));
 
     CHECK(std::strcmp(VerdictName(Verdict::Force), "force") == 0);
     std::cout << "test_regroup_force_return_policy: ok\n";
