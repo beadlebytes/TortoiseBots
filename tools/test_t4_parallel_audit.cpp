@@ -66,12 +66,16 @@ static void TestThrottle()
 // T4.2: the turns that would change a master stay serial; a bound bot, a leader and a lone bot without a master do not.
 static void TestMasterChangePending()
 {
-    CHECK(MasterChangePending(false, false, true, false));  // fresh in a group: adopts the leader
-    CHECK(!MasterChangePending(false, false, true, true));  // the leader itself
-    CHECK(!MasterChangePending(false, false, false, false)); // alone, no master
-    CHECK(!MasterChangePending(true, true, true, false));   // bound to the leader already
-    CHECK(MasterChangePending(true, false, true, false));   // a master that is not the leader: strip or rebind
-    CHECK(MasterChangePending(true, false, false, false));  // a master and no group: strip
+    CHECK(MasterChangePending(false, false, true, false, false));  // fresh in a group: adopts the leader
+    CHECK(!MasterChangePending(false, false, true, true, false));  // the leader itself
+    CHECK(!MasterChangePending(false, false, false, false, false)); // alone, no master
+    CHECK(!MasterChangePending(true, true, true, false, false));   // bound to the leader already
+    CHECK(MasterChangePending(true, false, true, false, false));   // a master that is not the leader: strip or rebind
+    CHECK(MasterChangePending(true, false, false, false, false));  // a master and no group: strip
+    // A human in the group: never eligible. Bot leader, human member, master = the bot leader: the turn rebinds to
+    // the human (GetGroupMaster prefers a real player); the bot leader itself hands the lead over.
+    CHECK(MasterChangePending(true, true, true, false, true));
+    CHECK(MasterChangePending(false, false, true, true, true));
 }
 
 int main()

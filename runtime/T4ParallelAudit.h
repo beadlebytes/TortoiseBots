@@ -127,9 +127,15 @@ inline bool NoteHit(SiteLog& s, std::uint32_t nowMs)
 // a master that is not the leader) writes BotManager's records and the lease table, shared across maps. Such a turn is
 // not eligible for the parallel phase; it runs in the serial rest with today's code (once per bot per bind).
 //   hasMaster: the AI has a master other than the bot itself; masterIsLeader: that master is the group's leader;
-//   grouped / selfIsLeader: the bot's group, and whether the bot leads it.
-inline bool MasterChangePending(bool hasMaster, bool masterIsLeader, bool grouped, bool selfIsLeader)
+//   grouped / selfIsLeader: the bot's group, and whether the bot leads it; humanInGroup: a real player is in it.
+// A group with a real player is never eligible (wow's review of 507e4c3b1): the adoption's target is
+// PlayerbotAI::GetGroupMaster, which prefers any real player of the group over the bot leader (a bot bound to the
+// leader rebinds to the human), and a bot that leads hands the lead to the human (Group::ChangeLeader).
+inline bool MasterChangePending(bool hasMaster, bool masterIsLeader, bool grouped, bool selfIsLeader,
+    bool humanInGroup)
 {
+    if (grouped && humanInGroup)
+        return true;
     if (hasMaster)
         return !grouped || !masterIsLeader; // a strip, or a rebind to the leader
     return grouped && !selfIsLeader;        // an adoption of the leader

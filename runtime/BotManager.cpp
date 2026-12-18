@@ -338,7 +338,7 @@ struct T4ParallelPerf
 };
 T4ParallelPerf s_t4Par;
 
-// T4::MasterChangePending for a live bot.
+// T4::MasterChangePending for a live bot (a group member that is no module bot counts as a real player).
 bool T4MasterPending(::Player* bot, PlayerbotAI* ai)
 {
     if (!bot || !ai)
@@ -347,8 +347,12 @@ bool T4MasterPending(::Player* bot, PlayerbotAI* ai)
     bool const hasMaster = master && master != bot;
     Group* const group = bot->GetGroup();
     ObjectGuid const leader = group ? group->GetLeaderGuid() : ObjectGuid();
+    bool human = false;
+    if (group)
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            human = human || !BotManager::Instance().IsBot(slot.guid);
     return T4::MasterChangePending(hasMaster, hasMaster && master->GetObjectGuid() == leader, group != nullptr,
-        group && leader == bot->GetObjectGuid());
+        group && leader == bot->GetObjectGuid(), human);
 }
 
 // The batch of a due pool bot's turn under T4.0's phase-1 rule: in a dungeon copy, in the world, not teleporting, not
