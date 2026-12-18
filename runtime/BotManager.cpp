@@ -81,6 +81,7 @@
 #include "T4ParallelAudit.h"
 #include "T4WorkerPool.h"
 #include "MeleeFlankProbeGlue.h" // melee flank probe (temporary)
+#include "DeathRecapGlue.h"
 #include "BotParkPolicy.h"
 #include <string>
 #include <unordered_map>
@@ -3320,6 +3321,10 @@ void BotManager::UpdateBots(uint32_t diff)
                 MeleeFlankProbe::MarkMember(poolBot, held, tank,
                     held && !tank && !PlayerbotAI::IsHeal(poolBot) && !poolAi->IsRanged(poolBot));
             }
+            // H0b: the death recap counts only the bots a dungeon run holds.
+            if (DeathRecap::On() && poolBot && poolBot->IsInWorld())
+                DeathRecap::MarkMember(poolBot,
+                    m_dueTurns.back().runBound || (!runFirst && RunReleaseHold::HeldByRun(poolBot)));
         }
     }
     // A parked bot no longer in the pool (logged out, removed; or owned by a player, which keeps it in m_bots and in

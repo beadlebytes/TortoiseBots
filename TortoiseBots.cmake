@@ -239,6 +239,7 @@ if(TORTOISE_MODULE_CMAKE_PHASE STREQUAL "DISCOVERY")
     "${TORTOISEBOTS_ROOT}/runtime/HireUnlockKillStore.cpp"
     "${TORTOISEBOTS_ROOT}/runtime/ClaimLifecycle.cpp"
     "${TORTOISEBOTS_ROOT}/runtime/MeleeFlankProbe.cpp"
+    "${TORTOISEBOTS_ROOT}/runtime/DeathRecap.cpp"
     "${TORTOISEBOTS_ROOT}/runtime/AltBotService.cpp"
     "${TORTOISEBOTS_ROOT}/runtime/DowntimeService.cpp"
     "${TORTOISEBOTS_ROOT}/runtime/PassingBuffsService.cpp"

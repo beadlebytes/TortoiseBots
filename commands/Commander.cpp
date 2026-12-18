@@ -157,6 +157,7 @@
 #include "TemporarySummon.h" // a boss's summoned adds carry their summoner's guid
 #include "../ai/playerbot/SummonerFacts.h"
 #include "../runtime/SummonWatchPolicy.h"
+#include "../runtime/DeathRecapGlue.h"
 // pi-lens-ignore: clang:pp_file_not_found
 #include "Spell.h"
 // pi-lens-ignore: clang:pp_file_not_found
@@ -307,6 +308,8 @@ struct DungeonRunSlot
     mutable std::string aheadLogged;
     // The run's wipes the "run wipe:" line has told (AiPlayerbot.SystemRunLogCut).
     std::uint32_t wipesLogged = 0;
+    // H0b: the run's recent deaths for the "run wipe:" line's tail (DeathRecap::WipeTail; AiPlayerbot.DeathRecap).
+    std::vector<TortoiseBots::DeathRecap::DeathNote> deathNotes;
     // H5: the creature summons this run fought and their owners (SummonWatchPolicy.h, log only).
     TortoiseBots::SummonWatch::Tracker summonWatch;
     // The pull row's ring estimate per unit (DungeonRun::PullEstimateCache, ReadPullJoiners): one read a row,
@@ -11743,6 +11746,22 @@ static std::string RunKillerText(bool fresh, PlayerbotAI::LastKillerInfo const* 
     return text;
 }
 
+// H0b (AiPlayerbot.DeathRecap): after a run death line, what hit the bot in its last 10 s (DeathRecapPolicy.h), and the
+// death kept for the "run wipe:" line's tail.
+static void LogRunDeathRecap(DungeonRunSlot& slot, Player* bot)
+{
+    if (!TortoiseBots::DeathRecap::On())
+        return;
+    TortoiseBots::DeathRecap::DeathNote note;
+    std::string const line = TortoiseBots::DeathRecap::RecapLine(bot,
+        PlayerbotAI::IsHeal(bot) ? "healer" : PlayerbotAI::IsTank(bot) ? "tank" : "dps",
+        static_cast<uint32>(slot.run.step + 1), &note);
+    if (line.empty())
+        return;
+    sLog.outString("%s", line.c_str());
+    TortoiseBots::DeathRecap::NoteDeath(slot.deathNotes, std::move(note));
+}
+
 static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*> const& bots)
 {
     if (!lead || !slot.run.plan)
@@ -11764,6 +11783,7 @@ static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*
             lead->GetName(), static_cast<uint32>(slot.run.step + 1), static_cast<uint32>(slot.run.plan->steps.size()),
             step ? ai::PlanStepKindName(step->kind) : "-", TortoiseBots::DungeonRun::PhaseName(slot.run.phase),
             lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(), RunKillerText(fresh, killer).c_str());
+        LogRunDeathRecap(slot, lead); // H0b
     }
     // The other bots' deaths, one line each with the role and the killer (tools/danger_map.py counts them per step:
     // bot_events.csv restarts with the server, so the 2026-12-17 baseline had no member deaths at all).
@@ -11789,6 +11809,7 @@ static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*
             lead->GetName(), static_cast<uint32>(slot.run.step + 1), static_cast<uint32>(slot.run.plan->steps.size()),
             step ? ai::PlanStepKindName(step->kind) : "-", TortoiseBots::DungeonRun::PhaseName(slot.run.phase),
             bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), by.c_str());
+        LogRunDeathRecap(slot, bot); // H0b
     }
 }
 
@@ -15150,11 +15171,14 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         // AiPlayerbot.SystemRunLogCut: one line per wipe (the cut hides the status note that carried the count).
         if (slot.run.wipes != slot.wipesLogged)
         {
-            if (slot.run.wipes > slot.wipesLogged && SystemRunLogCutOn())
+            // H0b (AiPlayerbot.DeathRecap): the same line, with the deaths in order and the top 3 sources.
+            bool const recap = TortoiseBots::DeathRecap::On();
+            if (slot.run.wipes > slot.wipesLogged && (SystemRunLogCutOn() || recap))
                 if (Player* wipeLead = FindCharacter(binding->leadGuid))
                     TB_LOG_BASIC("%s", TortoiseBots::SystemRun::WipeLine(wipeLead->GetName(),
                         static_cast<uint32>(TortoiseBots::DungeonRun::StatusParts(slot.run).step),
-                        slot.run.wipes).c_str());
+                        slot.run.wipes, recap ? TortoiseBots::DeathRecap::WipeTail(slot.deathNotes,
+                            WorldTimer::getMSTime()) : std::string()).c_str());
             slot.wipesLogged = slot.run.wipes;
         }
         // H5: the creature summons fought and their owners' deaths (SummonWatchPolicy.h), one line each.

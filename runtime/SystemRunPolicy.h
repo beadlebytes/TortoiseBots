@@ -448,9 +448,12 @@ inline bool QuietRunAck(std::string const& line)
 }
 
 // The wipe line (dungeon-groups reads it: the note that carried the count is cut): "run wipe: <Lead> step N wipes=K".
-inline std::string WipeLine(std::string const& leadName, std::uint32_t step, std::uint32_t wipes)
+// `tail`: H0b's deaths and top sources (DeathRecap::WipeTail), or "".
+inline std::string WipeLine(std::string const& leadName, std::uint32_t step, std::uint32_t wipes,
+    std::string const& tail = std::string())
 {
-    return "TortoiseBots: run wipe: " + leadName + " step " + std::to_string(step) + " wipes=" + std::to_string(wipes);
+    return "TortoiseBots: run wipe: " + leadName + " step " + std::to_string(step) + " wipes=" + std::to_string(wipes) +
+        tail;
 }
 
 } // namespace SystemRun

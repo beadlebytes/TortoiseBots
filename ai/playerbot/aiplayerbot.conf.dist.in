@@ -2855,6 +2855,14 @@ AiPlayerbot.DungeonRunLosPull = 0
 # 0 - off (Default)
 # AiPlayerbot.DungeonRunEstimateSummons = 0
 
+# Death recap (H0b, temporary): what hit a dungeon-run bot in the 10 s before it died,
+# from the combat-log packets its own session gets (spell damage, melee, periodic
+# damage and heals, heals). One "death recap: <bot> <role> step N: taken X in 10 s:
+# top 5 sources (...); heals in Y (top 3 healers: ...); attackers' targets: ..." line
+# after each run death line, and the "run wipe:" line gains the deaths in order and the
+# top 3 sources. Read at load. 0 - off (Default)
+# AiPlayerbot.DeathRecap = 0
+
 # The run leader's pull plan in party chat. Before each pullback the run sends,
 # the bot that pulls says the plan in one line: who pulls and how, whether the
 # party waits round a line-of-sight corner, the crowd control already marked on
