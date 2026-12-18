@@ -14185,6 +14185,68 @@ static void TestWalkStuckRescue()
     CHECK(!WalkStuckRescue(c, noRescue, 60.0f, 120.0f, 0.0f, 0.0f) && !c.strandDue);
 }
 
+// R108 Deadmines steps 135/136: a walk back sent to a backoff point (step 131) whose way led away from it (closest 35.5
+// yd, then 67 yd off) walked 4 minutes before the stuck rescue. With DungeonRunWalkBackDetourRescue the detour takes
+// that rescue at once; off, without a backoff, on a way that is no detour, or in a fight, it does not.
+static void TestWalkBackDetourRescue()
+{
+    CHECK(WalkBackDetour(150.0f, 60.0f));
+    CHECK(!WalkBackDetour(70.0f, 60.0f));  // within 1.3x
+    CHECK(!WalkBackDetour(20.0f, 5.0f));   // 1.3x over, but only 15 yd longer
+    CHECK(!WalkBackDetour(-1.0f, 60.0f));  // not read
+    DungeonPlan plan;
+    for (int i = 0; i < 8; ++i)
+        plan.steps.push_back(Step(PlanStepKind::Move, 20.0f * i, 0.0f, 0.0f));
+    plan.steps.push_back(Step(PlanStepKind::Rest));
+    auto backedOff = [&](std::uint32_t backoffs)
+    {
+        Run r = Start(&plan, 8);
+        NoteCheckpoint(r, 5);
+        r.walkBack = true;
+        r.walkBackDirect = true;
+        r.walkBackIdx = r.walkBackStart = 3;
+        r.straightBackoffs = backoffs;
+        return r;
+    };
+    Facts f = StrandFacts(100.0f, 60.0f, 0.0f);
+    f.walkBackDetourRescue = true;
+    Run r = backedOff(1);
+    CHECK(WalkBackDetourRescue(r, f, 150.0f, 72.0f, "the point of step 4"));
+    CHECK(r.state == State::Running && r.strandDue && r.strandIdx <= 5);
+    CHECK(r.note.find("walk back: the way to the point of step 4 is a detour (150.0 yd of path for 72.0 yd straight") ==
+        0);
+    CHECK(r.note.find("it is teleported to a safe point on the way it came") != std::string::npos);
+
+    Facts off = f;
+    off.walkBackDetourRescue = false;
+    Run a = backedOff(1);
+    CHECK(!WalkBackDetourRescue(a, off, 150.0f, 72.0f, "x") && !a.strandDue);
+    Run noBackoff = backedOff(0);
+    CHECK(!WalkBackDetourRescue(noBackoff, f, 150.0f, 72.0f, "x") && !noBackoff.strandDue);
+    Run straight = backedOff(1);
+    CHECK(!WalkBackDetourRescue(straight, f, 80.0f, 72.0f, "x") && !straight.strandDue);
+    Facts busy = f;
+    busy.anyInCombat = true;
+    Run b = backedOff(1);
+    CHECK(!WalkBackDetourRescue(b, busy, 150.0f, 72.0f, "x") && !b.strandDue);
+
+    // Through WalkTo: the lead bot's own way left to the walk's point is the detour.
+    Run w = backedOff(1);
+    std::string order;
+    CHECK(!WalkTo(w, f, 60.0f, 0.0f, 0.0f, false, 500, order) && !w.strandDue); // the walk goes out
+    Facts way = f;
+    way.leadPathLeftKnown = true;
+    way.leadPathLeftYd = 150.0f;
+    order.clear();
+    CHECK(!WalkTo(w, way, 60.0f, 0.0f, 0.0f, false, 500, order) && w.strandDue);
+    CHECK(w.note.find("is a detour (150.0 yd of path for 72.1 yd straight") != std::string::npos);
+    Run fine = backedOff(1);
+    WalkTo(fine, f, 60.0f, 0.0f, 0.0f, false, 500, order);
+    Facts short_ = way;
+    short_.leadPathLeftYd = 80.0f;
+    CHECK(!WalkTo(fine, short_, 60.0f, 0.0f, 0.0f, false, 500, order) && !fine.strandDue);
+}
+
 // Deadmines 2026-12-17 G1 step 95: the walk back's rescue put the lead bot at step 81's point, the walk back went on
 // to step 88's and stuck again; the step's latch was used, so the run paused. A walk back stuck past the point its
 // rescue went to arms the latch again (kStrandRearmsPerStep a step, shared with the moved-away rearm); stuck at that
@@ -39173,6 +39235,7 @@ int main()
     TestLateTurnHold();
     TestWalkPathProgress();
     TestWalkStuckRescue();
+    TestWalkBackDetourRescue();
     TestTheStrandRearmIsCappedPerStep();
     TestPullStandNeedsMoreRangeThanTheMargin();
     TestStandRequestIsReadOnce();

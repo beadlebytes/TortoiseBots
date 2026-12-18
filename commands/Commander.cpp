@@ -11701,6 +11701,14 @@ static bool WalkStuckRescueOn()
     return RunConfSwitchOn("DungeonRunWalkStuckRescue", readAt, on);
 }
 
+// AiPlayerbot.DungeonRunWalkBackDetourRescue (default 0; DungeonRun::WalkBackDetourRescue).
+static bool WalkBackDetourRescueOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    return RunConfSwitchOn("DungeonRunWalkBackDetourRescue", readAt, on);
+}
+
 static bool RegroupForceReturnOn()
 {
     static uint32 readAt = 0;
@@ -12483,6 +12491,8 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     }
     // A stuck move or walk's safe-point teleport (DungeonRun::WalkStuckRescue).
     f.walkStuckRescue = WalkStuckRescueOn();
+    // A backoff walk back on a detour takes the safe-point teleport at once (DungeonRun::WalkBackDetourRescue).
+    f.walkBackDetourRescue = WalkBackDetourRescueOn();
     // The dry walk (AiPlayerbot.DungeonRunDryWalk): the run leader's route picks stay off deep water. Read every
     // tick, so a reload switches it mid-run.
     f.dryWalk = sPlayerbotAIConfig.dungeonRunDryWalk;
@@ -13315,9 +13325,21 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
                         f.approachZ, direct ? &whole : nullptr, step->kind == ai::PlanStepKind::Move ? &f : nullptr,
                         direct ? &f.approachIncomplete : nullptr, f.dryWalk);
                     if (direct && f.approachKnown)
+                    {
                         f.directPathCrossesPack = PathCrossesUnclearedPack(*slot.run.plan,
                             TortoiseBots::DungeonRun::LiveFrom(slot.run, true), whole, f.team,
                             TortoiseBots::DungeonRun::UnclearedForPath(slot.run));
+                        // Its length from where the lead bot stands (DungeonRun::WalkBackDetourRescue).
+                        if (!whole.empty())
+                        {
+                            float length = ai::PlanDistance(lead->GetPositionX(), lead->GetPositionY(),
+                                lead->GetPositionZ(), whole.front().x, whole.front().y, whole.front().z);
+                            for (std::size_t k = 1; k < whole.size(); ++k)
+                                length += ai::PlanDistance(whole[k - 1].x, whole[k - 1].y, whole[k - 1].z, whole[k].x,
+                                    whole[k].y, whole[k].z);
+                            f.directPathYd = length;
+                        }
+                    }
                 }
                 if (!slot.run.walkBack)
                     break;

@@ -2487,6 +2487,12 @@ AiPlayerbot.DungeonRunWalkBackRescue = 1
 # teleport (needs DungeonRunWalkBackRescue = 1; out of combat, once a step) instead of the pause. 0: the pause.
 # AiPlayerbot.DungeonRunWalkStuckRescue = 0
 
+# A walk back sent to a backoff point (its straight way to the last point passed an uncleared pack) whose way there is
+# a detour (over 1.3x the straight line and 30 yd longer) takes the safe-point teleport at once, out of combat and under
+# the rescue's bounds (DungeonRunWalkBackRescue), instead of walking it until the stuck rescue (R108 Deadmines steps
+# 135/136: 4 min each). Log: "walk back: the way to ... is a detour (...)". 0: as before.
+# AiPlayerbot.DungeonRunWalkBackDetourRescue = 0
+
 # Auto-resume of known-safe pauses, server-owned runs only (planner pick 2026-12-18). 1: a pause for a bot that was
 # dead, on a taxi or teleporting resumes once every bot is up and on the plan's map (at most 90 s); a loot or open that
 # failed on the object is retried once after 15 s, once a step. At most 2 a run. Every other pause stays paused. Lines:

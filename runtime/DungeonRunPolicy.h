@@ -1734,6 +1734,12 @@ struct Facts
     // AiPlayerbot.DungeonRunWalkStuckRescue (WalkStuckRescue, default off): a plain move or walk whose tries are spent
     // takes the walk back's safe-point teleport (WalkBackStuckRescue) instead of the pause; under RescueAllowed's bounds.
     bool walkStuckRescue = false;
+    // AiPlayerbot.DungeonRunWalkBackDetourRescue (WalkBackDetourRescue, default off): a walk back sent to a backoff point
+    // whose way there is a detour takes that safe-point teleport at once, not after the walk's tries.
+    bool walkBackDetourRescue = false;
+    // The length of the lead bot's navmesh path to a direct walk back's point (from where it stands; the glue's read
+    // with directPathCrossesPack). Below 0: not read this tick.
+    float directPathYd = -1.0f;
     // AiPlayerbot.DungeonRunDryWalk (default 0): the run leader's route picks stay off deep water (the glue's
     // DryWayPath and DryWayFor; the policy's DryWalkWanted and DryLegPick).
     bool dryWalk = false;
@@ -9127,6 +9133,46 @@ inline bool WalkStuckRescue(Run& r, const Facts& f, float dist, float x, float y
 // Walks the party to a point. True once the lead bot is there; otherwise
 // `order` may hold the move to send. Pauses after kWalkTries moves without
 // progress.
+// AiPlayerbot.DungeonRunWalkBackDetourRescue (default 0). Deadmines R108 steps 135 and 136 (Aelathan, Judgebot): after a
+// lost fight the straight way to step 133's point (33 yd from the fight) passed an uncleared pack, so the walk back
+// backed off to step 131 (kStraightBackoffYd); the lead bot's way to step 131 led west, away from it (closest 35.5 and
+// 36.1 yd, then 67 and 98 yd off), and only the stuck rescue after about 4 minutes teleported it to step 133. A walk
+// back on a backoff target (Run::straightBackoffs) whose way is a detour (WalkBackDetour: more than kWalkBackDetourFactor
+// times the straight line and kWalkBackDetourMinYd longer) takes that rescue now: the safe point on the way it came
+// (as WalkBackStuckRescue, under RescueAllowed). No safe point, or the lead bot on it: the walk goes on as before.
+constexpr float kWalkBackDetourMinYd = 30.0f;
+constexpr float kWalkBackDetourFactor = 1.3f; // as kPathDetourFactor (defined further down)
+
+inline bool WalkBackDetour(float pathYd, float straightYd)
+{
+    return pathYd >= 0.0f && pathYd > kWalkBackDetourFactor * std::max(straightYd, kArriveYd) &&
+        pathYd - straightYd >= kWalkBackDetourMinYd;
+}
+
+inline bool WalkBackDetourRescue(Run& r, const Facts& f, float pathYd, float straightYd, const std::string& what)
+{
+    if (!f.walkBackDetourRescue || !r.walkBack || r.straightBackoffs == 0 || r.walkBackIdx >= r.step ||
+        !WalkBackDetour(pathYd, straightYd))
+        return false;
+    RearmStrandPastRescuedPoint(r, f);
+    if (!RescueAllowed(r, f))
+        return false;
+    std::size_t const last = LastReachedBefore(r, r.step);
+    if (last == static_cast<std::size_t>(-1) || last >= r.plan->steps.size())
+        return false;
+    std::size_t const target = SafePointAtOrBefore(r, f.team, last, &f);
+    if (target == static_cast<std::size_t>(-1))
+        return false;
+    const PlanStep& p = r.plan->steps[target];
+    if (ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z) <= kArriveYd)
+        return false;
+    RescueDue(r, f, target);
+    r.note = "walk back: the way to " + what + " is a detour (" + Num(pathYd) + " yd of path for " + Num(straightYd) +
+        " yd straight, after a backoff; lead at " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) +
+        "): it is teleported to a safe point on the way it came (step " + std::to_string(target + 1) + ") out of combat";
+    return true;
+}
+
 inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direct, std::uint32_t dt,
     std::string& order)
 {
@@ -9177,6 +9223,10 @@ inline bool WalkTo(Run& r, const Facts& f, float x, float y, float z, bool direc
     if (SpeedLeashTick(r, f, x, y, z, direct, dist, dt, order))
         return false;
     if (LateTurnHold(r, f))
+        return false;
+    // A backoff walk back on a detour (WalkBackDetourRescue): the lead bot's own way to this walk's point.
+    if (f.leadPathLeftKnown &&
+        WalkBackDetourRescue(r, f, f.leadPathLeftYd, dist, Num(x) + " " + Num(y) + " " + Num(z)))
         return false;
     r.walkStillMs += dt;
     // A fight is not stillness (planner R7a): the lead bot in combat starts the still clock over. (A party fight ends
@@ -14758,6 +14808,10 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
                 r.note = "walk back: the straight way to " + what + " passes an uncleared pack";
             return true;
         }
+        // A backoff point whose whole way is a detour (WalkBackDetourRescue): the rescue now, not hop after hop.
+        if (r.walkBackDirect && f.approachKnown &&
+            WalkBackDetourRescue(r, f, f.directPathYd, ai::PlanDistance(f.leadX, f.leadY, f.leadZ, p.x, p.y, p.z), what))
+            return true;
         std::uint32_t const cap = r.walkBackDirect ? kMaxWalkBackHops : kMaxApproachHops;
         if (!f.approachKnown && !f.approachRead)
         {
