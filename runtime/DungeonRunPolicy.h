@@ -1768,6 +1768,8 @@ struct Facts
     std::uint32_t minHealthPct = 100;   // living bots
     std::uint32_t minHealerManaPct = 100;
     std::uint32_t minManaPct = 100;     // mana users that are not healers
+    std::uint32_t leadHealthPct = 100;  // the lead bot's (the tank's) own health: the pull's state note
+    bool pullStateNote = false;         // the glue read the party's state: PullStateNote goes on the "pulling" line
     std::uint32_t eating = 0;           // living bots with a food or drink aura up (seated: standing ends it)
     bool rezzer = false;                // a living bot out of combat that can resurrect (priest, paladin, shaman)
     // AiPlayerbot.DungeonRunRezHold: the glue read the roster for the rez hold
@@ -11874,6 +11876,19 @@ inline bool BossGateTick(Run& r, const Facts& f, std::uint32_t entry, std::uint3
     return true;
 }
 
+// The party's state when a pull goes out (2026-12-17, Jeff: "does a group wait ... or move in half ready?"): the
+// lead bot's health, the party's lowest health, healer mana and other mana, the rest lines in force and the pull
+// budget. One note on the "pulling" status line, so every pull logs the state it went out in.
+inline std::string PullStateNote(const Run& r, const Facts& f)
+{
+    std::string note = "; state: tank " + std::to_string(f.leadHealthPct) + "% hp, party low " +
+        std::to_string(f.minHealthPct) + "% hp, healer " + std::to_string(f.minHealerManaPct) + "% mana, others " +
+        std::to_string(f.minManaPct) + "% mana";
+    if (r.pullBudget > 0)
+        note += ", pull budget " + std::to_string(r.pullBudget);
+    return note;
+}
+
 // Gathers the party, crowd-controls the plan's cc targets of the pack (a
 // `cc <mark> <guid> <bot>` each, once per unit and step, PickCcOrder), then
 // sends `pullback <guid>`.
@@ -12154,6 +12169,8 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
         r.note += "; " + std::to_string(u.joiners) + " joiners expected";
     if (!body && !outOfPlace.empty())
         r.note += outOfPlace;
+    if (f.pullStateNote)
+        r.note += PullStateNote(r, f);
 }
 
 // The step's pull is out: wait for the fight (the fight gate takes over) or

@@ -12415,6 +12415,11 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
             f.rezzer = true;
         uint32 const health = bot->GetMaxHealth() ? bot->GetHealth() * 100 / bot->GetMaxHealth() : 100;
         f.minHealthPct = std::min(f.minHealthPct, health);
+        if (bot == lead)
+        {
+            f.leadHealthPct = health; // the pull's state note (DungeonRun::PullStateNote)
+            f.pullStateNote = true;
+        }
         if (f.raid.on)
             raidHealths.push_back(health);
         if (bot->GetPowerType() == POWER_MANA && bot->GetMaxPower(POWER_MANA))

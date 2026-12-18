@@ -17522,6 +17522,20 @@ static void TestLosPull()
     }
 }
 
+// The pull's state note (PullStateNote): tank and party health, mana, the pull budget once set.
+static void TestPullStateNote()
+{
+    Run r;
+    Facts f;
+    f.leadHealthPct = 61;
+    f.minHealthPct = 55;
+    f.minHealerManaPct = 36;
+    f.minManaPct = 40;
+    CHECK(PullStateNote(r, f) == "; state: tank 61% hp, party low 55% hp, healer 36% mana, others 40% mana");
+    r.pullBudget = 3;
+    CHECK(PullStateNote(r, f).find(", pull budget 3") != std::string::npos);
+}
+
 // The patroller wait's cap (PatrolWaitCapMs): a shorter row cuts it; with the key a longer row lengthens it to 180 s.
 static void TestPatrolWaitCap()
 {
@@ -38765,6 +38779,7 @@ int main()
     TestLosPull();
     TestPullPlanLine();
     TestPatrolWaitCap();
+    TestPullStateNote();
     TestPullJoinersReported();
     TestPullJoinerWindowStartsWithTheFight();
     TestPullShootsFromStand();
