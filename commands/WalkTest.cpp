@@ -132,6 +132,8 @@ namespace
         uint32 trailMs = 0;
         float appliedRun = 0;                        // the run rate this test last set (WalkSpeed)
         uint32 lookMs = 0;                           // the last walking look, for the time spent swimming; 0 = none yet
+        uint32 unservedMs = 0;                       // walking time the bot's turn was overdue, left out of the clocks
+        uint32 checkMs = 0;                          // the last walking check, for unservedMs
     };
 
     // Walk-test bots run this many times their normal speed (".bot walktest speed", Jeff
@@ -634,9 +636,9 @@ namespace
             (bot->GetPositionY() - test.pair.by) * (bot->GetPositionY() - test.pair.by)) : -1.0f;
         float const straight = std::sqrt((test.pair.ax - test.pair.bx) * (test.pair.ax - test.pair.bx) +
             (test.pair.ay - test.pair.by) * (test.pair.ay - test.pair.by));
-        sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u %s hops=%u seconds=%u walked=%.0f straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s%s%s",
+        sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u %s hops=%u seconds=%u unserved=%u walked=%.0f straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s%s%s",
             test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, result, test.hops,
-            (WorldTimer::getMSTime() - test.startedMs) / 1000, test.yards, straight, left,
+            (WorldTimer::getMSTime() - test.startedMs) / 1000, test.unservedMs / 1000, test.yards, straight, left,
             bot ? bot->GetPositionX() : 0.0f, bot ? bot->GetPositionY() : 0.0f, bot ? bot->GetPositionZ() : 0.0f,
             test.botName.c_str(), why[0] ? " why=" : "", why);
         ZoneTally* tallies[2] = { &run.tallies[test.pair.zone], &run.total };
@@ -749,6 +751,7 @@ namespace
         test.id = ++run.testsStarted;
         test.hops = 0;
         test.yards = 0;
+        test.unservedMs = test.checkMs = 0;
         test.hopLanding = false;
         test.castLogged = false;
         test.farTeleport = bot->GetMapId() != test.pair.mapId;
@@ -1068,6 +1071,7 @@ namespace
             test.bestMs = 0;
             test.startedMs = now; // the time allowed counts from the landing, however long the teleport took
             test.lookMs = 0;
+            test.checkMs = 0;
             test.lastX = test.markX = bot->GetPositionX();
             test.lastY = test.markY = bot->GetPositionY();
             test.lastZ = bot->GetPositionZ();
@@ -1081,6 +1085,24 @@ namespace
             return drop("failed", "the bot left the map");
         if (bot->IsInCombat())
             bot->CombatStop(true); // a walker does not fight
+        // A bot whose turn is overdue cannot move: at 1000 bots the start of a run left hundreds
+        // unserved for seconds at a time, and they were hopped as stuck (2026-12-17, hops 2-3x the
+        // 250-bot runs, all in the first 2-3 minutes). Time spent overdue past a second is left out
+        // of the stuck, no-progress and time-limit clocks by moving their marks forward.
+        {
+            uint32 const sinceCheck = test.checkMs ? now - test.checkMs : 0;
+            test.checkMs = now;
+            uint32 const lateMs = BotManager::Instance().PoolTurnLateMs(test.bot, now);
+            if (lateMs > kCheckEveryMs && sinceCheck)
+            {
+                uint32 const skip = std::min(sinceCheck, lateMs - kCheckEveryMs);
+                test.unservedMs += skip;
+                test.markMs += skip;
+                test.startedMs += skip;
+                if (test.bestMs)
+                    test.bestMs += skip;
+            }
+        }
         ApplySpeed(test, bot);
         if (!CreditSwimTime(test, bot, now))
             return drop("failed", "the hold on the bot was lost while swimming");

@@ -181,6 +181,10 @@ public:
     // Random bots are still module-owned records; this distinction keeps
     // population identity inside BotManager.
     bool IsRandomBot(ObjectGuid guid) const;
+    // How long a pool bot's turn has been due and not yet served (0 when it
+    // is not due or not a pool bot). The walk test leaves that time out of
+    // its stuck and time-limit clocks: a bot that gets no turn does not move.
+    uint32_t PoolTurnLateMs(ObjectGuid guid, uint32_t nowMs) const;
 
     // A bot is controllable only after the Headless session is active and the
     // adapter has registered a usable PlayerbotAI for the live Player.
