@@ -15242,6 +15242,19 @@ static void TestLeadOnlyDeathRecovers()
     f.maxMemberYd = 300;
     f.members = {Mem("Tanky", 0), Mem("Fyran", 305)};
     f.members[1].x = 215; // where the party won the fight, 5 yd from where the lead bot fell
+    // Jeff (DECISIONS 2026-12-17): the whole living party together by where the lead bot fell, out of combat: the lead
+    // bot is teleported back to it, not the party summoned to the entrance (RevivedLeadJoinsParty).
+    {
+        Run j = r;
+        Facts fj = f;
+        std::string const joined = Tick(j, fj);
+        CHECK(joined.compare(0, 23, "rescue from -90.0 0.0 0") == 0 && joined.find(" to 215.0 ") != std::string::npos);
+        CHECK(!j.regroup && !j.leadDied && j.note.find("teleporting it back to the party (Fyran's spot, 1 out of combat") !=
+            std::string::npos);
+    }
+    // The party split (Healy fights on elsewhere, out of every gather reach): the old wipe recovery below.
+    f.members.push_back(Mem("Healy", 490));
+    f.members[2].x = 400;
     Tick(r, f);
     CHECK(r.regroup && r.walkBackDue && r.autoRegroups == 1 && r.state == State::Running);
     CHECK(r.note.find("the lead bot died and came back") == 0);

@@ -20177,7 +20177,25 @@ inline bool LeadLostInHold(const Run& r, const Facts& f)
     return s && s->kind == PlanStepKind::Hold && r.eventOn && (!f.leadAlive || r.leadDied);
 }
 
-inline bool LeadRevivedAway(Run& r, const Facts& f)
+// The owner's rule (Jeff, DECISIONS 2026-12-17): a lead bot that came back to life away from the party goes back to
+// the party when the party is all alive, out of combat and together near where the lead bot fell (a cleared spot); the
+// party is summoned to the lead bot only after a wipe. Deadmines 2026-12-17: G1 and G2's leads revived at the
+// entrance summoned their whole parties 130-360 yd back to it. The group's spot, or false (someone dead, someone
+// fighting, the party split, or not near the death spot).
+inline bool RevivedLeadJoinsParty(const Run& r, const Facts& f, MemberGroup& group)
+{
+    if (f.dead != 0)
+        return false;
+    std::uint32_t others = 0;
+    for (const MemberFact& m : f.members)
+        if (!m.name.empty() && m.name != f.carrier)
+            ++others;
+    if (others == 0 || !MemberGroupPoint(f, r.leadDeathX, r.leadDeathY, r.leadDeathZ, group))
+        return false;
+    return group.count == others && group.toPoint <= kSeeYd;
+}
+
+inline bool LeadRevivedAway(Run& r, const Facts& f, std::string& order)
 {
     if (!r.leadDied || !f.leadAlive || f.anyInCombat)
         return false;
@@ -20216,6 +20234,18 @@ inline bool LeadRevivedAway(Run& r, const Facts& f)
         Pause(r, "the lead bot died and came back " + Num(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, r.leadDeathX,
             r.leadDeathY, r.leadDeathZ)) + " yd from where it fell (" + std::to_string(kAutoRegroupsPerStep) +
             " regroups by itself at this step did not hold): .bot run resume");
+        return true;
+    }
+    MemberGroup group;
+    if (!lostInHold && RevivedLeadJoinsParty(r, f, group))
+    {
+        r.fighting = false;
+        ResetStep(r);
+        order = "rescue from " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) + " to " + Num(group.x) + " " +
+            Num(group.y) + " " + Num(group.z);
+        r.note = "the lead bot came back to life away from the party: teleporting it back to the party (" +
+            group.nearest + "'s spot, " + std::to_string(group.count) + " out of combat, " +
+            Num(ai::PlanDistance(f.leadX, f.leadY, f.leadZ, group.x, group.y, group.z)) + " yd)";
         return true;
     }
     ++r.autoRegroups;
@@ -22456,7 +22486,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
     if (!autoRegroup && !f.anyInCombat && !r.regroup && !runBackWait && (!InEvent(r) || LeadLostInHold(r, f)) &&
         r.phase != Phase::AwaitTask && r.phase != Phase::Wait)
     {
-        if (LeadRevivedAway(r, f))
+        if (LeadRevivedAway(r, f, order))
             return order;
         if (WaitForFallen(r, f))
             return order;

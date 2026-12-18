@@ -1661,6 +1661,71 @@ static void TestLeadRevivedAwayRearmsTheRescue()
     CHECK(r.strandStep == static_cast<std::size_t>(-1));
 }
 
+// Jeff (DECISIONS 2026-12-17): a lead bot that came back to life away from a party that is all alive, out of combat
+// and together by where it fell is teleported back to the party ("rescue from ... to <the party>"), not the party
+// summoned to the entrance. A dead member, a member in combat, a split party or a party away from the death spot keeps
+// the old regroup.
+static void TestRevivedLeadGoesBackToTheParty()
+{
+    std::size_t wipe = 0, side = 0;
+    DungeonPlan plan = GnomereganShape(wipe, side);
+    auto const member = [](const char* name, float x, float yd)
+    {
+        MemberFact m;
+        m.name = name;
+        m.x = x;
+        m.yd = yd;
+        return m;
+    };
+    auto const revived = [&](Run& r)
+    {
+        r.startStep = side + 1;
+        r.leadDied = true;
+        r.leadDeathX = plan.steps[wipe].x; r.leadDeathY = plan.steps[wipe].y; r.leadDeathZ = 0.0f;
+    };
+    float const px = plan.steps[wipe].x;
+    // The party of four stands together 3-6 yd from the death spot; the lead bot is up at the entrance.
+    Run r = Start(&plan, wipe);
+    revived(r);
+    Facts f = Party(0.0f, 0.0f);
+    f.members = {member("Healy", px + 3.0f, px), member("Stabby", px + 4.0f, px), member("Zappy", px + 5.0f, px),
+        member("Shooty", px + 6.0f, px)};
+    std::string const order = Tick(r, f);
+    CHECK(order.compare(0, 16, "rescue from 0.0 ") == 0);
+    CHECK(order.find(" to " + Num(px + 3.0f) + " 0.0 0.0") != std::string::npos);
+    CHECK(!r.regroup && r.note.find("teleporting it back to the party (Healy's spot, 4 out of combat") != std::string::npos);
+    CHECK(!r.leadDied);
+    // One member in combat: the regroup, as before.
+    Run c = Start(&plan, wipe);
+    revived(c);
+    Facts fc = f;
+    fc.members[2].inCombat = true;
+    Tick(c, fc);
+    CHECK(c.regroup && c.note.find("regrouping by itself") != std::string::npos);
+    // A dead member: the regroup.
+    Run d = Start(&plan, wipe);
+    revived(d);
+    Facts fd = f;
+    fd.dead = 1; fd.alive = 4;
+    Tick(d, fd);
+    CHECK(d.regroup);
+    // A split party (one member 60 yd off the others): the regroup.
+    Run s2 = Start(&plan, wipe);
+    revived(s2);
+    Facts fs = f;
+    fs.members[3].x = px + 60.0f;
+    Tick(s2, fs);
+    CHECK(s2.regroup);
+    // The party together but far from where the lead bot fell (it moved on): the regroup.
+    Run w = Start(&plan, wipe);
+    revived(w);
+    Facts fw = f;
+    for (MemberFact& m : fw.members)
+        m.x += kSeeYd + 40.0f;
+    Tick(w, fw);
+    CHECK(w.regroup);
+}
+
 // Hateforge Quarry r32 slot E (placed at step 83, six wipes at step 224) and Windhorn Canyon r34 slot B (placed at 727,
 // wipes at 1025): after each wipe the placed run's rescue teleported the lead bot to the FIRST safe point after the
 // start (steps 84 and 734), and the walk back replayed the whole placed route to the wipe (270-525 s a wipe). It goes
@@ -2021,6 +2086,7 @@ int main()
     TestPlacedRescueTargetIsSafe();
     TestSecondWipeOnTheStepIsRescuedToo();
     TestLeadRevivedAwayRearmsTheRescue();
+    TestRevivedLeadGoesBackToTheParty();
     TestResumeKeepsTheRescueLatch();
     TestPlacedRescueGoesToTheSafePointByTheWipe();
     TestPlacedRescueFallsBackToTheFirstSafePoint();
