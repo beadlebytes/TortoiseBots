@@ -133,7 +133,7 @@ namespace ai
                 uint32 const maxMana = bot->GetMaxPower(POWER_MANA);
                 uint32 const manaPct = maxMana ? bot->GetPower(POWER_MANA) * 100 / maxMana : 0;
                 bool const used = UseItemIdAction::Execute(event);
-                if (used && (bot->GetGroup() || (bot->GetMap() && bot->GetMap()->IsDungeon())))
+                if (used && (bot->GetGroup() || (bot->FindMap() && bot->GetMap()->IsDungeon())))
                     sPlayerbotAIConfig.logEvent(ai, "PotionUse", getName(),
                         std::to_string(hpPct) + "% hp " + std::to_string(manaPct) + "% mana");
                 return used;
@@ -253,7 +253,7 @@ namespace ai
                 uint32 const maxMana = bot->GetMaxPower(POWER_MANA);
                 uint32 const manaPct = maxMana ? bot->GetPower(POWER_MANA) * 100 / maxMana : 0;
                 bool const used = UseItemIdAction::Execute(event);
-                if (used && (bot->GetGroup() || (bot->GetMap() && bot->GetMap()->IsDungeon())))
+                if (used && (bot->GetGroup() || (bot->FindMap() && bot->GetMap()->IsDungeon())))
                     sPlayerbotAIConfig.logEvent(ai, "PotionUse", getName(),
                         std::to_string(hpPct) + "% hp " + std::to_string(manaPct) + "% mana");
                 return used;

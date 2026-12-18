@@ -77,6 +77,7 @@
 #include "Group.h"
 // pi-lens-ignore: clang:pp_file_not_found
 #include "WorldSession.h"
+#include "../runtime/MapNoAssert.h"
 // pi-lens-ignore: clang:pp_file_not_found
 #include "WorldPacket.h"
 // pi-lens-ignore: clang:pp_file_not_found
@@ -1240,7 +1241,7 @@ bool HandleSummon(ChatHandler* handler, char const* args)
         handler->PSendSysMessage("Bot '%s' is in combat and cannot be summoned.", name.c_str());
         return true;
     }
-    if (requester->GetMap() && bot->GetMap() && requester->GetMap() != bot->GetMap())
+    if (requester->FindMap() && bot->FindMap() && !SameMapNoAssert(requester, bot))
     {
         // Cross-map summon is allowed via TeleportTo, just warn
         handler->PSendSysMessage("Bot '%s' is on a different map; summon will teleport across maps.", name.c_str());

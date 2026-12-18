@@ -7,6 +7,7 @@
 #include "Movement/MotionMaster.h"
 #include <iomanip>
 #include <sstream>
+#include "../../runtime/MapNoAssert.h"
 
 namespace
 {
@@ -57,7 +58,7 @@ void State(std::ostringstream& out, PlayerbotAI* ai, Unit* target)
         out << " dest=" << x << ":" << y << ":" << z;
     else
         out << " dest=unavailable";
-    if (target && target->IsInWorld() && target->GetMap() == bot->GetMap())
+    if (target && target->IsInWorld() && SameMapNoAssert(target, bot))
         out << " hp=" << target->GetHealthPercent()
             << " distance=" << bot->GetDistance(target)
             << " los=" << bot->IsWithinLOSInMap(target);
@@ -106,7 +107,7 @@ void ai::HealerDiagnostics::Sample(PlayerbotAI* ai)
     // spell probes, target-value recomputation, DB calls or pathfinding.
     for (Player* member : LiveGroupMembers(bot->GetGroup()))
     {
-        if (!member->IsAlive() || !member->IsInWorld() || member->GetMap() != bot->GetMap() ||
+        if (!member->IsAlive() || !member->IsInWorld() || !SameMapNoAssert(member, bot) ||
             !bot->IsFriendlyTo(member) || member->GetHealthPercent() >= sPlayerbotAIConfig.almostFullHealth)
             continue;
         ++injured;

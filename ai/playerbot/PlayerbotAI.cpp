@@ -78,6 +78,7 @@
 #include "BotActionLog.h"
 #include "playerbot/PlayerbotFactory.h"
 #include "PlayerbotSecurity.h"
+#include "../../runtime/MapNoAssert.h"
 #include "playerbot/MmapGate.h"
 #include "Group/Group.h"
 #include "Objects/Pet.h"
@@ -2005,7 +2006,7 @@ bool PlayerbotAI::IsAutonomousCampEligible()
         hasRealPlayerInGroup,
         bot->GetLevel(),
         sPlayerbotAIConfig.campMinLevel,
-        bot->GetMap() && bot->GetMap()->IsDungeon(),
+        bot->FindMap() && bot->GetMap()->IsDungeon(),
         bot->InBattleGround());
 }
 
@@ -5540,7 +5541,7 @@ void PlayerbotAI::UpdateCharmedAllyPetHold()
                 if (!member)
                     continue;
                 ObjectGuid const charmer = member->GetCharmerGuid();
-                if (MemberHoldsPetHold(member->IsAlive(), member->IsInWorld(), member->GetMap() == bot->GetMap(),
+                if (MemberHoldsPetHold(member->IsAlive(), member->IsInWorld(), SameMapNoAssert(member, bot),
                                        !charmer.IsEmpty(), charmer.IsPlayer()))
                 {
                     charmedAllyUp = true;

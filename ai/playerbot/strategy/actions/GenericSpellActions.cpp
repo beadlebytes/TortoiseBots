@@ -279,7 +279,7 @@ bool CastSpellAction::Execute(Event& event)
         // each (ai::CooldownUseEvent; these are on long cooldowns, so no throttle). info2: the interrupted unit's
         // name, or the bot's own health percent when it pressed a defensive.
         if (const char* const useEvent = ai::CooldownUseEvent(spellName))
-            if (bot->GetGroup() || (bot->GetMap() && bot->GetMap()->IsDungeon()))
+            if (bot->GetGroup() || (bot->FindMap() && bot->GetMap()->IsDungeon()))
             {
                 Unit* const useTarget = GetTarget();
                 bool const interrupt = useEvent[0] == 'I';
@@ -844,7 +844,7 @@ bool CastBuffSpellAction::Execute(Event& event)
         if (int const at = spent->Get())
         {
             uint32 const gapMs = WorldTimer::getMSTimeDiff((uint32)at, WorldTimer::getMSTime());
-            if (gapMs < 60000 && (bot->GetGroup() || (bot->GetMap() && bot->GetMap()->IsDungeon())))
+            if (gapMs < 60000 && (bot->GetGroup() || (bot->FindMap() && bot->GetMap()->IsDungeon())))
                 sPlayerbotAIConfig.logEvent(ai, "SealAfterJudgement", GetSpellName(), std::to_string(gapMs));
             spent->Set(0);
         }

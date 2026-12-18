@@ -35,7 +35,7 @@ bool CastJudgementAction::Execute(Event& event)
     // The seal is spent: the next seal cast logs how long the slot stayed empty (CastBuffSpellAction::Execute).
     context->GetValue<int>("manual int", "judgement spent seal ms")->Set((int)WorldTimer::getMSTime() | 1);
     // Logged in a group or a dungeon only: the open world's grinding paladins would flood bot_events.
-    if (bot->GetGroup() || (bot->GetMap() && bot->GetMap()->IsDungeon()))
+    if (bot->GetGroup() || (bot->FindMap() && bot->GetMap()->IsDungeon()))
         sPlayerbotAIConfig.logEvent(ai, "Judgement", seal, std::to_string(bot->GetLevel()));
     return true;
 }

@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include "../runtime/MapNoAssert.h"
 
 namespace TortoiseBots {
 namespace BotCommands {
@@ -279,7 +280,7 @@ static ai::PullCandidateFacts PullCandidateFactsFor(Player* requester, Player* b
         return facts;
     facts.inWorld = bot->IsInWorld();
     facts.alive = bot->IsAlive();
-    facts.sameMap = bot->GetMap() == requester->GetMap();
+    facts.sameMap = SameMapNoAssert(bot, requester);
     facts.combatFlag = bot->IsInCombat();
     facts.hasVictim = bot->GetVictim() != nullptr;
     facts.hasAttackers = !bot->GetAttackers().empty();
@@ -595,7 +596,7 @@ Player* ResolveInterruptExecutor(BotCommandContext const& context, Unit* target,
 
     auto tryBot = [&](Player* bot) -> Player*
     {
-        if (!IsLiveHeadlessBot(bot) || bot->GetMap() != target->GetMap())
+        if (!IsLiveHeadlessBot(bot) || !SameMapNoAssert(bot, target))
             return nullptr;
 
         PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);

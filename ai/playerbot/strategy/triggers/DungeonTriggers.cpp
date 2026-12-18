@@ -540,7 +540,7 @@ bool RaidSpreadNeededTrigger::IsActive()
     // outside raid maps spread stays a pool-bot behavior. On a raid map it is
     // raid survival and applies to companions too.
     if (!ShouldRaidSurvivalSpread(sServerFacade.IsInCombat(bot), ai->HasRealPlayerMaster(),
-        ai->IsOwnedBot(), bot->GetMap() && bot->GetMap()->IsRaid(),
+        ai->IsOwnedBot(), bot->FindMap() && bot->GetMap()->IsRaid(),
         ShouldSpreadStayVeto(ai->HasStrategy("stay", BotState::BOT_STATE_COMBAT), spreadLive),
         ai->HasStrategy("follow", BotState::BOT_STATE_COMBAT),
         ai->HasStrategy("wait for attack", BotState::BOT_STATE_COMBAT),

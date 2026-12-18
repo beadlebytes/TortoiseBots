@@ -660,7 +660,7 @@ bool RaidSpreadAction::Execute(Event& event)
         // master OR owner record, for offline masters) do too outside raid
         // maps. Inside a raid companions spread like pool bots.
         if (!ShouldRaidSurvivalSpread(sServerFacade.IsInCombat(bot), ai->HasRealPlayerMaster(),
-            ai->IsOwnedBot(), bot->GetMap() && bot->GetMap()->IsRaid(),
+            ai->IsOwnedBot(), bot->FindMap() && bot->GetMap()->IsRaid(),
             ShouldSpreadStayVeto(ai->HasStrategy("stay", BotState::BOT_STATE_COMBAT), spreadLive),
             ai->HasStrategy("follow", BotState::BOT_STATE_COMBAT),
             ai->HasStrategy("wait for attack", BotState::BOT_STATE_COMBAT),

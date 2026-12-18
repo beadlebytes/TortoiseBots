@@ -536,7 +536,7 @@ bool MoveToTravelTargetAction::TravelLegChainDue(PlayerbotAI* ai, Player* bot)
         bot->InBattleGround() || bot->IsInWater() || bot->IsUnderwater() ||
         bot->HasMovementFlag(MOVEFLAG_SWIMMING))
         return false;
-    if (bot->GetMap() && bot->GetMap()->IsDungeon())
+    if (bot->FindMap() && bot->GetMap()->IsDungeon())
         return false;
     if (Group* group = bot->GetGroup())
         if (!group->IsLeader(bot->getObjectGuid()))

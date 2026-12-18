@@ -442,7 +442,7 @@ void AltBotService::DisplacePoolBot(Session& session, Player* alt)
         c.level = bot->GetLevel();
         c.grouped = bot->GetGroup() != nullptr;
         c.inCombat = bot->IsInCombat();
-        c.inInstance = bot->GetMap() && bot->GetMap()->Instanceable();
+        c.inInstance = bot->FindMap() && bot->GetMap()->Instanceable();
         c.hasMaster = !record->masterGuid.IsEmpty();
         candidates.push_back(c);
         players.push_back(bot);

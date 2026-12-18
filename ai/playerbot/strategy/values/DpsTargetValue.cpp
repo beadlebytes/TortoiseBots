@@ -652,7 +652,7 @@ Unit* DpsTargetValue::Calculate()
     // AiPlayerbot.DpsHealerCasterFirst: out of a dungeon, a healing mob fighting the party within the bot's reach comes
     // before the tank's victim (it heals that victim otherwise); the nearest one. Only a mob with a heal in its list:
     // one that merely casts a heal now ranks first in the tournaments below, not here.
-    if (sPlayerbotAIConfig.dpsHealerCasterFirst && !(bot->GetMap() && bot->GetMap()->IsDungeon()))
+    if (sPlayerbotAIConfig.dpsHealerCasterFirst && !(bot->FindMap() && bot->GetMap()->IsDungeon()))
     {
         float const reach = ai->IsRanged(bot) ? sPlayerbotAIConfig.spellDistance : sPlayerbotAIConfig.meleeDistance + 5.0f;
         Unit* healer = nullptr;

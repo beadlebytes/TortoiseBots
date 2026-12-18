@@ -1475,7 +1475,7 @@ bool HasCcTargetTrigger::CcTargetPending()
     // Explicit marks still win: CcTargetValue returns the assigned target
     // first, so an assigned bot never falls through to its auto pick.
     if (!ai->HasStrategy("auto cc", BotState::BOT_STATE_COMBAT) &&
-        bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid())
+        bot->IsInWorld() && bot->FindMap() && bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid())
     {
         Unit* rtiCcTarget = AI_VALUE(Unit*, "rti cc target");
         if (!rtiCcTarget)

@@ -78,6 +78,7 @@
 #include "../runtime/CombatMonitorService.h"
 #include "../runtime/CombatMonitorPolicy.h"
 #include "../runtime/BoundFightPolicy.h"
+#include "../runtime/MapNoAssert.h"
 #include "../runtime/ObservabilityEmitter.h"
 #include "../ai/playerbot/MmapGate.h"
 #include "../runtime/PlayerUseObjectPolicy.h"
@@ -1100,7 +1101,7 @@ void RestoreCommanderThreatBackoff(uint64 botRaw)
 
 bool OnInstanceMap(Player* bot)
 {
-    return bot && bot->GetMap() && (bot->GetMap()->IsDungeon() || bot->GetMap()->IsRaid());
+    return bot && bot->FindMap() && (bot->GetMap()->IsDungeon() || bot->GetMap()->IsRaid());
 }
 
 // Gives a bot that left the binding the open-world kit the binding took off
@@ -2883,7 +2884,7 @@ Player* CommanderPullAnchor(CommanderOrder const& order)
 {
     Player* commander = order.commander;
     if (order.playerLed && commander && commander->IsInWorld() && commander->IsAlive() && order.lead &&
-        commander->GetMap() == order.lead->GetMap() && !commander->IsTaxiFlying() && !commander->IsBeingTeleported())
+        SameMapNoAssert(commander, order.lead) && !commander->IsTaxiFlying() && !commander->IsBeingTeleported())
         return commander;
     return order.lead;
 }
@@ -2895,7 +2896,7 @@ Player* CommanderPullAnchor(CommanderOrder const& order)
 // none fits (the healer holds the lead bot's own spot).
 bool HealerPullStand(Player* lead, Unit* target, Player* healer, float& ox, float& oy, float& oz)
 {
-    if (!lead || !target || !healer || !lead->IsInWorld() || healer->GetMap() != lead->GetMap())
+    if (!lead || !target || !healer || !lead->IsInWorld() || !SameMapNoAssert(healer, lead))
         return false;
     Map* map = lead->GetMap();
     float const leadX = lead->GetPositionX(), leadY = lead->GetPositionY(), leadZ = lead->GetPositionZ();
@@ -3168,7 +3169,7 @@ static bool TotemFocusBot(PlayerbotAI* ai, Player* bot, Player* selectionOwner, 
     // order, how far they stood, or what they left for it): the totem, the bot's distance and its previous target.
     if (attacked && sPlayerbotAIConfig.hasLog("bot_events.csv"))
     {
-        Unit* const totem = bot->GetMap() ? bot->GetMap()->GetUnit(targetGuid) : nullptr;
+        Unit* const totem = bot->FindMap() ? bot->GetMap()->GetUnit(targetGuid) : nullptr;
         char info1[64];
         snprintf(info1, sizeof(info1), "totem=%u", totem ? totem->GetEntry() : 0u);
         char info2[128];
@@ -3210,7 +3211,7 @@ static bool CommanderAttack(ChatHandler* handler, CommanderOrder const& order, U
     {
         if (onlyBot && bot != onlyBot)
             continue;
-        if (!bot || !bot->IsInWorld() || bot->GetMap() != order.lead->GetMap())
+        if (!bot || !bot->IsInWorld() || !SameMapNoAssert(bot, order.lead))
             continue;
         PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
         if (!ai)
@@ -3268,7 +3269,7 @@ static bool CommanderAttack(ChatHandler* handler, CommanderOrder const& order, U
         // can tell it from a refusal it can do nothing about. Uldaman
         // 2026-10-14: the tank, revived at the instance entrance after a
         // wipe, was ordered at a mob 330 yd away and answered only "failed".
-        if (onlyBot && onlyBot->IsInWorld() && onlyBot->GetMap() == target->GetMap() &&
+        if (onlyBot && onlyBot->IsInWorld() && SameMapNoAssert(onlyBot, target) &&
             sServerFacade.getDistance2d(onlyBot, target) > sPlayerbotAIConfig.sightDistance)
         {
             std::string const message = "That bot is too far from the target (" +
@@ -3308,7 +3309,7 @@ static void UpdateHeldAttacks(uint32 diff)
         Player* bot = FindCharacter(it->first);
         bool const botReady = bot && bot->IsInWorld() && !bot->IsBeingTeleported() && bot->IsAlive() &&
             PlayerbotAIStorage::Instance().GetAI(bot);
-        Unit* target = botReady && bot->GetMap() ? bot->GetMap()->GetUnit(ObjectGuid(it->second.targetRaw)) : nullptr;
+        Unit* target = botReady && bot->FindMap() ? bot->GetMap()->GetUnit(ObjectGuid(it->second.targetRaw)) : nullptr;
         bool const targetAlive = target && target->IsInWorld() && target->IsAlive();
         bool const lostControl = botReady && bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL);
         // The party crowd-controlled the target during the hold (a mage's sheep): hitting it would break that.
@@ -3946,7 +3947,7 @@ static bool CommanderMoveDirect(ChatHandler* handler, CommanderOrder const& orde
             refusedName = bot->GetName();
             refusedDead = true;
         }
-        if (!bot || bot == lead || !bot->IsInWorld() || !bot->IsAlive() || bot->GetMap() != lead->GetMap() ||
+        if (!bot || bot == lead || !bot->IsInWorld() || !bot->IsAlive() || !SameMapNoAssert(bot, lead) ||
             bot->IsTaxiFlying() || bot->IsBeingTeleported() || !PlayerbotAIStorage::Instance().GetAI(bot))
             continue;
         float const bx = bot->GetPositionX();
@@ -4791,7 +4792,7 @@ void StopRitualChannel(CommanderTask const& task)
     Spell* spell = bot->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
     if (!spell || !spell->m_spellInfo || spell->m_spellInfo->Id != task.actSpellId)
         return;
-    GameObject* go = bot->GetMap() ? bot->GetMap()->GetGameObject(ObjectGuid(task.targetRaw)) : nullptr;
+    GameObject* go = bot->FindMap() ? bot->GetMap()->GetGameObject(ObjectGuid(task.targetRaw)) : nullptr;
     if (go && go->GetGoState() == GO_STATE_ACTIVE)
         return;
     bot->InterruptNonMeleeSpells(false);
@@ -5308,7 +5309,7 @@ RemoteCommander::EntryFacts GatherEntryFacts(Player* bot, uint32 triggerId, Area
     for (uint32 mapId : kLunaticMaps)
         if (targetMap->id == mapId && bot->HasChallenge(CHALLENGE_LUNATIC))
             facts.lunaticOverride = true;
-    facts.conditionFailed = tele->requiredCondition && bot->GetMap() &&
+    facts.conditionFailed = tele->requiredCondition && bot->FindMap() &&
         !sObjectMgr.IsConditionSatisfied(tele->requiredCondition, bot, bot->GetMap(), bot, CONDITION_FROM_AREATRIGGER);
     facts.conditionMessage = tele->message;
     facts.raidMap = targetMap->IsDungeon() && targetMap->IsRaid();
@@ -5327,7 +5328,7 @@ RemoteCommander::EntryFacts GatherEntryFacts(Player* bot, uint32 triggerId, Area
         bool const inRaid = commanderIsRealPlayer && group && group->isRaidGroup();
         bool const commanderOfRaid = inRaid && (group->IsMember(commander->GetObjectGuid()) ||
             RemoteCommander::BindingCommandsBot(*binding, bot->GetObjectGuid().GetRawValue(), group->GetId()));
-        bool const commanderMeets = commanderOfRaid && commander->GetMap() &&
+        bool const commanderMeets = commanderOfRaid && commander->FindMap() &&
             sObjectMgr.IsConditionSatisfied(tele->requiredCondition, commander, commander->GetMap(), commander,
                 CONDITION_FROM_AREATRIGGER);
         facts.conditionWaived = RemoteCommander::WaiveCondition(sPlayerbotAIConfig.raidEntryByCommander,
@@ -6485,7 +6486,7 @@ static bool CommanderState(ChatHandler* handler, CommanderOrder const& order,
     {
         bool reachable = RemoteCommander::EntryPointInReach(judge->GetDistance(go), sPlayerbotAIConfig.reactDistance);
         for (Player* member : order.bots)
-            if (!reachable && member && member->IsAlive() && member->IsInWorld() && member->GetMap() == judge->GetMap())
+            if (!reachable && member && member->IsAlive() && member->IsInWorld() && SameMapNoAssert(member, judge))
                 reachable = RemoteCommander::EntryPointInReach(member->GetDistance(go), sPlayerbotAIConfig.reactDistance);
         if (!reachable)
             go = nullptr;
@@ -6613,7 +6614,7 @@ bool HandleCommanderOrder(ChatHandler* handler, char const* args)
     bool const charmJudgeOn = sPlayerbotAIConfig.dungeonRunFactJudgeCharmedLead;
     if (!order.lead->IsAlive() && !charmJudgeOn)
         for (Player* bot : order.bots)
-            if (bot->IsAlive() && bot->IsInWorld() && bot->GetMap() == order.lead->GetMap())
+            if (bot->IsAlive() && bot->IsInWorld() && SameMapNoAssert(bot, order.lead))
             {
                 order.judge = bot;
                 break;
@@ -7287,7 +7288,7 @@ static bool CorePathSwims(Player* lead, float x, float y, float z, float* coreYd
         for (std::size_t i = 1; i < points.size(); ++i)
             *coreYd += ai::PlanDistance(points[i - 1].x, points[i - 1].y, points[i - 1].z, points[i].x, points[i].y,
                 points[i].z);
-    TerrainInfo const* const terrain = lead->GetMap() ? lead->GetMap()->GetTerrain() : nullptr;
+    TerrainInfo const* const terrain = lead->FindMap() ? lead->GetMap()->GetTerrain() : nullptr;
     if (!terrain)
         return false;
     return PathSwimsAfterLeaving(points, [terrain](float sx, float sy, float sz)
@@ -7502,7 +7503,7 @@ void ReadStragglerWay(Player* lead, TortoiseBots::DungeonRun::Run const& run, To
     float targetX = run.stragglerX, targetY = run.stragglerY, targetZ = run.stragglerZ;
     if (run.stragglerAttackPath)
     {
-        Unit* const unit = lead->GetMap() ? lead->GetMap()->GetUnit(::ObjectGuid(wanted)) : nullptr;
+        Unit* const unit = lead->FindMap() ? lead->GetMap()->GetUnit(::ObjectGuid(wanted)) : nullptr;
         if (!unit || !unit->IsAlive())
             return; // gone from the world read: no way to it
         targetX = unit->GetPositionX();
@@ -8211,7 +8212,7 @@ bool RunFetchReturn(Player* commander, std::string const& order, std::string& an
         std::string why;
         if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsTaxiFlying() || bot->IsBeingTeleported())
             why = "gone, dead, on a taxi or teleporting";
-        else if (bot->GetMap() != lead->GetMap() || bot->GetTransport())
+        else if (!SameMapNoAssert(bot, lead) || bot->GetTransport())
             why = "not in the lead bot's copy of the map";
         else if (PlayerConvenience::Instance().IsBusy(bot->GetObjectGuid()))
             why = "a summon of it is pending";
@@ -8875,7 +8876,7 @@ bool EngagedWithParty(Unit* unit, std::unordered_set<uint64> const& party)
 // Mind, and the run read Whitemane as "cannot be attacked".
 bool RunJudgeFit(Player* lead, Player* bot)
 {
-    if (!bot->IsAlive() || !bot->IsInWorld() || bot->GetMap() != lead->GetMap() || bot->IsCharmed())
+    if (!bot->IsAlive() || !bot->IsInWorld() || !SameMapNoAssert(bot, lead) || bot->IsCharmed())
         return false;
     return bot == lead || lead->IsCharmed() || sServerFacade.IsFriendlyTo(bot, lead);
 }
@@ -8977,7 +8978,7 @@ void ReadEngagedWith(Player* lead, Player* judge, Player* factLead, Unit* unit, 
         fact.entry = other->GetEntry();
         if (Creature* asCreature = other->ToCreature())
             fact.formOf = TortoiseBots::DungeonRun::ScriptChangedFrom(asCreature);
-        fact.distLead = other->GetMap() == lead->GetMap() ? lead->GetDistance(other) : 1000.0f;
+        fact.distLead = SameMapNoAssert(other, lead) ? lead->GetDistance(other) : 1000.0f;
         fact.x = other->GetPositionX();
         fact.y = other->GetPositionY();
         fact.z = other->GetPositionZ();
@@ -9069,7 +9070,7 @@ void LeashRunPets(DungeonRunSlot& slot, std::vector<Player*> const& bots)
         ai::RunPetLeashFacts f;
         f.petAlive = pet->IsAlive();
         f.ownerAlive = bot->IsAlive();
-        f.ownerReady = !bot->IsBeingTeleported() && !bot->IsTaxiFlying() && pet->GetMap() == bot->GetMap();
+        f.ownerReady = !bot->IsBeingTeleported() && !bot->IsTaxiFlying() && SameMapNoAssert(pet, bot);
         f.yd = f.ownerReady ? pet->GetDistance(bot) : 0.0f;
         f.dz = f.ownerReady ? pet->GetPositionZ() - bot->GetPositionZ() : 0.0f;
         f.partyFight = victim && (partyVictims.count(victim->GetObjectGuid().GetRawValue()) ||
@@ -9320,7 +9321,7 @@ std::map<std::pair<uint64, uint64>, WedgeReachRead>& WedgeReachReads()
 // The one sight line and one path a reach read costs, into `read`. Touches no cache.
 void ComputeMemberReach(Player* lead, Player* bot, WedgeReachRead& read)
 {
-    bool const sameMap = bot->GetMap() == lead->GetMap();
+    bool const sameMap = SameMapNoAssert(bot, lead);
     read.los = sameMap && bot->IsInWorld() && lead->IsInWorld() && bot->IsWithinLOSInMap(lead);
     read.path = false;
     read.lenYd = 0.0f;
@@ -9385,7 +9386,7 @@ void DropUnattackableCombat(Player* lead, std::vector<Player*> const& bots, std:
         TortoiseBots::DungeonRun::MemberFact now;
         ReadMemberEngaged(lead, judge, bot, now);
         // ... or by far units only, with the bot near the lead bot (DungeonRun::HeldByFarUnitsOnly: r36 slot D).
-        now.yd = bot == lead ? 0.0f : bot->GetMap() == lead->GetMap() ? bot->GetDistance(lead) : 1000.0f;
+        now.yd = bot == lead ? 0.0f : SameMapNoAssert(bot, lead) ? bot->GetDistance(lead) : 1000.0f;
         // The wedged shape is re-checked only for the bots the run named wedged (Run::combatDropWedged): a bot
         // dropped for unattackable or far units is never dropped for looking wedged on the re-read.
         bool const namedWedged = wedgedNames.count(bot->GetName()) != 0;
@@ -9394,7 +9395,7 @@ void DropUnattackableCombat(Player* lead, std::vector<Player*> const& bots, std:
         {
             // ... more than kGatherYd out, more than kStragglerDzYd up or down, nothing on it (its attackers read
             // the same way ReadRunFacts fills MemberFact::attackers: the core's attacker sets, no scan) ...
-            float const wedgedDz = bot->GetMap() == lead->GetMap() ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;
+            float const wedgedDz = SameMapNoAssert(bot, lead) ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;
             std::uint32_t wedgedAttackers = 0;
             for (Unit* attacker : bot->GetAttackers())
                 if (attacker && attacker->IsAlive() && !sServerFacade.IsFriendlyTo(attacker, lead))
@@ -9570,7 +9571,7 @@ void ReadKillFirst(ai::DungeonPlan const& plan, Player* lead, std::vector<Player
     std::list<ObjectGuid> guids;
     for (Player* bot : bots)
     {
-        if (!bot->IsAlive() || !bot->IsInWorld() || bot->GetMap() != lead->GetMap())
+        if (!bot->IsAlive() || !bot->IsInWorld() || !SameMapNoAssert(bot, lead))
             continue;
         ReadCachedGuidList(PlayerbotAIStorage::Instance().GetAI(bot), "attackers", guids);
         for (ObjectGuid const& guid : guids)
@@ -9680,7 +9681,7 @@ void LogKillFirstSpans(DungeonRunSlot const& slot, Player* lead, TortoiseBots::D
             ++it;
             continue;
         }
-        Unit* unit = lead->GetMap() ? lead->GetMap()->GetUnit(ObjectGuid(it->first)) : nullptr;
+        Unit* unit = lead->FindMap() ? lead->GetMap()->GetUnit(ObjectGuid(it->first)) : nullptr;
         if (unit && unit->IsAlive())
         {
             ++it;
@@ -9713,7 +9714,7 @@ void ReadReachFacts(Player* lead, PlayerbotAI* leadAi, std::vector<Player*> cons
     std::unordered_set<uint64> seen;
     for (Player* bot : bots)
     {
-        if (!bot->IsAlive() || !bot->IsInWorld() || bot->GetMap() != lead->GetMap())
+        if (!bot->IsAlive() || !bot->IsInWorld() || !SameMapNoAssert(bot, lead))
             continue;
         for (Unit* attacker : bot->GetAttackers())
         {
@@ -9743,7 +9744,7 @@ static Player* RaidGuardFallbackAnchor(Player* lead, std::vector<Player*> const&
 {
     auto const fit = [&](Player* bot)
     {
-        return bot->IsAlive() && bot->IsInWorld() && bot->GetMap() == lead->GetMap() &&
+        return bot->IsAlive() && bot->IsInWorld() && SameMapNoAssert(bot, lead) &&
             !(skipCharmed && bot->IsCharmed());
     };
     int const fighting = TortoiseBots::DungeonRun::DeadLeadGuardAnchor(f);
@@ -9937,7 +9938,7 @@ void ReadGuardFacts(Player* lead, std::vector<Player*> const& bots, TortoiseBots
     std::unordered_set<uint64> partyVictims;
     for (Player* bot : bots)
     {
-        if (!bot->IsAlive() || !bot->IsInWorld() || bot->GetMap() != lead->GetMap())
+        if (!bot->IsAlive() || !bot->IsInWorld() || !SameMapNoAssert(bot, lead))
             continue;
         if (Unit* victim = bot->GetVictim())
             partyVictims.insert(victim->GetObjectGuid().GetRawValue());
@@ -10020,7 +10021,7 @@ void ReadGuardFacts(Player* lead, std::vector<Player*> const& bots, TortoiseBots
     float const victimYd = raidBoss ? range : walkOn ? TortoiseBots::DungeonRun::kRaidWalkJoinYd : kGuardYd;
     for (Player* bot : bots)
     {
-        if (!bot->IsAlive() || !bot->IsInWorld() || bot->GetMap() != lead->GetMap())
+        if (!bot->IsAlive() || !bot->IsInWorld() || !SameMapNoAssert(bot, lead))
             continue;
         // The toParty / toWalk split is by each victim's own distance from the anchor: within range for
         // partyAttackers, up to kRaidWalkJoinYd for the walk read.
@@ -10058,7 +10059,7 @@ std::vector<TortoiseBots::DungeonRun::BagFact> RunTaskBags(Player* lead, std::ve
         // Never a dead bot, or one that is not in the world on the lead bot's map.
         if (!bot->IsAlive())
             bag.away = "dead";
-        else if (!bot->IsInWorld() || bot->GetMap() != lead->GetMap())
+        else if (!bot->IsInWorld() || !SameMapNoAssert(bot, lead))
             bag.away = "not in the instance";
         for (uint32 item : inputs)
             if (item && bot->HasItemCount(item))
@@ -10376,7 +10377,7 @@ void ReadHoldDone(ai::PlanStep const& step, Player* lead, TortoiseBots::DungeonR
 {
     if (step.flags & ai::kPlanFlagDoneData)
     {
-        InstanceData* data = lead->GetMap() ? lead->GetMap()->GetInstanceData() : nullptr;
+        InstanceData* data = lead->FindMap() ? lead->GetMap()->GetInstanceData() : nullptr;
         f.eventData = data ? static_cast<long long>(data->GetData(step.entry)) : -1;
     }
     else if (step.flags & ai::kPlanFlagDoneObject)
@@ -12288,7 +12289,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
         bool const fighting = MemberInCombat(bot); // the bot or its living pet
         if (fighting)
             f.anyInCombat = true;
-        float const yd = bot == lead ? 0.0f : bot->GetMap() == lead->GetMap() ? bot->GetDistance(lead) : 1000.0f;
+        float const yd = bot == lead ? 0.0f : SameMapNoAssert(bot, lead) ? bot->GetDistance(lead) : 1000.0f;
         f.maxMemberYd = std::max(f.maxMemberYd, yd);
         // By name: a gather's straggler is summoned (DungeonRun::SummonStraggler),
         // and its crowd control is ordered by name (DungeonRun::PickCcOrder):
@@ -12299,14 +12300,14 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
         // The raid trash guard sends a loose mob to a living off-tank near the
         // lead bot and not busy with a commander task (DungeonRun::RaidTrashFight).
         // With the lead bot dead, any on its map: the fight may have moved off its body.
-        if (f.raid.on && isTank && bot != lead && bot->GetMap() == lead->GetMap() &&
+        if (f.raid.on && isTank && bot != lead && SameMapNoAssert(bot, lead) &&
             (yd <= kGuardYd || !lead->IsAlive()) &&
             !CommanderTasks().count(bot->GetObjectGuid().GetRawValue()))
             f.raid.offTanksAlive.push_back(member.name);
         // ... and with AiPlayerbot.DungeonRunRaidBossRules the boss fight's off-tanks, raid-wide: within
         // kRaidBossGuardYd of the lead bot, so one at an add's spawn point counts (DungeonRun::RaidGuardTick). With
         // the lead bot dead, any on its map: the fight may have moved off its body (the anchor is one of them).
-        if (f.raid.on && f.raid.bossRules && isTank && bot != lead && bot->GetMap() == lead->GetMap() &&
+        if (f.raid.on && f.raid.bossRules && isTank && bot != lead && SameMapNoAssert(bot, lead) &&
             (yd <= TortoiseBots::DungeonRun::kRaidBossGuardYd || !lead->IsAlive()) &&
             !CommanderTasks().count(bot->GetObjectGuid().GetRawValue()))
             f.raid.bossOffTanksAlive.push_back(member.name);
@@ -12323,13 +12324,13 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
         // pending summon or teleport move is busy; the rest is the open-world check.
         bool const offMapBusy = bot->IsTaxiFlying() || bot->IsBeingTeleported() ||
             PlayerConvenience::Instance().IsBusy(bot->GetObjectGuid());
-        member.offMapReturnable = !bot->InBattleGround() && bot->GetMap() && !bot->GetMap()->Instanceable() &&
+        member.offMapReturnable = !bot->InBattleGround() && bot->FindMap() && !bot->GetMap()->Instanceable() &&
             !bot->GetTransport() && !offMapBusy && bot->IsInWorld();
         member.offMapBlock = offMapBusy ? MemberFact::OffMapBlock::Busy : MemberFact::OffMapBlock::OpenWorld;
         // Summons the portal dropped for it (DungeonRun::UpdateSummonOutcomes).
         member.summonCancels = PlayerConvenience::Instance().SummonCancels(bot->GetObjectGuid());
         // Signed (bot z - lead z): "below" is a real direction, and the wedged note names it (MemberFact::dz).
-        member.dz = bot->GetMap() == lead->GetMap() ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;
+        member.dz = SameMapNoAssert(bot, lead) ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;
         member.polymorph = bot->GetClass() == CLASS_MAGE && KnowsPolymorph(bot);
         member.cc = KnownRunCc(bot);
         // The automatic crowd control's bot rules (DungeonRun::RunCcBotFor): a tank is never one, a healer only
@@ -13039,7 +13040,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
             // lead bot alive and in the world on the plan's map, the step's point within ReactDistance of it (the by-entry
             // search never returns what lies farther) and its grid loaded.
             f.objectReadable = lead->IsAlive() && !lead->IsBeingTeleported() && slot.run.plan &&
-                lead->GetMapId() == slot.run.plan->map && lead->GetMap() && EntryPointReachable(lead, spec) &&
+                lead->GetMapId() == slot.run.plan->map && lead->FindMap() && EntryPointReachable(lead, spec) &&
                 lead->GetMap()->IsLoaded(step->x, step->y);
             if (go)
             {
@@ -13126,7 +13127,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
             if (ai::PlanStep const* hold = EventHoldAhead(slot.run))
                 if (hold->flags & ai::kPlanFlagDoneData)
                 {
-                    InstanceData* data = lead->GetMap() ? lead->GetMap()->GetInstanceData() : nullptr;
+                    InstanceData* data = lead->FindMap() ? lead->GetMap()->GetInstanceData() : nullptr;
                     f.eventData = data ? static_cast<long long>(data->GetData(hold->entry)) : -1;
                 }
             break;
@@ -13639,7 +13640,7 @@ void AddPlayerAttackers(Player* lead, std::vector<Player*> const& bots, std::vec
     std::unordered_set<uint64> partyVictims;
     for (Player* member : bots)
     {
-        if (!member->IsAlive() || !member->IsInWorld() || member->GetMap() != lead->GetMap())
+        if (!member->IsAlive() || !member->IsInWorld() || !SameMapNoAssert(member, lead))
             continue;
         if (Unit* victim = member->GetVictim())
             partyVictims.insert(victim->GetObjectGuid().GetRawValue());
@@ -13654,7 +13655,7 @@ void AddPlayerAttackers(Player* lead, std::vector<Player*> const& bots, std::vec
                 partyVictims.insert(victim->GetObjectGuid().GetRawValue());
     for (Player* player : players)
     {
-        if (!player->IsAlive() || !player->IsInWorld() || player->GetMap() != lead->GetMap() ||
+        if (!player->IsAlive() || !player->IsInWorld() || !SameMapNoAssert(player, lead) ||
             player->GetDistance(anchor) > range)
             continue;
         for (Unit* attacker : player->GetAttackers())
@@ -13745,7 +13746,7 @@ void ReadRunPlayers(DungeonRunSlot const& slot, uint64 commanderRaw, Player* lea
         p.onMap = member->IsInWorld() && member->GetMapId() == slot.run.plan->map;
         p.alive = member->IsAlive();
         p.ghost = member->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_GHOST);
-        p.yd = p.onMap && lead->IsInWorld() && member->GetMap() == lead->GetMap() ? member->GetDistance(lead) : 1000.0f;
+        p.yd = p.onMap && lead->IsInWorld() && SameMapNoAssert(member, lead) ? member->GetDistance(lead) : 1000.0f;
         p.healthPct = member->GetMaxHealth() ? member->GetHealth() * 100 / member->GetMaxHealth() : 100;
         p.gm = IsBotAdministrator(member); // the hp clamp (DungeonRun::OnlyGmFightOverDeadBots)
         // C3: itemPlayer is read for loot AND use_on steps (the pause then names the player carrier).
@@ -13754,7 +13755,7 @@ void ReadRunPlayers(DungeonRunSlot const& slot, uint64 commanderRaw, Player* lea
         if (body && body->loot.roundRobinPlayer && body->loot.roundRobinPlayer == entry.guid.GetRawValue())
             f.lootTurnPlayer = p.name;
         // A living player in a fight on the lead bot's map is the party's fight (DungeonRun::ApplyPlayerFacts).
-        p.inCombat = p.alive && member->IsInWorld() && member->GetMap() == lead->GetMap() && member->IsInCombat();
+        p.inCombat = p.alive && member->IsInWorld() && SameMapNoAssert(member, lead) && member->IsInCombat();
         if (p.inCombat)
             fighting.push_back(member);
         f.players.push_back(p);
@@ -13814,7 +13815,7 @@ TortoiseBots::PlayerLed::Anchor ReadPlayerLedAnchor(Player* commander, std::vect
         Pet* pet = bot->GetPet();
         a.partyInCombat = a.partyInCombat || bot->IsInCombat() ||
             (pet && pet->IsAlive() && pet->IsInWorld() && pet->IsInCombat());
-        float const yd = bot->GetMap() == commander->GetMap() ? bot->GetDistance(commander) : 1000.0f;
+        float const yd = SameMapNoAssert(bot, commander) ? bot->GetDistance(commander) : 1000.0f;
         if (yd > a.botsMaxYd)
         {
             a.botsMaxYd = yd;
@@ -13836,7 +13837,7 @@ std::vector<TortoiseBots::PlayerLed::Engaged> ReadPlayerLedEngaged(Player* comma
             return;
         for (Unit* attacker : victim->GetAttackers())
         {
-            if (!attacker || !attacker->IsAlive() || !attacker->IsCreature() || attacker->GetMap() != victim->GetMap() ||
+            if (!attacker || !attacker->IsAlive() || !attacker->IsCreature() || !SameMapNoAssert(attacker, victim) ||
                 sServerFacade.IsFriendlyTo(attacker, victim) || !seen.insert(attacker->GetObjectGuid().GetRawValue()).second)
                 continue;
             TortoiseBots::PlayerLed::Engaged e;
@@ -13892,10 +13893,10 @@ static void SyncReturnHolds(Player* commander, RemoteCommander::Binding const& b
         }
         else
         {
-            bool const sameCopy = bot->GetMap() == lead->GetMap();
+            bool const sameCopy = SameMapNoAssert(bot, lead);
             float const yd = sameCopy ? bot->GetDistance(lead) : 1000.0f;
             bool const runOwns = slot.run.returnHold.count(name) > 0;
-            if (slot.reviveSeenDead.erase(raw) && bot->GetMap() &&
+            if (slot.reviveSeenDead.erase(raw) && bot->FindMap() &&
                 ai::ShouldArmReviveHold(holdYd, bot->GetMap()->IsDungeon(), yd))
             {
                 slot.reviveHoldMs[raw] = 0;
@@ -14836,7 +14837,7 @@ bool RestoreBotSpeed(Player* bot, RunSpeedEntry& entry, std::uint32_t nowMs)
 // (round 1, Codex).
 static bool SpeedSameInstance(Player* bot, Player* lead)
 {
-    return bot && lead && bot->GetMap() && bot->GetMap() == lead->GetMap();
+    return bot && lead && bot->FindMap() && SameMapNoAssert(bot, lead);
 }
 
 // A pet on stay (not following its owner) back to its own rate: a following one took its bot's rate with it
@@ -16963,7 +16964,7 @@ void CollectCommanderTelemetry(std::vector<CommanderTelemetry::BindingRef>& out)
             float const gatherYd = raid ? 30.0f : TortoiseBots::DungeonRun::kGatherYd;
             for (Player* bot : ref.bots)
             {
-                if (!bot || !lead || bot->GetMap() != lead->GetMap())
+                if (!bot || !lead || !SameMapNoAssert(bot, lead))
                 {
                     if (bot)
                         ref.awayBots.insert(bot->GetObjectGuid().GetRawValue());

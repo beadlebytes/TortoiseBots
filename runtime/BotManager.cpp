@@ -72,6 +72,7 @@
 #include <cmath>
 #include <chrono>
 #include <ctime>
+#include "MapNoAssert.h"
 
 namespace TortoiseBots {
 
@@ -1077,7 +1078,7 @@ void BotManager::SweepAbandonedInstanceBots(uint32_t diff)
         facts.inWorld = p && p->IsInWorld();
         facts.beingTeleported = p && p->IsBeingTeleported();
         facts.inBattleground = p && p->InBattleGround();
-        facts.onInstanceMap = p && p->GetMap() && (p->GetMap()->IsDungeon() || p->GetMap()->IsRaid());
+        facts.onInstanceMap = p && p->FindMap() && (p->GetMap()->IsDungeon() || p->GetMap()->IsRaid());
         facts.randomOrAutonomous = rec.random || AltBotService::Instance().IsAutonomous(key);
         facts.inWorldLifecycle = rec.lifecycle == BotLifecycle::InWorld;
         facts.hired = HireLifecycle::Instance().IsHired(rec.characterGuid);
@@ -2441,7 +2442,7 @@ void BotManager::CheckNewPetSpawn(::Player* bot, ::PlayerbotAI* ai)
     // Map lookup, not Player::GetPet: that one clears the owner's pet guid
     // when the pet is not on the map yet.
     Pet* pet = bot->GetMap()->GetPet(petGuid);
-    if (!pet || !pet->IsInWorld() || pet->GetMap() != bot->GetMap())
+    if (!pet || !pet->IsInWorld() || !SameMapNoAssert(pet, bot))
         return; // not placed yet: checked on a later turn
     ai->lastSpawnCheckedPetGuid = petGuid.GetRawValue();
 

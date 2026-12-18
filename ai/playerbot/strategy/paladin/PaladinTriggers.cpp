@@ -105,7 +105,7 @@ JudgementUpkeepState ReadJudgementUpkeep(PlayerbotAI* ai, Player* bot, bool want
     CreatureInfo const* info = creature ? creature->GetCreatureInfo() : nullptr;
     bool const eliteOrBoss = info && (info->rank == CREATURE_ELITE_ELITE || info->rank == CREATURE_ELITE_RAREELITE ||
         info->rank == CREATURE_ELITE_WORLDBOSS);
-    bool const inInstance = bot->GetMap() && bot->GetMap()->IsDungeon();
+    bool const inInstance = bot->FindMap() && bot->GetMap()->IsDungeon();
     bool const inFiveMan = inInstance && !bot->GetMap()->IsRaid();
     if (!eliteOrBoss && !inInstance)
         return state;
@@ -297,7 +297,7 @@ bool ProtPaladinSealTrigger::IsActive()
     Creature* const creature = target && target->IsCreature() ? static_cast<Creature*>(target) : nullptr;
     bool const targetIsBoss = creature &&
         (creature->IsWorldBoss() || ai::GetDungeonPlans().IsBossEntry(creature->GetMapId(), creature->GetEntry()));
-    bool const inFiveMan = bot->IsInWorld() && bot->GetMap() && bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid();
+    bool const inFiveMan = bot->IsInWorld() && bot->FindMap() && bot->GetMap()->IsDungeon() && !bot->GetMap()->IsRaid();
     bool const lowMana = AI_VALUE2(uint8, "mana", "self target") < sPlayerbotAIConfig.mediumMana;
     bool const knowsWisdom = ai->HasSpell("seal of wisdom");
 

@@ -22,6 +22,7 @@
 #include "playerbot/HealingTriagePolicy.h"
 #include "playerbot/TurnProfile.h"
 #include <map>
+#include "../../../runtime/MapNoAssert.h"
 
 using namespace ai;
 
@@ -152,7 +153,7 @@ bool ai::AnotherHealerCoversAlly(PlayerbotAI* ai, Unit* ally, float maxDistance)
             continue;
         uint8 const cls = member->GetClass();
         bool const classCanHeal = cls == CLASS_PRIEST || cls == CLASS_PALADIN || cls == CLASS_DRUID || cls == CLASS_SHAMAN;
-        bool const sameMap = member->GetMap() == bot->GetMap();
+        bool const sameMap = SameMapNoAssert(member, bot);
         if (HealerCoversAlly(member->IsAlive(), sameMap, sameMap ? member->GetDistance(ally, SizeFactor::CombatReach) : 0.0f,
                 maxDistance, classCanHeal,
                 [member]()
@@ -407,7 +408,7 @@ bool PartyMemberToHeal::Check(Unit* player)
     maxDist = FankrissHealingSearchRange(maxDist, FankrissHealingActive(ai));
 
     if (!player || player == bot || !player->IsInWorld() || !sServerFacade.IsAlive(player) ||
-        player->GetMap() != bot->GetMap() || !sServerFacade.IsFriendlyTo(bot, player))
+        !SameMapNoAssert(player, bot) || !sServerFacade.IsFriendlyTo(bot, player))
         return false;
 
     if (player->IsPlayer())

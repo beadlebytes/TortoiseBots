@@ -303,7 +303,7 @@ namespace ai
 
                     // Group instance targets remain the party's fight even when reach
                     // stalls. Do not blacklist the boss or discard the attack order.
-                    bool const groupInstanceFight = bot->GetGroup() && bot->GetMap() && bot->GetMap()->IsDungeon();
+                    bool const groupInstanceFight = bot->GetGroup() && bot->FindMap() && bot->GetMap()->IsDungeon();
                     if (!groupInstanceFight && (noHeadway || stoodStill))
                     {
                         // The attacker exception only holds in sight: a mob that "attacks" the bot

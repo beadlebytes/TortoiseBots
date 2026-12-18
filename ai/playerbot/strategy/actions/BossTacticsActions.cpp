@@ -2267,7 +2267,7 @@ void NoteSeekWalkoutMove(PlayerbotAI* ai, Player* bot, bool moved, std::uint32_t
     }
     if (abort)
     {
-        Unit* const son = bot->GetMap() ? bot->GetMap()->GetCreature(ObjectGuid(state.son)) : nullptr;
+        Unit* const son = bot->FindMap() ? bot->GetMap()->GetCreature(ObjectGuid(state.son)) : nullptr;
         LogSeekWalkoutAbort(ai, "move failed", son ? bot->GetDistance(son) : -1.0f, state);
     }
 }
@@ -5120,7 +5120,7 @@ bool ai::IsLiveWalkoutPuller(Player* bot)
     }
     // The fight still runs (review L2): the boss read the way the record's sweep reads it, plus its evade, so a wipe,
     // an evade or a kill ends the hold at once.
-    Creature* const boss = bossGuid != 0 && bot->GetMap() ? bot->GetMap()->GetCreature(ObjectGuid(bossGuid)) : nullptr;
+    Creature* const boss = bossGuid != 0 && bot->FindMap() ? bot->GetMap()->GetCreature(ObjectGuid(bossGuid)) : nullptr;
     bool const bossFighting = WalkoutBossFighting(boss != nullptr, boss && sServerFacade.IsAlive(boss),
                                                   boss && boss->IsInCombat(), boss && boss->IsInEvadeMode());
     return WalkoutHoldsCombat(true, true, sServerFacade.IsAlive(bot), !bot->GetCharmerGuid().IsEmpty(), sinceStartMs,

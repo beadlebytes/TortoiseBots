@@ -3142,7 +3142,7 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
 
     distance = distance <= target->GetObjectBoundingRadius() ? 0 : distance - target->GetObjectBoundingRadius();
 
-    if (bot->IsMounted() && !bot->IsInCombat() && bot->GetMap() && !bot->GetMap()->IsDungeon())
+    if (bot->IsMounted() && !bot->IsInCombat() && bot->FindMap() && !bot->GetMap()->IsDungeon())
         distance += kMountedFollowSpacing;
 
     UpdateMovementState();
@@ -5173,7 +5173,7 @@ bool AvoidAoeAction::Execute(Event& event)
     if (!moved && !keepoutSource.IsEmpty() && keepoutRow)
         keepoutNoLandingUntilMs = CreatureAuraNoLandingUntilMs(*keepoutRow, WorldTimer::getMSTime());
     // One line a step-out in a dungeon (DungeonRun counts them; the open world stays quiet).
-    if (moved && bot->GetMap() && bot->GetMap()->IsDungeon())
+    if (moved && bot->FindMap() && bot->GetMap()->IsDungeon())
     {
         SpellEntry const* const spell = hazardSpellId ? sServerFacade.LookupSpellInfo(hazardSpellId) : nullptr;
         sLog.outString("avoid aoe: %s left a %s %s %u (%.1f yd) -> moved %.1f yd (%s)", bot->GetName(), hazardKind,
@@ -6158,7 +6158,7 @@ bool JumpAction::Execute(ai::Event &event)
 {
     // Audit fix 125: no automatic jumps inside dungeons/raids (strategies);
     // an explicit player `jump` command (event has an owner) still works.
-    if (!ai::JumpAllowedOnMap(bot->GetMap() && bot->GetMap()->IsDungeon(), event.GetOwner() != nullptr))
+    if (!ai::JumpAllowedOnMap(bot->FindMap() && bot->GetMap()->IsDungeon(), event.GetOwner() != nullptr))
         return false;
 
     // don't jump while casting without real player command

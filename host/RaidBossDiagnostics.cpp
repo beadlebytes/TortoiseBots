@@ -14,7 +14,7 @@ namespace TortoiseBots {
 namespace {
 bool EngagedBoss(Creature* boss)
 {
-    return boss && boss->IsWorldBoss() && boss->GetMap() && boss->GetMap()->IsRaid() &&
+    return boss && boss->IsWorldBoss() && boss->FindMap() && boss->GetMap()->IsRaid() &&
         boss->IsAlive() && boss->IsInCombat() && !boss->IsInEvadeMode();
 }
 

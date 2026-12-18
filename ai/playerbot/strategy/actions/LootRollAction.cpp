@@ -762,7 +762,7 @@ bool RollAction::AllRealRollersVoted(ObjectGuid lootGuid, uint32 slot)
     Loot* loot = sLootMgr.GetLoot(bot, lootGuid);
     LootItem* item = (loot && slot < loot->items.size()) ? &loot->items[slot] : nullptr;
 
-    Creature* lootTarget = bot->GetMap() ? bot->GetMap()->GetCreature(lootGuid) : nullptr;
+    Creature* lootTarget = bot->FindMap() ? bot->GetMap()->GetCreature(lootGuid) : nullptr;
     LootVoteMap seenVotes = AI_VALUE(LootVoteMap, "seen need rolls");
 
     for (Player* member : ai->GetPlayersInGroup())
