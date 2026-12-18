@@ -19148,8 +19148,19 @@ bool IsCommandedBy(Player* commander, Player* bot)
     return group && group->GetId() == binding->groupId && group->IsMember(bot->GetObjectGuid());
 }
 
+// T4.2 (wow's call on the concurrency lens): the threat and autonomy ledgers are written from ResetStrategies, which a
+// reset started inside a bot's own turn could run in the parallel phase. Their writers take the phase lock and count
+// it ("T4 audit: ... ledger writes in phase"); above 0 in a trial, the readers get it too.
+static void NoteLedgerWriteInPhase()
+{
+    if (TortoiseBots::T4::InParallelBotPhase())
+        TortoiseBots::T4::LedgerWritesInPhase().fetch_add(1, std::memory_order_relaxed);
+}
+
 void NoteCommanderThreat(Player* bot)
 {
+    NoteLedgerWriteInPhase();
+    T4_SERIAL();
     if (bot)
         CommanderThreatBots().Note(bot->GetObjectGuid().GetRawValue());
 }
@@ -19161,6 +19172,8 @@ bool IsCommanderThreat(Player* bot)
 
 void HoldCommanderAutonomy(Player* bot, PlayerbotAI* ai, bool fresh, uint32_t listHeld)
 {
+    NoteLedgerWriteInPhase();
+    T4_SERIAL();
     if (!bot || !ai || bot->InBattleGround() || !IsInCommandedGroup(bot))
         return;
     uint32 present = listHeld;

@@ -51,6 +51,14 @@ inline bool InParallelBotPhase()
     return PhaseFlag();
 }
 
+// The Commander threat and autonomy ledgers written in the phase (wow's tripwire: above 0 in a trial, their readers
+// get the lock too), since start, on the "T4 audit:" line.
+inline std::atomic<std::uint64_t>& LedgerWritesInPhase()
+{
+    static std::atomic<std::uint64_t> writes{0};
+    return writes;
+}
+
 // T4.2's phase lock use since the last BOTPERF line: takes in the phase, and the time runners waited for it.
 inline std::atomic<std::uint64_t>& PhaseLockHits()
 {

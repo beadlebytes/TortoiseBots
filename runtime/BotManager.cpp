@@ -86,6 +86,11 @@
 #include <string>
 #include <unordered_map>
 
+namespace ai
+{
+void WarmRealPlayerGuids(); // PlayerbotAI.cpp
+}
+
 namespace TortoiseBots {
 
 namespace {
@@ -3234,6 +3239,9 @@ void BotManager::UpdateBots(uint32_t diff)
     bool const runFirst = PoolRunBotsFirstOn();
     bool const t4On = ParallelInstanceTurnsOn();
     uint32_t const t4Mode = ParallelInstanceTurnsMode();
+    // T4.2: the loop's real-player list built here, on the world thread, so the phase's turns only read it.
+    if (t4On)
+        ai::WarmRealPlayerGuids();
     bool const runAwake = PoolRunBotsAwakeOn();
     uint32_t passiveBots = 0;
     uint32_t cruisingBots = 0;
@@ -3632,11 +3640,13 @@ void BotManager::UpdateBots(uint32_t diff)
             }
             if (s_t4Perf.lineMs)
                 sLog.outString("TortoiseBots: T4 audit: %llu eligible turns in %llu instance batches, %llu due pool turns "
-                    "not eligible (masterPending=%llu); %u unsafe sites, %llu hits (since start)",
+                    "not eligible (masterPending=%llu); %u unsafe sites, %llu hits; %llu ledger writes in phase "
+                    "(since start)",
                     static_cast<unsigned long long>(s_t4Perf.turns.load()), static_cast<unsigned long long>(s_t4Perf.batches),
                     static_cast<unsigned long long>(s_t4Perf.ineligible),
                     static_cast<unsigned long long>(s_t4Perf.masterPending), static_cast<uint32_t>(sites),
-                    static_cast<unsigned long long>(hits));
+                    static_cast<unsigned long long>(hits),
+                    static_cast<unsigned long long>(T4::LedgerWritesInPhase().load(std::memory_order_relaxed)));
             s_t4Perf.lineMs = lineNowMs ? lineNowMs : 1;
         }
         // T4.2: the phase's last minute. busy / wall is how many runners were at work on average (the plan's pass

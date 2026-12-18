@@ -4943,20 +4943,21 @@ uint32 PlayerbotAI::GetMaxPreferedGuildSize()
 static std::vector<ObjectGuid> const& RealPlayerGuids()
 {
     // T4.2 (the QA lens before the 2-thread go-live): the first call of a world loop rebuilds the shared list, and in
-    // the parallel phase two runners can make it together (HasPlayerNearby in every dungeon turn's AllowActivity).
-    // The phase lock: one builds, the rest read the built list. The caller reads the returned list unlocked: safe only
-    // because nothing writes it again within the world loop and the phase never spans a loop. Never add a mid-loop
-    // rebuild or invalidation (wow's review of fa28dcedd).
-    T4_SERIAL();
+    // the parallel phase two runners could make it together (HasPlayerNearby in every dungeon turn's AllowActivity).
+    // BotManager builds it on the world thread before the bot pass (WarmRealPlayerGuids), so the phase's turns take
+    // the lock-free read; a build in the phase (no warm) takes the phase lock, checked again under it. `stamp` is the
+    // loop + 1 it was built for, stored after the fill. The caller reads the returned list unlocked: safe only because
+    // nothing writes it again within the world loop and the phase never spans a loop. Never add a mid-loop rebuild or
+    // invalidation (wow's review of fa28dcedd).
     T4_STATIC_INIT("static PlayerbotAI.cpp:4929");
     static std::vector<ObjectGuid> guids;
-    static uint32 builtAtLoop = 0;
-    static bool built = false;
-    uint32 const loop = World::m_worldLoopCounter;
-    if (built && builtAtLoop == loop)
+    static std::atomic<uint64> stamp{0};
+    uint64 const want = uint64(World::m_worldLoopCounter) + 1;
+    if (stamp.load(std::memory_order_acquire) == want)
         return guids;
-    built = true;
-    builtAtLoop = loop;
+    T4_SERIAL();
+    if (stamp.load(std::memory_order_acquire) == want)
+        return guids;
     guids.clear();
     for (auto const& entry : sWorld.GetAllSessions())
     {
@@ -4965,7 +4966,17 @@ static std::vector<ObjectGuid> const& RealPlayerGuids()
             if (Player* player = session->GetPlayer())
                 guids.push_back(player->GetObjectGuid());
     }
+    stamp.store(want, std::memory_order_release);
     return guids;
+}
+
+namespace ai
+{
+// T4.2: BotManager's call before the bot pass (the phase's turns then only read the list).
+void WarmRealPlayerGuids()
+{
+    RealPlayerGuids();
+}
 }
 
 bool PlayerbotAI::HasPlayerNearby(WorldPosition pos, float range)
