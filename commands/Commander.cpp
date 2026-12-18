@@ -8008,6 +8008,16 @@ bool RunStrandedTeleport(Player* commander, std::string const& order, std::strin
 // it), the lead bot alive on the plan's map, the bot alive and still off it. Its pet and itself leave combat first
 // (off every threat list, CombatStop), then it is teleported to the lead bot at once (no summon portal: the summon is
 // cancelled by any combat). False with the refusal; the run tries again after its 30 s.
+// A teleported bot's walk from before the teleport is stale: MinimalMove (MovementActions.cpp) hops an unseen bot to
+// its path's next step, and a step under kMinimalMoveStalePathYards (200 yd) is kept, so the bot was teleported
+// straight back to where it walked before (Deadmines 2026-12-17: Whiteward summoned to the lead six times and back
+// 132.0 yd away each time; Myrithe's summon only held at 201 yd). Dropped on every run teleport and summon.
+static void ForgetBotMovePath(Player* bot)
+{
+    if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
+        ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().clear();
+}
+
 bool RunOffMapReturn(Player* commander, std::string const& order, std::string& answer)
 {
     RemoteCommander::Binding const* binding = CommanderBindings().FindByCommander(commander->GetObjectGuid().GetRawValue());
@@ -8083,6 +8093,7 @@ bool RunOffMapReturn(Player* commander, std::string const& order, std::string& a
         answer = "failed: the teleport was refused";
         return false;
     }
+    ForgetBotMovePath(bot); // its walk from before the teleport must not hop it back (MinimalMove)
     if (bot->GetSession() && bot->GetSession()->IsHeadless())
     {
         if (bot->IsBeingTeleportedNear())
@@ -8172,6 +8183,7 @@ bool RunFetchReturn(Player* commander, std::string const& order, std::string& an
         }
         bot->GetMotionMaster()->Clear(false);
         bot->StopMoving();
+        ForgetBotMovePath(bot); // its walk from before the teleport must not hop it back (MinimalMove)
         if (bot->GetSession() && bot->GetSession()->IsHeadless())
         {
             if (bot->IsBeingTeleportedNear())
@@ -8496,6 +8508,7 @@ bool RunInstanceRejoin(Player* commander, std::string const& order, std::string&
         answer = "failed: the teleport was refused";
         return false;
     }
+    ForgetBotMovePath(bot); // its walk from before the teleport must not hop it back (MinimalMove)
     if (bot->GetSession() && bot->GetSession()->IsHeadless())
     {
         if (bot->IsBeingTeleportedNear())

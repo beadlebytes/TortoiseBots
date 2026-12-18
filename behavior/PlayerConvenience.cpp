@@ -7,6 +7,7 @@
 #include "../ai/playerbot/SummonPetFollowPolicy.h"
 #include "../ai/playerbot/WorldPosition.h"
 #include "../ai/playerbot/strategy/values/PositionValue.h"
+#include "../ai/playerbot/strategy/values/LastMovementValue.h"
 
 // pi-lens-ignore: clang:pp_file_not_found
 #include "ObjectAccessor.h"
@@ -131,6 +132,10 @@ bool PlayerConvenience::RequestSummon(Player* requester, Player* bot, Player* an
     if (portal)
         state.portalGuid = portal->GetObjectGuid();
     m_summons.emplace(key, state);
+    // The walk it was on ends here too: its MinimalMove hops in the summon's delay set the teleport flag the delay
+    // checks, and the summon was cancelled as "teleporting 1" (Deadmines 2026-12-17, Myrithe and Whiteward).
+    if (PlayerbotAI* summonedAi = PlayerbotAIStorage::Instance().GetAI(bot))
+        summonedAi->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().clear();
 
     sLog.outString("TortoiseBots: Summon requested bot %s to %.1f,%.1f,%.1f map %u by %s",
         bot->GetName(), state.destX, state.destY, state.destZ, state.destMap, requester->GetName());
@@ -405,6 +410,11 @@ void PlayerConvenience::UpdateSummons(uint32 diff)
             it = m_summons.erase(it);
             continue;
         }
+        // Its walk from before the summon is stale: MinimalMove hops an unseen bot to its path's next step, and a step
+        // under 200 yd is kept, so the summoned bot was teleported straight back (Deadmines 2026-12-17: Whiteward,
+        // summoned six times, back 132.0 yd away each time; the hop in the summon's delay read "teleporting 1").
+        if (PlayerbotAI* movedAi = PlayerbotAIStorage::Instance().GetAI(bot))
+            movedAi->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().clear();
         if (bot->GetSession() && bot->GetSession()->IsHeadless())
         {
             if (bot->IsBeingTeleportedNear())
