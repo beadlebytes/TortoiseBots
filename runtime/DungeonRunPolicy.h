@@ -2093,6 +2093,12 @@ struct Facts
     // (losStandWhy says why). The corner: the first point of the navmesh path from the unit back to the lead bot that
     // the unit cannot see, then kLosStandPastYd further toward the lead bot; losStandUnitYd its distance from the unit.
     bool losPull = false;
+    // AiPlayerbot.DungeonRunLosCornerReachMargin (yd, 0 = off; LosCornerCapYd, LosCornerTriedBefore): a corner for a
+    // spell pull (faerie fire; not shoot, which has its firing stand, nor a pull that walks in) stands within the
+    // spell's reach less this margin, slid back toward the unit when the first pick stands further; and a corner a
+    // pull of the same unit already went out from on this step (it drew no fight) is not taken again. Step 48 of
+    // R119 (Jared Voss 61961): 0 of 11 faerie-fire pulls from a corner 27.1 yd out drew a fight, 8 of 9 from 21.3 yd.
+    float losCornerReachMarginYd = 0.0f;
     // AiPlayerbot.DungeonRunPatrolWaitFromRow (PatrolWaitCapMs): a pull row's timeout_s past 60 s lengthens its
     // patroller wait (up to kPatrolWaitMaxMs). Off: 60 s at most, as before.
     bool patrolWaitFromRow = false;
@@ -2980,6 +2986,15 @@ struct Run
     std::uint32_t losWalkMs = 0;
     bool losUsed = false;
     std::string losHow;
+    // The corners pulls went out from on this step (LosCornerTriedBefore), by unit: kept across ResetStep (a pull that
+    // drew no fight re-asks for its corner), dropped when the run moves to another step.
+    struct LosTried
+    {
+        std::uint64_t guid = 0;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+    };
+    std::size_t losTriedStep = static_cast<std::size_t>(-1);
+    std::vector<LosTried> losTried;
     // AiPlayerbot.DungeonRunStandDiscipline (StandDisciplineOutOfPlace): the unit whose pull row waits for the tanks
     // and melee to reach the plan's stand, and how long it has waited (kStandDisciplineWaitMs).
     std::uint64_t standDisciplineGuid = 0;
@@ -11649,6 +11664,45 @@ constexpr float kLosStandPastYd = 5.0f;      // the corner stand: this far past 
 constexpr float kLosStandMinUnitYd = 12.0f;  // ... and at least this far from the unit (never in its face)
 constexpr float kLosStandMaxWalkYd = 35.0f;  // ... and at most this far from the lead bot (no long walks)
 enum LosState : std::uint8_t { kLosNone = 0, kLosAsked = 1, kLosWalking = 2, kLosDone = 3 };
+constexpr float kLosCornerSpellMinYd = 15.0f; // a pull spell reaching less (judgement) walks in: its corner is not capped
+constexpr float kLosCornerMinPastYd = 1.0f;   // the capped corner slides back toward the unit down to this past distance
+constexpr float kLosCornerSlideYd = 1.0f;     // ... in steps of this
+constexpr float kLosTriedNearYd = 4.0f;       // a corner this close to one a pull already went out from is that corner
+
+// AiPlayerbot.DungeonRunLosCornerReachMargin: the farthest a spell pull's corner may stand from the unit (0: no cap).
+inline float LosCornerCapYd(float pullRangeYd, float marginYd)
+{
+    if (marginYd <= 0.0f || pullRangeYd < kLosCornerSpellMinYd)
+        return 0.0f;
+    return pullRangeYd - marginYd;
+}
+
+// The corner a pull of `guid` goes out from on this step (HoldForLosStand at the corner).
+inline void NoteLosCornerUsed(Run& r, std::uint64_t guid, float x, float y, float z)
+{
+    if (r.losTriedStep != r.step)
+    {
+        r.losTried.clear();
+        r.losTriedStep = r.step;
+    }
+    Run::LosTried t;
+    t.guid = guid;
+    t.x = x;
+    t.y = y;
+    t.z = z;
+    r.losTried.push_back(t);
+}
+
+// A pull of `guid` already went out from this corner on this step: it drew no fight (the step asks again).
+inline bool LosCornerTriedBefore(const Run& r, std::uint64_t guid, float x, float y, float z)
+{
+    if (r.losTriedStep != r.step)
+        return false;
+    for (const Run::LosTried& t : r.losTried)
+        if (t.guid == guid && ai::PlanDistance(t.x, t.y, t.z, x, y, z) <= kLosTriedNearYd)
+            return true;
+    return false;
+}
 
 // A pack worth a corner: the pulled unit, or a unit of its own pack (its core grouping, the ring estimate's bodies,
 // or its formation), casts (a mana user) or heals. A caster elsewhere on the row is no reason (wow's review).
@@ -11791,6 +11845,14 @@ inline bool HoldForLosStand(Run& r, const Facts& f, const UnitFact& u, std::uint
             r.note = "line of sight: " + r.losHow + " for " + what + ": the pull as before";
             return false;
         }
+        if (f.losCornerReachMarginYd > 0.0f && LosCornerTriedBefore(r, u.guid, f.losStandX, f.losStandY, f.losStandZ))
+        {
+            r.losState = kLosDone;
+            r.losHow = "no cleared corner (the corner " + Num(f.losStandX) + " " + Num(f.losStandY) + " " +
+                Num(f.losStandZ) + " drew no fight before)";
+            r.note = "line of sight: " + r.losHow + " for " + what + ": the pull as before";
+            return false;
+        }
         r.losX = f.losStandX;
         r.losY = f.losStandY;
         r.losZ = f.losStandZ;
@@ -11830,6 +11892,7 @@ inline bool HoldForLosStand(Run& r, const Facts& f, const UnitFact& u, std::uint
         r.anchorZ = r.losZ;
         r.losState = kLosDone;
         r.losUsed = true;
+        NoteLosCornerUsed(r, u.guid, r.losX, r.losY, r.losZ);
         r.shotStandPrep = false; // the gather at the corner reads the way back as usual
         r.note = "line of sight: at the " + r.losHow + "; gathering before the pull";
         return true; // the gather runs at the corner next tick

@@ -49,6 +49,14 @@ namespace ai
         bool HasPullActionCast() const { return pullActionCastMs != 0; }
         uint32 GetPullActionCastAgeMs() const;
         void NotePullActionCast();
+        // AiPlayerbot.PullCastProbe (PullCastProbeOn): the pull spell's own cast check (PullAction::isPossible) and
+        // the casts of it refused this pull; a command pull that ends with no cast and no fight logs them (OnPullEnded).
+        void NotePullCheck(uint32 result) { pullCheckResult = result; }
+        void NotePullCastRefused(uint32 result)
+        {
+            ++pullCastRefused;
+            pullCastRefusedLast = result;
+        }
         void OnPullStarted();
         void OnPullActionCompleted();
         void OnPullEnded();
@@ -137,6 +145,9 @@ namespace ai
         float approachDistance;
         // WorldTimer ms of the ranged pull cast this pull is waiting on, or 0.
         uint32 pullActionCastMs;
+        uint32 pullCheckResult = 0;     // AiPlayerbot.PullCastProbe: the last cast check of the pull spell
+        uint32 pullCastRefused = 0;     // ... the casts of it refused this pull
+        uint32 pullCastRefusedLast = 0; // ... and the last refusal's result
         ReactStates petReactState;
         // Per-command return mode: set by the pull/pullback command, restored
         // to the tank's default when the pull ends. Never sticky.
@@ -156,6 +167,10 @@ namespace ai
         uint32 commandJoinDelay;
         time_t returnStartTime;
     };
+
+    // AiPlayerbot.PullCastProbe (default 0; telemetry register): a command pull whose spell never went out and drew
+    // no fight logs one "pull spell not cast" line at its end. Read once (FindConfigEntries, then mangosd.conf).
+    bool PullCastProbeOn();
 
     class PullMultiplier : public Multiplier
     {

@@ -10942,6 +10942,26 @@ bool RunLinkedToBoss(Creature* creature, TortoiseBots::DungeonRun::BossEncounter
 // kLosStandMaxWalkYd from the lead bot, and it and the way to it are clear of every other live pack (cleared ground
 // only, Jeff 2026-12-17: ReadStandClearance's packs, DungeonRun::StandBlocker). One path and a few sight rays, for one
 // unit, on one tick.
+// AiPlayerbot.DungeonRunLosCornerReachMargin (yd, default 0 = off; DungeonRun::LosCornerCapYd): read once, like the
+// other run switches outside PlayerbotAIConfig.h (FindConfigEntries, then mangosd.conf); a change needs a restart.
+static float LosCornerReachMarginYd()
+{
+    static float const margin = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunLosCornerReachMargin"))
+            if (entry.first == "AiPlayerbot.DungeonRunLosCornerReachMargin")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunLosCornerReachMargin", "0");
+        float const read = value.empty() ? 0.0f : float(std::atof(value.c_str()));
+        float const clamped = read < 0.0f ? 0.0f : read > 20.0f ? 20.0f : read;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.DungeonRunLosCornerReachMargin: %.1f yd", clamped);
+        return clamped;
+    }();
+    return margin;
+}
+
 static void ReadLosStand(DungeonRunSlot const& slot, Player* lead, std::vector<Player*> const& bots,
     TortoiseBots::DungeonRun::Facts& f)
 {
@@ -11003,32 +11023,63 @@ static void ReadLosStand(DungeonRunSlot const& slot, Player* lead, std::vector<P
         f.losStandWhy = "the unit sees the whole way";
         return;
     }
-    // kLosStandPastYd further toward the lead bot (the path's front), never past it.
+    // `past` yd further toward the lead bot (the path's front), never past it.
     ai::ApproachPoint stand = points[blocked];
     std::size_t standIndex = blocked;
-    float left = f.losStandPastYd;
-    while (standIndex > 0 && left > 0.0f)
+    float unitYd = 0.0f;
+    auto const placeStand = [&](float past)
     {
-        ai::ApproachPoint const& a = points[standIndex];
-        ai::ApproachPoint const& b = points[standIndex - 1];
-        float const seg = std::sqrt(ai::ApproachDistanceSq(a, b));
-        if (seg >= left && seg > 0.0f)
+        stand = points[blocked];
+        standIndex = blocked;
+        float left = past;
+        while (standIndex > 0 && left > 0.0f)
         {
-            float const t = left / seg;
-            stand = ai::ApproachPoint{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
-            left = 0.0f;
-            break;
+            ai::ApproachPoint const& a = points[standIndex];
+            ai::ApproachPoint const& b = points[standIndex - 1];
+            float const seg = std::sqrt(ai::ApproachDistanceSq(a, b));
+            if (seg >= left && seg > 0.0f)
+            {
+                float const t = left / seg;
+                stand = ai::ApproachPoint{a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+                left = 0.0f;
+                break;
+            }
+            left -= seg;
+            --standIndex;
+            stand = points[standIndex];
         }
-        left -= seg;
-        --standIndex;
-        stand = points[standIndex];
+        // The stand's own floor height: an interpolated point may float or sink a little on a slope.
+        float const groundZ = map->GetHeight(stand.x, stand.y, stand.z + 2.0f);
+        if (groundZ > INVALID_HEIGHT && std::fabs(groundZ - stand.z) < 3.0f)
+            stand.z = groundZ;
+        unitYd = ai::PlanDistance(stand.x, stand.y, stand.z, unit->GetPositionX(), unit->GetPositionY(),
+            unit->GetPositionZ());
+    };
+    placeStand(f.losStandPastYd);
+    // AiPlayerbot.DungeonRunLosCornerReachMargin: a spell pull's corner within the spell's reach less the margin (the
+    // tank fires from round the corner), slid back toward the unit when it stands further (DungeonRun::LosCornerCapYd).
+    float capYd = 0.0f;
+    if (f.losCornerReachMarginYd > 0.0f)
+    {
+        PlayerbotAI* const leadAi = PlayerbotAIStorage::Instance().GetAI(lead);
+        PullStrategy* const pull = leadAi ? PullStrategy::Get(leadAi) : nullptr;
+        std::string const action = pull ? pull->GetPullActionName() : std::string();
+        if (pull && action != "shoot" && action != "reach pull")
+            capYd = LosCornerCapYd(pull->GetRange(), f.losCornerReachMarginYd);
     }
-    // The stand's own floor height: an interpolated point may float or sink a little on a slope.
-    float groundZ = map->GetHeight(stand.x, stand.y, stand.z + 2.0f);
-    if (groundZ > INVALID_HEIGHT && std::fabs(groundZ - stand.z) < 3.0f)
-        stand.z = groundZ;
-    float const unitYd = ai::PlanDistance(stand.x, stand.y, stand.z, unit->GetPositionX(), unit->GetPositionY(),
-        unit->GetPositionZ());
+    if (capYd > 0.0f && unitYd > capYd)
+    {
+        float const firstYd = unitYd;
+        for (float past = f.losStandPastYd - kLosCornerSlideYd; past >= kLosCornerMinPastYd - 0.01f && unitYd > capYd;
+             past -= kLosCornerSlideYd)
+            placeStand(past);
+        if (unitYd > capYd)
+        {
+            f.losStandWhy = "the corner is " + std::to_string(int(firstYd)) + " yd from the unit, past the pull spell's " +
+                std::to_string(int(capYd)) + " yd";
+            return;
+        }
+    }
     float const walkYd = ai::PlanDistance(stand.x, stand.y, stand.z, lead->GetPositionX(), lead->GetPositionY(),
         lead->GetPositionZ());
     if (unitYd < f.losStandMinUnitYd)
@@ -12492,6 +12543,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.pullStand = sPlayerbotAIConfig.dungeonRunPullStand;
     // The line-of-sight pull (DungeonRun::HoldForLosStand): off, no corner is asked for or read.
     f.losPull = tuning.losPull && !slot.playerLed.on;
+    f.losCornerReachMarginYd = LosCornerReachMarginYd(); // the corner cap and the no-fight corner (0: off)
     // The patroller wait from the row (DungeonRun::PatrolWaitCapMs).
     f.patrolWaitFromRow = sPlayerbotAIConfig.dungeonRunPatrolWaitFromRow;
     // The stand's clearance (DungeonRun::PullStandRuleOn): it owns an authored stand-pull step's stand rule.

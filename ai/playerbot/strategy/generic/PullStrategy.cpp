@@ -7,8 +7,26 @@
 #include "playerbot/WorldPosition.h"
 #include "playerbot/policy/pull/PullReachPolicy.h"
 #include "PullStrategy.h"
+#include "host/ModuleLog.h"
 
 using namespace ai;
+
+bool ai::PullCastProbeOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("PullCastProbe"))
+            if (entry.first == "AiPlayerbot.PullCastProbe")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.PullCastProbe", "0");
+        bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.PullCastProbe: %s", read ? "on" : "off");
+        return read;
+    }();
+    return on;
+}
 
 void ai::ReleaseHeldPartyNow(Player* tank)
 {
@@ -435,6 +453,24 @@ bool PullStrategy::HasPullApproachExpired() const
 
 void PullStrategy::OnPullEnded()
 {
+    // AiPlayerbot.PullCastProbe: a command pull that ends with its spell never cast and no fight (the analyst's
+    // step-48 ask, R119: faerie-fire pulls of Jared Voss drew no fight and logged no cast result).
+    if (commandActive && !pullActionCastMs && !pullActionCompleted && PullCastProbeOn())
+    {
+        Player* const bot = ai->GetBot();
+        Unit* const target = GetTarget();
+        std::string const spell = GetSpellName();
+        if (bot && target && !spell.empty() && bot->IsInWorld() && target->IsInWorld() && target->IsInMap(bot) &&
+            target->IsAlive() && !target->IsInCombat())
+            TB_LOG_BASIC("TortoiseBots: pull spell not cast: %s %s on %u (guid %llu) at %.1f yd, in sight %d, moving %d, "
+                "reach ran %d, check %u, refused %u (last %u)", bot->GetName(), spell.c_str(), target->GetEntry(),
+                static_cast<unsigned long long>(target->GetObjectGuid().GetRawValue()), bot->GetDistance(target),
+                bot->IsWithinLOSInMap(target, true) ? 1 : 0, sServerFacade.isMoving(bot) ? 1 : 0, reachPullAttempted ? 1 : 0,
+                pullCheckResult, pullCastRefused, pullCastRefusedLast);
+    }
+    pullCheckResult = 0;
+    pullCastRefused = 0;
+    pullCastRefusedLast = 0;
     pendingToStart = false;
     pullActionCompleted = false;
     reachPullAttempted = false;
@@ -496,6 +532,9 @@ void PullStrategy::RequestPull(Unit* target, bool resetTime)
         pullActionCompleted = false;
         pullStartTime = time(0);
         pullActionCastMs = 0;
+        pullCheckResult = 0;
+        pullCastRefused = 0;
+        pullCastRefusedLast = 0;
         // Anchor the approach-headway clock with the order: the first
         // approach sample always counts (PullReachPolicy.h), so a pull whose
         // walk starts late still gets its full first window.

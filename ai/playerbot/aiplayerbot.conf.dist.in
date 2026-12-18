@@ -2828,6 +2828,15 @@ AiPlayerbot.DungeonRunStandDiscipline = 0
 # Only read while AiPlayerbot.DungeonSelfClear = 1.
 AiPlayerbot.DungeonRunLosPull = 0
 
+# The line-of-sight corner for a spell pull (faerie fire; not shoot, not a pull that
+# walks in), in yd, read at load. Above 0: the corner stands within the pull spell's
+# reach less this margin (30 yd faerie fire, margin 8: 21.5 yd), slid back toward the
+# unit when the first pick stands further ("past the pull spell's N yd" when it
+# cannot); and a corner a pull of the same unit already went out from on this step
+# (it drew no fight) is not taken again ("drew no fight before"). 0 - off (Default)
+# Only read while AiPlayerbot.DungeonRunLosPull = 1.
+# AiPlayerbot.DungeonRunLosCornerReachMargin = 0
+
 # The run leader's pull plan in party chat. Before each pullback the run sends,
 # the bot that pulls says the plan in one line: who pulls and how, whether the
 # party waits round a line-of-sight corner, the crowd control already marked on
@@ -4121,6 +4130,12 @@ AiPlayerbot.TargetWorldTickMs = 100
 # spells cast or refused not behind; tanks' hits taken and parries), one "melee flank (last 10 min) <class>:" line per
 # class every 10 min. No per-event lines. 0: nothing counted.
 # AiPlayerbot.MeleeFlankProbe = 0
+
+# Pull cast probe (TEMPORARY, read at load; remove once a round names why the step-48
+# faerie-fire pulls drew no fight). 1: a command pull whose spell never went out and
+# drew no fight logs one "pull spell not cast:" line at its end (distance, sight,
+# moving, whether the reach ran, the spell's cast check and refusals). 0: nothing.
+# AiPlayerbot.PullCastProbe = 0
 
 # Route end in air (T4c 2, read at load). 1: in a dungeon, a travel route whose target is more than 10 yd over the
 # floor under it, or over no floor (and is not in water), is refused before its end walks, which could never reach

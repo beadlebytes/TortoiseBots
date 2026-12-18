@@ -513,14 +513,21 @@ bool PullAction::Execute(Event& event)
                 }
                 return true;
             }
-            else if (ai->DoSpecificAction(actionName, event, true))
-            {
-                bot->SetSelectionGuid(target->getObjectGuid());
-                strategy->NotePullActionCast();
-                return true;
-            }
             else
+            {
+                bool const probe = PullCastProbeOn();
+                if (probe)
+                    ai->ClearLastCastCheckFail();
+                if (ai->DoSpecificAction(actionName, event, true))
+                {
+                    bot->SetSelectionGuid(target->getObjectGuid());
+                    strategy->NotePullActionCast();
+                    return true;
+                }
+                if (probe) // AiPlayerbot.PullCastProbe: the refusal for the pull's end line
+                    strategy->NotePullCastRefused(static_cast<uint32>(ai->GetLastCastCheckFail()));
                 return false;
+            }
         }
     }
 
@@ -547,7 +554,13 @@ bool PullAction::isPossible()
         Unit* target = strategy->GetTarget();
         if (!spellName.empty() && target)
         {
-            if (!ai->CanCastSpell(spellName, target, true, nullptr, true))
+            // AiPlayerbot.PullCastProbe: the check's own result is kept for the pull's end line; off, the call as before.
+            bool const probe = PullCastProbeOn();
+            SpellCastResult check = SPELL_CAST_OK;
+            bool const can = ai->CanCastSpell(spellName, target, true, nullptr, true, false, false, probe ? &check : nullptr);
+            if (probe)
+                strategy->NotePullCheck(static_cast<uint32>(check));
+            if (!can)
             {
                 return false;
             }

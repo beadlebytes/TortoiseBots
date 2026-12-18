@@ -17871,6 +17871,78 @@ static bool Has(const std::string& text, const std::string& part)
     return text.find(part) != std::string::npos;
 }
 
+// AiPlayerbot.DungeonRunLosCornerReachMargin: the cap a spell pull's corner stands within, and a corner a pull of the
+// same unit already went out from on this step (it drew no fight) is not taken again (step 48 of R119, Jared Voss).
+static void TestLosCornerReach()
+{
+    CHECK(LosCornerCapYd(29.5f, 8.0f) == 21.5f);
+    CHECK(LosCornerCapYd(9.5f, 8.0f) == 0.0f);  // judgement walks in: no cap
+    CHECK(LosCornerCapYd(29.5f, 0.0f) == 0.0f); // the key off
+    DungeonPlan plan;
+    plan.steps = {PullStep(40, {1729})};
+    std::string order;
+    for (int on = 0; on <= 1; ++on)
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.losPull = true;
+        f.losCornerReachMarginYd = on ? 8.0f : 0.0f;
+        UnitFact u = Unit(31, 1729, 24.0f);
+        u.caster = true;
+        f.units = {u};
+        auto answer = [&](float dx)
+        {
+            f.losStandGuid = 31;
+            f.losStandKnown = true;
+            f.losStandX = f.leadX + dx;
+            f.losStandY = f.leadY;
+            f.losStandZ = f.leadZ;
+            f.losStandUnitYd = 20.0f;
+        };
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        answer(10.0f);
+        float const cornerX = f.losStandX;
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        f.losStandGuid = 0;
+        f.losStandKnown = false;
+        f.leadX = cornerX; // arrived
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(r.losUsed && r.losTried.size() == 1 && r.losTriedStep == r.step);
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(order == "pullback 31");
+        // The pull drew no fight: the step asks for its corner again, and the glue offers the same one (2 yd off).
+        ResetStep(r);
+        CHECK(r.losTried.size() == 1); // kept across ResetStep
+        f.leadMoving = false;
+        for (int tick = 0; tick < 10 && r.losStandFor != 31; ++tick)
+        {
+            order.clear();
+            PullUnit(r, f, f.units[0], order);
+        }
+        CHECK(r.losStandFor == 31);
+        answer(3.5f); // 3.5 yd from the corner the pull went out from: that corner
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        if (on)
+        {
+            CHECK(order == "pullback 31" && !r.losUsed);
+            CHECK(Has(r.note, "drew no fight before)"));
+        }
+        else
+            CHECK(r.losState != kLosDone || r.losUsed); // the key off: the same corner again, as before
+        // A corner further than kLosTriedNearYd from it is another corner; another step forgets them.
+        CHECK(!LosCornerTriedBefore(r, 31, cornerX + 5.0f, f.leadY, f.leadZ));
+        CHECK(!LosCornerTriedBefore(r, 32, cornerX, f.leadY, f.leadZ));
+        CHECK(LosCornerTriedBefore(r, 31, cornerX, f.leadY, f.leadZ));
+        ++r.step;
+        CHECK(!LosCornerTriedBefore(r, 31, cornerX, f.leadY, f.leadZ));
+    }
+}
+
 // The line-of-sight pull (AiPlayerbot.DungeonRunLosPull, HoldForLosStand): a caster pack's pull asks the glue for a
 // corner, the party walks there, and the pullback goes out from it; no corner, or no caster: the pull as before.
 static void TestLosPull()
@@ -39354,6 +39426,7 @@ int main()
     TestBothKeysOffChangeNothing();
     TestPullNoteCarriesTheJoinerCount();
     TestLosPull();
+    TestLosCornerReach();
     TestPullPlanLine();
     TestPatrolWaitCap();
     TestPullStateNote();
