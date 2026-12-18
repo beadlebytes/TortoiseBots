@@ -343,18 +343,23 @@ void BotHostAdapter::OnShutdown()
 #include <dbghelp.h>
 #include <csignal>
 #include <exception>
-#pragma comment(lib, "dbghelp.lib")
+
+// dbghelp from System32 only (a plain load searches the exe folder first; dep/lib ships an old one), resolved at
+// install: no import of dbghelp.lib.
+using MiniDumpWriteDumpFn = BOOL(WINAPI*)(HANDLE, DWORD, HANDLE, MINIDUMP_TYPE, PMINIDUMP_EXCEPTION_INFORMATION,
+    PMINIDUMP_USER_STREAM_INFORMATION, PMINIDUMP_CALLBACK_INFORMATION);
 
 namespace
 {
 char g_crashDir[MAX_PATH] = {};
 volatile LONG g_crashWritten = 0;
+MiniDumpWriteDumpFn g_writeDump = nullptr;
 std::terminate_handler g_oldTerminate = nullptr;
 
 // Async-signal tolerant: no allocation, no locks of ours, Win32 calls only. Once per process.
 void WriteCrashDump(EXCEPTION_POINTERS* info)
 {
-    if (InterlockedExchange(&g_crashWritten, 1) != 0)
+    if (!g_writeDump || InterlockedExchange(&g_crashWritten, 1) != 0)
         return;
     SYSTEMTIME t;
     GetLocalTime(&t);
@@ -370,7 +375,7 @@ void WriteCrashDump(EXCEPTION_POINTERS* info)
     exception.ClientPointers = FALSE;
     MINIDUMP_TYPE const type = static_cast<MINIDUMP_TYPE>(MiniDumpWithThreadInfo | MiniDumpWithDataSegs |
         MiniDumpWithIndirectlyReferencedMemory | MiniDumpWithUnloadedModules | MiniDumpWithHandleData);
-    MiniDumpWriteDump(GetCurrentProcess(), GetCurrentProcessId(), file, type, info ? &exception : nullptr, nullptr,
+    g_writeDump(GetCurrentProcess(), GetCurrentProcessId(), file, type, info ? &exception : nullptr, nullptr,
         nullptr);
     CloseHandle(file);
     char note[MAX_PATH * 2 + 64];
@@ -391,6 +396,14 @@ LONG WINAPI OnUnhandledException(EXCEPTION_POINTERS* info)
 void OnAbortSignal(int)
 {
     WriteCrashDump(nullptr);
+}
+
+// A CRT invalid parameter goes to _invoke_watson and __fastfail, past the filter and SIGABRT: dump, then abort as the
+// CRT would have ended it.
+void OnInvalidParameter(wchar_t const*, wchar_t const*, wchar_t const*, unsigned, uintptr_t)
+{
+    WriteCrashDump(nullptr);
+    std::abort();
 }
 
 void OnTerminate()
@@ -428,9 +441,17 @@ void InstallCrashDumps()
     if (!GetFullPathNameA(dir.c_str(), MAX_PATH, full, nullptr))
         strncpy_s(full, dir.c_str(), _TRUNCATE);
     strncpy_s(g_crashDir, full, _TRUNCATE);
-    // The dump writer's own code and dbghelp, loaded now: a crash must not be the first to load them.
-    LoadLibraryA("dbghelp.dll");
+    // dbghelp loaded now, from System32: a crash must not be the first to load it.
+    HMODULE const dbghelp = LoadLibraryExA("dbghelp.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    g_writeDump = dbghelp ? reinterpret_cast<MiniDumpWriteDumpFn>(GetProcAddress(dbghelp, "MiniDumpWriteDump")) : nullptr;
+    if (!g_writeDump)
+    {
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.CrashDumps: on, but no MiniDumpWriteDump in System32 "
+            "dbghelp.dll: no dumps");
+        return;
+    }
     SetUnhandledExceptionFilter(OnUnhandledException);
+    _set_invalid_parameter_handler(OnInvalidParameter);
     g_oldTerminate = std::set_terminate(OnTerminate);
     std::signal(SIGABRT, OnAbortSignal);
     TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.CrashDumps: on (a crash writes one minidump to %s)",

@@ -4206,7 +4206,8 @@ AiPlayerbot.TargetWorldTickMs = 100
 
 # Crash dumps (T4.2's stop rule: a crash must be readable). 1: at startup the server gets a crash handler that writes
 # one minidump (every thread's stack, thread names such as "T4 pool 1") to <bin>\..\Crashes\mangosd_<date>_<time>
-# _<pid>_tb.dmp on an unhandled exception, an abort (an assert) or std::terminate; line "run switch
+# _<pid>_tb.dmp on an unhandled exception, an abort (an assert), std::terminate or a CRT invalid parameter (not a /GS
+# cookie failure, a __fastfail or a stack overflow: only WER LocalDumps catches those); line "run switch
 # AiPlayerbot.CrashDumps: on (a crash writes one minidump to <folder>)". Read at startup. 0: none (default).
 # AiPlayerbot.CrashDumps = 0
 
