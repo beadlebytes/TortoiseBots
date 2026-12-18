@@ -480,7 +480,6 @@ inline char const* RaceName(uint8_t race)
     return race <= kRaceHighElf ? names[race] : "?";
 }
 
-// One line of the dry run or the made-bot log: "level 22 female troll mage, Frost (DPS)".
 // `.bot make login <name>[,<name>...] [park]` (T7, resuming runs after a restart): the names, split on commas and
 // spaces, and the park flag (park, park=1, park=0). Empty: fine; else the reason.
 inline std::string ParseLoginList(std::string const& text, std::vector<std::string>& names, bool& park)
@@ -525,6 +524,7 @@ inline std::string ParseLoginList(std::string const& text, std::vector<std::stri
     return std::string();
 }
 
+// One line of the dry run or the made-bot log: "level 22 female troll mage, Frost (DPS)".
 inline std::string Describe(Pick const& p)
 {
     uint32_t count = 0;

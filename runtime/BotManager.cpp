@@ -3200,10 +3200,13 @@ void BotManager::UpdateBots(uint32_t diff)
         // A bot still logging in (`.bot make login ... park`: parked as it is registered) keeps its park.
         bool const gone = bot == m_bots.end() || bot->second.record.lifecycle == BotLifecycle::Removing;
         bool const inWorld = !gone && bot->second.record.lifecycle == BotLifecycle::InWorld;
-        if (gone || (inWorld && IsPlayerOwnedBot(ClassifyBot(bot->second))))
+        // A login that hangs (PendingAdd, never scanned) still ends its park at the cap (wow review of 826234025).
+        bool const stale = !gone && !inWorld &&
+            WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= BotPark::kParkMaxMs;
+        if (gone || stale || (inWorld && IsPlayerOwnedBot(ClassifyBot(bot->second))))
         {
             sLog.outString("TortoiseBots: make park: %s released (%s) after %u s, %u passes held",
-                it->second.name.c_str(), gone ? "gone" : "owned",
+                it->second.name.c_str(), gone ? "gone" : (stale ? "timed out" : "owned"),
                 WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) / 1000, it->second.held);
             it = m_parked.erase(it);
         }
