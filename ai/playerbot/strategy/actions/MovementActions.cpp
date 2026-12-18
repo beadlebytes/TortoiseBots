@@ -5510,7 +5510,9 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 float checkHeading = botPos.GetAngleTo(cand);
                 if (!lastMove.fleeFailures.IsHeadingFree(checkHeading, nowMs))
                     continue;
-                if (partySide && !LandingKeepsToParty(botToParty, std::hypot(cand.getX() - partyX, cand.getY() - partyY)))
+                // Not for a tank dragging its target out: the pack and the next ground cast on the tank would come
+                // to the healers and casters (wow's review of a2f02aac4).
+                if (partySide && !dragTargetOut && !LandingKeepsToParty(botToParty, std::hypot(cand.getX() - partyX, cand.getY() - partyY)))
                     continue;
             }
             // The landing must leave the circle being stepped out of (the
