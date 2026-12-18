@@ -7019,6 +7019,16 @@ void SendRunLine(Player* commander, DungeonRunSlot& slot, bool force)
 
 bool RunIslandEscape(Player* commander, std::string const& order, std::string& answer);
 bool RunBotWalk(Player* commander, std::string const& order, std::string& answer);
+// A teleported bot's walk from before the teleport is stale: MinimalMove (MovementActions.cpp) hops an unseen bot to
+// its path's next step, and a step under kMinimalMoveStalePathYards (200 yd) is kept, so the bot was teleported
+// straight back to where it walked before (Deadmines 2026-12-17: Whiteward summoned to the lead six times and back
+// 132.0 yd away each time; Myrithe's summon only held at 201 yd). Dropped on every run teleport and summon.
+static void ForgetBotMovePath(Player* bot)
+{
+    if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
+        ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().clear();
+}
+
 bool RunStrandedTeleport(Player* commander, std::string const& order, std::string& answer);
 bool RunOffMapReturn(Player* commander, std::string const& order, std::string& answer);
 bool RunFetchReturn(Player* commander, std::string const& order, std::string& answer);
@@ -7991,6 +8001,7 @@ bool RunStrandedTeleport(Player* commander, std::string const& order, std::strin
         answer = "failed: the near teleport was refused";
         return false;
     }
+    ForgetBotMovePath(lead); // the walk it was stuck on would hop it straight back to the stuck spot
     // Only then the lead bot alone, as CommanderMoveDirect leaves it: on stay at the point.
     SupersedeCommanderTasks(commander->GetObjectGuid().GetRawValue(), 0, RemoteCommander::LaterOrder::Move);
     leadAi->DropQueuedMovementOrders();
@@ -8008,16 +8019,6 @@ bool RunStrandedTeleport(Player* commander, std::string const& order, std::strin
 // it), the lead bot alive on the plan's map, the bot alive and still off it. Its pet and itself leave combat first
 // (off every threat list, CombatStop), then it is teleported to the lead bot at once (no summon portal: the summon is
 // cancelled by any combat). False with the refusal; the run tries again after its 30 s.
-// A teleported bot's walk from before the teleport is stale: MinimalMove (MovementActions.cpp) hops an unseen bot to
-// its path's next step, and a step under kMinimalMoveStalePathYards (200 yd) is kept, so the bot was teleported
-// straight back to where it walked before (Deadmines 2026-12-17: Whiteward summoned to the lead six times and back
-// 132.0 yd away each time; Myrithe's summon only held at 201 yd). Dropped on every run teleport and summon.
-static void ForgetBotMovePath(Player* bot)
-{
-    if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
-        ai->GetAiObjectContext()->GetValue<ai::LastMovement&>("last movement")->Get().clear();
-}
-
 bool RunOffMapReturn(Player* commander, std::string const& order, std::string& answer)
 {
     RemoteCommander::Binding const* binding = CommanderBindings().FindByCommander(commander->GetObjectGuid().GetRawValue());
@@ -17610,8 +17611,9 @@ bool JoinBoundRaid(Player* commander, Player* bot)
     // The new member stands where the raid is (a map change is the group's own summon path: the instance
     // bind of the group lets it in).
     if (bot->GetMapId() != lead->GetMapId() || bot->GetDistance(lead) > 100.0f)
-        bot->TeleportTo(lead->GetMapId(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(),
-            lead->GetOrientation(), 0);
+        if (bot->TeleportTo(lead->GetMapId(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(),
+                lead->GetOrientation(), 0))
+            ForgetBotMovePath(bot); // its old walk must not hop it back away from the raid
     TB_LOG_BASIC("TortoiseBots: hire %s joined %s's bound raid (%u of %u seats)", bot->GetName(), lead->GetName(),
         group->GetMembersCount(), static_cast<uint32>(RemoteCommander::kMaxRaidBindSize));
     return true;
