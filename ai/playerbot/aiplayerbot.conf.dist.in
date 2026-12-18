@@ -2863,6 +2863,15 @@ AiPlayerbot.DungeonRunLosPull = 0
 # 0 - off (Default)
 # AiPlayerbot.DungeonRunWaitClearPullIdle = 0
 
+# A hop pull (a unit on the way, pulled from a move row or a walk back) whose
+# pullback the tank could not start ("unreachable: The tank could not start moving
+# to a firing position") pauses the run. With this on, it is sent once more as a
+# body pull (the tank walks in); a refused body pull, or a second refusal, leaves
+# the unit (never came) and the walk goes on. The run note says "hop pull: ...
+# retrying once as a body pull" or "hop pull: unit <guid> passed: ...". Read at load.
+# 0 - off (Default)
+# AiPlayerbot.DungeonRunHopPullFallback = 0
+
 # A system run's lead bot gets the tank role back at bind when it has no forced
 # role, does not read as a tank now, and its talent tree reads tank. The role is memory only, so a bot logged
 # back in (.bot make login) lost it, and a feral druid played Cat and read as DPS

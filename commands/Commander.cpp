@@ -11093,6 +11093,23 @@ static float LosCornerReachMarginYd()
 }
 
 // AiPlayerbot.DungeonRunPatrolHoldOnce (default 0, read once; Facts::patrolHoldOnce).
+static bool HopPullFallbackOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunHopPullFallback"))
+            if (entry.first == "AiPlayerbot.DungeonRunHopPullFallback")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunHopPullFallback", "0");
+        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.DungeonRunHopPullFallback: %s", v ? "on" : "off");
+        return v;
+    }();
+    return on;
+}
+
 static bool WaitClearPullIdleOn()
 {
     static bool const on = []()
@@ -12768,6 +12785,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.losCornerReachMarginYd = LosCornerReachMarginYd(); // the corner cap and the no-fight corner (0: off)
     f.patrolHoldOnce = PatrolHoldOnceOn(); // a patrol's clear hold once per run (0: off)
     f.waitClearPullIdle = WaitClearPullIdleOn(); // a wait_clear timeout pulls one idle hostile once (0: off)
+    f.hopPullFallback = HopPullFallbackOn(); // a hop pull refused unreachable: a body pull, then passed (0: off)
     // The patroller wait from the row (DungeonRun::PatrolWaitCapMs).
     f.patrolWaitFromRow = sPlayerbotAIConfig.dungeonRunPatrolWaitFromRow;
     // The stand's clearance (DungeonRun::PullStandRuleOn): it owns an authored stand-pull step's stand rule.

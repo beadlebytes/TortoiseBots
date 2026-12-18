@@ -1992,6 +1992,9 @@ struct Facts
     // radius of it or in its formation).
     std::vector<UnitFact> clearIdleUnits;
     bool waitClearPullIdle = false;
+    // AiPlayerbot.DungeonRunHopPullFallback: a hop pull (a move row's or a walk back's) whose pullback the glue refused
+    // unreachable is sent once more as a body pull, then the unit is passed (PullbackRefusedUnreachable). Off: the pause.
+    bool hopPullFallback = false;
     std::string carrier;                // the bot that does object and item steps (the lead bot)
     // open / use_item: the step's inputs (its item, and `param` when set) are
     // split between bots, none carries them all: who holds what (PickItemCarrier).
@@ -2832,6 +2835,10 @@ struct Run
     // while the others won the fight deep inside (LeadRevivedAway).
     bool leadSeen = false;
     float leadLastX = 0.0f, leadLastY = 0.0f, leadLastZ = 0.0f; // the living lead bot's last spot
+    // AiPlayerbot.DungeonRunHopPullFallback (Facts::hopPullFallback, copied where a hop pull goes out: OrderRefused reads
+    // no facts) and the hop units whose ranged pullback was refused unreachable: their next hop pull is a body pull.
+    bool hopPullFallback = false;
+    std::unordered_set<std::uint64_t> hopBodyPull;
     bool leadDied = false;
     // The owner's rule of 2026-10-17, "Party should wait if a party member
     // dies until it is back": every bot seen dead since the party was last
@@ -12821,14 +12828,45 @@ inline bool PullbackRefusedUnreachable(Run& r, const std::string& order, const s
     bool const body = order.compare(0, 5, "pull ") == 0;
     if (!ranged && !body)
         return false;
-    // Only the retry's own body pull is judged here: the run never sends another.
-    if (body && (r.bodyPullOrder.empty() || order != r.bodyPullOrder))
+    // Only the retry's own body pull is judged here: the run never sends another (a hop pull's body retry is judged
+    // by the hop branch below).
+    if (body && !r.pullHop && (r.bodyPullOrder.empty() || order != r.bodyPullOrder))
         return false;
     // Only a navigation refusal says the target or the firing position cannot be reached: a busy tank, no tank or a
     // pull policy failure (ranged or body) takes the generic pause and rewrites no pull counter.
     if (answer.compare(0, 11, "unreachable") != 0)
         return false;
     std::uint64_t const guid = std::strtoull(order.c_str() + (ranged ? 9 : 5), nullptr, 10);
+    // AiPlayerbot.DungeonRunHopPullFallback (R121/R122 Deadmines move rows 160/161: a Goblin Craftsman 38.9 yd off, in
+    // sight, "reach tried 1, moving 0", paused three groups): a hop pull is optional, so its refusal pauses nothing.
+    // The first is sent again as a body pull (the tank walks in; one that starts no fight is left as never came,
+    // AwaitPull), a refused body pull or a second refusal passes the unit (Run::neverCame), and the walk goes on.
+    if (r.hopPullFallback && r.pullHop && r.phase == Phase::AwaitPull && r.pullGuid == guid && !InEvent(r) &&
+        (ranged || r.hopBodyPull.count(guid)))
+    {
+        auto const tried = r.pullTries.find(guid);
+        if (tried != r.pullTries.end() && tried->second > 0)
+            --tried->second;
+        if (r.walkBack && r.walkBackPulls > 0)
+            --r.walkBackPulls;
+        else if (ranged && !r.walkBack && r.pulls > 0)
+            --r.pulls;
+        r.pullGuid = 0;
+        r.pullHop = false;
+        r.bodyPullOrder.clear();
+        EnterPhase(r, Phase::Begin);
+        std::string text = answer;
+        if (!text.empty() && text.back() == '.')
+            text.pop_back();
+        if (ranged && r.hopBodyPull.insert(guid).second)
+            r.note = "hop pull: cmd " + order + " refused: " + text + ": retrying once as a body pull";
+        else
+        {
+            r.neverCame.insert(guid);
+            r.note = "hop pull: unit " + GuidArg(guid) + " passed: cmd " + order + " refused: " + text;
+        }
+        return true;
+    }
     const PlanStep* s = Current(r);
     if (!s || (s->kind != PlanStepKind::Pull && s->kind != PlanStepKind::Boss) || r.walkBack || r.pullHop ||
         r.phase != Phase::AwaitPull || r.pullGuid != guid || InEvent(r))
@@ -15013,7 +15051,9 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     }
     if (const UnitFact* hopUnit = PickPull(r, f.hopUnits, 0, true))
     {
-        PullUnit(r, f, *hopUnit, order, nullptr, true, dt);
+        r.hopPullFallback = f.hopPullFallback;
+        PullUnit(r, f, *hopUnit, order, nullptr, true, dt, false,
+            f.hopPullFallback && r.hopBodyPull.count(hopUnit->guid) != 0);
         if (r.state == State::Running)
             r.note = WalkBackNote(r.note);
         return true;
@@ -17547,7 +17587,9 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     }
     if (const UnitFact* hopUnit = PickPull(r, f.hopUnits, 0, true))
     {
-        PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true);
+        r.hopPullFallback = f.hopPullFallback;
+        PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true,
+            f.hopPullFallback && r.hopBodyPull.count(hopUnit->guid) != 0);
         return;
     }
     // Far away (after a wipe the lead bot comes back from the entrance; a

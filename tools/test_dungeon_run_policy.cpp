@@ -3332,6 +3332,45 @@ static void TestBossKillOrderAndTeamGate()
     CHECK(r2.step == 1 && r2.note.find("friendly") != std::string::npos);
 }
 
+// AiPlayerbot.DungeonRunHopPullFallback (R122 Duskstalker, Deadmines move row 161: a Goblin Craftsman 38.9 yd off, in
+// sight, its pullback refused unreachable, the run paused): off, the pause as before; on, one body pull, then the unit
+// is passed and the walk goes on.
+static void TestHopPullRefusedFallsBack()
+{
+    const char* const refusal = "unreachable: The tank could not start moving to a firing position for the pull.";
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 40)};
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.hopUnits = {Unit(9, 1731, 35)};
+        CHECK(Tick(r, f) == "pullback 9");
+        OrderRefused(r, "pullback 9", refusal);
+        CHECK(r.state == State::Paused);
+    }
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.hopPullFallback = true;
+    f.hopUnits = {Unit(9, 1731, 35)};
+    CHECK(Tick(r, f) == "pullback 9");
+    OrderRefused(r, "pullback 9", refusal);
+    CHECK(r.state == State::Running && r.pulls == 0 && r.hopBodyPull.count(9) == 1);
+    CHECK(r.note.find("hop pull: cmd pullback 9 refused: unreachable: ") == 0);
+    CHECK(r.note.find(": retrying once as a body pull") != std::string::npos);
+    CHECK(Tick(r, f) == "pull 9 body");
+    OrderRefused(r, "pull 9 body", "unreachable: The tank could not reach the target.");
+    CHECK(r.state == State::Running && r.neverCame.count(9) == 1);
+    CHECK(r.note.find("hop pull: unit ") == 0 && r.note.find(" passed: cmd pull 9 body refused") != std::string::npos);
+    CHECK(Tick(r, f) == "move 40.0 0.0 0.0"); // passed: the walk goes on
+    // Another refusal than unreachable still pauses.
+    Run b = Start(&plan);
+    Facts g = f;
+    g.hopUnits = {Unit(10, 1731, 35)};
+    CHECK(Tick(b, g) == "pullback 10");
+    OrderRefused(b, "pullback 10", "busy: the tank is pulling");
+    CHECK(b.state == State::Paused);
+}
+
 static void TestHopPullsNearUnitsFirst()
 {
     DungeonPlan plan;
@@ -39323,6 +39362,7 @@ int main()
     TestAmbushWalksThrough();
     TestBossKillOrderAndTeamGate();
     TestHopPullsNearUnitsFirst();
+    TestHopPullRefusedFallsBack();
     TestHopNeverPullsAnEventUnit();
     TestWipeAndLeadDeathPause();
     TestFewDeadReviveBeforePull();
