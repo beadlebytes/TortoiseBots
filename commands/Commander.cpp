@@ -72,6 +72,7 @@
 #include "../runtime/ReadyCheckPolicy.h"
 #include "../runtime/DungeonRunPolicy.h"
 #include "../runtime/RegroupForceReturnPolicy.h"
+#include "../runtime/LosPullOutcome.h"
 #include "../runtime/MemberParticipationPolicy.h"
 #include "../runtime/RangedShotLedger.h"
 #include "../host/CreatureForm.h" // ScriptChangedFrom: the entry a script changed a creature away from
@@ -269,6 +270,8 @@ struct DungeonRunSlot
     std::unordered_set<uint64> memberDeathLogged;
     // AiPlayerbot.DungeonRunRegroupForceReturn: each bot's summons refused in a row (ForceReturnMember).
     std::unordered_map<std::string, uint32> summonRefused;
+    // The line-of-sight pull's outcome (LosPullOutcome.h, log only): the pull from a corner being watched.
+    TortoiseBots::LosPullOutcome::Tracker losOutcome;
     std::map<uint64, uint32> petAwayMs; // RunPetLeash: each party pet's time away from its owner (by the pet's guid)
     uint32 petLeashMs = 0;              // the last leash tick (WorldTimer ms; 0: none yet)
     int taskReply = 0;        // its task's answer since then: 0 none, 1 ACK, 2 ERR
@@ -14144,6 +14147,60 @@ std::vector<TortoiseBots::PlayerLed::Engaged> ReadPlayerLedEngaged(Player* comma
 // lead bot (any revive, the run paused too) until it stands with the lead bot or the run takes it over. Each held
 // bot gets the mark its CanMove reads (ai::RETURN_HOLD_MARK_MS ahead, so a run that stops ticking frees it); the
 // others get 0. Key 0: nobody is held.
+// The line-of-sight pull's outcome (AiPlayerbot.DungeonRunLosPull, runtime/LosPullOutcome.h; log only, no switch: it
+// reads only while a pull from a corner is watched). The pulled unit and the casters and healers of its own pack
+// (DungeonRun::PackMate) are watched from the moment the `pullback` with the corner as its anchor is taken.
+static TortoiseBots::LosPullOutcome::Tracker StartLosOutcome(DungeonRunSlot const& slot,
+    TortoiseBots::DungeonRun::Facts const& facts, RunLosAnchor const& corner)
+{
+    using namespace TortoiseBots;
+    std::vector<LosPullOutcome::Caster> casters;
+    DungeonRun::UnitFact const* pulled = nullptr;
+    for (DungeonRun::UnitFact const& u : facts.units)
+        if (u.guid == corner.guid)
+            pulled = &u;
+    if (!pulled)
+        return LosPullOutcome::Tracker();
+    for (DungeonRun::UnitFact const& u : facts.units)
+        if ((u.caster || u.healer) && (u.guid == pulled->guid || DungeonRun::PackMate(*pulled, u)))
+        {
+            LosPullOutcome::Caster c;
+            c.guid = u.guid;
+            c.entry = u.entry;
+            casters.push_back(c);
+        }
+    return LosPullOutcome::Start(pulled->guid, pulled->entry, static_cast<uint32>(slot.run.step + 1), corner.x,
+        corner.y, corner.z, casters);
+}
+
+static void LogLosOutcome(Player* commander, TortoiseBots::LosPullOutcome::Tracker const& t, std::string const& why)
+{
+    TB_LOG_BASIC("TortoiseBots: los pull outcome: %s %s", commander ? commander->GetName() : "?",
+        TortoiseBots::LosPullOutcome::Line(t, why).c_str());
+}
+
+// Each running tick: every watched caster's distance to the corner, life and combat; one line once all have an end.
+static void TrackLosPullOutcome(DungeonRunSlot& slot, Player* commander, Player* lead, uint32 dt)
+{
+    namespace Los = TortoiseBots::LosPullOutcome;
+    Los::Tracker& t = slot.losOutcome;
+    if (!t.on)
+        return;
+    Map* const map = lead ? lead->FindMap() : nullptr;
+    for (std::size_t i = 0; i < t.casters.size(); ++i)
+    {
+        Creature* const c = map ? map->GetCreature(ObjectGuid(t.casters[i].guid)) : nullptr;
+        float const yd = c ? ai::PlanDistance(c->GetPositionX(), c->GetPositionY(), c->GetPositionZ(), t.x, t.y, t.z)
+                           : 0.0f;
+        Los::Observe(t, i, c != nullptr, c && c->IsAlive(), c && c->IsInCombat(), yd);
+    }
+    Los::Advance(t, dt);
+    if (!Los::Done(t))
+        return;
+    LogLosOutcome(commander, t, std::string());
+    t = Los::Tracker();
+}
+
 static void SyncReturnHolds(Player* commander, RemoteCommander::Binding const& binding, DungeonRunSlot& slot, uint32 dt)
 {
     float const holdYd = sPlayerbotAIConfig.dungeonReviveHoldYd;
@@ -14519,6 +14576,7 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
     ReadRunFacts(slot, lead, bots, facts, binding->raid);
     LeashRunPets(slot, bots);
     LogRunDeaths(slot, lead, bots);
+    TrackLosPullOutcome(slot, commander, lead, dt);
     // A stand-pull pull row: only its own formations' units (DungeonRun::ScopeStandPullFacts).
     TortoiseBots::DungeonRun::ScopeStandPullFacts(slot.run, facts);
     // The tactic rows the server reads now (a reload may have swapped them under this run's old plan): the deferral
@@ -14757,6 +14815,10 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
                         it->second.run.plan->killFirst, RunCreatureName);
                     break;
                 }
+        // The line-of-sight pull's outcome: a pullback from the corner is watched once it is taken (log only).
+        TortoiseBots::LosPullOutcome::Tracker losStart;
+        if (s_runLosAnchor.set && order.compare(0, 9, "pullback ") == 0)
+            losStart = StartLosOutcome(it->second, facts, s_runLosAnchor);
         bool accepted = IssueRunOrder(commander, order, answer,
             TortoiseBots::DungeonRun::IsGatherOrder(it->second.run, order), &captured);
         s_runPullPlan = RunPullPlan();
@@ -14766,6 +14828,12 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         it = DungeonRuns().find(commanderRaw);
         if (it == DungeonRuns().end())
             return;
+        if (accepted && losStart.on)
+        {
+            if (it->second.losOutcome.on)
+                LogLosOutcome(commander, it->second.losOutcome, "a new pull");
+            it->second.losOutcome = losStart;
+        }
         if (dryLeg)
         {
             if (accepted)
