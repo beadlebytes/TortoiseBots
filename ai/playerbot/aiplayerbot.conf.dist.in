@@ -2542,6 +2542,13 @@ AiPlayerbot.DungeonRunDryWalk = 0
 # Only read while AiPlayerbot.DungeonSelfClear = 1.
 AiPlayerbot.RunTeleportReturnYd = 0
 
+# The teleport return's loop cap (R113: one bot teleported back 15 times in 45 s, each "try 1 of 3": it landed
+# beside a member that stood over 120 yd from the lead bot itself, which counted as an arrival, and was queued
+# again). 1: the member a bot is brought to stands within RunTeleportReturnYd of the lead bot, and a bot is
+# teleported back 3 times at most until it dies again; then the run notes "was teleported back 3 times and is ...
+# again: no more teleport returns until it dies again" and the regroup's walk or summon brings it. 0: as before.
+# AiPlayerbot.DungeonRunFetchLoopCap = 0
+
 # The run leader's hold for bots waiting to be brought back. A run's bot revived
 # in a dungeon farther than this many yards from the lead bot (any revive: the
 # run's, a player's, a GameMaster's, with the run paused too) stands still for up

@@ -13941,6 +13941,80 @@ static void TestAFetchWithoutAnAnchorWaitsForOne()
     CHECK(r.note.find("try 1 of 3") != std::string::npos);
 }
 
+// R113 step 128: Tassel was teleported back 15 times in 45 s, each "try 1 of 3": the lead bot fought, so it landed beside
+// Grimforge, who stood over 120 yd from the lead bot himself; landing counted as an arrival and the next tick queued it
+// again. With DungeonRunFetchLoopCap a member that far is no anchor, and a bot is sent kFetchTries times at most until it
+// dies again.
+static void TestFetchLoopCap()
+{
+    DungeonPlan plan;
+    plan.steps = {Step(PlanStepKind::Move, 0, 0, 0)};
+    auto setUp = [&](bool cap, float anchorYd)
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.teleportReturnYd = 120.0f;
+        f.fetchRead = true;
+        f.leadInCombat = true;
+        f.fetchLoopCap = cap;
+        MemberFact tanky = Mem("Tanky", 0.0f);
+        tanky.inCombat = true;
+        f.members = {tanky, Mem("Grimforge", anchorYd), Mem("Tassel", 300.0f)};
+        r.waitFor.insert("Tassel");
+        r.fetchOn = true;
+        return std::make_pair(r, f);
+    };
+    // Lands beside the anchor (an arrival), then is far again: one more fetch each time, the try count at 1.
+    auto landAndDrift = [](Run& r, Facts& f, std::string& order)
+    {
+        f.members[2].x = f.members[1].x; // landed
+        f.members[2].yd = f.members[1].yd;
+        r.runMs += kFetchRetryMs;
+        order.clear();
+        FarReturnTick(r, f, kTickMs, order);
+        f.members[2].x = 300.0f; // far again
+        f.members[2].yd = 300.0f;
+        r.runMs += kFetchRetryMs;
+        order.clear();
+        FarReturnTick(r, f, kTickMs, order);
+    };
+    {
+        auto [r, f] = setUp(false, 200.0f); // the switch off: the loop
+        std::string order;
+        CHECK(FarReturnTick(r, f, kTickMs, order) && order == "fetch 200.0 0.0 0.0 Tassel");
+        for (int i = 0; i < 5; ++i)
+        {
+            landAndDrift(r, f, order);
+            CHECK(order == "fetch 200.0 0.0 0.0 Tassel" && r.note.find("try 1 of 3") != std::string::npos);
+        }
+    }
+    {
+        auto [r, f] = setUp(true, 200.0f); // on: Grimforge, 200 yd off, is no anchor
+        std::string order;
+        CHECK(FarReturnTick(r, f, kTickMs, order) && order.empty());
+        CHECK(r.note.find("no member stands out of combat to bring Tassel to") != std::string::npos);
+    }
+    {
+        auto [r, f] = setUp(true, 100.0f); // on, an anchor within 120 yd: three sends, then no more
+        std::string order;
+        CHECK(FarReturnTick(r, f, kTickMs, order) && order == "fetch 100.0 0.0 0.0 Tassel");
+        landAndDrift(r, f, order);
+        CHECK(order == "fetch 100.0 0.0 0.0 Tassel");
+        landAndDrift(r, f, order);
+        CHECK(order == "fetch 100.0 0.0 0.0 Tassel" && r.fetchSends["Tassel"] == 3);
+        landAndDrift(r, f, order);
+        CHECK(order.empty() && r.fetchGaveUp.count("Tassel") && !r.fetch.count("Tassel"));
+        CHECK(r.note.find("Tassel was teleported back 3 times and is 300.0 yd from the lead bot again") !=
+            std::string::npos);
+        // A death starts it over.
+        f.deadNames = {"Tassel"};
+        f.members.pop_back(); // dead: not among the living members this tick
+        r.runMs += kFetchRetryMs;
+        FarReturnTick(r, f, kTickMs, order);
+        CHECK(!r.fetchSends.count("Tassel") && !r.fetchGaveUp.count("Tassel"));
+    }
+}
+
 // A fetched member (a revived bot, a dropped summon) is never teleported alone into a fight: the lead bot's spot while
 // it lives out of combat, else the nearest member out of combat, else nowhere (it holds where it is).
 static void TestAFetchedMemberIsNotTeleportedIntoAFight()
@@ -39245,6 +39319,7 @@ int main()
     TestLateTurnHold();
     TestWalkPathProgress();
     TestWalkStuckRescue();
+    TestFetchLoopCap();
     TestWalkBackDetourRescue();
     TestTheStrandRearmIsCappedPerStep();
     TestPullStandNeedsMoreRangeThanTheMargin();

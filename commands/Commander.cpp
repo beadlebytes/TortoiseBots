@@ -11701,6 +11701,14 @@ static bool WalkStuckRescueOn()
     return RunConfSwitchOn("DungeonRunWalkStuckRescue", readAt, on);
 }
 
+// AiPlayerbot.DungeonRunFetchLoopCap (default 0; DungeonRun::FarReturnTick).
+static bool FetchLoopCapOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    return RunConfSwitchOn("DungeonRunFetchLoopCap", readAt, on);
+}
+
 // AiPlayerbot.DungeonRunWalkBackDetourRescue (default 0; DungeonRun::WalkBackDetourRescue).
 static bool WalkBackDetourRescueOn()
 {
@@ -12498,6 +12506,8 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.dryWalk = sPlayerbotAIConfig.dungeonRunDryWalk;
     // The teleport return and the stand-still hold (DungeonRun::FarReturnTick, ai::ReturnHoldPolicy).
     f.teleportReturnYd = sPlayerbotAIConfig.runTeleportReturnYd;
+    // The teleport return's loop cap (DungeonRun::FarReturnTick).
+    f.fetchLoopCap = FetchLoopCapOn();
     f.reviveHoldYd = sPlayerbotAIConfig.dungeonReviveHoldYd;
     // The rescue teleport's read of its point (StrandedTeleportTick): the live hostiles that hold it.
     if (slot.run.rescueScanWanted && lead->IsAlive() && lead->IsInWorld())

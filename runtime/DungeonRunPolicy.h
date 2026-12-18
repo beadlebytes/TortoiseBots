@@ -1751,6 +1751,10 @@ struct Facts
     // teleported to the lead bot with its combat dropped (FarReturnTick, the glue's RunFetchReturn), never summoned
     // with the portal and never left to walk. Bot-only parties only.
     float teleportReturnYd = 0.0f;
+    // AiPlayerbot.DungeonRunFetchLoopCap (default 0; FarReturnTick, FarReturnPoint): the member a teleport return brings
+    // a bot to stands within teleportReturnYd of the lead bot, and a bot is teleported back kFetchTries times at most
+    // until it dies again (R113: 15 returns in 45 s, each "try 1 of 3").
+    bool fetchLoopCap = false;
     // AiPlayerbot.DungeonReviveHoldYd (default 0: off; recommended 100): a member the run brings back stands still until it
     // arrives (Run::returnHold, ai::ReturnHoldPolicy); the glue also holds a bot revived farther than this.
     float reviveHoldYd = 0.0f;
@@ -2710,6 +2714,9 @@ struct Run
     };
     std::map<std::string, FetchState> fetch;
     std::set<std::string> fetchGaveUp;
+    // AiPlayerbot.DungeonRunFetchLoopCap: the teleport returns sent per bot since it last died (a landing counts as an
+    // arrival and ends that fetch's tries, so they alone never bound a bot that is far again after each landing).
+    std::map<std::string, std::uint32_t> fetchSends;
     bool fetchOn = false;
     bool fetchReadWanted = false;
     // The rescue teleport's read of the point it is armed for (a rescue never sends the lead bot alone onto a point
@@ -4991,6 +4998,10 @@ inline bool FarReturnPoint(const Facts& f, const std::vector<std::string>& due, 
         // branch runs at all); a member fighting or on another map is none either.
         if (m.name.empty() || m.name == f.carrier || m.yd <= kArriveYd || m.inCombat || m.attackers > 0 ||
             m.yd >= 1000.0f)
+            continue;
+        // AiPlayerbot.DungeonRunFetchLoopCap: a member as far from the lead bot as the return's own distance is no
+        // anchor (R113 step 128: Tassel brought beside Grimforge, still over 120 yd off, and queued again).
+        if (f.fetchLoopCap && f.teleportReturnYd > 0.0f && m.yd > f.teleportReturnYd)
             continue;
         if (std::find(due.begin(), due.end(), m.name) != due.end())
             continue; // one of the members being brought back
@@ -20959,6 +20970,7 @@ inline bool FarReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::string&
     {
         r.fetch.erase(name);
         r.fetchGaveUp.erase(name);
+        r.fetchSends.erase(name);
     }
     if (!r.fetchOn)
     {
@@ -20979,8 +20991,22 @@ inline bool FarReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::string&
                     std::find(r.hold.begin(), r.hold.end(), m.name) == r.hold.end();
                 bool const dropped = r.summonCancelled.count(m.name) && !m.offPlanMap && !m.otherCopy &&
                     (m.yd > kGatherYd || std::fabs(m.dz) > kStragglerDzYd);
-                if (revivedFar || dropped)
-                    QueueFetch(r, m.name);
+                if (!revivedFar && !dropped)
+                    continue;
+                // AiPlayerbot.DungeonRunFetchLoopCap: a bot teleported back kFetchTries times since it last died that
+                // is far again gets no more (the regroup's walk or summon brings it), once noted.
+                if (f.fetchLoopCap && !r.fetchGaveUp.count(m.name) && !r.fetch.count(m.name))
+                {
+                    auto const sent = r.fetchSends.find(m.name);
+                    if (sent != r.fetchSends.end() && sent->second >= kFetchTries)
+                    {
+                        r.fetchGaveUp.insert(m.name);
+                        addNote(m.name + " was teleported back " + std::to_string(sent->second) + " times and is " +
+                            Num(m.yd) + " yd from the lead bot again: no more teleport returns until it dies again");
+                        continue;
+                    }
+                }
+                QueueFetch(r, m.name);
             }
         std::vector<std::string> due;
         for (auto it = r.fetch.begin(); it != r.fetch.end();)
@@ -21047,6 +21073,8 @@ inline bool FarReturnTick(Run& r, const Facts& f, std::uint32_t dt, std::string&
             {
                 Run::FetchState& st = r.fetch[name];
                 ++st.tries;
+                if (f.fetchLoopCap)
+                    ++r.fetchSends[name];
                 st.lastMs = r.runMs;
                 st.waitMs = 0;
                 st.x = point.x;
