@@ -10426,9 +10426,12 @@ static SegmentMapSpawns const& SegmentSpawnsOn(uint32 mapId)
         s.x = data.position.x;
         s.y = data.position.y;
         s.z = data.position.z;
+        // wow's review of 1e3d79b35: a critter or a unit that cannot be attacked is no threat on the route.
         if (CreatureInfo const* info = sObjectMgr.GetCreatureTemplate(s.entry))
-            if (FactionTemplateEntry const* faction = sFactionTemplateStore.LookupEntry(info->faction))
-                s.hostile = faction->IsHostileToPlayers() || faction->IsNeutralToAll();
+            if (info->type != CREATURE_TYPE_CRITTER &&
+                !(info->unit_flags & (UNIT_FLAG_SPAWNING | UNIT_FLAG_NOT_SELECTABLE)))
+                if (FactionTemplateEntry const* faction = sFactionTemplateStore.LookupEntry(info->faction))
+                    s.hostile = faction->IsHostileToPlayers() || faction->IsNeutralToAll();
         spawns.creatures.push_back(s);
         return false;
     };
@@ -10446,6 +10449,7 @@ static SegmentMapSpawns const& SegmentSpawnsOn(uint32 mapId)
     return spawns;
 }
 
+// A pooled or script-spawned creature (summons, event spawns) has no spawn row here: the audit does not see it.
 // AiPlayerbot.DungeonRunStepAudit (S2's proof, log only; default 0): when a run enters a boss row, or the row a partway
 // start began at, one line: the plan's object rows' spawns and their states, the instance data (types 0-9 that are
 // not 0), and the spawns of the rows before it (SegmentClear::OwnBefore) still alive. A spawn whose grid is not loaded
@@ -10502,6 +10506,9 @@ static std::string StepAuditLine(Player* lead, ai::DungeonPlan const& plan, std:
         }
     }
     std::vector<std::pair<uint32, uint32>> data;
+    // Types 0-9 only, never wider (wow's review of 1e3d79b35): Dire Maul's GetData ASSERTs on a type of 12 or more
+    // (instance_dire_maul.cpp, INSTANCE_DIRE_MAUL_MAX_ENCOUNTER) and AQ40's reads its encounter array (10 long)
+    // unbounded (instance_temple_of_ahnqiraj.cpp). More types want a per-map list.
     if (InstanceData* const instance = map->GetInstanceData())
         for (uint32 type = 0; type < 10; ++type)
             if (uint32 const value = instance->GetData(type))
