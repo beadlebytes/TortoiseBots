@@ -175,7 +175,10 @@ bool ai::AnotherHealerCoversAlly(PlayerbotAI* ai, Unit* ally, float maxDistance)
 // triggers, their actions' checks and the cast: the same pick, worked out again each time. With the switch on the
 // first read of a bot turn picks, and the turn's later reads get that pick back while it still passes Check (alive,
 // in the world, on the map, friendly, in heal search range); nobody to heal stays nobody for the turn. The next turn
-// picks afresh, so incoming heals and damage are read again within one turn as before. Not on Naxxramas (533): the
+// picks afresh, so incoming heals and damage are read again within one turn as before. A read outside the bot's turn
+// (a chat or commander order, the glue's reach action, another bot) runs on the same tick number as the last turn,
+// up to 10 s later for a passive bot: the pick is reused only within kHealPickReuseMs of when it was made (wow review
+// of 1bf3710ee). Not on Naxxramas (533): the
 // Patchwerk healers Set this value inside their own action. Read once at the first pick (FindConfigEntries, then
 // mangosd.conf); a change needs a restart.
 static bool HealPickPerTurnOn()
@@ -195,12 +198,15 @@ static bool HealPickPerTurnOn()
     return on;
 }
 
+static constexpr uint32 kHealPickReuseMs = 100;
+
 Unit* PartyMemberToHeal::Calculate()
 {
     if (!HealPickPerTurnOn() || bot->GetMapId() == 533)
         return CalculatePick();
     uint32 const turn = ai->UpdateTick();
-    if (m_turnMemoSet && m_turnMemoTick == turn)
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (m_turnMemoSet && m_turnMemoTick == turn && WorldTimer::getMSTimeDiff(m_turnMemoMs, nowMs) < kHealPickReuseMs)
     {
         static uint16_t profReuseSlot = 0;
         if (m_turnMemoGuid.IsEmpty())
@@ -218,6 +224,7 @@ Unit* PartyMemberToHeal::Calculate()
     Unit* const pick = CalculatePick();
     m_turnMemoSet = true;
     m_turnMemoTick = turn;
+    m_turnMemoMs = nowMs;
     m_turnMemoGuid = pick ? pick->GetObjectGuid() : ObjectGuid();
     return pick;
 }

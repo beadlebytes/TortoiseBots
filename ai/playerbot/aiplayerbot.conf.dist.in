@@ -2677,8 +2677,8 @@ AiPlayerbot.DungeonRunStragglerPull = 0
 
 # The heal pick once per bot turn (T4c: "heal pick in group" was 14% of bot time). The pick ("party member to heal")
 # is worked out again on every read, and a healer's turn reads it a dozen times. 1: the first read of a turn picks,
-# the turn's later reads get that pick back while it is still alive, in range and friendly; the next turn picks
-# afresh. Not on Naxxramas. Line at the first pick: "heal pick per turn: on|off". Needs a restart. 0: as before.
+# the turn's later reads (within 100 ms) get that pick back while it is still alive, in range and friendly; the next
+# turn, and any order outside the bot's turn, picks afresh. Not on Naxxramas. Line at the first pick: "heal pick per turn: on|off". Needs a restart. 0: as before.
 # AiPlayerbot.HealPickPerTurn = 0
 
 # The straggler pull's wait (R113 step 74: the tank died killing one of two patrollers and the pull of the other

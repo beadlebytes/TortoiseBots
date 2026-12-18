@@ -26,6 +26,7 @@ namespace ai
         // Per bot (the value is the bot's own), so parallel turns never share it.
         bool m_turnMemoSet = false;
         uint32 m_turnMemoTick = 0;
+        uint32 m_turnMemoMs = 0; // WorldTimer::getMSTime() at the pick: reused within kHealPickReuseMs only
         ObjectGuid m_turnMemoGuid;
 	};
 
