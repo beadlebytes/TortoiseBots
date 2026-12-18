@@ -15835,10 +15835,14 @@ struct PlayerLedStartGuard
 // dropped, repaired, restocked (PlayerbotFactory::RestockCompanion), teleported to the plan's go-back trigger (outside
 // the entrance; a headless bot acks its own teleport); then the plan map's instance binds are removed (each bot's and
 // the group's), so the next `cmd enter near` makes a fresh copy. One "run reset:" line. World thread (a command).
-static bool SystemRunReset(ChatHandler* handler, std::string const& intent, Player* lead, uint64 key,
-    std::string const& planName)
+static bool SystemRunReset(ChatHandler* console, Player* lead, uint64 key, std::string const& planName)
 {
     using namespace TortoiseBots;
+    // Every reply (refusal, ACK, the line) goes to the server log as "TortoiseBots: system run of <Lead>: ..." and is
+    // echoed to the console: the training script reads only the log (dungeon-groups.ps1 Read-Log).
+    ServerLogChatHandler logEcho(lead, console);
+    ChatHandler* const handler = &logEcho;
+    std::string const intent = "run reset";
     RunReset::Facts facts;
     // A done, stopped or timed-out system run releases its binding, so the party need not be bound: the lead bot's
     // group must be bots only (no real player: the system binding's L6 rule) and bound by no one else (a commander's
@@ -15957,7 +15961,7 @@ static bool SystemRunReset(ChatHandler* handler, std::string const& intent, Play
     std::string const line = RunReset::Line(lead->GetName(), plan->name, back->destination.mapId, back->destination.x,
         back->destination.y, back->destination.z, done);
     TB_LOG_BASIC("TortoiseBots: run reset: %s", line.c_str());
-    handler->PSendSysMessage("run reset: %s", line.c_str());
+    console->PSendSysMessage("run reset: %s", line.c_str()); // the log has it once already (TB_LOG_BASIC)
     SendActionAck(handler, intent, "reset", done.teleported, lead->GetName());
     return true;
 }
@@ -16097,7 +16101,7 @@ static bool HandleSystemRun(ChatHandler* handler, std::string const& argsIn, std
         return true;
     }
     if (parsed.verb == TortoiseBots::SystemRun::Verb::Reset)
-        return SystemRunReset(handler, intent, lead, key, parsed.rest);
+        return SystemRunReset(handler, lead, key, parsed.rest);
     bool boundNow = false;
     if (parsed.rest.compare(0, 5, "start") == 0 && !IsSystemBinding(key))
     {
