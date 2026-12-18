@@ -1,10 +1,41 @@
 #include "playerbot/playerbot.h"
-#include "runtime/T4ParallelAudit.h"
 #include "AutoCompleteQuestAction.h"
 #include "../../../runtime/HireLifecycle.h"
 #include "../../../runtime/policy/hire/HireQuestPolicy.h"
 
 using namespace ai;
+
+namespace
+{
+// T4.1: namespace-scope constants (constant-initialized before main), not function-local statics built by the first
+// turn that ran this action (the T4.0 audit's "static AutoCompleteQuestAction.cpp:16" and ":20").
+constexpr uint32 kAutoCompleteQuests[] = {
+    0,     //Dummy quest : please remove when a classic quest is found that needs to be skipped.
+};
+
+struct AutoCompleteObjective
+{
+    uint32 quest;
+    uint8 objective;
+};
+
+constexpr AutoCompleteObjective kAutoCompleteObjectives[] = {
+    {0,     0}
+};
+
+bool IsAutoCompleteQuest(uint32 questId)
+{
+    return std::find(std::begin(kAutoCompleteQuests), std::end(kAutoCompleteQuests), questId) != std::end(kAutoCompleteQuests);
+}
+
+bool IsAutoCompleteObjective(uint32 questId, uint8 objective)
+{
+    for (AutoCompleteObjective const& o : kAutoCompleteObjectives)
+        if (o.quest == questId && o.objective == objective)
+            return true;
+    return false;
+}
+}
 
 bool AutoCompleteQuestAction::Execute(Event& event)
 {
@@ -12,17 +43,6 @@ bool AutoCompleteQuestAction::Execute(Event& event)
         return false;
 
     Player* requester = event.GetOwner() ? event.GetOwner() : GetMaster();
-
-    // Static list of quest IDs to auto-complete
-    T4_STATIC_INIT("static AutoCompleteQuestAction.cpp:16");
-    static const std::vector<uint32> autoCompleteQuests = {
-        0,     //Dummy quest : please remove when a classic quest is found that needs to be skipped.
-    };
-
-    T4_STATIC_INIT("static AutoCompleteQuestAction.cpp:20");
-    static const std::vector<std::pair<uint32, uint8>> autoCompleteObjectives = {
-        {0,     0}
-    };
 
     bool completedQuest = false;
 
@@ -38,7 +58,7 @@ bool AutoCompleteQuestAction::Execute(Event& event)
 
         if (!ai->HasCheat(BotCheatMask::quest))
         {
-            isAutoCompleteQuest = std::find(autoCompleteQuests.begin(), autoCompleteQuests.end(), questId) != autoCompleteQuests.end();
+            isAutoCompleteQuest = IsAutoCompleteQuest(questId);
         }
         else
             isAutoCompleteQuest = true;
@@ -53,7 +73,7 @@ bool AutoCompleteQuestAction::Execute(Event& event)
         // Add quest items for quests that require items
         for (uint8 x = 0; x < QUEST_ITEM_OBJECTIVES_COUNT; ++x)
         {
-            isAutoCompleteObjective = std::find(autoCompleteObjectives.begin(), autoCompleteObjectives.end(), std::make_pair(questId, x)) != autoCompleteObjectives.end();
+            isAutoCompleteObjective = IsAutoCompleteObjective(questId, x);
 
             if (!isAutoCompleteQuest && !isAutoCompleteObjective)
                 continue;
@@ -77,7 +97,7 @@ bool AutoCompleteQuestAction::Execute(Event& event)
         // All creature/GO slain/casted (not required, but otherwise it will display "Creature slain 0/10")
         for (uint8 i = 0; i < QUEST_OBJECTIVES_COUNT; ++i)
         {
-            isAutoCompleteObjective = std::find(autoCompleteObjectives.begin(), autoCompleteObjectives.end(), std::make_pair(questId, i)) != autoCompleteObjectives.end();
+            isAutoCompleteObjective = IsAutoCompleteObjective(questId, i);
 
             if (!isAutoCompleteQuest && !isAutoCompleteObjective)
                 continue;

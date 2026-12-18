@@ -1,13 +1,13 @@
 
 #include "playerbot/playerbot.h"
 #include "SetCraftAction.h"
+#include "playerbot/SpellListCaches.h"
 
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/values/CraftValues.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
 using namespace ai;
 
-std::map<uint32, SkillLineAbilityEntry const*> SetCraftAction::skillSpells;
 
 bool SetCraftAction::Execute(Event& event)
 {
@@ -43,16 +43,6 @@ bool SetCraftAction::Execute(Event& event)
     if (!proto)
         return false;
 
-    if (skillSpells.empty())
-    {
-        for (uint32 j = 0; j < sSkillLineAbilityStore.GetNumRows(); ++j)
-        {
-            SkillLineAbilityEntry const* skillLine = sSkillLineAbilityStore.LookupEntry(j);
-            if (skillLine)
-                skillSpells[skillLine->spellId] = skillLine;
-        }
-    }
-
     data.required.clear();
     data.obtained.clear();
 
@@ -66,7 +56,7 @@ bool SetCraftAction::Execute(Event& event)
         if (!pSpellInfo)
             continue;
 
-        SkillLineAbilityEntry const* skillLine = skillSpells[spellId];
+        SkillLineAbilityEntry const* skillLine = SkillLineForSpell(spellId);
         if (skillLine)
         {
             for (int i = 0; i < 3; ++i)

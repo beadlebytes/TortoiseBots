@@ -14,8 +14,5 @@ namespace ai
 
     private:
         void TellCraft(Player* requester);
-
-    private:
-        static std::map<uint32, SkillLineAbilityEntry const*> skillSpells;
     };
 }

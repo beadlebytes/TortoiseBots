@@ -22,6 +22,7 @@
 #include "../runtime/WhyTrace.h"
 #include "../runtime/DecisionCapture.h"
 #include "../ai/playerbot/RunTuningConfig.h"
+#include "../ai/playerbot/SpellListCaches.h"
 #include "BotChatAdapter.h"
 #include "BotPacketAdapter.h"
 #include "HireRecruiterScript.h"
@@ -133,6 +134,8 @@ void BotHostAdapter::OnStartup()
     GuildOrders::OpenBotBankTabForNextStart();
     // Run trace: mark the summaries of runs the last server never finalised.
     RunTraceService::Instance().Initialize();
+    // T4.1: the spell list's lookups at load, so no bot turn builds them (one world-DB read).
+    ai::WarmSpellListCaches();
     // R9c: the patrol modes this build has (the training driver clamps a genome's patrolMode to them).
     TB_LOG_BASIC("TortoiseBots: run tuning: patrol modes built 0-%u (patrolMode; the config's is %u)",
         TortoiseBots::kPatrolModeBuilt, TortoiseBots::PatrolModeFromConfig());

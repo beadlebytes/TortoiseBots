@@ -2,14 +2,74 @@
 #include "playerbot/playerbot.h"
 #include "runtime/T4ParallelAudit.h"
 #include "ListSpellsAction.h"
+#include "playerbot/SpellListCaches.h"
 #include "playerbot/strategy/ItemVisitors.h"
 #include "playerbot/policy/class/SpellListNamePolicy.h"
 #include "playerbot/ServerFacade.h"
 
 using namespace ai;
 
-std::map<uint32, SkillLineAbilityEntry const*> ListSpellsAction::skillSpells;
-std::set<uint32> ListSpellsAction::vendorItems;
+namespace
+{
+// T4.1 (SpellListCaches.h): built once, read-only after.
+struct SpellListCaches
+{
+    std::map<uint32, SkillLineAbilityEntry const*> skillSpells;
+    std::set<uint32> vendorItems;
+};
+
+SpellListCaches BuildSpellListCaches()
+{
+    SpellListCaches caches;
+    for (uint32 j = 0; j < sSkillLineAbilityStore.GetNumRows(); ++j)
+    {
+        SkillLineAbilityEntry const* skillLine = sSkillLineAbilityStore.LookupEntry(j);
+        if (skillLine)
+            caches.skillSpells[skillLine->spellId] = skillLine;
+    }
+
+    // Reached in a turn only if the load-time warm-up did not run.
+    T4_GUARD("db ListSpellsAction.cpp:66");
+    auto results = WorldDatabase.PQuery("SELECT item FROM npc_vendor where maxcount = 0");
+    if (results)
+    {
+        do
+        {
+            Field* fields = results->Fetch();
+            caches.vendorItems.insert(fields[0].GetUInt32());
+        } while (results->NextRow());
+    }
+    return caches;
+}
+
+SpellListCaches const& Caches()
+{
+    static SpellListCaches const caches = BuildSpellListCaches();
+    return caches;
+}
+}
+
+namespace ai
+{
+SkillLineAbilityEntry const* SkillLineForSpell(std::uint32_t spellId)
+{
+    auto const& skillSpells = Caches().skillSpells;
+    auto const it = skillSpells.find(spellId);
+    return it == skillSpells.end() ? nullptr : it->second;
+}
+
+bool IsVendorStockItem(std::uint32_t itemId)
+{
+    return Caches().vendorItems.count(itemId) != 0;
+}
+
+void WarmSpellListCaches()
+{
+    SpellListCaches const& caches = Caches();
+    sLog.outString("TortoiseBots: T4: spell list caches built at load (%u skill spells, %u vendor items)",
+        uint32(caches.skillSpells.size()), uint32(caches.vendorItems.size()));
+}
+}
 
 bool CompareSpells(std::pair<uint32, std::string>& s1, std::pair<uint32, std::string>& s2)
 {
@@ -52,30 +112,6 @@ bool CompareSpells(std::pair<uint32, std::string>& s1, std::pair<uint32, std::st
 
 std::list<std::pair<uint32, std::string> > ListSpellsAction::GetSpellList(std::string filter)
 {
-    if (skillSpells.empty())
-    {
-        for (uint32 j = 0; j < sSkillLineAbilityStore.GetNumRows(); ++j)
-        {
-            SkillLineAbilityEntry const* skillLine = sSkillLineAbilityStore.LookupEntry(j);
-            if (skillLine)
-                skillSpells[skillLine->spellId] = skillLine;
-        }
-    }
-
-    if (vendorItems.empty())
-    {
-        T4_GUARD("db ListSpellsAction.cpp:66");
-        auto results = WorldDatabase.PQuery("SELECT item FROM npc_vendor where maxcount = 0");
-        if (results)
-        {
-            do
-            {
-                Field* fields = results->Fetch();
-                vendorItems.insert(fields[0].GetUInt32());
-            } while (results->NextRow());
-        }
-    }
-
     std::ostringstream posOut;
     std::ostringstream negOut;
 
@@ -132,7 +168,7 @@ std::list<std::pair<uint32, std::string> > ListSpellsAction::GetSpellList(std::s
         if (!pSpellInfo)
             continue;
 
-        SkillLineAbilityEntry const* skillLine = skillSpells[spellId];
+        SkillLineAbilityEntry const* skillLine = SkillLineForSpell(spellId);
         if (skill != SKILL_NONE && (!skillLine || skillLine->skillId != skill))
             continue;
 
@@ -166,7 +202,7 @@ std::list<std::pair<uint32, std::string> > ListSpellsAction::GetSpellList(std::s
 
                     FindItemByIdVisitor visitor(itemid);
                     uint32 reagentsInInventory = ai->InventoryGetItemCount(&visitor, IterateItemsMask::ITERATE_ITEMS_IN_BAGS);
-                    bool buyable = (vendorItems.find(itemid) != vendorItems.end());
+                    bool buyable = IsVendorStockItem(itemid);
                     if (!buyable)
                     {
                         int32 craftable = reagentsInInventory / reagentsRequired;
