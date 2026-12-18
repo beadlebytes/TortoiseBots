@@ -113,4 +113,16 @@ namespace ai
 
         return 1.0f + 0.25f * static_cast<float>(seed % 1024u) / 1023.0f;
     }
+
+    // T4c 2 (route-end spikes, AiPlayerbot.RouteEndInAirSkip): a route to a target that hangs in the air of a dungeon
+    // can never end. Each end walk asks the navmesh for a path from a node to the target and needs its last point
+    // within 2 yd of the target's height (WorldPosition::isPathTo), so with no floor within the height search under
+    // it (DEFAULT_HEIGHT_SEARCH, 10 yd) all five end walks fail, at 35-55 ms each (R119: "formation station" turns of
+    // 200-255 ms in Deadmines, a slot 248 yd above Rhahk'Zor's floor). Such a route is refused before the walks.
+    // Only for a walker (not flying, not on a transport, pathfinding on: those paths are not navmesh walks) and a
+    // target out of water (the end walk's water-surface fallback can still reach one in water).
+    inline bool RouteEndHangsInAir(bool dungeonMap, bool walker, bool targetInWater, float groundZ, float invalidHeight)
+    {
+        return dungeonMap && walker && !targetInWater && groundZ <= invalidHeight;
+    }
 }

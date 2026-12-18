@@ -2638,6 +2638,29 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
     return TravelNodeRoute();
 }
 
+namespace
+{
+// T4c 2: AiPlayerbot.RouteEndInAirSkip (default 0), read once (restart to change it). 1: a dungeon route whose target
+// hangs in the air is refused before the end walks (RouteEndHangsInAir, TravelRoutePolicy.h).
+bool RouteEndInAirSkipOn()
+{
+    static bool const on = []
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("RouteEndInAirSkip"))
+            if (entry.first == "AiPlayerbot.RouteEndInAirSkip")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.RouteEndInAirSkip", "0");
+        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.RouteEndInAirSkip: %s (T4c 2, read at load: a dungeon route "
+            "to a target with no floor under it is refused before the end walks)", v ? "on" : "off");
+        return v;
+    }();
+    return on;
+}
+}
+
 TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition endPos, std::vector<WorldPosition>& startPath, std::vector<WorldPosition>& endPath, Unit* unit)
 {
     if (m_nodes.empty())
@@ -2650,6 +2673,45 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
 
     if (!snap && unit && unit->GetTransport())
         transportEntry = unit->GetTransport()->GetEntry();
+
+    // T4c 2: a dungeon target hanging in the air fails every end walk below (35-55 ms each); refuse it first.
+    if (!transportEntry && RouteEndInAirSkipOn())
+    {
+        MapEntry const* const endMapEntry = endPos.getMapEntry();
+        bool const walker = snap ? snap->mapId == endPos.getMapId() && !snap->ignorePathfinding :
+            unit && unit->GetMapId() == endPos.getMapId() && !unit->IsFlying() && !unit->IsTaxiFlying() &&
+            !unit->HasUnitState(UNIT_STAT_IGNORE_PATHFINDING);
+        if (endMapEntry && endMapEntry->IsDungeon() && walker &&
+            MaNGOS::IsValidMapCoord(endPos.getX(), endPos.getY(), endPos.getZ()))
+        {
+            // The turn's own map when the bot is on it (FindMap, no assert); a snapshot's plan reads the terrain the
+            // way the water-surface checks below do.
+            Map* const map = !snap && unit ? unit->FindMap() : nullptr;
+            float const ground = map ? map->GetHeight(endPos.getX(), endPos.getY(), endPos.getZ()) : endPos.getHeight();
+            bool const inWater = map ? map->GetTerrain()->IsInWater(endPos.getX(), endPos.getY(), endPos.getZ()) :
+                endPos.isInWater();
+            if (ai::RouteEndHangsInAir(true, true, inWater, ground, INVALID_HEIGHT))
+            {
+                LastRouteFail() = "endinair";
+                {
+                    static uint16_t profInAirSlot = 0;
+                    ai::turnprof::SectionScope profCount(profInAirSlot, "count route failed end in air");
+                }
+                static std::atomic<std::uint32_t> inAirSince{0};
+                static std::atomic<std::uint64_t> lastInAirUs{0};
+                std::uint32_t const since = inAirSince.fetch_add(1, std::memory_order_relaxed) + 1;
+                if (ai::slowturn::LineDue(lastInAirUs, ai::slowturn::NowUs()))
+                {
+                    inAirSince.fetch_sub(since, std::memory_order_relaxed);
+                    sLog.outString("TortoiseBots: route end in air: %s map %u: target %.1f %.1f %.1f has no floor within "
+                        "%.0f yd under it and is not in water; route refused before the end walks (%u since the last line)",
+                        unit ? unit->GetName() : "-", endPos.getMapId(), endPos.getX(), endPos.getY(), endPos.getZ(),
+                        DEFAULT_HEIGHT_SEARCH, since);
+                }
+                return TravelNodeRoute();
+            }
+        }
+    }
 
     // Turn profile: where a route's time goes. The stretches follow each other at this
     // function's top level; the node search and the end walk are timed inside the loop, so

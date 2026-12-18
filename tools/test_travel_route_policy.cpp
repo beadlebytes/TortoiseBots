@@ -200,6 +200,21 @@ int main()
     }
     std::cout << "  [PASS] Test 7: Creature-level route modifier matches the original formula\n";
 
-    std::cout << "\nAll 7 TortoiseBots Travel Route Policy tests PASSED!\n";
+    {
+        float const invalid = -100000.0f;
+        // A dungeon target with no floor under it, for a walker out of water: refused.
+        CHECK(ai::RouteEndHangsInAir(true, true, false, invalid, invalid));
+        CHECK(ai::RouteEndHangsInAir(true, true, false, -200000.0f, invalid));
+        // A floor found under it: the end walks may reach it.
+        CHECK(!ai::RouteEndHangsInAir(true, true, false, 54.4f, invalid));
+        CHECK(!ai::RouteEndHangsInAir(true, true, false, -500.0f, invalid));
+        // In water (the surface fallback), not a walker, or not a dungeon: left to the end walks.
+        CHECK(!ai::RouteEndHangsInAir(true, true, true, invalid, invalid));
+        CHECK(!ai::RouteEndHangsInAir(true, false, false, invalid, invalid));
+        CHECK(!ai::RouteEndHangsInAir(false, true, false, invalid, invalid));
+    }
+    std::cout << "  [PASS] Test 8: A dungeon route end that hangs in the air is refused before the end walks\n";
+
+    std::cout << "\nAll 8 TortoiseBots Travel Route Policy tests PASSED!\n";
     return 0;
 }

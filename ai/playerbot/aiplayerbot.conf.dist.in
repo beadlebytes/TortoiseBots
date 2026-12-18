@@ -4111,6 +4111,12 @@ AiPlayerbot.TargetWorldTickMs = 100
 # minute per site, and "T4 audit:" sums it up each minute. 0: as before.
 # AiPlayerbot.ParallelInstanceTurns = 0
 
+# Route end in air (T4c 2, read at load). 1: in a dungeon, a travel route whose target has no floor within 10 yd
+# under it (and is not in water) is refused before its end walks, which could never reach it (five navmesh walks of
+# 35-55 ms each; R119's 200-255 ms "formation station" turns). Logs "TortoiseBots: route end in air: <bot> map <id>:
+# target <x y z> ..." at most once a second, with the count since the last line. 0: as before.
+# AiPlayerbot.RouteEndInAirSkip = 0
+
 # Value cache refresh (performance experiment, off by default).
 # A cached AI value with a check interval of N seconds has always refreshed
 # every N/2 seconds (whole seconds, rounded down), so it recalculates about
