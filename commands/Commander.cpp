@@ -303,6 +303,8 @@ struct DungeonRunSlot
     // The last look-ahead line logged (step and text): a recompute with the same answer for the same step logs
     // nothing (telemetry register row 19).
     mutable std::string aheadLogged;
+    // The run's wipes the "run wipe:" line has told (AiPlayerbot.SystemRunLogCut).
+    std::uint32_t wipesLogged = 0;
     // The pull row's ring estimate per unit (DungeonRun::PullEstimateCache, ReadPullJoiners): one read a row,
     // refilled into the unit facts on later ticks.
     mutable TortoiseBots::DungeonRun::PullEstimateCache pullEstCache;
@@ -600,6 +602,9 @@ bool RefuseSystemOrder(Player* lead, uint64 key, char const* verb, std::string c
 
 // Every reply that would go to a system run's stand-in commander goes to the
 // server log instead (L2): status lines at Basic, order ACK/ERR lines at Detail.
+// AiPlayerbot.SystemRunLogCut (default 0; telemetry register row 21): read like the run switches below, every 10 s.
+static bool SystemRunLogCutOn();
+
 class ServerLogChatHandler final : public ChatHandler
 {
 public:
@@ -610,11 +615,24 @@ public:
     using ChatHandler::SendSysMessage;
     void SendSysMessage(char const* str) override
     {
-        TB_LOG_DETAIL("%s", TortoiseBots::SystemRun::LogLine(m_lead, str ? str : "").c_str());
+        // AiPlayerbot.SystemRunLogCut: an un-echoed reply (a push, the run's own order) may stay out of the log
+        // (SystemRun::LogRunPush, QuietRunAck); an answer to a console command is always logged.
+        if (m_echo || !SystemRunLogCutOn() || LogUnechoedReply(str ? str : ""))
+            TB_LOG_DETAIL("%s", TortoiseBots::SystemRun::LogLine(m_lead, str ? str : "").c_str());
         if (m_echo)
             m_echo->SendSysMessage(str);
     }
 private:
+    bool LogUnechoedReply(std::string const& line) const
+    {
+        if (TortoiseBots::SystemRun::QuietRunAck(line))
+            return false;
+        // Per lead name; the world thread's command and run ticks are the only callers, the lock is for safety.
+        static std::mutex lock;
+        static std::unordered_map<std::string, TortoiseBots::SystemRun::RunPushLog> pushes;
+        std::lock_guard<std::mutex> guard(lock);
+        return TortoiseBots::SystemRun::LogRunPush(pushes[m_lead], line, WorldTimer::getMSTime());
+    }
     std::string m_lead;
     ChatHandler* m_echo;
 };
@@ -11762,6 +11780,13 @@ static bool CommanderTaskWaitTransitOn()
     return RunConfSwitchOn("CommanderTaskWaitTransit", readAt, on);
 }
 
+static bool SystemRunLogCutOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    return RunConfSwitchOn("SystemRunLogCut", readAt, on);
+}
+
 // AiPlayerbot.DungeonRunAutoResume (default 0; RunAutoResumePolicy.h): server-owned runs only.
 static bool AutoResumeOn()
 {
@@ -15043,6 +15068,16 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         for (std::string const& line : slot.run.patrolModeLines)
             TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", commander ? commander->GetName() : "?", line.c_str());
         slot.run.patrolModeLines.clear();
+        // AiPlayerbot.SystemRunLogCut: one line per wipe (the cut hides the status note that carried the count).
+        if (slot.run.wipes != slot.wipesLogged)
+        {
+            if (slot.run.wipes > slot.wipesLogged && SystemRunLogCutOn())
+                if (Player* wipeLead = FindCharacter(binding->leadGuid))
+                    TB_LOG_BASIC("%s", TortoiseBots::SystemRun::WipeLine(wipeLead->GetName(),
+                        static_cast<uint32>(TortoiseBots::DungeonRun::StatusParts(slot.run).step),
+                        slot.run.wipes).c_str());
+            slot.wipesLogged = slot.run.wipes;
+        }
         // The late-turn hold's one line per hold (DungeonRun::LateTurnHold).
         if (slot.run.lateTurnLogDue)
         {

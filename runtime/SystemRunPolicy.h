@@ -373,5 +373,85 @@ inline std::string LogLine(std::string const& leadName, std::string const& line)
     return "TortoiseBots: system run of " + leadName + ": " + line;
 }
 
+// AiPlayerbot.SystemRunLogCut (telemetry register row 21; format agreed with dungeon-groups 2026-12-18): which of a
+// system run's un-echoed replies (the run's pushes and its own orders' answers; never an answer to a console command)
+// reach the log. 82,000 lines an hour before, 33k of 40k of them TBM:RUN pushes on a note change.
+constexpr std::uint32_t kRunPushNoteTrailMs = 60000; // a note-only push logs at most this often per lead
+
+// The last TBM:RUN push logged for one lead.
+struct RunPushLog
+{
+    bool any = false;
+    std::string state;
+    std::string step;
+    std::string phase;
+    std::uint32_t loggedMs = 0;
+};
+
+// The fields of "TBM:RUN|plan|state|step/steps|leg|kind|phase|note...": false for any other line.
+inline bool RunPushKey(std::string const& line, std::string& state, std::string& step, std::string& phase)
+{
+    if (line.compare(0, 8, "TBM:RUN|") != 0)
+        return false;
+    std::vector<std::string> parts;
+    std::size_t start = 0;
+    while (parts.size() < 8)
+    {
+        std::size_t const bar = line.find('|', start);
+        parts.push_back(line.substr(start, bar == std::string::npos ? std::string::npos : bar - start));
+        if (bar == std::string::npos)
+            break;
+        start = bar + 1;
+    }
+    if (parts.size() < 7)
+        return false;
+    state = parts[2];
+    step = parts[3];
+    phase = parts[6];
+    return true;
+}
+
+// A TBM:RUN push is logged when its state or step changed since the lead's last logged push, or its phase went to or
+// from "gather"; a push changing only the note logs once kRunPushNoteTrailMs passed since the last logged one.
+inline bool LogRunPush(RunPushLog& last, std::string const& line, std::uint32_t nowMs)
+{
+    std::string state, step, phase;
+    if (!RunPushKey(line, state, step, phase))
+        return true;
+    bool const gatherEdge = last.any && (phase == "gather") != (last.phase == "gather");
+    bool const log = !last.any || state != last.state || step != last.step || gatherEdge ||
+        nowMs - last.loggedMs >= kRunPushNoteTrailMs;
+    last.phase = phase; // the gather edge is read against the last push, logged or not
+    if (!log)
+        return false;
+    last.any = true;
+    last.state = state;
+    last.step = step;
+    last.loggedMs = nowMs;
+    return true;
+}
+
+// The ACK of the run's own tactical order: not logged (dungeon-groups reads only cmd summon, cmd enter and the run
+// verbs among them). Every ACTION_ERR, ACTION_PENDING, ACTION_TARGET and any other ACK stays.
+inline bool QuietRunAck(std::string const& line)
+{
+    static char const* const kQuiet[] = {"cmd focus", "cmd move", "cmd attack", "cmd pullback", "cmd rest", "cmd cc",
+        "cmd pull", "cmd revive", "cmd loot", "cmd open"};
+    if (line.compare(0, 15, "TBM:ACTION_ACK|") != 0)
+        return false;
+    std::size_t const end = line.find('|', 15);
+    std::string const intent = line.substr(15, end == std::string::npos ? std::string::npos : end - 15);
+    for (char const* q : kQuiet)
+        if (intent == q)
+            return true;
+    return false;
+}
+
+// The wipe line (dungeon-groups reads it: the note that carried the count is cut): "run wipe: <Lead> step N wipes=K".
+inline std::string WipeLine(std::string const& leadName, std::uint32_t step, std::uint32_t wipes)
+{
+    return "TortoiseBots: run wipe: " + leadName + " step " + std::to_string(step) + " wipes=" + std::to_string(wipes);
+}
+
 } // namespace SystemRun
 } // namespace TortoiseBots
