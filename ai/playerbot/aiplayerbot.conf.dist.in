@@ -4040,6 +4040,8 @@ AiPlayerbot.TargetWorldTickMs = 100
 # 1: a bot bound to an active dungeon run never gets the passive cap (taxi flights still sleep); it keeps the normal
 # 3 s cap. One "run bots awake:" line a minute while it acts. 0: as before.
 # AiPlayerbot.PoolRunBotsAwake = 0
+# (`.bot make <n> ... park` needs no setting: the option asks for it. A parked bot gets no AI turn until it is bound
+# (a group or a run), at most 10 min, except in a fight, dead or teleporting. Lines: "make park:".)
 
 # Near teleport loop (R105: two lead bots stood "in teleport" for 15 min, their near teleport acked 8 times a second
 # and re-armed to their own spot each time). 40 acks in a row that land a bot where it stood, on one spot, each

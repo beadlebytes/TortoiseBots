@@ -31,7 +31,7 @@ char const* const kMakeUsage =
     "Usage: .bot make <count> [faction=alliance|horde] [race=<race>] [class=<class>] [role=tank|healer|dps] "
     "[spec=<word>] [gender=male|female] [level=N|N-M] [spread] [gear=green|blue|purple | ilvl=N | tier=N] "
     "[zone=<zone id> | at=<map>,<x>,<y>,<z> | near=<player>] [names=mixed|rp|compound|fun] [login|create] "
-    "[seed=N] [dry]  |  .bot make status  |  .bot make stop  |  .bot make remove <name> [name...]";
+    "[seed=N] [park] [dry]  |  .bot make status  |  .bot make stop  |  .bot make remove <name> [name...]";
 constexpr uint32_t kDryLinesShown = 50;
 
 // `.bot make remove <name> [name...]` (WOW Desktop 2026-12-18: the training driver's replaced groups piled up in the

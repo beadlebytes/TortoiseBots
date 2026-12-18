@@ -62,6 +62,9 @@ struct Request
     std::string nearName;           // a player's name
     Names names = Names::Mixed;
     bool login = true;          // false: create, kit, place, then log out
+    // `park` (login only; BotParkPolicy.h): each bot gets no AI turn until it is bound (a group or a run), at most
+    // 10 min, except in a fight, dead or teleporting.
+    bool park = false;
     bool dry = false;
     bool seedSet = false;
     uint32_t seed = 0;
@@ -181,6 +184,8 @@ inline std::string Parse(std::string const& text, Request& q)
                 q.dry = true;
             else if (t == "spread")
                 q.spread = true;
+            else if (t == "park")
+                q.park = true;
             else if (t == "login")
                 q.login = true;
             else if (t == "create")
@@ -322,6 +327,15 @@ inline std::string Parse(std::string const& text, Request& q)
             else
                 return "names is mixed, rp, compound or fun";
         }
+        else if (key == "park")
+        {
+            if (val == "1" || val == "on" || val == "yes")
+                q.park = true;
+            else if (val == "0" || val == "off" || val == "no")
+                q.park = false;
+            else
+                return "park is 1 or 0";
+        }
         else if (key == "mode")
         {
             if (val == "login")
@@ -351,6 +365,8 @@ inline std::string Parse(std::string const& text, Request& q)
         return "that race is not Horde";
     if (q.spread && q.levelMin == q.levelMax)
         return "spread needs a level range, for example level=10-60 spread";
+    if (q.park && !q.login)
+        return "park needs login (a created bot logs out)";
     return std::string();
 }
 

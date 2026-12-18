@@ -133,6 +133,9 @@ public:
     // guid raw). Map threads call this after computing the text; the world
     // thread applies it in DrainPublicNoteQueue. Newest text wins per bot.
     void QueuePublicNote(uint64_t botGuidRaw, std::string text);
+    // `.bot make ... park` (BotParkPolicy.h): the bot gets no AI turn until it is bound (a group or a run), at most
+    // BotPark::kParkMaxMs, except in a fight, dead or teleporting. World thread.
+    void ParkBot(ObjectGuid guid);
     void ReleaseToClient(Player* player);
     void Shutdown();
 
@@ -253,6 +256,14 @@ private:
 
 
     std::unordered_map<uint32_t, BotEntry> m_bots; // key = guid counter
+    // Parked made bots (ParkBot; key = guid counter): since when, AI turns held, the name for the lines.
+    struct ParkedBot
+    {
+        uint32_t sinceMs = 0;
+        uint32_t held = 0;
+        std::string name;
+    };
+    std::unordered_map<uint32_t, ParkedBot> m_parked;
     // Issue #839: master -> live bot guids for packet hooks off the world
     // thread; rebuilt from m_bots at the end of every OnWorldUpdate.
     MasterBotView m_masterView;

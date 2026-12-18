@@ -78,6 +78,7 @@
 #include "MapNoAssert.h"
 #include "RunReleaseHold.h"
 #include "T4ParallelAudit.h"
+#include "BotParkPolicy.h"
 #include <string>
 #include <unordered_map>
 
@@ -308,6 +309,31 @@ uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
     return (static_cast<uint64_t>(mapId) << 32) | instanceId;
 }
 } // namespace
+
+void BotManager::ParkBot(ObjectGuid guid)
+{
+    uint32_t key = 0;
+    if (!BotRegistryKey(guid.GetRawValue(), key) || !m_bots.count(key))
+        return;
+    ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(guid);
+    ParkedBot& parked = m_parked[key];
+    parked.sinceMs = WorldTimer::getMSTime();
+    if (!parked.sinceMs)
+        parked.sinceMs = 1;
+    parked.held = 0;
+    parked.name = bot ? bot->GetName() : std::to_string(key);
+    if (bot && bot->IsInWorld())
+    {
+        bot->StopMoving();
+        bot->GetMotionMaster()->Clear();
+        sLog.outString("TortoiseBots: make park: %s parked at %.1f %.1f %.1f map %u (no AI turn until bound, at most %u s)",
+            parked.name.c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId(),
+            BotPark::kParkMaxMs / 1000);
+    }
+    else
+        sLog.outString("TortoiseBots: make park: %s parked (not in the world yet; no AI turn until bound, at most %u s)",
+            parked.name.c_str(), BotPark::kParkMaxMs / 1000);
+}
 
 namespace T4 {
 void ReportUnsafe(const char* site)
@@ -3114,6 +3140,32 @@ void BotManager::UpdateBots(uint32_t diff)
                 perf.anyGuidLow = guidLow;
             }
         }
+        // `.bot make ... park` (BotParkPolicy.h): no AI turn until bound, except in a fight, dead or teleporting.
+        if (!m_parked.empty())
+        {
+            auto const parkIt = m_parked.find(guidLow);
+            if (parkIt != m_parked.end())
+            {
+                BotPark::Verdict const verdict = BotPark::Decide(poolBot && poolBot->GetGroup(),
+                    poolBot && RunReleaseHold::HeldByRun(poolBot),
+                    WorldTimer::getMSTimeDiff(parkIt->second.sinceMs, turnNowMs), situation);
+                if (verdict == BotPark::Verdict::Hold)
+                {
+                    ++parkIt->second.held;
+                    if (TurnIsDue(turnNowMs, entry.turnDueMs))
+                        entry.turnDueMs = turnNowMs + TurnMaxWaitMs(TurnSituation::Normal);
+                    continue;
+                }
+                if (verdict != BotPark::Verdict::RunTurn)
+                {
+                    sLog.outString("TortoiseBots: make park: %s released (%s) after %u s, %u passes held",
+                        parkIt->second.name.c_str(), BotPark::ReleaseWhy(verdict),
+                        WorldTimer::getMSTimeDiff(parkIt->second.sinceMs, turnNowMs) / 1000, parkIt->second.held);
+                    m_parked.erase(parkIt);
+                    entry.turnDueMs = turnNowMs; // its first free turn now
+                }
+            }
+        }
         if (TurnIsDue(turnNowMs, entry.turnDueMs))
         {
             bool const nearNow = BotNearRealPlayer(poolBot, nearSq);
@@ -3128,6 +3180,20 @@ void BotManager::UpdateBots(uint32_t diff)
             if (runFirst && poolBot && poolBot->IsInWorld())
                 m_dueTurns.back().runBound = RunReleaseHold::HeldByRun(poolBot);
         }
+    }
+    // A parked bot no longer in the pool (logged out, removed, owned): its park is gone.
+    for (auto it = m_parked.begin(); it != m_parked.end();)
+    {
+        auto const bot = m_bots.find(it->first);
+        if (bot == m_bots.end() || bot->second.record.lifecycle != BotLifecycle::InWorld)
+        {
+            sLog.outString("TortoiseBots: make park: %s released (gone) after %u s, %u passes held",
+                it->second.name.c_str(), WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) / 1000,
+                it->second.held);
+            it = m_parked.erase(it);
+        }
+        else
+            ++it;
     }
     if (runAwake && (!s_runAwake.lineMs || WorldTimer::getMSTimeDiff(s_runAwake.lineMs, turnNowMs) >= 60000))
     {

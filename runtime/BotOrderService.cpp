@@ -342,6 +342,9 @@ void BotOrderService::Finish(Entry& e, Player* bot, bool timedOut)
     if (m_request.login)
     {
         e.step = Step::Done;
+        // `park` (BotParkPolicy.h): held where it stands until it is bound.
+        if (m_request.park)
+            BotManager::Instance().ParkBot(e.guid);
         return;
     }
     // Create mode: the next login after a restart takes a character with no played time and no seeding

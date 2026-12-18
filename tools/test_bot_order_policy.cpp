@@ -179,8 +179,26 @@ static void TestDescribe()
     CHECK(Describe(p) == "level 22 female troll mage, Frost (DPS)");
 }
 
+// R113: `park` (or park=1) asks for parked bots; login only.
+static void TestParkOption()
+{
+    Request a;
+    CHECK(Parse("5 park at=0,-10500,1000,40", a).empty() && a.park && a.login);
+    Request b;
+    CHECK(Parse("5 park=1", b).empty() && b.park);
+    Request c;
+    CHECK(Parse("5 park=0", c).empty() && !c.park);
+    Request d;
+    CHECK(Parse("5", d).empty() && !d.park);
+    Request e;
+    CHECK(Parse("5 park create", e) == "park needs login (a created bot logs out)");
+    Request f;
+    CHECK(Parse("5 park=maybe", f) == "park is 1 or 0");
+}
+
 int main()
 {
+    TestParkOption();
     TestParse();
     TestDrawRespectsSwitches();
     TestSpecAndShamanTank();
