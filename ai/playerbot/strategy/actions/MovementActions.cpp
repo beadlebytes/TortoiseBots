@@ -815,9 +815,14 @@ static constexpr float kMinimalMoveStalePathYards = 200.0f;
 // After a teleport that was not the path's own hop, a next step farther than this is stale (the bot was moved off its
 // walk). A fresh path starts beside the bot, so it is kept. Deadmines 2026-12-17: summoned bots hopped back 132 yd.
 static constexpr float kMinimalMoveForeignTeleportYards = 50.0f;
+// The bot counts as standing on its own last hop within this (2D).
+static constexpr float kMinimalMoveOwnHopYards = 10.0f;
 static std::atomic<uint32> sStalePathsDropped{ 0 };
 static std::mutex sStalePathLogLock;
 static uint32 sStalePathLineMs = 0;
+// The foreign-teleport guard's drops (MinimalMove), for the load runs: thousands would mean own hops misread.
+static std::atomic<uint32> sForeignTeleportPathsDropped{ 0 };
+static uint32 sForeignTeleportLineMs = 0;
 
 bool MovementAction::MinimalMove(PlayerbotAI* ai)
 {
@@ -855,16 +860,28 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
         uint64_t const generation = ai->GetTransitionGeneration();
         if (generation != lastMove.teleportGenSeen)
         {
+            // 2D and loose: the landing snaps to the floor (and a landing fall can drop it), and a chase or a follow
+            // nudge may move the bot a little before this look (wow's review of f0539b2b7).
             bool const ownHop = lastMove.lastHopSet && lastMove.lastHopTo.GetMapId() == bot->GetMapId() &&
-                lastMove.lastHopTo.distance(WorldPosition(bot)) < 5.0f;
+                lastMove.lastHopTo.sqDistance2d(WorldPosition(bot)) <
+                    kMinimalMoveOwnHopYards * kMinimalMoveOwnHopYards;
             lastMove.teleportGenSeen = generation;
             lastMove.lastHopSet = false;
             if (!ownHop && nextStep->type != PathNodeType::NODE_TRANSPORT && !bot->GetTransport() &&
                 nextStep->point.GetMapId() == bot->GetMapId() &&
                 nextStep->point.distance(WorldPosition(bot)) > kMinimalMoveForeignTeleportYards)
             {
-                sLog.outDetail("MINIMALMOVE path dropped after a teleport bot=%s: next step %.0f yd away",
-                    bot->GetName(), nextStep->point.distance(WorldPosition(bot)));
+                uint32 const dropped = ++sForeignTeleportPathsDropped;
+                uint32 const nowMs = WorldTimer::getMSTime();
+                {
+                    std::lock_guard<std::mutex> guard(sStalePathLogLock);
+                    if (nowMs - sForeignTeleportLineMs >= 1000)
+                    {
+                        sForeignTeleportLineMs = nowMs;
+                        sLog.outString("MINIMALMOVE path dropped after a teleport bot=%s: next step %.0f yd away; %u dropped since start",
+                            bot->GetName(), nextStep->point.distance(WorldPosition(bot)), dropped);
+                    }
+                }
                 lastMove.lastPath.clear();
                 return false;
             }
@@ -913,8 +930,8 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
         if (nextStep->point.sqDistance(bot) > INTERACTION_DISTANCE * INTERACTION_DISTANCE)
         {
             lastMove.lastHopTo = nextStep->point;
-        lastMove.lastHopSet = true;
-        bot->TeleportTo(nextStep->point);
+            lastMove.lastHopSet = true;
+            bot->TeleportTo(nextStep->point);
 
             return true;
         }
