@@ -78,6 +78,7 @@
 #include "MapNoAssert.h"
 #include "RunReleaseHold.h"
 #include "T4ParallelAudit.h"
+#include "T4WorkerPool.h"
 #include "BotParkPolicy.h"
 #include <string>
 #include <unordered_map>
@@ -246,26 +247,63 @@ RunFirstPerf s_runFirstPerf;
 // T4.0, the parallel-turns audit (T4ParallelAudit.h). AiPlayerbot.ParallelInstanceTurns (default 0) is read once, at
 // the first pass (restart to change it): 1 runs the eligible dungeon turns serially, batched by instance, under the
 // phase flag, so every T4 guard their code reaches is logged.
+// T4.2: 2 runs the eligible turns' batches on AiPlayerbot.ParallelInstanceThreads runners at once (T4Pool: the world
+// thread and ParallelInstanceThreads - 1 pool threads), still under the guards.
 namespace {
+std::string ReadT4Setting(char const* shortName, char const* fullName, char const* fallback)
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortName))
+        if (entry.first == fullName)
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(fullName, fallback);
+    return value;
+}
+
+uint32_t ParallelInstanceThreads()
+{
+    static uint32_t const threads = []
+    {
+        int const v = std::atoi(ReadT4Setting("ParallelInstanceThreads", "AiPlayerbot.ParallelInstanceThreads", "4").c_str());
+        return static_cast<uint32_t>(std::clamp(v, 1, 16));
+    }();
+    return threads;
+}
+
+uint32_t ParallelInstanceTurnsMode()
+{
+    static uint32_t const mode = []
+    {
+        int const v = std::atoi(ReadT4Setting("ParallelInstanceTurns", "AiPlayerbot.ParallelInstanceTurns", "0").c_str());
+        uint32_t const m = static_cast<uint32_t>(std::clamp(v, 0, 2));
+        if (m == 2)
+            sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelInstanceTurns: 2 (T4.2, read at load: eligible "
+                "dungeon turns run in parallel, batched by instance, on %u runners (AiPlayerbot.ParallelInstanceThreads), "
+                "under the T4 guards)", ParallelInstanceThreads());
+        else
+            sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelInstanceTurns: %s (T4.0 audit, read at load: "
+                "eligible dungeon turns run serially, batched by instance, under the T4 guards)", m ? "on" : "off");
+        return m;
+    }();
+    return mode;
+}
+
 bool ParallelInstanceTurnsOn()
 {
-    static bool const on = []
-    {
-        std::string value;
-        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("ParallelInstanceTurns"))
-            if (entry.first == "AiPlayerbot.ParallelInstanceTurns")
-                value = entry.second;
-        if (value.empty())
-            value = sConfig.GetStringDefault("AiPlayerbot.ParallelInstanceTurns", "0");
-        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
-        sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelInstanceTurns: %s (T4.0 audit, read at load: eligible "
-            "dungeon turns run serially, batched by instance, under the T4 guards)", v ? "on" : "off");
-        return v;
-    }();
-    return on;
+    return ParallelInstanceTurnsMode() != 0;
+}
+
+// Built at the first parallel pass, joined at exit.
+T4::WorkerPool& T4Pool()
+{
+    static T4::WorkerPool pool(ParallelInstanceThreads() - 1);
+    return pool;
 }
 
 std::mutex s_t4Lock;
+// T4.2: RemoveBot's queue for a removal asked inside a turn, which may be on a pool thread.
+std::mutex s_t4RemovalLock;
 std::unordered_map<std::string, T4::SiteLog>& T4Sites()
 {
     static std::unordered_map<std::string, T4::SiteLog> sites;
@@ -275,12 +313,26 @@ std::unordered_map<std::string, T4::SiteLog>& T4Sites()
 // The audit's own numbers, one line a minute while it runs.
 struct T4AuditPerf
 {
-    uint64_t turns = 0;      // eligible turns run under the flag
+    std::atomic<uint64_t> turns{0}; // eligible turns run under the flag (counted on the runners at 2)
     uint64_t batches = 0;    // instances whose batch opened
     uint64_t ineligible = 0; // due turns of the pool that were not eligible
     uint32_t lineMs = 0;
 };
 T4AuditPerf s_t4Perf;
+
+// T4.2's own numbers for the "T4 parallel:" line, the last minute's, kept on the world thread.
+struct T4ParallelPerf
+{
+    uint64_t passes = 0;     // passes with a parallel phase
+    uint64_t batches = 0;    // batches run
+    uint64_t cut = 0;        // batches the budget left for a later pass
+    uint64_t turns = 0;      // turns run in the phase
+    uint64_t wallUs = 0;     // the phases' wall time
+    uint64_t busyUs = 0;     // the runners' time in batches, summed
+    uint64_t maxBatchUs = 0; // the slowest batch
+    uint32_t lineMs = 0;
+};
+T4ParallelPerf s_t4Par;
 
 // The batch of a due pool bot's turn under T4.0's phase-1 rule: in a dungeon copy, in the world, not teleporting, not
 // on a taxi or transport, every group member in the same copy (or offline), and no master in another copy. 0: the turn
@@ -907,7 +959,7 @@ bool TeleportMisplacedBot(::Player* bot, int32 areaLevel, const std::string& cau
 
 void BotManager::QueuePublicNote(uint64_t botGuidRaw, std::string text)
 {
-    T4_GUARD("call BotManager::QueuePublicNote");
+    T4_GUARD_SERIAL("call BotManager::QueuePublicNote");
     if (botGuidRaw == 0 || text.empty())
         return;
     std::lock_guard<std::mutex> lock(m_publicNoteMutex);
@@ -1186,7 +1238,7 @@ void BotManager::SweepDeadBots(uint32_t diff)
 
 bool BotManager::RelocateHopelessBot(::Player* bot)
 {
-    T4_GUARD("call BotManager::RelocateHopelessBot");
+    T4_GUARD_SERIAL("call BotManager::RelocateHopelessBot");
     // #404: both negatives below used TB_LOG_BASIC, i.e. one line per revive for every bot that is
     // correctly NOT relocated (~4k lines in one measurement, 24/min). Staying put needs no attention,
     // so these are TB_LOG_DEBUG; only the relocation itself stays loud (TeleportMisplacedBot, outString).
@@ -1245,7 +1297,7 @@ bool BotManager::RelocateStrandedBot(::Player* bot)
 
 bool BotManager::SendStrandedLowbieHome(::Player* bot)
 {
-    T4_GUARD("call BotManager::SendStrandedLowbieHome");
+    T4_GUARD_SERIAL("call BotManager::SendStrandedLowbieHome");
     if (!sPlayerbotAIConfig.relocateHopelessDeaths)
         return false;
     if (!bot || !bot->GetSession() || !bot->GetSession()->IsHeadless())
@@ -2397,7 +2449,7 @@ std::vector<OwnedCharacter> BotManager::GetOwnedCharacters(uint32_t ownerAccount
 
 bool BotManager::RemoveBot(::ObjectGuid guid, bool save)
 {
-    T4_GUARD("call BotManager::RemoveBot");
+    T4_GUARD_SERIAL("call BotManager::RemoveBot");
     uint32_t key = 0;
     if (!BotRegistryKey(guid.GetRawValue(), key))
         return false;
@@ -2413,6 +2465,8 @@ bool BotManager::RemoveBot(::ObjectGuid guid, bool save)
     // the post-update drain, and return while every object is still alive.
     if (m_inBotUpdate)
     {
+        // T4.2: a turn on a pool thread may land here; the queue and the lease are shared.
+        std::lock_guard<std::mutex> removalGuard(s_t4RemovalLock);
         rec.lifecycle = BotLifecycle::Removing;
         sRandomBotFacade.MarkNativePlayersDirty();
         BotActivityLeaseManager::Instance().Release(key, BotActivity::Grinding);
@@ -2566,7 +2620,7 @@ bool BotManager::IsControllableBot(::Player* player) const
 
 bool BotManager::BindBotMaster(::ObjectGuid botGuid, ::ObjectGuid masterGuid)
 {
-    T4_GUARD("call BotManager::BindBotMaster");
+    T4_GUARD_SERIAL("call BotManager::BindBotMaster");
     if (masterGuid.IsEmpty() || botGuid == masterGuid)
         return false;
 
@@ -2626,7 +2680,7 @@ bool BotManager::BindBotMaster(::ObjectGuid botGuid, ::ObjectGuid masterGuid)
 
 bool BotManager::ClearBotMaster(::ObjectGuid botGuid)
 {
-    T4_GUARD("call BotManager::ClearBotMaster");
+    T4_GUARD_SERIAL("call BotManager::ClearBotMaster");
     auto it = FindByGuid(m_bots, botGuid);
     if (it == m_bots.end())
         return false;
@@ -3092,6 +3146,7 @@ void BotManager::UpdateBots(uint32_t diff)
     uint32_t const turnNowMs = WorldTimer::getMSTime();
     bool const runFirst = PoolRunBotsFirstOn();
     bool const t4On = ParallelInstanceTurnsOn();
+    uint32_t const t4Mode = ParallelInstanceTurnsMode();
     bool const runAwake = PoolRunBotsAwakeOn();
     uint32_t passiveBots = 0;
     uint32_t cruisingBots = 0;
@@ -3264,7 +3319,11 @@ void BotManager::UpdateBots(uint32_t diff)
         ::ObjectGuid const leader = groupBefore ? groupBefore->GetLeaderGuid() : ::ObjectGuid();
         uint32_t const members = groupBefore ? groupBefore->GetMembersCount() : 0;
         std::size_t const bots = m_bots.size();
-        std::size_t const removals = m_pendingBotRemovals.size();
+        std::size_t removals = 0;
+        {
+            std::lock_guard<std::mutex> removalGuard(s_t4RemovalLock);
+            removals = m_pendingBotRemovals.size();
+        }
         T4::PhaseScope phase(name.c_str(), mapId, instanceId);
         updateOneBot(turn.guidLow);
         ++s_t4Perf.turns;
@@ -3282,13 +3341,20 @@ void BotManager::UpdateBots(uint32_t diff)
         }
         if (m_bots.size() != bots)
             T4::ReportUnsafe("m_bots insert/erase in its turn (diff)");
-        if (m_pendingBotRemovals.size() != removals)
+        std::size_t removalsAfter = 0;
+        {
+            std::lock_guard<std::mutex> removalGuard(s_t4RemovalLock);
+            removalsAfter = m_pendingBotRemovals.size();
+        }
+        if (removalsAfter != removals)
             T4::ReportUnsafe("bot removal queued in its turn (diff)");
     };
     std::vector<char> t4Served;
     if (t4On)
         t4Served.assign(m_dueTurns.size(), 0);
-    auto serveTurn = [&](DueTurn const& turn)
+    // A served turn's stats (BOTPERF, BOTINST, run-first), on the world thread: right after the turn, or after the
+    // parallel phase for the turns it ran (T4.2).
+    auto noteTurn = [&](DueTurn const& turn, uint32_t turnUs)
     {
         uint32_t const lateMs = static_cast<uint32_t>(turnNowMs - turn.dueMs);
         m_perfLateMsSum += lateMs;
@@ -3324,9 +3390,6 @@ void BotManager::UpdateBots(uint32_t diff)
         if (turn.instanceKey)
         {
             // BOTINST: this turn's whole cost, on the dungeon copy's account.
-            uint64_t const turnStartUs = nowUs();
-            runTurn(turn);
-            uint32_t const turnUs = static_cast<uint32_t>(nowUs() - turnStartUs);
             InstanceTurnPerf& perf = m_perfInstance[turn.instanceKey];
             ++perf.turns;
             if (turn.situation == TurnSituation::Combat)
@@ -3334,10 +3397,93 @@ void BotManager::UpdateBots(uint32_t diff)
             perf.turnUsSum += turnUs;
             perf.turnUsMax = std::max(perf.turnUsMax, turnUs);
         }
-        else
-            runTurn(turn);
         ++poolProcessed;
     };
+    auto serveTurn = [&](DueTurn const& turn)
+    {
+        uint64_t const turnStartUs = nowUs();
+        runTurn(turn);
+        noteTurn(turn, static_cast<uint32_t>(nowUs() - turnStartUs));
+    };
+    // T4.2 (ParallelInstanceTurns 2): the eligible due turns first, batched by dungeon copy in queue order, on the
+    // pool and this thread at once. A batch keeps its turns' order and touches only its copy (the eligibility rule:
+    // the whole group in that copy, nobody teleporting, no master elsewhere). A batch starts only while the pass is
+    // under budget (wall time); the ones it leaves stay due. The world thread notes the stats after the phase; the
+    // rest of the pass (ineligible turns) runs serially below, under what is left of the budget.
+    if (t4Mode == 2)
+    {
+        std::vector<std::vector<std::size_t>> batches;
+        {
+            std::unordered_map<uint64_t, std::size_t> batchOf;
+            for (std::size_t i = 0; i < m_dueTurns.size(); ++i)
+            {
+                uint64_t const key = m_dueTurns[i].t4Key;
+                if (!key)
+                    continue;
+                auto const found = batchOf.emplace(key, batches.size());
+                if (found.second)
+                    batches.emplace_back();
+                batches[found.first->second].push_back(i);
+            }
+        }
+        if (!batches.empty())
+        {
+            struct PhaseTurn
+            {
+                std::size_t index;
+                uint32_t turnUs;
+            };
+            T4::WorkerPool& pool = T4Pool();
+            unsigned const runners = pool.Runners();
+            // One slot per runner, written by that runner only.
+            std::vector<std::vector<PhaseTurn>> phaseTurns(runners);
+            std::vector<uint64_t> busyUs(runners, 0);
+            std::vector<uint64_t> maxBatchUs(runners, 0);
+            uint64_t const phaseStartUs = nowUs();
+            std::size_t const ran = pool.Run(batches.size(),
+                [&](unsigned slot, std::size_t batch)
+                {
+                    uint64_t const batchStartUs = nowUs();
+                    for (std::size_t const index : batches[batch])
+                    {
+                        // A bot with a teleport to acknowledge is left to the serial loop below (the ack path
+                        // writes shared state); eligibility read it before the pass, a batch-mate may have moved it.
+                        auto const found = m_bots.find(m_dueTurns[index].guidLow);
+                        ::Player* const player = found == m_bots.end() ? nullptr :
+                            sObjectAccessor.FindPlayerNotInWorld(found->second.record.characterGuid);
+                        if (player && player->IsBeingTeleported())
+                            continue;
+                        uint64_t const turnStartUs = nowUs();
+                        runTurn(m_dueTurns[index]);
+                        phaseTurns[slot].push_back({index, static_cast<uint32_t>(nowUs() - turnStartUs)});
+                    }
+                    uint64_t const batchUs = nowUs() - batchStartUs;
+                    busyUs[slot] += batchUs;
+                    maxBatchUs[slot] = std::max(maxBatchUs[slot], batchUs);
+                },
+                [&] { return !budgetActive || nowUs() - turnsStartUs < budgetUs; });
+            uint64_t const wallUs = nowUs() - phaseStartUs;
+            for (std::vector<PhaseTurn> const& runnerTurns : phaseTurns)
+                for (PhaseTurn const& turn : runnerTurns)
+                {
+                    t4Served[turn.index] = 1;
+                    noteTurn(m_dueTurns[turn.index], turn.turnUs);
+                    ++s_t4Par.turns;
+                }
+            ++s_t4Par.passes;
+            s_t4Par.batches += ran;
+            s_t4Par.cut += batches.size() - ran;
+            s_t4Par.wallUs += wallUs;
+            for (unsigned slot = 0; slot < runners; ++slot)
+            {
+                s_t4Par.busyUs += busyUs[slot];
+                s_t4Par.maxBatchUs = std::max(s_t4Par.maxBatchUs, maxBatchUs[slot]);
+            }
+            s_t4Perf.batches += ran;
+            if (ran < batches.size())
+                budgetHit = true;
+        }
+    }
     for (std::size_t i = 0; i < m_dueTurns.size() && !budgetHit; ++i)
     {
         if (t4On && t4Served[i])
@@ -3385,10 +3531,25 @@ void BotManager::UpdateBots(uint32_t diff)
             if (s_t4Perf.lineMs)
                 sLog.outString("TortoiseBots: T4 audit: %llu eligible turns in %llu instance batches, %llu due pool turns "
                     "not eligible; %u unsafe sites, %llu hits (since start)",
-                    static_cast<unsigned long long>(s_t4Perf.turns), static_cast<unsigned long long>(s_t4Perf.batches),
+                    static_cast<unsigned long long>(s_t4Perf.turns.load()), static_cast<unsigned long long>(s_t4Perf.batches),
                     static_cast<unsigned long long>(s_t4Perf.ineligible), static_cast<uint32_t>(sites),
                     static_cast<unsigned long long>(hits));
             s_t4Perf.lineMs = lineNowMs ? lineNowMs : 1;
+        }
+        // T4.2: the phase's last minute. busy / wall is how many runners were at work on average (the plan's pass
+        // rule: 2.5 or more with 4).
+        if (t4Mode == 2 && (!s_t4Par.lineMs || WorldTimer::getMSTimeDiff(s_t4Par.lineMs, lineNowMs) >= 60000))
+        {
+            if (s_t4Par.lineMs)
+                sLog.outString("TortoiseBots: T4 parallel: %llu passes, %llu batches (%llu left by the budget), %llu turns; "
+                    "phase wall %llu us, runners busy %llu us (x%.2f on %u runners), slowest batch %llu us (last minute)",
+                    static_cast<unsigned long long>(s_t4Par.passes), static_cast<unsigned long long>(s_t4Par.batches),
+                    static_cast<unsigned long long>(s_t4Par.cut), static_cast<unsigned long long>(s_t4Par.turns),
+                    static_cast<unsigned long long>(s_t4Par.wallUs), static_cast<unsigned long long>(s_t4Par.busyUs),
+                    s_t4Par.wallUs ? static_cast<double>(s_t4Par.busyUs) / static_cast<double>(s_t4Par.wallUs) : 0.0,
+                    ParallelInstanceThreads(), static_cast<unsigned long long>(s_t4Par.maxBatchUs));
+            s_t4Par = T4ParallelPerf{};
+            s_t4Par.lineMs = lineNowMs ? lineNowMs : 1;
         }
     }
     m_perfTurnLoopUsSum += nowUs() - turnLoopStartUs;
