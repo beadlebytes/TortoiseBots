@@ -2681,6 +2681,12 @@ AiPlayerbot.DungeonRunStragglerPull = 0
 # turn, and any order outside the bot's turn, picks afresh. Not on Naxxramas. Line at the first pick: "heal pick per turn: on|off". Needs a restart. 0: as before.
 # AiPlayerbot.HealPickPerTurn = 0
 
+# The hire and make account pick (T4c: about 18,000 account queries a minute during a make ramp, each new character
+# scanning every full pool account first). 1: an account found full is skipped for 5 min (an account gets room back
+# only when one of its characters is deleted). Line once a minute while it works: "hire create account pick: N account
+# queries, M known-full accounts skipped in the last minute". Read once; needs a restart. 0: as before.
+# AiPlayerbot.HireFullAccountSkip = 0
+
 # The straggler pull's wait (R113 step 74: the tank died killing one of two patrollers and the pull of the other
 # paused within a second, "no living tank is left to pull it", or found "no path that ends at the point" while the
 # patrol walked a lower floor). 1: a straggler pull whose tries run out waits up to 90 s instead: it tries again as

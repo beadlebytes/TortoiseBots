@@ -870,8 +870,43 @@ void HireProvisionService::ReportRaidJob(Player* master, HireRaidOutcome const& 
         static_cast<uint32>(job.tier), fee, protocolSafe(job.message).c_str());
 }
 
+// AiPlayerbot.HireFullAccountSkip (default 0; T4c, R113: about 18,000 "SELECT guid, race, account FROM characters
+// WHERE account" a minute during the make ramp). Every created character scanned the pool's accounts in order, one
+// synchronous query each, until one had room, so the cost grew with every account filled. With the switch on, an
+// account found full (by this count or by the core's limit refusal) is skipped for kFullAccountSkipMs: a full account
+// only gets room back when one of its characters is deleted, and then it is found again within 5 min. The faction
+// refusals depend on the requester and are never kept. Read once (FindConfigEntries, then mangosd.conf).
+static constexpr uint32_t kFullAccountSkipMs = 300000;
+
+static bool HireFullAccountSkipOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("HireFullAccountSkip"))
+            if (entry.first == "AiPlayerbot.HireFullAccountSkip")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.HireFullAccountSkip", "0");
+        return !value.empty() && std::atoi(value.c_str()) != 0;
+    }();
+    return on;
+}
+
 bool HireProvisionService::CreateCandidate(HireSelection const& sel, uint32_t requesterTeam, uint32_t& accountId, ObjectGuid& guid)
 {
+    bool const skipFull = HireFullAccountSkipOn();
+    uint32_t const nowMs = WorldTimer::getMSTime();
+    if (skipFull && WorldTimer::getMSTimeDiff(m_accountLineMs, nowMs) >= 60000)
+    {
+        if (m_accountQueries || m_accountSkips)
+            sLog.outString("TortoiseBots: hire create account pick: %u account queries, %u known-full accounts skipped "
+                "in the last minute (%u accounts known full)", m_accountQueries, m_accountSkips,
+                uint32_t(m_fullAccountMs.size()));
+        m_accountQueries = 0;
+        m_accountSkips = 0;
+        m_accountLineMs = nowMs;
+    }
     std::string prefix = sPlayerbotAIConfig.randomBotAccountPrefix;
     if (prefix.empty())
         prefix = "RNDBOT";
@@ -896,6 +931,20 @@ bool HireProvisionService::CreateCandidate(HireSelection const& sel, uint32_t re
     {
         if (AhBotSellerAccount::Instance().IsSellerAccount(id))
             return false;
+        if (skipFull)
+        {
+            auto const full = m_fullAccountMs.find(id);
+            if (full != m_fullAccountMs.end())
+            {
+                if (WorldTimer::getMSTimeDiff(full->second, nowMs) < kFullAccountSkipMs)
+                {
+                    ++m_accountSkips;
+                    return false;
+                }
+                m_fullAccountMs.erase(full);
+            }
+            ++m_accountQueries;
+        }
         std::unique_ptr<QueryResult> rows(CharacterDatabase.PQuery(
             "SELECT guid, race, account FROM characters WHERE account = '%u' AND deleteDate IS NULL", id));
         uint32_t count = 0;
@@ -929,7 +978,11 @@ bool HireProvisionService::CreateCandidate(HireSelection const& sel, uint32_t re
                 hasHorde = true;
         }
         if (!HireAccountHasRoom(count, static_cast<uint32_t>(cached.size()), perAccountLimit))
+        {
+            if (skipFull)
+                m_fullAccountMs[id] = nowMs;
             return false;
+        }
         if (!allowTwoSide)
         {
             if (hasAlliance && hasHorde)
@@ -1084,6 +1137,8 @@ bool HireProvisionService::CreateCandidate(HireSelection const& sel, uint32_t re
                 TB_LOG_DETAIL("TortoiseBots: hire account %u full at create (core result %u), trying another account",
                     chosenAccount, uint32(outcome.result));
                 fullAccounts.insert(chosenAccount);
+                if (skipFull && outcome.result != kHireCreatePvpTeamsViolation) // a faction refusal is the requester's
+                    m_fullAccountMs[chosenAccount] = nowMs;
                 if (m_raidAccountHint == chosenAccount)
                     m_raidAccountHint = 0;
                 // A fresh account minted above has no characters yet, but its row may still be

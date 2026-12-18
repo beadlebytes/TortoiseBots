@@ -294,6 +294,12 @@ public:
     // first so the job does not rescan every full pool account per hire.
     uint32_t m_raidAccountHint = 0;
     bool m_raidHireActive = false;
+    // AiPlayerbot.HireFullAccountSkip: pool accounts found full (getMSTime at the finding), skipped by the account pick
+    // for kFullAccountSkipMs; and the minute's counts for its line. World thread only (the hire and make services).
+    std::map<uint32_t, uint32_t> m_fullAccountMs;
+    uint32_t m_accountQueries = 0;
+    uint32_t m_accountSkips = 0;
+    uint32_t m_accountLineMs = 0;
     void StepRaidJobs();
     static void ReportRaidJob(Player* master, HireRaidOutcome const& job);
     uint32_t m_updateElapsedMs = 0;
