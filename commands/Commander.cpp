@@ -12787,6 +12787,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
                     unit.normalRank = RunNormalRank(creature); // trivial trash: never an automatic cc pick
                     unit.respawnSec = RunRespawnSec(creature); // a respawning unit is no cc target (RunAutoCcFightTick)
                     unit.caster = creature->GetMaxPower(POWER_MANA) > 0; // casters first (RunAutoCcBetter)
+                    unit.healer = unit.caster && RunHealerMob(creature); // the pull plan's and the LOS pull's healers
                     unit.level = creature->GetLevel();
                     unit.fleeRoomYd = FearRoomFor(creature, unit.creatureType, unit.ccImmune, f);
                     unit.attackable = GroupCanAttack(judge, creature); // never pulled when it cannot be attacked
@@ -13088,6 +13089,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
                     unit.normalRank = RunNormalRank(creature); // trivial trash: never an automatic cc pick
                     unit.respawnSec = RunRespawnSec(creature); // a respawning unit is no cc target (RunAutoCcFightTick)
                     unit.caster = creature->GetMaxPower(POWER_MANA) > 0; // casters first (RunAutoCcBetter)
+                    unit.healer = unit.caster && RunHealerMob(creature); // the pull plan's and the LOS pull's healers
                     unit.level = creature->GetLevel();
                     unit.fleeRoomYd = FearRoomFor(creature, unit.creatureType, unit.ccImmune, f);
                     unit.attackable = GroupCanAttack(judge, creature); // never engaged when it cannot be attacked

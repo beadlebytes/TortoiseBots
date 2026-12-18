@@ -904,8 +904,9 @@ struct UnitFact
     // the nearest living creature outside its pack; -1 not read (no room).
     // Read on Facts::engagedUnits too: the pack focus's first class (PickPackFocus).
     bool caster = false;
-    // A healing mob (a heal in its creature_spells list, or casting one now; Facts::engagedUnits only): the pack
-    // focus's first class, before every other caster (PickPackFocus).
+    // A healing mob (a heal in its creature_spells list, or casting one now): the pack focus's first class, before
+    // every other caster (PickPackFocus). Read for Facts::engagedUnits and for the step's units (Facts::units: the
+    // pull plan's kill order, the line-of-sight pull's pack test).
     bool healer = false;
     std::uint32_t level = 0;
     float fleeRoomYd = -1.0f;
