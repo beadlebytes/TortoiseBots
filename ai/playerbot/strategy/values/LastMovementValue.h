@@ -104,6 +104,9 @@ namespace ai
             magmaRefusal = other.magmaRefusal;
             placeUnstick = other.placeUnstick;
             stayWalk = other.stayWalk;
+            teleportGenSeen = other.teleportGenSeen;
+            lastHopTo = other.lastHopTo;
+            lastHopSet = other.lastHopSet;
             moveEvent = Event();
         }
 
@@ -111,6 +114,7 @@ namespace ai
         {
             lastPath.clear();
             routeCache = TravelRouteCacheEntry();
+            lastHopSet = false;
             routeCacheStub.clear();
             lastFollow = NULL;
             lastAreaTrigger = 0;
@@ -225,6 +229,13 @@ namespace ai
         // "return to stay position" and its trigger; clear() leaves it alone (a move's clear
         // must not end a back-off the stay walk earned).
         TortoiseBots::StayWalkBackoff stayWalk;
+        // MinimalMove's foreign-teleport guard: the bot AI's transition generation (PlayerbotAI::GetTransitionGeneration,
+        // one per acknowledged teleport) MinimalMove last saw, and where its own last hop sent the bot. A new
+        // generation with the bot not at that hop means someone else teleported it (a summon, a GM .tele, unstuck, a
+        // graveyard), and the path from before is dropped instead of hopping the bot back.
+        uint64_t teleportGenSeen = 0;
+        WorldPosition lastHopTo;
+        bool lastHopSet = false;
         Event moveEvent;
     };
 

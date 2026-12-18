@@ -812,6 +812,9 @@ bool MovementAction::UseTransport(PlayerbotAI* ai, uint32 entry, WorldPosition d
 // teleport the bot back. Measured 2026-12-15 (30,738 hops): 99.6% under 200 yd, with a cluster
 // at 155-160 yd from the step cap; the rest reached 939 yd.
 static constexpr float kMinimalMoveStalePathYards = 200.0f;
+// After a teleport that was not the path's own hop, a next step farther than this is stale (the bot was moved off its
+// walk). A fresh path starts beside the bot, so it is kept. Deadmines 2026-12-17: summoned bots hopped back 132 yd.
+static constexpr float kMinimalMoveForeignTeleportYards = 50.0f;
 static std::atomic<uint32> sStalePathsDropped{ 0 };
 static std::mutex sStalePathLogLock;
 static uint32 sStalePathLineMs = 0;
@@ -843,6 +846,30 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
     std::vector<PathNodePoint>& path = lastMove.lastPath.GetPath();
 
     auto nextStep = path.begin();
+
+    // Foreign-teleport guard: a teleport acknowledged since the last look that did not land the bot on this path's own
+    // last hop (a summon, a GM .tele, unstuck, a graveyard, a run's fetch) leaves the walk stale. Its next step is
+    // dropped when far from the bot, instead of hopping the bot straight back (Deadmines 2026-12-17: Whiteward, six
+    // summons, back 132.0 yd each time, under the 200 yd guard below).
+    {
+        uint64_t const generation = ai->GetTransitionGeneration();
+        if (generation != lastMove.teleportGenSeen)
+        {
+            bool const ownHop = lastMove.lastHopSet && lastMove.lastHopTo.GetMapId() == bot->GetMapId() &&
+                lastMove.lastHopTo.distance(WorldPosition(bot)) < 5.0f;
+            lastMove.teleportGenSeen = generation;
+            lastMove.lastHopSet = false;
+            if (!ownHop && nextStep->type != PathNodeType::NODE_TRANSPORT && !bot->GetTransport() &&
+                nextStep->point.GetMapId() == bot->GetMapId() &&
+                nextStep->point.distance(WorldPosition(bot)) > kMinimalMoveForeignTeleportYards)
+            {
+                sLog.outDetail("MINIMALMOVE path dropped after a teleport bot=%s: next step %.0f yd away",
+                    bot->GetName(), nextStep->point.distance(WorldPosition(bot)));
+                lastMove.lastPath.clear();
+                return false;
+            }
+        }
+    }
 
     // Stale path guard. Transport steps and a bot aboard are left alone: a boat or zeppelin exit
     // is a real trip and far by design. Other maps are handled below (the path is dropped there).
@@ -885,7 +912,9 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
         }
         if (nextStep->point.sqDistance(bot) > INTERACTION_DISTANCE * INTERACTION_DISTANCE)
         {
-            bot->TeleportTo(nextStep->point);
+            lastMove.lastHopTo = nextStep->point;
+        lastMove.lastHopSet = true;
+        bot->TeleportTo(nextStep->point);
 
             return true;
         }
@@ -948,6 +977,8 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
 
         nextStep = path.begin();
 
+        lastMove.lastHopTo = nextStep->point;
+        lastMove.lastHopSet = true;
         bot->TeleportTo(nextStep->point);
 
         return true;
@@ -983,6 +1014,8 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
     if (ai->HasPlayerNearby(nextStep->point, sWorld.getConfig(CONFIG_FLOAT_LISTEN_RANGE_YELL)))
         return true;
 
+    lastMove.lastHopTo = nextStep->point;
+    lastMove.lastHopSet = true;
     bot->TeleportTo(nextStep->point);
 
     if (std::next(nextStep) == path.end())
