@@ -1,5 +1,6 @@
 // RunTuning (runtime/RunTuning.h): a run's own settings, the training ground's genome.
 #include "runtime/RunTuning.h"
+#include "runtime/RunTuningRegistry.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -131,6 +132,67 @@ static void TestClampAndRepair()
     CHECK(warnings == "restStartMana lowered to 80 (10 below restEndMana 90)");
 }
 
+// The registry: a bound bot reads its run's tuning; an unbound one, and every bot after the unbind, the global one.
+static void TestRegistry()
+{
+    namespace Registry = RunTuningRegistry;
+    RunTuning global;
+    global.rezHold = 0; // stands for the config's
+    CHECK(Registry::Find(11) == nullptr && Registry::Snapshot()->empty());
+    CHECK(Registry::For(11, global) == global);
+
+    auto genomeA = std::make_shared<const RunTuning>([] { RunTuning t; t.protSealBalance = 0; return t; }());
+    auto genomeB = std::make_shared<const RunTuning>([] { RunTuning t; t.fightStartHoldS = 6; return t; }());
+    auto map = std::make_shared<Registry::Map>();
+    (*map)[11] = genomeA;
+    (*map)[12] = genomeA;
+    (*map)[21] = genomeB;
+    Registry::Replace(map);
+    CHECK(Registry::For(11, global).protSealBalance == 0 && Registry::For(12, global).protSealBalance == 0);
+    CHECK(Registry::For(21, global).fightStartHoldS == 6 && Registry::For(21, global).protSealBalance == 1);
+    CHECK(Registry::For(99, global) == global); // not in a genome run
+    // A reader's snapshot outlives the swap.
+    std::shared_ptr<const Registry::Map> const held = Registry::Snapshot();
+    CHECK(held->size() == 3);
+
+    // Same: by bot and by tuning object.
+    Registry::Map same = *map;
+    CHECK(Registry::Same(same, *held));
+    same[12] = genomeB;
+    CHECK(!Registry::Same(same, *held));
+    same.erase(12);
+    CHECK(!Registry::Same(same, *held));
+
+    // Unbind run A: its bots read the global tuning again; run B's bot keeps its own.
+    auto next = std::make_shared<Registry::Map>();
+    (*next)[21] = genomeB;
+    Registry::Replace(next);
+    CHECK(Registry::For(11, global) == global && Registry::For(21, global).fightStartHoldS == 6);
+    CHECK(held->at(11) == genomeA); // the old snapshot is still whole
+    Registry::Replace(std::make_shared<Registry::Map>());
+    CHECK(Registry::Find(21) == nullptr && Registry::For(21, global) == global);
+    Registry::Replace(nullptr);
+    CHECK(Registry::Find(21) == nullptr && Registry::Snapshot()->empty());
+}
+
+static void TestTakeTune()
+{
+    TuneArgs a = TakeTune("deadmines tune=12 speed=2");
+    CHECK(a.given && a.ok && a.id == 12 && a.rest == "deadmines speed=2");
+    a = TakeTune("  deadmines   from step 4 ");
+    CHECK(!a.given && a.ok && a.id == 0 && a.rest == "deadmines from step 4");
+    a = TakeTune("TUNE=7 deadmines");
+    CHECK(a.given && a.ok && a.id == 7 && a.rest == "deadmines");
+    CHECK(!TakeTune("deadmines tune=").ok);
+    CHECK(!TakeTune("deadmines tune=0").ok);
+    CHECK(!TakeTune("deadmines tune=x1").ok);
+    CHECK(!TakeTune("deadmines tune=-3").ok);
+    CHECK(!TakeTune("deadmines tune=1234567890").ok);
+    a = TakeTune("tune=1 deadmines tune=2");
+    CHECK(a.given && !a.ok && a.rest == "deadmines");
+    CHECK(TakeTune("deadmines tuner=3").rest == "deadmines tuner=3");
+}
+
 int main()
 {
     TestDefaults();
@@ -138,6 +200,8 @@ int main()
     TestPartialAndShapes();
     TestRefusals();
     TestClampAndRepair();
+    TestRegistry();
+    TestTakeTune();
     std::cout << "test_run_tuning: ok\n";
     return 0;
 }

@@ -317,4 +317,53 @@ inline bool operator==(const RunTuning& a, const RunTuning& b)
     return RunTuningDiff(a, b).empty();
 }
 
+// `.bot run ... start <plan> ... tune=<id>`: takes the one `tune=` word out of the start's words (any place, any case).
+// given: the word was there; ok false: its value is not a whole number 1 to 999999999, or a second `tune=` came.
+// rest: the other words, single-spaced, as they were.
+struct TuneArgs
+{
+    bool given = false;
+    bool ok = true;
+    std::uint32_t id = 0;
+    std::string rest;
+};
+
+inline TuneArgs TakeTune(const std::string& arg)
+{
+    TuneArgs out;
+    std::size_t i = 0;
+    while (i < arg.size())
+    {
+        while (i < arg.size() && (arg[i] == ' ' || arg[i] == '	'))
+            ++i;
+        std::size_t const begin = i;
+        while (i < arg.size() && arg[i] != ' ' && arg[i] != '	')
+            ++i;
+        if (i == begin)
+            break;
+        std::string const word = arg.substr(begin, i - begin);
+        bool const tune = word.size() >= 5 && (word[0] == 't' || word[0] == 'T') && (word[1] == 'u' || word[1] == 'U') &&
+            (word[2] == 'n' || word[2] == 'N') && (word[3] == 'e' || word[3] == 'E') && word[4] == '=';
+        if (!tune)
+        {
+            out.rest += (out.rest.empty() ? "" : " ") + word;
+            continue;
+        }
+        if (out.given)
+        {
+            out.ok = false;
+            continue;
+        }
+        out.given = true;
+        std::string const v = word.substr(5);
+        bool digits = !v.empty() && v.size() <= 9;
+        for (char c : v)
+            digits = digits && c >= '0' && c <= '9';
+        out.id = digits ? static_cast<std::uint32_t>(std::atol(v.c_str())) : 0;
+        if (!out.id)
+            out.ok = false;
+    }
+    return out;
+}
+
 } // namespace TortoiseBots

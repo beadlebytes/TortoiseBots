@@ -6,6 +6,7 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/DungeonPlanMgr.h"
 #include "runtime/policy/class/JudgementUpkeepPolicy.h"
+#include "playerbot/RunTuningConfig.h"
 #include "runtime/policy/class/HolyMeleeWeavePolicy.h"
 
 using namespace ai;
@@ -163,8 +164,10 @@ JudgementUpkeepState ReadJudgementUpkeep(PlayerbotAI* ai, Player* bot, bool want
         return state;
 
     bool const tankMayOwnWisdom = sPlayerbotAIConfig.protPaladinDungeonWisdom && inFiveMan;
+    // The crusader owner: the bot's run tuning (its genome's while bound, else the config's; every paladin of one run
+    // reads the same).
     state.kind = JudgementKindFor(bot->GetObjectGuid().GetRawValue(), paladins, paladinCount, tankMayOwnWisdom,
-        sPlayerbotAIConfig.paladinJudgementCrusader);
+        RunTuningFor(bot->GetObjectGuid().GetRawValue()).paladinJudgementCrusader != 0);
     if (state.kind == JudgementKind::None)
         return state;
 
@@ -262,9 +265,10 @@ bool ProtPaladinSealTrigger::BalancedIsActive()
     in.healthPct = AI_VALUE2(uint8, "health", "self target");
     in.threatSecured = secured;
     in.current = current;
-    in.wisdomManaPct = uint8(sPlayerbotAIConfig.protPaladinSealWisdomManaPct);
-    in.wisdomEmergencyPct = uint8(sPlayerbotAIConfig.protPaladinSealWisdomEmergencyPct);
-    in.lightHealthPct = uint8(sPlayerbotAIConfig.protPaladinSealLightHealthPct);
+    RunTuning const tuning = RunTuningFor(bot->GetObjectGuid().GetRawValue()); // the run's genome, else the config
+    in.wisdomManaPct = uint8(tuning.protSealWisdomManaPct);
+    in.wisdomEmergencyPct = uint8(tuning.protSealWisdomEmergencyPct);
+    in.lightHealthPct = uint8(tuning.protSealLightHealthPct);
     ProtPaladinSeal const wanted = ProtPaladinBalancedSeal(in);
     ProtPaladinSeal const mine = wisdom ? ProtPaladinSeal::Wisdom : light ? ProtPaladinSeal::Light : ProtPaladinSeal::Righteousness;
     if (wanted != mine)
@@ -286,7 +290,7 @@ bool ProtPaladinSealTrigger::BalancedIsActive()
 bool ProtPaladinSealTrigger::IsActive()
 {
     using namespace TortoiseBots;
-    if (sPlayerbotAIConfig.protPaladinSealBalance)
+    if (RunTuningFor(bot->GetObjectGuid().GetRawValue()).protSealBalance)
         return BalancedIsActive();
     if (light || refill)
         return false;

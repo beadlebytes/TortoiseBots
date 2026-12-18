@@ -4,6 +4,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/GroupMembers.h"
 #include "PaladinBlessingOrderPolicy.h"
+#include "playerbot/RunTuningConfig.h"
 #include "playerbot/policy/heal/BlessingCoveragePolicy.h"
 #include "../generic/ClassChoicePolicy.h"
 
@@ -581,7 +582,8 @@ bool CastBlessingOnPartyAction::Execute(Event& event)
     if (target)
         BuffClaimRegistry::Claim(bot->GetObjectGuid(), target->GetObjectGuid(), GetSpellName());
     // One line per owner cast (the blessing owners' split, AiPlayerbot.PaladinBlessingOwners).
-    if (sPlayerbotAIConfig.paladinBlessingOwners && target && target->IsPlayer())
+    if (TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue()).paladinBlessingOwners && target &&
+        target->IsPlayer())
         sLog.outString("blessing owner: %s gives %s to %s", bot->GetName(), GetSpellName().c_str(), target->GetName());
     return true;
 }
@@ -704,7 +706,9 @@ std::string CastBlessingOnPartyAction::GetBlessingForTarget(Unit* target)
         return OrderedBlessingCast(ai, target, ordered, greater);
 
     // The blessing owners: one family per paladin per member, the strongest paladin for each.
-    if (sPlayerbotAIConfig.paladinBlessingOwners && target->IsPlayer() && bot->GetGroup())
+    // The run tuning: the bot's genome while its party runs one, else the config (every paladin of one run reads the same).
+    if (TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue()).paladinBlessingOwners && target->IsPlayer() &&
+        bot->GetGroup())
     {
         std::vector<std::string> const wanted = GetPossibleBlessingsForTarget(target);
         ai::BlessingFamily const family = OwnedBlessingFor(ai, bot, static_cast<Player*>(target), wanted, strengthCache);

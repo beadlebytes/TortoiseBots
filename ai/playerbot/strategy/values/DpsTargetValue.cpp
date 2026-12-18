@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/RunTuningConfig.h"
 #include <unordered_map>
 #include "DpsTargetValue.h"
 #include "FankrissSpawnTarget.h"
@@ -280,7 +281,7 @@ namespace
         // AiPlayerbot.DpsHealerCasterFirst: healer, caster, rest (MobRoleCompare).
         int RoleCompare(Unit* newUnit, Unit* oldUnit) const
         {
-            bool const on = sPlayerbotAIConfig.dpsHealerCasterFirst;
+            bool const on = TortoiseBots::RunTuningFor(ai->GetBot()->GetObjectGuid().GetRawValue()).dpsHealerCasterFirst != 0;
             return MobRoleCompare(on, on ? HostileMobRole(newUnit) : 2, on ? HostileMobRole(oldUnit) : 2);
         }
 
@@ -652,7 +653,8 @@ Unit* DpsTargetValue::Calculate()
     // AiPlayerbot.DpsHealerCasterFirst: out of a dungeon, a healing mob fighting the party within the bot's reach comes
     // before the tank's victim (it heals that victim otherwise); the nearest one. Only a mob with a heal in its list:
     // one that merely casts a heal now ranks first in the tournaments below, not here.
-    if (sPlayerbotAIConfig.dpsHealerCasterFirst && !(bot->FindMap() && bot->GetMap()->IsDungeon()))
+    if (TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue()).dpsHealerCasterFirst &&
+        !(bot->FindMap() && bot->GetMap()->IsDungeon()))
     {
         float const reach = ai->IsRanged(bot) ? sPlayerbotAIConfig.spellDistance : sPlayerbotAIConfig.meleeDistance + 5.0f;
         Unit* healer = nullptr;
