@@ -170,7 +170,7 @@ AltBotLocation DescribeLocation(Player* bot)
     where.onTransport = bot->GetTransport() != nullptr;
     // bot->GetMap() is null only while the bot is between maps: fail closed
     // (no relocation) rather than guessing dungeon-ness from the map id.
-    if (Map const* map = bot->GetMap())
+    if (Map const* map = bot->FindMap())
     {
         where.instanceableMap = map->Instanceable();
         where.dungeonMap = map->IsDungeon();
@@ -330,7 +330,7 @@ void AltBotService::Update()
     for (ObjectGuid const& guid : stray)
     {
         Player* bot = sObjectAccessor.FindPlayer(guid);
-        if (!bot || !bot->GetMap() || !bot->GetMap()->IsDungeon())
+        if (!bot || !bot->FindMap() || !bot->GetMap()->IsDungeon())
             continue;
         if (!ShouldAltBotLeaveInstance(true, bot->IsInWorld(), bot->IsAlive(), bot->IsBeingTeleported(),
                 true, bot->GetGroup() != nullptr, !GroupAloneOnMap(bot)))

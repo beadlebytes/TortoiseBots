@@ -22,7 +22,7 @@ namespace
 
     float SnapGroundZ(Player* bot, float x, float y, float z)
     {
-        if (Map* map = bot ? bot->GetMap() : nullptr)
+        if (Map* map = bot ? bot->FindMap() : nullptr)
         {
             float const floor = map->GetHeight(x, y, z + 5.0f);
             if (floor > INVALID_HEIGHT)

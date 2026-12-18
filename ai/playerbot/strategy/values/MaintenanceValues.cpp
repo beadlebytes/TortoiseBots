@@ -118,7 +118,7 @@ bool ai::AhBuyerTripNeeded(PlayerbotAI* ai)
         return false;
     if (bot->InBattleGround() || bot->InBattleGroundQueue())
         return false;
-    if (Map* map = bot->GetMap())
+    if (Map* map = bot->FindMap())
         if (map->IsDungeon() || map->IsBattleGround())
             return false;
     AiObjectContext* context = ai->GetAiObjectContext();

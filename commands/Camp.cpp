@@ -71,7 +71,7 @@ bool RequireCampGm(ChatHandler* handler, Player*& gm)
         return false;
     }
     gm = session->GetPlayer();
-    if (!gm->IsInWorld() || !gm->GetMap())
+    if (!gm->IsInWorld() || !gm->FindMap())
     {
         handler->PSendSysMessage("You must be in the world to use .bot camp.");
         return false;

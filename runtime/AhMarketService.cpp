@@ -99,7 +99,7 @@ bool AhMarketService::IsBotInBattlegroundOrInstance(Player* bot) const
     // tortoise-wow/src/game/Objects/Player.h and src/game/Maps/Map.h.
     if (bot->InBattleGround() || bot->InBattleGroundQueue())
         return true;
-    if (Map* map = bot->GetMap())
+    if (Map* map = bot->FindMap())
         if (map->IsDungeon() || map->IsBattleGround())
             return true;
     return false;

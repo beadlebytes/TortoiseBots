@@ -42,7 +42,7 @@ bool InInstance(Player* bot)
         return true;
     if (bot->InBattleGround() || bot->InBattleGroundQueue())
         return true;
-    if (Map* map = bot->GetMap())
+    if (Map* map = bot->FindMap())
         if (map->IsDungeon() || map->IsRaid() || map->IsBattleGround())
             return true;
     return false;

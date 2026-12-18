@@ -569,7 +569,7 @@ bool RaidSpreadAction::isUseful()
 RaidSpreadAction::HoverCastHold RaidSpreadAction::HoverCastVerdict()
 {
     Unit* target = AI_VALUE(Unit*, "current target");
-    if (!target || !bot->GetMap())
+    if (!target || !bot->FindMap())
         return HoverCastHold::None;
     bool const rangedDps = HoverReachTakerIsRangedDps(PlayerbotAI::IsTank(bot), PlayerbotAI::IsHeal(bot), ai->IsRanged(bot));
     float const tx = target->GetPositionX();

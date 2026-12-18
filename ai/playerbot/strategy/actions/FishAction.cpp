@@ -162,7 +162,7 @@ namespace
     // surface is only trusted when it sits above the lakebed under it.
     float FishableWaterLevelAt(Player* bot, float x, float y, float z)
     {
-        if (!bot || !bot->GetMap())
+        if (!bot || !bot->FindMap())
             return INVALID_HEIGHT;
         TerrainInfo const* terrain = bot->GetMap()->GetTerrain();
         if (!terrain)
@@ -192,7 +192,7 @@ namespace
 
 static WorldPosition FindNearbyWater(Player* bot, WorldPosition const& from, float searchRadius)
 {
-    if (!bot || !bot->GetMap() || !from)
+    if (!bot || !bot->FindMap() || !from)
         return WorldPosition();
     // Shared verdict first: another bot already searched this map cell.
     {
@@ -263,7 +263,7 @@ WorldPosition ai::FindNearbyFishingHole(PlayerbotAI* ai, Player* bot, float sear
 
 WorldPosition ai::GetShoreCastSpot(Player* bot, WorldPosition const& from, WorldPosition const& water)
 {
-    if (!bot || !bot->GetMap() || !from || !water)
+    if (!bot || !bot->FindMap() || !from || !water)
         return WorldPosition();
     float const dx = water.getX() - from.getX();
     float const dy = water.getY() - from.getY();
@@ -291,7 +291,7 @@ WorldPosition ai::GetShoreCastSpot(Player* bot, WorldPosition const& from, World
 
 WorldPosition ai::StepTowardFishableWater(Player* bot, WorldPosition const& from, WorldPosition const& water, float searchRadius)
 {
-    if (!bot || !bot->GetMap() || !from || !water)
+    if (!bot || !bot->FindMap() || !from || !water)
         return WorldPosition();
     float const dx = water.getX() - from.getX();
     float const dy = water.getY() - from.getY();

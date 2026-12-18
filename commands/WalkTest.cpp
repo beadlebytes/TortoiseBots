@@ -701,7 +701,7 @@ namespace
                 continue;
             if (!BotManager::Instance().IsRandomBot(bot->GetObjectGuid()))
                 continue;
-            if (!bot->GetMap() || bot->GetMap()->IsDungeon() || bot->GetMap()->IsBattleGround())
+            if (!bot->FindMap() || bot->GetMap()->IsDungeon() || bot->GetMap()->IsBattleGround())
                 continue;
             if (!BotActivityLeaseManager::Instance().IsAvailableForBackground(bot->GetGUIDLow()))
                 continue;

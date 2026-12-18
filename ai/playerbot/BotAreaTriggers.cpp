@@ -67,7 +67,7 @@ void ai::UpdateBotAreaTriggers(Player* bot, BotAreaTriggerState& state, std::vec
     // Only a living bot in a group, inside a dungeon (not a raid), standing still or
     // walking (not on a taxi, not mid-teleport), the way a client would send it.
     if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsTaxiFlying() ||
-        !bot->IsAlive() || !bot->GetGroup() || !bot->GetMap() || !bot->GetMap()->IsNonRaidDungeon())
+        !bot->IsAlive() || !bot->GetGroup() || !bot->FindMap() || !bot->GetMap()->IsNonRaidDungeon())
     {
         state.Clear();
         return;

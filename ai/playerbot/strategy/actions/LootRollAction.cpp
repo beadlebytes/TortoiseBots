@@ -665,7 +665,7 @@ bool RollAction::RollOnItemInSlot(RollVote vote, ObjectGuid lootGuid, uint32 slo
 bool RollAction::RealPlayerMayNeed(ObjectGuid lootGuid, ItemQualifier& itemQualifier, ObjectGuid seenVoter, uint8 seenVote)
 {
     const ItemPrototype* proto = itemQualifier.GetProto();
-    if (!proto || !bot->GetGroup() || !bot->GetMap())
+    if (!proto || !bot->GetGroup() || !bot->FindMap())
         return false;
 
     Creature* lootTarget = bot->GetMap()->GetCreature(lootGuid);
@@ -699,7 +699,7 @@ bool RollAction::RealPlayerMayNeed(ObjectGuid lootGuid, ItemQualifier& itemQuali
 bool RollAction::ShouldWaitForPlayers(ObjectGuid lootGuid, uint32 slot)
 {
     Group* group = bot->GetGroup();
-    if (!group || !bot->GetMap())
+    if (!group || !bot->FindMap())
         return false;
 
     if (TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) && ai->HasRealPlayerMaster())

@@ -86,7 +86,7 @@ void RaidBossDiagnostics::OnUnitUpdate(Unit* unit, uint32 diff)
 void RaidBossDiagnostics::OnUnitExitCombat(Unit* unit)
 {
     if (!unit || !unit->IsCreature() || !static_cast<Creature*>(unit)->IsWorldBoss() ||
-        !unit->GetMap() || !unit->GetMap()->IsRaid()) return;
+        !unit->FindMap() || !unit->GetMap()->IsRaid()) return;
     std::lock_guard<std::mutex> guard(mutex);
     clocks.erase(Identity(unit));
 }

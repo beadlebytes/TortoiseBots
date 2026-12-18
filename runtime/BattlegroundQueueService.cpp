@@ -461,7 +461,7 @@ bool BattlegroundQueueService::IsEligible(::Player* bot) const
     // queued/in-offer in native LFT and bots currently in a dungeon/instance.
     if (sLFTMgr.IsQueued(bot->GetObjectGuid()) || sLFTMgr.IsInOffer(bot->GetObjectGuid()))
         return false;
-    if (Map* map = bot->GetMap())
+    if (Map* map = bot->FindMap())
         if (map->IsDungeon() || map->IsBattleGround())
             return false;
     // Lease arbitration (issue #89): host guards above stay authoritative.

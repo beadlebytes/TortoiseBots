@@ -694,7 +694,7 @@ bool RunCcOrder(ChatHandler* handler, BotCommandContext const& context, Player* 
             markMoved = true;
         }
     }
-    else if (context.group && requester->GetMap())
+    else if (context.group && requester->FindMap())
     {
         ObjectGuid markGuid = context.group->GetTargetIcon(static_cast<uint8>(markIndex));
         if (!markGuid.IsEmpty())
@@ -1016,7 +1016,7 @@ bool RunPullOrder(ChatHandler* handler, BotCommandContext const& context, Player
         // tick: its walk's point move lands on an air point and launches nothing in this
         // one (ai/playerbot/PullStartPolicy.h, PullTargetAirborne).
         bool launchOnNextTick = false;
-        if (pullTarget && pullTarget->IsInWorld() && pullTarget->GetMap())
+        if (pullTarget && pullTarget->IsInWorld() && pullTarget->FindMap())
         {
             float const floor = pullTarget->GetMap()->GetHeight(pullTarget->GetPositionX(),
                 pullTarget->GetPositionY(), pullTarget->GetPositionZ(), true);

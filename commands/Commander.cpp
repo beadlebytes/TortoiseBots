@@ -5615,7 +5615,7 @@ GameObject* RitualObject(RitualGroup const& group)
     for (uint64 raw : group.members)
     {
         Player* bot = FindCharacter(raw);
-        if (bot && bot->IsInWorld() && bot->GetMap())
+        if (bot && bot->IsInWorld() && bot->FindMap())
             return bot->GetMap()->GetGameObject(guid);
     }
     return nullptr;
@@ -6466,7 +6466,7 @@ static bool CommanderState(ChatHandler* handler, CommanderOrder const& order,
     RemoteCommander::StateOrder const& request, std::string const& intent)
 {
     Player* judge = order.judge;
-    if (!judge || !judge->IsInWorld() || !judge->GetMap())
+    if (!judge || !judge->IsInWorld() || !judge->FindMap())
     {
         SendActionError(handler, intent, RemoteCommander::kCodeUnavailable, "The group is between maps. Try again in a moment.");
         return true;
@@ -7312,7 +7312,7 @@ static bool DryWayFor(Player* lead, float x, float y, float z, std::vector<Torto
 {
     using namespace TortoiseBots::DungeonRun;
     dry.clear();
-    if (!lead || !lead->IsInWorld() || !lead->GetMap())
+    if (!lead || !lead->IsInWorld() || !lead->FindMap())
         return false;
     float coreYd = 0.0f;
     if (!CorePathSwims(lead, x, y, z, &coreYd))
@@ -8113,7 +8113,7 @@ bool RunOffMapReturn(Player* commander, std::string const& order, std::string& a
     // rechecked here right before CombatStop touches it): not in a battleground, its map no instance/dungeon /
     // battleground (Map::Instanceable on the core's map entry), not on a transport, taxi-flying, teleporting,
     // summoned or loading.
-    if (bot->InBattleGround() || !bot->GetMap() || bot->GetMap()->Instanceable() || bot->GetTransport())
+    if (bot->InBattleGround() || !bot->FindMap() || bot->GetMap()->Instanceable() || bot->GetTransport())
     {
         answer = "unavailable: that bot is not in the open world (battleground, instance, or transport)";
         return false;
@@ -8184,7 +8184,7 @@ bool RunFetchReturn(Player* commander, std::string const& order, std::string& an
         return false;
     }
     if (!lead || !lead->IsInWorld() || !lead->IsAlive() || lead->IsTaxiFlying() || lead->IsBeingTeleported() ||
-        !lead->GetMap() || !MaNGOS::IsValidMapCoord(x, y, z))
+        !lead->FindMap() || !MaNGOS::IsValidMapCoord(x, y, z))
     {
         answer = "lead-unavailable: the lead bot is dead, on a taxi or teleporting, or the point is off the map";
         return false;
@@ -8395,7 +8395,7 @@ bool RunInstanceRejoin(Player* commander, std::string const& order, std::string&
         answer = "lead-unavailable: the lead bot is dead, on a taxi or teleporting";
         return false;
     }
-    if (!lead->GetMap() || !lead->GetMap()->IsDungeon())
+    if (!lead->FindMap() || !lead->GetMap()->IsDungeon())
     {
         answer = "lead-unavailable: the lead bot is not in an instance";
         return false;
@@ -11730,7 +11730,7 @@ static void ReadPullAhead(DungeonRunSlot const& slot, Player* lead, std::vector<
     f.aheadUnavailable = cache.unavailable;
     // A guid that died since the row was read is no longer one of the bodies the walk brings.
     f.aheadGuids.clear();
-    if (Map* const map = lead->GetMap())
+    if (Map* const map = lead->FindMap())
         for (std::uint64_t guid : cache.guids)
             if (Creature* const c = map->GetCreature(ObjectGuid(guid)))
                 if (c->IsAlive())
@@ -12056,7 +12056,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     f.autoCc = sPlayerbotAIConfig.dungeonRunAutoCc;
     // The map's boss-tactics kill_first and linked_death units: the automatic crowd control never picks them (the
     // run kills those first, and a linked group must die together).
-    if (f.autoCc && lead->GetMap())
+    if (f.autoCc && lead->FindMap())
         f.bossTacticNoCc = ai::GetBossTactics().NoCcEntries(lead->GetMapId());
     f.autoCcRisky = f.autoCc && sPlayerbotAIConfig.dungeonRunAutoCcRisky;
     f.autoCcAbove = sPlayerbotAIConfig.dungeonRunAutoCcAbove;
@@ -12133,7 +12133,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
         // above the feet) finding a surface within kSurfaceYd of them, is a floor (DungeonRun::LeadOnSurface).
         float surfaceZ = leadZ;
         bool surfaceFound = false;
-        if (Map* const surfaceMap = lead->GetMap())
+        if (Map* const surfaceMap = lead->FindMap())
         {
             float const height = surfaceMap->GetHeight(lead->GetPositionX(), lead->GetPositionY(), leadZ + 0.5f);
             surfaceFound = height > INVALID_HEIGHT + 1.0f;
@@ -12149,7 +12149,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     // The terrain read the rescue, strand and return pickers share (DungeonRun::Facts::pointLiquid): a point in or
     // under liquid at its own z is never one to walk or teleport the lead bot to (ZG walk 33: the rescue put it in
     // the canal at -11944.3 -1353.9 62.3 and the run stranded there).
-    if (Map* const map = lead->GetMap())
+    if (Map* const map = lead->FindMap())
         f.pointLiquid = [map](float x, float y, float z)
         {
             GridMapLiquidStatus const status = map->GetTerrain()->getLiquidStatus(x, y, z, MAP_ALL_LIQUIDS, nullptr);
@@ -12840,7 +12840,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
             // entries spawned anywhere, found by guid, alive and of that formation is (DungeonRun::ScopeStandPullFacts,
             // StandPullAwayWait; the spawn lists are cached). A row's creature may spawn as another entry: checked.
             if (standPull)
-                if (Map* const map = lead->GetMap())
+                if (Map* const map = lead->FindMap())
                 {
                     std::vector<std::pair<uint64, bool>> spawned; // formation, alive: every spawn of the entries on the map
                     for (uint32 entry : step->entries)
@@ -13248,7 +13248,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     // of the step can go out (the party gathered, or the gather left out, with no fight on) and while the pull's
     // joiner window is open, not on every tick of the run (a walk, a restore, a fight, a hold or a loot reads no
     // linking rows or groups).
-    if (Map* const map = lead->GetMap())
+    if (Map* const map = lead->FindMap())
         if (slot.run.joinerWindow ||
             (!f.anyInCombat && (TortoiseBots::DungeonRun::PartyGathered(f) || slot.run.gatherWaived)))
             ReadPullPacks(map, f.units, f.patrollers, f.packResidue, f.hopUnits);
@@ -13269,7 +13269,7 @@ void ReadRunNeedFacts(DungeonRunSlot const& slot, Player* lead, TortoiseBots::Du
         return;
     TortoiseBots::RunItemNeed::FillLegNeedFacts(slot.run, RunItemNeedMembers(RunNeedParty(lead, items)), f);
     ai::PlanLegNeed const* door = TortoiseBots::DungeonRun::LegDoorNeed(slot.run);
-    if (!door || !door->object || !lead->IsInWorld() || !lead->GetMap())
+    if (!door || !door->object || !lead->IsInWorld() || !lead->FindMap())
         return;
     RemoteCommander::TargetSpec spec;
     spec.entry = door->object;
@@ -13718,7 +13718,7 @@ void ReadRunPlayers(DungeonRunSlot const& slot, uint64 commanderRaw, Player* lea
     bool const lootItem = step && (step->kind == ai::PlanStepKind::Loot || step->kind == ai::PlanStepKind::UseOn) && step->item;
     std::vector<Player*> fighting; // the living players in a fight
     Creature const* body = nullptr;
-    if (lootItem && !slot.run.lootRefusal.empty() && lead->GetMap())
+    if (lootItem && !slot.run.lootRefusal.empty() && lead->FindMap())
     {
         auto const corpse = slot.run.corpses.find(step->entry);
         if (corpse != slot.run.corpses.end() && corpse->second.guid)

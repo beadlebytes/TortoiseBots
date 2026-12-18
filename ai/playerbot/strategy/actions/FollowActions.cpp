@@ -498,7 +498,7 @@ bool FollowAction::RescueStalledOpenFollow(Unit* followTarget, bool& moved)
     // The ground at the step's end (read from 6 yd over the bot, as the walk test's hop does), so the track
     // can serve as a pathway; the bot's own z where no floor is found (wow review).
     float stepZ = bot->GetPositionZ();
-    if (Map* const stepMap = bot->GetMap())
+    if (Map* const stepMap = bot->FindMap())
     {
         float const ground = stepMap->GetHeight(step.x, step.y, bot->GetPositionZ() + 6.0f);
         if (ground > INVALID_HEIGHT)

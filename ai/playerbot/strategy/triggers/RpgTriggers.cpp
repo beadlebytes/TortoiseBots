@@ -974,7 +974,7 @@ bool RpgCampTrigger::IsActive()
 
     auto snapGroundZ = [player = bot](float x, float y, float z) -> float
     {
-        if (Map* map = player->GetMap())
+        if (Map* map = player->FindMap())
         {
             float const floor = map->GetHeight(x, y, z + 5.0f);
             if (floor > INVALID_HEIGHT)
