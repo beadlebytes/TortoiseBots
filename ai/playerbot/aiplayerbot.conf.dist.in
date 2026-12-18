@@ -2658,8 +2658,7 @@ AiPlayerbot.DungeonRunNearWipeStopParty = 0
 #     mana is waited for up to 90 s, bodies over 80 yd away are not waited for
 #     Also with 1: a loot, open, use, gossip or use-on order answered "unavailable"
 #     (the bot died, left the map or is teleporting) is held while the bot is dead and
-#     sent again (twice at most), and an open answered "no change" is sent once more,
-#     before the run pauses.
+#     sent again (twice at most) before the run pauses.
 # Only read while AiPlayerbot.DungeonSelfClear = 1.
 AiPlayerbot.DungeonRunRezHold = 0
 

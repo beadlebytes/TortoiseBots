@@ -17426,8 +17426,9 @@ inline std::string FirstSentence(const std::string& text)
 
 // An open answered "no change": the bot used the object and its state did not change in the task's time. Level-23
 // round 2026-12-18, Deadmines step 198 (the cannon's door), 00:40:10: "open failed: failed: The object showed no
-// change after the bot used it." paused the run; one .bot run resume opened it. Under the rez hold the same order
-// goes out once more (kOpenNoChangeResends) before the pause, which is what the resume did by hand.
+// change after the bot used it." paused the run; one .bot run resume opened it. The same order goes out once more
+// (kOpenNoChangeResends) before the pause, which is what the resume did by hand. No switch: it has nothing to do
+// with a rez, and one resend costs nothing (wow's review of 879aae7b8, the coordinator's decision).
 constexpr std::uint32_t kOpenNoChangeResends = 1;
 inline bool TaskNoChange(const std::string& text)
 {
@@ -17665,7 +17666,7 @@ inline void TaskStep(Run& r, const Facts& f, const PlanStep& s, std::string& ord
         if (ResendUnavailable(r, f, kind, s.kind == PlanStepKind::Loot && !r.taskBot.empty() ? r.taskBot : f.carrier,
                 kTaskResends))
             return;
-        if (f.rezHold && s.kind == PlanStepKind::Open && TaskNoChange(f.taskText) && r.taskResends < kOpenNoChangeResends)
+        if (s.kind == PlanStepKind::Open && TaskNoChange(f.taskText) && r.taskResends < kOpenNoChangeResends)
         {
             ++r.taskResends;
             r.orderSent = false;

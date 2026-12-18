@@ -4801,8 +4801,7 @@ static void TestTaskResendAfterUnavailable()
     CHECK(!HoldForDeadTaskBot(probe, h, "loot", h.carrier)); // rez hold off: no hold
 }
 
-// An open answered "no change": under the rez hold the same order goes out once more, then the old pause; off, the
-// pause at once; a loot step never takes this way.
+// An open answered "no change": the same order goes out once more, then the old pause, with the rez hold on or off.
 static void TestOpenResendAfterNoChange()
 {
     const std::string text = "failed: The object showed no change after the bot used it.";
@@ -4822,6 +4821,9 @@ static void TestOpenResendAfterNoChange()
 
     Run off = Start(&plan);
     Facts g = Party(0);
+    CHECK(Tick(off, g) == first);
+    AnswerErr(off, g, text);
+    CHECK(off.state == State::Running && off.note.find("sending it again (1 of 1)") != std::string::npos);
     CHECK(Tick(off, g) == first);
     AnswerErr(off, g, text);
     CHECK(off.state == State::Paused);
@@ -5133,6 +5135,14 @@ static void TestPlainOpenStillPausesWithoutChange()
     Facts f = Party(0);
     Tick(r, f);
     f.carrierBusy = false;
+    f.taskReply = 2;
+    f.taskText = kNoChangeText;
+    Tick(r, f);
+    // One resend first (kOpenNoChangeResends, TestOpenResendAfterNoChange), then the pause.
+    CHECK(r.state == State::Running && r.step == 0 && r.note.find("sending it again (1 of 1)") != std::string::npos);
+    f.taskReply = 0;
+    f.taskText.clear();
+    Tick(r, f);
     f.taskReply = 2;
     f.taskText = kNoChangeText;
     Tick(r, f);
