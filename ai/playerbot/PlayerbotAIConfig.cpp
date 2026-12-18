@@ -1499,6 +1499,7 @@ bool PlayerbotAIConfig::Initialize()
     paladinJudgementUpkeep = config.GetBoolDefault("AiPlayerbot.PaladinJudgementUpkeep", true);
     protPaladinDungeonWisdom = config.GetBoolDefault("AiPlayerbot.ProtPaladinDungeonWisdom", true);
     protPaladinSealBalance = config.GetBoolDefault("AiPlayerbot.ProtPaladinSealBalance", false);
+    dpsHealerCasterFirst = config.GetBoolDefault("AiPlayerbot.DpsHealerCasterFirst", false);
     protPaladinSealLightHealthPct = std::min<uint32>(100, config.GetIntDefault("AiPlayerbot.ProtPaladinSealLightHealthPct", 70));
     protPaladinSealWisdomManaPct = std::min<uint32>(80, config.GetIntDefault("AiPlayerbot.ProtPaladinSealWisdomManaPct", 50));
     protPaladinSealWisdomEmergencyPct = std::min<uint32>(protPaladinSealWisdomManaPct,

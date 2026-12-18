@@ -41,4 +41,16 @@ namespace ai
     // General/combo buckets (donor GeneralFindTargetSmartStrategy): in range
     // (10) beats out of range (0); lifetime only orders within a bucket.
     inline int GeneralTargetBucket(bool inRange) { return inRange ? 10 : 0; }
+
+    // AiPlayerbot.DpsHealerCasterFirst (Jeff 2026-12-17: "Casters out in the open especially healing mobs should be
+    // targeted"): a healing mob, then any other mana user, then the rest. Lower wins; only within one range bucket.
+    inline int MobRoleRank(bool healer, bool caster) { return healer ? 0 : caster ? 1 : 2; }
+
+    // -1: the new unit's role is better, 1: worse, 0: the same (or the switch off).
+    inline int MobRoleCompare(bool on, int newRank, int oldRank)
+    {
+        if (!on || newRank == oldRank)
+            return 0;
+        return newRank < oldRank ? -1 : 1;
+    }
 }

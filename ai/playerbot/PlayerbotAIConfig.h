@@ -815,6 +815,9 @@ public:
     bool protPaladinDungeonWisdom;
     // Protection paladin tanks balance their seal: Righteousness for threat, Light once threat is secured and health
     // is low, Wisdom on low mana (JudgementUpkeepPolicy.h ProtPaladinBalancedSeal; opt-in).
+    // DPS bots' target pick prefers a healing mob, then a caster, within the range bucket; out of a dungeon a healing
+    // mob within reach comes before the tank's victim (opt-in).
+    bool dpsHealerCasterFirst;
     bool protPaladinSealBalance;
     uint32 protPaladinSealLightHealthPct;
     uint32 protPaladinSealWisdomManaPct;

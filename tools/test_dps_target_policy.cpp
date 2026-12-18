@@ -12,10 +12,19 @@
 
 using ai::CasterTargetBucket;
 using ai::GeneralTargetBucket;
+using ai::MobRoleCompare;
+using ai::MobRoleRank;
 
 int main()
 {
     std::cout << "Starting TortoiseBots dps-target bucket tests...\n";
+
+    // DpsHealerCasterFirst: healer before caster before the rest; off, no order.
+    CHECK(MobRoleRank(true, true) == 0 && MobRoleRank(false, true) == 1 && MobRoleRank(false, false) == 2);
+    CHECK(MobRoleCompare(true, 0, 1) < 0);
+    CHECK(MobRoleCompare(true, 2, 1) > 0);
+    CHECK(MobRoleCompare(true, 1, 1) == 0);
+    CHECK(MobRoleCompare(false, 0, 2) == 0);
 
     // -------------------------------------------------------------
     // (1) Caster buckets: preferred window in range wins.

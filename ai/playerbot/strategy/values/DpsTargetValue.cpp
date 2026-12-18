@@ -1,5 +1,7 @@
 
 #include "playerbot/playerbot.h"
+#include <mutex>
+#include <unordered_map>
 #include "DpsTargetValue.h"
 #include "FankrissSpawnTarget.h"
 #include "../actions/FankrissFocusActions.h"
@@ -19,6 +21,45 @@ using namespace ai;
 
 namespace
 {
+    // A hostile creature's role for AiPlayerbot.DpsHealerCasterFirst (MobRoleRank): a healer when it casts or
+    // channels a heal now, or a heal is in its creature_spells list (read once per list and kept; Commander's
+    // RunHealerMob is the dungeon run's copy); a caster when it has mana.
+    int HostileMobRole(Unit* unit)
+    {
+        Creature* const creature = unit ? unit->ToCreature() : nullptr;
+        if (!creature || creature->GetCharmerOrOwnerPlayerOrPlayerItself())
+            return 2;
+        bool const caster = creature->GetMaxPower(POWER_MANA) > 0;
+        if (!caster)
+            return 2;
+        for (CurrentSpellTypes type : { CURRENT_GENERIC_SPELL, CURRENT_CHANNELED_SPELL })
+            if (Spell* const spell = creature->GetCurrentSpell(type))
+                if (spell->m_spellInfo && PlayerbotAI::IsHealSpell(spell->m_spellInfo))
+                    return 0;
+        CreatureInfo const* const info = creature->GetCreatureInfo();
+        uint32 const listId = info ? info->spell_list_id : 0;
+        if (!listId)
+            return 1;
+        static std::mutex lock;
+        static std::unordered_map<uint32, bool> known; // never cleared: a creature_spells reload needs a restart
+        {
+            std::lock_guard<std::mutex> guard(lock);
+            auto const it = known.find(listId);
+            if (it != known.end())
+                return it->second ? 0 : 1;
+        }
+        bool heals = false;
+        if (CreatureSpellsList const* list = sObjectMgr.GetCreatureSpellsList(listId))
+            for (CreatureSpellsEntry const& entry : *list)
+            {
+                SpellEntry const* const spell = entry.spellId ? sSpellMgr.GetSpellEntry(entry.spellId) : nullptr;
+                heals = heals || (spell && PlayerbotAI::IsHealSpell(spell));
+            }
+        std::lock_guard<std::mutex> guard(lock);
+        known[listId] = heals;
+        return heals ? 0 : 1;
+    }
+
     // Four Horsemen mark rotation (FourHorsemenRotateAction): while the
     // bot's stored corner choice holds, its dps target is the horseman at
     // that corner. Without this "dps assist" resets the target to the tank's
@@ -238,6 +279,13 @@ namespace
             return ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
         }
 
+        // AiPlayerbot.DpsHealerCasterFirst: healer, caster, rest (MobRoleCompare).
+        int RoleCompare(Unit* newUnit, Unit* oldUnit) const
+        {
+            bool const on = sPlayerbotAIConfig.dpsHealerCasterFirst;
+            return MobRoleCompare(on, on ? HostileMobRole(newUnit) : 2, on ? HostileMobRole(oldUnit) : 2);
+        }
+
         float groupDps;
         bool foundHighPriority;
     };
@@ -262,6 +310,9 @@ namespace
 
         bool IsBetter(Unit* newUnit, Unit* oldUnit)
         {
+            if (InRange(newUnit) == InRange(oldUnit))
+                if (int const role = RoleCompare(newUnit, oldUnit))
+                    return role < 0;
             int newLevel = CasterTargetBucket(Lifetime(newUnit), InRange(newUnit));
             int oldLevel = CasterTargetBucket(Lifetime(oldUnit), InRange(oldUnit));
             if (newLevel != oldLevel)
@@ -304,6 +355,8 @@ namespace
             int oldLevel = GeneralTargetBucket(InRange(oldUnit));
             if (newLevel != oldLevel)
                 return newLevel > oldLevel;
+            if (int const role = RoleCompare(newUnit, oldUnit))
+                return role < 0;
             if (newLevel == 10)
                 return Lifetime(newUnit) < Lifetime(oldUnit);
             return ai->GetBot()->GetDistance(newUnit) < ai->GetBot()->GetDistance(oldUnit);
@@ -334,6 +387,8 @@ namespace
             int oldLevel = GeneralTargetBucket(InRange(oldUnit));
             if (newLevel != oldLevel)
                 return newLevel > oldLevel;
+            if (int const role = RoleCompare(newUnit, oldUnit))
+                return role < 0;
 
             Player* bot = ai->GetBot();
             if (newLevel == 10)
@@ -594,6 +649,28 @@ Unit* DpsTargetValue::Calculate()
             return linkedScan.units[pick];
         if (linkedHold)
             return nullptr; // a held group with no member above param % in reach: wait for the equalise
+    }
+
+    // AiPlayerbot.DpsHealerCasterFirst: out of a dungeon, a healing mob fighting the party within the bot's reach comes
+    // before the tank's victim (it heals that victim otherwise); the nearest one.
+    if (sPlayerbotAIConfig.dpsHealerCasterFirst && !(bot->GetMap() && bot->GetMap()->IsDungeon()))
+    {
+        float const reach = ai->IsRanged(bot) ? sPlayerbotAIConfig.spellDistance : sPlayerbotAIConfig.meleeDistance + 5.0f;
+        Unit* healer = nullptr;
+        for (ObjectGuid const& guid : AI_VALUE(std::list<ObjectGuid>, "attackers"))
+        {
+            Unit* const unit = ai->GetUnit(guid);
+            if (!unit || unit->IsPlayer() || !unit->IsAlive() || unit == AI_VALUE(Unit*, "cc target") ||
+                ccProbe.IsCcTarget(unit) || IsWastedDpsTarget(ai, unit) || HeldDpsTarget(ai, bot, unit))
+                continue;
+            float const yd = bot->GetDistance(unit);
+            if (yd > reach || (healer && yd >= bot->GetDistance(healer)))
+                continue;
+            if (HostileMobRole(unit) == 0)
+                healer = unit;
+        }
+        if (healer)
+            return healer;
     }
 
     if (Unit* tankTarget = GetGroupTankTarget(ai))

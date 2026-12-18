@@ -1534,6 +1534,14 @@ AiPlayerbot.ProtPaladinSealWisdomEmergencyPct = 20
 # 1 - on
 AiPlayerbot.PaladinJudgementCrusader = 0
 
+# DPS bots kill healing mobs, then casters, first (in the open world and in dungeons): among the mobs fighting them
+# within the same range (in reach or not) the target pick prefers a mob with a heal (in its spell list or casting one
+# now), then any mob with mana, then the rest. Out of a dungeon, a healing mob within the bot's reach also comes
+# before the tank's target. A raid mark or an order still wins; a dungeon run keeps its own focus.
+# 0 - off (Default)
+# 1 - on
+AiPlayerbot.DpsHealerCasterFirst = 0
+
 # Holy Paladin melee-weave.
 # When enabled, a grouped Holy Paladin bot whose groupmates are all at or above
 # AiPlayerbot.MediumHealth walks into melee of the tank's target (never solo
