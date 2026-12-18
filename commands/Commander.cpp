@@ -11167,13 +11167,24 @@ static void ReadStandClearance(Player* lead, std::vector<Player*> const& bots,
 // A stand-pull pull row's other patrols (DungeonRun::Facts::standPatrols, PatrolStandPullGate): living hostile
 // creatures out of combat within kStandPullClearMaxYd of the lead bot that walk a patrol, any entry. One grid
 // search, on such a row out of combat only.
-void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f)
+void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool patrolClear = false)
 {
     using namespace TortoiseBots::DungeonRun;
     std::list<Unit*> found;
     // Far enough for both rules: the clearance around the lead bot, and the 30 yd around the pull's way, whose far end
     // (the pulled unit) is at most the tank's shot from the lead bot.
-    HostileCreaturesAround(lead, std::max(kStandPullClearMaxYd, f.leadShotYd + kStandPullPathClearYd), found);
+    float radius = std::max(kStandPullClearMaxYd, f.leadShotYd + kStandPullPathClearYd);
+    // The patrol clear runs before the shot-stand walk: the lead bot may still stand at the row's gather point with the
+    // pick farther than its shot, so the read reaches kPatrolClearYd past the farthest unit of the row, capped
+    // (wow's review of 7d606de19).
+    if (patrolClear)
+    {
+        float farthest = 0.0f;
+        for (UnitFact const& u : f.units)
+            farthest = std::max(farthest, u.distLead);
+        radius = std::min(std::max(radius, farthest + kPatrolClearYd), kPatrolClearReadMaxYd);
+    }
+    HostileCreaturesAround(lead, radius, found);
     for (Unit* unit : found)
     {
         Creature* c = unit->ToCreature();
@@ -13002,7 +13013,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     // them walk off). One grid search a tick, on such rows only.
     else if (f.patrolClear && !f.anyInCombat && step == &slot.run.plan->steps[slot.run.step] &&
         step->kind == ai::PlanStepKind::Pull && !(step->flags & ai::kPlanFlagStandPull) && !f.units.empty())
-        ReadStandPatrols(lead, f);
+        ReadStandPatrols(lead, f, true);
     // The pack a pull of one of the step's units brings, by guid (the joiner count reads the fight against it): the
     // target's own creature group and its creature_linking mates, never the whole read. Read only on a tick a pull
     // of the step can go out (the party gathered, or the gather left out, with no fight on) and while the pull's

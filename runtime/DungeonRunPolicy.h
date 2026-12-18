@@ -15854,6 +15854,8 @@ inline const UnitFact* PickPeel(const Run& r, const Facts& f, std::string& note)
 constexpr float kPatrolClearYd = 30.0f;
 // ... at most this long a step (cumulative), about one Deadmines patrol loop; then the pull goes as before.
 constexpr std::uint32_t kPatrolClearWaitMs = 90000;
+// ... and the glue's patrol read reaches at most this far from the lead bot (the farthest unit of the row + kPatrolClearYd).
+constexpr float kPatrolClearReadMaxYd = 100.0f;
 
 // The patrol that holds a pull of `pull`, or null. `yd`: its distance to the pulled unit or to the way, whichever is less.
 inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const UnitFact& pull, float& yd)
