@@ -127,7 +127,16 @@ namespace ai
             const bool shouldUsePotion = !ai->IsInPvp() || frand(0.0f, 1.0f) < sPlayerbotAIConfig.usePotionChance;
             if (shouldUsePotion)
             {
-                return UseItemIdAction::Execute(event);
+                // A potion or healthstone used in a group or a dungeon: one bot_events.csv row ("PotionUse": the
+                // action's name, the bot's health and mana percent before it), so a run can be judged on them.
+                uint32 const hpPct = bot->GetMaxHealth() ? bot->GetHealth() * 100 / bot->GetMaxHealth() : 0;
+                uint32 const maxMana = bot->GetMaxPower(POWER_MANA);
+                uint32 const manaPct = maxMana ? bot->GetPower(POWER_MANA) * 100 / maxMana : 0;
+                bool const used = UseItemIdAction::Execute(event);
+                if (used && (bot->GetGroup() || (bot->GetMap() && bot->GetMap()->IsDungeon())))
+                    sPlayerbotAIConfig.logEvent(ai, "PotionUse", getName(),
+                        std::to_string(hpPct) + "% hp " + std::to_string(manaPct) + "% mana");
+                return used;
             }
             else
             {
@@ -238,7 +247,16 @@ namespace ai
             const bool shouldUsePotion = !ai->IsInPvp() || frand(0.0f, 1.0f) < sPlayerbotAIConfig.usePotionChance;
             if (shouldUsePotion)
             {
-                return UseItemIdAction::Execute(event);
+                // A potion or healthstone used in a group or a dungeon: one bot_events.csv row ("PotionUse": the
+                // action's name, the bot's health and mana percent before it), so a run can be judged on them.
+                uint32 const hpPct = bot->GetMaxHealth() ? bot->GetHealth() * 100 / bot->GetMaxHealth() : 0;
+                uint32 const maxMana = bot->GetMaxPower(POWER_MANA);
+                uint32 const manaPct = maxMana ? bot->GetPower(POWER_MANA) * 100 / maxMana : 0;
+                bool const used = UseItemIdAction::Execute(event);
+                if (used && (bot->GetGroup() || (bot->GetMap() && bot->GetMap()->IsDungeon())))
+                    sPlayerbotAIConfig.logEvent(ai, "PotionUse", getName(),
+                        std::to_string(hpPct) + "% hp " + std::to_string(manaPct) + "% mana");
+                return used;
             }
             else
             {

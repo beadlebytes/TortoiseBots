@@ -8,6 +8,7 @@
 #include "playerbot/ForceRebuffPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/WandPolicy.h"
+#include "playerbot/policy/combat/CooldownUseLogPolicy.h"
 #include "../../../../runtime/TotemSpellPolicy.h"
 #include "../../../../runtime/SpellSchoolImmunePolicy.h"
     // Follow-first (owner report 2026-11-01): cast-time upkeep buffs stand
@@ -273,6 +274,19 @@ bool CastSpellAction::Execute(Event& event)
             spellDuration = 1;
 
         SetDuration(spellDuration);
+
+        // An interrupt or a save-a-life cooldown that went out, in a group or a dungeon: one bot_events.csv row
+        // each (ai::CooldownUseEvent; these are on long cooldowns, so no throttle). info2: the interrupted unit's
+        // name, or the bot's own health percent when it pressed a defensive.
+        if (const char* const useEvent = ai::CooldownUseEvent(spellName))
+            if (bot->GetGroup() || (bot->GetMap() && bot->GetMap()->IsDungeon()))
+            {
+                Unit* const useTarget = GetTarget();
+                bool const interrupt = useEvent[0] == 'I';
+                sPlayerbotAIConfig.logEvent(ai, useEvent, spellName, interrupt
+                    ? std::string(useTarget ? useTarget->GetName() : "")
+                    : std::to_string(bot->GetMaxHealth() ? bot->GetHealth() * 100 / bot->GetMaxHealth() : 0) + "% hp");
+            }
     }
 
     return executed;
