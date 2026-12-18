@@ -3360,11 +3360,12 @@ struct Run
     std::uint32_t patrolRefusedDist = 0;
     std::uint32_t patrolRefusedBudget = 0;
     float patrolBestPackYd = -1.0f;
-    // The run's patrol memory, one for both modes (PatrolRemembers): kPatrolNeverClear, its mode-2 wait cap ran out
-    // with no tick clear of its packs (mode 2 is not tried for it again this run); kPatrolHoldSpent, a patrol clear hold
-    // for it ran its full Facts::patrolClearWaitMs (with Facts::patrolHoldOnce later holds for it are skipped this run,
-    // and a re-pull of the step never re-arms them). A new run starts empty.
-    std::map<std::uint64_t, std::uint8_t> patrolNeverClear;
+    // The run's patrol memory, one for both modes, by (patrol guid, step) (PatrolRemembers): a patrol's clearance
+    // depends on the pack the step pulls, so what it earned on one step says nothing of another room. kPatrolNeverClear,
+    // its mode-2 wait cap ran out with no tick clear of the step's packs (mode 2 is not tried for it again on the step);
+    // kPatrolHoldSpent, a patrol clear hold for it ran its full Facts::patrolClearWaitMs (with Facts::patrolHoldOnce a
+    // re-pull of the step never re-arms it). Kept across ResetStep (a re-pull, a resume); a new run starts empty.
+    std::map<std::pair<std::uint64_t, std::uint32_t>, std::uint8_t> patrolMemory;
     // The patrol mode decisions already logged this run, by step, action, patrol and pick (NotePatrolMode): a decision
     // logs once per step even when two patrols take turns holding it or the step is entered again (telemetry register
     // row 7). A new run starts empty.
@@ -16673,19 +16674,19 @@ inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const Uni
 }
 
 // R9c: the run's patrol mode (Facts::patrolMode; patrolClear on with no mode set acts as mode 1).
-// The run's patrol memory (Run::patrolNeverClear): one bit per fact a patrol earned this run.
+// The run's patrol memory (Run::patrolMemory): one bit per fact a patrol earned on the current step this run.
 constexpr std::uint8_t kPatrolNeverClear = 1;
 constexpr std::uint8_t kPatrolHoldSpent = 2;
 
 inline bool PatrolRemembers(const Run& r, std::uint64_t guid, std::uint8_t bit)
 {
-    auto const it = r.patrolNeverClear.find(guid);
-    return it != r.patrolNeverClear.end() && (it->second & bit) != 0;
+    auto const it = r.patrolMemory.find({guid, static_cast<std::uint32_t>(r.step)});
+    return it != r.patrolMemory.end() && (it->second & bit) != 0;
 }
 
 inline void PatrolRemember(Run& r, std::uint64_t guid, std::uint8_t bit)
 {
-    r.patrolNeverClear[guid] |= bit;
+    r.patrolMemory[{guid, static_cast<std::uint32_t>(r.step)}] |= bit;
 }
 
 inline std::uint32_t PatrolModeOf(const Facts& f)
@@ -16994,7 +16995,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             float nearestYd = 0.0f;
             if (const UnitFact* holder = PatrolClearHolder(r, f, *pick, yd, clearYd, &nearest, &nearestYd))
             {
-                // Its hold already ran out this run (patrolHoldOnce): no second hold, the pull goes at once.
+                // Its hold already ran out on this step (patrolHoldOnce): no second hold, the pull goes at once.
                 bool const spent = f.patrolHoldOnce && PatrolRemembers(r, holder->guid, kPatrolHoldSpent);
                 if (r.patrolClearMs < f.patrolClearWaitMs && !spent)
                 {
@@ -17023,7 +17024,8 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                         }
                         else if (PatrolRemembers(r, holder->guid, kPatrolNeverClear))
                         {
-                            // It never got clear of its packs on an earlier step: mode 1 at once, no wait for a window.
+                            // It never got clear of this step's packs on an earlier pull of it: mode 1 at once, no wait
+                            // for a window.
                             waitAction = "mode1-never-clear";
                             firstWhy = "; patrol first: this patrol never got " + Num(needYd) +
                                 " yd clear of its packs, waiting it out";
@@ -17076,7 +17078,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                 NotePatrolMode(r, f, "pull-at-once", *holder, yd, *pick);
                 if (spent)
                     patrolNote = "patrol clear: the patrol " + std::to_string(holder->entry) + " held a pull its full " +
-                        std::to_string(f.patrolClearWaitMs / 1000) + " s earlier this run, pulling at once (" + Num(yd) +
+                        std::to_string(f.patrolClearWaitMs / 1000) + " s earlier on this step, pulling at once (" + Num(yd) +
                         " yd from the pull)";
                 else
                 {

@@ -2837,10 +2837,11 @@ AiPlayerbot.DungeonRunLosPull = 0
 # Only read while AiPlayerbot.DungeonRunLosPull = 1.
 # AiPlayerbot.DungeonRunLosCornerReachMargin = 0
 
-# A patrol's clear hold once per run: a patrol that held a pull for the full
-# patrol clear wait (90 s) holds no later pull this run; the pull goes at once, and a
-# re-pull of the step never re-arms the hold. Line "patrol hold spent: <guid> step N"
-# once per patrol. Read at load. Only read while the patrol mode is 1 or 2.
+# A patrol's clear hold once per step: a patrol that held a step's pull for the full
+# patrol clear wait (90 s) holds no later pull of that step this run; the pull goes at
+# once, and a re-pull of the step never re-arms the hold. Another step it walks by
+# holds again. Line "patrol hold spent: <guid> step N" once per patrol and step. Read
+# at load. Only read while the patrol mode is 1 or 2.
 # 0 - off (Default)
 # AiPlayerbot.DungeonRunPatrolHoldOnce = 0
 

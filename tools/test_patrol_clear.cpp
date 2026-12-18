@@ -306,12 +306,13 @@ static void TestPatrolLineOncePerStep()
 }
 
 // AiPlayerbot.DungeonRunPatrolHoldOnce (Mr. Smite step 218: two patrollers loop through the step, never both away, and
-// the 90 s hold restarted on every re-pull): a patrol's hold runs its full wait once per run; a re-pull of the step
-// pulls at once with that patrol near, one "patrol hold spent" line. Another patrol still gets its hold. Off: as before.
+// the 90 s hold restarted on every re-pull): a patrol's hold runs its full wait once per step; a re-pull of the step
+// pulls at once with that patrol near, one "patrol hold spent" line. The same patrol on another step, and another
+// patrol, still get their hold. Off: as before.
 static void TestHoldOncePerRun()
 {
     DungeonPlan plan;
-    plan.steps = {PullStep(30, {598})};
+    plan.steps = {PullStep(30, {598}), PullStep(30, {598})};
     Run r = Start(&plan);
     Facts f = Party();
     f.patrolHoldOnce = true;
@@ -328,10 +329,14 @@ static void TestHoldOncePerRun()
     ResetStep(r);
     r.patrolModeLines.clear();
     CHECK(Tick(r, f) == "pullback 79144");
-    CHECK(r.note.find("patrol clear: the patrol 1729 held a pull its full 90 s earlier this run, pulling at once") !=
+    CHECK(r.note.find("patrol clear: the patrol 1729 held a pull its full 90 s earlier on this step, pulling at once") !=
         std::string::npos);
     for (std::string const& line : r.patrolModeLines)
         CHECK(line.find("patrol hold spent") == std::string::npos);
+    // The same patrol holding another step (another room, other packs): its hold runs again there.
+    NextStep(r, "pack cleared");
+    CHECK(r.step == 1 && !PatrolRemembers(r, 79188, kPatrolHoldSpent));
+    CHECK(Tick(r, f).empty() && r.note.find("waiting for the patrol 1729 to walk past") == 0);
     // Another patrol still holds its first pull.
     ResetStep(r);
     f.standPatrols = {Patrol(79200, 1730, 42, -2, 79200)};
