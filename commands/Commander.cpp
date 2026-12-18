@@ -71,6 +71,7 @@
 #include "../runtime/BossWindowSignal.h"
 #include "../runtime/ReadyCheckPolicy.h"
 #include "../runtime/DungeonRunPolicy.h"
+#include "../runtime/RegroupForceReturnPolicy.h"
 #include "../runtime/MemberParticipationPolicy.h"
 #include "../runtime/RangedShotLedger.h"
 #include "../host/CreatureForm.h" // ScriptChangedFrom: the entry a script changed a creature away from
@@ -266,6 +267,8 @@ struct DungeonRunSlot
     bool leadDeathLogged = false; // the lead bot's current death is logged with its killer (cleared while it lives)
     // The other bots' deaths, logged the same way ("run member ..."): the bots dead now whose death has its line.
     std::unordered_set<uint64> memberDeathLogged;
+    // AiPlayerbot.DungeonRunRegroupForceReturn: each bot's summons refused in a row (ForceReturnMember).
+    std::unordered_map<std::string, uint32> summonRefused;
     std::map<uint64, uint32> petAwayMs; // RunPetLeash: each party pet's time away from its owner (by the pet's guid)
     uint32 petLeashMs = 0;              // the last leash tick (WorldTimer ms; 0: none yet)
     int taskReply = 0;        // its task's answer since then: 0 none, 1 ACK, 2 ERR
@@ -11575,6 +11578,121 @@ static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*
     }
 }
 
+// AiPlayerbot.DungeonRunRegroupForceReturn (default 0), read like TravelLinkFloor: no PlayerbotAIConfig member (that
+// header rebuilds most of the module). Read again every 10 s, so a conf reload takes.
+static bool RegroupForceReturnOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    uint32 const now = WorldTimer::getMSTime();
+    if (readAt && WorldTimer::getMSTimeDiff(readAt, now) < 10000)
+        return on;
+    readAt = now ? now : 1;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunRegroupForceReturn"))
+        if (entry.first == "AiPlayerbot.DungeonRunRegroupForceReturn")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunRegroupForceReturn", "0");
+    on = !value.empty() && std::atoi(value.c_str()) != 0;
+    return on;
+}
+
+// The regroup's forced return (runtime/RegroupForceReturnPolicy.h): the bot `name` of the lead bot's party had
+// `refusals` summons refused in a row. True when the bot was acted on (its teleport acknowledged, or it was taken out
+// of combat and to the lead bot); `note` goes into the run's line. Every look past the count is logged with the
+// cause fields (LogBotUnavailable, at most one line per bot in 10 s) and its verdict.
+static bool ForceReturnMember(Player* lead, std::string const& name, uint32 refusals, std::string& note)
+{
+    namespace FR = TortoiseBots::RegroupForceReturn;
+    note.clear();
+    if (refusals < FR::kRefusals || !lead)
+        return false;
+    Group* const group = lead->GetGroup();
+    if (!group)
+        return false;
+    // By guid through the group's slots: CommandedBots leaves out a member that is not in the world, and the object
+    // accessor's not-in-world lookup keeps a far-teleporting player (as BotManager::UpdateBots reads it).
+    Player* bot = nullptr;
+    for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        if (slot.name == name && slot.guid != lead->GetObjectGuid())
+            bot = sObjectAccessor.FindPlayerNotInWorld(slot.guid);
+    if (!bot)
+        return false;
+    PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(bot);
+    FR::Facts f;
+    f.refusals = refusals;
+    f.leadReady = lead->IsAlive() && lead->IsInWorld() && lead->FindMap() && !lead->IsBeingTeleported() &&
+        !lead->IsTaxiFlying();
+    f.isBot = ai && BotManager::Instance().IsBot(bot->GetObjectGuid()) && bot->GetSession() &&
+        bot->GetSession()->IsHeadless();
+    f.inWorld = bot->IsInWorld();
+    f.hasMap = bot->FindMap() != nullptr;
+    f.alive = bot->IsAlive();
+    f.teleporting = bot->IsBeingTeleported();
+    f.teleportingNear = bot->IsBeingTeleportedNear();
+    f.teleportingFar = bot->IsBeingTeleportedFar();
+    f.taxi = bot->IsTaxiFlying();
+    // Map ids and instance ids only: no map call on a bot that may be between maps.
+    f.sameMap = f.inWorld && f.hasMap && f.leadReady && bot->GetMapId() == lead->GetMapId() &&
+        bot->GetInstanceId() == lead->GetInstanceId();
+    f.busy = PlayerConvenience::Instance().IsBusy(bot->GetObjectGuid());
+    char const* why = "";
+    FR::Verdict const verdict = FR::Decide(f, why);
+    LogBotUnavailable(2, bot, lead);
+    if (verdict == FR::Verdict::Wait)
+        return false;
+    if (verdict == FR::Verdict::Skip)
+    {
+        sLog.outString("TortoiseBots: forced return of %s after %u refused summons: skipped (%s)", bot->GetName(),
+            refusals, why);
+        return false;
+    }
+    if (verdict == FR::Verdict::CompleteTeleport)
+    {
+        // The bot's own acknowledgement, as BotManager::UpdateBots runs it on the bot's turn. No TeleportTo on top.
+        bool const wasNear = f.teleportingNear;
+        ai->HandleTeleportAck();
+        sLog.outString("TortoiseBots: forced return of %s after %u refused summons: acknowledged its %s teleport "
+            "(now teleporting %u, near %u, far %u, in world %u)", bot->GetName(), refusals, wasNear ? "near" : "far",
+            bot->IsBeingTeleported() ? 1u : 0u, bot->IsBeingTeleportedNear() ? 1u : 0u,
+            bot->IsBeingTeleportedFar() ? 1u : 0u, bot->IsInWorld() ? 1u : 0u);
+        note = " (" + name + "'s teleport was acknowledged: the regroup's forced return)";
+        return true;
+    }
+    // Force: out of combat first, its pet, then itself (as the off-map return), then at once to the lead bot.
+    uint32 const attackers = static_cast<uint32>(bot->GetAttackers().size());
+    bool const inCombat = bot->IsInCombat();
+    float const fromYd = lead->GetDistance(bot);
+    Pet* const pet = bot->GetPet();
+    if (pet && pet->IsAlive() && pet->IsInWorld())
+    {
+        sServerFacade.GetHostileRefManager(pet).deleteReferences();
+        pet->CombatStop();
+    }
+    sServerFacade.GetHostileRefManager(bot).deleteReferences();
+    bot->CombatStop();
+    bot->GetMotionMaster()->Clear(false);
+    bot->StopMoving();
+    if (!bot->TeleportTo(lead->GetMapId(), lead->GetPositionX(), lead->GetPositionY(), lead->GetPositionZ(),
+            lead->GetOrientation(), 0))
+    {
+        sLog.outString("TortoiseBots: forced return of %s after %u refused summons: the teleport was refused "
+            "(was in combat %u, attackers %u, %.1f yd)", bot->GetName(), refusals, inCombat ? 1u : 0u, attackers, fromYd);
+        return false;
+    }
+    ForgetBotMovePath(bot); // its walk from before the teleport must not hop it back (MinimalMove)
+    if (bot->IsBeingTeleportedNear())
+        bot->ExecuteTeleportNear();
+    else if (bot->IsBeingTeleportedFar())
+        bot->GetSession()->HandleMoveWorldportAckOpcode();
+    sLog.outString("TortoiseBots: forced return of %s after %u refused summons: out of combat and to the lead bot %s "
+        "(was in combat %u, attackers %u, %.1f yd from the lead)", bot->GetName(), refusals, lead->GetName(),
+        inCombat ? 1u : 0u, attackers, fromYd);
+    note = " (" + name + " was taken out of combat and to the lead bot: the regroup's forced return)";
+    return true;
+}
+
 // The approach row right before a stand-pull row (DungeonRun::NextStandPull): a move step whose next step, in the
 // same leg, is a stand-pull pull or boss.
 static bool NextStandPullStep(DungeonRunSlot const& slot, ai::PlanStep const*& next)
@@ -14699,6 +14817,22 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
                     legAnswer);
                 if (!legTaken)
                     legNote = " (a leg of the way was refused too: " + legAnswer + ")";
+            }
+        }
+        // The regroup's forced return: a bot whose summon is refused kRefusals times in a row (ForceReturnMember).
+        if (order.compare(0, 7, "summon ") == 0)
+        {
+            std::string const who = order.substr(7, order.find(' ', 7) == std::string::npos ? std::string::npos
+                                                                                        : order.find(' ', 7) - 7);
+            if (accepted || !RegroupForceReturnOn())
+                it->second.summonRefused.erase(who);
+            else
+            {
+                uint32 const refusals = ++it->second.summonRefused[who];
+                std::string forcedNote;
+                if (ForceReturnMember(lead, who, refusals, forcedNote))
+                    it->second.summonRefused.erase(who);
+                answer += forcedNote;
             }
         }
         if (!accepted && !stallDirectRefused && !legTaken)

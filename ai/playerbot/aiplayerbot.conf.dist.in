@@ -2662,6 +2662,17 @@ AiPlayerbot.DungeonRunNearWipeStopParty = 0
 # Only read while AiPlayerbot.DungeonSelfClear = 1.
 AiPlayerbot.DungeonRunRezHold = 0
 
+# AiPlayerbot.DungeonRunRegroupForceReturn: a bot of a dungeon run whose summon to the lead bot
+# was refused 3 times in a row (it reads as dead, in combat, on a taxi or teleporting) is looked
+# at by the run itself instead of holding the regroup for good.
+# 0 - off: the run goes on asking (Default)
+# 1 - a bot that is alive, on the lead bot's map and not teleporting is taken out of combat and
+#     teleported to the lead bot; a bot whose near or far teleport was never acknowledged gets
+#     the acknowledgement and no second teleport. A dead bot, a bot on another map and a bot
+#     between maps are never touched. Every look writes "forced return of <name>" to the log.
+# Not a PlayerbotAIConfig member: read by the run every 10 s, so a reload takes.
+# AiPlayerbot.DungeonRunRegroupForceReturn = 0
+
 # The run leader's pull stand. A `pullback` goes out only when the tank can shoot
 # from where it stands: the target in its sight, within its ranged pull's range
 # less 5 yd, and the tank standing still (it is waited for up to 3 s). Otherwise
