@@ -15432,6 +15432,11 @@ inline bool WaitForPatroller(Run& r, const Facts& f, const PlanStep& s, std::uin
         timedOut = "; the patroller " + what + " did not come within " + std::to_string(capMs / 1000) + " s";
         return false;
     }
+    // The wait past kPatrolWaitMs (a longer row, AiPlayerbot.DungeonRunPatrolWaitFromRow) is the step's work, not
+    // idling: it is refunded from the step's idle clock (kStepIdleCapMs 300 s), as the other waits are, so a 170 s wait
+    // never pauses the step. The first 60 s count as before (the key off is unchanged); the wait stays bounded by capMs.
+    if (r.patrolWaitMs >= kPatrolWaitMs)
+        r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
     r.patrolWaitMs += dt;
     r.note = "waiting for the patroller " + what + (f.packClearMarginYd > 0.0f && p->spawnOwned
         ? " (outside the " + Num(s.radius) + " yd radius, spawned " + Num(p->spawnYd) + " yd from the centre; up to " +

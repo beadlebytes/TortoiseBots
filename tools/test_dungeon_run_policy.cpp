@@ -17529,6 +17529,27 @@ static void TestPatrolWaitCap()
     CHECK(PatrolWaitCapMs(30, false) == 30000 && PatrolWaitCapMs(30, true) == 30000);
     CHECK(PatrolWaitCapMs(120, false) == 60000 && PatrolWaitCapMs(120, true) == 120000);
     CHECK(PatrolWaitCapMs(300, true) == 180000);
+    // A 170 s row, its step 200 s idle already: the wait past 60 s is refunded, so it never reaches the 300 s pause.
+    DungeonPlan plan;
+    plan.steps = {PullStep(40, {61962})};
+    plan.steps[0].timeoutS = 170;
+    Run r = Start(&plan);
+    Facts f = Party(0);
+    f.patrolWaitFromRow = true;
+    UnitFact golem = Unit(41, 61962, 60.0f);
+    f.patrollers = {golem};
+    r.stepIdleMs = 200000;
+    std::string order, timedOut;
+    std::uint32_t waited = 0;
+    while (WaitForPatroller(r, f, plan.steps[0], kTickMs, order, timedOut))
+    {
+        r.stepIdleMs += kTickMs; // the idle tick's own count
+        waited += kTickMs;
+        CHECK(r.stepIdleMs <= 200000 + kPatrolWaitMs + kTickMs);
+        if (waited > 200000)
+            break;
+    }
+    CHECK(waited >= 170000 && waited < 171000 + kTickMs && !timedOut.empty());
 }
 
 // The pull plan line (AiPlayerbot.DungeonRunPullPlanChat): the pack's kill order (kill_first, healers, casters, the

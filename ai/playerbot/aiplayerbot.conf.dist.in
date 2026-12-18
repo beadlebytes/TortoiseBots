@@ -2750,8 +2750,8 @@ AiPlayerbot.DungeonRunPullPlanChat = 0
 # The patroller wait from the plan row. A pull row waits up to 60 s for a patroller
 # of its pack to walk into its radius; a row's timeout_s shorter than that cuts the
 # wait. On, a row's timeout_s longer than 60 s lengthens it too, up to 180 s (for a
-# long patrol loop). Rows today with timeout_s over 60: deadmines 0/5 and 5/1 (120),
-# wailing_caverns 3/1 (300, a boss row: capped at 180).
+# long patrol loop). Existing rows with timeout_s over 60 (deadmines 0/5, 5/1: 120 s)
+# also wait longer with it on; wailing_caverns 3/1 is a boss row and never waits here.
 # 0 - off: 60 s at most (Default)  1 - on
 # Only read while AiPlayerbot.DungeonSelfClear = 1.
 AiPlayerbot.DungeonRunPatrolWaitFromRow = 0
