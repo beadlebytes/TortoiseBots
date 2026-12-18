@@ -2960,8 +2960,14 @@ BotCommandContext CommanderContext(CommanderOrder const& order, Unit* target)
         context.notePull = [plan](Player* puller, std::string const& action)
         {
             if (PlayerbotAI* ai = puller ? PlayerbotAIStorage::Instance().GetAI(puller) : nullptr)
-                ai->SayToParty(TortoiseBots::DungeonRun::PullPlanLine(puller->GetName(), action, plan.target,
-                    plan.corner, plan.pack));
+            {
+                std::string const line = TortoiseBots::DungeonRun::PullPlanLine(puller->GetName(), action, plan.target,
+                    plan.corner, plan.pack);
+                ai->SayToParty(line);
+                // The same line in the server log: party chat is not logged, so a round could not show
+                // whether the plan was said (level-23 round 2026-12-17: 0 lines in 37 pulls proved nothing).
+                sLog.outString("TortoiseBots: run pull plan of %s: %s", puller->GetName(), line.c_str());
+            }
         };
     }
     // The run leader's own orders hold the healer on its stand too.
