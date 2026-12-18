@@ -3299,7 +3299,7 @@ void BotManager::UpdatePacketBridgeTest(uint32_t diff)
             syntheticNetwork->SetPlayer(nullptr);
             delete syntheticNetwork;
 
-            Map* botMap = bot->GetMap();
+            Map* botMap = bot->FindMap();
             if (!botMap)
             {
                 sLog.outError("TortoiseBots: PacketBridgeTest missing bot map before stranded-session check");

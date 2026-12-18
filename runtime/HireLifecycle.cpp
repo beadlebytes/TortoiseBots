@@ -238,7 +238,7 @@ void HireLifecycle::KeepInstanceAfterPartyMove(Player* bot)
 {
     if (!bot || !bot->IsInWorld() || bot->IsGameMaster())
         return;
-    Map* map = bot->GetMap();
+    Map* map = bot->FindMap();
     Group* party = bot->GetGroup();
     if (!map || !party || party->isBGGroup() || !map->IsDungeon())
         return;

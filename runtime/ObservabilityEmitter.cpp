@@ -1701,7 +1701,7 @@ void ObservabilityEmitter::EmitDungeonMobs(std::vector<Player*> const& bots, std
     {
         if (!unit || !unit->IsInWorld() || unit->InBattleGround())
             return;
-        Map* map = unit->GetMap();
+        Map* map = unit->FindMap();
         if (!map || !map->IsDungeon() || map->GetInstanceId() == 0)
             return;
         if (!listed.insert(unit->GetGUIDLow()).second)

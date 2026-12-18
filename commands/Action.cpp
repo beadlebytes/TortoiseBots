@@ -1698,7 +1698,7 @@ bool HandleRaidAction(ChatHandler* handler, BotCommandContext const& context, Pl
                     active += (active.empty() ? "" : ",") + std::string(strategy);
             }
             // No raid strategy active: say whether the bot is in an instance instead of always "outdoor".
-            Map* statusMap = bot->GetMap();
+            Map* statusMap = bot->FindMap();
             std::string const idle = statusMap && statusMap->IsDungeon()
                 ? "instance map " + std::to_string(bot->GetMapId()) + ", no raid strategy"
                 : "outdoor";

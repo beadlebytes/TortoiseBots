@@ -24,7 +24,7 @@ bool Follow(::Player* bot, ::Player* master, float distance, float angle)
         return false;
 
     // pi-lens-ignore: clang:incomplete_member_access
-    if (bot->GetMap() != master->GetMap())
+    if (bot->FindMap() != master->FindMap())
         return false;
 
     // pi-lens-ignore: clang:incomplete_member_access

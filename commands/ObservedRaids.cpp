@@ -60,7 +60,7 @@ bool UnitQualifies(Player* unit)
 {
     if (!unit || !unit->IsInWorld() || unit->InBattleGround())
         return false;
-    Map* map = unit->GetMap();
+    Map* map = unit->FindMap();
     return RaidTelemetry::Qualifies(unit->IsInWorld(), unit->InBattleGround(), map && map->IsRaid(),
         map ? map->GetInstanceId() : 0);
 }
@@ -334,7 +334,7 @@ void UpdateObservedRaids(uint32_t diff)
             Player* member = ObjectAccessor::FindPlayer(slot.guid);
             if (!member || !member->IsInWorld())
                 continue;
-            Map* const memberMap = member->GetMap();
+            Map* const memberMap = member->FindMap();
             if (!memberMap || !ObservedRaid::OnSelectedCopy(copy.map, copy.instance, member->GetMapId(),
                     memberMap->GetInstanceId()))
                 continue;
