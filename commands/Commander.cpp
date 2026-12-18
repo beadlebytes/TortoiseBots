@@ -11540,10 +11540,9 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
             farthest = std::max(farthest, u.distLead);
         // ... the release margin, not the hold distance: a patrol between the two still holds a step that waited.
         radius = std::min(std::max(radius, farthest + PatrolClearReleaseYd(f)), kPatrolClearReadMaxYd);
-        // Patrol mode 2 judges a patrol in the tank's shot against every pack within patrolClearYd + 10 yd of it.
+        // Patrol mode 2 judges a patrol in the tank's shot against every pack within kPatrolPullNearYd of it.
         if (PatrolModeOf(f) >= 2)
-            radius = std::min(std::max(radius, f.leadShotYd + f.patrolClearYd + kPatrolFirstPackMarginYd),
-                kPatrolClearReadMaxYd);
+            radius = std::min(std::max(radius, f.leadShotYd + kPatrolPullNearYd), kPatrolClearReadMaxYd);
     }
     HostileCreaturesAround(lead, radius, found);
     for (Unit* unit : found)
@@ -12473,6 +12472,8 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     // The run's tuning (its genome's, else the config's): the run leader's switches and the former constants.
     TortoiseBots::RunTuning const tuning = slot.tuning ? *slot.tuning : TortoiseBots::RunTuningFromConfig();
     ApplyRunTuning(f, tuning);
+    // Patrol mode 2: the core's assist radius (a pack joins a pulled patrol within it).
+    f.assistRadiusYd = sWorld.getConfig(CONFIG_FLOAT_CREATURE_FAMILY_ASSISTANCE_RADIUS);
     // The pull aggro estimate (PullAggroEstimatePolicy.h): off at 0, nothing is read and no pull waits for it.
     f.joinerCeiling = sPlayerbotAIConfig.dungeonRunAggroEstimate ? sPlayerbotAIConfig.dungeonRunAggroCeiling : 0;
     // The ring estimate (EstimateAggroRing): inside the estimate's key, the walk and the ring judge the pull.

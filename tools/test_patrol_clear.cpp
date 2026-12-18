@@ -182,9 +182,10 @@ static void TestReleaseMargin()
 }
 
 // R9c patrol mode 2 (patrol first), a step-74-style pair (Overseer 634 + Evoker 1729 in one formation): near the pack it
-// waits; once its live spot is 40 yd from every pack and in the tank's shot and sight, the patrol itself is pulled (a
-// hop pull, no pull of the step), then the pack's own pull goes once it is gone. No window: the rest lines, the
-// budget, a patrol that never came, and the wait cap's fallback to mode 1.
+// waits; once its live spot is the assist radius + the margin (10 + 2 yd) from every pack and in the tank's shot and
+// sight, the patrol itself is pulled (a hop pull, no pull of the step), then the pack's own pull goes once it is gone.
+// No window: the rest lines, the budget, a patrol that never came, and the wait cap's fallback to mode 1, after which
+// that patrol (never clear of its packs) is mode 1 at once.
 static void TestPatrolFirst()
 {
     DungeonPlan plan;
@@ -202,16 +203,31 @@ static void TestPatrolFirst()
     f.units = {Miner()};
     f.patrolPackSpots = {StandHostile{30.0f, 0.0f, 0.0f, 598}};
     Run r = Start(&plan);
-    f.standPatrols = pair(10, 15); // 25 yd from the miner: not alone yet
+    f.standPatrols = pair(25, 5); // 7 yd from the miner: inside its assist reach
     CHECK(Tick(r, f).empty());
-    CHECK(r.note.find("; patrol first: ") != std::string::npos && r.note.find(" yd from a pack, needs 40") != std::string::npos);
+    CHECK(r.note.find("; patrol first: 7.1 yd from a pack, needs 12.0") != std::string::npos);
     CHECK(r.patrolModeLines.size() == 1 && r.patrolModeLines[0].find("patrol mode 2: wait patrol 1729 ") == 0);
+    CHECK(r.patrolModeLines[0].find("; refused sight=0 dist=1 budget=0, best pack clearance 7.1 yd (needs 12.0)") !=
+        std::string::npos);
+    CHECK(r.patrolRefusedDist == 1);
+    {
+        // A wider margin (the genome's patrolPullMarginYd) or assist radius moves the line.
+        Run m = Start(&plan);
+        Facts g = f;
+        g.standPatrols = pair(10, 15); // 25 yd from the miner
+        g.patrolPullMarginYd = 8;
+        g.assistRadiusYd = 20;
+        CHECK(Tick(m, g).empty() && m.note.find("25.0 yd from a pack, needs 28.0") != std::string::npos);
+        g.assistRadiusYd = 10;
+        CHECK(Tick(m, g) == "pullback 79188");
+    }
     f.standPatrols = pair(-12, 22); // 25 yd from the party, 48 yd from the miner
     CHECK(Tick(r, f) == "pullback 79188");
     CHECK(r.pulls == 0 && r.pullHop && r.note.find("patrol first: pulling the patrol 1729 ") == 0);
     CHECK(r.joinerPack.count(79188) && r.joinerPack.count(79151)); // the Overseer walks with it: no joiner
     CHECK(r.patrolModeLines.size() == 2 && r.patrolModeLines[1].find("patrol mode 2: pull-patrol patrol 1729 ") == 0);
     CHECK(r.patrolModeLines[1].find(" yd from nearest pack) for 598 ") != std::string::npos);
+    CHECK(r.patrolModeLines[1].find("; refused sight=0 dist=1 budget=0, best pack clearance 30.0 yd") != std::string::npos);
 
     // ... the pair is dead (gone from the read): the pack's pull goes.
     Run after = Start(&plan);
@@ -234,17 +250,35 @@ static void TestPatrolFirst()
     w.neverCame.insert(79188);
     CHECK(Tick(w, f).empty() && w.note.find("patrol first: it cannot be pulled") != std::string::npos);
 
+    CHECK(w.patrolRefusedSight == 1 && w.patrolRefusedBudget == 1);
+
     // The wait cap (patrolWaitCapMs) with no window: mode 1 for the step, one fallback line.
     Run fb = Start(&plan);
-    f.standPatrols = pair(10, 15);
+    f.standPatrols = pair(25, 5);
     std::string order;
     int ticks = 0;
     while ((order = Tick(fb, f)).empty() && fb.patrolClearMs <= f.patrolWaitCapMs && ticks < 1000)
         ++ticks;
     CHECK(order.empty() && fb.note.find("patrol first: no window in 60 s, waiting it out") != std::string::npos);
     CHECK(fb.patrolModeLines.size() == 2 && fb.patrolModeLines[1].find("patrol mode 2: fallback-wait patrol 1729 ") == 0);
+    CHECK(fb.patrolNeverClear.count(79188)); // never 12 yd clear of the miner in the whole cap
     f.standPatrols = pair(-12, 22); // a window now: too late, the step waits it out as mode 1
     CHECK(Tick(fb, f).empty() && fb.patrolModeLines.size() == 2);
+    // The step again (a resume): that patrol is mode 1 at once, no window asked even when one is open.
+    ResetStep(fb);
+    f.standPatrols = pair(10, 15);
+    CHECK(Tick(fb, f).empty() && fb.note.find("patrol first: this patrol never got 12.0 yd clear") != std::string::npos);
+    CHECK(fb.patrolModeLines.back().find("patrol mode 2: mode1-never-clear patrol 1729 ") == 0);
+
+    // A patrol that got clear once (but out of sight then) is not marked: its next step asks the window again.
+    Run seen = Start(&plan);
+    f.standPatrols = pair(10, 15);
+    for (UnitFact& u : f.standPatrols)
+        u.losLead = false;
+    ticks = 0;
+    while ((order = Tick(seen, f)).empty() && seen.patrolClearMs <= f.patrolWaitCapMs && ticks < 1000)
+        ++ticks;
+    CHECK(seen.patrolRefusedSight > 0 && !seen.patrolNeverClear.count(79188));
 }
 
 int main()

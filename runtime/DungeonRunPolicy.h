@@ -2057,6 +2057,10 @@ struct Facts
     float patrolClearYd = 30.0f;
     std::uint32_t patrolClearWaitMs = 90000;
     std::uint32_t patrolWaitCapMs = 60000; // the patroller wait's base cap (PatrolWaitCapMs)
+    // Patrol mode 2 (PatrolFirstWindow): the core's CallAssistance radius (CreatureFamilyAssistanceRadius, read by the
+    // glue) and the tuned margin past it a pack must be from the patrol when it is shot.
+    float assistRadiusYd = 10.0f;
+    float patrolPullMarginYd = 2.0f;
     float losStandPastYd = 5.0f;
     float losStandMinUnitYd = 12.0f;
     float losStandMaxWalkYd = 35.0f;
@@ -3321,6 +3325,14 @@ struct Run
     std::string patrolModeAction;
     std::uint64_t patrolModeGuid = 0;
     std::vector<std::string> patrolModeLines;
+    // Patrol mode 2 this step (ResetStep clears them): the window's refusals by cause, and the farthest the patrol's
+    // nearest pack got (-1: none read), for the mode line.
+    std::uint32_t patrolRefusedSight = 0;
+    std::uint32_t patrolRefusedDist = 0;
+    std::uint32_t patrolRefusedBudget = 0;
+    float patrolBestPackYd = -1.0f;
+    // Patrols whose wait cap ran out with no tick clear of their packs: mode 2 is not tried for them again this run.
+    std::set<std::uint64_t> patrolNeverClear;
     // ... patrol mode 2's rest rule: the party at its rest lines this tick (TickBody sets it before the step's rules).
     bool patrolPullRested = true;
     bool nearWiped = false;
@@ -3915,6 +3927,10 @@ inline void ResetStep(Run& r)
     r.patrolClearMs = 0;
     r.patrolModeAction.clear();
     r.patrolModeGuid = 0;
+    r.patrolRefusedSight = 0;
+    r.patrolRefusedDist = 0;
+    r.patrolRefusedBudget = 0;
+    r.patrolBestPackYd = -1.0f;
     ++r.stepPass;
     r.aheadNotedStep = static_cast<std::size_t>(-1); // a step entered again notes its walk again
     EnterPhase(r, Phase::Begin);
@@ -8619,6 +8635,7 @@ inline void ApplyRunTuning(Facts& f, const RunTuning& t)
     f.patrolClearYd = static_cast<float>(t.patrolClearYd);
     f.patrolClearWaitMs = t.patrolClearWaitS * 1000u;
     f.patrolWaitCapMs = t.patrolWaitS * 1000u;
+    f.patrolPullMarginYd = static_cast<float>(t.patrolPullMarginYd);
     f.losPull = t.losPull != 0;
     f.losStandPastYd = static_cast<float>(t.losStandPastYd);
     f.losStandMinUnitYd = static_cast<float>(t.losStandMinUnitYd);
@@ -16596,38 +16613,62 @@ inline void NotePatrolMode(Run& r, const Facts& f, const char* action, const Uni
     r.patrolModeAction = action;
     r.patrolModeGuid = patrol.guid;
     float const packYd = PatrolNearestPackYd(f, patrol);
-    r.patrolModeLines.push_back("patrol mode " + std::to_string(PatrolModeOf(f)) + ": " + action + " patrol " +
+    std::string line = "patrol mode " + std::to_string(PatrolModeOf(f)) + ": " + action + " patrol " +
         std::to_string(patrol.entry) + " " + GuidArg(patrol.guid) + " (" + Num(pullYd) + " yd from pull, " +
         (packYd < 0.0f ? std::string("no pack read") : Num(packYd) + " yd from nearest pack") + ") for " +
-        std::to_string(pick.entry) + " " + GuidArg(pick.guid));
+        std::to_string(pick.entry) + " " + GuidArg(pick.guid);
+    // Mode 2: what refused the window so far this step, and how clear of its packs the patrol ever got.
+    if (PatrolModeOf(f) >= 2)
+        line += "; refused sight=" + std::to_string(r.patrolRefusedSight) + " dist=" +
+            std::to_string(r.patrolRefusedDist) + " budget=" + std::to_string(r.patrolRefusedBudget) +
+            ", best pack clearance " + (r.patrolBestPackYd < 0.0f ? std::string("none read") :
+                Num(r.patrolBestPackYd) + " yd") + " (needs " + Num(f.assistRadiusYd + f.patrolPullMarginYd) + ")";
+    r.patrolModeLines.push_back(line);
 }
 
-// Patrol mode 2 (patrol first): how far past the patrol clear distance (Facts::patrolClearYd) the patrol must be from
-// every pack (Facts::patrolPackSpots) before it is pulled alone. 40 yd with the default.
-constexpr float kPatrolFirstPackMarginYd = 10.0f;
+// Patrol mode 2 (patrol first): a pack joins a pulled patrol by the core's CallAssistance, which reaches
+// Facts::assistRadiusYd. Only the packs within this distance of the patrol are judged (and read: the glue's search).
+constexpr float kPatrolPullNearYd = 30.0f;
 
-// Patrol mode 2's window: the holding patrol may be pulled now. In the tank's shot and sight (ShootableFromLead), not
-// given up on (Pullable; Run::neverCame: a pull of it drew no fight), its live spot at least patrolClearYd +
-// kPatrolFirstPackMarginYd from every pack unit read, its formation (the patrols of the read walking in it) within the
-// pull budget (the run's, else pullBudgetMax), and the party at its rest lines (Run::patrolPullRested), out of an
-// event. False: `why` says what is missing (the wait note).
-inline bool PatrolFirstWindow(const Run& r, const Facts& f, const UnitFact& patrol, std::string& why)
+// Why PatrolFirstWindow refused (the per-step counts on the mode line).
+enum class PatrolFirstMiss
 {
+    None,
+    Pullable,
+    Sight,
+    Dist,
+    Budget,
+    Rest,
+};
+
+// Patrol mode 2's window: the holding patrol may be pulled now (asked every tick of the wait). In the tank's shot and
+// sight (ShootableFromLead), not given up on (Pullable; Run::neverCame: a pull of it drew no fight), every pack unit
+// read within kPatrolPullNearYd of its live spot at least assistRadiusYd + patrolPullMarginYd off (the patrol's own
+// formation walks a patrol, so it is no pack: it is the pull), its formation (the patrols of the read walking in it)
+// within the pull budget (the run's, else pullBudgetMax), and the party at its rest lines (Run::patrolPullRested), out
+// of an event. False: `why` says what is missing (the wait note), `miss` which rule.
+inline bool PatrolFirstWindow(const Run& r, const Facts& f, const UnitFact& patrol, std::string& why,
+    PatrolFirstMiss& miss)
+{
+    miss = PatrolFirstMiss::None;
     if (!Pullable(r, patrol) || r.neverCame.count(patrol.guid) || InEvent(r))
     {
         why = "it cannot be pulled";
+        miss = PatrolFirstMiss::Pullable;
         return false;
     }
     if (f.leadShotYd <= kShotMarginYd || !ShootableFromLead(f, patrol))
     {
         why = patrol.losLead ? Num(patrol.distLead) + " yd off, past the tank's shot" : "out of the tank's sight";
+        miss = PatrolFirstMiss::Sight;
         return false;
     }
     float const packYd = PatrolNearestPackYd(f, patrol);
-    float const needYd = f.patrolClearYd + kPatrolFirstPackMarginYd;
-    if (packYd >= 0.0f && packYd < needYd)
+    float const needYd = f.assistRadiusYd + f.patrolPullMarginYd;
+    if (packYd >= 0.0f && packYd < kPatrolPullNearYd && packYd < needYd)
     {
         why = Num(packYd) + " yd from a pack, needs " + Num(needYd);
+        miss = PatrolFirstMiss::Dist;
         return false;
     }
     std::uint32_t bodies = 1;
@@ -16639,14 +16680,22 @@ inline bool PatrolFirstWindow(const Run& r, const Facts& f, const UnitFact& patr
     if (budget && bodies > budget)
     {
         why = std::to_string(bodies) + " bodies, over the pull budget of " + std::to_string(budget);
+        miss = PatrolFirstMiss::Budget;
         return false;
     }
     if (!r.patrolPullRested)
     {
         why = "the party is not at its rest lines";
+        miss = PatrolFirstMiss::Rest;
         return false;
     }
     return true;
+}
+
+inline bool PatrolFirstWindow(const Run& r, const Facts& f, const UnitFact& patrol, std::string& why)
+{
+    PatrolFirstMiss miss = PatrolFirstMiss::None;
+    return PatrolFirstWindow(r, f, patrol, why, miss);
 }
 
 // pull and boss steps: approach until seen, then pull in order until nothing
@@ -16842,15 +16891,31 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                     // finds it dead.
                     std::string firstWhy;
                     const char* waitAction = "wait";
+                    PatrolFirstMiss miss = PatrolFirstMiss::None;
                     if (PatrolModeOf(f) >= 2)
                     {
+                        float const needYd = f.assistRadiusYd + f.patrolPullMarginYd;
+                        // The nearest pack's distance this tick (none within kPatrolPullNearYd: clear).
+                        float packYd = PatrolNearestPackYd(f, *holder);
+                        if (packYd < 0.0f || packYd >= kPatrolPullNearYd)
+                            packYd = kPatrolPullNearYd;
+                        r.patrolBestPackYd = std::max(r.patrolBestPackYd, packYd);
                         if (r.patrolClearMs >= f.patrolWaitCapMs)
                         {
                             waitAction = "fallback-wait";
                             firstWhy = "; patrol first: no window in " + std::to_string(f.patrolWaitCapMs / 1000) +
                                 " s, waiting it out";
+                            if (r.patrolBestPackYd < needYd)
+                                r.patrolNeverClear.insert(holder->guid);
                         }
-                        else if (PatrolFirstWindow(r, f, *holder, firstWhy))
+                        else if (r.patrolNeverClear.count(holder->guid))
+                        {
+                            // It never got clear of its packs on an earlier step: mode 1 at once, no wait for a window.
+                            waitAction = "mode1-never-clear";
+                            firstWhy = "; patrol first: this patrol never got " + Num(needYd) +
+                                " yd clear of its packs, waiting it out";
+                        }
+                        else if (PatrolFirstWindow(r, f, *holder, firstWhy, miss))
                         {
                             std::uint32_t const pulls = r.pulls;
                             r.standPullShotGuid = holder->guid; // in shot and in sight: no stand walk for it
@@ -16873,7 +16938,15 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                             return;
                         }
                         else
+                        {
                             firstWhy = "; patrol first: " + firstWhy;
+                            if (miss == PatrolFirstMiss::Sight)
+                                ++r.patrolRefusedSight;
+                            else if (miss == PatrolFirstMiss::Dist)
+                                ++r.patrolRefusedDist;
+                            else if (miss == PatrolFirstMiss::Budget)
+                                ++r.patrolRefusedBudget;
+                        }
                     }
                     NotePatrolMode(r, f, waitAction, *holder, yd, *pick);
                     r.patrolClearMs += dt;

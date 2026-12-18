@@ -39,6 +39,7 @@ struct RunTuning
     std::uint32_t patrolClearYd = 30;       // DungeonRun::kPatrolClearYd
     std::uint32_t patrolClearWaitS = 90;    // DungeonRun::kPatrolClearWaitMs
     std::uint32_t patrolWaitS = 60;         // DungeonRun::kPatrolWaitMs
+    std::uint32_t patrolPullMarginYd = 2;   // patrol mode 2: past the core's assist radius (Facts::patrolPullMarginYd)
     std::uint32_t losPull = 1;              // AiPlayerbot.DungeonRunLosPull
     std::uint32_t losStandPastYd = 5;       // DungeonRun::kLosStandPastYd
     std::uint32_t losStandMinUnitYd = 12;   // DungeonRun::kLosStandMinUnitYd
@@ -90,6 +91,7 @@ inline const Field* Fields(std::size_t& count)
         {"patrolClearYd", &RunTuning::patrolClearYd, 20, 40},
         {"patrolClearWaitS", &RunTuning::patrolClearWaitS, 30, 150},
         {"patrolWaitS", &RunTuning::patrolWaitS, 30, 180},
+        {"patrolPullMarginYd", &RunTuning::patrolPullMarginYd, 0, 8},
         {"losPull", &RunTuning::losPull, 0, 1},
         {"losStandPastYd", &RunTuning::losStandPastYd, 3, 8},
         {"losStandMinUnitYd", &RunTuning::losStandMinUnitYd, 8, 16},

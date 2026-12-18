@@ -4755,6 +4755,7 @@ static void TestTuningDefaults()
     CHECK(f.pullBudgetStart == kPullBudgetStart && f.pullBudgetLowCap == kPullBudgetLowCap);
     CHECK(f.cleanPullsToGrow == kCleanPullsToGrow && f.patrolClearYd == kPatrolClearYd);
     CHECK(f.patrolClearWaitMs == kPatrolClearWaitMs && f.patrolWaitCapMs == kPatrolWaitMs);
+    CHECK(f.patrolPullMarginYd == 2.0f && f.assistRadiusYd == 10.0f); // patrol mode 2: 12 yd with the core's default
     CHECK(f.losStandPastYd == kLosStandPastYd && f.losStandMinUnitYd == kLosStandMinUnitYd);
     CHECK(f.losStandMaxWalkYd == kLosStandMaxWalkYd);
     CHECK(PatrolClearReleaseYd(f) == kPatrolClearReleaseYd);
