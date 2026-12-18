@@ -11,6 +11,7 @@
 // The flag and the throttle are plain C++ (tools/test_t4_parallel_audit.cpp); the reports are BotManager.cpp's.
 
 #include <cstdint>
+#include <mutex>
 
 namespace TortoiseBots
 {
@@ -37,12 +38,25 @@ inline BotInPhase& PhaseBot()
     return bot;
 }
 
+inline std::recursive_mutex& PhaseSerialLock()
+{
+    static std::recursive_mutex lock;
+    return lock;
+}
+
 inline bool InParallelBotPhase()
 {
     return PhaseFlag();
 }
 
 // The flag on for one turn, off again on any exit.
+inline std::unique_lock<std::recursive_mutex> SerialInPhase()
+{
+    if (!InParallelBotPhase())
+        return std::unique_lock<std::recursive_mutex>();
+    return std::unique_lock<std::recursive_mutex>(PhaseSerialLock());
+}
+
 struct PhaseScope
 {
     PhaseScope(const char* name, std::uint32_t mapId, std::uint32_t instanceId)
@@ -99,6 +113,10 @@ bool NoteStaticInit(const char* site);
         ::TortoiseBots::T4::ReportOtherMap(site, (player)->GetMapId(), (player)->GetInstanceId()); } while (0)
 #define T4_CAT2(a, b) a##b
 #define T4_CAT(a, b) T4_CAT2(a, b)
+// T4.2: a shared mutator a turn can reach (T4.0b's list): reported like T4_GUARD, and in the phase it holds the one
+// process-wide phase lock to the end of the enclosing scope, so two runners never write the same registry at once.
+// Recursive: RemoveBot and the master calls reach the lease manager under it. Off the phase it locks nothing.
+#define T4_GUARD_SERIAL(site)     T4_GUARD(site);     std::unique_lock<std::recursive_mutex> T4_CAT(t4Serial_, __LINE__) = ::TortoiseBots::T4::SerialInPhase()
 // Before a function-local static: reports when the first pass through it (its lazy build) is in the phase.
 #define T4_STATIC_INIT(site) \
     static bool const T4_CAT(t4StaticInit_, __LINE__) = ::TortoiseBots::T4::NoteStaticInit(site); \

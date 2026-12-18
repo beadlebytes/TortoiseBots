@@ -4109,7 +4109,12 @@ AiPlayerbot.TargetWorldTickMs = 100
 # (in a dungeon copy, not teleporting, every group member in the same copy) run serially, batched by instance, with the
 # parallel-phase flag on; each guarded site their code reaches logs "T4 unsafe: <site> bot=<name> map=<id>" once a
 # minute per site, and "T4 audit:" sums it up each minute. 0: as before.
+# 2 (T4.2): those batches run in parallel, one dungeon copy per runner, on ParallelInstanceThreads runners (the world
+# thread and N-1 pool threads), before the rest of the pass; "T4 parallel:" gives each minute's batches, phase wall
+# time and runners' busy time (busy / wall = the parallel gain). Teleporting bots and batches the budget leaves run
+# serially after the phase.
 # AiPlayerbot.ParallelInstanceTurns = 0
+# AiPlayerbot.ParallelInstanceThreads = 4
 
 # Route end in air (T4c 2, read at load). 1: in a dungeon, a travel route whose target is more than 10 yd over the
 # floor under it, or over no floor (and is not in water), is refused before its end walks, which could never reach

@@ -54,7 +54,7 @@ void ClaimLifecycle::Initialize()
 
 bool ClaimLifecycle::Claim(uint32_t botGuidLow, uint32_t ownerAccountId, uint32_t ownerPlayerGuidLow, uint32_t guildId)
 {
-    T4_GUARD("call ClaimLifecycle::Claim");
+    T4_GUARD_SERIAL("call ClaimLifecycle::Claim");
     if (!botGuidLow || !ownerPlayerGuidLow || !guildId)
         return false;
     if (AhBotSellerAccount::Instance().IsSellerGuid(botGuidLow))
