@@ -2661,7 +2661,7 @@ static void RestoreLeadTankRole(Player* lead)
     std::uint32_t const talentRoles = static_cast<std::uint32_t>(
         AiFactory::GetPlayerRoles(lead->GetClass(), static_cast<uint8>(AiFactory::GetPlayerSpecTab(lead))));
     if (!TortoiseBots::SystemRun::LeadTankRoleRestore(SystemRunLeadTankRoleOn(), ai->GetForcedRole(), talentRoles,
-            static_cast<std::uint32_t>(BOT_ROLE_TANK)))
+            static_cast<std::uint32_t>(BOT_ROLE_TANK), ai->ContainsStrategy(STRATEGY_TYPE_TANK)))
         return;
     ai->SetForcedRole(static_cast<uint8>(BOT_ROLE_TANK));
     sPlayerbotDbStore.InvalidateStrategySnapshots(ai);

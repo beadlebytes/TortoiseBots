@@ -2854,7 +2854,7 @@ AiPlayerbot.DungeonRunLosPull = 0
 # AiPlayerbot.DungeonRunPatrolHoldOnce = 0
 
 # A system run's lead bot gets the tank role back at bind when it has no forced
-# role and its talent tree reads tank. The role is memory only, so a bot logged
+# role, does not read as a tank now, and its talent tree reads tank. The role is memory only, so a bot logged
 # back in (.bot make login) lost it, and a feral druid played Cat and read as DPS
 # ("pullback ... refused: no-tank"). Line "<lead>: lead tank role restored ...".
 # Read at load.

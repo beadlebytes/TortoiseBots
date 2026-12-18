@@ -207,12 +207,13 @@ static void TestLogCut()
 static void TestLeadTankRoleRestore()
 {
     std::uint32_t const tank = 1, dps = 4;
-    CHECK(LeadTankRoleRestore(true, 0, tank | dps, tank));
-    CHECK(LeadTankRoleRestore(true, 0, tank, tank));
-    CHECK(!LeadTankRoleRestore(false, 0, tank | dps, tank));
-    CHECK(!LeadTankRoleRestore(true, 4, tank | dps, tank));
-    CHECK(!LeadTankRoleRestore(true, 1, tank, tank)); // already a tank: nothing to rebuild
-    CHECK(!LeadTankRoleRestore(true, 0, dps, tank));
+    CHECK(LeadTankRoleRestore(true, 0, tank | dps, tank, false)); // the cat druid misread as DPS
+    CHECK(!LeadTankRoleRestore(true, 0, tank | dps, tank, true)); // a bear druid, or a warrior or paladin: left alone
+    CHECK(!LeadTankRoleRestore(true, 0, tank, tank, true));
+    CHECK(!LeadTankRoleRestore(false, 0, tank | dps, tank, false));
+    CHECK(!LeadTankRoleRestore(true, 4, tank | dps, tank, false));
+    CHECK(!LeadTankRoleRestore(true, 1, tank, tank, false)); // already a forced tank: nothing to rebuild
+    CHECK(!LeadTankRoleRestore(true, 0, dps, tank, false));
 }
 
 int main()

@@ -460,11 +460,16 @@ inline std::string WipeLine(std::string const& leadName, std::uint32_t step, std
 // driver logs back in (".bot make login" after a restart) comes back without the tank role its make order gave it. A
 // feral druid then plays its Cat default, and in cat form reads as DPS: "cmd pullback ... refused: no-tank" in every
 // nature group. A system run's lead bot is the party's tank: at bind, one with no forced role whose talent tree reads
-// tank gets the tank role back. A forced role already set (an operator's, a make order's) is never changed.
-// talentRoles: AiFactory::GetPlayerRoles(class, spec tab); tankBit: BOT_ROLE_TANK.
-inline bool LeadTankRoleRestore(bool on, std::uint8_t forcedRole, std::uint32_t talentRoles, std::uint32_t tankBit)
+// tank gets the tank role back. A forced role already set (an operator's, a make order's) is never changed, and a lead
+// whose strategies already tank (a warrior's or paladin's tank kit, a druid already built as bear) is left alone: the
+// rebuild would drop what was added to its strategies before the bind (wow's review). The strategies, not IsTank: a
+// druid built as Cat that stands in caster form (eating) reads tank by its tree until it shifts to cat.
+// talentRoles: AiFactory::GetPlayerRoles(class, spec tab); tankBit: BOT_ROLE_TANK; readsTank: the AI holds a
+// STRATEGY_TYPE_TANK strategy.
+inline bool LeadTankRoleRestore(bool on, std::uint8_t forcedRole, std::uint32_t talentRoles, std::uint32_t tankBit,
+    bool readsTank)
 {
-    return on && forcedRole == 0 && (talentRoles & tankBit) != 0;
+    return on && forcedRole == 0 && !readsTank && (talentRoles & tankBit) != 0;
 }
 
 } // namespace SystemRun
