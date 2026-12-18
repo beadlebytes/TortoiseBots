@@ -2465,11 +2465,12 @@ bool BotManager::RemoveBot(::ObjectGuid guid, bool save)
     // the post-update drain, and return while every object is still alive.
     if (m_inBotUpdate)
     {
-        // T4.2: a turn on a pool thread may land here; the queue and the lease are shared.
-        std::lock_guard<std::mutex> removalGuard(s_t4RemovalLock);
+        // T4.2: a turn on a pool thread may land here. The phase lock (T4_GUARD_SERIAL above) covers the record,
+        // the dirty flag and the lease; the queue's own lock is taken last and alone (runTurn reads its size).
         rec.lifecycle = BotLifecycle::Removing;
         sRandomBotFacade.MarkNativePlayersDirty();
         BotActivityLeaseManager::Instance().Release(key, BotActivity::Grinding);
+        std::lock_guard<std::mutex> removalGuard(s_t4RemovalLock);
         bool queued = false;
         for (auto const& pending : m_pendingBotRemovals)
             if (pending.characterGuid.GetCounter() == key)
@@ -2563,6 +2564,7 @@ uint32_t BotManager::PoolTurnLateMs(::ObjectGuid guid, uint32_t nowMs) const
 
 std::vector<::Player*> BotManager::GetBotsForMaster(::ObjectGuid masterGuid) const
 {
+    T4_SERIAL(); // reads every record's master, which BindBotMaster/ClearBotMaster write under the same lock
     std::vector<::Player*> result;
     for (auto const& entry : m_bots)
     {
@@ -3630,6 +3632,11 @@ void BotManager::UpdateBots(uint32_t diff)
             static_cast<uint32_t>(m_perfNearUnservedSum / m_perfPassCount),
             m_perfUnservedLateMsMax,
             passiveBots, m_perfPassiveTurns, m_perfWakeRequests, cruisingBots);
+        // T4.2: the phase lock's takes and waits since the last line (0 off ParallelInstanceTurns 2).
+        if (ParallelInstanceTurnsMode() == 2)
+            TB_LOG_BASIC("TortoiseBots: BOTPERF t4 phaseLockHits=%llu phaseLockWaitUs=%llu",
+                static_cast<unsigned long long>(T4::PhaseLockHits().exchange(0, std::memory_order_relaxed)),
+                static_cast<unsigned long long>(T4::PhaseLockWaitUs().exchange(0, std::memory_order_relaxed)));
         // BOTPROF: what the turns of this window spent their time on, costliest
         // self time first (AiPlayerbot.TurnProfile). The counters start again.
         if (sPlayerbotAIConfig.turnProfile)

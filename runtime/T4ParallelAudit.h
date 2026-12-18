@@ -10,6 +10,8 @@
 //
 // The flag and the throttle are plain C++ (tools/test_t4_parallel_audit.cpp); the reports are BotManager.cpp's.
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 
@@ -49,14 +51,38 @@ inline bool InParallelBotPhase()
     return PhaseFlag();
 }
 
-// The flag on for one turn, off again on any exit.
+// T4.2's phase lock use since the last BOTPERF line: takes in the phase, and the time runners waited for it.
+inline std::atomic<std::uint64_t>& PhaseLockHits()
+{
+    static std::atomic<std::uint64_t> hits{0};
+    return hits;
+}
+
+inline std::atomic<std::uint64_t>& PhaseLockWaitUs()
+{
+    static std::atomic<std::uint64_t> waitUs{0};
+    return waitUs;
+}
+
+// The phase lock for a shared registry's code (T4_GUARD_SERIAL, T4_SERIAL): held in the phase, nothing off it. Always
+// the outermost lock: code under it may take the travel, log or DB locks, never the other way round.
 inline std::unique_lock<std::recursive_mutex> SerialInPhase()
 {
     if (!InParallelBotPhase())
         return std::unique_lock<std::recursive_mutex>();
-    return std::unique_lock<std::recursive_mutex>(PhaseSerialLock());
+    PhaseLockHits().fetch_add(1, std::memory_order_relaxed);
+    std::unique_lock<std::recursive_mutex> lock(PhaseSerialLock(), std::try_to_lock);
+    if (!lock.owns_lock())
+    {
+        auto const start = std::chrono::steady_clock::now();
+        lock.lock();
+        PhaseLockWaitUs().fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
+    }
+    return lock;
 }
 
+// The flag on for one turn, off again on any exit.
 struct PhaseScope
 {
     PhaseScope(const char* name, std::uint32_t mapId, std::uint32_t instanceId)
@@ -117,6 +143,9 @@ bool NoteStaticInit(const char* site);
 // process-wide phase lock to the end of the enclosing scope, so two runners never write the same registry at once.
 // Recursive: RemoveBot and the master calls reach the lease manager under it. Off the phase it locks nothing.
 #define T4_GUARD_SERIAL(site)     T4_GUARD(site);     std::unique_lock<std::recursive_mutex> T4_CAT(t4Serial_, __LINE__) = ::TortoiseBots::T4::SerialInPhase()
+// The same lock with no line: a shared registry's reader (wow's review: a find during another runner's insert is
+// undefined behaviour, not just stale).
+#define T4_SERIAL()     std::unique_lock<std::recursive_mutex> T4_CAT(t4Serial_, __LINE__) = ::TortoiseBots::T4::SerialInPhase()
 // Before a function-local static: reports when the first pass through it (its lazy build) is in the phase.
 #define T4_STATIC_INIT(site) \
     static bool const T4_CAT(t4StaticInit_, __LINE__) = ::TortoiseBots::T4::NoteStaticInit(site); \

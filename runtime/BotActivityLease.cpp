@@ -95,6 +95,7 @@ void BotActivityLeaseManager::ReleaseMaster(uint32_t guidLow)
 
 BotActivity BotActivityLeaseManager::GetActivity(uint32_t guidLow) const
 {
+    T4_SERIAL();
     auto it = m_leases.find(guidLow);
     if (it == m_leases.end())
         return BotActivity::Idle;
@@ -103,17 +104,20 @@ BotActivity BotActivityLeaseManager::GetActivity(uint32_t guidLow) const
 
 bool BotActivityLeaseManager::IsIdle(uint32_t guidLow) const
 {
+    T4_SERIAL();
     return GetActivity(guidLow) == BotActivity::Idle;
 }
 
 bool BotActivityLeaseManager::IsAvailableForBackground(uint32_t guidLow) const
 {
+    T4_SERIAL();
     BotActivity activity = GetActivity(guidLow);
     return activity == BotActivity::Idle || activity == BotActivity::Grinding;
 }
 
 uint32_t BotActivityLeaseManager::GetRemainingMs(uint32_t guidLow) const
 {
+    T4_SERIAL();
     auto it = m_leases.find(guidLow);
     if (it == m_leases.end() || !it->second.maxDurationMs)
         return 0;
@@ -126,6 +130,7 @@ uint32_t BotActivityLeaseManager::GetRemainingMs(uint32_t guidLow) const
 void BotActivityLeaseManager::GetActivityCounts(uint32_t& grinding, uint32_t& trading,
     uint32_t& lft, uint32_t& bg, uint32_t& master) const
 {
+    T4_SERIAL();
     grinding = trading = lft = bg = master = 0;
     for (auto const& kv : m_leases)
     {
@@ -144,6 +149,7 @@ void BotActivityLeaseManager::GetActivityCounts(uint32_t& grinding, uint32_t& tr
 
 std::vector<ActivityLeaseInfo> BotActivityLeaseManager::GetActiveLeases() const
 {
+    T4_SERIAL();
     std::vector<ActivityLeaseInfo> leases;
     leases.reserve(m_leases.size());
     for (auto const& kv : m_leases)
