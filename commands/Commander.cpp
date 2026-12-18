@@ -78,6 +78,7 @@
 #include "../runtime/RangedShotLedger.h"
 #include "../host/CreatureForm.h" // ScriptChangedFrom: the entry a script changed a creature away from
 #include "../runtime/SystemRunPolicy.h"
+#include "../runtime/RunResetPolicy.h"
 #include "../runtime/CombatMonitorService.h"
 #include "../runtime/CombatMonitorPolicy.h"
 #include "../runtime/BoundFightPolicy.h"
@@ -11589,6 +11590,29 @@ static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*
 
 // AiPlayerbot.DungeonRunRegroupForceReturn (default 0), read like TravelLinkFloor: no PlayerbotAIConfig member (that
 // header rebuilds most of the module). Read again every 10 s, so a conf reload takes.
+// The reset's settle clock (RunResetPolicy.h, as dungeon-groups.ps1 -StopAll's): the last time a party (by its
+// commander key; a system binding's is its lead bot) was moved: a summon or enter order, or a run tick that gathered
+// or moved bots. World thread.
+static std::unordered_map<uint64, uint32>& RunTransitAt()
+{
+    static std::unordered_map<uint64, uint32> at;
+    return at;
+}
+
+static void NoteRunTransit(uint64 commanderRaw)
+{
+    uint32 const now = WorldTimer::getMSTime();
+    RunTransitAt()[commanderRaw] = now ? now : 1;
+}
+
+static uint32 SinceRunTransitMs(uint64 commanderRaw)
+{
+    auto const it = RunTransitAt().find(commanderRaw);
+    if (it == RunTransitAt().end())
+        return TortoiseBots::RunReset::kNoTransit;
+    return WorldTimer::getMSTimeDiff(it->second, WorldTimer::getMSTime());
+}
+
 // A module switch read like RegroupForceReturnOn (FindConfigEntries, else sConfig; no PlayerbotAIConfig member),
 // cached in the caller's statics and read again every 10 s, so a conf reload takes.
 static bool RunConfSwitchOn(char const* key, uint32& readAt, bool& on)
@@ -14669,6 +14693,10 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         TortoiseBots::DecisionCaptureService::Instance().BeforeTick(commanderRaw, slot.run, facts, dt);
         order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt, TortoiseBots::DungeonRun::RestLinesOf(
             slot.tuning ? *slot.tuning : TortoiseBots::RunTuning()));
+        // The reset's settle clock (RunResetPolicy.h): a tick that gathers or moves bots is a transit.
+        if (slot.run.phase == TortoiseBots::DungeonRun::Phase::Gather || slot.run.strandOn || slot.run.strandDue ||
+            TortoiseBots::RunReset::IsTransitNote(slot.run.note))
+            NoteRunTransit(commanderRaw);
         // The late-turn hold's one line per hold (DungeonRun::LateTurnHold).
         if (slot.run.lateTurnLogDue)
         {
@@ -15736,6 +15764,127 @@ struct PlayerLedStartGuard
     }
 };
 
+// `.bot run system <Lead> reset [plan]` (RunResetPolicy.h, planner Track T3): readies the party for its next run.
+// Refused (RunReset::Decide) while the run goes or is paused, while a bot is being teleported or summoned, or within
+// 30 s of the party's last transit. Then, for each of the five: revived if dead, health and mana filled, combat
+// dropped, repaired, restocked (PlayerbotFactory::RestockCompanion), teleported to the plan's go-back trigger (outside
+// the entrance; a headless bot acks its own teleport); then the plan map's instance binds are removed (each bot's and
+// the group's), so the next `cmd enter near` makes a fresh copy. One "run reset:" line. World thread (a command).
+static bool SystemRunReset(ChatHandler* handler, std::string const& intent, Player* lead, uint64 key,
+    std::string const& planName)
+{
+    using namespace TortoiseBots;
+    RunReset::Facts facts;
+    // A done, stopped or timed-out system run releases its binding, so the party need not be bound: the lead bot's
+    // group must be bots only (no real player: the system binding's L6 rule) and bound by no one else (a commander's
+    // run is not reset under it).
+    Group* const party = lead->GetGroup();
+    RemoteCommander::Binding const* const other = party ? CommanderBindings().FindByGroup(party->GetId()) : nullptr;
+    facts.bound = party && (!other || (other->system && other->commanderGuid == key &&
+        IsSystemBinding(key)));
+    if (party)
+        for (Group::MemberSlot const& member : party->GetMemberSlots())
+            if (!BotManager::Instance().IsBot(member.guid))
+                facts.bound = false;
+    auto const run = DungeonRuns().find(key);
+    if (run != DungeonRuns().end())
+    {
+        facts.runRunning = run->second.run.state == DungeonRun::State::Running;
+        facts.runPaused = run->second.run.state == DungeonRun::State::Paused;
+    }
+    std::vector<Player*> const bots = facts.bound ? CommandedBots(party, lead) : std::vector<Player*>();
+    for (Player* bot : bots)
+        if (bot->IsBeingTeleported() || !bot->IsInWorld() || PlayerConvenience::Instance().IsBusy(bot->GetObjectGuid()))
+            facts.anyMoving = true;
+    facts.sinceTransitMs = SinceRunTransitMs(key);
+    // The plan: named, else the bound run's, else the one plan on the lead bot's map.
+    std::string name = planName;
+    if (name.empty() && run != DungeonRuns().end() && run->second.run.plan)
+        name = run->second.run.plan->name;
+    if (name.empty())
+    {
+        std::vector<std::string> const here = ai::GetDungeonPlans().PlansOnMap(lead->GetMapId());
+        if (here.size() == 1)
+            name = here.front();
+    }
+    ai::DungeonPlan const* const plan = name.empty() ? nullptr : ai::GetDungeonPlans().Find(name);
+    facts.planKnown = plan != nullptr;
+    AreaTriggerTeleport const* const back = plan ? sObjectMgr.GetGoBackTrigger(plan->map) : nullptr;
+    facts.entranceKnown = back != nullptr;
+    RunReset::Refusal const refusal = RunReset::Decide(facts);
+    if (refusal != RunReset::Refusal::None)
+    {
+        SendActionError(handler, intent, RunReset::RefusalCode(refusal),
+            RunReset::RefusalText(refusal, facts.sinceTransitMs).c_str());
+        return true;
+    }
+    RunReset::Done done;
+    done.members = static_cast<uint32>(bots.size());
+    NoteRunTransit(key); // the reset's own teleports
+    for (Player* bot : bots)
+    {
+        if (!bot->IsAlive())
+        {
+            bot->ResurrectPlayer(1.0f);
+            bot->SpawnCorpseBones();
+            ++done.revived;
+        }
+        bot->SetHealth(bot->GetMaxHealth());
+        if (bot->GetPowerType() == POWER_MANA)
+            bot->SetPower(POWER_MANA, bot->GetMaxPower(POWER_MANA));
+        Pet* const pet = bot->GetPet();
+        if (pet && pet->IsAlive() && pet->IsInWorld())
+        {
+            sServerFacade.GetHostileRefManager(pet).deleteReferences();
+            pet->CombatStop();
+        }
+        sServerFacade.GetHostileRefManager(bot).deleteReferences();
+        bot->CombatStop();
+        bot->DurabilityRepairAll(false, 0.0f);
+        ++done.repaired;
+        if (BotManager::Instance().IsControllableBot(bot))
+        {
+            PlayerbotFactory factory(bot, bot->GetLevel());
+            factory.RestockCompanion();
+            ++done.restocked;
+        }
+        bot->GetMotionMaster()->Clear(false);
+        bot->StopMoving();
+        if (!bot->TeleportTo(back->destination))
+            continue;
+        ForgetBotMovePath(bot); // its walk from before the teleport must not hop it back (MinimalMove)
+        if (bot->GetSession() && bot->GetSession()->IsHeadless())
+        {
+            if (bot->IsBeingTeleportedNear())
+                bot->ExecuteTeleportNear();
+            else if (bot->IsBeingTeleportedFar())
+                bot->GetSession()->HandleMoveWorldportAckOpcode();
+        }
+        ++done.teleported;
+    }
+    // The binds go after the teleports: every bot has left the copy it was bound to. A refused teleport keeps them
+    // all, so no bot stands in a copy it is no longer bound to.
+    done.bindsKept = done.teleported < done.members;
+    for (Player* bot : done.bindsKept ? std::vector<Player*>() : bots)
+        if (bot->GetBoundInstance(plan->map))
+        {
+            bot->UnbindInstance(plan->map);
+            ++done.botBinds;
+        }
+    if (Group* group = done.bindsKept ? nullptr : lead->GetGroup())
+        if (group->GetBoundInstance(plan->map))
+        {
+            group->UnbindInstance(plan->map);
+            done.groupBind = true;
+        }
+    std::string const line = RunReset::Line(lead->GetName(), plan->name, back->destination.mapId, back->destination.x,
+        back->destination.y, back->destination.z, done);
+    TB_LOG_BASIC("TortoiseBots: run reset: %s", line.c_str());
+    handler->PSendSysMessage("run reset: %s", line.c_str());
+    SendActionAck(handler, intent, "reset", done.teleported, lead->GetName());
+    return true;
+}
+
 // The GameMaster debug command for a server-owned run (SystemRunPolicy.h, L9):
 // `.bot run system bind [<Bot>...] | cmd <order> | start [plan] [from ...] |
 // pause | resume | skip | stop | status | unbind`, with the lead bot targeted.
@@ -15776,8 +15925,8 @@ static bool HandleSystemRun(ChatHandler* handler, std::string const& argsIn, std
     if (parsed.verb == TortoiseBots::SystemRun::Verb::Invalid)
     {
         SendActionError(handler, intent, "invalid", console
-            ? "Usage: .bot run system <Lead> bind [<Bot>...] / cmd <order> / start [plan] [from ...] / pause / resume / skip / stop / status / unbind"
-            : "Usage: .bot run system bind [<Bot>...] / cmd <order> / start [plan] [from ...] / pause / resume / skip / stop / status / unbind (target the lead bot)");
+            ? "Usage: .bot run system <Lead> bind [<Bot>...] / cmd <order> / start [plan] [from ...] / pause / resume / skip / stop / status / reset [plan] / unbind"
+            : "Usage: .bot run system bind [<Bot>...] / cmd <order> / start [plan] [from ...] / pause / resume / skip / stop / status / reset [plan] / unbind (target the lead bot)");
         return true;
     }
     Player* lead = console ? FindOnlineByName(consoleLead) : ObjectAccessor::FindPlayer(gm->GetSelectionGuid());
@@ -15858,6 +16007,8 @@ static bool HandleSystemRun(ChatHandler* handler, std::string const& argsIn, std
             return true;
         }
         std::string answer;
+        if (TortoiseBots::RunReset::IsTransitOrder(parsed.rest))
+            NoteRunTransit(key); // the reset's settle clock: a summon or enter, sent or refused, may move bots
         if (IssueRunOrder(lead, parsed.rest, answer))
         {
             handler->PSendSysMessage("system run cmd %s: ok", parsed.rest.c_str());
@@ -15868,6 +16019,8 @@ static bool HandleSystemRun(ChatHandler* handler, std::string const& argsIn, std
         SendActionError(handler, intent, "refused", answer.c_str());
         return true;
     }
+    if (parsed.verb == TortoiseBots::SystemRun::Verb::Reset)
+        return SystemRunReset(handler, intent, lead, key, parsed.rest);
     bool boundNow = false;
     if (parsed.rest.compare(0, 5, "start") == 0 && !IsSystemBinding(key))
     {

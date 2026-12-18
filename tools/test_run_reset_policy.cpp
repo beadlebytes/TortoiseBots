@@ -1,0 +1,111 @@
+// `.bot run system <Lead> reset [plan]` (runtime/RunResetPolicy.h, planner Track T3): the refusals in order, the
+// settle clock, the transit words and the one log line.
+#include "../runtime/RunResetPolicy.h"
+
+#include <cstdio>
+#include <cstdlib>
+
+static int checks = 0;
+#define CHECK(cond) do { \
+    ++checks; \
+    if (!(cond)) { \
+        std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        std::exit(1); \
+    } \
+} while (0)
+
+using namespace TortoiseBots::RunReset;
+
+static Facts Ready()
+{
+    Facts f;
+    f.bound = true;
+    f.planKnown = true;
+    f.entranceKnown = true;
+    return f;
+}
+
+static void TestDecide()
+{
+    CHECK(Decide(Ready()) == Refusal::None);
+    Facts f = Ready();
+    f.bound = false;
+    CHECK(Decide(f) == Refusal::NotBound);
+    f = Ready();
+    f.runRunning = true;
+    CHECK(Decide(f) == Refusal::Running);
+    f = Ready();
+    f.runPaused = true;
+    CHECK(Decide(f) == Refusal::Paused);
+    f = Ready();
+    f.anyMoving = true;
+    CHECK(Decide(f) == Refusal::Moving);
+    // The settle clock: under 30 s refused, at 30 s and with no transit ever seen allowed.
+    f = Ready();
+    f.sinceTransitMs = kSettleMs - 1;
+    CHECK(Decide(f) == Refusal::Settling);
+    CHECK(RefusalText(Refusal::Settling, kSettleMs - 1).find("try again in 1 s") != std::string::npos);
+    CHECK(RefusalText(Refusal::Settling, 0).find("try again in 30 s") != std::string::npos);
+    f.sinceTransitMs = kSettleMs;
+    CHECK(Decide(f) == Refusal::None);
+    f.sinceTransitMs = kNoTransit;
+    CHECK(Decide(f) == Refusal::None);
+    f = Ready();
+    f.planKnown = false;
+    CHECK(Decide(f) == Refusal::NoPlan);
+    f = Ready();
+    f.entranceKnown = false;
+    CHECK(Decide(f) == Refusal::NoEntrance);
+    // Safety first: a moving party is refused before the plan is even looked at.
+    Facts busy;
+    busy.bound = true;
+    busy.anyMoving = true;
+    CHECK(Decide(busy) == Refusal::Moving);
+    CHECK(std::string(RefusalCode(Refusal::Settling)) == "settling");
+}
+
+static void TestTransitWords()
+{
+    CHECK(IsTransitNote("summon Bob: portal up"));
+    CHECK(IsTransitNote("the lead bot is teleported to a safe point"));
+    CHECK(IsTransitNote("regroup: waiting for 2"));
+    CHECK(IsTransitNote("Ana revived"));
+    CHECK(IsTransitNote("rescue due"));
+    CHECK(!IsTransitNote("pull 3: Defias Pirate"));
+    CHECK(IsTransitOrder("summon Bob"));
+    CHECK(IsTransitOrder("ENTER near"));
+    CHECK(!IsTransitOrder("follow"));
+    CHECK(!IsTransitOrder("summoner"));
+}
+
+static void TestLine()
+{
+    Done d;
+    d.members = 5;
+    d.revived = 2;
+    d.repaired = 5;
+    d.restocked = 5;
+    d.teleported = 5;
+    d.botBinds = 5;
+    d.groupBind = true;
+    std::string const line = Line("Tanky", "deadmines", 0, -11208.0f, 1672.0f, 24.6f, d);
+    CHECK(line == "party of Tanky (deadmines): 5 bots, revived 2, repaired 5, restocked 5, teleported 5/5 to the "
+        "entrance (map 0 -11208.0 1672.0 24.6), instance binds removed: 5 bots, group yes; ready for cmd enter near "
+        "and start");
+    d.teleported = 4;
+    d.bindsKept = true;
+    d.botBinds = 0;
+    d.groupBind = false;
+    CHECK(Line("Tanky", "deadmines", 0, 0, 0, 0, d).find("teleported 4/5") != std::string::npos);
+    CHECK(Line("Tanky", "deadmines", 0, 0, 0, 0, d).find("instance binds kept (a teleport was refused): reset again") !=
+        std::string::npos);
+}
+
+int main()
+{
+    TestDecide();
+    TestTransitWords();
+    TestLine();
+    std::printf("test_run_reset_policy: ok (%d checks)\n", checks);
+    return 0;
+}

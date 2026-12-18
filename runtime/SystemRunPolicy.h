@@ -282,6 +282,7 @@ enum class Verb : uint8_t
     Unbind,
     Cmd,
     Forward,
+    Reset, // `reset [plan]` (RunResetPolicy.h): rest is the plan name or empty
 };
 
 struct Args
@@ -343,6 +344,14 @@ inline Args ParseArgs(std::string const& text)
         if (rest.empty())
             return out;
         out.verb = Verb::Cmd;
+        out.rest = rest;
+        return out;
+    }
+    if (verb == "reset")
+    {
+        if (rest.find_first_of(" \t") != std::string::npos)
+            return out;
+        out.verb = Verb::Reset;
         out.rest = rest;
         return out;
     }

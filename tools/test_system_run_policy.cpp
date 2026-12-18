@@ -151,6 +151,9 @@ static void TestParseArgs()
     CHECK(ParseArgs("unbind").verb == Verb::Unbind && ParseArgs("unbind x").verb == Verb::Invalid);
     CHECK(ParseArgs("cmd enter near").verb == Verb::Cmd && ParseArgs("cmd enter near").rest == "enter near");
     CHECK(ParseArgs("cmd").verb == Verb::Invalid);
+    CHECK(ParseArgs("reset").verb == Verb::Reset && ParseArgs("reset").rest.empty());
+    CHECK(ParseArgs("RESET deadmines").verb == Verb::Reset && ParseArgs("RESET deadmines").rest == "deadmines");
+    CHECK(ParseArgs("reset deadmines now").verb == Verb::Invalid);
     CHECK(ParseArgs("start rfc").verb == Verb::Forward && ParseArgs("start rfc").rest == "start rfc");
     CHECK(ParseArgs("start").rest == "start");
     for (char const* v : {"pause", "resume", "skip", "stop", "status"})
