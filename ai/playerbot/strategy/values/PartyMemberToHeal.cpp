@@ -170,7 +170,59 @@ bool ai::AnotherHealerCoversAlly(PlayerbotAI* ai, Unit* ally, float maxDistance)
     return false;
 }
 
+// AiPlayerbot.HealPickPerTurn (default 0; T4c, R113 BOTPROF: "heal pick in group" 14% of bot self time, 6.7M picks at
+// 56 us). The value's check interval 1 recalculates on every read, and a healer's turn reads it from a dozen heal
+// triggers, their actions' checks and the cast: the same pick, worked out again each time. With the switch on the
+// first read of a bot turn picks, and the turn's later reads get that pick back while it still passes Check (alive,
+// in the world, on the map, friendly, in heal search range); nobody to heal stays nobody for the turn. The next turn
+// picks afresh, so incoming heals and damage are read again within one turn as before. Not on Naxxramas (533): the
+// Patchwerk healers Set this value inside their own action. Read once at the first pick (FindConfigEntries, then
+// mangosd.conf); a change needs a restart.
+static bool HealPickPerTurnOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("HealPickPerTurn"))
+            if (entry.first == "AiPlayerbot.HealPickPerTurn")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.HealPickPerTurn", "0");
+        bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
+        sLog.outString("TortoiseBots: heal pick per turn: %s (AiPlayerbot.HealPickPerTurn)", read ? "on" : "off");
+        return read;
+    }();
+    return on;
+}
+
 Unit* PartyMemberToHeal::Calculate()
+{
+    if (!HealPickPerTurnOn() || bot->GetMapId() == 533)
+        return CalculatePick();
+    uint32 const turn = ai->UpdateTick();
+    if (m_turnMemoSet && m_turnMemoTick == turn)
+    {
+        static uint16_t profReuseSlot = 0;
+        if (m_turnMemoGuid.IsEmpty())
+        {
+            ai::turnprof::SectionScope profReuse(profReuseSlot, "count heal pick reused this turn");
+            return nullptr;
+        }
+        if (Unit* const kept = ai->GetUnit(m_turnMemoGuid))
+            if (Check(kept))
+            {
+                ai::turnprof::SectionScope profReuse(profReuseSlot, "count heal pick reused this turn");
+                return kept;
+            }
+    }
+    Unit* const pick = CalculatePick();
+    m_turnMemoSet = true;
+    m_turnMemoTick = turn;
+    m_turnMemoGuid = pick ? pick->GetObjectGuid() : ObjectGuid();
+    return pick;
+}
+
+Unit* PartyMemberToHeal::CalculatePick()
 {
     // Turn profile only: where this value's time goes. Its share of bot time rose from 0.4% to
     // 4.4% over one day's runs with no change here, so the lines say who pays: a bot in a group,

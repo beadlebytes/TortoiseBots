@@ -20,6 +20,13 @@ namespace ai
 
     private:
         std::vector<Player*> GetPartyMembers();
+        // The pick itself (Calculate serves it once per bot turn with AiPlayerbot.HealPickPerTurn).
+        Unit* CalculatePick();
+        // AiPlayerbot.HealPickPerTurn: this bot's pick for its turn m_turnMemoTick (PlayerbotAI::UpdateTick).
+        // Per bot (the value is the bot's own), so parallel turns never share it.
+        bool m_turnMemoSet = false;
+        uint32 m_turnMemoTick = 0;
+        ObjectGuid m_turnMemoGuid;
 	};
 
     // The group's tank jobs in one order (RaidTankRolePolicy.h): raid Main
