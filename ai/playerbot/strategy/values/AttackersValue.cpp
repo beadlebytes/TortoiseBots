@@ -1,6 +1,7 @@
 
 #include "playerbot/playerbot.h"
 #include "AttackersValue.h"
+#include "playerbot/TurnProfile.h"
 #include "PossibleTargetsValue.h"
 #include "EnemyPlayerValue.h"
 #include "WorldPvpSeekChecks.h"
@@ -56,6 +57,10 @@ std::list<ObjectGuid> AttackersValue::Calculate()
         getOne = atoi(qualifier.c_str()) != 0;
     }
 
+    // Turn profile (T4c, R113: "attackers" 8% of bot self time, 1.6M at 137 us, already cached 1 s per bot and shared
+    // within 10 yd): which part pays. Empty-cost sections when the profile is off.
+    static uint16_t profShareSlot = 0;
+    ai::turnprof::SectionScope profShare(profShareSlot, "attackers share copy");
     if (sPlayerbotAIConfig.shareTargets)
     {
         // Try to get the value from nearby friendly bots.
@@ -154,7 +159,11 @@ std::list<ObjectGuid> AttackersValue::Calculate()
     std::set<ObjectGuid> invalidTargets;
 
     // Add the targets of the bot
-    AddTargetsOf(bot, targets, invalidTargets, getOne);
+    {
+        static uint16_t profOwnSlot = 0;
+        ai::turnprof::SectionScope profOwn(profOwnSlot, "attackers own scan");
+        AddTargetsOf(bot, targets, invalidTargets, getOne);
+    }
 
     // Don't check for group member targets if we only need one
     if (targets.empty() || !getOne)
@@ -163,6 +172,8 @@ std::list<ObjectGuid> AttackersValue::Calculate()
         Group* group = bot->GetGroup();
         if (group && !bot->InBattleGround())
         {
+            static uint16_t profGroupSlot = 0;
+            ai::turnprof::SectionScope profGroup(profGroupSlot, "attackers group scan");
             AddTargetsOf(group, targets, invalidTargets, getOne);
         }
 
@@ -328,6 +339,11 @@ void AttackersValue::AddTargetsOf(Player* player, std::set<Unit*>& targets, std:
         }
 
         // Filter the units that are valid
+        static uint16_t profValidateSlot = 0;
+        static uint16_t profUnitsSlot = 0;
+        ai::turnprof::SectionScope profValidate(profValidateSlot, "attackers validate");
+        if (ai::turnprof::Active())
+            ai::turnprof::AddCount(profUnitsSlot, "count attackers units to validate", units.size());
         for (Unit* unit : units)
         {
             if (!ai->IsSafe(unit))
