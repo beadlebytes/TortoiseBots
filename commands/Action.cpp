@@ -1047,6 +1047,27 @@ bool RunPullOrder(ChatHandler* handler, BotCommandContext const& context, Player
             startFacts = readStart();
         }
         bool started = ai::PullWalkStarted(startFacts);
+        // A cast the tank began inside this order's own steps (a seal, a buff from its decision) holds the walk:
+        // cut it and try the walk once more (Deadmines 2026-12-17 G3: "casting 1", refused unreachable, and the
+        // step cleared with the miner alive).
+        bool const castHeld = !started && executor->IsNonMeleeSpellCasted(false);
+        if (castHeld)
+        {
+            executor->InterruptNonMeleeSpells(false);
+            ExecuteQuietAction(ai, "reach pull", ai::Event(intent, "", requester));
+            startFacts = readStart();
+            started = ai::PullWalkStarted(startFacts);
+        }
+
+        if (!started && executor->IsNonMeleeSpellCasted(false))
+        {
+            // Still casting after the cut (a cast that cannot be interrupted): tank-casting, which the run sends again.
+            sLog.outString("TortoiseBots: pullback refused tank-casting for %s on %s: still casting after the interrupt",
+                executor->GetName(), pullTarget ? pullTarget->GetName() : "-");
+            ExecuteQuietAction(ai, "pull end", ai::Event(intent, "", requester));
+            SendActionError(handler, reportIntent, "tank-casting", "The tank was casting and could not start moving for the pull.");
+            return true;
+        }
 
         if (!started)
         {

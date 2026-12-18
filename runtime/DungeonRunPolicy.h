@@ -113,6 +113,7 @@ constexpr std::uint32_t kHeldSummonTries = 3;     // a held bot's summon refused
 // (kSummonArrivalTimeoutMs, both in behavior/PlayerConvenience.cpp) plus a margin; past it a pending mark counts
 // as a failed try.
 constexpr std::uint64_t kHeldSummonExpiryMs = 15000;
+constexpr std::uint32_t kPullBusyRetries = 3;      // a pull refused `tank-casting` is sent again this often a step
 constexpr std::uint32_t kWalkBackRetries = 3;     // a walk-back point refused for a passing reason is sent again this often
 constexpr float kArriveYd = 3.0f;                 // a walk is done this close to its point
 constexpr float kStalledArriveYd = 6.0f;          // ... or this close once it stopped gaining ground (a point
@@ -2468,6 +2469,7 @@ struct Run
     bool joinerReported = false;   // the pull's line carries its joiner report (once)
     bool joinerReportDue = false;  // the window closed: the report goes on this tick's note (Tick's end)
     std::uint32_t walkBackPulls = 0; // pulls on the way of the walk back (not counted in `pulls`)
+    std::uint32_t pullBusyRetries = 0; // pulls refused `tank-casting` this step, sent again (kPullBusyRetries)
     // Run-wide (kept across steps).
     std::unordered_set<std::uint64_t> unreachable;   // units given up on: never pulled again this run
     // Units that never came (PLAN-ZF-NOFIGHT; Zul'Farrak r3/r6, the island
@@ -3823,6 +3825,7 @@ inline void ResetStep(Run& r)
     r.joinerReported = false;
     r.joinerReportDue = false;
     r.walkBackPulls = 0;
+    r.pullBusyRetries = 0;
     r.gatherOrder.clear();
     r.gatherRefusals = 0;
     r.gatherWaived = false;
@@ -8213,6 +8216,20 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         r.bodyPullOrder.clear();
         EnterPhase(r, Phase::Begin);
         r.note = "pull refused (" + answer + "): that unit is left out";
+        return;
+    }
+
+    // A pull refused `tank-casting` (the tank was mid-cast and could not start its walk: Deadmines 2026-12-17 G3 step
+    // 2, where the same refusal read `unreachable` and the step cleared with the miner alive, to join step 3's fight):
+    // the pull goes out again from the step's start, kPullBusyRetries times a step; past that it pauses as before.
+    // `busy` (a pull already under way) still pauses (TestRefusedPullOnlyForInvalidTarget).
+    if ((rangedPullOrder || bodyPullOrder) && answer.compare(0, 13, "tank-casting:") == 0 &&
+        r.pullBusyRetries < kPullBusyRetries)
+    {
+        ++r.pullBusyRetries;
+        EnterPhase(r, Phase::Begin);
+        r.note = "pull refused (" + answer + "): sent again (" + std::to_string(r.pullBusyRetries) + " of " +
+            std::to_string(kPullBusyRetries) + ")";
         return;
     }
 

@@ -7603,6 +7603,21 @@ static void TestRefusedPullOnlyForInvalidTarget()
     Run i = Start(&plan);
     OrderRefused(i, "pullback 7", "invalid-target: The group cannot attack that target.");
     CHECK(i.state == State::Running && i.unreachable.count(7) && i.note.find("left out") != std::string::npos);
+    // A tank mid-cast (Deadmines 2026-12-17 G3 step 2): sent again kPullBusyRetries times a step, never left out;
+    // then the pause as before. The count starts over at the next step.
+    Run c = Start(&plan);
+    for (std::uint32_t k = 1; k <= kPullBusyRetries; ++k)
+    {
+        OrderRefused(c, "pullback 7", "tank-casting: The tank was casting and could not start moving for the pull.");
+        CHECK(c.state == State::Running && !c.unreachable.count(7) && c.pullBusyRetries == k &&
+            c.note.find("sent again") != std::string::npos);
+    }
+    OrderRefused(c, "pullback 7", "tank-casting: The tank was casting and could not start moving for the pull.");
+    CHECK(c.state == State::Paused && !c.unreachable.count(7));
+    Run n = Start(&plan);
+    n.pullBusyRetries = 2;
+    ResetStep(n);
+    CHECK(n.pullBusyRetries == 0);
 }
 
 // Codex on #1001: the dead lead bot already released to the graveyard map;
