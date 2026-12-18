@@ -31,7 +31,8 @@ char const* const kMakeUsage =
     "Usage: .bot make <count> [faction=alliance|horde] [race=<race>] [class=<class>] [role=tank|healer|dps] "
     "[spec=<word>] [gender=male|female] [level=N|N-M] [spread] [gear=green|blue|purple | ilvl=N | tier=N] "
     "[zone=<zone id> | at=<map>,<x>,<y>,<z> | near=<player>] [names=mixed|rp|compound|fun] [login|create] "
-    "[seed=N] [park] [dry]  |  .bot make status  |  .bot make stop  |  .bot make remove <name> [name...]";
+    "[seed=N] [park] [dry]  |  .bot make status  |  .bot make stop  |  .bot make remove <name> [name...]  |  "
+    ".bot make login <name>[,<name>...] [park]";
 constexpr uint32_t kDryLinesShown = 50;
 
 // `.bot make remove <name> [name...]` (WOW Desktop 2026-12-18: the training driver's replaced groups piled up in the
@@ -120,6 +121,37 @@ bool HandleMake(ChatHandler* handler, char const* args)
     if (lower == "status")
     {
         handler->PSendSysMessage("%s", service.Status().c_str());
+        return true;
+    }
+    if (lower.compare(0, 6, "login ") == 0 || lower == "login")
+    {
+        // T7: offline pool bots back in by name (after a restart), where they logged out. One "make login:" line per
+        // name to the server log (the driver reads only that).
+        std::vector<std::string> names;
+        bool park = false;
+        std::string const error = BotOrder::ParseLoginList(text.size() > 5 ? text.substr(5) : std::string(), names, park);
+        if (!error.empty())
+        {
+            handler->PSendSysMessage("Bot make login: %s.", error.c_str());
+            return true;
+        }
+        uint32_t started = 0;
+        for (std::string const& name : names)
+        {
+            std::string const why = service.Relogin(name, park);
+            if (why.empty())
+            {
+                ++started;
+                sLog.outString("TortoiseBots: make login: %s login started%s", name.c_str(), park ? ", parked" : "");
+            }
+            else
+            {
+                sLog.outString("TortoiseBots: make login: %s refused (%s)", name.c_str(), why.c_str());
+                handler->PSendSysMessage("Bot make login: %s refused (%s).", name.c_str(), why.c_str());
+            }
+        }
+        handler->PSendSysMessage("Bot make login: %u of %u started; \"make login: <name> logged in\" follows in the "
+            "server log.", started, uint32(names.size()));
         return true;
     }
     if (lower.compare(0, 7, "remove ") == 0 || lower == "remove")

@@ -40,6 +40,10 @@ public:
     void Stop();
     std::string Status() const;
     void Update(uint32_t diff);
+    // `.bot make login` (T7): logs an offline pool bot back in by name, where it logged out (its party and instance
+    // binds are the core's). Empty: the login started ("make login: <name> logged in" follows once it is in the
+    // world); else the reason it was refused. `park`: parked once registered (BotManager::ParkBot).
+    std::string Relogin(std::string const& name, bool park);
 
 private:
     enum class Step : uint8_t { Queued, WaitWorld, WaitPlace, WaitFinish, Done, Failed };
@@ -65,6 +69,16 @@ private:
     void Finish(Entry& e, class Player* bot, bool timedOut = false);
     void Fail(Entry& e, std::string const& why);
     void Report() const;
+
+    // Logins `.bot make login` started, watched until the bot is in the world (kStepTimeoutMs at most).
+    struct Relog
+    {
+        ObjectGuid guid;
+        std::string name;
+        uint32_t ms = 0;
+    };
+    std::vector<Relog> m_relogs;
+    void UpdateRelogs(uint32_t diff);
 
     BotOrder::Request m_request;
     std::vector<Entry> m_entries;

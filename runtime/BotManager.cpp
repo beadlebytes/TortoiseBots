@@ -310,6 +310,12 @@ uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
 }
 } // namespace
 
+bool BotManager::IsParked(ObjectGuid guid) const
+{
+    uint32_t key = 0;
+    return BotRegistryKey(guid.GetRawValue(), key) && m_parked.count(key);
+}
+
 void BotManager::ParkBot(ObjectGuid guid)
 {
     uint32_t key = 0;
@@ -3191,8 +3197,10 @@ void BotManager::UpdateBots(uint32_t diff)
     for (auto it = m_parked.begin(); it != m_parked.end();)
     {
         auto const bot = m_bots.find(it->first);
-        bool const gone = bot == m_bots.end() || bot->second.record.lifecycle != BotLifecycle::InWorld;
-        if (gone || IsPlayerOwnedBot(ClassifyBot(bot->second)))
+        // A bot still logging in (`.bot make login ... park`: parked as it is registered) keeps its park.
+        bool const gone = bot == m_bots.end() || bot->second.record.lifecycle == BotLifecycle::Removing;
+        bool const inWorld = !gone && bot->second.record.lifecycle == BotLifecycle::InWorld;
+        if (gone || (inWorld && IsPlayerOwnedBot(ClassifyBot(bot->second))))
         {
             sLog.outString("TortoiseBots: make park: %s released (%s) after %u s, %u passes held",
                 it->second.name.c_str(), gone ? "gone" : "owned",

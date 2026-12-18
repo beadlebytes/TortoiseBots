@@ -5,6 +5,10 @@
 #include "HireProvisionService.h"
 #include "PlayerbotAIStorage.h"
 #include "RandomBotService.h"
+#include "RandomBotAccountRegistry.h"
+#include "AhBotSellerAccount.h"
+#include "ClaimLifecycle.h"
+#include "ObjectMgr.h"
 #include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/PlayerbotAIConfig.h"
 #include "../ai/playerbot/PlayerbotFactory.h"
@@ -98,8 +102,73 @@ std::string BotOrderService::Status() const
         " failed, of " + std::to_string(m_entries.size()) + " (seed " + std::to_string(m_seed) + ").";
 }
 
+std::string BotOrderService::Relogin(std::string const& name, bool park)
+{
+    std::string fixed = name;
+    if (fixed.empty() || !normalizePlayerName(fixed))
+        return "not a character name";
+    ObjectGuid const guid = sObjectMgr.GetPlayerGuidByName(fixed);
+    if (guid.IsEmpty())
+        return "no such character";
+    uint32_t const guidLow = guid.GetCounter();
+    if (sObjectAccessor.FindPlayerNotInWorld(guid) || BotManager::Instance().IsBot(guid))
+        return "already online";
+    for (Relog const& r : m_relogs)
+        if (r.guid == guid)
+            return "its login is under way";
+    // Only the module's own pool characters: never a player's, a guild's claimed bot or the auction seller.
+    uint32_t const accountId = sObjectMgr.GetPlayerAccountIdByGUID(guid);
+    if (!accountId || !RandomBotAccountRegistry::Instance().IsRegistered(accountId))
+        return "not a pool bot (its account is not a pool account)";
+    if (AhBotSellerAccount::Instance().IsSellerGuid(guidLow))
+        return "the auction seller";
+    if (ClaimLifecycle::Instance().IsClaimed(guidLow))
+        return "a guild's claimed bot";
+    // As the make order's own logins (CreateNext): a pool bot holds the Grinding lease.
+    if (!BotActivityLeaseManager::Instance().TryAcquire(guidLow, BotActivity::Grinding, 0))
+        return "its activity lease is taken";
+    if (!BotManager::Instance().AddRandomBot(accountId, guid))
+    {
+        BotActivityLeaseManager::Instance().Release(guidLow, BotActivity::Grinding);
+        return "the login could not start";
+    }
+    if (park)
+        BotManager::Instance().ParkBot(guid);
+    m_relogs.push_back(Relog{guid, fixed, 0});
+    return std::string();
+}
+
+void BotOrderService::UpdateRelogs(uint32_t diff)
+{
+    for (auto it = m_relogs.begin(); it != m_relogs.end();)
+    {
+        it->ms += diff;
+        Player* const bot = sObjectAccessor.FindPlayer(it->guid);
+        if (bot && bot->IsInWorld() && !bot->IsBeingTeleported() && PlayerbotAIStorage::Instance().GetAI(bot))
+        {
+            Group const* const group = bot->GetGroup();
+            sLog.outString("TortoiseBots: make login: %s logged in at %.1f %.1f %.1f map %u instance %u%s%s",
+                it->name.c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId(),
+                bot->GetInstanceId(), group ? ", in its party" : ", no party",
+                BotManager::Instance().IsParked(it->guid) ? ", parked" : "");
+            it = m_relogs.erase(it);
+            continue;
+        }
+        if (it->ms >= kStepTimeoutMs)
+        {
+            sLog.outString("TortoiseBots: make login: %s refused (it never came into the world in %u s)",
+                it->name.c_str(), kStepTimeoutMs / 1000);
+            it = m_relogs.erase(it);
+            continue;
+        }
+        ++it;
+    }
+}
+
 void BotOrderService::Update(uint32_t diff)
 {
+    if (!m_relogs.empty())
+        UpdateRelogs(diff);
     if (!m_running)
         return;
     m_createMs += diff;

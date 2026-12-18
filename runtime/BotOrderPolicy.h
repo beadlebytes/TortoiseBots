@@ -21,6 +21,7 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <algorithm>
 
 namespace TortoiseBots
 {
@@ -480,6 +481,50 @@ inline char const* RaceName(uint8_t race)
 }
 
 // One line of the dry run or the made-bot log: "level 22 female troll mage, Frost (DPS)".
+// `.bot make login <name>[,<name>...] [park]` (T7, resuming runs after a restart): the names, split on commas and
+// spaces, and the park flag (park, park=1, park=0). Empty: fine; else the reason.
+inline std::string ParseLoginList(std::string const& text, std::vector<std::string>& names, bool& park)
+{
+    names.clear();
+    park = false;
+    std::string token;
+    auto flush = [&]() -> std::string
+    {
+        if (token.empty())
+            return std::string();
+        std::string const lower = Lower(token);
+        if (lower == "park" || lower == "park=1" || lower == "park=on" || lower == "park=yes")
+            park = true;
+        else if (lower == "park=0" || lower == "park=off" || lower == "park=no")
+            park = false;
+        else if (lower.compare(0, 5, "park=") == 0)
+            return "park is 1 or 0";
+        else if (token.find('=') != std::string::npos)
+            return "unknown switch \"" + token + "\" (login takes names and park)";
+        else if (std::find(names.begin(), names.end(), token) == names.end())
+            names.push_back(token);
+        token.clear();
+        return std::string();
+    };
+    for (char c : text)
+    {
+        if (c == ',' || c == ' ' || c == '\t')
+        {
+            std::string const error = flush();
+            if (!error.empty())
+                return error;
+            continue;
+        }
+        token += c;
+    }
+    std::string const error = flush();
+    if (!error.empty())
+        return error;
+    if (names.empty())
+        return "give one or more names, for example .bot make login Aldric,Brena park";
+    return std::string();
+}
+
 inline std::string Describe(Pick const& p)
 {
     uint32_t count = 0;

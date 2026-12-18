@@ -136,6 +136,7 @@ public:
     // `.bot make ... park` (BotParkPolicy.h): the bot gets no AI turn until it is bound (a group or a run), at most
     // BotPark::kParkMaxMs, except in a fight, dead or teleporting. World thread.
     void ParkBot(ObjectGuid guid);
+    bool IsParked(ObjectGuid guid) const;
     void ReleaseToClient(Player* player);
     void Shutdown();
 

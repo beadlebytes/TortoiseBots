@@ -196,8 +196,27 @@ static void TestParkOption()
     CHECK(Parse("5 park=maybe", f) == "park is 1 or 0");
 }
 
+// T7: `.bot make login <names> [park]`.
+static void TestLoginList()
+{
+    std::vector<std::string> names;
+    bool park = true;
+    CHECK(ParseLoginList("Aldric,Brena", names, park).empty() && names.size() == 2 && names[0] == "Aldric" &&
+        names[1] == "Brena" && !park);
+    CHECK(ParseLoginList("Aldric, Brena  Cyra park", names, park).empty() && names.size() == 3 && park);
+    CHECK(ParseLoginList("park=1 Aldric,Aldric", names, park).empty() && names.size() == 1 && park);
+    CHECK(ParseLoginList("Aldric park=0", names, park).empty() && !park);
+    CHECK(ParseLoginList("", names, park) == "give one or more names, for example .bot make login Aldric,Brena park");
+    CHECK(ParseLoginList("park", names, park) ==
+        "give one or more names, for example .bot make login Aldric,Brena park");
+    CHECK(ParseLoginList("Aldric park=maybe", names, park) == "park is 1 or 0");
+    CHECK(ParseLoginList("Aldric level=5", names, park) ==
+        "unknown switch \"level=5\" (login takes names and park)");
+}
+
 int main()
 {
+    TestLoginList();
     TestParkOption();
     TestParse();
     TestDrawRespectsSwitches();
