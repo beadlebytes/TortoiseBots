@@ -2872,6 +2872,16 @@ AiPlayerbot.DungeonRunLosPull = 0
 # 0 - off (Default)
 # AiPlayerbot.DungeonRunHopPullFallback = 0
 
+# Segment training's proof (log only): when a run enters a boss row, or the row a
+# partway start began at, one line "run audit at N/M <kind>: objects <entry>@<spawn>=
+# <state> ...; data <type>=<value> ...; before: rows A/T alive (...), route A/T alive
+# (...)": the plan's door and object states (0 closed, 1 open, 2 alternative, u: not
+# loaded), the instance data, and the spawns of the steps before it still alive (the
+# pull and boss rows' own, and hostiles within 20 yd of the route). A real run and
+# a cleared start must read the same. Read at load.
+# 0 - off (Default)
+# AiPlayerbot.DungeonRunStepAudit = 0
+
 # A system run's lead bot gets the tank role back at bind when it has no forced
 # role, does not read as a tank now, and its talent tree reads tank. The role is memory only, so a bot logged
 # back in (.bot make login) lost it, and a feral druid played Cat and read as DPS

@@ -9,6 +9,7 @@
 #include "../runtime/BotActivityLease.h"
 #include "../runtime/RunReleaseHold.h"
 #include "../runtime/DecisionCapture.h"
+#include "../runtime/SegmentClearPolicy.h"
 #include "../runtime/PeelReactionPolicy.h"
 #include "../runtime/HireLifecycle.h"
 #include "../runtime/ClaimLifecycle.h"
@@ -287,6 +288,8 @@ struct DungeonRunSlot
     std::shared_ptr<const TortoiseBots::RunTuning> tuning;
     TortoiseBots::RunAutoResume::State autoResume; // AiPlayerbot.DungeonRunAutoResume, per run (a start makes a fresh slot)
     uint32 genomeId = 0;
+    // AiPlayerbot.DungeonRunStepAudit: the step the audit last looked at (a line per boss row or partway start entered).
+    std::size_t auditStep = static_cast<std::size_t>(-1);
     std::map<uint64, uint32> petAwayMs; // RunPetLeash: each party pet's time away from its owner (by the pet's guid)
     uint32 petLeashMs = 0;              // the last leash tick (WorldTimer ms; 0: none yet)
     int taskReply = 0;        // its task's answer since then: 0 none, 1 ACK, 2 ERR
@@ -10382,6 +10385,131 @@ std::vector<uint32> const& BossSpawnLowGuids(uint32 mapId, uint32 entry)
     return rows;
 }
 
+// S2 segment training (SegmentClearPolicy.h): every creature and game object spawn row of a map, read once per map
+// from the spawn tables (O(rows)) and kept for the server's life, like BossSpawnLowGuids. A creature is hostile when
+// its template's faction is hostile or neutral to players.
+struct SegmentGoSpawn
+{
+    uint32 low = 0;
+    uint32 entry = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    int dbState = -1; // the row's state, as the plan's wait_object values (0 ready, 1 active, 2 alternative)
+};
+struct SegmentMapSpawns
+{
+    std::vector<TortoiseBots::SegmentClear::Spawn> creatures;
+    std::vector<SegmentGoSpawn> objects;
+};
+
+static int SegmentGoState(GOState state)
+{
+    return state == GO_STATE_READY ? 0 : state == GO_STATE_ACTIVE ? 1 : 2;
+}
+
+static SegmentMapSpawns const& SegmentSpawnsOn(uint32 mapId)
+{
+    static std::mutex lock;
+    static std::unordered_map<uint32, SegmentMapSpawns> cache;
+    std::lock_guard<std::mutex> guard(lock);
+    auto it = cache.find(mapId);
+    if (it != cache.end())
+        return it->second;
+    SegmentMapSpawns& spawns = cache[mapId];
+    auto creatures = [&](CreatureDataPair const& pair) -> bool
+    {
+        CreatureData const& data = pair.second;
+        if (data.position.mapId != mapId || !data.creature_id[0])
+            return false;
+        TortoiseBots::SegmentClear::Spawn s;
+        s.low = pair.first;
+        s.entry = data.creature_id[0];
+        s.x = data.position.x;
+        s.y = data.position.y;
+        s.z = data.position.z;
+        if (CreatureInfo const* info = sObjectMgr.GetCreatureTemplate(s.entry))
+            if (FactionTemplateEntry const* faction = sFactionTemplateStore.LookupEntry(info->faction))
+                s.hostile = faction->IsHostileToPlayers() || faction->IsNeutralToAll();
+        spawns.creatures.push_back(s);
+        return false;
+    };
+    sObjectMgr.DoCreatureData(creatures);
+    auto objects = [&](GameObjectDataPair const& pair) -> bool
+    {
+        GameObjectData const& data = pair.second;
+        if (data.position.mapId != mapId)
+            return false;
+        spawns.objects.push_back(SegmentGoSpawn{pair.first, data.id, data.position.x, data.position.y,
+            data.position.z, SegmentGoState(data.go_state)});
+        return false;
+    };
+    sObjectMgr.DoGOData(objects);
+    return spawns;
+}
+
+// AiPlayerbot.DungeonRunStepAudit (S2's proof, log only; default 0): when a run enters a boss row, or the row a partway
+// start began at, one line: the plan's object rows' spawns and their states, the instance data (types 0-9 that are
+// not 0), and the spawns of the rows before it (SegmentClear::OwnBefore) still alive. A spawn whose grid is not loaded
+// is alive unless the instance holds a respawn time for it; an object there reads 'u' with its row's state.
+static bool StepAuditOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunStepAudit"))
+            if (entry.first == "AiPlayerbot.DungeonRunStepAudit")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunStepAudit", "0");
+        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.DungeonRunStepAudit: %s", v ? "on" : "off");
+        return v;
+    }();
+    return on;
+}
+
+static std::string StepAuditLine(Player* lead, ai::DungeonPlan const& plan, std::size_t step)
+{
+    namespace SC = TortoiseBots::SegmentClear;
+    Map* const map = lead->FindMap();
+    if (!map || step >= plan.steps.size())
+        return std::string();
+    SegmentMapSpawns const& spawns = SegmentSpawnsOn(map->GetId());
+    std::vector<SC::Owned> const owned = SC::OwnBefore(plan.steps, step, spawns.creatures);
+    MapPersistentState* const persistent = map->GetPersistentState();
+    time_t const now = time(nullptr);
+    std::vector<bool> alive;
+    alive.reserve(owned.size());
+    for (SC::Owned const& o : owned)
+    {
+        SC::Spawn const& s = spawns.creatures[o.spawn];
+        if (Creature* const c = map->GetCreature(::ObjectGuid(HIGHGUID_UNIT, s.entry, s.low)))
+            alive.push_back(c->IsAlive());
+        else
+            alive.push_back(!persistent || persistent->GetCreatureRespawnTime(s.low) <= now);
+    }
+    std::vector<SC::ObjectRead> objects;
+    for (std::size_t row : SC::ObjectRows(plan.steps))
+    {
+        ai::PlanStep const& s = plan.steps[row];
+        for (SegmentGoSpawn const& go : spawns.objects)
+        {
+            if (go.entry != s.entry || ai::PlanDistance(go.x, go.y, go.z, s.x, s.y, s.z) > SC::kObjectYd)
+                continue;
+            SC::ObjectRead read{go.entry, go.low, -1, go.dbState};
+            if (GameObject* const g = map->GetGameObject(::ObjectGuid(HIGHGUID_GAMEOBJECT, go.entry, go.low)))
+                read.state = SegmentGoState(g->GetGoState());
+            objects.push_back(read);
+        }
+    }
+    std::vector<std::pair<uint32, uint32>> data;
+    if (InstanceData* const instance = map->GetInstanceData())
+        for (uint32 type = 0; type < 10; ++type)
+            if (uint32 const value = instance->GetData(type))
+                data.emplace_back(type, value);
+    return SC::AuditLine(step, plan.steps.size(), ai::PlanStepRowKindName(plan.steps[step]), objects, data,
+        spawns.creatures, owned, alive);
+}
+
 // Read-only access to the core's per-event creature spawn lists (GameEventMgr::mGameEventCreatureGuids, protected):
 // GetGameEventId<Creature> returns only the first event a guid is listed under, and a guid can sit in several
 // game_event_creature rows (Codex review round 1). A pointer to the protected member, named through this derived
@@ -15298,6 +15426,20 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         for (std::string const& line : slot.run.patrolModeLines)
             TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", commander ? commander->GetName() : "?", line.c_str());
         slot.run.patrolModeLines.clear();
+        // S2 (AiPlayerbot.DungeonRunStepAudit): the audit line on entering a boss row or a partway start's first row.
+        if (slot.run.plan && slot.run.state == TortoiseBots::DungeonRun::State::Running &&
+            slot.run.step != slot.auditStep && slot.run.step < slot.run.plan->steps.size() && StepAuditOn())
+        {
+            slot.auditStep = slot.run.step;
+            if (slot.run.plan->steps[slot.run.step].kind == ai::PlanStepKind::Boss ||
+                (slot.run.startStep > 0 && slot.run.step == slot.run.startStep))
+            {
+                std::string const audit = StepAuditLine(lead, *slot.run.plan, slot.run.step);
+                if (!audit.empty())
+                    TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", commander ? commander->GetName() : "?",
+                        audit.c_str());
+            }
+        }
         // AiPlayerbot.SystemRunLogCut: one line per wipe (the cut hides the status note that carried the count).
         if (slot.run.wipes != slot.wipesLogged)
         {
