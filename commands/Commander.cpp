@@ -268,6 +268,29 @@ std::unordered_map<uint64, CommanderView>& CommanderViews()
 
 // The run leader (`.bot run`): one run per commander, ticked once a second
 // from UpdateRemoteCommanders while any exists; dropped with the binding.
+// S2 (`start <plan> from step X clear`, AiPlayerbot.DungeonRunClearStart): a cleared start's clear, run by the run
+// tick before the run's own first tick (SegmentClearTick).
+struct SegmentClearSlot
+{
+    enum class Phase : uint8
+    {
+        List,
+        Kill,
+        SweepKills,
+        Objects,
+        SweepObjects,
+        Stage,
+    };
+    bool active = false;
+    Phase phase = Phase::List;
+    std::vector<TortoiseBots::SegmentClear::Owned> owned; // the spawns of the rows before the start (OwnBefore)
+    std::unordered_set<uint32> ownedLows;                 // their spawn rows: the sweep kills only these and summons
+    std::size_t next = 0;
+    std::vector<ObjectGuid> corpses;                      // every creature it killed: the sweep's centres
+    uint32 phaseMs = 0, sweepMs = 0, quietMs = 0;
+    TortoiseBots::SegmentClear::ClearCounts counts;
+};
+
 struct DungeonRunSlot
 {
     TortoiseBots::DungeonRun::Run run;
@@ -290,6 +313,7 @@ struct DungeonRunSlot
     uint32 genomeId = 0;
     // AiPlayerbot.DungeonRunStepAudit: the step the audit last looked at (a line per boss row or partway start entered).
     std::size_t auditStep = static_cast<std::size_t>(-1);
+    SegmentClearSlot clear; // S2: a cleared start's clear, while active
     std::map<uint64, uint32> petAwayMs; // RunPetLeash: each party pet's time away from its owner (by the pet's guid)
     uint32 petLeashMs = 0;              // the last leash tick (WorldTimer ms; 0: none yet)
     int taskReply = 0;        // its task's answer since then: 0 none, 1 ACK, 2 ERR
@@ -10517,6 +10541,276 @@ static std::string StepAuditLine(Player* lead, ai::DungeonPlan const& plan, std:
         spawns.creatures, owned, alive);
 }
 
+// S2 segment training (`start <plan> from step X clear`; the planner's go of 2026-12-18): with it off a cleared start
+// is refused. Read at load.
+static bool ClearStartOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunClearStart"))
+            if (entry.first == "AiPlayerbot.DungeonRunClearStart")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunClearStart", "0");
+        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.DungeonRunClearStart: %s", v ? "on" : "off");
+        return v;
+    }();
+    return on;
+}
+
+// A kill of the clear: the creature's own (no tapper: no loot, XP, reputation or quest credit; every death hook runs,
+// the instance script's door openings among them), its corpse not lootable (Unit::Kill flags any creature with a loot
+// id), kept as a sweep centre.
+static void SegmentClearKill(Creature* creature, SegmentClearSlot& clear)
+{
+    creature->DoKillUnit();
+    creature->RemoveFlag(UNIT_DYNAMIC_FLAGS, UNIT_DYNFLAG_LOOTABLE);
+    clear.corpses.push_back(creature->GetObjectGuid());
+}
+
+// The sweep: every living hostile creature (no owner) within kClearSweepYd of a corpse the clear made that is one of
+// the clear's own spawns or has no spawn row (a summon: Sneed ejected from the shredder, an event's adds), killed. A
+// spawn of step X or later stays for the run, however near. The new corpses are centres of the next sweep.
+static uint32 SegmentClearSweep(Map* map, Player* lead, SegmentClearSlot& clear)
+{
+    uint32 killed = 0;
+    std::size_t const centres = clear.corpses.size();
+    for (std::size_t i = 0; i < centres; ++i)
+    {
+        Creature* const centre = map->GetCreature(clear.corpses[i]);
+        if (!centre || !centre->IsInWorld())
+            continue;
+        std::list<Unit*> found;
+        MaNGOS::AnyUnfriendlyUnitInObjectRangeCheck check(centre, lead, TortoiseBots::SegmentClear::kClearSweepYd);
+        MaNGOS::UnitListSearcher<MaNGOS::AnyUnfriendlyUnitInObjectRangeCheck> searcher(found, check);
+        Cell::VisitAllObjects(centre, searcher, TortoiseBots::SegmentClear::kClearSweepYd);
+        for (Unit* unit : found)
+        {
+            Creature* const c = unit->ToCreature();
+            if (!c || !c->IsAlive() || !c->GetOwnerGuid().IsEmpty() || !lead->IsHostileTo(c))
+                continue;
+            uint32 const low = c->GetDBTableGUIDLow();
+            if (low && !clear.ownedLows.count(low))
+                continue;
+            SegmentClearKill(c, clear);
+            ++killed;
+        }
+    }
+    clear.counts.killedSweep += killed;
+    return killed;
+}
+
+// The object rows before the start, set to what the rows ask: an open or use_on row's object used (GameObject::Use,
+// so a scripted one's GOHello runs: the Deadmines cannon) while it is ready (closed, unused); a wait_object row's door
+// or button set to its state. The states after it go on the done line.
+static void SegmentClearObjects(Map* map, Player* lead, ai::DungeonPlan const& plan, std::size_t until,
+    SegmentMapSpawns const& spawns, TortoiseBots::SegmentClear::ClearCounts& counts)
+{
+    namespace SC = TortoiseBots::SegmentClear;
+    for (std::size_t row : SC::ObjectRows(plan.steps))
+    {
+        if (row >= until)
+            break;
+        ai::PlanStep const& s = plan.steps[row];
+        for (SegmentGoSpawn const& go : spawns.objects)
+        {
+            if (go.entry != s.entry || ai::PlanDistance(go.x, go.y, go.z, s.x, s.y, s.z) > SC::kObjectYd)
+                continue;
+            if (!map->IsLoaded(go.x, go.y))
+                map->LoadGrid(Cell(MaNGOS::ComputeCellPair(go.x, go.y)));
+            GameObject* const g = map->GetGameObject(::ObjectGuid(HIGHGUID_GAMEOBJECT, go.entry, go.low));
+            if (!g)
+            {
+                counts.left.push_back("object " + std::to_string(go.entry) + "@" + std::to_string(go.low) + " not found");
+                continue;
+            }
+            if (s.kind == ai::PlanStepKind::WaitObject)
+            {
+                int const want = static_cast<int>(s.param);
+                bool const door = g->GetGoType() == GAMEOBJECT_TYPE_DOOR || g->GetGoType() == GAMEOBJECT_TYPE_BUTTON;
+                if (SegmentGoState(g->GetGoState()) != want && want != 0 && door && g->GetGoState() == GO_STATE_READY)
+                    g->UseDoorOrButton(0, want == 2);
+            }
+            else if (g->GetGoState() == GO_STATE_READY)
+                g->Use(lead);
+            int const state = SegmentGoState(g->GetGoState());
+            counts.objects += " " + std::to_string(go.entry) + "@" + std::to_string(go.low) + "=" + std::to_string(state);
+            if (s.kind == ai::PlanStepKind::WaitObject && state != static_cast<int>(s.param))
+                counts.left.push_back("object " + std::to_string(go.entry) + "@" + std::to_string(go.low) + " state " +
+                    std::to_string(state) + ", step " + std::to_string(row + 1) + " waits for " +
+                    std::to_string(s.param));
+        }
+    }
+}
+
+static void NoteRunTransit(uint64 commanderRaw); // below: the run's teleports (the stage's here)
+
+// One run tick of a cleared start's clear (S2): the spawns of the rows before the start killed (kClearKillsPerTick a
+// tick, their grids loaded), a sweep around the corpses, the object rows, a second sweep, then the party staged at
+// the last row with a point before the start, revived, at full health and mana, repaired and restocked as the run
+// reset does. The run's own ticks begin after it.
+static void SegmentClearTick(Player* commander, uint64 commanderRaw, Player* lead, std::vector<Player*> const& bots,
+    DungeonRunSlot& slot, uint32 dt)
+{
+    namespace SC = TortoiseBots::SegmentClear;
+    SegmentClearSlot& clear = slot.clear;
+    ai::DungeonPlan const& plan = *slot.run.plan;
+    std::size_t const until = slot.run.startStep;
+    Map* const map = lead->FindMap();
+    if (!map)
+        return;
+    SegmentMapSpawns const& spawns = SegmentSpawnsOn(map->GetId());
+    clear.counts.ms += dt;
+    clear.phaseMs += dt;
+    char const* const name = commander ? commander->GetName() : "?";
+    auto sweep = [&](uint32 quietNeeded, SegmentClearSlot::Phase then)
+    {
+        clear.sweepMs += dt;
+        clear.quietMs += dt;
+        if (clear.sweepMs >= SC::kClearSweepEveryMs)
+        {
+            clear.sweepMs = 0;
+            if (SegmentClearSweep(map, lead, clear))
+                clear.quietMs = 0;
+        }
+        if (clear.quietMs >= quietNeeded || clear.phaseMs >= SC::kClearSweepCapMs)
+        {
+            if (clear.phaseMs >= SC::kClearSweepCapMs && clear.quietMs < quietNeeded)
+                clear.counts.left.push_back("a sweep still found units after " +
+                    std::to_string(SC::kClearSweepCapMs / 1000) + " s");
+            clear.phase = then;
+            clear.phaseMs = clear.sweepMs = clear.quietMs = 0;
+        }
+    };
+    switch (clear.phase)
+    {
+        case SegmentClearSlot::Phase::List:
+        {
+            clear.owned = SC::OwnBefore(plan.steps, until, spawns.creatures);
+            std::size_t rows = 0;
+            for (SC::Owned const& o : clear.owned)
+            {
+                rows += o.owner == SC::Owner::Row ? 1 : 0;
+                clear.ownedLows.insert(spawns.creatures[o.spawn].low);
+            }
+            TB_LOG_BASIC("TortoiseBots: run leader of %s: clear: steps 1-%u of %s: %u spawns (rows %u, route %u)", name,
+                static_cast<uint32>(until), plan.name.c_str(), static_cast<uint32>(clear.owned.size()),
+                static_cast<uint32>(rows), static_cast<uint32>(clear.owned.size() - rows));
+            clear.phase = SegmentClearSlot::Phase::Kill;
+            break;
+        }
+        case SegmentClearSlot::Phase::Kill:
+        {
+            std::size_t done = 0;
+            for (; clear.next < clear.owned.size() && done < SC::kClearKillsPerTick; ++clear.next)
+            {
+                SC::Owned const& o = clear.owned[clear.next];
+                SC::Spawn const& s = spawns.creatures[o.spawn];
+                if (!map->IsLoaded(s.x, s.y))
+                    map->LoadGrid(Cell(MaNGOS::ComputeCellPair(s.x, s.y)));
+                Creature* const c = map->GetCreature(::ObjectGuid(HIGHGUID_UNIT, s.entry, s.low));
+                if (!c)
+                {
+                    ++clear.counts.absent;
+                    continue;
+                }
+                if (!c->IsAlive())
+                    continue;
+                SegmentClearKill(c, clear);
+                ++(o.owner == SC::Owner::Row ? clear.counts.killedRows : clear.counts.killedRoute);
+                ++done;
+            }
+            if (clear.next >= clear.owned.size())
+            {
+                clear.phase = SegmentClearSlot::Phase::SweepKills;
+                clear.phaseMs = clear.sweepMs = clear.quietMs = 0;
+            }
+            break;
+        }
+        case SegmentClearSlot::Phase::SweepKills:
+            sweep(SC::kClearQuietKillMs, SegmentClearSlot::Phase::Objects);
+            break;
+        case SegmentClearSlot::Phase::Objects:
+            SegmentClearObjects(map, lead, plan, until, spawns, clear.counts);
+            clear.phase = SegmentClearSlot::Phase::SweepObjects;
+            clear.phaseMs = clear.sweepMs = clear.quietMs = 0;
+            break;
+        case SegmentClearSlot::Phase::SweepObjects:
+            sweep(SC::kClearQuietObjectMs, SegmentClearSlot::Phase::Stage);
+            break;
+        case SegmentClearSlot::Phase::Stage:
+        {
+            long const at = SC::StagePoint(plan.steps, until);
+            float x = lead->GetPositionX(), y = lead->GetPositionY(), z = lead->GetPositionZ();
+            if (at >= 0)
+            {
+                x = plan.steps[at].x;
+                y = plan.steps[at].y;
+                z = plan.steps[at].z;
+            }
+            float o = lead->GetOrientation();
+            if (until < plan.steps.size() && SC::HasPoint(plan.steps[until]))
+                o = std::atan2(plan.steps[until].y - y, plan.steps[until].x - x);
+            std::vector<Player*> party = bots;
+            if (std::find(party.begin(), party.end(), lead) == party.end())
+                party.push_back(lead);
+            NoteRunTransit(commanderRaw); // the stage's teleports
+            for (Player* bot : party)
+            {
+                if (!bot->IsInWorld() || bot->GetMapId() != map->GetId())
+                    continue;
+                if (!bot->IsAlive())
+                {
+                    bot->ResurrectPlayer(1.0f);
+                    bot->SpawnCorpseBones();
+                }
+                bot->SetHealth(bot->GetMaxHealth());
+                if (bot->GetPowerType() == POWER_MANA)
+                    bot->SetPower(POWER_MANA, bot->GetMaxPower(POWER_MANA));
+                Pet* const pet = bot->GetPet();
+                if (pet && pet->IsAlive() && pet->IsInWorld())
+                {
+                    sServerFacade.GetHostileRefManager(pet).deleteReferences();
+                    pet->CombatStop();
+                }
+                sServerFacade.GetHostileRefManager(bot).deleteReferences();
+                bot->CombatStop();
+                bot->DurabilityRepairAll(false, 0.0f);
+                if (BotManager::Instance().IsControllableBot(bot))
+                {
+                    PlayerbotFactory factory(bot, bot->GetLevel());
+                    factory.RestockCompanion();
+                }
+                bot->GetMotionMaster()->Clear(false);
+                bot->StopMoving();
+                if (!bot->TeleportTo(map->GetId(), x, y, z, o))
+                {
+                    clear.counts.left.push_back(std::string("the stage teleport of ") + bot->GetName());
+                    continue;
+                }
+                ForgetBotMovePath(bot);
+                if (bot->GetSession() && bot->GetSession()->IsHeadless() && bot->IsBeingTeleportedNear())
+                    bot->ExecuteTeleportNear();
+                ++clear.counts.staged;
+            }
+            clear.counts.stageRow = at;
+            clear.counts.x = x;
+            clear.counts.y = y;
+            clear.counts.z = z;
+            std::string const line = SC::ClearDoneLine(until, clear.counts);
+            TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", name, line.c_str());
+            slot.run.note = line;
+            clear.active = false;
+            clear.owned.clear();
+            clear.ownedLows.clear();
+            clear.corpses.clear();
+            break;
+        }
+    }
+}
+
 // Read-only access to the core's per-event creature spawn lists (GameEventMgr::mGameEventCreatureGuids, protected):
 // GetGameEventId<Creature> returns only the first event a guid is listed under, and a guid can sit in several
 // game_event_creature rows (Codex review round 1). A pointer to the protected member, named through this derived
@@ -15349,6 +15643,12 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         return;
     }
     std::vector<Player*> const bots = CommandedBots(group, lead);
+    // S2: a cleared start clears the steps before its first row before the run's own first tick.
+    if (slot.clear.active)
+    {
+        SegmentClearTick(commander, commanderRaw, lead, bots, slot, dt);
+        return;
+    }
     // Player-led: where the player stands picks the step before its facts are read (PlayerLed::Pick).
     TortoiseBots::PlayerLed::Anchor anchor;
     if (slot.playerLed.on)
@@ -17291,6 +17591,15 @@ static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const
                     : ("The plan has steps 1 to " + std::to_string(plan->steps.size()) + ".").c_str());
             return true;
         }
+        // S2: a cleared start (`... from step X clear`) needs the switch, a start past the first step, and a bot run.
+        if (startArgs.clear && (!ClearStartOn() || startStep == 0 || playerLedStart.playerLed))
+        {
+            SendActionError(handler, intent, "clear",
+                !ClearStartOn() ? "A cleared start is off (AiPlayerbot.DungeonRunClearStart = 0)."
+                : startStep == 0 ? "A cleared start needs `from` past the first step: nothing is before it."
+                                 : "A player-led run cannot start cleared.");
+            return true;
+        }
         // The stop the run ends before (ResolveUntilStep), from the step it starts at: the gossip that starts an
         // event is never sent, so the stop is the step that starts it.
         std::size_t untilStop = 0;
@@ -17363,6 +17672,7 @@ static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const
         DungeonRunSlot slot;
         slot.run = Start(plan, startStep);
         slot.run.startStep = startStep; // a walk back never goes before it (DungeonRun::ReplayFloor)
+        slot.clear.active = startArgs.clear; // S2: cleared before the run's first tick (SegmentClearTick)
         slot.run.testSpeed = speedArgs.rate; // 1.0 unless speed= (DungeonRun::SpeedLabel marks every line)
         if (untilArgs.given)
         {
