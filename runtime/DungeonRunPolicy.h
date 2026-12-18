@@ -16163,10 +16163,14 @@ inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const Uni
     {
         if (!u.hostile || u.guid == pull.guid || r.passed.count(u.guid) || (pull.formation && u.formation == pull.formation))
             continue;
+        // One of the step's own units that stands still is pulled by the step itself and holds nothing. One that
+        // walks a patrol holds like any other patrol: level-23 round 2026-12-17, Deadmines step 136 (row entries
+        // 622,4417): the Taskmaster 4417 held the Engineer's pull at 12.9 yd, walked into the row's radius, was the
+        // step's own from that tick, and the pull went out a second later with him beside it (joiners 7, the tank dead).
         bool own = false;
         for (const UnitFact& s : f.units)
             own = own || s.guid == u.guid;
-        if (own)
+        if (own && !u.patrols)
             continue;
         float t = len2 > 0.0f ? ((u.x - ax) * dx + (u.y - ay) * dy) / len2 : 0.0f;
         t = std::max(0.0f, std::min(1.0f, t));

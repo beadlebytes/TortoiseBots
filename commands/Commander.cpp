@@ -11425,6 +11425,7 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
         u.z = c->GetPositionZ();
         u.hostile = true;
         u.formation = RunFormationOf(c);
+        u.patrols = true; // every unit of this read walks a patrol (RunWalksPatrol above): PatrolClearHolder asks it
         f.standPatrols.push_back(u);
     }
 }

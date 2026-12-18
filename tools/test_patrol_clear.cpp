@@ -106,9 +106,16 @@ static void TestWhatHolds()
     f.standPatrols = {Patrol(2, 598, 33, 2, 79144)}; // walks in the miner's own formation: it comes anyway
     CHECK(!PatrolClearHolder(r, f, f.units[0], yd));
     UnitFact stepUnit = Patrol(3, 598, 35, 3, 3);
-    f.units.push_back(stepUnit); // the step's own patroller: pulled by the step itself
+    stepUnit.patrols = false;
+    f.units.push_back(stepUnit); // one of the step's own units that stands still: pulled by the step itself
     f.standPatrols = {stepUnit};
     CHECK(!PatrolClearHolder(r, f, f.units[0], yd));
+    // ... but the step's own unit that walks a patrol holds the pull of another unit (Deadmines step 136, the
+    // Taskmaster 4417 beside the Engineer 622), unless it is the pick itself or walks in the pick's formation.
+    f.units.back().patrols = true;
+    f.standPatrols = {f.units.back()};
+    CHECK(PatrolClearHolder(r, f, f.units[0], yd));
+    CHECK(!PatrolClearHolder(r, f, f.units[1], yd)); // the patroller's own pull: nothing else holds it
     f.units.pop_back();
     f.standPatrols = {Patrol(4, 1729, 33, 2, 4)};
     r.passed.insert(4);
