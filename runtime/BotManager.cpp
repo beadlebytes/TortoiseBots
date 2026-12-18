@@ -75,6 +75,7 @@
 #include <cmath>
 #include <chrono>
 #include <ctime>
+#include <map>
 #include "MapNoAssert.h"
 #include "RunReleaseHold.h"
 #include "T4ParallelAudit.h"
@@ -363,6 +364,63 @@ uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
 }
 } // namespace
 
+// make park's one line per wave (telemetry register row 12: it was one line per bot, ~600 an hour): parks and
+// releases are summed and logged once the wave has been quiet for kParkWaveQuietMs, from the pool scan.
+namespace {
+constexpr uint32_t kParkWaveQuietMs = 5000;
+struct ParkWave
+{
+    uint32_t parked = 0;
+    uint32_t parkedNotInWorld = 0;
+    uint32_t notParked = 0;
+    std::string notParkedNames; // the first few, for the run logs (wow review of 1f45a5248)
+    std::map<std::string, uint32_t> released; // by reason
+    uint64_t releasedSecs = 0;
+    uint32_t releasedCount = 0;
+    uint32_t lastEventMs = 0;
+};
+ParkWave s_parkWave;
+
+void NoteParkEvent()
+{
+    s_parkWave.lastEventMs = WorldTimer::getMSTime();
+    if (!s_parkWave.lastEventMs)
+        s_parkWave.lastEventMs = 1;
+}
+
+void NoteParkRelease(char const* why, uint32_t heldMs)
+{
+    ++s_parkWave.released[why];
+    ++s_parkWave.releasedCount;
+    s_parkWave.releasedSecs += heldMs / 1000;
+    NoteParkEvent();
+}
+
+void FlushParkWave(uint32_t nowMs)
+{
+    if (!s_parkWave.lastEventMs || WorldTimer::getMSTimeDiff(s_parkWave.lastEventMs, nowMs) < kParkWaveQuietMs)
+        return;
+    std::string line = "TortoiseBots: make park: " + std::to_string(s_parkWave.parked) + " parked (" +
+        std::to_string(s_parkWave.parkedNotInWorld) + " not in the world yet), " +
+        std::to_string(s_parkWave.notParked) + " not (not registered" +
+        (s_parkWave.notParkedNames.empty() ? std::string() : ": " + s_parkWave.notParkedNames) + "); released " +
+        std::to_string(s_parkWave.releasedCount);
+    if (s_parkWave.releasedCount)
+    {
+        line += " (";
+        bool first = true;
+        for (auto const& why : s_parkWave.released)
+        {
+            line += (first ? "" : ", ") + std::to_string(why.second) + " " + why.first;
+            first = false;
+        }
+        line += ", held " + std::to_string(s_parkWave.releasedSecs / s_parkWave.releasedCount) + " s on average)";
+    }
+    sLog.outString("%s", line.c_str());
+    s_parkWave = ParkWave{};
+}
+} // namespace
+
 bool BotManager::IsParked(ObjectGuid guid) const
 {
     uint32_t key = 0;
@@ -375,9 +433,12 @@ void BotManager::ParkBot(ObjectGuid guid)
     ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(guid);
     if (!BotRegistryKey(guid.GetRawValue(), key) || !m_bots.count(key))
     {
-        // A park that did not take shows in the run logs (wow review of 1f45a5248).
-        sLog.outString("TortoiseBots: make park: %s not parked (not registered)",
-            bot ? bot->GetName() : std::to_string(guid.GetCounter()).c_str());
+        // A park that did not take shows in the run logs (wow review of 1f45a5248): in the wave's line, by name.
+        if (s_parkWave.notParked < 5)
+            s_parkWave.notParkedNames += (s_parkWave.notParkedNames.empty() ? "" : ", ") +
+                (bot ? std::string(bot->GetName()) : std::to_string(guid.GetCounter()));
+        ++s_parkWave.notParked;
+        NoteParkEvent();
         return;
     }
     ParkedBot& parked = m_parked[key];
@@ -390,13 +451,11 @@ void BotManager::ParkBot(ObjectGuid guid)
     {
         bot->StopMoving();
         bot->GetMotionMaster()->Clear();
-        sLog.outString("TortoiseBots: make park: %s parked at %.1f %.1f %.1f map %u (no AI turn until bound, at most %u s)",
-            parked.name.c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId(),
-            BotPark::kParkMaxMs / 1000);
     }
     else
-        sLog.outString("TortoiseBots: make park: %s parked (not in the world yet; no AI turn until bound, at most %u s)",
-            parked.name.c_str(), BotPark::kParkMaxMs / 1000);
+        ++s_parkWave.parkedNotInWorld;
+    ++s_parkWave.parked;
+    NoteParkEvent();
 }
 
 namespace T4 {
@@ -3233,9 +3292,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 }
                 if (verdict != BotPark::Verdict::RunTurn)
                 {
-                    sLog.outString("TortoiseBots: make park: %s released (%s) after %u s, %u passes held",
-                        parkIt->second.name.c_str(), BotPark::ReleaseWhy(verdict),
-                        WorldTimer::getMSTimeDiff(parkIt->second.sinceMs, turnNowMs) / 1000, parkIt->second.held);
+                    NoteParkRelease(BotPark::ReleaseWhy(verdict),
+                        WorldTimer::getMSTimeDiff(parkIt->second.sinceMs, turnNowMs));
                     m_parked.erase(parkIt);
                     entry.turnDueMs = turnNowMs; // its first free turn now
                 }
@@ -3277,14 +3335,14 @@ void BotManager::UpdateBots(uint32_t diff)
             WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= BotPark::kParkMaxMs;
         if (gone || stale || (inWorld && IsPlayerOwnedBot(ClassifyBot(bot->second))))
         {
-            sLog.outString("TortoiseBots: make park: %s released (%s) after %u s, %u passes held",
-                it->second.name.c_str(), gone ? "gone" : (stale ? "timed out" : "owned"),
-                WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) / 1000, it->second.held);
+            NoteParkRelease(gone ? "gone" : (stale ? "timed out" : "owned"),
+                WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs));
             it = m_parked.erase(it);
         }
         else
             ++it;
     }
+    FlushParkWave(turnNowMs);
     if (runAwake && (!s_runAwake.lineMs || WorldTimer::getMSTimeDiff(s_runAwake.lineMs, turnNowMs) >= 60000))
     {
         if (s_runAwake.lineMs && s_runAwake.kept)

@@ -3333,6 +3333,10 @@ struct Run
     float patrolBestPackYd = -1.0f;
     // Patrols whose wait cap ran out with no tick clear of their packs: mode 2 is not tried for them again this run.
     std::set<std::uint64_t> patrolNeverClear;
+    // The patrol mode decisions already logged this run, by step, action, patrol and pick (NotePatrolMode): a decision
+    // logs once per step even when two patrols take turns holding it or the step is entered again (telemetry register
+    // row 7). A new run starts empty.
+    std::set<std::string> patrolModeLogged;
     // ... patrol mode 2's rest rule: the party at its rest lines this tick (TickBody sets it before the step's rules).
     bool patrolPullRested = true;
     bool nearWiped = false;
@@ -16612,6 +16616,9 @@ inline void NotePatrolMode(Run& r, const Facts& f, const char* action, const Uni
         return;
     r.patrolModeAction = action;
     r.patrolModeGuid = patrol.guid;
+    if (!r.patrolModeLogged.insert(std::to_string(r.step) + " " + action + " " + std::to_string(patrol.guid) + " " +
+            std::to_string(pick.guid)).second)
+        return;
     float const packYd = PatrolNearestPackYd(f, patrol);
     std::string line = "patrol mode " + std::to_string(PatrolModeOf(f)) + ": " + action + " patrol " +
         std::to_string(patrol.entry) + " " + GuidArg(patrol.guid) + " (" + Num(pullYd) + " yd from pull, " +
