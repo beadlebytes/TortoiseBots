@@ -5172,13 +5172,19 @@ bool AvoidAoeAction::Execute(Event& event)
     uint32 const holdNowMs = WorldTimer::getMSTime();
     float const toHeld = heldPick.set ?
         WorldPosition(bot).distance(WorldPosition(bot->GetMapId(), heldPick.lx, heldPick.ly, heldPick.lz)) : 0.0f;
-    AoeHoldVerdict const hold = HoldAoePick(heldPick, hazardSpellId, center.getX(), center.getY(), holdNowMs, toHeld,
-        !bot->movespline->Finalized());
+    // On its way only while the spline is the one this pick started: another action's move (a follow, a chase, a
+    // run order) must not pass for the step-out (wow's review of 240569a56).
+    bool const onHeldMove = !bot->movespline->Finalized() && bot->movespline->GetId() == heldPick.splineId;
+    AoeHoldVerdict const hold = HoldAoePick(heldPick, hazardSpellId, keepoutSource.GetRawValue(), center.getX(),
+        center.getY(), holdNowMs, toHeld, onHeldMove);
     if (hold == AoeHoldVerdict::KeepGoing)
         return true;
     if (hold == AoeHoldVerdict::Reissue &&
         MoveTo(bot->GetMapId(), heldPick.lx, heldPick.ly, heldPick.lz, false, IsReaction(), false, true))
+    {
+        heldPick.splineId = bot->movespline->GetId();
         return true;
+    }
     heldPick.set = false;
     landingYd = 0.0f;
     landingKind = "";
@@ -5195,6 +5201,8 @@ bool AvoidAoeAction::Execute(Event& event)
         heldPick.ly = landingY;
         heldPick.lz = landingZ;
         heldPick.untilMs = holdNowMs + kAoeHoldMs;
+        heldPick.source = keepoutSource.GetRawValue();
+        heldPick.splineId = bot->movespline->GetId();
     }
     // One line a pick in a dungeon (DungeonRun counts them; the open world stays quiet). With the hold that is
     // one line per circle and bot, or one per kAoeHoldMs for a bot that cannot get out.

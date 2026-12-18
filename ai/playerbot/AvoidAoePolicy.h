@@ -356,6 +356,11 @@ namespace ai
         float cx = 0.0f, cy = 0.0f; // the circle's centre
         float lx = 0.0f, ly = 0.0f, lz = 0.0f; // the landing picked
         unsigned untilMs = 0;
+        // The creature a keep-out step-out left (0 = a circle on the ground): its centre walks with it, so the
+        // same hazard is told by the creature, not by the centre.
+        unsigned long long source = 0;
+        // The move the pick started (the bot's spline id): any other spline is someone else's move.
+        unsigned splineId = 0;
     };
     enum class AoeHoldVerdict
     {
@@ -363,15 +368,17 @@ namespace ai
         KeepGoing, // the bot is walking to the held landing: nothing to do
         Reissue,   // the walk stopped short of the landing: send the same move again
     };
-    inline AoeHoldVerdict HoldAoePick(AoeHeldPick const& held, unsigned spellId, float cx, float cy, unsigned nowMs,
-        float botToLandingYd, bool moving)
+    // `moving`: the bot is on the move this pick started (the caller compares the spline id). A bot walking
+    // somewhere else (a follow, a chase, a run order took the move over) is not: the same move goes out again.
+    inline AoeHoldVerdict HoldAoePick(AoeHeldPick const& held, unsigned spellId, unsigned long long source, float cx,
+        float cy, unsigned nowMs, float botToLandingYd, bool moving)
     {
-        if (!held.set || held.spellId != spellId)
+        if (!held.set || held.spellId != spellId || held.source != source)
             return AoeHoldVerdict::Repick;
         if (static_cast<int>(held.untilMs - nowMs) <= 0) // safe across the ms timer's wrap
             return AoeHoldVerdict::Repick;
         float const dx = held.cx - cx, dy = held.cy - cy;
-        if (dx * dx + dy * dy > kAoeHoldSameCircleYd * kAoeHoldSameCircleYd)
+        if (!source && dx * dx + dy * dy > kAoeHoldSameCircleYd * kAoeHoldSameCircleYd)
             return AoeHoldVerdict::Repick;
         // On the landing and the sensor still fires: the landing was no way out.
         if (botToLandingYd <= kAoeHoldArriveYd)

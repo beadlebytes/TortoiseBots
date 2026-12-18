@@ -330,27 +330,39 @@ int main()
     {
         ai::AoeHeldPick held;
         // Nothing held: pick.
-        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 1000, 0.0f, false) == ai::AoeHoldVerdict::Repick);
+        CHECK(ai::HoldAoePick(held, 11829, 0, 10.0f, 10.0f, 1000, 0.0f, false) == ai::AoeHoldVerdict::Repick);
         held.set = true;
         held.spellId = 11829;
         held.cx = 10.0f;
         held.cy = 10.0f;
         held.untilMs = 1000 + ai::kAoeHoldMs;
         // Walking to the landing: keep going, on every turn of the hold.
-        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::KeepGoing);
-        CHECK(ai::HoldAoePick(held, 11829, 10.2f, 10.0f, 3900, 2.0f, true) == ai::AoeHoldVerdict::KeepGoing);
+        CHECK(ai::HoldAoePick(held, 11829, 0, 10.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::KeepGoing);
+        CHECK(ai::HoldAoePick(held, 11829, 0, 10.2f, 10.0f, 3900, 2.0f, true) == ai::AoeHoldVerdict::KeepGoing);
         // The walk stopped short: the same move again, no new pick.
-        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 1100, 5.0f, false) == ai::AoeHoldVerdict::Reissue);
+        CHECK(ai::HoldAoePick(held, 11829, 0, 10.0f, 10.0f, 1100, 5.0f, false) == ai::AoeHoldVerdict::Reissue);
         // On the landing and still inside: the landing was no way out.
-        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 1100, 1.0f, false) == ai::AoeHoldVerdict::Repick);
+        CHECK(ai::HoldAoePick(held, 11829, 0, 10.0f, 10.0f, 1100, 1.0f, false) == ai::AoeHoldVerdict::Repick);
         // The hold ran out, another spell, another circle of the same spell.
-        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 1000 + ai::kAoeHoldMs, 5.0f, true) == ai::AoeHoldVerdict::Repick);
-        CHECK(ai::HoldAoePick(held, 10, 10.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::Repick);
-        CHECK(ai::HoldAoePick(held, 11829, 14.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+        CHECK(ai::HoldAoePick(held, 11829, 0, 10.0f, 10.0f, 1000 + ai::kAoeHoldMs, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+        CHECK(ai::HoldAoePick(held, 10, 0, 10.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+        CHECK(ai::HoldAoePick(held, 11829, 0, 14.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+        // Walking, but on someone else's move (the caller passes moving = false for another spline id): the
+        // same move again, never "keep going" to wherever that move leads.
+        CHECK(ai::HoldAoePick(held, 11829, 0, 10.0f, 10.0f, 2000, 4.0f, false) == ai::AoeHoldVerdict::Reissue);
+        // A keep-out creature's hazard is told by the creature: its centre may walk, another creature is another.
+        {
+            ai::AoeHeldPick keep = held;
+            keep.spellId = 0;
+            keep.source = 77;
+            CHECK(ai::HoldAoePick(keep, 0, 77, 16.0f, 12.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::KeepGoing);
+            CHECK(ai::HoldAoePick(keep, 0, 78, 10.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+            CHECK(ai::HoldAoePick(keep, 0, 0, 10.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+        }
         // Across the ms timer's wrap.
         held.untilMs = 500; // set at 0xFFFFF5BC + 3000
-        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 0xFFFFFF00u, 5.0f, true) == ai::AoeHoldVerdict::KeepGoing);
-        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 600, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+        CHECK(ai::HoldAoePick(held, 11829, 0, 10.0f, 10.0f, 0xFFFFFF00u, 5.0f, true) == ai::AoeHoldVerdict::KeepGoing);
+        CHECK(ai::HoldAoePick(held, 11829, 0, 10.0f, 10.0f, 600, 5.0f, true) == ai::AoeHoldVerdict::Repick);
     }
     std::cout << "  [PASS] a step-out holds one pick per circle\n";
 
