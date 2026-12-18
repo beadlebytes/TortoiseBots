@@ -27,6 +27,7 @@
 #include "ThinkPool.h"
 #include "NearTeleportLoopPolicy.h"
 #include "Transports/Transport.h"
+#include "Spells/SpellAuras.h"
 #include "../ai/playerbot/TravelAreaLevelFreeze.h"
 #include "../ai/playerbot/strategy/actions/MovementActions.h"
 #include "../ai/playerbot/RandomBotFacade.h"
@@ -132,6 +133,21 @@ static void ReportNearTeleportLoop(::Player* p, PlayerbotAI* ai, TortoiseBots::N
         hopSet = last.lastHopSet;
     }
     uint32_t const motion = static_cast<uint32_t>(p->GetMotionMaster()->GetCurrentMovementGeneratorType());
+    // wow's lead (the core): 8 acks a second is the player-update rate, so the re-arm may run inside Player::Update
+    // (Unit::Update: a spell or an aura with a teleport effect, a motion generator, the player AI). Name those.
+    ::Spell const* const generic = p->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+    ::Spell const* const channeled = p->GetCurrentSpell(CURRENT_CHANNELED_SPELL);
+    uint32_t const genericId = generic && generic->m_spellInfo ? generic->m_spellInfo->Id : 0;
+    uint32_t const channeledId = channeled && channeled->m_spellInfo ? channeled->m_spellInfo->Id : 0;
+    uint32_t teleportAura = 0;
+    for (auto const& held : p->GetSpellAuraHolderMap())
+    {
+        SpellEntry const* const proto = held.second ? held.second->GetSpellProto() : nullptr;
+        for (uint32_t i = 0; proto && !teleportAura && i < MAX_EFFECT_INDEX; ++i)
+            if (proto->Effect[i] == SPELL_EFFECT_TELEPORT_UNITS)
+                teleportAura = proto->Id;
+    }
+    bool const playerAi = p->AI() != nullptr;
     if (breakOn)
     {
         if (transport)
@@ -148,11 +164,13 @@ static void ReportNearTeleportLoop(::Player* p, PlayerbotAI* ai, TortoiseBots::N
     }
     TB_LOG_BASIC("TortoiseBots: near teleport loop: %s acked %u near teleports to its own spot (%.1f %.1f %.1f map %u) "
         "in %u ms (loop %u, %u acks in all); transport %u (entry %u), self mover %u, charmed %u, "
-        "motion %u, walk path %u steps, hop set %u, combat %u: %s",
+        "motion %u, walk path %u steps, hop set %u, combat %u, alive %u, spell %u, channel %u, teleport aura %u, "
+        "player ai %u: %s",
         p->GetName(), TortoiseBots::NearTeleportLoop::kLoopAcks, loop.x, loop.y, loop.z, p->GetMapId(),
         nowMs - loop.firstMs, loop.loops, acks, transport ? 1u : 0u, transport ? transport->GetEntry() : 0u,
         p->IsSelfMover() ? 1u : 0u, p->GetCharmerGuid().IsEmpty() ? 0u : 1u, motion, pathSteps,
-        hopSet ? 1u : 0u, p->IsInCombat() ? 1u : 0u,
+        hopSet ? 1u : 0u, p->IsInCombat() ? 1u : 0u, p->IsAlive() ? 1u : 0u, genericId, channeledId, teleportAura,
+        playerAi ? 1u : 0u,
         breakOn ? "cleared (transport, walk path, motion)" : "left as is (AiPlayerbot.NearTeleportLoopBreak 0)");
 }
 

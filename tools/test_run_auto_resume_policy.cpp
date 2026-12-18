@@ -109,6 +109,18 @@ static void TestGatherResumesOnlyWhenGathered()
     CHECK(ResumedTag(s.kind, why) == "gathered: Alyria 12.3 yd");
     CHECK(ResumedTag(Kind::BotUnavailable, why) == "a bot was dead, on a taxi or teleporting");
 
+    // The marker: pending while the wait runs, gone once decided.
+    {
+        State m;
+        CHECK(Marker(m).empty());
+        Tick(m, away, 1000, why);
+        CHECK(Pending(m) && Marker(m) == "auto resume pending (gather, 89s left)");
+        Tick(m, in, 1000, why);
+        CHECK(!Pending(m) && Marker(m).empty());
+        State n;
+        Tick(n, Paused(4, "the lead bot is stuck 32.2 yd from -73.0 -404.0 56.3", true), 1000, why);
+        CHECK(!Pending(n) && Marker(n).empty());
+    }
     // Never gathered within 90 s: given up once, the run stays paused.
     State late;
     for (std::uint32_t t = 0; t + 1000 < kWaitBotMs; t += 1000)

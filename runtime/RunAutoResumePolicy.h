@@ -203,6 +203,36 @@ inline std::string ResumedTag(Kind k, const std::string& why)
     return k == Kind::Gather ? why : std::string(KindName(k));
 }
 
+// A wait in progress: a pause of a safe kind, watched and not yet decided. The run line then ends with Marker
+// (planner 2026-12-18: the training driver cuts a run paused 5 min with no auto resume pending, by this text).
+inline bool Pending(const State& s)
+{
+    return s.watching && !s.settled && s.kind != Kind::None;
+}
+
+inline const char* KindCode(Kind k)
+{
+    switch (k)
+    {
+        case Kind::BotUnavailable: return "bot-unavailable";
+        case Kind::RetryOnce:      return "retry";
+        case Kind::Gather:         return "gather";
+        case Kind::None:           break;
+    }
+    return "none";
+}
+
+// "auto resume pending (<kind>, <N>s left)", or empty when none is pending.
+inline std::string Marker(const State& s)
+{
+    if (!Pending(s))
+        return std::string();
+    std::uint32_t const wait = s.kind == Kind::RetryOnce ? kRetryMs : kWaitBotMs;
+    std::uint32_t const leftMs = s.pausedMs >= wait ? 0 : wait - s.pausedMs;
+    return std::string("auto resume pending (") + KindCode(s.kind) + ", " + std::to_string((leftMs + 999) / 1000) +
+        "s left)";
+}
+
 // The glue's resume was refused (DungeonRun::ResumeChecked): the resume does not count and the pause stays.
 inline void ResumeRefused(State& s)
 {

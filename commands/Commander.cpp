@@ -7165,10 +7165,13 @@ namespace {
 
 void SendRunLine(Player* commander, DungeonRunSlot& slot, bool force)
 {
-    std::string const line = TortoiseBots::DungeonRun::StatusLine(slot.run);
-    if (!force && line == slot.lastLine)
+    std::string const base = TortoiseBots::DungeonRun::StatusLine(slot.run);
+    if (!force && base == slot.lastLine)
         return;
-    slot.lastLine = line;
+    slot.lastLine = base;
+    // A pending auto resume says so at the note's end, with its time left (RunAutoResume::Marker; the driver's cut).
+    std::string const marker = TortoiseBots::RunAutoResume::Marker(slot.autoResume);
+    std::string const line = marker.empty() ? base : base + "; " + marker;
     // The notes ring: every line the commander's chat would get, so the dashboard shows the run's last lines.
     TortoiseBots::DungeonRun::StatusFields const fields = TortoiseBots::DungeonRun::StatusParts(slot.run);
     CommanderTelemetry::RunNoteInfo note;
@@ -14677,8 +14680,12 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         }
         // A gather's summon past its wait (training only): the rescue switch.
         arFacts.summonOn = WalkStuckRescueOn();
+        bool const wasPending = TortoiseBots::RunAutoResume::Pending(slot.autoResume);
         std::string why;
         TortoiseBots::RunAutoResume::Act act = TortoiseBots::RunAutoResume::Tick(slot.autoResume, arFacts, dt, why);
+        // A wait begins: the run line once more, now with its marker.
+        if (!wasPending && TortoiseBots::RunAutoResume::Pending(slot.autoResume) && commander)
+            SendRunLine(commander, slot, true);
         if (act == TortoiseBots::RunAutoResume::Act::Summon)
         {
             // The farthest bot, read again here, to the lead bot at once (as the regroup's forced return), then the
