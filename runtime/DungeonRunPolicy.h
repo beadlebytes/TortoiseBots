@@ -7793,10 +7793,13 @@ inline void RearmStrandIfLeadMovedAway(Run& r, const Facts& f)
 // that is a new spot, not the one the rescue was for. Deadmines 2026-12-17 G1 step 95: the rescue put the lead bot at
 // step 81's point, the walk back went on to step 88's and stuck again 65.9 yd short of it, and with the step's latch
 // used the run paused. Called only from WalkBackStuckRescue (the walk's tries spent), out of combat, in the same step;
-// it shares kStrandRearmsPerStep with RearmStrandIfLeadMovedAway, and the step's failed tries stay counted.
+// it shares kStrandRearmsPerStep with RearmStrandIfLeadMovedAway, and the step's failed tries stay counted. strandIdx
+// is whatever point the step's teleport went to (the walk back's rescue, the stranded lead's, another part's): past
+// any of them the stuck is a new spot. Only when the used latch is the one blocker (the rescue on, the run running),
+// so a blocked rescue does not spend the step's rearms (wow review).
 inline void RearmStrandPastRescuedPoint(Run& r, const Facts& f)
 {
-    if (r.strandStep != r.step || r.strandOn || r.strandDue || !r.walkBack || !r.plan ||
+    if (!f.walkBackRescue || r.state != State::Running || r.strandStep != r.step || r.strandOn || r.strandDue || !r.walkBack || !r.plan ||
         r.strandIdx >= r.plan->steps.size() || r.walkBackIdx <= r.strandIdx || f.anyInCombat)
         return;
     if (r.strandRearmStep != r.step)
