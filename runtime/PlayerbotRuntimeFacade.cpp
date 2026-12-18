@@ -3,6 +3,7 @@
 // These functions translate behavior-facing queries to the native owners. They
 // do not own sessions, players, AI instances, or random-bot population.
 
+#include "CommandedGroupQuery.h"
 #include "../ai/playerbot/RandomBotFacade.h"
 #include "runtime/BotActivityLease.h"
 #include "runtime/policy/ah/AhReadModelPolicy.h"
@@ -506,6 +507,12 @@ bool RandomBotFacade::IsPinnedBot(uint32 guidLow)
 void RandomBotFacade::ChangeStrategy(Player* player)
 {
     if (!player)
+        return;
+
+    // A bot of a bound party (`.bot run`, a commanded group) keeps the strategies its party set:
+    // the roulette's list would take the run's kit from it mid-dungeon. This call is the timed
+    // re-apply only (about once per strategy interval and bot), so the look over the bindings is cheap.
+    if (TortoiseBots::BotCommands::IsInCommandedGroup(player))
         return;
 
     if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(player))

@@ -769,6 +769,16 @@ void BotManager::SweepDeadBots(uint32_t diff)
             m_deadSince.erase(it);
             continue;
         }
+        // A running or paused dungeon run holds its dead (its own rez wait and regroup): the sweep's
+        // release at 30 s sent a dead run bot to the graveyard under the run. A server-owned run
+        // takes no Dungeon lease, so the lease check above does not cover it. Asked for dead bots
+        // only. A bound party with no run keeps the sweep.
+        if (BotCommands::BoundRunPlanMap(p) != 0)
+        {
+            ++skipDungeon;
+            m_deadSince.erase(it);
+            continue;
+        }
         ++watched;
         bool const isGhost = p->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_GHOST);
         // Stuck corpse (ghost or not): the AI release never ran, e.g. its tick

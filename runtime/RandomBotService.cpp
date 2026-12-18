@@ -9,6 +9,7 @@
 #include "runtime/policy/pvp/WorldPvpSeekPolicy.h"
 #include "runtime/policy/pvp/WorldPvpFightPolicy.h"
 #include "HireLifecycle.h"
+#include "CommandedGroupQuery.h"
 #include "ClaimLifecycle.h"
 #include "AltBotService.h"
 #include "../host/BotSessionAdapter.h"
@@ -1292,6 +1293,13 @@ void RandomBotService::RemoveExpiredBots(uint32_t diff)
                     progress = XpProgress{ level, xp, 0 };
                 else
                     progress.stallMs += diff;
+                // A bot of a bound party (`.bot run`, a commanded group) is not relogged under its
+                // run: a server-owned run takes no Dungeon lease, so the check above lets it through,
+                // and a run pays no XP while it waits or is paused. Asked only when the stall is due
+                // (a look over the bindings), and the count starts again.
+                if (level < 60 && progress.stallMs >= sPlayerbotAIConfig.randomBotStallRelogMinutes * MINUTE * IN_MILLISECONDS &&
+                    BotCommands::IsInCommandedGroup(player))
+                    progress.stallMs = 0;
                 if (level < 60 && progress.stallMs >= sPlayerbotAIConfig.randomBotStallRelogMinutes * MINUTE * IN_MILLISECONDS)
                 {
                     TB_LOG_BASIC("TortoiseBots: random bot %s (level %u) earned no XP for %u minutes; relogging",
@@ -1325,6 +1333,16 @@ void RandomBotService::RemoveExpiredBots(uint32_t diff)
         uint64_t limit = static_cast<uint64_t>(sPlayerbotAIConfig.maxRandomBotInWorldTime) * 1000;
         if (m_ageMs[i] < limit)
             continue;
+
+        // A bot of a bound party is not logged out under its run (no Dungeon lease on a
+        // server-owned run). Asked only at the lifetime, then once a minute: the age steps back
+        // a minute, so the bot logs out soon after its party is released.
+        if (::Player* const boundPlayer = ObjectAccessor::FindPlayer(candidate.characterGuid))
+            if (BotCommands::IsInCommandedGroup(boundPlayer))
+            {
+                m_ageMs[i] = limit > 60000 ? limit - 60000 : 0;
+                continue;
+            }
 
         TB_LOG_DETAIL("TortoiseBots: native random bot %s reached its online lifetime; removing",
             candidate.characterGuid.GetString().c_str());
