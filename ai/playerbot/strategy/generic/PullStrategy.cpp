@@ -468,6 +468,22 @@ void PullStrategy::OnPullEnded()
                 bot->IsWithinLOSInMap(target, true) ? 1 : 0, sServerFacade.isMoving(bot) ? 1 : 0, reachPullAttempted ? 1 : 0,
                 pullCheckResult, pullCastRefused, pullCastRefusedLast);
     }
+    // ... and its sibling (wow's review of 0ac1c1044): the spell went out but no fight came (a resist or miss, a cast
+    // that landed nowhere, an evading target). A round with no "not cast" line then still says which it was.
+    if (commandActive && pullActionCastMs && !pullActionCompleted && PullCastProbeOn())
+    {
+        Player* const bot = ai->GetBot();
+        Unit* const target = GetTarget();
+        std::string const spell = GetSpellName();
+        if (bot && target && !spell.empty() && bot->IsInWorld() && target->IsInWorld() && target->IsInMap(bot) &&
+            target->IsAlive() && !target->IsInCombat())
+            TB_LOG_BASIC("TortoiseBots: pull spell cast, no fight: %s %s on %u (guid %llu) at %.1f yd, in sight %d, "
+                "moving %d, reach ran %d, cast %u ms ago, evading %d, check %u, refused %u (last %u)", bot->GetName(),
+                spell.c_str(), target->GetEntry(), static_cast<unsigned long long>(target->GetObjectGuid().GetRawValue()),
+                bot->GetDistance(target), bot->IsWithinLOSInMap(target, true) ? 1 : 0, sServerFacade.isMoving(bot) ? 1 : 0,
+                reachPullAttempted ? 1 : 0, GetPullActionCastAgeMs(), (target->ToCreature() && target->ToCreature()->IsInEvadeMode()) ? 1 : 0, pullCheckResult,
+                pullCastRefused, pullCastRefusedLast);
+    }
     pullCheckResult = 0;
     pullCastRefused = 0;
     pullCastRefusedLast = 0;

@@ -11677,7 +11677,7 @@ inline float LosCornerCapYd(float pullRangeYd, float marginYd)
     return pullRangeYd - marginYd;
 }
 
-// The corner a pull of `guid` goes out from on this step (HoldForLosStand at the corner).
+// The corner a pull of `guid` goes out from on this step (PullUnit, with the pullback order).
 inline void NoteLosCornerUsed(Run& r, std::uint64_t guid, float x, float y, float z)
 {
     if (r.losTriedStep != r.step)
@@ -11892,7 +11892,6 @@ inline bool HoldForLosStand(Run& r, const Facts& f, const UnitFact& u, std::uint
         r.anchorZ = r.losZ;
         r.losState = kLosDone;
         r.losUsed = true;
-        NoteLosCornerUsed(r, u.guid, r.losX, r.losY, r.losZ);
         r.shotStandPrep = false; // the gather at the corner reads the way back as usual
         r.note = "line of sight: at the " + r.losHow + "; gathering before the pull";
         return true; // the gather runs at the corner next tick
@@ -12494,6 +12493,10 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
     r.note = "pulling " + std::to_string(u.entry);
     if (r.losGuid == u.guid && !r.losHow.empty())
         r.note += r.losUsed ? " back to the line-of-sight " + r.losHow : " (line of sight: " + r.losHow + ")";
+    // The corner this pull goes out from (LosCornerTriedBefore): noted with the order, not at the gather, so a
+    // gather an add or a wipe broke off never marks a corner no pull went out from (wow's review of 0ac1c1044).
+    if (r.losGuid == u.guid && r.losUsed && !LosCornerTriedBefore(r, u.guid, r.losX, r.losY, r.losZ))
+        NoteLosCornerUsed(r, u.guid, r.losX, r.losY, r.losZ);
     order = body ? "pull " + std::to_string(u.guid) + " body" : "pullback " + std::to_string(u.guid);
     if (body)
         r.note += " (" + GuidArg(u.guid) + " body pull)" + (outOfPlace.empty() ? std::string() : outOfPlace);

@@ -17910,10 +17910,11 @@ static void TestLosCornerReach()
         f.leadX = cornerX; // arrived
         order.clear();
         PullUnit(r, f, f.units[0], order);
-        CHECK(r.losUsed && r.losTried.size() == 1 && r.losTriedStep == r.step);
+        CHECK(r.losUsed && r.losTried.empty()); // gathered, no pull out yet: nothing noted
         order.clear();
         PullUnit(r, f, f.units[0], order);
         CHECK(order == "pullback 31");
+        CHECK(r.losTried.size() == 1 && r.losTriedStep == r.step);
         // The pull drew no fight: the step asks for its corner again, and the glue offers the same one (2 yd off).
         ResetStep(r);
         CHECK(r.losTried.size() == 1); // kept across ResetStep

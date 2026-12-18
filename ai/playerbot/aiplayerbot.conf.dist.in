@@ -4134,7 +4134,9 @@ AiPlayerbot.TargetWorldTickMs = 100
 # Pull cast probe (TEMPORARY, read at load; remove once a round names why the step-48
 # faerie-fire pulls drew no fight). 1: a command pull whose spell never went out and
 # drew no fight logs one "pull spell not cast:" line at its end (distance, sight,
-# moving, whether the reach ran, the spell's cast check and refusals). 0: nothing.
+# moving, whether the reach ran, the spell's cast check and refusals), and one whose
+# spell went out but drew no fight logs "pull spell cast, no fight:" (the same fields,
+# the cast's age and whether the target evades). 0: nothing.
 # AiPlayerbot.PullCastProbe = 0
 
 # Route end in air (T4c 2, read at load). 1: in a dungeon, a travel route whose target is more than 10 yd over the
