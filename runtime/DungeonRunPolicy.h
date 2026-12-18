@@ -6279,10 +6279,12 @@ struct StartArgs
     std::string plan;     // "" = the one plan of the lead bot's map
     StartFrom from = StartFrom::Beginning;
     std::string value;    // the leg name / number or the step number
+    bool clear = false;   // `... from <value> clear` (S2, AiPlayerbot.DungeonRunClearStart): the steps before cleared
 };
 
 // `arg` is the text after `start`, already lowercased. Words before `from` are
-// the plan (at most one); after it an optional `leg` or `step`, then the value.
+// the plan (at most one); after it an optional `leg` or `step`, then the value,
+// then an optional `clear` (S2 segment training).
 inline StartArgs ParseStartArgs(const std::string& arg)
 {
     StartArgs out;
@@ -6312,13 +6314,15 @@ inline StartArgs ParseStartArgs(const std::string& arg)
     StartFrom kind = StartFrom::Leg;
     if (at < words.size() && (words[at] == "leg" || words[at] == "step"))
         kind = words[at++] == "leg" ? StartFrom::Leg : StartFrom::Step;
-    if (at + 1 != words.size())
+    bool const clear = at + 2 == words.size() && words[at + 1] == "clear";
+    if (at + 1 != words.size() && !clear)
     {
-        out.ok = false; // no value, or words after it
+        out.ok = false; // no value, or words after it (but `clear`)
         return out;
     }
     out.from = kind;
     out.value = words[at];
+    out.clear = clear;
     return out;
 }
 // `.bot run start ... speed=<x>` (the test speed, owner request 2026-10-25): takes the one `speed=` word out of the

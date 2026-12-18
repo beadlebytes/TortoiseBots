@@ -153,6 +153,64 @@ inline std::vector<std::size_t> ObjectRows(const std::vector<ai::PlanStep>& step
     return rows;
 }
 
+inline std::string Num1(float v)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.1f", v);
+    return buf;
+}
+
+// The clear (`start <plan> from step X clear`): its pace and bounds.
+constexpr std::size_t kClearKillsPerTick = 25;      // spawn kills per run tick (a tick is about 1 s)
+constexpr float kClearSweepYd = 20.0f;              // a sweep looks this far around every corpse the clear made
+constexpr std::uint32_t kClearSweepEveryMs = 1000;
+constexpr std::uint32_t kClearQuietKillMs = 3000;   // the sweep after the kills ends this long after its last kill
+                                                    // (Sneed is ejected from the shredder's corpse on its death)
+constexpr std::uint32_t kClearQuietObjectMs = 5000; // ... the one after the objects (the cannon's pirates run in 3 s)
+constexpr std::uint32_t kClearSweepCapMs = 20000;   // a sweep never runs longer
+
+// The row whose point the party is staged at for a start at `start` (0-based): the last row with a point before it,
+// where a real run stood when it began that row; -1: none (the party stays where it is).
+inline long StagePoint(const std::vector<ai::PlanStep>& steps, std::size_t start)
+{
+    for (std::size_t i = std::min(start, steps.size()); i > 0; --i)
+        if (HasPoint(steps[i - 1]))
+            return static_cast<long>(i - 1);
+    return -1;
+}
+
+// The clear's counts for its done line.
+struct ClearCounts
+{
+    std::uint32_t ms = 0;
+    std::uint32_t killedRows = 0, killedRoute = 0, killedSweep = 0;
+    std::uint32_t absent = 0;   // spawn rows with no creature on the map (a pool's other member, an event's)
+    std::string objects;        // " <entry>@<spawn>=<state>" per object row's spawn, after the clear
+    std::uint32_t staged = 0;   // bots teleported to the stage
+    long stageRow = -1;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+    std::vector<std::string> left; // what it could not do
+};
+
+inline std::string ClearDoneLine(std::size_t start, const ClearCounts& c)
+{
+    std::string line = "clear: steps 1-" + std::to_string(start) + " done in " + std::to_string(c.ms) + " ms: killed " +
+        std::to_string(c.killedRows + c.killedRoute + c.killedSweep) + " (rows " + std::to_string(c.killedRows) +
+        ", route " + std::to_string(c.killedRoute) + ", sweep " + std::to_string(c.killedSweep) + "), absent " +
+        std::to_string(c.absent) + "; objects" + (c.objects.empty() ? std::string(" none") : c.objects) + "; staged " +
+        std::to_string(c.staged) + " bots at " + Num1(c.x) + " " + Num1(c.y) + " " + Num1(c.z) +
+        (c.stageRow >= 0 ? " (step " + std::to_string(c.stageRow + 1) + ")" : std::string(" (where they stood)"));
+    if (!c.left.empty())
+    {
+        line += "; left:";
+        for (std::size_t i = 0; i < c.left.size() && i < kAuditListMax; ++i)
+            line += (i ? ", " : " ") + c.left[i];
+        if (c.left.size() > kAuditListMax)
+            line += ", ...";
+    }
+    return line;
+}
+
 // One game object the audit read: a spawn of an object row's entry near its point. `state`: 0 ready (closed), 1 active
 // (open), 2 active alternative, the plan's wait_object values; -1 its grid is not loaded (`dbState`: the spawn row's).
 struct ObjectRead
@@ -162,13 +220,6 @@ struct ObjectRead
     int state = -1;
     int dbState = -1;
 };
-
-inline std::string Num1(float v)
-{
-    char buf[32];
-    std::snprintf(buf, sizeof(buf), "%.1f", v);
-    return buf;
-}
 
 // The audit line's body (the glue prefixes the run): "run audit at <step>/<total> <kind>: objects ...; data ...;
 // before: rows A/T alive (...), route A/T alive (...)". `alive` is per owned spawn, in OwnBefore's order. Objects are
