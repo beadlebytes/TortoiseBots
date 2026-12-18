@@ -25,11 +25,10 @@ namespace ai
         // outside may yet fill it; the real caching happens below.
         static std::map<std::string, std::string> actionLinesCache;
 
-        // Drops the remembered lines for a qualifier after somebody edits them.
+        // Reads the lines for a qualifier again after somebody edits them (the edit's own turn).
         static void ForgetCached(std::string const& forQualifier);
-
-    private:
-        typedef std::pair<std::string, uint32> CacheKey;
-        static std::map<CacheKey, std::list<std::string>> loadedLines;
+        // T4.1: every custom strategy line, read once at load (BotHostAdapter::OnStartup), so no bot turn queries
+        // the character DB for them (the T4 audit's "db CustomStrategy.cpp:120", R121: bots logged back in mid-run).
+        static void WarmAll();
     };
 }

@@ -23,6 +23,7 @@
 #include "../runtime/DecisionCapture.h"
 #include "../ai/playerbot/RunTuningConfig.h"
 #include "../ai/playerbot/SpellListCaches.h"
+#include "../ai/playerbot/strategy/CustomStrategyWarm.h"
 #include "BotChatAdapter.h"
 #include "BotPacketAdapter.h"
 #include "HireRecruiterScript.h"
@@ -136,6 +137,8 @@ void BotHostAdapter::OnStartup()
     RunTraceService::Instance().Initialize();
     // T4.1: the spell list's lookups at load, so no bot turn builds them (one world-DB read).
     ai::WarmSpellListCaches();
+    // T4.1: the custom strategy lines too (one character-DB read), so a bot logging in mid-run reads no DB in its turn.
+    ai::WarmCustomStrategies();
     // R9c: the patrol modes this build has (the training driver clamps a genome's patrolMode to them).
     TB_LOG_BASIC("TortoiseBots: run tuning: patrol modes built 0-%u (patrolMode; the config's is %u)",
         TortoiseBots::kPatrolModeBuilt, TortoiseBots::PatrolModeFromConfig());
