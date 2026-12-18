@@ -5167,17 +5167,51 @@ bool AvoidAoeAction::Execute(Event& event)
     // the bot when it stands inside the hazard. Packet only, no stance
     // change (the CC-discipline passive gate in CanPetAttack is untouched).
     RecallPetFromHazard(radius, center);
+    // One pick per circle and bot (ai::HoldAoePick): a bot already walking out keeps its landing. A fresh pick on
+    // every turn changed the heading under the bot and wrote a line each time.
+    uint32 const holdNowMs = WorldTimer::getMSTime();
+    float const toHeld = heldPick.set ?
+        WorldPosition(bot).distance(WorldPosition(bot->GetMapId(), heldPick.lx, heldPick.ly, heldPick.lz)) : 0.0f;
+    AoeHoldVerdict const hold = HoldAoePick(heldPick, hazardSpellId, center.getX(), center.getY(), holdNowMs, toHeld,
+        !bot->movespline->Finalized());
+    if (hold == AoeHoldVerdict::KeepGoing)
+        return true;
+    if (hold == AoeHoldVerdict::Reissue &&
+        MoveTo(bot->GetMapId(), heldPick.lx, heldPick.ly, heldPick.lz, false, IsReaction(), false, true))
+        return true;
+    heldPick.set = false;
     landingYd = 0.0f;
     landingKind = "";
     bool const moved = StrafeToSafety(center, radius);
     if (!moved && !keepoutSource.IsEmpty() && keepoutRow)
         keepoutNoLandingUntilMs = CreatureAuraNoLandingUntilMs(*keepoutRow, WorldTimer::getMSTime());
-    // One line a step-out in a dungeon (DungeonRun counts them; the open world stays quiet).
-    if (moved && bot->FindMap() && bot->GetMap()->IsDungeon())
+    if (moved)
+    {
+        heldPick.set = true;
+        heldPick.spellId = hazardSpellId;
+        heldPick.cx = center.getX();
+        heldPick.cy = center.getY();
+        heldPick.lx = landingX;
+        heldPick.ly = landingY;
+        heldPick.lz = landingZ;
+        heldPick.untilMs = holdNowMs + kAoeHoldMs;
+    }
+    // One line a pick in a dungeon (DungeonRun counts them; the open world stays quiet). With the hold that is
+    // one line per circle and bot, or one per kAoeHoldMs for a bot that cannot get out.
+    bool const inDungeon = bot->FindMap() && bot->FindMap()->IsDungeon();
+    if (moved && inDungeon)
     {
         SpellEntry const* const spell = hazardSpellId ? sServerFacade.LookupSpellInfo(hazardSpellId) : nullptr;
         sLog.outString("avoid aoe: %s left a %s %s %u (%.1f yd) -> moved %.1f yd (%s)", bot->GetName(), hazardKind,
             spell ? spell->SpellName[0] : "-", hazardSpellId, radius, landingYd, landingKind);
+    }
+    // No landing: said too (at most once per 5 s and bot), or a bot left standing in fire looks like no step-out.
+    else if (!moved && inDungeon && (!noLandingLogMs || WorldTimer::getMSTimeDiff(noLandingLogMs, holdNowMs) >= 5000))
+    {
+        noLandingLogMs = holdNowMs ? holdNowMs : 1;
+        SpellEntry const* const spell = hazardSpellId ? sServerFacade.LookupSpellInfo(hazardSpellId) : nullptr;
+        sLog.outString("avoid aoe: %s stays in a %s %s %u (%.1f yd): no landing clear of fire and unpulled mobs",
+            bot->GetName(), hazardKind, spell ? spell->SpellName[0] : "-", hazardSpellId, radius);
     }
     return moved;
 }
@@ -5471,6 +5505,26 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         cand.setZ(cand.GetHeight());
         return cand;
     };
+    // An unpulled hostile within aggro range of a landing: the bot would bring it into the fight.
+    auto nearUnpulledAt = [&](float x, float y)
+    {
+        for (ObjectGuid const& guid : possibleTargets)
+        {
+            Unit* unit = ai->GetUnit(guid);
+            if (!unit || !sServerFacade.IsAlive(unit) || unit == bot)
+                continue;
+            if (unit->GetVictim())
+                continue;
+            // The idle keep-out creature being stepped away from is not an
+            // unpulled hostile to avoid: every landing is within its aggro
+            // range. Other unpulled hostiles still count.
+            if (guid == keepoutSource)
+                continue;
+            if (sServerFacade.IsDistanceLessThan(sServerFacade.getDistance2d(unit, x, y), sPlayerbotAIConfig.aggroDistance))
+                return true;
+        }
+        return false;
+    };
     for (int pass = 0; pass < 3; ++pass)
     {
         // First pass keeps the failed-heading veto; the retries drop it. The
@@ -5548,27 +5602,7 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 continue;
             if (!botPos.canPathTo(out, bot))
                 continue;
-            bool nearUnpulled = false;
-            for (ObjectGuid const& guid : possibleTargets)
-            {
-                Unit* unit = ai->GetUnit(guid);
-                if (!unit || !sServerFacade.IsAlive(unit) || unit == bot)
-                    continue;
-                if (unit->GetVictim())
-                    continue;
-                // The idle keep-out creature being stepped away from is not an
-                // unpulled hostile to avoid: every landing is within its aggro
-                // range. Other unpulled hostiles still count.
-                if (guid == keepoutSource)
-                    continue;
-                if (sServerFacade.IsDistanceLessThan(sServerFacade.getDistance2d(unit, out.getX(), out.getY()),
-                    sPlayerbotAIConfig.aggroDistance))
-                {
-                    nearUnpulled = true;
-                    break;
-                }
-            }
-            if (nearUnpulled)
+            if (nearUnpulledAt(out.getX(), out.getY()))
                 continue;
             if (!MoveTo(bot->GetMapId(), out.getX(), out.getY(), out.getZ(), false, IsReaction(), false, true))
                 continue;
@@ -5576,6 +5610,9 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                 bot->GetMapId(), botPos.GetAngleTo(out),
                 target ? sServerFacade.getDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
             landingYd = botPos.distance(out);
+            landingX = out.getX();
+            landingY = out.getY();
+            landingZ = out.getZ();
             landingKind = dragTargetOut ? "tank drag, clear of unpulled mobs" :
                 relaxed ? "clear of unpulled mobs, relaxed" : partySide ? "cleared ground by the party" :
                 "clear of unpulled mobs";
@@ -5600,6 +5637,9 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             MoveTo(bot->GetMapId(), away.getX(), away.getY(), away.getZ(), false, IsReaction(), false, true))
         {
             landingYd = botPos.distance(away);
+            landingX = away.getX();
+            landingY = away.getY();
+            landingZ = away.getZ();
             landingKind = "keep-out step away";
             return true;
         }
@@ -5626,6 +5666,10 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                     continue;
                 if (!botPos.canPathTo(cand, bot))
                     continue;
+                // The ring took any landing clear of fire, unpulled mobs or not (836 of 2311 step-outs in the
+                // level-23 round): a step into a fresh pack costs more than the circle. Refused like above.
+                if (nearUnpulledAt(cand.getX(), cand.getY()))
+                    continue;
                 landings.push_back(AoeLanding{ cand.getX(), cand.getY(), cand.getZ() });
             }
         }
@@ -5640,7 +5684,10 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
                     bot->GetMapId(), botPos.GetAngleTo(WorldPosition(bot->GetMapId(), out.x, out.y, out.z)),
                     target ? sServerFacade.getDistance2d(bot, target) : 0.0f, nowMs, bot->movespline->GetId());
                 landingYd = botPos.distance(WorldPosition(bot->GetMapId(), out.x, out.y, out.z));
-                landingKind = "fallback ring, may be near unpulled mobs";
+                landingX = out.x;
+                landingY = out.y;
+                landingZ = out.z;
+                landingKind = "fallback ring, clear of unpulled mobs";
                 return true;
             }
         }

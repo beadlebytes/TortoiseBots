@@ -1,4 +1,5 @@
 #pragma once
+#include "playerbot/AvoidAoePolicy.h"
 #include "playerbot/PlayerbotAI.h"
 
 #include "playerbot/strategy/Action.h"
@@ -330,6 +331,10 @@ namespace ai
         uint32 hazardSpellId = 0;
         float landingYd = 0.0f;
         char const* landingKind = "";
+        // The landing of the last step-out and the pick held for its circle (ai::HoldAoePick).
+        float landingX = 0.0f, landingY = 0.0f, landingZ = 0.0f;
+        ai::AoeHeldPick heldPick;
+        uint32 noLandingLogMs = 0; // the "found no landing" line, at most one per 5 s and bot
     };
 
     // Steps away from the roaming elite of the "dangerous elite" value.

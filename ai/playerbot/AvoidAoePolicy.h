@@ -341,4 +341,41 @@ namespace ai
         float const step = radius + targetReach + botReach + 1.5f;
         return step < kMaxTankDragStepYd ? step : kMaxTankDragStepYd;
     }
+
+    // The pick a bot holds while it walks out of one circle. The step-out ran on every turn the bot was still
+    // inside and picked a landing again each time (level-23 round 2026-12-17: up to 10 picks a second for one
+    // Flamestrike, the heading changing under the bot, 2311 lines in 9 minutes). One pick per circle and bot:
+    // the bot keeps walking to it until it arrives, the circle changes or the hold runs out.
+    constexpr unsigned kAoeHoldMs = 3000;
+    constexpr float kAoeHoldArriveYd = 1.5f;
+    constexpr float kAoeHoldSameCircleYd = 1.0f;
+    struct AoeHeldPick
+    {
+        bool set = false;
+        unsigned spellId = 0;
+        float cx = 0.0f, cy = 0.0f; // the circle's centre
+        float lx = 0.0f, ly = 0.0f, lz = 0.0f; // the landing picked
+        unsigned untilMs = 0;
+    };
+    enum class AoeHoldVerdict
+    {
+        Repick,    // no pick held for this circle (or it ran out, or the bot stands on it and is still inside)
+        KeepGoing, // the bot is walking to the held landing: nothing to do
+        Reissue,   // the walk stopped short of the landing: send the same move again
+    };
+    inline AoeHoldVerdict HoldAoePick(AoeHeldPick const& held, unsigned spellId, float cx, float cy, unsigned nowMs,
+        float botToLandingYd, bool moving)
+    {
+        if (!held.set || held.spellId != spellId)
+            return AoeHoldVerdict::Repick;
+        if (static_cast<int>(held.untilMs - nowMs) <= 0) // safe across the ms timer's wrap
+            return AoeHoldVerdict::Repick;
+        float const dx = held.cx - cx, dy = held.cy - cy;
+        if (dx * dx + dy * dy > kAoeHoldSameCircleYd * kAoeHoldSameCircleYd)
+            return AoeHoldVerdict::Repick;
+        // On the landing and the sensor still fires: the landing was no way out.
+        if (botToLandingYd <= kAoeHoldArriveYd)
+            return AoeHoldVerdict::Repick;
+        return moving ? AoeHoldVerdict::KeepGoing : AoeHoldVerdict::Reissue;
+    }
 } // namespace ai

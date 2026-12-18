@@ -326,6 +326,34 @@ int main()
     CHECK(!DynObjIsHostileHazard(false, false, false, 0.0f));  // no radius
     std::cout << "  [PASS] friendly or positive ground effects are no hazard\n";
 
+    // One pick per circle and bot (HoldAoePick).
+    {
+        ai::AoeHeldPick held;
+        // Nothing held: pick.
+        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 1000, 0.0f, false) == ai::AoeHoldVerdict::Repick);
+        held.set = true;
+        held.spellId = 11829;
+        held.cx = 10.0f;
+        held.cy = 10.0f;
+        held.untilMs = 1000 + ai::kAoeHoldMs;
+        // Walking to the landing: keep going, on every turn of the hold.
+        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::KeepGoing);
+        CHECK(ai::HoldAoePick(held, 11829, 10.2f, 10.0f, 3900, 2.0f, true) == ai::AoeHoldVerdict::KeepGoing);
+        // The walk stopped short: the same move again, no new pick.
+        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 1100, 5.0f, false) == ai::AoeHoldVerdict::Reissue);
+        // On the landing and still inside: the landing was no way out.
+        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 1100, 1.0f, false) == ai::AoeHoldVerdict::Repick);
+        // The hold ran out, another spell, another circle of the same spell.
+        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 1000 + ai::kAoeHoldMs, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+        CHECK(ai::HoldAoePick(held, 10, 10.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+        CHECK(ai::HoldAoePick(held, 11829, 14.0f, 10.0f, 1100, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+        // Across the ms timer's wrap.
+        held.untilMs = 500; // set at 0xFFFFF5BC + 3000
+        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 0xFFFFFF00u, 5.0f, true) == ai::AoeHoldVerdict::KeepGoing);
+        CHECK(ai::HoldAoePick(held, 11829, 10.0f, 10.0f, 600, 5.0f, true) == ai::AoeHoldVerdict::Repick);
+    }
+    std::cout << "  [PASS] a step-out holds one pick per circle\n";
+
     std::cout << "All avoid-aoe policy tests passed.\n";
     return 0;
 }
