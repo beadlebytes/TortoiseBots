@@ -11,14 +11,23 @@
 // - A loot or open that failed on the object ("loot failed: failed: The opening cast failed", "open failed: failed:
 //   The object showed no change"): one retry after kRetryMs, once a step. Failing again stays paused (2 of 3 paused
 //   again last night, so no loop). Never a skip: a skip changes the route and would bias the scores.
-// - Every other pause stays paused (lead stuck, gather and regroup, pack not cleared, off the plan's map, boss no
-//   fight): a signal for a person or the plan.
+// - The party did not gather within 30 s before a pull (planner 2026-12-18, R105: 45 such pauses; group 39 sat in
+//   one 25 min): resumed only once every bot is gathered, read live (alive, in the world, on the plan's map, not
+//   teleporting or on a taxi, within the run's gather range of the lead bot), waiting at most kWaitBotMs; never on
+//   the clock alone. Past the wait, with DungeonRunWalkStuckRescue on (training; planner, WOW Desktop's ask), the
+//   farthest bot is summoned to the lead bot and the run resumed, if that bot is alive, out of combat, on the lead's
+//   map and copy and not teleporting (Act::Summon, "summoned <bot> from <N> yd": the driver counts it a rescue).
+//   The waits and the summons share the kMaxPerRun. A regroup's gather ("regroup: the party did not gather") stays
+//   manual.
+// - Every other pause stays paused (lead stuck, regroup, pack not cleared, off the plan's map, boss no fight): a
+//   signal for a person or the plan.
 // At most kMaxPerRun auto-resumes a run; past that, a pause of a safe kind stays paused and says so once.
 //
 // Plain standard library, so tools/test_run_auto_resume_policy.cpp exercises it on its own.
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
 namespace TortoiseBots {
@@ -29,7 +38,7 @@ constexpr std::uint32_t kWaitBotMs = 90000;
 constexpr std::uint32_t kRetryMs = 15000;
 constexpr std::size_t kNoStep = static_cast<std::size_t>(-1);
 
-enum class Kind : std::uint8_t { None, BotUnavailable, RetryOnce };
+enum class Kind : std::uint8_t { None, BotUnavailable, RetryOnce, Gather };
 
 inline Kind Classify(const std::string& note)
 {
@@ -42,6 +51,8 @@ inline Kind Classify(const std::string& note)
     if (note.rfind("loot failed: failed: The opening cast failed", 0) == 0 ||
         note.rfind("open failed: failed: The object showed no change", 0) == 0)
         return Kind::RetryOnce;
+    if (note.rfind("the party did not gather within", 0) == 0)
+        return Kind::Gather;
     return Kind::None;
 }
 
@@ -51,6 +62,7 @@ inline const char* KindName(Kind k)
     {
         case Kind::BotUnavailable: return "a bot was dead, on a taxi or teleporting";
         case Kind::RetryOnce:      return "the loot or open failed on the object: one retry";
+        case Kind::Gather:         return "the party did not gather";
         case Kind::None:           break;
     }
     return "none";
@@ -75,12 +87,20 @@ struct Facts
     std::size_t step = kNoStep;
     std::string note;
     bool partyReady = false; // every bot alive, in the world, on the plan's map, not teleporting, not on a taxi
+    // Gather: partyReady and every bot within the run's gather range of the lead bot (kGatherYd, kStragglerDzYd up
+    // or down), read live; farBot/farYd: the farthest bot, for the line.
+    bool partyGathered = false;
+    std::string farBot;
+    float farYd = 0.0f;
+    bool summonOn = false;       // AiPlayerbot.DungeonRunWalkStuckRescue
+    bool farSummonable = false;  // the farthest bot: alive, out of combat, on the lead's map and copy, not teleporting
 };
 
-enum class Act : std::uint8_t { None, Resume, GiveUp };
+enum class Act : std::uint8_t { None, Resume, GiveUp, Summon };
 
 // One tick of a server-owned run with the switch on. Resume: the glue resumes the run (DungeonRun::ResumeChecked) and
-// logs "auto resume: <why>"; GiveUp: it logs "auto resume: <why>" once and the run stays paused.
+// logs "auto resume: <why>"; Summon: the glue teleports f.farBot to the lead bot first, then resumes the same way;
+// GiveUp: it logs "auto resume: <why>" once and the run stays paused.
 inline Act Tick(State& s, const Facts& f, std::uint32_t dt, std::string& why)
 {
     if (!f.paused)
@@ -135,6 +155,35 @@ inline Act Tick(State& s, const Facts& f, std::uint32_t dt, std::string& why)
         }
         return Act::None;
     }
+    if (s.kind == Kind::Gather)
+    {
+        if (f.partyReady && f.partyGathered)
+        {
+            s.settled = true;
+            ++s.resumes;
+            char yd[32];
+            std::snprintf(yd, sizeof(yd), "%.1f", f.farYd);
+            why = "gathered: " + (f.farBot.empty() ? std::string("every bot") : f.farBot) + " " + yd + " yd";
+            return Act::Resume;
+        }
+        if (s.pausedMs >= kWaitBotMs)
+        {
+            s.settled = true;
+            if (f.summonOn && f.farSummonable && !f.farBot.empty())
+            {
+                ++s.resumes;
+                char yd[32];
+                std::snprintf(yd, sizeof(yd), "%.1f", f.farYd);
+                why = "summoned " + f.farBot + " from " + yd + " yd";
+                return Act::Summon;
+            }
+            why = std::string("not resumed: ") + KindName(s.kind) + ", and it was not gathered within " +
+                std::to_string(kWaitBotMs / 1000) + " s" + (!f.summonOn ? "" : !f.farSummonable ?
+                " (the farthest bot could not be summoned: dead, in combat, off the map or teleporting)" : "");
+            return Act::GiveUp;
+        }
+        return Act::None;
+    }
     // RetryOnce
     if (s.pausedMs >= kRetryMs)
     {
@@ -145,6 +194,13 @@ inline Act Tick(State& s, const Facts& f, std::uint32_t dt, std::string& why)
         return Act::Resume;
     }
     return Act::None;
+}
+
+// The parenthesis of the glue's "resumed by auto (...)": the gather's own reading (planner: "resumed by auto
+// (gathered: <bot> <N> yd)"), else the kind.
+inline std::string ResumedTag(Kind k, const std::string& why)
+{
+    return k == Kind::Gather ? why : std::string(KindName(k));
 }
 
 // The glue's resume was refused (DungeonRun::ResumeChecked): the resume does not count and the pause stays.

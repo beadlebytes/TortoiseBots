@@ -14638,14 +14638,81 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         if (arFacts.paused && arGroup)
         {
             arFacts.partyReady = true;
+            arFacts.partyGathered = true;
+            bool farOut = false; // the farthest so far is out of the gather
             for (Player* bot : CommandedBots(arGroup, arLead))
+            {
                 if (!bot->IsInWorld() || !bot->IsAlive() || bot->IsBeingTeleported() || bot->IsTaxiFlying() ||
                     bot->GetMapId() != slot.run.plan->map)
+                {
                     arFacts.partyReady = false;
+                    arFacts.partyGathered = false;
+                    continue;
+                }
+                if (bot == arLead)
+                    continue;
+                // The run's own gather range (DungeonRun::kGatherYd, kStragglerDzYd up or down), live.
+                bool const sameMap = SameMapNoAssert(bot, arLead);
+                float const yd = sameMap ? bot->GetDistance(arLead) : 1000.0f;
+                float const dz = sameMap ? std::fabs(bot->GetPositionZ() - arLead->GetPositionZ()) : 1000.0f;
+                bool const out = yd > TortoiseBots::DungeonRun::kGatherYd || dz > TortoiseBots::DungeonRun::kStragglerDzYd;
+                // The stray is the farthest bot out of the gather; with none out, the farthest (for the line).
+                bool const farther = out != farOut ? out : yd >= arFacts.farYd;
+                if (out)
+                {
+                    arFacts.partyGathered = false;
+                    if (!farOut)
+                        arFacts.farYd = 0.0f;
+                    farOut = true;
+                }
+                if (farther)
+                {
+                    arFacts.farYd = yd;
+                    arFacts.farBot = bot->GetName();
+                    // Only a bot out of the gather is summoned (not one in range while another is teleporting).
+                    arFacts.farSummonable = out && !bot->IsInCombat() && sameMap &&
+                        bot->GetInstanceId() == arLead->GetInstanceId();
+                }
+            }
         }
+        // A gather's summon past its wait (training only): the rescue switch.
+        arFacts.summonOn = WalkStuckRescueOn();
         std::string why;
-        TortoiseBots::RunAutoResume::Act const act =
-            TortoiseBots::RunAutoResume::Tick(slot.autoResume, arFacts, dt, why);
+        TortoiseBots::RunAutoResume::Act act = TortoiseBots::RunAutoResume::Tick(slot.autoResume, arFacts, dt, why);
+        if (act == TortoiseBots::RunAutoResume::Act::Summon)
+        {
+            // The farthest bot, read again here, to the lead bot at once (as the regroup's forced return), then the
+            // resume below.
+            Player* stray = nullptr;
+            for (Player* bot : CommandedBots(arGroup, arLead))
+                if (bot != arLead && arFacts.farBot == bot->GetName())
+                    stray = bot;
+            bool const ready = stray && arLead->IsAlive() && !arLead->IsBeingTeleported() && stray->IsInWorld() &&
+                stray->IsAlive() && !stray->IsInCombat() && !stray->IsBeingTeleported() && !stray->IsTaxiFlying() &&
+                SameMapNoAssert(stray, arLead) && stray->GetInstanceId() == arLead->GetInstanceId();
+            if (ready)
+            {
+                stray->GetMotionMaster()->Clear(false);
+                stray->StopMoving();
+            }
+            if (ready && stray->TeleportTo(arLead->GetMapId(), arLead->GetPositionX(), arLead->GetPositionY(),
+                    arLead->GetPositionZ(), arLead->GetOrientation(), TELE_TO_NOT_LEAVE_COMBAT))
+            {
+                ForgetBotMovePath(stray); // its walk from before must not hop it back (MinimalMove)
+                if (stray->IsBeingTeleportedNear())
+                    stray->ExecuteTeleportNear();
+                NoteRunTransit(commanderRaw); // the driver's settle clock: a summon
+                TB_LOG_BASIC("TortoiseBots: run rescue: %s step %u kind=summon bot=%s yd=%.1f", arLead->GetName(),
+                    static_cast<uint32>(slot.run.step + 1), stray->GetName(), arFacts.farYd);
+                act = TortoiseBots::RunAutoResume::Act::Resume;
+            }
+            else
+            {
+                TortoiseBots::RunAutoResume::ResumeRefused(slot.autoResume);
+                why = "not resumed: the summon of " + arFacts.farBot + " was refused";
+                act = TortoiseBots::RunAutoResume::Act::GiveUp;
+            }
+        }
         char const* const arName = arLead ? arLead->GetName() : "?";
         uint32 const arStep = static_cast<uint32>(slot.run.step + 1);
         if (act == TortoiseBots::RunAutoResume::Act::GiveUp)
@@ -14669,7 +14736,8 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
             if (resumed)
             {
                 TB_LOG_BASIC("TortoiseBots: run leader of %s: auto resume: %s; resumed by auto (%s) at step %u",
-                    arName, why.c_str(), TortoiseBots::RunAutoResume::KindName(slot.autoResume.kind), arStep);
+                    arName, why.c_str(), TortoiseBots::RunAutoResume::ResumedTag(slot.autoResume.kind, why).c_str(),
+                    arStep);
                 SendRunLine(commander, slot, true);
             }
             else
@@ -15042,6 +15110,18 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
                     return;
                 answer += " (the dry leg was refused: " + legAnswer + ")";
             }
+        }
+        // One line per rescue teleport (planner: the training score counts them): a stranded or stuck lead bot's
+        // "rescue from ... to ...", taken. Not the revived lead bot's return to its party (a wipe's return).
+        if (accepted && order.compare(0, 7, "rescue ") == 0 && order != it->second.run.reviveJoinOrder)
+        {
+            float rfx = 0.0f, rfy = 0.0f, rfz = 0.0f, rtx = 0.0f, rty = 0.0f, rtz = 0.0f;
+            RemoteCommander::Binding const* const rb = CommanderBindings().FindByCommander(commanderRaw);
+            Player* const rLead = rb ? FindCharacter(rb->leadGuid) : nullptr;
+            if (std::sscanf(order.c_str(), "rescue from %f %f %f to %f %f %f", &rfx, &rfy, &rfz, &rtx, &rty, &rtz) == 6)
+                TB_LOG_BASIC("TortoiseBots: run rescue: %s step %u kind=teleport bot=%s yd=%.1f",
+                    rLead ? rLead->GetName() : commander->GetName(), static_cast<uint32>(it->second.run.step + 1),
+                    rLead ? rLead->GetName() : "?", ai::PlanDistance(rfx, rfy, rfz, rtx, rty, rtz));
         }
         // A raid boss fight's healer guard (RaidHealerGuard): its assignment stands only once this order was taken.
         TortoiseBots::DungeonRun::HealerGuardOrderTaken(it->second.run, order, accepted);

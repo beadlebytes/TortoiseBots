@@ -2492,6 +2492,12 @@ AiPlayerbot.DungeonRunWalkBackRescue = 1
 # failed on the object is retried once after 15 s, once a step. At most 2 a run. Every other pause stays paused. Lines:
 # "auto resume:" (resumed or not, and why), "resumed by auto (...)", and "resumed by command" for .bot run resume.
 # 0: as before (the "resumed by command" line is always written).
+# (2026-12-18) Also "the party did not gather within 30 s" before a pull: resumed only once every bot is alive, on
+# the plan's map, not teleporting and within the gather range of the lead bot, read live, at most 90 s; "resumed by
+# auto (gathered: <bot> <N> yd)". With DungeonRunWalkStuckRescue = 1 (training), past the 90 s the farthest bot
+# is summoned to the lead bot if alive, out of combat, on the map and not teleporting: "resumed by auto (summoned
+# <bot> from <N> yd)" (the driver counts it a rescue). Waits and summons share the 2 a run. A regroup's gather stays
+# paused.
 # AiPlayerbot.DungeonRunAutoResume = 0
 
 # A commander's task waits for its commander between maps. A system run's commander is its lead bot: its own

@@ -37,11 +37,14 @@ static void TestClassify()
     CHECK(Classify("cmd loot entry:17155@-106.4,-617.3,13.8 Firemane 5397 refused: unavailable: That bot is dead, on a "
         "taxi or teleporting. (item 5397 missing)") == Kind::BotUnavailable);
     CHECK(Classify(kLootCast) == Kind::RetryOnce);
+    // Planner 2026-12-18: a pull's gather resumes once gathered; a regroup's stays manual (below).
+    CHECK(Classify("the party did not gather within 30 s (a bot is 54.1 yd from the lead bot)") == Kind::Gather);
+    CHECK(Classify("the party did not gather within 30 s before a direct step (a bot is 40.0 yd from the lead bot)") ==
+        Kind::Gather);
     CHECK(Classify(kOpenNoChange) == Kind::RetryOnce);
     // Stays paused: a signal for a person or the plan.
     for (char const* note : {
              "the lead bot is stuck 32.2 yd from -73.0 -404.0 56.3 (lead in water: no)",
-             "the party did not gather within 30 s (a bot is 50.3 yd from the lead bot)",
              "regroup: the party did not gather within 60 s (a bot is 50.3 yd from the lead bot)",
              "pack not cleared: 634 0xf13 of this pack is 56.6 yd out and did not come within 60 s",
              "the lead bot is not on the plan's map (36)",
@@ -78,6 +81,68 @@ static void TestBotUnavailableWaitsForTheParty()
     CHECK(Tick(late, Paused(10, kLootUnavailable, false), 1000, why) == Act::GiveUp);
     CHECK(why.find("within 90 s") != std::string::npos && late.resumes == 0);
     CHECK(Tick(late, Paused(10, kLootUnavailable, true), 1000, why) == Act::None);
+}
+
+// Planner 2026-12-18: a gather pause resumes only once every bot is gathered, read live; never on the clock alone.
+static void TestGatherResumesOnlyWhenGathered()
+{
+    char const* const note = "the party did not gather within 30 s (a bot is 54.1 yd from the lead bot)";
+    State s;
+    std::string why;
+    Facts away = Paused(26, note, true);
+    away.partyGathered = false;
+    away.farBot = "Alyria";
+    away.farYd = 54.1f;
+    for (int i = 0; i < 60; ++i)
+        CHECK(Tick(s, away, 1000, why) == Act::None);
+    // In range but a bot teleporting (partyReady false): still no resume.
+    Facts porting = away;
+    porting.partyReady = false;
+    porting.partyGathered = false;
+    porting.farYd = 12.0f;
+    CHECK(Tick(s, porting, 1000, why) == Act::None);
+    Facts in = away;
+    in.partyGathered = true;
+    in.farYd = 12.3f;
+    CHECK(Tick(s, in, 1000, why) == Act::Resume);
+    CHECK(why == "gathered: Alyria 12.3 yd" && s.resumes == 1);
+    CHECK(ResumedTag(s.kind, why) == "gathered: Alyria 12.3 yd");
+    CHECK(ResumedTag(Kind::BotUnavailable, why) == "a bot was dead, on a taxi or teleporting");
+
+    // Never gathered within 90 s: given up once, the run stays paused.
+    State late;
+    for (std::uint32_t t = 0; t + 1000 < kWaitBotMs; t += 1000)
+        CHECK(Tick(late, away, 1000, why) == Act::None);
+    CHECK(Tick(late, away, 1000, why) == Act::GiveUp);
+    CHECK(why.find("not gathered within 90 s") != std::string::npos && late.resumes == 0);
+    CHECK(Tick(late, in, 1000, why) == Act::None);
+
+    // Past the wait with the rescue on and the bot summonable: summoned, and counted.
+    State sum;
+    Facts awaySum = away;
+    awaySum.summonOn = true;
+    awaySum.farSummonable = true;
+    for (std::uint32_t t = 0; t + 1000 < kWaitBotMs; t += 1000)
+        CHECK(Tick(sum, awaySum, 1000, why) == Act::None);
+    CHECK(Tick(sum, awaySum, 1000, why) == Act::Summon);
+    CHECK(why == "summoned Alyria from 54.1 yd" && sum.resumes == 1);
+    CHECK(ResumedTag(sum.kind, why) == "summoned Alyria from 54.1 yd");
+    // The rescue on but the bot in combat (or off the map): stays paused, and says why.
+    State fight;
+    Facts awayFight = awaySum;
+    awayFight.farSummonable = false;
+    for (std::uint32_t t = 0; t + 1000 < kWaitBotMs; t += 1000)
+        Tick(fight, awayFight, 1000, why);
+    CHECK(Tick(fight, awayFight, 1000, why) == Act::GiveUp);
+    CHECK(why.find("could not be summoned") != std::string::npos && fight.resumes == 0);
+    // A summon refused by the glue gives its count back.
+    ResumeRefused(sum);
+    CHECK(sum.resumes == 0);
+
+    // Counts toward the two a run.
+    State two;
+    two.resumes = kMaxPerRun;
+    CHECK(Tick(two, in, 1000, why) == Act::GiveUp);
 }
 
 static void TestRetryOnceAStep()
@@ -132,6 +197,7 @@ int main()
 {
     TestClassify();
     TestBotUnavailableWaitsForTheParty();
+    TestGatherResumesOnlyWhenGathered();
     TestRetryOnceAStep();
     TestAtMostTwoARun();
     TestNotOursAndRefused();
