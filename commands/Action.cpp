@@ -902,6 +902,15 @@ bool RunPullOrder(ChatHandler* handler, BotCommandContext const& context, Player
         SendActionError(handler, reportIntent, "failed", "The native pull strategy rejected the target.");
         return true;
     }
+    // The run leader's line-of-sight corner: the return point is the corner, not where the requester stands
+    // (PullRequestAction set it from the requester).
+    if (context.anchorSet)
+    {
+        ai::PositionMap& posMap = ai->GetAiObjectContext()->GetValue<ai::PositionMap&>("position")->Get();
+        ai::PositionEntry pullPosition = posMap["pull"];
+        pullPosition.Set(context.anchorX, context.anchorY, context.anchorZ, executor->GetMapId());
+        posMap["pull"] = pullPosition;
+    }
     // How the pull opens, now that the request has the target and has decided:
     // "reach pull" means the tank walks in and hits the mob in melee once. When
     // the order wanted range (a `ranged` order, a pullback, an unreachable or

@@ -17430,9 +17430,59 @@ static void TestLosPull()
         CHECK(r.anchorKnown && r.anchorX == f.leadX);
         order.clear();
         PullUnit(r, f, f.units[0], order);
-        CHECK(order == "pullback 31" && Has(r.note, "pulling 1729 from the line-of-sight corner"));
+        CHECK(order == "pullback 31" && Has(r.note, "pulling 1729 back to the line-of-sight corner"));
         // The re-pull of the same unit does not walk again.
         CHECK(r.losStandFor == 0);
+        // The corner is the pull's return anchor (the glue sends it with the order).
+        float ax = 0.0f, ay = 0.0f, az = 0.0f;
+        CHECK(LosAnchorFor(r, 31, ax, ay, az) && ax == f.leadX && ay == f.leadY);
+        CHECK(!LosAnchorFor(r, 32, ax, ay, az));
+    }
+    // At the corner the unit is out of the tank's shot: the stand rule still runs (a firing stand is asked), and the
+    // return anchor stays the corner.
+    {
+        Run r = Start(&plan);
+        Facts f = StandParty();
+        f.losPull = true;
+        UnitFact u = Seen(31, 1729, 22.0f, false);
+        u.caster = true;
+        f.units = {u};
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        f.losStandGuid = 31;
+        f.losStandKnown = true;
+        f.losStandX = f.leadX;
+        f.losStandY = f.leadY;
+        f.losStandZ = f.leadZ;
+        order.clear();
+        PullUnit(r, f, f.units[0], order); // already there: arrived
+        CHECK(r.losUsed);
+        f.losStandGuid = 0;
+        f.losStandKnown = false;
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(order.empty() && r.shotStandFor == 31);
+        float ax = 0.0f, ay = 0.0f, az = 0.0f;
+        CHECK(LosAnchorFor(r, 31, ax, ay, az) && ax == f.leadX);
+    }
+    // A caster elsewhere on the row, not of the pulled unit's pack: no corner.
+    {
+        Run r = Start(&plan);
+        Facts f = Party(0);
+        f.losPull = true;
+        UnitFact caster = Unit(32, 1729, 40.0f);
+        caster.caster = true;
+        f.units = {Unit(31, 598, 24.0f), caster};
+        order.clear();
+        PullUnit(r, f, f.units[0], order);
+        CHECK(order == "pullback 31" && r.losStandFor == 0);
+        // ... but one walking in its formation is.
+        Run m = Start(&plan);
+        f.units[0].formation = 7;
+        f.units[1].formation = 7;
+        order.clear();
+        PullUnit(m, f, f.units[0], order);
+        CHECK(order.empty() && m.losStandFor == 31);
     }
     // No cleared corner: the pull goes out the same tick the answer comes, the note says why.
     {

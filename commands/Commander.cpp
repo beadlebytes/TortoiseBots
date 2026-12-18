@@ -465,6 +465,15 @@ void SyncRunWalkers();
 
 uint32 s_dungeonRunMs = 0;
 bool s_runIssuing = false;    // the run leader is sending an order now (it does not pause itself)
+// The run leader's line-of-sight corner for the order being sent (DungeonRun::LosAnchorFor): the pull of that unit
+// returns to it (CommanderContext). Set only around IssueRunOrder of the run's own order.
+struct RunLosAnchor
+{
+    bool set = false;
+    uint64 guid = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+RunLosAnchor s_runLosAnchor;
 bool s_runGather = false;     // ... and it is a gather on the lead bot's own spot (`cmd move` lets it through)
 
 // The run leader's own orders (`.bot run`): while it sends one, the first answer is also kept here so the run
@@ -2915,6 +2924,14 @@ BotCommandContext CommanderContext(CommanderOrder const& order, Unit* target)
     context.enemyTarget = target;
     context.group = order.group;
     context.partyBots = order.bots;
+    // The run leader's line-of-sight corner: the pull of its unit returns there.
+    if (s_runIssuing && s_runLosAnchor.set && target && target->GetObjectGuid().GetRawValue() == s_runLosAnchor.guid)
+    {
+        context.anchorSet = true;
+        context.anchorX = s_runLosAnchor.x;
+        context.anchorY = s_runLosAnchor.y;
+        context.anchorZ = s_runLosAnchor.z;
+    }
     // The run leader's own orders hold the healer on its stand too.
     if (s_runIssuing)
     {
@@ -11994,7 +12011,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     // The pull stand (DungeonRun::HoldForShot): off, no sight ray, range or stand is read.
     f.pullStand = sPlayerbotAIConfig.dungeonRunPullStand;
     // The line-of-sight pull (DungeonRun::HoldForLosStand): off, no corner is asked for or read.
-    f.losPull = sPlayerbotAIConfig.dungeonRunLosPull;
+    f.losPull = sPlayerbotAIConfig.dungeonRunLosPull && !slot.playerLed.on;
     // The stand's clearance (DungeonRun::PullStandRuleOn): it owns an authored stand-pull step's stand rule.
     f.standClearance = sPlayerbotAIConfig.dungeonRunStandClearance;
     // The stand discipline (DungeonRun::HoldForShot, StandDisciplineOutOfPlace): the plan's stand is the only one a
@@ -14418,8 +14435,13 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
                 }
             }
         }
+        s_runLosAnchor = RunLosAnchor();
+        s_runLosAnchor.guid = it->second.run.pullGuid;
+        s_runLosAnchor.set = TortoiseBots::DungeonRun::LosAnchorFor(it->second.run, s_runLosAnchor.guid,
+            s_runLosAnchor.x, s_runLosAnchor.y, s_runLosAnchor.z);
         bool accepted = IssueRunOrder(commander, order, answer,
             TortoiseBots::DungeonRun::IsGatherOrder(it->second.run, order), &captured);
+        s_runLosAnchor = RunLosAnchor();
         // The order may have released the binding (and the run with it): `slot`
         // is not to be touched before the run is looked up again.
         it = DungeonRuns().find(commanderRaw);

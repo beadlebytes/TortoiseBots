@@ -11330,24 +11330,46 @@ inline std::uint32_t ExpectedJoiners(const Run& r, const UnitFact& u)
 // caster or healer, the glue reads a corner (Run::losStandFor, one tick): the navmesh path from the lead bot to the
 // unit, walked back from the unit end to the first point the unit cannot see, then kLosStandPastYd further toward the
 // lead bot, on cleared ground only (no other live pack can reach it or the way to it). The party walks there (WalkTo)
-// and the pullback goes out from the corner: its anchor is where the tank stands, so the tank walks out to shoot, runs
-// back round the corner, and the casters must come round it to see anyone. No corner, a stuck walk or a walk past
-// kShotWalkCapMs: the pull goes out as before. Once per unit and step; the firing stand rule (HoldForShot) is skipped
-// for a pull from the corner (its stand would walk the party back into the pack's sight).
+// and gathers. The corner is the pullback's return anchor, not its firing spot (wow's review: a pull from a spot
+// that cannot see the unit is the 19z17 case, 0 shots in 33): the firing stand rule (HoldForShot) still runs, the
+// tank shoots from where it can, and the glue sends the corner as the pull's anchor (LosAnchorFor), so the tank and
+// the held party come back round the corner and the casters must follow. No corner, a stuck walk or a walk past
+// kShotWalkCapMs: the pull goes out as before. Once per unit and step. A player-led run never takes it (its anchor
+// is the player, who is not walked).
 constexpr float kLosStandPastYd = 5.0f;      // the corner stand: this far past the first unseen point, toward the party
 constexpr float kLosStandMinUnitYd = 12.0f;  // ... and at least this far from the unit (never in its face)
 constexpr float kLosStandMaxWalkYd = 35.0f;  // ... and at most this far from the lead bot (no long walks)
 enum LosState : std::uint8_t { kLosNone = 0, kLosAsked = 1, kLosWalking = 2, kLosDone = 3 };
 
-// A pack worth a corner: the pulled unit or a unit of the step that casts (a mana user) or heals.
+// A pack worth a corner: the pulled unit, or a unit of its own pack (its core grouping, the ring estimate's bodies,
+// or its formation), casts (a mana user) or heals. A caster elsewhere on the row is no reason (wow's review).
 inline bool LosPackWanted(const Facts& f, const UnitFact& u)
 {
     if (u.caster || u.healer)
         return true;
     for (const UnitFact& other : f.units)
-        if (other.caster || other.healer)
+    {
+        if (other.guid == u.guid || !(other.caster || other.healer))
+            continue;
+        bool const mate = (u.formation && other.formation == u.formation) ||
+            std::find(u.packGuids.begin(), u.packGuids.end(), other.guid) != u.packGuids.end() ||
+            std::find(u.estGuids.begin(), u.estGuids.end(), other.guid) != u.estGuids.end();
+        if (mate)
             return true;
+    }
     return false;
+}
+
+// The pullback's return point for this pull: the corner when the party stood there (the glue sends it as the pull's
+// anchor, BotCommandContext::anchorSet), so a firing stand the tank walks to (HoldForShot) is only where it shoots.
+inline bool LosAnchorFor(const Run& r, std::uint64_t guid, float& x, float& y, float& z)
+{
+    if (!r.losUsed || r.losGuid != guid || !guid)
+        return false;
+    x = r.losX;
+    y = r.losY;
+    z = r.losZ;
+    return true;
 }
 
 // True while the pull waits for the corner (`order` may hold the move); false: the pull goes on (from the corner when
@@ -11921,8 +11943,7 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
         r.standPullShotGuid = 0; // the pull never went out (the corner first)
         return;
     }
-    bool const fromCorner = r.losUsed && r.losGuid == u.guid;
-    if (!body && !fromCorner && (f.pullStand || authored || discipline) && r.standPullShotGuid != u.guid)
+    if (!body && (f.pullStand || authored || discipline) && r.standPullShotGuid != u.guid)
     {
         auto const done = r.pullTries.find(u.guid);
         if ((done == r.pullTries.end() || done->second < kMaxPullsPerTarget) && HoldForShot(r, f, u, dt, order, hop))
@@ -12012,7 +12033,7 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
     EnterPhase(r, Phase::AwaitPull);
     r.note = "pulling " + std::to_string(u.entry);
     if (r.losGuid == u.guid && !r.losHow.empty())
-        r.note += r.losUsed ? " from the line-of-sight " + r.losHow : " (line of sight: " + r.losHow + ")";
+        r.note += r.losUsed ? " back to the line-of-sight " + r.losHow : " (line of sight: " + r.losHow + ")";
     order = body ? "pull " + std::to_string(u.guid) + " body" : "pullback " + std::to_string(u.guid);
     if (body)
         r.note += " (" + GuidArg(u.guid) + " body pull)" + (outOfPlace.empty() ? std::string() : outOfPlace);

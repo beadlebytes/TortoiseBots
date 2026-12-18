@@ -451,6 +451,8 @@ void PausePartyDpsForPull(BotCommandContext const& context, Player* executor, ui
     if (pullback)
         windowSeconds = std::min<uint32>(255, sPlayerbotAIConfig.pullBackMaxReturnTime + joinDelaySeconds);
     WorldPosition anchor(context.requester);
+    if (context.anchorSet)
+        anchor = WorldPosition(context.requester->GetMapId(), context.anchorX, context.anchorY, context.anchorZ);
     for (Player* bot : context.partyBots)
     {
         if (!bot || bot == executor)
@@ -474,7 +476,9 @@ void PausePartyDpsForPull(BotCommandContext const& context, Player* executor, ui
             if (context.noteHealOnly)
                 context.noteHealOnly(bot);
             float hx = 0.0f, hy = 0.0f, hz = 0.0f;
-            if (context.healerStand && context.healerStand(bot, hx, hy, hz))
+            // At a line-of-sight corner the healer holds the corner too (a stand behind the tank's firing spot would
+            // stand in the pack's sight).
+            if (!context.anchorSet && context.healerStand && context.healerStand(bot, hx, hy, hz))
                 stand = WorldPosition(anchor.GetMapId(), hx, hy, hz);
         }
         // Hold this bot at the anchor: stay owns the movement mode, and the

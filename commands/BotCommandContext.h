@@ -42,6 +42,11 @@ struct BotCommandContext
     // Called for each healer a run-leader pull sets heal-only, so the run
     // leader lists it (its sync lets it go again when it is not wanted).
     std::function<void(Player*)> noteHealOnly;
+    // The run leader's line-of-sight corner (AiPlayerbot.DungeonRunLosPull, DungeonRun::LosAnchorFor): a pull returns
+    // there and the party is held there, instead of at the requester's spot (the tank may shoot from a firing stand
+    // away from it). Unset for every other order.
+    bool anchorSet = false;
+    float anchorX = 0.0f, anchorY = 0.0f, anchorZ = 0.0f;
 };
 
 // Every command path uses these checks. A BotRecord alone is not sufficient:
