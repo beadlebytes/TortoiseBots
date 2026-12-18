@@ -264,6 +264,8 @@ struct DungeonRunSlot
     int64_t changedAt = 0;                             // unix seconds the last line went out
     uint64 carrierRaw = 0;    // the bot of the run's last loot/open/use order
     bool leadDeathLogged = false; // the lead bot's current death is logged with its killer (cleared while it lives)
+    // The other bots' deaths, logged the same way ("run member ..."): the bots dead now whose death has its line.
+    std::unordered_set<uint64> memberDeathLogged;
     std::map<uint64, uint32> petAwayMs; // RunPetLeash: each party pet's time away from its owner (by the pet's guid)
     uint32 petLeashMs = 0;              // the last leash tick (WorldTimer ms; 0: none yet)
     int taskReply = 0;        // its task's answer since then: 0 none, 1 ACK, 2 ERR
@@ -14253,6 +14255,32 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
             !fresh ? "unknown" : killer->isEnvironment ? "the environment" :
             (killer->name + " (entry " + std::to_string(killer->entry) + ", level " + std::to_string(killer->level) +
                 ")").c_str());
+    }
+    // The other bots' deaths, one line each with the role and the killer (tools/danger_map.py counts them per step:
+    // bot_events.csv restarts with the server, so the 2026-12-17 baseline had no member deaths at all).
+    for (Player* bot : bots)
+    {
+        if (!bot || bot == lead)
+            continue;
+        uint64 const raw = bot->GetObjectGuid().GetRawValue();
+        if (bot->IsAlive())
+        {
+            slot.memberDeathLogged.erase(raw);
+            continue;
+        }
+        if (!slot.memberDeathLogged.insert(raw).second)
+            continue;
+        PlayerbotAI* const botAi = PlayerbotAIStorage::Instance().GetAI(bot);
+        PlayerbotAI::LastKillerInfo const* killer = botAi ? &botAi->GetLastKiller() : nullptr;
+        bool const fresh = killer && killer->time && WorldTimer::getMSTimeDiff(killer->time, WorldTimer::getMSTime()) <= 60000;
+        std::string const by = !fresh ? std::string("unknown") : killer->isEnvironment ? std::string("the environment") :
+            killer->name + " (entry " + std::to_string(killer->entry) + ", level " + std::to_string(killer->level) + ")";
+        auto const* step = TortoiseBots::DungeonRun::Current(slot.run);
+        sLog.outString("TortoiseBots: run member %s (%s) of %s died at step %u/%u (%s, %s) at %.1f %.1f %.1f: killed by %s",
+            bot->GetName(), PlayerbotAI::IsHeal(bot) ? "healer" : PlayerbotAI::IsTank(bot) ? "tank" : "dps",
+            lead->GetName(), static_cast<uint32>(slot.run.step + 1), static_cast<uint32>(slot.run.plan->steps.size()),
+            step ? ai::PlanStepKindName(step->kind) : "-", TortoiseBots::DungeonRun::PhaseName(slot.run.phase),
+            bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), by.c_str());
     }
     // A stand-pull pull row: only its own formations' units (DungeonRun::ScopeStandPullFacts).
     TortoiseBots::DungeonRun::ScopeStandPullFacts(slot.run, facts);

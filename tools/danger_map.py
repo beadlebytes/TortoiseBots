@@ -29,6 +29,9 @@ BOUND = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) TortoiseBots: (?:system )
 LEAD_DEATH = re.compile(
     r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) TortoiseBots: run lead (\w+) died at step (\d+)/\d+ \((\w+), (\w+)\) '
     r'at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+): killed by (.+?)(?: \(entry (\d+), level (\d+)\))?$')
+MEMBER_DEATH = re.compile(
+    r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d) TortoiseBots: run member (\w+) \((\w+)\) of (\w+) died at step (\d+)/\d+ '
+    r'\((\w+), (\w+)\) at (-?[\d.]+) (-?[\d.]+) (-?[\d.]+): killed by (.+?)(?: \(entry (\d+), level (\d+)\))?$')
 JOINERS = re.compile(r'joiners (\d+)(?: \(entry ([^)]*)\))?')
 STATE = re.compile(r'state: tank (\d+)% hp, party low (\d+)% hp, healer (\d+)% mana, others (\d+)% mana')
 PULLING = re.compile(r'pulling (\d+)')
@@ -49,6 +52,7 @@ class Step:
         self.joiner_entries = collections.Counter()
         self.tank_deaths = 0
         self.other_deaths = 0
+        self.healer_deaths = 0       # of other_deaths; known only from "run member" lines
         self.killers = collections.Counter()
         self.tank_hp = []
         self.party_hp = []
@@ -86,6 +90,17 @@ def read_logs(paths):
                         entry.tank_deaths += 1
                         killer = match.group(9)
                         entry.killers[killer + (' (%s)' % match.group(10) if match.group(10) else '')] += 1
+                    continue
+                match = MEMBER_DEATH.match(line)
+                if match:
+                    run = open_runs.get(match.group(4))
+                    if run:
+                        run['member_lines'] = True  # this build logs member deaths: bot_events.csv is not needed
+                        entry = steps[(run['plan'], int(match.group(5)))]
+                        entry.other_deaths += 1
+                        if match.group(3) == 'healer':
+                            entry.healer_deaths += 1
+                        entry.killers[match.group(11) + (' (%s)' % match.group(12) if match.group(12) else '')] += 1
                     continue
                 match = STATUS.match(line)
                 if not match:
@@ -150,8 +165,8 @@ def read_member_deaths(path, steps, runs):
         return None
     by_member = collections.defaultdict(list)
     for run in runs:
-        if not run['trail']:
-            continue
+        if not run['trail'] or run.get('member_lines'):
+            continue  # its log has "run member" lines: counted there, never twice
         for name in run['members']:
             if name != run['lead']:
                 by_member[name].append(run)
@@ -226,7 +241,7 @@ def main():
     rows.sort(key=lambda item: (-danger(item[1]), item[0]))
     os.makedirs(args.out_dir, exist_ok=True)
     tsv_path = os.path.join(args.out_dir, 'danger-map.tsv')
-    header = ['plan', 'step', 'area', 'kind', 'danger', 'groups', 'pulls', 'tank_deaths', 'other_deaths',
+    header = ['plan', 'step', 'area', 'kind', 'danger', 'groups', 'pulls', 'tank_deaths', 'other_deaths', 'healer_deaths',
               'fights', 'joiners_median', 'joiners_max', 'fights_3plus_joiners', 'joiner_entries', 'killers',
               'fight_s_median', 'fight_s_max', 'pulled_entries', 'tank_hp_median', 'party_hp_median',
               'healer_mana_median', 'pulls_tank_under_80', 'pulls_healer_under_50', 'pulls_with_state']
@@ -236,7 +251,8 @@ def main():
         for (plan, step), entry in rows:
             out.writerow([
                 plan, step, entry.area, entry.kind, fmt(danger(entry), 1), len(entry.groups), entry.pulls,
-                entry.tank_deaths, entry.other_deaths, len(entry.fights), fmt(median(entry.joiners), 1),
+                entry.tank_deaths, entry.other_deaths, entry.healer_deaths, len(entry.fights),
+                fmt(median(entry.joiners), 1),
                 max(entry.joiners) if entry.joiners else '', sum(1 for count in entry.joiners if count >= 3),
                 ', '.join('%s x%d' % item for item in sorted(entry.joiner_entries.items())),
                 ', '.join('%s x%d' % item for item in entry.killers.most_common()),
@@ -264,7 +280,8 @@ def main():
         if member is None:
             handle.write(' (no bot_events.csv given, so member deaths are not counted).\n')
         else:
-            handle.write(' (member deaths come from bot_events.csv, which covers %s to %s only).\n' % (member[1], member[2]))
+            handle.write(' (member deaths come from the "run member" lines of the log where the build writes them, '
+                         'else from bot_events.csv, which covers %s to %s only).\n' % (member[1], member[2]))
         if with_state:
             handle.write('- Pulls with a state note: %d.\n' % with_state)
         else:
