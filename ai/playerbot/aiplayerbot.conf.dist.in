@@ -2494,6 +2494,12 @@ AiPlayerbot.DungeonRunWalkBackRescue = 1
 # 0: as before (the "resumed by command" line is always written).
 # AiPlayerbot.DungeonRunAutoResume = 0
 
+# A commander's task waits for its commander between maps. A system run's commander is its lead bot: its own
+# cmd enter takes it out of the world for the teleport, and the other bots' enter tasks failed "The commander left."
+# (R103: half the first wave). 1: a task whose commander is being teleported waits (at most 30 s; one "commander
+# task: ... waits for its commander" line); 0: it fails at once, as before.
+# AiPlayerbot.CommanderTaskWaitTransit = 0
+
 # The run leader's dry walk. A walk whose own way would swim after leaving the
 # lead bot's own water goes in dry legs first (at most 24 a walk), and the
 # approach hops and firing stand it picks come from a ground-only navmesh path

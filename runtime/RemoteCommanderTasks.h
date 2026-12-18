@@ -1115,5 +1115,28 @@ inline std::string FormatGoState(uint64_t guid, uint32_t entry, uint32_t type, u
         ",state:" + GoStateName(goState) + ",loot:" + GoLootStateName(lootState) + ",flags:" + GoFlagsText(flags);
 }
 
+// A running task's commander (StepCommanderTask): here (in the world), or not. A system run's commander is its lead
+// bot, and the lead bot's own `cmd enter` takes it out of the world for its far teleport until its worldport ack (the
+// headless ack waits for its AI turn). Every other bot's enter task then saw "The commander left." and failed (R103
+// 2026-12-18: 6 of 12 groups of the first wave, "1 of 5 got in", the one in being the lead bot). With the wait on
+// (AiPlayerbot.CommanderTaskWaitTransit), a commander that is found and being teleported is waited for, at most
+// kCommanderTransitMs a task; off, or a commander gone or out of the world for any other reason: gone, as before.
+constexpr uint32_t kCommanderTransitMs = 30000;
+enum class CommanderPresence : uint8_t { Here, Wait, Gone };
+
+inline CommanderPresence JudgeCommanderPresence(bool found, bool inWorld, bool teleporting, bool waitOn,
+    uint32_t& awayMs, uint32_t diff)
+{
+    if (found && inWorld)
+    {
+        awayMs = 0;
+        return CommanderPresence::Here;
+    }
+    if (!waitOn || !found || !teleporting)
+        return CommanderPresence::Gone;
+    awayMs += diff;
+    return awayMs < kCommanderTransitMs ? CommanderPresence::Wait : CommanderPresence::Gone;
+}
+
 } // namespace RemoteCommander
 } // namespace TortoiseBots

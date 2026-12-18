@@ -4271,6 +4271,8 @@ struct CommanderTask
     bool ready = false;       // ritual: the bot stands in range of the object, holding
     uint32 actTries = 0;
     uint32 nudgeMs = 0;
+    uint32 commanderAwayMs = 0;       // the commander between maps (JudgeCommanderPresence), this long so far
+    bool commanderAwayLogged = false; // the wait's one line went out
     uint32 baseline = 0;      // open: the game object's state when the action began
     RemoteCommander::Point3 stand;
     std::string lastCode;     // the newest refusal while the action is retried
@@ -5527,6 +5529,8 @@ bool StepEnterTask(CommanderTask& task, Player* bot, PlayerbotAI* ai, uint32 dif
     return false;
 }
 
+static bool CommanderTaskWaitTransitOn(); // AiPlayerbot.CommanderTaskWaitTransit (defined with the run switches)
+
 // One look at a running task. Returns true when it is over (answered).
 bool StepCommanderTask(CommanderTask& task, uint32 diff)
 {
@@ -5536,10 +5540,24 @@ bool StepCommanderTask(CommanderTask& task, uint32 diff)
     Player* commander = FindCharacter(task.commanderRaw);
     Player* bot = FindCharacter(task.botRaw);
     PlayerbotAI* ai = bot && bot->IsInWorld() ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
-    if (!commander || !commander->IsInWorld())
+    switch (RemoteCommander::JudgeCommanderPresence(commander != nullptr, commander && commander->IsInWorld(),
+        commander && commander->IsBeingTeleported(), CommanderTaskWaitTransitOn(), task.commanderAwayMs, diff))
     {
-        FinishCommanderTask(task, false, 0, "", RemoteCommander::kCodeFailed, "The commander left.");
-        return true;
+        case RemoteCommander::CommanderPresence::Here:
+            break;
+        case RemoteCommander::CommanderPresence::Wait:
+            if (!task.commanderAwayLogged)
+            {
+                task.commanderAwayLogged = true;
+                TB_LOG_BASIC("TortoiseBots: commander task: %s waits for its commander %s, between maps (%s)",
+                    bot ? bot->GetName() : "?", commander->GetName(), task.enter ? "enter" : "task");
+            }
+            return false;
+        case RemoteCommander::CommanderPresence::Gone:
+            FinishCommanderTask(task, false, 0, "", RemoteCommander::kCodeFailed,
+                task.commanderAwayMs >= RemoteCommander::kCommanderTransitMs
+                    ? "The commander was between maps for 30 s." : "The commander left.");
+            return true;
     }
 
     // A follower that left the commanded party is not ours to order any more.
@@ -11640,6 +11658,15 @@ static bool LateTurnHoldOn()
     static uint32 readAt = 0;
     static bool on = false;
     return RunConfSwitchOn("DungeonRunLateTurnHold", readAt, on);
+}
+
+// AiPlayerbot.CommanderTaskWaitTransit (default 0; RemoteCommander::JudgeCommanderPresence): a task waits for its
+// commander between maps (a system run's lead bot taking the entrance) instead of failing "The commander left.".
+static bool CommanderTaskWaitTransitOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    return RunConfSwitchOn("CommanderTaskWaitTransit", readAt, on);
 }
 
 // AiPlayerbot.DungeonRunAutoResume (default 0; RunAutoResumePolicy.h): server-owned runs only.

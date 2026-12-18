@@ -997,8 +997,35 @@ static void TestRitualNotJoinedText()
     CHECK(verdict.step == RitualStep::Fail && std::strcmp(verdict.message, kRitualNotJoinedText) == 0);
 }
 
+// R103 2026-12-18: a system run's lead bot (the commander) took the entrance first; out of the world for its far
+// teleport, every other bot's enter task failed "The commander left.". With the wait on, a found commander being
+// teleported is waited for, at most kCommanderTransitMs; off, or gone, or out of the world without a teleport: gone.
+static void TestCommanderPresence()
+{
+    using namespace TortoiseBots::RemoteCommander;
+    uint32_t away = 0;
+    CHECK(JudgeCommanderPresence(true, true, false, true, away, 100) == CommanderPresence::Here && away == 0);
+    CHECK(JudgeCommanderPresence(true, false, true, true, away, 500) == CommanderPresence::Wait && away == 500);
+    CHECK(JudgeCommanderPresence(true, false, true, true, away, 500) == CommanderPresence::Wait && away == 1000);
+    // Back in the world: here, and the clock starts over.
+    CHECK(JudgeCommanderPresence(true, true, false, true, away, 100) == CommanderPresence::Here && away == 0);
+    // At most kCommanderTransitMs between maps.
+    CHECK(JudgeCommanderPresence(true, false, true, true, away, kCommanderTransitMs - 1) == CommanderPresence::Wait);
+    CHECK(JudgeCommanderPresence(true, false, true, true, away, 1) == CommanderPresence::Gone);
+    // Off: as before.
+    uint32_t off = 0;
+    CHECK(JudgeCommanderPresence(true, false, true, false, off, 100) == CommanderPresence::Gone && off == 0);
+    // Not found, or out of the world without a teleport (logging out): gone at once.
+    uint32_t gone = 0;
+    CHECK(JudgeCommanderPresence(false, false, false, true, gone, 100) == CommanderPresence::Gone);
+    CHECK(JudgeCommanderPresence(true, false, false, true, gone, 100) == CommanderPresence::Gone && gone == 0);
+    // In the world while a near teleport is pending: here (as before).
+    CHECK(JudgeCommanderPresence(true, true, true, true, gone, 100) == CommanderPresence::Here);
+}
+
 int main()
 {
+    TestCommanderPresence();
     TestStandingPoint();
     TestWalkBudget();
     TestRangeChecks();
