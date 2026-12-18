@@ -207,8 +207,7 @@ static void TestPatrolFirst()
     CHECK(Tick(r, f).empty());
     CHECK(r.note.find("; patrol first: 7.1 yd from a pack, needs 12.0") != std::string::npos);
     CHECK(r.patrolModeLines.size() == 1 && r.patrolModeLines[0].find("patrol mode 2: wait patrol 1729 ") == 0);
-    CHECK(r.patrolModeLines[0].find("; refused sight=0 dist=1 budget=0, best pack clearance 7.1 yd (needs 12.0)") !=
-        std::string::npos);
+    CHECK(r.patrolModeLines[0].find("; refused") == std::string::npos); // no counts on "wait"
     CHECK(r.patrolRefusedDist == 1);
     {
         // A wider margin (the genome's patrolPullMarginYd) or assist radius moves the line.
