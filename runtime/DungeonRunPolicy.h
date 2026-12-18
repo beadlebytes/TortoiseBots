@@ -8234,8 +8234,17 @@ inline void OrderRefused(Run& r, const std::string& order, const std::string& an
         auto const tried = r.pullTries.find(guid);
         if (tried != r.pullTries.end() && tried->second > 0)
             --tried->second;
-        if (rangedPullOrder && r.pulls > 0)
-            --r.pulls;
+        // A walk back's pull counted as one of its own (PullUnit: walkBackPulls), not the step's.
+        if (rangedPullOrder)
+        {
+            if (r.walkBack)
+            {
+                if (r.walkBackPulls > 0)
+                    --r.walkBackPulls;
+            }
+            else if (r.pulls > 0)
+                --r.pulls;
+        }
         if (r.residuePullGuid == guid)
         {
             r.residuePullGuid = 0;

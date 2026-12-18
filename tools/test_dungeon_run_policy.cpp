@@ -7623,6 +7623,13 @@ static void TestRefusedPullOnlyForInvalidTarget()
     CHECK(!c.unreachable.count(7) && c.pullTries[7] == 1 && c.pulls == 1);
     OrderRefused(c, "pullback 7", casting);
     CHECK(c.state == State::Paused && !c.unreachable.count(7));
+    // On a walk back the refused send was a walk-back pull: that count is undone, the step's own pulls stay.
+    Run w = Start(&plan);
+    w.walkBack = true;
+    w.pulls = 2;
+    w.walkBackPulls = 1;
+    OrderRefused(w, "pullback 7", casting);
+    CHECK(w.state == State::Running && w.pulls == 2 && w.walkBackPulls == 0);
     Run n = Start(&plan);
     n.pullBusyRetries = 2;
     ResetStep(n);
