@@ -281,8 +281,34 @@ static void TestPatrolFirst()
     CHECK(seen.patrolRefusedSight > 0 && !seen.patrolNeverClear.count(79188));
 }
 
+// Telemetry register row 7: a patrol mode decision logs once per step, even when two patrols take turns holding the
+// pull or the step is entered again; a new step logs it again.
+static void TestPatrolLineOncePerStep()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30, {598}), PullStep(30, {598})};
+    Run r = Start(&plan);
+    Facts f = Party();
+    UnitFact const a = Patrol(1, 1729, 10, 15, 1);
+    UnitFact const b = Patrol(2, 634, 10, 15, 2);
+    UnitFact const pick = Miner();
+    NotePatrolMode(r, f, "wait", a, 20, pick);
+    NotePatrolMode(r, f, "wait", b, 20, pick);
+    NotePatrolMode(r, f, "wait", a, 20, pick); // a again: logged already this step
+    CHECK(r.patrolModeLines.size() == 2);
+    ResetStep(r);                              // the step entered again
+    NotePatrolMode(r, f, "wait", a, 20, pick);
+    CHECK(r.patrolModeLines.size() == 2);
+    NotePatrolMode(r, f, "pull-at-once", a, 20, pick); // a new decision
+    CHECK(r.patrolModeLines.size() == 3);
+    r.step = 1;                                // the next step logs it again
+    NotePatrolMode(r, f, "wait", a, 20, pick);
+    CHECK(r.patrolModeLines.size() == 4);
+}
+
 int main()
 {
+    TestPatrolLineOncePerStep();
     TestReleaseMargin();
     TestWaitsForThePatrolToWalkOff();
     TestWhatHolds();
