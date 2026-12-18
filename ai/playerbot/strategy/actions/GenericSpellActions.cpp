@@ -276,14 +276,14 @@ bool CastSpellAction::Execute(Event& event)
         SetDuration(spellDuration);
 
         // An interrupt or a save-a-life cooldown that went out, in a group or a dungeon: one bot_events.csv row
-        // each (ai::CooldownUseEvent; these are on long cooldowns, so no throttle). info2: the interrupted unit's
-        // name, or the bot's own health percent when it pressed a defensive.
+        // each (ai::CooldownUseEvent; these are on long cooldowns, so no throttle). info2: the interrupted or
+        // resurrected unit's name, or the bot's own health percent when it pressed a defensive.
         if (const char* const useEvent = ai::CooldownUseEvent(spellName))
             if (bot->GetGroup() || (bot->FindMap() && bot->GetMap()->IsDungeon()))
             {
                 Unit* const useTarget = GetTarget();
-                bool const interrupt = useEvent[0] == 'I';
-                sPlayerbotAIConfig.logEvent(ai, useEvent, spellName, interrupt
+                bool const named = useEvent[0] != 'D'; // InterruptCast, RezCast: the target's name
+                sPlayerbotAIConfig.logEvent(ai, useEvent, spellName, named
                     ? std::string(useTarget ? useTarget->GetName() : "")
                     : std::to_string(bot->GetMaxHealth() ? bot->GetHealth() * 100 / bot->GetMaxHealth() : 0) + "% hp");
             }
