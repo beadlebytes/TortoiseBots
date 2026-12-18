@@ -2487,6 +2487,13 @@ AiPlayerbot.DungeonRunWalkBackRescue = 1
 # teleport (needs DungeonRunWalkBackRescue = 1; out of combat, once a step) instead of the pause. 0: the pause.
 # AiPlayerbot.DungeonRunWalkStuckRescue = 0
 
+# Auto-resume of known-safe pauses, server-owned runs only (planner pick 2026-12-18). 1: a pause for a bot that was
+# dead, on a taxi or teleporting resumes once every bot is up and on the plan's map (at most 90 s); a loot or open that
+# failed on the object is retried once after 15 s, once a step. At most 2 a run. Every other pause stays paused. Lines:
+# "auto resume:" (resumed or not, and why), "resumed by auto (...)", and "resumed by command" for .bot run resume.
+# 0: as before (the "resumed by command" line is always written).
+# AiPlayerbot.DungeonRunAutoResume = 0
+
 # The run leader's dry walk. A walk whose own way would swim after leaving the
 # lead bot's own water goes in dry legs first (at most 24 a walk), and the
 # approach hops and firing stand it picks come from a ground-only navmesh path

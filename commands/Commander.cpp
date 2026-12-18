@@ -79,6 +79,7 @@
 #include "../host/CreatureForm.h" // ScriptChangedFrom: the entry a script changed a creature away from
 #include "../runtime/SystemRunPolicy.h"
 #include "../runtime/RunResetPolicy.h"
+#include "../runtime/RunAutoResumePolicy.h"
 #include "../runtime/CombatMonitorService.h"
 #include "../runtime/CombatMonitorPolicy.h"
 #include "../runtime/BoundFightPolicy.h"
@@ -278,6 +279,7 @@ struct DungeonRunSlot
     // read by ReadRunFacts and bound to the party's bots (SyncRunTuningRegistry); null and 0 for a run without one,
     // which reads the config as before (RunTuningFromConfig).
     std::shared_ptr<const TortoiseBots::RunTuning> tuning;
+    TortoiseBots::RunAutoResume::State autoResume; // AiPlayerbot.DungeonRunAutoResume, per run (a start makes a fresh slot)
     uint32 genomeId = 0;
     std::map<uint64, uint32> petAwayMs; // RunPetLeash: each party pet's time away from its owner (by the pet's guid)
     uint32 petLeashMs = 0;              // the last leash tick (WorldTimer ms; 0: none yet)
@@ -11640,6 +11642,14 @@ static bool LateTurnHoldOn()
     return RunConfSwitchOn("DungeonRunLateTurnHold", readAt, on);
 }
 
+// AiPlayerbot.DungeonRunAutoResume (default 0; RunAutoResumePolicy.h): server-owned runs only.
+static bool AutoResumeOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    return RunConfSwitchOn("DungeonRunAutoResume", readAt, on);
+}
+
 // AiPlayerbot.DungeonRunWalkStuckRescue (default 0; DungeonRun::WalkStuckRescue).
 static bool WalkStuckRescueOn()
 {
@@ -14581,6 +14591,61 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
             }
         }
     }
+    // Auto-resume of known-safe pauses (RunAutoResumePolicy.h, AiPlayerbot.DungeonRunAutoResume): server-owned runs
+    // only. The resume is the command's own check (DungeonRun::ResumeChecked with the lead bot's spot).
+    if (binding->system && slot.run.plan && AutoResumeOn())
+    {
+        TortoiseBots::RunAutoResume::Facts arFacts;
+        arFacts.paused = slot.run.state == TortoiseBots::DungeonRun::State::Paused;
+        arFacts.step = slot.run.step;
+        arFacts.note = slot.run.note;
+        Player* const arLead = FindCharacter(binding->leadGuid);
+        Group* const arGroup = arLead && arLead->IsInWorld() ? arLead->GetGroup() : nullptr;
+        if (arFacts.paused && arGroup)
+        {
+            arFacts.partyReady = true;
+            for (Player* bot : CommandedBots(arGroup, arLead))
+                if (!bot->IsInWorld() || !bot->IsAlive() || bot->IsBeingTeleported() || bot->IsTaxiFlying() ||
+                    bot->GetMapId() != slot.run.plan->map)
+                    arFacts.partyReady = false;
+        }
+        std::string why;
+        TortoiseBots::RunAutoResume::Act const act =
+            TortoiseBots::RunAutoResume::Tick(slot.autoResume, arFacts, dt, why);
+        char const* const arName = arLead ? arLead->GetName() : "?";
+        uint32 const arStep = static_cast<uint32>(slot.run.step + 1);
+        if (act == TortoiseBots::RunAutoResume::Act::GiveUp)
+            TB_LOG_BASIC("TortoiseBots: run leader of %s: auto resume: %s (step %u stays paused)", arName, why.c_str(),
+                arStep);
+        else if (act == TortoiseBots::RunAutoResume::Act::Resume)
+        {
+            TortoiseBots::DungeonRun::LeadSpot spot;
+            if (arLead && arLead->IsInWorld())
+            {
+                spot.read = true;
+                spot.alive = arLead->IsAlive();
+                spot.onPlanMap = arLead->GetMapId() == slot.run.plan->map;
+                spot.x = arLead->GetPositionX();
+                spot.y = arLead->GetPositionY();
+                spot.z = arLead->GetPositionZ();
+            }
+            std::string refusal;
+            bool const resumed = TortoiseBots::DungeonRun::ResumeChecked(slot.run, spot, refusal,
+                TortoiseBots::DungeonRun::DoorRead::Unread) && refusal.empty();
+            if (resumed)
+            {
+                TB_LOG_BASIC("TortoiseBots: run leader of %s: auto resume: %s; resumed by auto (%s) at step %u",
+                    arName, why.c_str(), TortoiseBots::RunAutoResume::KindName(slot.autoResume.kind), arStep);
+                SendRunLine(commander, slot, true);
+            }
+            else
+            {
+                TortoiseBots::RunAutoResume::ResumeRefused(slot.autoResume);
+                TB_LOG_BASIC("TortoiseBots: run leader of %s: auto resume: %s, but the resume was refused (%s): step %u "
+                    "stays paused", arName, why.c_str(), refusal.empty() ? "not paused" : refusal.c_str(), arStep);
+            }
+        }
+    }
     if (slot.run.state != TortoiseBots::DungeonRun::State::Running || !commander)
     {
         // A paused run still says who died, when it happens (LogRunDeaths).
@@ -16693,6 +16758,10 @@ static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const
         return true;
     }
     s_dungeonRunMs = 0;
+    // Who resumed it (the analyst: the log could not tell a command from the auto resume, RunAutoResumePolicy.h).
+    if (verb == "resume")
+        TB_LOG_BASIC("TortoiseBots: run leader of %s: resumed by command at step %u", commander->GetName(),
+            static_cast<uint32>(slot.run.step + 1));
     SendActionAck(handler, intent, "party", static_cast<uint32>(slot.run.step + 1), slot.run.plan->name);
     SendRunLine(commander, slot, true);
     return true;
