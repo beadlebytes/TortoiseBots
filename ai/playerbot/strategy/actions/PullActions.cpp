@@ -8,6 +8,7 @@
 #include "playerbot/strategy/values/PositionValue.h"
 #include "../../runtime/BotManager.h"
 #include "../../runtime/PlayerbotAIStorage.h"
+#include "host/ModuleLog.h"
 
 using namespace ai;
 
@@ -385,6 +386,13 @@ bool PullStartAction::Execute(Event& event)
                     SetDuration(ai->GetAIInternalUpdateDelay());
             }
 
+            // AiPlayerbot.PullFeralFormFaerieFire: a druid in bear or cat form, once a pull (PullSpellPolicy.h).
+            FormPullSpell const inForm = strategy->DruidFormSwap();
+            if (inForm != FormPullSpell::Keep && strategy->NoteFormSwapLogged())
+                TB_LOG_BASIC("TortoiseBots: pull spell in form: %s on %u in form %u: %s", bot->GetName(), target->GetEntry(),
+                    static_cast<uint32>(bot->GetShapeshiftForm()),
+                    inForm == FormPullSpell::Feral ? "faerie fire (feral)" : "no faerie fire (feral), walking in");
+
             // Set the pet on passive mode during the pull. Save once: a
             // re-start while the pet is already passive must not overwrite
             // the pre-pull stance with REACT_PASSIVE (same guard as the
@@ -521,6 +529,10 @@ bool PullAction::Execute(Event& event)
                 if (ai->DoSpecificAction(actionName, event, true))
                 {
                     bot->SetSelectionGuid(target->getObjectGuid());
+                    // AiPlayerbot.PullSpellRetry: the held pull's spell went out (before NotePullActionCast).
+                    if (strategy->HasPullRetry())
+                        TB_LOG_BASIC("TortoiseBots: pull spell retry: %s %s on %u cast after %u ms held", bot->GetName(),
+                            actionName.c_str(), target->GetEntry(), strategy->PullRetryHeldMs());
                     strategy->NotePullActionCast();
                     return true;
                 }
@@ -532,6 +544,37 @@ bool PullAction::Execute(Event& event)
     }
 
     return false;
+}
+
+// AiPlayerbot.PullSpellRetry (PullSpellPolicy.h): the pull spell refused "not yet" (SPELL_IN_PROGRESS: the seal
+// pre-action's instant cast is still open on this tick; NOT_READY), or a seal pre-action whose aura is not up yet, holds
+// the pull: it is re-armed (RequestPull, no time reset) so the "pull start" trigger runs the pre-action (a no-op once
+// the seal is up) and this check again next tick. False: held this tick. Past kPullSpellRetryMs the pull goes on as
+// before (one "gave up" line).
+bool PullAction::HoldPullSpellRetry(PullStrategy* strategy, Unit* target, bool can, SpellCastResult check)
+{
+    std::string const pre = strategy->GetPreActionName();
+    bool const sealMissing = pre.compare(0, 8, "seal of ") == 0 && !ai->HasAura(pre, bot);
+    bool const notYet = (!can && (check == SPELL_FAILED_SPELL_IN_PROGRESS || check == SPELL_FAILED_NOT_READY)) ||
+        (can && sealMissing);
+    if (!notYet)
+        return true;
+    bool const first = !strategy->HasPullRetry();
+    uint32 const heldMs = strategy->PullRetryHeldMs();
+    if (PullSpellRetryHold(true, true, heldMs))
+    {
+        if (first)
+            TB_LOG_BASIC("TortoiseBots: pull spell retry: %s %s on %u held (check %u, seal %s), up to %u ms",
+                bot->GetName(), strategy->GetSpellName().c_str(), target->GetEntry(), static_cast<uint32>(check),
+                sealMissing ? "not up" : "up or none", kPullSpellRetryMs);
+        strategy->RequestPull(target, false);
+        return false;
+    }
+    if (strategy->NotePullRetryGaveUp())
+        TB_LOG_BASIC("TortoiseBots: pull spell retry: %s %s on %u gave up after %u ms (check %u, seal %s)", bot->GetName(),
+            strategy->GetSpellName().c_str(), target->GetEntry(), heldMs, static_cast<uint32>(check),
+            sealMissing ? "not up" : "up or none");
+    return true;
 }
 
 bool PullAction::isPossible()
@@ -556,10 +599,14 @@ bool PullAction::isPossible()
         {
             // AiPlayerbot.PullCastProbe: the check's own result is kept for the pull's end line; off, the call as before.
             bool const probe = PullCastProbeOn();
+            bool const retry = PullSpellRetryOn();
             SpellCastResult check = SPELL_CAST_OK;
-            bool const can = ai->CanCastSpell(spellName, target, true, nullptr, true, false, false, probe ? &check : nullptr);
+            bool const can = ai->CanCastSpell(spellName, target, true, nullptr, true, false, false,
+                (probe || retry) ? &check : nullptr);
             if (probe)
                 strategy->NotePullCheck(static_cast<uint32>(check));
+            if (retry && !HoldPullSpellRetry(strategy, target, can, check))
+                return false;
             if (!can)
             {
                 return false;

@@ -2,6 +2,7 @@
 #include "playerbot/strategy/Strategy.h"
 #include "playerbot/strategy/Multiplier.h"
 #include "playerbot/PullOpeningPolicy.h"
+#include "playerbot/policy/pull/PullSpellPolicy.h"
 
 namespace ai
 {
@@ -52,6 +53,28 @@ namespace ai
         // AiPlayerbot.PullCastProbe (PullCastProbeOn): the pull spell's own cast check (PullAction::isPossible) and
         // the casts of it refused this pull; a command pull that ends with no cast and no fight logs them (OnPullEnded).
         void NotePullCheck(uint32 result) { pullCheckResult = result; }
+        // ... a pull's "no fight" line waits kPullProbeSettleMs and is dropped once a fight starts (PullSpellPolicy.h):
+        // PlayerbotAI::UpdateAIInternal calls this every tick while the probe is on.
+        void FlushPullProbeLine();
+        // AiPlayerbot.PullFeralFormFaerieFire (PullSpellPolicy.h): a druid in bear or cat form pulls with Faerie Fire
+        // (Feral), or walks in without it. PullStartAction logs the swap once a pull (NoteFormSwapLogged).
+        FormPullSpell DruidFormSwap() const;
+        bool NoteFormSwapLogged()
+        {
+            bool const first = !formSwapLogged;
+            formSwapLogged = true;
+            return first;
+        }
+        // AiPlayerbot.PullSpellRetry (PullSpellPolicy.h): the pull spell refused "not yet" (a seal's cast still open)
+        // holds the pull up to kPullSpellRetryMs. PullRetryHeldMs starts the clock on the first hold of a pull.
+        uint32 PullRetryHeldMs();
+        bool HasPullRetry() const { return pullRetryStartMs != 0; }
+        bool NotePullRetryGaveUp()
+        {
+            bool const first = !pullRetryGaveUp;
+            pullRetryGaveUp = true;
+            return first;
+        }
         void NotePullCastRefused(uint32 result)
         {
             ++pullCastRefused;
@@ -145,9 +168,15 @@ namespace ai
         float approachDistance;
         // WorldTimer ms of the ranged pull cast this pull is waiting on, or 0.
         uint32 pullActionCastMs;
-        uint32 pullCheckResult = 0;     // AiPlayerbot.PullCastProbe: the last cast check of the pull spell
+        uint32 pullCheckResult = kPullCheckNone; // AiPlayerbot.PullCastProbe: the last cast check of the pull spell
         uint32 pullCastRefused = 0;     // ... the casts of it refused this pull
         uint32 pullCastRefusedLast = 0; // ... and the last refusal's result
+        std::string probeLine;          // ... a "no fight" line waiting kPullProbeSettleMs (FlushPullProbeLine)
+        ObjectGuid probeTarget;         // ... its pulled unit
+        uint32 probeLineMs = 0;         // ... and when the pull ended
+        uint32 pullRetryStartMs = 0;    // AiPlayerbot.PullSpellRetry: the first hold of this pull (WorldTimer ms), or 0
+        bool pullRetryGaveUp = false;   // ... the "gave up" line went out
+        bool formSwapLogged = false;    // AiPlayerbot.PullFeralFormFaerieFire: this pull's swap line went out
         ReactStates petReactState;
         // Per-command return mode: set by the pull/pullback command, restored
         // to the tank's default when the pull ends. Never sticky.
@@ -171,6 +200,9 @@ namespace ai
     // AiPlayerbot.PullCastProbe (default 0; telemetry register): a command pull whose spell never went out and drew
     // no fight logs one "pull spell not cast" line at its end. Read once (FindConfigEntries, then mangosd.conf).
     bool PullCastProbeOn();
+    // The R122 probe read's fixes (PullSpellPolicy.h; default 0, each logs): (a) and (c).
+    bool PullFeralFormFaerieFireOn();
+    bool PullSpellRetryOn();
 
     class PullMultiplier : public Multiplier
     {

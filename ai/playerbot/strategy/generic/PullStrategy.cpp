@@ -28,6 +28,35 @@ bool ai::PullCastProbeOn()
     return on;
 }
 
+namespace
+{
+// A pull switch read once: aiplayerbot.conf first (FindConfigEntries), then mangosd.conf; default 0.
+bool PullSwitchOn(char const* shortKey, char const* key)
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortKey))
+        if (entry.first == key)
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(key, "0");
+    bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
+    TB_LOG_BASIC("TortoiseBots: run switch %s: %s", key, read ? "on" : "off");
+    return read;
+}
+}
+
+bool ai::PullFeralFormFaerieFireOn()
+{
+    static bool const on = PullSwitchOn("PullFeralFormFaerieFire", "AiPlayerbot.PullFeralFormFaerieFire");
+    return on;
+}
+
+bool ai::PullSpellRetryOn()
+{
+    static bool const on = PullSwitchOn("PullSpellRetry", "AiPlayerbot.PullSpellRetry");
+    return on;
+}
+
 void ai::ReleaseHeldPartyNow(Player* tank)
 {
     if (!tank)
@@ -210,6 +239,12 @@ std::string PullStrategy::GetPullActionName() const
     {
         if (modPullActionName == "faerie fire")
         {
+            // AiPlayerbot.PullFeralFormFaerieFire: the druid's form decides first (PullSpellPolicy.h).
+            FormPullSpell const inForm = DruidFormSwap();
+            if (inForm == FormPullSpell::Feral)
+                return "faerie fire (feral)";
+            if (inForm == FormPullSpell::Body)
+                return "reach pull";
             if (ai->HasSpell("faerie fire (feral)") && (ai->HasStrategy("tank feral", BotState::BOT_STATE_COMBAT) || ai->HasStrategy("dps feral", BotState::BOT_STATE_COMBAT)))
             {
                 modPullActionName = "faerie fire (feral)";
@@ -228,6 +263,50 @@ std::string PullStrategy::GetPullActionName() const
     }
 
     return modPullActionName;
+}
+
+FormPullSpell PullStrategy::DruidFormSwap() const
+{
+    Player* const bot = ai->GetBot();
+    if (!bot || bot->GetClass() != CLASS_DRUID || !PullFeralFormFaerieFireOn())
+        return FormPullSpell::Keep;
+    ShapeshiftForm const form = bot->GetShapeshiftForm();
+    bool const bearOrCat = form == FORM_CAT || form == FORM_BEAR || form == FORM_DIREBEAR;
+    return DruidFormPullSpell(true, pullActionName == "faerie fire", bearOrCat,
+        bearOrCat && ai->HasSpell("faerie fire (feral)"));
+}
+
+uint32 PullStrategy::PullRetryHeldMs()
+{
+    uint32 const now = WorldTimer::getMSTime();
+    if (!pullRetryStartMs)
+    {
+        pullRetryStartMs = now ? now : 1; // 0 is "no hold yet"
+        return 0;
+    }
+    return WorldTimer::getMSTimeDiff(pullRetryStartMs, now);
+}
+
+void PullStrategy::FlushPullProbeLine()
+{
+    if (probeLine.empty())
+        return;
+    Player* const bot = ai->GetBot();
+    Unit* const target = ai->GetUnit(probeTarget);
+    bool const targetLive = target && target->IsInWorld() && target->IsInMap(bot) && target->IsAlive();
+    switch (PullProbeLineFate(WorldTimer::getMSTimeDiff(probeLineMs, WorldTimer::getMSTime()), bot->IsInCombat(),
+        targetLive, targetLive && target->IsInCombat()))
+    {
+        case ProbeLineFate::Wait:
+            return;
+        case ProbeLineFate::Emit:
+            TB_LOG_BASIC("%s", probeLine.c_str());
+            break;
+        case ProbeLineFate::Drop:
+            break;
+    }
+    probeLine.clear();
+    probeTarget = ObjectGuid();
 }
 
 std::string PullStrategy::GetSpellName() const
@@ -308,7 +387,9 @@ std::string PullStrategy::GetPreActionName() const
     {
         if (modPullActionName == "dire bear form")
         {
-            if (GetPullActionName() == "faerie fire")
+            // AiPlayerbot.PullFeralFormFaerieFire: the swap in form keeps the druid in the form it is in (no shift
+            // before the pull), as the plain Faerie Fire did.
+            if (GetPullActionName() == "faerie fire" || DruidFormSwap() != FormPullSpell::Keep)
             {
                 modPullActionName.clear();
             }
@@ -462,11 +543,18 @@ void PullStrategy::OnPullEnded()
         std::string const spell = GetSpellName();
         if (bot && target && !spell.empty() && bot->IsInWorld() && target->IsInWorld() && target->IsInMap(bot) &&
             target->IsAlive() && !target->IsInCombat())
-            TB_LOG_BASIC("TortoiseBots: pull spell not cast: %s %s on %u (guid %llu) at %.1f yd, in sight %d, moving %d, "
-                "reach ran %d, check %u, refused %u (last %u)", bot->GetName(), spell.c_str(), target->GetEntry(),
+        {
+            // The line waits kPullProbeSettleMs, and a fight in that time drops it (FlushPullProbeLine).
+            char line[512];
+            snprintf(line, sizeof(line), "TortoiseBots: pull spell not cast: %s %s on %u (guid %llu) at %.1f yd, in sight %d, "
+                "moving %d, reach ran %d, check %u, refused %u (last %u)", bot->GetName(), spell.c_str(), target->GetEntry(),
                 static_cast<unsigned long long>(target->GetObjectGuid().GetRawValue()), bot->GetDistance(target),
                 bot->IsWithinLOSInMap(target, true) ? 1 : 0, sServerFacade.isMoving(bot) ? 1 : 0, reachPullAttempted ? 1 : 0,
                 pullCheckResult, pullCastRefused, pullCastRefusedLast);
+            probeLine = line;
+            probeTarget = target->GetObjectGuid();
+            probeLineMs = WorldTimer::getMSTime();
+        }
     }
     // ... and its sibling (wow's review of 0ac1c1044): the spell went out but no fight came (a resist or miss, a cast
     // that landed nowhere, an evading target). A round with no "not cast" line then still says which it was.
@@ -477,14 +565,23 @@ void PullStrategy::OnPullEnded()
         std::string const spell = GetSpellName();
         if (bot && target && !spell.empty() && bot->IsInWorld() && target->IsInWorld() && target->IsInMap(bot) &&
             target->IsAlive() && !target->IsInCombat())
-            TB_LOG_BASIC("TortoiseBots: pull spell cast, no fight: %s %s on %u (guid %llu) at %.1f yd, in sight %d, "
-                "moving %d, reach ran %d, cast %u ms ago, evading %d, check %u, refused %u (last %u)", bot->GetName(),
+        {
+            char line[512];
+            snprintf(line, sizeof(line), "TortoiseBots: pull spell cast, no fight: %s %s on %u (guid %llu) at %.1f yd, in sight "
+                "%d, moving %d, reach ran %d, cast %u ms ago, evading %d, check %u, refused %u (last %u)", bot->GetName(),
                 spell.c_str(), target->GetEntry(), static_cast<unsigned long long>(target->GetObjectGuid().GetRawValue()),
                 bot->GetDistance(target), bot->IsWithinLOSInMap(target, true) ? 1 : 0, sServerFacade.isMoving(bot) ? 1 : 0,
                 reachPullAttempted ? 1 : 0, GetPullActionCastAgeMs(), (target->ToCreature() && target->ToCreature()->IsInEvadeMode()) ? 1 : 0, pullCheckResult,
                 pullCastRefused, pullCastRefusedLast);
+            probeLine = line;
+            probeTarget = target->GetObjectGuid();
+            probeLineMs = WorldTimer::getMSTime();
+        }
     }
-    pullCheckResult = 0;
+    pullRetryStartMs = 0;
+    pullRetryGaveUp = false;
+    formSwapLogged = false;
+    pullCheckResult = kPullCheckNone;
     pullCastRefused = 0;
     pullCastRefusedLast = 0;
     pendingToStart = false;
@@ -548,7 +645,10 @@ void PullStrategy::RequestPull(Unit* target, bool resetTime)
         pullActionCompleted = false;
         pullStartTime = time(0);
         pullActionCastMs = 0;
-        pullCheckResult = 0;
+        pullCheckResult = kPullCheckNone;
+        pullRetryStartMs = 0;
+        pullRetryGaveUp = false;
+        formSwapLogged = false;
         pullCastRefused = 0;
         pullCastRefusedLast = 0;
         // Anchor the approach-headway clock with the order: the first

@@ -4186,8 +4186,21 @@ AiPlayerbot.TargetWorldTickMs = 100
 # drew no fight logs one "pull spell not cast:" line at its end (distance, sight,
 # moving, whether the reach ran, the spell's cast check and refusals), and one whose
 # spell went out but drew no fight logs "pull spell cast, no fight:" (the same fields,
-# the cast's age and whether the target evades). 0: nothing.
+# the cast's age and whether the target evades). 0: nothing. "check 255" means the
+# spell's check never ran. Each line waits ~10 s after the pull ends and is dropped if
+# the bot or the target is in a fight by then, or the target died or left.
 # AiPlayerbot.PullCastProbe = 0
+
+# Druid pulls in form (read at load). 1: a druid in bear or cat form pulls with Faerie
+# Fire (Feral), or walks in when it has no Faerie Fire (Feral); the plain Faerie Fire is
+# refused in form (NOT_SHAPESHIFT). Logs "pull spell in form:" once a pull. 0: as before.
+# AiPlayerbot.PullFeralFormFaerieFire = 0
+
+# Pull spell retry (read at load). 1: a pull spell refused "not yet" (SPELL_IN_PROGRESS:
+# the paladin's seal pre-action still casting; NOT_READY), or a seal pre-action whose aura
+# is not up yet, holds the pull and checks again each tick, up to 1.5 s; then the pull
+# goes on as before. Logs "pull spell retry:" held / cast after / gave up. 0: as before.
+# AiPlayerbot.PullSpellRetry = 0
 
 # System run log cut (read every 10 s; telemetry register row 21, format agreed with
 # dungeon-groups.ps1). 1: of a console-owned run's replies that answer no console

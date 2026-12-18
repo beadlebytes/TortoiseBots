@@ -90,6 +90,7 @@ namespace ai
         bool isUseful() override;
     private:
         void InitPullAction();
+        bool HoldPullSpellRetry(class PullStrategy* strategy, Unit* target, bool can, SpellCastResult check);
         std::string GetTargetName() override { return "pull target"; }
         std::string GetReachActionName() override { return "reach pull"; }
     };
