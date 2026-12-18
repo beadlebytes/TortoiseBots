@@ -40,6 +40,13 @@ static void TestDecide()
     f = Ready();
     f.anyMoving = true;
     CHECK(Decide(f) == Refusal::Moving);
+    // A member between maps or offline (wow review): refused, after the moving check.
+    f = Ready();
+    f.memberAway = true;
+    CHECK(Decide(f) == Refusal::MemberAway);
+    CHECK(std::string(RefusalCode(Refusal::MemberAway)) == "member-away");
+    f.anyMoving = true;
+    CHECK(Decide(f) == Refusal::Moving);
     // The settle clock: under 30 s refused, at 30 s and with no transit ever seen allowed.
     f = Ready();
     f.sinceTransitMs = kSettleMs - 1;
@@ -90,8 +97,8 @@ static void TestLine()
     d.groupBind = true;
     std::string const line = Line("Tanky", "deadmines", 0, -11208.0f, 1672.0f, 24.6f, d);
     CHECK(line == "party of Tanky (deadmines): 5 bots, revived 2, repaired 5, restocked 5, teleported 5/5 to the "
-        "entrance (map 0 -11208.0 1672.0 24.6), instance binds removed: 5 bots, group yes; ready for cmd enter near "
-        "and start");
+        "entrance (map 0 -11208.0 1672.0 24.6), instance binds removed: 5 bots, group yes; next: bind again, cmd enter "
+        "near, start");
     d.teleported = 4;
     d.bindsKept = true;
     d.botBinds = 0;

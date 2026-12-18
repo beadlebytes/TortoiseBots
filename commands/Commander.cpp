@@ -15861,6 +15861,18 @@ static bool SystemRunReset(ChatHandler* handler, std::string const& intent, Play
     for (Player* bot : bots)
         if (bot->IsBeingTeleported() || !bot->IsInWorld() || PlayerConvenience::Instance().IsBusy(bot->GetObjectGuid()))
             facts.anyMoving = true;
+    // Every member must be among the bots acted on (wow review): one between maps or offline (FindPlayer finds no
+    // bot mid far teleport) would keep its bind, or land in a copy its group no longer holds, after the unbind.
+    if (facts.bound)
+        for (Group::MemberSlot const& member : party->GetMemberSlots())
+        {
+            bool found = false;
+            for (Player* bot : bots)
+                if (bot->GetObjectGuid() == member.guid)
+                    found = true;
+            if (!found)
+                facts.memberAway = true;
+        }
     facts.sinceTransitMs = SinceRunTransitMs(key);
     // The plan: named, else the bound run's, else the one plan on the lead bot's map.
     std::string name = planName;

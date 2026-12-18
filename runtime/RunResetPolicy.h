@@ -32,6 +32,7 @@ enum class Refusal : std::uint8_t
     Running,     // the run is going
     Paused,      // the run is paused: stop it first
     Moving,      // a bot is being teleported or has a summon pending
+    MemberAway,  // a member of the group is between maps or offline (not among the bots the reset acts on)
     Settling,    // the party's last transit was under kSettleMs ago
     NoPlan,      // no plan named, none bound, none (or several) on the lead's map
     NoEntrance,  // the plan's map has no go-back trigger
@@ -43,6 +44,7 @@ struct Facts
     bool runRunning = false;
     bool runPaused = false;
     bool anyMoving = false;
+    bool memberAway = false;
     std::uint32_t sinceTransitMs = kNoTransit; // kNoTransit: none seen since the server started
     bool planKnown = false;
     bool entranceKnown = false;
@@ -58,6 +60,8 @@ inline Refusal Decide(const Facts& f)
         return Refusal::Paused;
     if (f.anyMoving)
         return Refusal::Moving;
+    if (f.memberAway)
+        return Refusal::MemberAway;
     if (f.sinceTransitMs < kSettleMs)
         return Refusal::Settling;
     if (!f.planKnown)
@@ -75,6 +79,7 @@ inline const char* RefusalCode(Refusal r)
         case Refusal::Running:    return "busy";
         case Refusal::Paused:     return "paused";
         case Refusal::Moving:     return "moving";
+        case Refusal::MemberAway: return "member-away";
         case Refusal::Settling:   return "settling";
         case Refusal::NoPlan:     return "no-plan";
         case Refusal::NoEntrance: return "no-entrance";
@@ -91,6 +96,8 @@ inline std::string RefusalText(Refusal r, std::uint32_t sinceTransitMs)
         case Refusal::Running:    return "The run is going: .bot run system <Lead> stop first.";
         case Refusal::Paused:     return "The run is paused: .bot run system <Lead> stop first.";
         case Refusal::Moving:     return "A bot of the party is being teleported or summoned: try again in 30 s.";
+        case Refusal::MemberAway: return "A member of the group is between maps or offline: the binds would split the "
+                                         "party. Try again when every member is in the world.";
         case Refusal::Settling:
         {
             std::uint32_t const left = sinceTransitMs < kSettleMs ? (kSettleMs - sinceTransitMs + 999) / 1000 : 0;
@@ -146,7 +153,7 @@ inline std::string Line(const std::string& lead, const std::string& plan, std::u
         std::to_string(d.members) + " to the entrance (" + where + "), " +
         (d.bindsKept ? std::string("instance binds kept (a teleport was refused): reset again") :
             "instance binds removed: " + std::to_string(d.botBinds) + " bots, group " + (d.groupBind ? "yes" : "no") +
-            "; ready for cmd enter near and start");
+            "; next: bind again, cmd enter near, start");
 }
 
 } // namespace RunReset
