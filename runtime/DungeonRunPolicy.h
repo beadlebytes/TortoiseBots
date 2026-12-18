@@ -1717,10 +1717,14 @@ struct Facts
     // AiPlayerbot.DungeonRunWalkBackRescue (default 1): a stuck walk back, and a placed run's lead bot revived behind
     // its start step, are teleported to a safe point (WalkBackStuckRescue, PlacedRunRescue). Off: the old pause.
     bool walkBackRescue = true;
-    // AiPlayerbot.DungeonRunLateTurnHold (LateTurnHold, default off): the lead bot's AI turn age (ms since its AI last
-    // ran, BotManager::GetAiVisitInfo; 0 unknown; read every tick, the stuck note shows it too). While it is kLateTurnMs or more, a walk's still clock and tries wait:
-    // a bot whose AI has had no turn cannot have moved (R100: turns 1.5-10 s late with 1000 pool bots, 17 false stucks).
+    // AiPlayerbot.DungeonRunLateTurnHold (LateTurnHold, default off). leadTurnLateMs: how long the lead bot's pool turn
+    // has been due and not served (BotManager::PoolTurnLateMs; 0 on time or not a pool bot). While it is kLateTurnMs or
+    // more, a walk's still clock and tries wait: a bot whose AI has had no turn cannot have moved (R100: turns 1.5-10 s
+    // late with 1000 pool bots, 17 false stucks). leadAiAgeMs: ms since its AI last ran (BotManager::GetAiVisitInfo; 0
+    // unknown), for the stuck note only: a walking bot's turns are up to 3 s apart by design (TurnMaxWaitMs Normal), so
+    // the age is no lateness (analyst, R103: the age-based hold fired 757 times on healthy leads). Read every tick.
     bool lateTurnHold = false;
+    std::uint32_t leadTurnLateMs = 0;
     std::uint32_t leadAiAgeMs = 0;
     // AiPlayerbot.DungeonRunWalkStuckRescue (WalkStuckRescue, default off): a plain move or walk whose tries are spent
     // takes the walk back's safe-point teleport (WalkBackStuckRescue) instead of the pause; under RescueAllowed's bounds.
@@ -8656,7 +8660,8 @@ inline std::string StuckNote(const Run& r, const Facts& f)
     std::snprintf(type, sizeof(type), "0x%x", static_cast<unsigned>(r.movePathType));
     std::string const where = f.leadAiAgeMs == 0 ? std::string() :
         "; lead at " + Num(f.leadX) + " " + Num(f.leadY) + " " + Num(f.leadZ) + ", closest on this walk " +
-        Num(r.walkBestYd) + " yd, its AI turn " + std::to_string(f.leadAiAgeMs) + " ms ago";
+        Num(r.walkBestYd) + " yd, its AI turn " + std::to_string(f.leadAiAgeMs) + " ms ago, " +
+        std::to_string(f.leadTurnLateMs) + " ms late";
     return std::string(" (lead in water: ") + (f.leadInWater ? "yes" : "no") + "; cmd move path type " +
         (r.movePathKnown ? std::string(type) : std::string("not read")) + "; its own move " +
         (f.leadStayWalkResting ? "failing: stay walk resting after " + std::to_string(f.leadStayWalkFails) + " failed walks"
@@ -9065,7 +9070,7 @@ inline bool SpeedLeashTick(Run& r, const Facts& f, float x, float y, float z, bo
 constexpr std::uint32_t kLateTurnMs = 2000;
 inline bool LateTurnHold(Run& r, const Facts& f)
 {
-    if (!f.lateTurnHold || f.leadAiAgeMs < kLateTurnMs)
+    if (!f.lateTurnHold || f.leadTurnLateMs < kLateTurnMs)
     {
         r.lateTurnHeld = false;
         return false;
@@ -9076,7 +9081,7 @@ inline bool LateTurnHold(Run& r, const Facts& f)
         ++r.lateTurnHolds;
         r.lateTurnLogDue = true;
     }
-    r.note = "the lead bot's AI turn is " + Num(f.leadAiAgeMs / 1000.0f) + " s late: the walk waits for it";
+    r.note = "the lead bot's AI turn is " + Num(f.leadTurnLateMs / 1000.0f) + " s late: the walk waits for it";
     return true;
 }
 

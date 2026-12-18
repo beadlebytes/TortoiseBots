@@ -14032,7 +14032,8 @@ static void TestLateTurnHold()
     plan.steps = {Step(PlanStepKind::Move, 0, 0, 0), Step(PlanStepKind::Rest)};
     Facts late = Party(16.0f);
     late.lateTurnHold = true;
-    late.leadAiAgeMs = 5000;
+    late.leadTurnLateMs = 5000;
+    late.leadAiAgeMs = 5200;
     Run r = Start(&plan);
     CHECK(Tick(r, late) == "move 0.0 0.0 0.0");
     for (int i = 0; i < 100; ++i)
@@ -14042,6 +14043,7 @@ static void TestLateTurnHold()
     CHECK(r.lateTurnHeld && r.lateTurnHolds == 1 && r.lateTurnLogDue);
     // Turns on time again: the hold ends, and a lead that still does not move is stuck as before.
     Facts onTime = late;
+    onTime.leadTurnLateMs = 0;
     onTime.leadAiAgeMs = 300;
     for (int i = 0; i < 300 && r.state == State::Running; ++i)
         Tick(r, onTime);
@@ -14056,15 +14058,19 @@ static void TestLateTurnHold()
     CHECK(again.lateTurnHolds == 2);
 
     // The stuck note names the lead's spot, its closest on the walk and the turn age once the age is known.
-    CHECK(r.note.find("; lead at 16.0 0.0 0.0, closest on this walk 16.0 yd, its AI turn 300 ms ago)") !=
+    CHECK(r.note.find("; lead at 16.0 0.0 0.0, closest on this walk 16.0 yd, its AI turn 300 ms ago, 0 ms late)") !=
         std::string::npos);
 
     // Off, or a turn under kLateTurnMs: the walk is judged as before.
     Facts off = late;
     off.lateTurnHold = false;
     Facts quick = late;
-    quick.leadAiAgeMs = kLateTurnMs - 1;
-    for (Facts const& f : {off, quick})
+    quick.leadTurnLateMs = kLateTurnMs - 1;
+    // R103 (analyst): a walking lead's turns are up to 3 s apart with no lateness: its age is no reason to hold.
+    Facts spaced = late;
+    spaced.leadTurnLateMs = 0;
+    spaced.leadAiAgeMs = 2900;
+    for (Facts const& f : {off, quick, spaced})
     {
         Run plain = Start(&plan);
         for (int i = 0; i < 300 && plain.state == State::Running; ++i)

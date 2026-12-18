@@ -12463,6 +12463,7 @@ void ReadRunFacts(DungeonRunSlot const& slot, Player* lead, std::vector<Player*>
     {
         uint32 visits = 0;
         BotManager::Instance().GetAiVisitInfo(lead->GetGUIDLow(), visits, f.leadAiAgeMs);
+        f.leadTurnLateMs = BotManager::Instance().PoolTurnLateMs(lead->GetObjectGuid(), WorldTimer::getMSTime());
     }
     // A stuck move or walk's safe-point teleport (DungeonRun::WalkStuckRescue).
     f.walkStuckRescue = WalkStuckRescueOn();
@@ -14793,9 +14794,9 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         if (slot.run.lateTurnLogDue)
         {
             slot.run.lateTurnLogDue = false;
-            TB_LOG_BASIC("TortoiseBots: run leader of %s: late turn hold: the lead bot %s's AI turn is %u ms late at step %u "
-                "(%.1f yd from the walk's point): the walk waits (hold %u this run)",
-                commander ? commander->GetName() : "?", lead->GetName(), facts.leadAiAgeMs,
+            TB_LOG_BASIC("TortoiseBots: run leader of %s: late turn hold: the lead bot %s's AI turn is %u ms late "
+                "(last ran %u ms ago) at step %u (%.1f yd from the walk's point): the walk waits (hold %u this run)",
+                commander ? commander->GetName() : "?", lead->GetName(), facts.leadTurnLateMs, facts.leadAiAgeMs,
                 static_cast<uint32>(slot.run.step + 1),
                 ai::PlanDistance(facts.leadX, facts.leadY, facts.leadZ, slot.run.walkX, slot.run.walkY, slot.run.walkZ),
                 slot.run.lateTurnHolds);
