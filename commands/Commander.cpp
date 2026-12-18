@@ -5565,6 +5565,20 @@ bool StepCommanderTask(CommanderTask& task, uint32 diff)
             return false;
         case RemoteCommander::TaskStep::BeginAct:
         {
+            // A door or a button that already stands open (GO_STATE_ACTIVE) toggles on use: an open order on it
+            // would close it. It is what the order asks for, so the task answers "opened" without a use. (wow's
+            // review of 568f33e0d: an open answered "no change" is sent once more, and a door that changed late
+            // would be shut again by the second use.)
+            if (task.state.kind == RemoteCommander::TaskKind::Open && !task.lootLike && !task.playerUse && target.go &&
+                (target.go->GetGoType() == GAMEOBJECT_TYPE_DOOR || target.go->GetGoType() == GAMEOBJECT_TYPE_BUTTON) &&
+                target.go->GetGoState() == GO_STATE_ACTIVE)
+            {
+                sLog.outString("TortoiseBots: open order of %s: %s %u (guid %u) is already open (state active): not used again",
+                    bot->GetName(), target.go->GetGoType() == GAMEOBJECT_TYPE_DOOR ? "door" : "button",
+                    target.go->GetEntry(), target.go->GetGUIDLow());
+                CompleteCommanderTask(task);
+                return true;
+            }
             ActStart const start = BeginTaskAct(task, commander, bot, ai, target);
             if (start == ActStart::Failed)
             {
