@@ -9,6 +9,7 @@
 #include <atomic>
 #include <mutex>
 #include "../../../../runtime/BotTurnScheduler.h"
+#include "../../../../runtime/MinimalMoveHopPolicy.h"
 #include "playerbot/CastCancelLog.h"
 #include "BossTacticsActions.h"
 #include "playerbot/BossStandPolicy.h"
@@ -825,6 +826,28 @@ static uint32 sStalePathLineMs = 0;
 static std::atomic<uint32> sForeignTeleportPathsDropped{ 0 };
 static uint32 sForeignTeleportLineMs = 0;
 
+// AiPlayerbot.MinimalMoveHopCut (default 0; runtime/MinimalMoveHopPolicy.h). Read at most every 10 s.
+static bool MinimalMoveHopCutOn()
+{
+    static std::atomic<uint32> readAt{ 0 };
+    static std::atomic<bool> on{ false };
+    uint32 const now = WorldTimer::getMSTime();
+    uint32 const last = readAt.load();
+    if (last && WorldTimer::getMSTimeDiff(last, now) < 10000)
+        return on.load();
+    readAt.store(now ? now : 1);
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("MinimalMoveHopCut"))
+        if (entry.first == "AiPlayerbot.MinimalMoveHopCut")
+            value = entry.second;
+    bool const next = !value.empty() && value != "0";
+    if (next != on.exchange(next) || !last)
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.MinimalMoveHopCut: %s", next ? "on" : "off");
+    return next;
+}
+static std::atomic<uint32> sOwnSpotStepsSkipped{ 0 };
+static uint32 sOwnSpotLineMs = 0;
+
 bool MovementAction::MinimalMove(PlayerbotAI* ai)
 {
     if (!sPlayerbotAIConfig.enableMinimalMove)
@@ -1029,6 +1052,46 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
         return false;
     }
 
+    // A step the bot already stands on is no hop (R106: Emberblade hopped to its own spot 8 a second). The leading
+    // such steps are skipped; a non-walkable or other-map step ends the skip.
+    bool const hopCut = MinimalMoveHopCutOn();
+    if (hopCut)
+    {
+        WorldPosition const here(bot);
+        std::size_t const from = static_cast<std::size_t>(nextStep - path.begin());
+        std::size_t const skip = TortoiseBots::MinimalMoveHop::FirstHopStep(path.size() - from, [&](std::size_t i) {
+            PathNodePoint const& step = path[from + i];
+            return step.isWalkable() && step.point.GetMapId() == bot->GetMapId() ? step.point.sqDistance(here) : 1.0e9f;
+        });
+        if (skip)
+        {
+            uint32 const skipped = sOwnSpotStepsSkipped += static_cast<uint32>(skip);
+            uint32 const nowMs = WorldTimer::getMSTime();
+            {
+                std::lock_guard<std::mutex> guard(sStalePathLogLock);
+                if (!sOwnSpotLineMs || nowMs - sOwnSpotLineMs >= 10000)
+                {
+                    sOwnSpotLineMs = nowMs ? nowMs : 1;
+                    sLog.outString("TortoiseBots: minimal move: %s skipped %u steps on its own spot (%.1f %.1f %.1f map %u), "
+                        "%u steps left; %u skipped since start", bot->GetName(), static_cast<uint32>(skip), here.getX(),
+                        here.getY(), here.getZ(), bot->GetMapId(), static_cast<uint32>(path.size() - from - skip), skipped);
+                }
+            }
+            if (from + skip >= path.size())
+            {
+                lastMove.lastPath.clear();
+                return false;
+            }
+            nextStep = path.begin() + (from + skip);
+            // The skip ended at a taxi, transport or other-map step: drop the walked steps, the next tick takes it.
+            if (!nextStep->IsWalkable() || nextStep->point.GetMapId() != bot->GetMapId())
+            {
+                path.erase(path.begin(), nextStep);
+                return true;
+            }
+        }
+    }
+
     if (ai->HasPlayerNearby(nextStep->point, sWorld.getConfig(CONFIG_FLOAT_LISTEN_RANGE_YELL)))
         return true;
 
@@ -1056,7 +1119,12 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
 
     lastMove.nextTeleport = now + (time / 1000);
 
-    lastMove.lastPath.cutTo(*nextStep, false);
+    // By position (MinimalMoveHopCut): cutTo finds the step by value and stops at the first copy of a repeated point.
+    if (hopCut)
+        path.erase(path.begin(), path.begin() + TortoiseBots::MinimalMoveHop::CutCount(path.size(),
+            static_cast<std::size_t>(nextStep - path.begin())));
+    else
+        lastMove.lastPath.cutTo(*nextStep, false);
 
     return true;
 }
