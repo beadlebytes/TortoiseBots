@@ -457,6 +457,9 @@ static void TestStuckWalkBackIsRescuedNotPaused()
     // Stuck again at the same step: the rescue is spent, the old pause.
     Run again = Start(&plan, 3);
     again.strandStep = 3;
+    // The step's rescue went to step 2's point (every strand sets strandIdx with strandStep). Stuck again AT that point
+    // holds; stuck past it is a new spot and rescues again (RearmStrandPastRescuedPoint, 97e73d102).
+    again.strandIdx = 2;
     again.walkBack = true;
     again.walkBackIdx = again.walkBackStart = 2;
     Facts g = Party(10, 30, 104);
