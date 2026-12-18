@@ -38,9 +38,14 @@ int main()
     while (ticks < 20 && (last = RunPetLeashTick(below, 1000, away)) == RunPetLeash::None)
         ++ticks;
     CHECK(last == RunPetLeash::Fetch && ticks + 1 == kRunPetFetchMs / 1000 && away == 0);
-    // Another floor counts even on the party's fight.
+    // The party's fight on a ramp: the pet stays on the party's target close by, another floor or not.
     away = 0;
-    CHECK(RunPetLeashTick(Pet(14.0f, 11.0f, true), 1000, away) == RunPetLeash::Recall);
+    CHECK(RunPetLeashTick(Pet(12.0f, -10.0f, true), 1000, away) == RunPetLeash::None && away == 0);
+    // ... but another floor farther off counts even on the party's fight.
+    CHECK(RunPetLeashTick(Pet(30.0f, 11.0f, true), 1000, away) == RunPetLeash::Recall);
+    // Seliara's: far off, below, its own fight.
+    away = 0;
+    CHECK(RunPetLeashTick(Pet(140.0f, -11.0f), 1000, away) == RunPetLeash::Recall);
     // Far on the same floor: only off the party's fight.
     away = 0;
     CHECK(RunPetLeashTick(Pet(60.0f, 1.0f, true), 1000, away) == RunPetLeash::None && away == 0);

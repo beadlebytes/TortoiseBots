@@ -261,9 +261,9 @@ struct DungeonRunSlot
     std::deque<CommanderTelemetry::RunNoteInfo> notes; // the run's last status lines, oldest first
     int64_t changedAt = 0;                             // unix seconds the last line went out
     uint64 carrierRaw = 0;    // the bot of the run's last loot/open/use order
-    bool leadDeathLogged = false;
+    bool leadDeathLogged = false; // the lead bot's current death is logged with its killer (cleared while it lives)
     std::map<uint64, uint32> petAwayMs; // RunPetLeash: each party pet's time away from its owner (by the pet's guid)
-    uint32 petLeashMs = 0;              // the last leash tick (WorldTimer ms; 0: none yet) // the lead bot's current death is logged with its killer (cleared while it lives)
+    uint32 petLeashMs = 0;              // the last leash tick (WorldTimer ms; 0: none yet)
     int taskReply = 0;        // its task's answer since then: 0 none, 1 ACK, 2 ERR
     std::string taskText;
     bool taskActStarted = false;    // ... whose act (the cast) had started when it ended (DungeonRun::Facts::taskActStarted)
@@ -8989,7 +8989,10 @@ void LeashRunPets(DungeonRunSlot& slot, std::vector<Player*> const& bots)
                 break;
             case ai::RunPetLeash::Fetch:
             {
-                bool const canFetch = bot->GetTemporaryUnsummonedPetNumber() == 0 && !bot->IsPetNeedBeTemporaryUnsummoned();
+                // Only a pet the core caches on a temporary unsummon (Player::UnsummonPetTemporaryIfAny): any other
+                // would be dismissed for good (wow review).
+                bool const canFetch = pet->isControlled() && !pet->isTemporarySummoned() &&
+                    bot->GetTemporaryUnsummonedPetNumber() == 0 && !bot->IsPetNeedBeTemporaryUnsummoned();
                 sLog.outString("TortoiseBots: run pet leash: %s's pet %s still %.1f yd away (%.1f yd %s) after %u s: %s",
                     bot->GetName(), pet->GetName(), f.yd, std::fabs(f.dz), f.dz < 0.0f ? "below" : "above",
                     ai::kRunPetFetchMs / 1000, canFetch ? "brought to its owner" : "cannot be brought (the core would not resummon it)");
@@ -8997,6 +9000,8 @@ void LeashRunPets(DungeonRunSlot& slot, std::vector<Player*> const& bots)
                 {
                     bot->UnsummonPetTemporaryIfAny();
                     bot->ResummonPetTemporaryUnSummonedIfAny();
+                    if (!bot->GetPet())
+                        sLog.outString("TortoiseBots: run pet leash: %s's pet did not come back after the fetch", bot->GetName());
                 }
                 break;
             }
