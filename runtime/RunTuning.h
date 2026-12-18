@@ -58,6 +58,7 @@ struct RunTuning
     std::uint32_t protSealWisdomEmergencyPct = 20;
     std::uint32_t paladinJudgementCrusader = 1;
     std::uint32_t paladinBlessingOwners = 1;
+    std::uint32_t tankHealBias = 10;        // HealingBands::tankBias (AiPlayerbot.DungeonRunTankHealBias)
 };
 
 namespace RunTuningDetail
@@ -107,6 +108,7 @@ inline const Field* Fields(std::size_t& count)
         {"protSealWisdomEmergencyPct", &RunTuning::protSealWisdomEmergencyPct, 10, 30},
         {"paladinJudgementCrusader", &RunTuning::paladinJudgementCrusader, 0, 1},
         {"paladinBlessingOwners", &RunTuning::paladinBlessingOwners, 0, 1},
+        {"tankHealBias", &RunTuning::tankHealBias, 0, 30},
     };
     count = sizeof(kFields) / sizeof(kFields[0]);
     return kFields;

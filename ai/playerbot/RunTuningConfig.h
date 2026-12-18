@@ -12,6 +12,25 @@
 namespace TortoiseBots
 {
 
+// AiPlayerbot.DungeonRunTankHealBias (default 10, 0-30; RunTuning tankHealBias): read once at the first use
+// (FindConfigEntries, then mangosd.conf), not a PlayerbotAIConfig member; a change needs a restart. A genome's
+// tankHealBias overrides it for its run's bots.
+inline std::uint32_t TankHealBiasFromConfig()
+{
+    static std::uint32_t const bias = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunTankHealBias"))
+            if (entry.first == "AiPlayerbot.DungeonRunTankHealBias")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunTankHealBias", "10");
+        int const read = value.empty() ? 10 : std::atoi(value.c_str());
+        return std::uint32_t(read < 0 ? 0 : read > 30 ? 30 : read);
+    }();
+    return bias;
+}
+
 inline RunTuning RunTuningFromConfig()
 {
     RunTuning t; // the constants' defaults
@@ -31,6 +50,7 @@ inline RunTuning RunTuningFromConfig()
     t.protSealWisdomEmergencyPct = sPlayerbotAIConfig.protPaladinSealWisdomEmergencyPct;
     t.paladinJudgementCrusader = sPlayerbotAIConfig.paladinJudgementCrusader ? 1 : 0;
     t.paladinBlessingOwners = sPlayerbotAIConfig.paladinBlessingOwners ? 1 : 0;
+    t.tankHealBias = TankHealBiasFromConfig();
     return t;
 }
 

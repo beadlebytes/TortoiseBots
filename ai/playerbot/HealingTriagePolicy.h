@@ -14,7 +14,23 @@ namespace ai
         float low;
         float medium;
         float almostFull;
+        // RunTuning tankHealBias (AiPlayerbot.DungeonRunTankHealBias, 0-30; Jeff 2026-12-18: "healers' focus should be
+        // the tank, without abandoning others"). Up to 10 it is the tank's lead inside its band (10: the old fixed
+        // lead); above 10 the rest also lifts the tank's band (TankBandLift), never into critical.
+        float tankBias = 10.0f;
     };
+
+    // How far a tank's health is lowered to find its urgency band: the bias over the in-band lead (10), 0 up to 10.
+    inline float TankBandLift(HealingBands const& bands)
+    {
+        return bands.tankBias > 10.0f ? bands.tankBias - 10.0f : 0.0f;
+    }
+
+    // The tank's lead inside its band: the bias up to 10 (0: no tank preference at all).
+    inline float TankInBandLead(HealingBands const& bands)
+    {
+        return bands.tankBias < 0.0f ? 0.0f : bands.tankBias > 10.0f ? 10.0f : bands.tankBias;
+    }
 
     struct HealingCandidate
     {
@@ -75,6 +91,15 @@ namespace ai
     inline unsigned HealingUrgency(HealingCandidate const& candidate, HealingBands const& bands)
     {
         unsigned band = HealingRawBand(candidate, bands);
+        // The tank heal bias over 10 lifts a tank's band, but never into critical: a really critical member (any role)
+        // keeps the first band to itself, and a critical tank is there on its own health.
+        float const lift = TankBandLift(bands);
+        if (candidate.tank && !candidate.pet && lift > 0.0f && band > 1)
+        {
+            float const lowered = PredictedHealHealth(candidate) - lift;
+            unsigned const lifted = lowered < bands.low ? 1 : lowered < bands.medium ? 2 : 3;
+            band = std::max(1u, std::min(band, lifted));
+        }
         if (candidate.hunted && !candidate.boostCapped && !candidate.tank && band > 0)
             --band;
         // Pets are a fallback, not competitors for an injured raid member's slot.
@@ -120,8 +145,11 @@ namespace ai
         // Small tank preference within a band; in emergencies the lowest health wins.
         if (leftBand != 0)
         {
-            leftHealth -= left.tank || left.hunted ? 10.0f : 0.0f;
-            rightHealth -= right.tank || right.hunted ? 10.0f : 0.0f;
+            // The tank's lead is TankInBandLead (10 by default); a hunted member keeps its fixed 10.
+            leftHealth -= left.tank ? std::max(TankInBandLead(bands), left.hunted ? 10.0f : 0.0f) :
+                (left.hunted ? 10.0f : 0.0f);
+            rightHealth -= right.tank ? std::max(TankInBandLead(bands), right.hunted ? 10.0f : 0.0f) :
+                (right.hunted ? 10.0f : 0.0f);
         }
         if (leftHealth != rightHealth)
             return leftHealth < rightHealth;

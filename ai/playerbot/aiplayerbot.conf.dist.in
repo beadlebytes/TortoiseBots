@@ -2681,6 +2681,12 @@ AiPlayerbot.DungeonRunStragglerPull = 0
 # turn, and any order outside the bot's turn, picks afresh. Not on Naxxramas. Line at the first pick: "heal pick per turn: on|off". Needs a restart. 0: as before.
 # AiPlayerbot.HealPickPerTurn = 0
 
+# The healers' lean toward the tank (0-30; a tune=<id> genome's tankHealBias overrides it for its run). Up to 10 it is
+# the tank's lead inside its health band (10, the default, is the old fixed lead; 0 is no lead); above 10 the rest also
+# lifts the tank's band (bands: critical under 20, low under 50, medium under 70), so with 20 a tank at 55% is healed
+# with the members under 50%. Never into critical: a critical member always comes first. Read once; needs a restart.
+# AiPlayerbot.DungeonRunTankHealBias = 10
+
 # The hire and make account pick (T4c: about 18,000 account queries a minute during a make ramp, each new character
 # scanning every full pool account first). 1: an account found full is skipped for 5 min (an account gets room back
 # only when one of its characters is deleted). Line once a minute while it works: "hire create account pick: N account

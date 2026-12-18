@@ -29,6 +29,30 @@ int main()
     caster.health = 300;
     CHECK(HealingPriority(caster, tank, bands)); // tank bonus never crosses an urgency band
 
+    // RunTuning tankHealBias (Jeff 2026-12-18: the tank first, without abandoning others).
+    {
+        HealingCandidate t{10, 51, 100, 0, true, false, false};   // a tank at 51% (medium band)
+        HealingCandidate d{11, 49, 100, 0, false, false, false};  // a damage dealer at 49% (low band)
+        HealingBands b = bands;                                   // bias 10: today's order
+        CHECK(HealingPriority(d, t, b));
+        b.tankBias = 20.0f;                                       // the tank's band on 41%: low, and its lead wins
+        CHECK(HealingUrgency(t, b) == 1 && HealingPriority(t, d, b));
+        d.health = 19;                                            // a critical member always first
+        CHECK(HealingPriority(d, t, b));
+        b.tankBias = 30.0f;
+        t.health = 25;                                            // never lifted into critical
+        CHECK(HealingUrgency(t, b) == 1 && HealingPriority(d, t, b));
+        t.health = 19;                                            // critical on its own health: lowest first
+        d.health = 15;
+        CHECK(HealingUrgency(t, b) == 0 && HealingPriority(d, t, b));
+        b.tankBias = 0.0f;                                        // no lead at all: the lower health wins
+        t.health = 40;
+        d.health = 39;
+        CHECK(HealingPriority(d, t, b));
+        b.tankBias = 10.0f;
+        CHECK(HealingPriority(t, d, b));                          // the old 10 lead
+    }
+
     HealingCandidate pet{3, 1000, 1000, 0, false, true, false};
     CHECK(!NeedsPartyHealing(pet, bands));
     pet.health = 1;
