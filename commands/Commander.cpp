@@ -11407,7 +11407,8 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
         float farthest = 0.0f;
         for (UnitFact const& u : f.units)
             farthest = std::max(farthest, u.distLead);
-        radius = std::min(std::max(radius, farthest + kPatrolClearYd), kPatrolClearReadMaxYd);
+        // ... the release margin, not the hold distance: a patrol between the two still holds a step that waited.
+        radius = std::min(std::max(radius, farthest + kPatrolClearReleaseYd), kPatrolClearReadMaxYd);
     }
     HostileCreaturesAround(lead, radius, found);
     for (Unit* unit : found)

@@ -16135,15 +16135,25 @@ inline const UnitFact* PickPeel(const Run& r, const Facts& f, std::string& note)
 // step pulls those itself), not a passed one. Deadmines 2026-12-17: the Overseer 79151 + Evoker 79188 pair and the
 // Evoker 79139 walked past group 0's miner and joined its pulls in every group (joiners 3-9, leads dead).
 constexpr float kPatrolClearYd = 30.0f;
+// ... and once a patrol has held a pull of the step, the pull goes only when none is within this (the release margin).
+// Level-23 round 2026-12-17, Deadmines step 139: the Overseer was 29 yd off, "clear" a step later after 16 s of wait,
+// and came back into the fight (joiners 3, the tank dead in 23 s). A patrol turns round; one yard past the hold
+// distance is not past the pull.
+constexpr float kPatrolClearReleaseYd = 40.0f;
 // ... at most this long a step (cumulative), about one Deadmines patrol loop; then the pull goes as before.
 constexpr std::uint32_t kPatrolClearWaitMs = 90000;
 // ... and the glue's patrol read reaches at most this far from the lead bot (the farthest unit of the row + kPatrolClearYd).
 constexpr float kPatrolClearReadMaxYd = 100.0f;
 
 // The patrol that holds a pull of `pull`, or null. `yd`: its distance to the pulled unit or to the way, whichever is less.
-inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const UnitFact& pull, float& yd)
+// `clearYd`: a patrol farther than this holds nothing (kPatrolClearYd; kPatrolClearReleaseYd once the step has waited).
+// `nearest` / `nearestYd` (optional): the nearest patrol that counts at any distance, for the release note.
+inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const UnitFact& pull, float& yd,
+    float clearYd = kPatrolClearYd, const UnitFact** nearest = nullptr, float* nearestYd = nullptr)
 {
     yd = 0.0f;
+    if (nearest)
+        *nearest = nullptr;
     if (pull.x == 0.0f && pull.y == 0.0f)
         return nullptr; // its position not read
     const UnitFact* holder = nullptr;
@@ -16164,7 +16174,12 @@ inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const Uni
         if (std::fabs(u.z - wayZ) > kPackResidueZYd)
             continue; // another floor
         float const way = std::hypot(u.x - (ax + t * dx), u.y - (ay + t * dy));
-        if (way > kPatrolClearYd)
+        if (nearest && nearestYd && (!*nearest || way < *nearestYd))
+        {
+            *nearest = &u;
+            *nearestYd = way;
+        }
+        if (way > clearYd)
             continue;
         if (!holder || way < yd)
         {
@@ -16352,7 +16367,12 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
         if (f.patrolClear && s.kind == PlanStepKind::Pull && !(s.flags & ai::kPlanFlagStandPull) && !f.anyInCombat)
         {
             float yd = 0.0f;
-            if (const UnitFact* holder = PatrolClearHolder(r, f, *pick, yd))
+            // The release margin: a step that has waited lets its pull go only past kPatrolClearReleaseYd.
+            bool const waited = r.patrolClearMs > 0;
+            float const clearYd = waited ? kPatrolClearReleaseYd : kPatrolClearYd;
+            const UnitFact* nearest = nullptr;
+            float nearestYd = 0.0f;
+            if (const UnitFact* holder = PatrolClearHolder(r, f, *pick, yd, clearYd, &nearest, &nearestYd))
             {
                 if (r.patrolClearMs < kPatrolClearWaitMs)
                 {
@@ -16362,13 +16382,22 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                         r.peelPick = pick->guid; // the peel's pick waits with it
                     r.note = "waiting for the patrol " + std::to_string(holder->entry) + " to walk past (" + Num(yd) +
                         " yd from " + std::to_string(pick->entry) + " or its way; " +
-                        std::to_string(r.patrolClearMs / 1000) + " of " + std::to_string(kPatrolClearWaitMs / 1000) + " s)";
+                        std::to_string(r.patrolClearMs / 1000) + " of " + std::to_string(kPatrolClearWaitMs / 1000) +
+                        " s; clear at " + Num(kPatrolClearReleaseYd) + " yd)";
                     r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
                     return;
                 }
                 patrolNote = "patrol clear: waited " + std::to_string(kPatrolClearWaitMs / 1000) + " s, the patrol " +
                     std::to_string(holder->entry) + " is still " + Num(yd) + " yd from the pull";
             }
+            // The wait ended because the patrol walked clear: say how far off it is now, so a round can tell a
+            // clean release from one that let the patrol back in.
+            else if (waited)
+                patrolNote = "patrol clear: waited " + std::to_string(r.patrolClearMs / 1000) + " s, " +
+                    (nearest ? "the patrol " + std::to_string(nearest->entry) + " walked clear, now " + Num(nearestYd) +
+                            " yd from the pull"
+                        : std::string("no patrol in the read any more")) +
+                    " (clear at " + Num(kPatrolClearReleaseYd) + " yd)";
         }
         // The aggro estimate (off at joinerCeiling 0): more joiners than the
         // ceiling and the party not rested yet waits once per unit, on the

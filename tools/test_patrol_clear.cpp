@@ -140,8 +140,37 @@ static void TestWaitIsBounded()
     CHECK(Tick(off, g) == "pullback 79144");
 }
 
+// The release margin: a patrol that held the pull at 20 yd and is now 35 yd off (past the 30 yd hold distance, inside
+// the 40 yd release) still holds it; at 45 yd the pull goes, and its note says how far off the patrol is. A step that
+// never waited keeps the 30 yd rule: 35 yd holds nothing.
+static void TestReleaseMargin()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30, {598})};
+    Run r = Start(&plan);
+    Facts f = Party();
+    f.units = {Miner()};
+    float yd = 0.0f;
+    f.standPatrols = {Patrol(1, 1729, 15, 35, 1)};
+    CHECK(!PatrolClearHolder(r, f, f.units[0], yd));
+    CHECK(PatrolClearHolder(r, f, f.units[0], yd, kPatrolClearReleaseYd));
+    f.standPatrols = {Patrol(1, 1729, 15, 20, 1)};
+    CHECK(Tick(r, f).empty());
+    CHECK(r.patrolClearMs > 0 && r.note.find("; clear at 40.0 yd)") != std::string::npos);
+    f.standPatrols = {Patrol(1, 1729, 15, 35, 1)};
+    CHECK(Tick(r, f).empty()); // 35 yd: still held
+    CHECK(r.note.find("waiting for the patrol 1729 to walk past (") == 0);
+    f.standPatrols = {Patrol(1, 1729, 15, 45, 1)};
+    CHECK(Tick(r, f) == "pullback 79144");
+    CHECK(r.note.find("the patrol 1729 walked clear, now 45.0 yd from the pull (clear at 40.0 yd)") != std::string::npos);
+    Run fresh = Start(&plan);
+    f.standPatrols = {Patrol(1, 1729, 15, 35, 1)};
+    CHECK(Tick(fresh, f) == "pullback 79144"); // never waited: 35 yd is clear
+}
+
 int main()
 {
+    TestReleaseMargin();
     TestWaitsForThePatrolToWalkOff();
     TestWhatHolds();
     TestWaitIsBounded();
