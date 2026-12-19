@@ -18,6 +18,7 @@
 #include "playerbot/FollowUrgencyPolicy.h"
 #include "GenericActions.h"
 #include "UseItemAction.h"
+#include "../../../../runtime/SpellEpochStats.h"
 #include "playerbot/strategy/values/TargetValue.h"
 #include "playerbot/strategy/actions/EnemyAreaSpell.h"
 #include "playerbot/strategy/values/PeriodicDamageAura.h"
@@ -199,6 +200,69 @@ CastSpellAction::CastSpellAction(PlayerbotAI* ai, std::string spell)
     {
         range = spellRange;
     }
+    spellNameRange = range;
+    spellSig = BotSpellSignature(bot);
+}
+
+std::uint64_t ai::BotSpellSignature(Player* bot)
+{
+    if (!bot)
+        return 0;
+    // One read a bot per world-timer millisecond on this thread: a turn asks for it from every spell action it
+    // weighs, and GetPet is a map lookup.
+    struct Cached { Player* bot = nullptr; uint32 ms = 0; std::uint64_t sig = 0; };
+    thread_local Cached cached;
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (cached.bot == bot && cached.ms == nowMs)
+        return cached.sig;
+    std::uint64_t sig = bot->GetLevel();
+    auto mix = [&sig](std::uint64_t v) { sig = sig * 1000003ull ^ v; };
+    mix(bot->GetSpellMap().size());
+    mix(bot->GetFreeTalentPoints());
+    Item const* const ranged = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
+    mix(ranged ? ranged->GetEntry() : 0);
+    if (Pet const* const pet = bot->GetPet())
+    {
+        mix(pet->GetCharmInfo() ? pet->GetCharmInfo()->GetPetNumber() : pet->GetEntry());
+        mix(pet->m_petSpells.size());
+    }
+    else
+        mix(0xFFFFFFFFull);
+    cached.bot = bot;
+    cached.ms = nowMs;
+    cached.sig = sig ? sig : 1;
+    return cached.sig;
+}
+
+void CastSpellAction::RefreshSpellIfStale()
+{
+    std::uint64_t const sig = BotSpellSignature(bot);
+    if (sig == spellSig)
+        return;
+    spellSig = sig;
+    if (spellName.empty())
+        return;
+    Value<uint32>* const idValue = ai->GetAiObjectContext()->GetValue<uint32>(spellIdContext, spellName);
+    if (!idValue)
+        return;
+    idValue->Reset(); // the value's own 10 s cache would hand back the old rank
+    uint32 const id = idValue->Get();
+    if (id == resolvedSpellId)
+        return;
+    TortoiseBots::SpellEpoch::Refreshes().fetch_add(1, std::memory_order_relaxed);
+    if (!resolvedSpellId && id)
+        TortoiseBots::SpellEpoch::IdZeroResolved().fetch_add(1, std::memory_order_relaxed);
+    resolvedSpellId = id;
+    if (!spellIdOverride)
+        spellId = id;
+    // The range SetSpellName gave, read again; a subclass's own range (melee: ATTACK_DISTANCE) is left alone.
+    if (range == spellNameRange)
+    {
+        float spellRange;
+        if (ai->GetSpellRange(spellName, &spellRange))
+            range = spellRange;
+        spellNameRange = range;
+    }
 }
 
 bool CastInterruptSpellAction::Execute(Event& event)
@@ -213,6 +277,7 @@ bool CastInterruptSpellAction::Execute(Event& event)
 
 bool CastSpellAction::Execute(Event& event)
 {
+    RefreshSpellIfStale();
     if (bot->GetMapId() == 533 && (IsRaidHealerFiller(spellName) || IsRaidHealerFiller(getName())) &&
         RaidHealerShouldHoldDamage(ai))
         return false;
@@ -307,6 +372,7 @@ bool CastSpellAction::Execute(Event& event)
 
 bool CastSpellAction::isPossible()
 {
+    RefreshSpellIfStale();
     if (spellName == "mount")
     {
         if (!bot->IsMounted() && !bot->IsInCombat())
@@ -387,6 +453,7 @@ bool CastSpellAction::isPossible()
 
 bool CastSpellAction::isUseful()
 {
+    RefreshSpellIfStale();
     if (FankrissBlocksAoe(ai, spellId))
         return false;
     // A Patchwerk healer spends no cast on damage filler while a Patchwerk tank is hurt.
@@ -501,6 +568,7 @@ void CastSpellAction::SetSpellName(const std::string& name, std::string spellIDC
     if (force || spellName != name)
     {
         spellName = name;
+        spellIdContext = spellIDContextName;
         spellId = ai->GetAiObjectContext()->GetValue<uint32>(spellIDContextName, name)->Get();
         resolvedSpellId = spellId;
         spellIdOverride = 0;
@@ -550,6 +618,7 @@ Unit* CastSpellAction::GetTarget()
 
 bool CastPetSpellAction::isPossible()
 {
+    RefreshSpellIfStale();
     Unit* spellTarget = GetTarget();
     if (!spellTarget)
         return false;

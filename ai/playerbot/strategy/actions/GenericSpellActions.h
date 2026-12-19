@@ -5,6 +5,7 @@
 #include "playerbot/HealerManaPolicy.h"
 #include "playerbot/policy/heal/HealDownrankPolicy.h"
 #include "playerbot/strategy/values/CcMarkHoldPolicy.h"
+#include "SpellSignature.h"
 
 namespace ai
 {
@@ -62,6 +63,9 @@ namespace ai
         // (action objects live as long as the bot; an override set for one
         // cast must not leak into the next). No-op when no override is set.
         void ClearSpellIdOverride();
+        // C1: the spell id (and the range, unless a subclass set its own) read again when the bot's spell facts
+        // changed since the last read (BotSpellSignature). A rank override (SetSpellId) is kept.
+        void RefreshSpellIfStale();
 
         Value<Unit*>* GetTargetValue() override;
         Unit* GetTarget() override;
@@ -82,6 +86,11 @@ namespace ai
         // override points back at it (spellId itself holds the swap).
         uint32 resolvedSpellId = 0;
         uint32 spellIdOverride = 0;
+        // C1: the signature the spell was read at, the value it was read from, and the range SetSpellName gave (a
+        // subclass that set another range keeps it).
+        std::uint64_t spellSig = 0;
+        std::string spellIdContext = "spell id";
+        float spellNameRange = -1.0f;
     };
 
     class CastPetSpellAction : public CastSpellAction

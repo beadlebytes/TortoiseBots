@@ -10,6 +10,7 @@
 #include "playerbot/PullStartPolicy.h"
 #include "playerbot/strategy/generic/PullStrategy.h"
 #include "playerbot/strategy/NamedObjectContext.h"
+#include "SpellSignature.h"
 #include "playerbot/strategy/values/MoveStyleValue.h"
 #include "GenericSpellActions.h"
 #include "playerbot/strategy/values/HealerCoverage.h"
@@ -93,6 +94,7 @@ namespace ai
         virtual void Qualify(const std::string& qualifier) override
         {
             Qualified::Qualify(qualifier);
+            reachSig = BotSpellSignature(bot);
 
             // Get the distance from the qualified spell given
             if (!qualifier.empty())
@@ -107,8 +109,19 @@ namespace ai
             }
         }
 
+        // C1 (SpellSignature.h): a qualified reach read its spell's range once, in Qualify; read it again (the
+        // subclass's own Qualify too) when the bot's spell facts changed since.
+        void RequalifyIfStale()
+        {
+            if (qualifier.empty() || BotSpellSignature(bot) == reachSig)
+                return;
+            std::string const q = qualifier;
+            Qualify(q);
+        }
+
         virtual bool Execute(Event& event) override
         {
+            RequalifyIfStale();
             Unit* target = GetTarget();
             // Patchwerk: DPS do not walk in during the opening hold.
             if (target && target->GetEntry() == 16028 && PatchwerkDpsOpeningHold(ai))
@@ -800,6 +813,7 @@ namespace ai
 
         virtual bool isUseful() override
 		{
+            RequalifyIfStale();
             // Do not move if stay strategy is set
             if (!ai->HasStrategy("stay", ai->GetState()))
             {
@@ -886,6 +900,7 @@ namespace ai
     protected:
         float range;
         std::string spellName;
+        std::uint64_t reachSig = 0; // C1: the spell signature Qualify read the range at
     };
 
     class CastReachTargetSpellAction : public CastSpellAction

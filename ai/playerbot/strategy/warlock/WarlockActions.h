@@ -389,11 +389,8 @@ namespace ai
         std::string getName() override { return "devour magic purge"; }
         bool isPossible() override
         {
-            // Actions are cached singletons: the ctor-resolved spellId stays
-            // 0 when no Felhunter is out at first creation (and goes stale
-            // across rank upgrades), which would fail the pet HasSpell check
-            // forever. Refresh before the base checks.
-            SetSpellName("devour magic", "spell id", true);
+            // C1: CastPetSpellAction::isPossible reads the spell id again when the bot's or its pet's spells changed
+            // (SpellSignature.h): no forced read every call.
             return CastPetSpellAction::isPossible();
         }
         bool isUseful() override
@@ -415,8 +412,8 @@ namespace ai
         std::string getName() override { return "devour magic cleanse"; }
         bool isPossible() override
         {
-            // Same cached-singleton refresh as the purge action above.
-            SetSpellName("devour magic", "spell id", true);
+            // C1: CastPetSpellAction::isPossible reads the spell id again when the bot's or its pet's spells changed
+            // (SpellSignature.h): no forced read every call.
             return CastPetSpellAction::isPossible();
         }
         bool isUseful() override
@@ -470,12 +467,8 @@ namespace ai
         std::string GetTargetName() override { return "pet target"; }
         bool isPossible() override
         {
-            // Actions are cached singletons: the ctor-resolved spellId stays
-            // 0 when no Voidwalker is out at first creation (and goes stale
-            // across rank upgrades), which would fail the pet HasSpell check
-            // forever. Refresh before the base checks (same as the Devour
-            // actions above).
-            SetSpellName("suffering", "spell id", true);
+            // C1: CastPetSpellAction::isPossible reads the spell id again when the bot's or its pet's spells changed
+            // (SpellSignature.h): no forced read every call.
             return CastPetSpellAction::isPossible();
         }
         bool isUseful() override
@@ -501,9 +494,8 @@ namespace ai
         std::string GetTargetName() override { return "pet target"; }
         bool isPossible() override
         {
-            // Same cached-singleton refresh as above (VW summoned at 10,
-            // Consume rank 1 at 18).
-            SetSpellName("consume shadows", "spell id", true);
+            // C1: CastPetSpellAction::isPossible reads the spell id again when the bot's or its pet's spells changed
+            // (SpellSignature.h): no forced read every call.
             return CastPetSpellAction::isPossible();
         }
         bool isUseful() override
@@ -773,7 +765,6 @@ namespace ai
             gate.targetCreatureType = target ? target->GetCreatureType() : 0;
             if (!TortoiseBots::CanCastSeduction(gate))
                 return false;
-            SetSpellName("seduction", "spell id", true);
             return CastPetSpellAction::isPossible();
         }
         bool isUseful() override

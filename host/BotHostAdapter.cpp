@@ -24,6 +24,7 @@
 #include "../runtime/HostPerf.h"
 #include "../runtime/LockWaitStats.h"
 #include "../runtime/SafeSpotStats.h"
+#include "../runtime/SpellEpochStats.h"
 #include "../ai/playerbot/WorldPosition.h"
 #include "../ai/playerbot/RunTuningConfig.h"
 #include "../ai/playerbot/SpellListCaches.h"
@@ -344,6 +345,8 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             LockWait::Snapshot const locks = LockWait::TakeWindow();
             // The safe-distance search's slowest call and its searches that found no point (wait for attack).
             SafeSpot::Window const safeSpot = SafeSpot::TakeWindow();
+            // C1: spell actions that read their spell again (the bot's spell facts changed), and of those, ids that were 0.
+            SpellEpoch::Window const spellEpoch = SpellEpoch::TakeWindow();
             // P7: the core's group map (ObjectMgr::m_GroupMap; RemoveMember at <= 2 members disbands but never deletes):
             // its size and its empty and one-member groups, read here on the world thread between turns.
             uint32 groups = 0, groupsEmpty = 0, groupsSolo = 0;
@@ -355,13 +358,15 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 groupsSolo += members == 1 ? 1 : 0;
             }
             TB_LOG_BASIC("TortoiseBots: %s firstInstanceCalls=%llu valuesWaits=%llu valuesWaitUs=%llu storageWaits=%llu "
-                "storageWaitUs=%llu groups=%u groupsEmpty=%u groupsSolo=%u safeSpotSearchUs=%llu safeSpotNone=%llu",
+                "storageWaitUs=%llu groups=%u groupsEmpty=%u groupsSolo=%u safeSpotSearchUs=%llu safeSpotNone=%llu "
+                "castRefresh=%llu castIdZero=%llu",
                 window.Line().c_str(),
                 static_cast<unsigned long long>(firstInstanceCalls - s_firstInstanceCalls),
                 static_cast<unsigned long long>(locks.valuesWaits), static_cast<unsigned long long>(locks.valuesWaitUs),
                 static_cast<unsigned long long>(locks.storageWaits), static_cast<unsigned long long>(locks.storageWaitUs),
                 groups, groupsEmpty, groupsSolo, static_cast<unsigned long long>(safeSpot.searchMaxUs),
-                static_cast<unsigned long long>(safeSpot.none));
+                static_cast<unsigned long long>(safeSpot.none), static_cast<unsigned long long>(spellEpoch.refreshes),
+                static_cast<unsigned long long>(spellEpoch.idZero));
             s_firstInstanceCalls = firstInstanceCalls;
             window.Reset();
             s_hostLineMs = nowMs ? nowMs : 1;
