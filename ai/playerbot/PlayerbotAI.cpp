@@ -1234,7 +1234,7 @@ void PlayerbotAI::CadenceEvents(bool isCasting)
 
     namespace C = TortoiseBots::Cadence;
     uint32 const health = bot->GetHealth();
-    uint32 const attackers = static_cast<uint32>(bot->getAttackers().size());
+    uint32 const attackers = static_cast<uint32>(bot->GetAttackers().size());
     Unit* const victim = bot->GetVictim();
     ObjectGuid const target = victim ? victim->GetObjectGuid() : ObjectGuid();
     int wake = -1;
