@@ -227,6 +227,7 @@ RemoteCommander::BindingTable& CommanderBindings()
 std::unordered_map<uint64, ai::GuidPosition>& SavedFollowTargets()
 {
     // T4: world-thread (wow fable, 2026-12-18): PointFollowerAtLead, RestoreFollower, ClearRemoteCommanders only; no bot-turn caller
+    T4_WORLD_THREAD_ONLY("Commander.cpp:230"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, ai::GuidPosition> saved;
     return saved;
 }
@@ -264,6 +265,7 @@ struct CommanderView
 std::unordered_map<uint64, CommanderView>& CommanderViews()
 {
     // T4: world-thread (2026-12-18): binding commands, ReleaseBinding, UpdateCommanderViews, the emitter's telemetry
+    T4_WORLD_THREAD_ONLY("Commander.cpp:267"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, CommanderView> views;
     return views;
 }
@@ -443,6 +445,7 @@ void RestoreRunLootMethod(uint64 leadRaw, TortoiseBots::DungeonRun::Run& run)
 std::unordered_map<uint64, uint64>& RunBackPassive()
 {
     // T4: world-thread (2026-12-18): the run syncs, and NoteHumanChatOrder only for a non-headless sender (CMSG_MESSAGECHAT is PACKET_PROCESS_WORLD)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:446"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, uint64> bots;
     return bots;
 }
@@ -453,6 +456,7 @@ std::unordered_map<uint64, uint64>& RunBackPassive()
 std::unordered_map<uint64, uint64>& RunHealOnlyBots()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:456"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, uint64> bots;
     return bots;
 }
@@ -472,6 +476,7 @@ struct RunSpeedEntry
 std::unordered_map<uint64, RunSpeedEntry>& RunSpeedBots()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:475"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, RunSpeedEntry> bots;
     return bots;
 }
@@ -525,6 +530,7 @@ void SyncRunSpeed();
 std::unordered_map<uint64, uint64>& RunWalkers()
 {
     // T4: world-thread (2026-12-18): the run syncs, and NoteHumanChatOrder only for a non-headless sender (CMSG_MESSAGECHAT is PACKET_PROCESS_WORLD)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:528"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, uint64> bots;
     return bots;
 }
@@ -730,6 +736,7 @@ private:
         // Per lead name; the world thread's command and run ticks are the only callers, the lock is for safety.
         static std::mutex lock;
         // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+        T4_WORLD_THREAD_ONLY("Commander.cpp:733"); // T5-W W2 (race-hunt 9): the thread-role check
         static std::unordered_map<std::string, TortoiseBots::SystemRun::RunPushLog> pushes;
         std::lock_guard<std::mutex> guard(lock);
         return TortoiseBots::SystemRun::LogRunPush(pushes[m_lead], line, WorldTimer::getMSTime());
@@ -1019,6 +1026,7 @@ static std::vector<TortoiseBots::RunItemNeed::Member> RunItemNeedMembers(
 static std::unordered_set<uint32>& PendingRunGivenCleanup()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:1022"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_set<uint32> pending;
     return pending;
 }
@@ -1278,6 +1286,7 @@ void SweepCommanderAutonomy()
     if (CommanderAutonomyBots().Empty())
         return;
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:1281"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<uint64> held;
     CommanderAutonomyBots().HeldBots(held);
     for (uint64 botRaw : held)
@@ -1818,11 +1827,14 @@ void AddViewHostile(RemoteCommander::View::Snapshot& snapshot, RemoteCommander::
 void CollectViewSnapshot(RemoteCommander::Binding const& binding, RemoteCommander::View::Snapshot& snapshot)
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:1821"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<Player*> bots;
     static RemoteCommander::View::HostileSet taken;
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:1824"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<ObjectGuid> nonBosses;
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:1826"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::list<ObjectGuid> cached;
 
     snapshot.Clear();
@@ -3256,6 +3268,7 @@ struct HeldAttack
 std::unordered_map<uint64, HeldAttack>& HeldAttacks()
 {
     // T4: world-thread (2026-12-18): CommanderAttack (a command), UpdateHeldAttacks
+    T4_WORLD_THREAD_ONLY("Commander.cpp:3259"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, HeldAttack> held;
     return held;
 }
@@ -4334,6 +4347,7 @@ static constexpr uint32 kBotUnavailableLogMs = 10000;
 static void LogBotUnavailable(uint32 kind, Player* bot, Player* lead)
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:4337"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, uint32> lastLog[3];
     char const* const what = kind == 0 ? "summon" : kind == 1 ? "walk to the lead" : "forced return";
     uint32 const now = WorldTimer::getMSTime();
@@ -4478,6 +4492,7 @@ struct CommanderTask
 std::unordered_map<uint64, CommanderTask>& CommanderTasks()
 {
     // T4: world-thread (2026-12-18): the commander tasks (commands, UpdateCommanderTasks); no bot-turn caller
+    T4_WORLD_THREAD_ONLY("Commander.cpp:4481"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, CommanderTask> tasks;
     return tasks;
 }
@@ -4499,6 +4514,7 @@ struct RitualGroup
 std::unordered_map<uint32, RitualGroup>& RitualGroups()
 {
     // T4: world-thread (2026-12-18): CommanderRitual (a command), UpdateCommanderTasks
+    T4_WORLD_THREAD_ONLY("Commander.cpp:4502"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32, RitualGroup> groups;
     return groups;
 }
@@ -4523,6 +4539,7 @@ struct EnterOrderState
 std::unordered_map<uint32, EnterOrderState>& EnterOrders()
 {
     // T4: world-thread (2026-12-18): CommanderEnter (a command), the enter task steps
+    T4_WORLD_THREAD_ONLY("Commander.cpp:4526"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32, EnterOrderState> orders;
     return orders;
 }
@@ -5000,6 +5017,7 @@ void EndTaskWalk(CommanderTask const& task, Player* bot, PlayerbotAI* ai)
 std::vector<CommanderTask>& PendingStanceRestores()
 {
     // T4: world-thread (2026-12-18): task stance restores, UpdateCommanderTasks
+    T4_WORLD_THREAD_ONLY("Commander.cpp:5003"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<CommanderTask> pending;
     return pending;
 }
@@ -8593,6 +8611,7 @@ struct PendingRejoin
 std::unordered_map<uint64, PendingRejoin>& PendingRejoins()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:8596"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, PendingRejoin> pending;
     return pending;
 }
@@ -8925,6 +8944,7 @@ struct KnownRunCcRead
 std::map<uint64, KnownRunCcRead>& KnownRunCcReads()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:8928"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::map<uint64, KnownRunCcRead> reads;
     return reads;
 }
@@ -9009,6 +9029,7 @@ bool RunHealerMob(Unit* unit)
         return false;
     static std::mutex lock;
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:9012"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32, bool> known;
     {
         std::lock_guard<std::mutex> guard(lock);
@@ -9567,6 +9588,7 @@ struct MemberParticipation
 std::unordered_map<uint64, MemberParticipation>& ParticipationClocks()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:9570"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, MemberParticipation> clocks;
     return clocks;
 }
@@ -9653,6 +9675,7 @@ struct WedgeReachRead
 std::map<std::pair<uint64, uint64>, WedgeReachRead>& WedgeReachReads()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:9656"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::map<std::pair<uint64, uint64>, WedgeReachRead> reads;
     return reads;
 }
@@ -10475,6 +10498,7 @@ std::vector<uint32> const& BossSpawnLowGuids(uint32 mapId, uint32 entry)
 {
     static std::mutex lock;
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:10478"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, std::vector<uint32>> cache;
     std::lock_guard<std::mutex> guard(lock);
     uint64 const key = (static_cast<uint64>(mapId) << 32) | entry;
@@ -10525,6 +10549,7 @@ static SegmentMapSpawns const& SegmentSpawnsOn(uint32 mapId)
 {
     static std::mutex lock;
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:10528"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32, SegmentMapSpawns> cache;
     std::lock_guard<std::mutex> guard(lock);
     auto it = cache.find(mapId);
@@ -12062,6 +12087,7 @@ void ReadPullStand(DungeonRunSlot const& slot, Player* lead, std::vector<Player*
 std::vector<TortoiseBots::DungeonRun::DoorFact> const& InstanceDoors(uint32 mapId)
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:12065"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32, std::vector<TortoiseBots::DungeonRun::DoorFact>> cache;
     auto found = cache.find(mapId);
     if (found != cache.end())
@@ -12497,6 +12523,7 @@ static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*
 static std::unordered_map<uint64, uint32>& RunTransitAt()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:12500"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, uint32> at;
     return at;
 }
@@ -14727,6 +14754,7 @@ constexpr uint32 kRunIconRetryMs = 30u * 60u * 1000u; // 30 minutes
 std::vector<PendingRunIcon>& PendingRunCcIcons()
 {
     // T4: world-thread (2026-12-18): TickDungeonRun, RetryRunCcIcons (UpdateRemoteCommanders)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:14730"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<PendingRunIcon> pending;
     return pending;
 }
@@ -16630,6 +16658,7 @@ void SyncRunSpeed()
     if (listed.empty())
         return;
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:16633"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<Player*> members;
     std::unordered_set<uint64> fought;
     std::unordered_set<uint64> playerBlocked;
@@ -16843,6 +16872,7 @@ static void UpdateDungeonRuns(uint32 diff)
         std::unordered_map<uint64, uint32>& lastTickMs = RunSpreadLastTickMs();
         static uint32 clockMs = 0;
         // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+        T4_WORLD_THREAD_ONLY("Commander.cpp:16846"); // T5-W W2 (race-hunt 9): the thread-role check
         static std::vector<std::pair<uint64, uint32>> due;
         static uint32 syncMs = 0;
         clockMs += diff;
@@ -18635,6 +18665,7 @@ static void FillCommanderObjects(Player* lead, CommanderTelemetry::BindingRef& r
         return;
     ref.objectsReported = true;
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:18638"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::list<ObjectGuid> cached;
     std::vector<std::pair<float, CommanderTelemetry::ObjectInfo>> found;
     std::unordered_set<uint64_t> seen;
@@ -18684,6 +18715,7 @@ struct CommanderMobWatch
 static std::unordered_map<uint64, CommanderMobWatch>& s_mobWatch()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:18687"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, CommanderMobWatch> watch;
     return watch;
 }
@@ -18708,6 +18740,7 @@ struct ReadyCacheEntry
 static std::unordered_map<uint64, ReadyCacheEntry>& s_readyCache()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:18711"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, ReadyCacheEntry> cache;
     return cache;
 }
@@ -19231,6 +19264,7 @@ static void FillDungeonMob(Player* seer, Unit* unit, CommanderTelemetry::MobInfo
 static std::unordered_map<uint64, uint32>& s_runFedAt()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:19234"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, uint32> fed;
     return fed;
 }
@@ -19240,6 +19274,7 @@ static std::unordered_map<uint64, uint32>& s_runFedAt()
 static std::unordered_map<uint64, TortoiseBots::BoundFight::LeadAway>& s_leadAway()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:19243"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint64, TortoiseBots::BoundFight::LeadAway> away;
     return away;
 }
@@ -19249,6 +19284,7 @@ static std::unordered_map<uint64, TortoiseBots::BoundFight::LeadAway>& s_leadAwa
 static std::unordered_set<uint32_t>& s_combatGroups()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:19252"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_set<uint32_t> groups;
     return groups;
 }
@@ -19652,8 +19688,10 @@ void CollectDungeonMobs(std::vector<DungeonMobTelemetry::RunRef>& runs)
     s_breathWindows.Prune(WorldTimer::getMSTime());
     // World thread only (the emitter's snapshot cycle, outside the map update): reused between runs and cycles.
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:19655"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_set<uint64> tried;
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Commander.cpp:19657"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::list<ObjectGuid> cached;
     for (RunRef& run : runs)
     {

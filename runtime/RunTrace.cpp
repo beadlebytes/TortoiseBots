@@ -1,4 +1,5 @@
 #include "RunTrace.h"
+#include "T4ParallelAudit.h" // T5-W W2: T4_WORLD_THREAD_ONLY
 
 #include <algorithm>
 #include <cmath>
@@ -659,6 +660,7 @@ void RunTraceService::ResolveBots(std::vector<Player*>& bots)
     // filter: the group changes while a run lasts, the requester's rights over
     // its members must hold at every frame, not only at the start.
     // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
+    T4_WORLD_THREAD_ONLY("RunTrace.cpp:662"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<Player*> found;
     found.clear();
     Group* group = anchor->GetGroup();
@@ -690,22 +692,29 @@ void RunTraceService::ResolveBots(std::vector<Player*>& bots)
 void RunTraceService::Sample()
 {
     // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
+    T4_WORLD_THREAD_ONLY("RunTrace.cpp:693"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<Player*> bots;
     // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
+    T4_WORLD_THREAD_ONLY("RunTrace.cpp:695"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<RunTrace::BotSample> botSamples;
     // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
+    T4_WORLD_THREAD_ONLY("RunTrace.cpp:697"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<RunTrace::MobSample> mobSamples;
     // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
+    T4_WORLD_THREAD_ONLY("RunTrace.cpp:699"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_set<uint64_t> frameMobs;
     // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
+    T4_WORLD_THREAD_ONLY("RunTrace.cpp:701"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::list<ObjectGuid> cached;
     // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
+    T4_WORLD_THREAD_ONLY("RunTrace.cpp:703"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<RunTrace::MemberState> members;
 
     ResolveBots(bots);
     // The hooks record only for this frame's bots: replace the set before the
     // empty check, so an empty frame stops their records too.
     // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
+    T4_WORLD_THREAD_ONLY("RunTrace.cpp:709"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<uint64_t> scopeList;
     scopeList.clear();
     for (Player* bot : bots)

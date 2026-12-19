@@ -1,6 +1,7 @@
 // pi-lens-ignore-file: all
 // pi-lens-ignore: clang:pp_file_not_found
 #include "BotCommandHandlers.h"
+#include "../runtime/T4ParallelAudit.h" // T5-W W2: T4_WORLD_THREAD_ONLY
 #include "CommandShared.h"
 
 #include "../ai/playerbot/GuildOrderEnchants.h"
@@ -63,6 +64,7 @@ std::mutex& SearchIndexLock()
 std::vector<SearchRow>& SearchIndex()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("OrderSearch.cpp:66"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<SearchRow> index;
     return index;
 }

@@ -277,6 +277,7 @@ static RunAwakePerf s_runAwake;
 static std::unordered_map<uint32_t, TortoiseBots::NearTeleportLoop::State>& NearTeleportLoops()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("BotManager.cpp:280"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32_t, TortoiseBots::NearTeleportLoop::State> loops;
     return loops;
 }
@@ -3954,6 +3955,7 @@ struct LioState
 bool& LioOff()
 {
     // T4: world-thread
+    T4_WORLD_THREAD_ONLY("BotManager.cpp:3957"); // T5-W W2 (race-hunt 9): the thread-role check
     static bool off = false;
     return off;
 }
@@ -3961,6 +3963,7 @@ bool& LioOff()
 LioState& Lio()
 {
     // T4: world-thread (OnWorldUpdate, RemoveBot's serial path, the pool pass)
+    T4_WORLD_THREAD_ONLY("BotManager.cpp:3964"); // T5-W W2 (race-hunt 9): the thread-role check
     static LioState state;
     return state;
 }
@@ -4955,6 +4958,7 @@ void BotManager::UpdateBots(uint32_t diff)
     // K-2 (AiPlayerbot.CellSleep): this pass's own-cell sleepers and why far sleeping bots stayed awake; the minute
     // line reports the last full pass. Turned off at run time: one pass clears every pool bot's flag.
     // T4: world-thread (the pool pass)
+    T4_WORLD_THREAD_ONLY("BotManager.cpp:4958"); // T5-W W2 (race-hunt 9): the thread-role check
     static uint32_t s_cellSleepLineMs = 0;
     static bool s_cellSleepWasOn = false;
     static uint32_t s_cellSleepLast[6] = {};

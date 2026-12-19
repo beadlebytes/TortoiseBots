@@ -1,4 +1,5 @@
 #include "BotCommands.h"
+#include "../runtime/T4ParallelAudit.h" // T5-W W2: T4_WORLD_THREAD_ONLY
 
 // The Raids tab (spec dash-raids-tab): the raid groups that stand without a commander binding. CollectObservedRaids runs
 // inside the 2 s snapshot cycle and names the groups the RAIDS datagram lists; UpdateObservedRaids feeds their combat books
@@ -44,6 +45,7 @@ struct SelectedCopy
 std::unordered_map<uint32_t, SelectedCopy>& RaidSet()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("ObservedRaids.cpp:47"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32_t, SelectedCopy> set;
     return set;
 }
@@ -52,6 +54,7 @@ std::unordered_map<uint32_t, SelectedCopy>& RaidSet()
 std::unordered_map<uint32_t, BoundFight::LeadAway>& RaidAway()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("ObservedRaids.cpp:55"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32_t, BoundFight::LeadAway> away;
     return away;
 }
@@ -109,6 +112,7 @@ struct DetailCache
 std::unordered_map<uint32_t, DetailCache>& DetailCaches()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("ObservedRaids.cpp:112"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32_t, DetailCache> caches;
     return caches;
 }

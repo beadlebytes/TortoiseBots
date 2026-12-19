@@ -1,5 +1,6 @@
 // pi-lens-ignore-file: all
 #include "BotCommandHandlers.h"
+#include "../runtime/T4ParallelAudit.h" // T5-W W2: T4_WORLD_THREAD_ONLY
 #include "CommandShared.h"
 #include "BotCommandContext.h"
 
@@ -51,6 +52,7 @@ using TortoiseBots::ProfessionSnapshotPolicy::AbilityRow;
 std::unordered_map<uint32_t, std::vector<SkillLineAbilityEntry const*>> const& AbilityBySkill()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Professions.cpp:54"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32_t, std::vector<SkillLineAbilityEntry const*>> index;
     static bool built = false;
     if (!built)
@@ -73,6 +75,7 @@ std::unordered_map<uint32_t, std::vector<SkillLineAbilityEntry const*>> const& A
 uint32_t KnownRecipeReqSkill(uint32_t spellId, uint32_t fallback)
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
+    T4_WORLD_THREAD_ONLY("Professions.cpp:76"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32_t, uint32_t> cache;
     auto found = cache.find(spellId);
     if (found != cache.end())

@@ -130,6 +130,44 @@ class T4StaticRuleTest(unittest.TestCase):
                       for top in SCAN_DIRS if (ROOT / top).is_dir() for path in (ROOT / top).rglob("*.cpp"))
         self.assertGreater(markers, 0)
 
+    def test_world_turns_keep_queued_chat_commands_serial(self):
+        # T5-W: the same holds for a world turn (ParallelWorldTurns): T5Classify sends a bot with queued chat commands to
+        # P3 before any tier, so the commands/ markers stay true when world turns run in a phase.
+        text = (ROOT / "runtime" / "BotManager.cpp").read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"^T5Turn\s+T5Classify\s*\(", text, re.M)
+        self.assertIsNotNone(m, "T5Classify not found: re-pin")
+        body = body_after(text, m.end())
+        serial = re.search(r"if\s*\(\s*ai\s*&&\s*ai->QueuedChatCommandCount\(\)\s*\)\s*return\s+rest\(T5::Rest::Commands\)",
+                           body)
+        self.assertIsNotNone(serial, "T5Classify no longer keeps a bot with queued chat commands in P3: the commands/ "
+                             "'T4: world-thread' markers are not true for world turns")
+        key = body.find("PackKey(")
+        self.assertTrue(0 <= serial.start() < key, "the queued-command check must come before the batch key is made")
+
+    def test_world_thread_statics_carry_the_thread_role_check(self):
+        # T5-W W2 (race-hunt 9): a "T4: world-thread" static is safe only while no turn reaches it, and the static test
+        # catches a new static, not a caller that moves into a turn. Each one carries T4_WORLD_THREAD_ONLY (it reports
+        # the turn that reaches it) between its marker and the static. T4Sites is the report path itself.
+        missing = []
+        for top in SCAN_DIRS:
+            if not (ROOT / top).is_dir():
+                continue
+            for path in sorted((ROOT / top).rglob("*.cpp")):
+                lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+                for i, line in enumerate(lines):
+                    if not line.lstrip().startswith("//") or "T4: world-thread" not in line:
+                        continue
+                    j = i + 1
+                    while j < len(lines) and lines[j].lstrip().startswith("//"):
+                        j += 1
+                    if j < len(lines) and "T4_WORLD_THREAD_ONLY(" in lines[j]:
+                        continue
+                    if j < len(lines) and "T4::SiteLog> sites" in lines[j]:
+                        continue
+                    missing.append("%s:%d" % (path.relative_to(ROOT).as_posix(), i + 1))
+        self.assertEqual([], missing, "'T4: world-thread' markers without T4_WORLD_THREAD_ONLY(\"<file:line>\") on the "
+                         "next code line:\n" + "\n".join(missing))
+
     def test_no_once_body_takes_the_phase_lock(self):
         found = phase_lock_in_once(ROOT)
         self.assertEqual([], found, "a once or static initializer reaches the phase lock (T4 rule E2):\n" +

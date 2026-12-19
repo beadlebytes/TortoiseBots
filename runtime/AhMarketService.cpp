@@ -1,4 +1,5 @@
 #include "AhMarketService.h"
+#include "T4ParallelAudit.h" // T5-W W2: T4_WORLD_THREAD_ONLY
 #include "runtime/policy/ah/AhBuyerPolicy.h"
 #include "runtime/policy/ah/AhSellerTeleportPolicy.h"
 #include "runtime/policy/ah/AhSellPolicy.h"
@@ -83,6 +84,7 @@ bool AhMarketRosterPerPassOn()
 std::vector<ObjectGuid>& BuyRoster()
 {
     // T4: world-thread (AhMarketService::Update from the host update; no bot-turn caller)
+    T4_WORLD_THREAD_ONLY("AhMarketService.cpp:86"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<ObjectGuid> roster;
     return roster;
 }
