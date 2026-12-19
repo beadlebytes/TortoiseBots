@@ -4346,6 +4346,12 @@ AiPlayerbot.TargetWorldTickMs = 100
 # "0 -12388.9 172.578 2.83358".
 # AiPlayerbot.TestAnchor = ""
 
+# Diag, test confs only (read at load): with TestAnchor set, the anchor alternates between it and TestAnchorHop
+# every TestAnchorHopMin minutes, logging "anchor hop to <0|1>: map= zone= x= y= z=" (the arrival-burst read takes
+# the minute after each hop). Example: "1 -452.84 -2650.76 95.5209" (game_tele 121, The Crossroads). 0 = off.
+# AiPlayerbot.TestAnchorHop = ""
+# AiPlayerbot.TestAnchorHopMin = 0
+
 # H-1, login and rescue teleports landing in areas above the bot (read at load). 1: the level-fitting picker reads a
 # point's area the way a bot standing there does (live terrain lookup), and also refuses points whose zone level does
 # not fit the bot (+-5) or that lie in a guarded town hostile to it. Always logged: "login picker area mismatch" (first
