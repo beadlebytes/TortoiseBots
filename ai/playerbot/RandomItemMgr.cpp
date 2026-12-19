@@ -20,6 +20,23 @@
 
 #include <initializer_list>
 
+namespace
+{
+// T5-W W2 (race-hunt 7): itemInfoCache and each entry's weights are built at load and read from turns. operator[]
+// inserts (a null entry for an unknown item, a 0 weight for an unknown spec), a write that two runners of the
+// parallel phase could make at once, so turns read them through these finds.
+ItemInfoEntry* InfoOf(std::map<uint32, ItemInfoEntry*> const& cache, uint32 itemId)
+{
+    auto const found = cache.find(itemId);
+    return found == cache.end() ? nullptr : found->second;
+}
+uint32 WeightOf(ItemInfoEntry const* info, uint32 specId)
+{
+    auto const found = info->weights.find(specId);
+    return found == info->weights.end() ? 0 : found->second;
+}
+}
+
 char * strstri (const char* str1, const char* str2);
 
 // T4s S-c: the weight scales are read-only after BuildItemInfoCache (every spec 0..MAX_STAT_SCALES is filled there).
@@ -176,7 +193,18 @@ bool RandomItemMgr::HandleConsoleCommand(ChatHandler* handler, char const* args)
 
 RandomItemList RandomItemMgr::Query(uint32 level, RandomItemType type, RandomItemPredicate* predicate)
 {
-    RandomItemList &list = randomItemCache[(level - 1) / 10][type];
+    // T5-W W2 (race-hunt 7): the caches below are built at load and only read from turns, so they are read by find
+    // (operator[] inserts, a write that two runners of the parallel phase could make at once).
+    RandomItemList none;
+    RandomItemList* found = &none;
+    auto const band = randomItemCache.find((level - 1) / 10);
+    if (band != randomItemCache.end())
+    {
+        auto const typed = band->second.find(type);
+        if (typed != band->second.end())
+            found = &typed->second;
+    }
+    RandomItemList &list = *found;
 
     RandomItemList result;
     for (RandomItemList::iterator i = list.begin(); i != list.end(); ++i)
@@ -2313,6 +2341,7 @@ uint32 RandomItemMgr::GetQuestIdForItem(uint32 itemId)
 
 std::vector<uint32> RandomItemMgr::GetQuestIdsForItem(uint32 itemId)
 {
+    T4_SERIAL(); // T5-W W2 (race-hunt 7): a lazy memo; in the parallel phase one runner at a time
     // Quest templates never change after load, so the reverse lookup is
     // memoized: the seed gate otherwise rescans every quest per candidate.
     auto memoized = questIdsMemo.find(itemId);
@@ -2849,6 +2878,7 @@ ItemSourceTier RandomItemMgr::RecipeLootTier(uint32 recipeItemId)
 // non-raid quest) is not exclusive, so it never taints a quest chain.
 bool RandomItemMgr::IsRaidExclusiveItem(uint32 itemId)
 {
+    T4_SERIAL(); // T5-W W2 (race-hunt 7): a lazy memo and a lazy index build; in the parallel phase one runner at a time
     if (!itemId || !IsRaidSourcedItem(itemId))
         return false;
     auto memo = raidExclusiveMemo.find(itemId);
@@ -3321,9 +3351,9 @@ uint32 RandomItemMgr::GetUpgrade(Player* player, std::string spec, uint8 slot, u
     if (!specId)
         return 0;
 
-    if (itemId && itemInfoCache[itemId])
+    if (itemId && InfoOf(itemInfoCache, itemId))
     {
-        oldStatWeight = itemInfoCache[itemId]->weights[specId];
+        oldStatWeight = WeightOf(InfoOf(itemInfoCache, itemId), specId);
 
         if (oldStatWeight)
             sLog.outString("Old Item: %d, weight: %d", itemId, oldStatWeight);
@@ -3338,7 +3368,7 @@ uint32 RandomItemMgr::GetUpgrade(Player* player, std::string spec, uint8 slot, u
             continue;
 
         // skip useless items
-        if (info->weights[specId] == 0)
+        if (WeightOf(info, specId) == 0)
             continue;
 
         if (IsForbiddenBotGear(info->itemId))
@@ -3365,11 +3395,11 @@ uint32 RandomItemMgr::GetUpgrade(Player* player, std::string spec, uint8 slot, u
             continue;
 
         // skip worse items
-        if (info->weights[specId] <= oldStatWeight)
+        if (WeightOf(info, specId) <= oldStatWeight)
             continue;
 
         // skip items that only fit in slot, but not stats
-        if (!itemId && info->weights[specId] == 1 && player->GetLevel() > 40)
+        if (!itemId && WeightOf(info, specId) == 1 && player->GetLevel() > 40)
             continue;
 
         // skip quest items
@@ -3388,7 +3418,7 @@ uint32 RandomItemMgr::GetUpgrade(Player* player, std::string spec, uint8 slot, u
         // No-stat jewellery below 30: a weight-1 neck/ring/trinket beats an
         // empty slot at 10-29 (owner spec: prefer usable over empty). Above
         // 30 the pools have scored alternatives, so the gate stays.
-        if (info->weights[specId] == 1 && player->GetLevel() >= 30 &&
+        if (WeightOf(info, specId) == 1 && player->GetLevel() >= 30 &&
             (info->slot == EQUIPMENT_SLOT_NECK ||
             info->slot == EQUIPMENT_SLOT_TRINKET1 ||
             info->slot == EQUIPMENT_SLOT_TRINKET2 ||
@@ -3401,10 +3431,10 @@ uint32 RandomItemMgr::GetUpgrade(Player* player, std::string spec, uint8 slot, u
         uint32 bestSpecScore = 0;
         for (std::vector<uint32>::iterator i = classspecs.begin(); i != classspecs.end(); ++i)
         {
-            if (info->weights[*i] > bestSpecScore)
+            if (WeightOf(info, *i) > bestSpecScore)
             {
                 bestSpecId = *i;
-                bestSpecScore = info->weights[specId];
+                bestSpecScore = WeightOf(info, specId);
             }
         }
 
@@ -3414,14 +3444,14 @@ uint32 RandomItemMgr::GetUpgrade(Player* player, std::string spec, uint8 slot, u
         if (!closestUpgrade)
         {
             closestUpgrade = info->itemId;
-            closestUpgradeWeight = info->weights[specId];
+            closestUpgradeWeight = WeightOf(info, specId);
         }
 
         // pick closest upgrade
-        if (info->weights[specId] < closestUpgradeWeight)
+        if (WeightOf(info, specId) < closestUpgradeWeight)
         {
             closestUpgrade = info->itemId;
-            closestUpgradeWeight = info->weights[specId];
+            closestUpgradeWeight = WeightOf(info, specId);
         }
     }
 
@@ -3443,9 +3473,9 @@ std::vector<uint32> RandomItemMgr::GetUpgradeList(Player* player, uint32 specId,
     uint32 closestUpgradeWeight = 0;
     std::vector<uint32> classspecs;
 
-    if (itemId && itemInfoCache[itemId])
+    if (itemId && InfoOf(itemInfoCache, itemId))
     {
-        oldStatWeight = itemInfoCache[itemId]->weights[specId];
+        oldStatWeight = WeightOf(InfoOf(itemInfoCache, itemId), specId);
 
         if (oldStatWeight)
             sLog.outString("Old Item: %d, weight: %d", itemId, oldStatWeight);
@@ -3460,7 +3490,7 @@ std::vector<uint32> RandomItemMgr::GetUpgradeList(Player* player, uint32 specId,
             continue;
 
         // skip useless items
-        if (info->weights[specId] == 0)
+        if (WeightOf(info, specId) == 0)
             continue;
 
         if (IsForbiddenBotGear(info->itemId))
@@ -3487,11 +3517,11 @@ std::vector<uint32> RandomItemMgr::GetUpgradeList(Player* player, uint32 specId,
             continue;
 
         // skip worse items
-        if (info->weights[specId] <= oldStatWeight)
+        if (WeightOf(info, specId) <= oldStatWeight)
             continue;
 
         // skip items that only fit in slot, but not stats
-        if (!itemId && info->weights[specId] == 1 && player->GetLevel() > 20)
+        if (!itemId && WeightOf(info, specId) == 1 && player->GetLevel() > 20)
             continue;
 
         // skip quest items
@@ -3510,7 +3540,7 @@ std::vector<uint32> RandomItemMgr::GetUpgradeList(Player* player, uint32 specId,
         // No-stat jewellery below 30: a weight-1 neck/ring/trinket beats an
         // empty slot at 10-29 (owner spec: prefer usable over empty). Above
         // 30 the pools have scored alternatives, so the gate stays.
-        if (info->weights[specId] < 2 && player->GetLevel() >= 30 && (
+        if (WeightOf(info, specId) < 2 && player->GetLevel() >= 30 && (
             info->slot == EQUIPMENT_SLOT_NECK ||
             info->slot == EQUIPMENT_SLOT_TRINKET1 ||
             info->slot == EQUIPMENT_SLOT_TRINKET2 ||
@@ -3532,10 +3562,10 @@ std::vector<uint32> RandomItemMgr::GetUpgradeList(Player* player, uint32 specId,
         //    uint32 bestSpecScore = 0;
         //    for (std::vector<uint32>::iterator i = classspecs.begin(); i != classspecs.end(); ++i)
         //    {
-        //        if (info->weights[*i] > bestSpecScore)
+        //        if (WeightOf(info, *i) > bestSpecScore)
         //        {
         //            bestSpecId = *i;
-        //            bestSpecScore = info->weights[specId];
+        //            bestSpecScore = WeightOf(info, specId);
         //        }
         //    }
 
@@ -3547,10 +3577,10 @@ std::vector<uint32> RandomItemMgr::GetUpgradeList(Player* player, uint32 specId,
         //continue;
 
         // pick closest upgrade
-        if (info->weights[specId] > closestUpgradeWeight)
+        if (WeightOf(info, specId) > closestUpgradeWeight)
         {
             closestUpgrade = info->itemId;
-            closestUpgradeWeight = info->weights[specId];
+            closestUpgradeWeight = WeightOf(info, specId);
         }
     }
 
@@ -3565,7 +3595,7 @@ std::vector<uint32> RandomItemMgr::GetUpgradeList(Player* player, uint32 specId,
 
 bool RandomItemMgr::HasStatWeight(uint32 itemId)
 {
-    return itemInfoCache[itemId] != nullptr;
+    return InfoOf(itemInfoCache, itemId) != nullptr;
 }
 
 bool RandomItemMgr::CanBuyFromVendor(Player *player, uint32 itemId, uint32 creatureId)
@@ -3611,7 +3641,7 @@ bool RandomItemMgr::CanBuyFromVendor(Player *player, uint32 itemId, uint32 creat
 
 bool RandomItemMgr::HasSameQuestRewards(Player *player, uint32 itemId)
 {
-    ItemInfoEntry* info = itemInfoCache[itemId];
+    ItemInfoEntry* info = InfoOf(itemInfoCache, itemId);
     if (!info)
         return false;
     if (info->source != ITEM_SOURCE_QUEST)
@@ -3648,7 +3678,7 @@ bool RandomItemMgr::HasSameQuestRewards(Player *player, uint32 itemId)
 
 uint32 RandomItemMgr::GetMinLevelFromCache(uint32 itemId)
 {
-    ItemInfoEntry* info = itemInfoCache[itemId];
+    ItemInfoEntry* info = InfoOf(itemInfoCache, itemId);
     if (!info)
         return 0;
 
@@ -3660,7 +3690,7 @@ uint32 RandomItemMgr::GetStatWeight(Player* player, uint32 itemId)
     if (!player || !itemId)
         return 0;
 
-    if (!itemInfoCache[itemId])
+    if (!InfoOf(itemInfoCache, itemId))
         return 0;
 
     uint32 statWeight = 0;
@@ -3678,7 +3708,7 @@ uint32 RandomItemMgr::GetStatWeight(Player* player, uint32 itemId)
     std::map<uint32, ItemInfoEntry*>::iterator itr = itemInfoCache.find(itemId);
     if (itr != itemInfoCache.end())
     {
-        statWeight = itr->second->weights[specId];
+        statWeight = WeightOf(itr->second, specId);
     }
 
     return statWeight;
@@ -3689,7 +3719,7 @@ uint32 RandomItemMgr::GetStatWeight(uint32 itemId, uint32 specId)
     if (!specId || !itemId)
         return 0;
 
-    if (!itemInfoCache[itemId])
+    if (!InfoOf(itemInfoCache, itemId))
         return 0;
 
     uint32 statWeight = 0;
@@ -3701,7 +3731,7 @@ uint32 RandomItemMgr::GetStatWeight(uint32 itemId, uint32 specId)
     std::map<uint32, ItemInfoEntry*>::iterator itr = itemInfoCache.find(itemId);
     if (itr != itemInfoCache.end())
     {
-        statWeight = itr->second->weights[specId];
+        statWeight = WeightOf(itr->second, specId);
     }
 
     return statWeight;
@@ -3712,7 +3742,7 @@ uint32 RandomItemMgr::GetBestRandomEnchantStatWeight(uint32 itemId, uint32 specI
     if (!specId || !itemId)
         return 0;
 
-    if (!itemInfoCache[itemId])
+    if (!InfoOf(itemInfoCache, itemId))
         return 0;
 
     if (!ScaleIn(m_weightScales, specId).info.id)
@@ -3748,7 +3778,7 @@ uint32 RandomItemMgr::GetLiveStatWeight(Player* player, uint32 itemId, uint32 sp
     if (!player || !itemId)
         return 0;
 
-    if (!itemInfoCache[itemId])
+    if (!InfoOf(itemInfoCache, itemId))
         return 0;
 
     uint32 statWeight = 0;
@@ -3761,11 +3791,11 @@ uint32 RandomItemMgr::GetLiveStatWeight(Player* player, uint32 itemId, uint32 sp
     if (!ScaleIn(m_weightScales, specId).info.id)
         return 0;
 
-    ItemInfoEntry* info = itemInfoCache[itemId];
+    ItemInfoEntry* info = InfoOf(itemInfoCache, itemId);
     if (!info)
         return 0;
 
-    statWeight = info->weights[specId];
+    statWeight = WeightOf(info, specId);
 
     // skip higher lvl
     if (info->minLevel > player->GetLevel())
@@ -3854,7 +3884,7 @@ uint32 RandomItemMgr::GetLiveStatWeight(Player* player, uint32 itemId, uint32 sp
     // exempt: zeroing it here left hired companions at 30+ without a neck
     // or rings, since most green jewellery is random-suffix.
     ItemPrototype const* clampProto = sObjectMgr.GetItemPrototype(itemId);
-    if (info->weights[specId] == 1 && player->GetLevel() >= 30 &&
+    if (WeightOf(info, specId) == 1 && player->GetLevel() >= 30 &&
         !(clampProto && clampProto->RandomProperty) && (
         info->slot == EQUIPMENT_SLOT_NECK ||
         info->slot == EQUIPMENT_SLOT_TRINKET1 ||
@@ -3874,10 +3904,10 @@ uint32 RandomItemMgr::GetLiveStatWeight(Player* player, uint32 itemId, uint32 sp
         if (ScaleIn(m_weightScales, spec).info.classId != player->GetClass())
             continue;
 
-        if (info->weights[spec] > bestSpecScore && info->weights[spec] > 1)
+        if (WeightOf(info, spec) > bestSpecScore && WeightOf(info, spec) > 1)
         {
             bestSpecId = spec;
-            bestSpecScore = info->weights[spec];
+            bestSpecScore = WeightOf(info, spec);
         }
     }*/
 
@@ -4105,7 +4135,7 @@ void RandomItemMgr::BuildEquipCache()
                         continue;
 
                     // check stat weight
-                    uint32 statWeight = info->weights[spec];
+                    uint32 statWeight = WeightOf(info, spec);
 
                     // only accept "useless" items if bot level <= 30
                     uint32 specLevelHigh = (statWeight == 1 && !proto->RandomProperty) ? std::min(levelHigh, 30u) : levelHigh;
@@ -4190,7 +4220,8 @@ void RandomItemMgr::BuildEquipCache()
 RandomItemList RandomItemMgr::Query(uint32 level, uint8 clazz, uint8 spec, uint8 slot, uint32 quality)
 {
     BotEquipKey key(level, clazz, spec, slot, quality);
-    return equipCache[key];
+    auto const found = equipCache.find(key); // T5-W W2: find, no insert
+    return found == equipCache.end() ? RandomItemList() : found->second;
 }
 
 RandomItemList const& RandomItemMgr::GetSlotItemIds(uint32 slot)
@@ -4290,7 +4321,11 @@ void RandomItemMgr::BuildAmmoCache()
 
 uint32 RandomItemMgr::GetAmmo(uint32 level, uint32 subClass)
 {
-    return ammoCache[(level - 1) / 10][subClass];
+    auto const band = ammoCache.find((level - 1) / 10); // T5-W W2: find, no insert (built at load)
+    if (band == ammoCache.end())
+        return 0;
+    auto const found = band->second.find(subClass);
+    return found == band->second.end() ? 0 : found->second;
 }
 
 uint32 RandomItemMgr::GetQuiver(uint32 level, uint32 subClass)
@@ -4459,7 +4494,11 @@ void RandomItemMgr::BuildFoodCache()
 
 uint32 RandomItemMgr::GetRandomPotion(uint32 level, uint32 effect)
 {
-    std::vector<uint32> potions = potionCache[(level - 1) / 10][effect];
+    auto const band = potionCache.find((level - 1) / 10); // T5-W W2: find, no insert (built at load)
+    if (band == potionCache.end()) return 0;
+    auto const found = band->second.find(effect);
+    if (found == band->second.end()) return 0;
+    std::vector<uint32> const& potions = found->second;
     if (potions.empty()) return 0;
     return potions[urand(0, potions.size() - 1)];
 }
@@ -4511,7 +4550,11 @@ uint32 RandomItemMgr::GetFood(uint32 level, uint32 category, uint32 pick)
 
 uint32 RandomItemMgr::GetRandomFood(uint32 level, uint32 category)
 {
-    std::vector<uint32> food = foodCache[(level - 1) / 10][category];
+    auto const band = foodCache.find((level - 1) / 10); // T5-W W2: find, no insert (built at load)
+    if (band == foodCache.end()) return 0;
+    auto const found = band->second.find(category);
+    if (found == band->second.end()) return 0;
+    std::vector<uint32> const& food = found->second;
     if (food.empty()) return 0;
     return food[urand(0, food.size() - 1)];
 }
@@ -4564,7 +4607,9 @@ void RandomItemMgr::BuildTradeCache()
 
 uint32 RandomItemMgr::GetRandomTrade(uint32 level)
 {
-    std::vector<uint32> trade = tradeCache[(level - 1) / 10];
+    auto const band = tradeCache.find((level - 1) / 10); // T5-W W2: find, no insert (built at load)
+    if (band == tradeCache.end()) return 0;
+    std::vector<uint32> const& trade = band->second;
     if (trade.empty()) return 0;
     return trade[urand(0, trade.size() - 1)];
 }
