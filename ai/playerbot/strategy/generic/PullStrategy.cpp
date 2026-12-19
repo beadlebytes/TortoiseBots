@@ -247,8 +247,11 @@ std::string PullStrategy::GetPullActionName() const
         {
             // P-dr, AiPlayerbot.PullDruidCasterFaerieFire: no feral one, so the plain one, cast out of form (the
             // pull start shifts the druid out; PullSpellPolicy.h).
-            if (DruidCasterPull() == DruidCasterPullGate::Pass)
+            DruidCasterPullGate const casterGate = DruidCasterPull();
+            if (casterGate == DruidCasterPullGate::Pass)
                 return "faerie fire";
+            if (casterGate == DruidCasterPullGate::LowMana)
+                return "reach pull"; // no mana to shift back: stay in bear and walk in
             // AiPlayerbot.PullFeralFormFaerieFire: the druid's form decides first (PullSpellPolicy.h).
             FormPullSpell const inForm = DruidFormSwap();
             if (inForm == FormPullSpell::Feral)
@@ -283,10 +286,40 @@ DruidCasterPullGate PullStrategy::DruidCasterPull() const
     bool const on = PullDruidCasterFaerieFireOn();
     if (!on)
         return DruidCasterPullGate::Off;
+    if (casterPullGate >= 0)
+        return static_cast<DruidCasterPullGate>(casterPullGate);
     // A body order walks in whatever the spell (GetPullActionName's first rule).
     bool const faerieFirePull = pullActionName == "faerie fire" && !(commandActive && (commandBodyOrder || !commandWantsRanged));
-    return DruidCasterPullRung(on, faerieFirePull, faerieFirePull && ai->HasSpell("faerie fire (feral)"),
-        faerieFirePull && ai->HasSpell("faerie fire"));
+    bool const hasFeral = faerieFirePull && ai->HasSpell("faerie fire (feral)");
+    bool const hasPlain = faerieFirePull && ai->HasSpell("faerie fire");
+    bool manaForBoth = false;
+    if (faerieFirePull && !hasFeral && hasPlain)
+    {
+        uint32 have = 0;
+        uint32 const need = DruidCasterPullMana(&have);
+        manaForBoth = have >= need;
+    }
+    return DruidCasterPullRung(on, faerieFirePull, hasFeral, hasPlain, manaForBoth);
+}
+
+// P-dr: the mana for the Faerie Fire the druid would cast and the shift back to bear (Dire Bear Form when known), each
+// by the core's own cost (Spell::CalculatePowerCost: Bear Form's 35% is of base mana). `have`: the druid's mana (the
+// mana pool, kept in form).
+uint32 PullStrategy::DruidCasterPullMana(uint32* have) const
+{
+    Player* const bot = ai->GetBot();
+    if (have)
+        *have = bot ? bot->GetPower(POWER_MANA) : 0;
+    if (!bot)
+        return 0;
+    auto cost = [&](char const* name) -> uint32
+    {
+        uint32 const id = ai->GetAiObjectContext()->GetValue<uint32>("spell id", name)->Get();
+        SpellEntry const* const info = id ? sSpellMgr.GetSpellEntry(id) : nullptr;
+        return info && info->powerType == POWER_MANA ? Spell::CalculatePowerCost(info, bot, nullptr, nullptr) : 0;
+    };
+    uint32 const back = ai->HasSpell("dire bear form") ? cost("dire bear form") : cost("bear form");
+    return cost("faerie fire") + back;
 }
 
 FormPullSpell PullStrategy::DruidFormSwap() const
@@ -608,6 +641,7 @@ void PullStrategy::OnPullEnded()
     pullRetryStartMs = 0;
     pullRetryGaveUp = false;
     formSwapLogged = false;
+    casterPullGate = -1;
     pullCheckResult = kPullCheckNone;
     pullCastRefused = 0;
     pullCastRefusedLast = 0;
@@ -676,6 +710,7 @@ void PullStrategy::RequestPull(Unit* target, bool resetTime)
         pullRetryStartMs = 0;
         pullRetryGaveUp = false;
         formSwapLogged = false;
+        casterPullGate = -1;
         pullCastRefused = 0;
         pullCastRefusedLast = 0;
         // Anchor the approach-headway clock with the order: the first

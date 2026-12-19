@@ -31,12 +31,16 @@ static void TestDruidFormPullSpell()
 // P-dr: the caster Faerie Fire rung passes only for a faerie fire pull, without the feral one, with the plain one.
 static void TestDruidCasterPullRung()
 {
-    CHECKC(DruidCasterPullRung(true, true, false, true) == DruidCasterPullGate::Pass);
-    CHECKC(DruidCasterPullRung(false, true, false, true) == DruidCasterPullGate::Off);
-    CHECKC(DruidCasterPullRung(true, false, false, true) == DruidCasterPullGate::NotFaerieFire);
-    CHECKC(DruidCasterPullRung(true, true, true, true) == DruidCasterPullGate::HasFeral);
-    CHECKC(DruidCasterPullRung(true, true, false, false) == DruidCasterPullGate::NoPlain);
+    CHECKC(DruidCasterPullRung(true, true, false, true, true) == DruidCasterPullGate::Pass);
+    CHECKC(DruidCasterPullRung(false, true, false, true, true) == DruidCasterPullGate::Off);
+    CHECKC(DruidCasterPullRung(true, false, false, true, true) == DruidCasterPullGate::NotFaerieFire);
+    CHECKC(DruidCasterPullRung(true, true, true, true, true) == DruidCasterPullGate::HasFeral);
+    CHECKC(DruidCasterPullRung(true, true, false, false, true) == DruidCasterPullGate::NoPlain);
     CHECKC(std::string(DruidCasterPullGateName(DruidCasterPullGate::HasFeral)) == "knows faerie fire (feral)");
+    // Mana for the cast and the shift back, else a walk-in; the other gates come first.
+    CHECKC(DruidCasterPullRung(true, true, false, true, false) == DruidCasterPullGate::LowMana);
+    CHECKC(DruidCasterPullRung(true, true, true, true, false) == DruidCasterPullGate::HasFeral);
+    CHECKC(std::string(DruidCasterPullGateName(DruidCasterPullGate::LowMana)) == "low mana: walking in");
 }
 
 // (b) "Not checked" is not a spell result; the line waits 10 s and any fight drops it.
