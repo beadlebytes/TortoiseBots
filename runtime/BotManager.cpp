@@ -30,6 +30,8 @@
 #include "WorldBalance.h"
 #include "NearPerf.h"
 #include "PopulationCensus.h"
+#include "PopulationDirector.h"
+#include "../ai/playerbot/TravelNode.h"
 #include "Cadence.h"
 #include "HostPerf.h"
 #include "CombatQueuePerf.h"
@@ -380,6 +382,176 @@ std::string CensusZoneName(uint32_t zoneId)
     AreaTableEntry const* entry = zoneId ? AreaEntry::GetById(zoneId) : nullptr;
     AreaTableEntry const* zone = entry && entry->ZoneId ? AreaEntry::GetById(entry->ZoneId) : entry;
     return zone && zone->Name ? std::string(zone->Name) : std::string("-");
+}
+// Director phase 1, steering (PopulationDirector.h; living-world plan phase 1). AiPlayerbot.LivingWorld (default 0),
+// LivingDirectorSec (10), LivingZoneTarget (60), LivingNeighbourTarget (25), LivingMovesPerSecond (1); read once.
+// Steering only: a free pool bot in a neighbour zone gets a forced travel target to a travel node of the zone that
+// wants bots. No teleports, no logins. World thread (the pool scan) only.
+struct LivingDirectorConf
+{
+    bool on = false;
+    uint32_t sec = 10;
+    uint32_t zoneTarget = 60;
+    uint32_t neighbourTarget = 25;
+    double movesPerSec = 1.0;
+};
+std::string ReadLivingSetting(char const* shortName, char const* fullName, char const* fallback)
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortName))
+        if (entry.first == fullName)
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(fullName, fallback);
+    return value;
+}
+LivingDirectorConf const& LivingDirector()
+{
+    static LivingDirectorConf const conf = []()  // T4: read-only (magic static)
+    {
+        LivingDirectorConf c;
+        c.on = std::atoi(ReadLivingSetting("LivingWorld", "AiPlayerbot.LivingWorld", "0").c_str()) != 0;
+        long const sec = std::atol(ReadLivingSetting("LivingDirectorSec", "AiPlayerbot.LivingDirectorSec", "10").c_str());
+        c.sec = sec >= 1 && sec <= 600 ? static_cast<uint32_t>(sec) : 10u;
+        long const zt = std::atol(ReadLivingSetting("LivingZoneTarget", "AiPlayerbot.LivingZoneTarget", "60").c_str());
+        c.zoneTarget = zt >= 0 && zt <= 1000 ? static_cast<uint32_t>(zt) : 60u;
+        long const nt = std::atol(ReadLivingSetting("LivingNeighbourTarget", "AiPlayerbot.LivingNeighbourTarget", "25").c_str());
+        c.neighbourTarget = nt >= 0 && nt <= 1000 ? static_cast<uint32_t>(nt) : 25u;
+        double const mps = std::atof(ReadLivingSetting("LivingMovesPerSecond", "AiPlayerbot.LivingMovesPerSecond", "1").c_str());
+        c.movesPerSec = mps > 0.0 && mps <= 50.0 ? mps : 1.0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingWorld: %u (director steering; sec=%u zoneTarget=%u "
+            "neighbourTarget=%u movesPerSecond=%.2f)", c.on ? 1u : 0u, c.sec, c.zoneTarget, c.neighbourTarget, c.movesPerSec);
+        return c;
+    }();
+    return conf;
+}
+struct DirectorZone
+{
+    std::vector<ai::WorldPosition> points; // the zone's travel nodes (steering destinations)
+    int32 level = 0;
+    bool levelKnown = false, capital = false, closed = false, enemyHomeA = false, enemyHomeH = false;
+};
+struct DirectorEnRoute
+{
+    uint32_t to = 0;
+    uint32_t sinceMs = 0;
+    ai::WorldPosition point;
+};
+struct DirectorState
+{
+    // Adjacency build, 100 nodes a pass (each node's zone reads the terrain, as the teleport point cache does).
+    std::vector<ai::TravelNode*> nodes;
+    std::unordered_map<ai::TravelNode*, uint32_t> zoneOf;
+    size_t next = 0;
+    bool started = false, built = false;
+    TortoiseBots::Director::Adjacency adjacency;
+    std::map<uint32_t, DirectorZone> zones;
+    std::unordered_map<uint32_t, DirectorEnRoute> enRoute; // bot guid -> its trip
+    uint32_t lastMs = 0, lineMs = 0;
+    double credit = 0.0;
+    uint32_t steered = 0, arrived = 0, expired = 0;
+    std::map<uint32_t, uint32_t> lastDemand, lastHave;
+};
+DirectorState s_director; // world thread (the pool scan)
+constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the zone by then is let go
+
+void DirectorBuildStep()
+{
+    DirectorState& d = s_director;
+    auto& nodeMap = MaNGOS::Singleton<ai::TravelNodeMap>::Instance();
+    std::shared_lock<std::shared_timed_mutex> lock(nodeMap.m_nMapMtx, std::try_to_lock);
+    if (!lock.owns_lock())
+        return;
+    std::vector<ai::TravelNode*> const nodes = nodeMap.getNodes();
+    if (nodes.empty())
+        return;
+    if (!d.started || nodes.size() != d.nodes.size())
+    {
+        d.nodes = nodes;
+        d.zoneOf.clear();
+        d.zones.clear();
+        d.next = 0;
+        d.started = true;
+    }
+    auto& travelMgr = MaNGOS::Singleton<ai::TravelMgr>::Instance();
+    size_t const end = std::min(d.next + 100, nodes.size());
+    for (; d.next < end; ++d.next)
+    {
+        ai::TravelNode* const node = nodes[d.next];
+        ai::WorldPosition const& pos = *node->getPosition();
+        AreaTableEntry const* const area = pos.GetArea();
+        uint32_t const zone = area ? (area->ZoneId ? area->ZoneId : area->Id) : 0;
+        d.zoneOf[node] = zone;
+        if (!zone)
+            continue;
+        DirectorZone& z = d.zones[zone];
+        if (z.points.empty())
+        {
+            int32 level = 0;
+            z.levelKnown = travelMgr.TryGetValidatedAreaLevel(zone, level);
+            z.level = level;
+            AreaTableEntry const* const zoneEntry = AreaEntry::GetById(zone);
+            z.capital = zoneEntry && (zoneEntry->Flags & AREA_FLAG_CAPITAL);
+            z.closed = ai::IsNoLevellingZone(zone) ||
+                (!sPlayerbotAIConfig.allowIsolatedCustomStartingZones && PlayerbotAIConfig::IsIsolatedCustomZone(zone));
+            z.enemyHomeA = pos.IsEnemyHomeZoneFor(ALLIANCE);
+            z.enemyHomeH = pos.IsEnemyHomeZoneFor(HORDE);
+        }
+        z.points.push_back(pos);
+    }
+    if (d.next < nodes.size())
+        return;
+    uint32_t crossings = 0;
+    for (ai::TravelNode* const node : nodes)
+    {
+        uint32_t const from = d.zoneOf[node];
+        if (!from)
+            continue;
+        for (auto const& link : *node->getLinks())
+        {
+            if (!link.second || link.second->getPathType() != ::TravelNodePathType::walk)
+                continue;
+            auto const other = d.zoneOf.find(link.first);
+            if (other == d.zoneOf.end() || !other->second || other->second == from)
+                continue;
+            TortoiseBots::Director::AddLink(d.adjacency, from, other->second);
+            ++crossings;
+        }
+    }
+    d.built = true;
+    d.zoneOf.clear();
+    d.nodes.clear();
+    TB_LOG_BASIC("TortoiseBots: director adjacency zones=%u links=%u crossings=%u nodes=%u",
+        static_cast<uint32_t>(d.adjacency.size()), TortoiseBots::Director::PairCount(d.adjacency), crossings,
+        static_cast<uint32_t>(nodes.size()));
+}
+
+bool DirectorFits(uint32_t zone, uint32_t level, bool horde)
+{
+    auto const it = s_director.zones.find(zone);
+    if (it == s_director.zones.end())
+        return false;
+    DirectorZone const& z = it->second;
+    if (!z.levelKnown || z.capital || z.closed || (horde ? z.enemyHomeH : z.enemyHomeA))
+        return false;
+    return ai::LevelFittingTeleportAllowsZone(z.level, static_cast<int32>(level), z.capital);
+}
+
+ai::TravelTarget* DirectorTravelTarget(PlayerbotAI* ai)
+{
+    return ai && ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target")->Get() : nullptr;
+}
+
+// Is the bot's travel target still the director's trip to point?
+bool DirectorTripIsOurs(ai::TravelTarget* target, ai::WorldPosition const& point)
+{
+    if (!target || !target->IsForced())
+        return false;
+    auto* const temp = dynamic_cast<ai::TemporaryTravelDestination*>(target->GetDestination());
+    if (!temp)
+        return false;
+    ai::WorldPosition const* const p = temp->getPosition();
+    return p->getMapId() == point.getMapId() && p->getX() == point.getX() && p->getY() == point.getY();
 }
 uint32_t s_nearSampleMs = 0; // the last once-a-second M-near sample
 uint32_t s_nearLineMs = 0;   // the window's start
@@ -4328,6 +4500,149 @@ void BotManager::UpdateBots(uint32_t diff)
             else
                 for (size_t i = 1; i < lines.size(); ++i)
                     TB_LOG_BASIC("TortoiseBots: %s", lines[i].c_str());
+        }
+    }
+    // Director phase 1 (AiPlayerbot.LivingWorld): build the zone adjacency (100 travel nodes a pass), then every
+    // LivingDirectorSec steer free pool bots from the neighbour zones toward the real players' zones.
+    if (LivingDirector().on)
+    {
+        LivingDirectorConf const& conf = LivingDirector();
+        DirectorState& d = s_director;
+        if (!d.built)
+            DirectorBuildStep();
+        else if (!d.lastMs)
+            d.lastMs = turnNowMs ? turnNowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(d.lastMs, turnNowMs) >= conf.sec * 1000)
+        {
+            uint32_t const elapsedMs = WorldTimer::getMSTimeDiff(d.lastMs, turnNowMs);
+            d.lastMs = turnNowMs ? turnNowMs : 1;
+            namespace D = TortoiseBots::Director;
+            // The real players' open-world zones.
+            std::vector<uint32_t> playerZones;
+            for (auto const& sessionPair : sWorld.GetAllSessions())
+            {
+                ::WorldSession* const session = sessionPair.second;
+                ::Player* const player = session && session->HasNetworkTransport() ? session->GetPlayer() : nullptr;
+                Map* const map = player && player->IsInWorld() ? player->FindMap() : nullptr;
+                if (map && !map->Instanceable() && player->GetCachedZoneId())
+                    playerZones.push_back(player->GetCachedZoneId());
+            }
+            std::set<uint32_t> const playerSet(playerZones.begin(), playerZones.end());
+            // The trips: arrived, let go, or no longer the director's.
+            for (auto it = d.enRoute.begin(); it != d.enRoute.end();)
+            {
+                ::Player* const bot = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, it->first));
+                PlayerbotAI* const ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
+                ai::TravelTarget* const target = DirectorTravelTarget(ai);
+                if (!bot || !bot->IsInWorld() || !ai)
+                    it = d.enRoute.erase(it);
+                else if (bot->GetCachedZoneId() == it->second.to)
+                {
+                    ++d.arrived;
+                    it = d.enRoute.erase(it);
+                }
+                else if (!DirectorTripIsOurs(target, it->second.point))
+                    it = d.enRoute.erase(it);
+                else if (WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= kDirectorTripMs)
+                {
+                    MaNGOS::Singleton<ai::TravelMgr>::Instance().SetNullTravelTarget(target);
+                    ++d.expired;
+                    TB_LOG_DETAIL("TortoiseBots: director trip expired bot=%s to=%u", bot->GetName(), it->second.to);
+                    it = d.enRoute.erase(it);
+                }
+                else
+                    ++it;
+            }
+            // Bots per zone (every bot in the world; a bot on its way counts in the zone it goes to).
+            std::map<uint32_t, uint32_t> have;
+            for (auto const& botPair : m_bots)
+            {
+                if (botPair.second.record.lifecycle != BotLifecycle::InWorld)
+                    continue;
+                ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(botPair.second.record.characterGuid);
+                if (!bot || !bot->IsInWorld())
+                    continue;
+                auto const trip = d.enRoute.find(botPair.first);
+                ++have[trip != d.enRoute.end() ? trip->second.to : bot->GetCachedZoneId()];
+            }
+            std::map<uint32_t, uint32_t> const demand =
+                D::Demand(playerZones, d.adjacency, D::Targets{conf.zoneTarget, conf.neighbourTarget});
+            uint32_t const budget = D::TakeBudget(d.credit, conf.movesPerSec, elapsedMs, conf.movesPerSec * conf.sec * 2.0);
+            if (!demand.empty() && budget)
+            {
+                // Free: a pool bot alive in the open world, out of combat, ungrouped, not hired, pinned, on a run,
+                // in a lease other than idle/grinding or in downtime, on its own travel (no forced or conditioned
+                // target: guild orders, errands and tests keep theirs), and not already on a trip.
+                std::vector<D::FreeBot> free;
+                for (uint32_t guidLow : poolGuids)
+                {
+                    auto const it = m_bots.find(guidLow);
+                    if (it == m_bots.end() || it->second.record.lifecycle != BotLifecycle::InWorld || d.enRoute.count(guidLow))
+                        continue;
+                    ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid);
+                    PlayerbotAI* const ai = it->second.aiAdapter ? it->second.aiAdapter->GetAI() : nullptr;
+                    if (!bot || !ai || !bot->IsInWorld() || !bot->IsAlive() || bot->IsInCombat() || bot->IsTaxiFlying() ||
+                        bot->IsBeingTeleported() || bot->GetGroup())
+                        continue;
+                    Map* const map = bot->FindMap();
+                    uint32_t const zone = bot->GetCachedZoneId();
+                    if (!map || map->Instanceable() || !zone || playerSet.count(zone) || !d.adjacency.count(zone))
+                        continue;
+                    if (HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || sRandomBotFacade.IsPinnedBot(guidLow) ||
+                        !BotActivityLeaseManager::Instance().IsAvailableForBackground(guidLow) ||
+                        RunReleaseHold::HeldByRun(bot) || BotCommands::KeepsRunGroup(bot))
+                        continue;
+                    if (!ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT) || DowntimeService::IsDowntimeActive(ai))
+                        continue;
+                    ai::TravelTarget* const target = DirectorTravelTarget(ai);
+                    if (!target || target->IsForced() || !target->GetConditions().empty())
+                        continue;
+                    free.push_back({guidLow, zone, bot->GetLevel(), bot->GetTeam() == HORDE});
+                }
+                std::vector<D::Move> const moves = D::Plan(demand, playerSet, have, free, d.adjacency, DirectorFits, budget);
+                for (D::Move const& move : moves)
+                {
+                    auto const it = m_bots.find(move.guid);
+                    ::Player* const bot = it != m_bots.end() ? sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
+                    PlayerbotAI* const ai = it != m_bots.end() && it->second.aiAdapter ? it->second.aiAdapter->GetAI() : nullptr;
+                    ai::TravelTarget* const target = DirectorTravelTarget(ai);
+                    auto const zoneIt = d.zones.find(move.to);
+                    if (!bot || !target || zoneIt == d.zones.end())
+                        continue;
+                    // A travel node of the zone on the bot's map (walk links keep neighbours on one map).
+                    std::vector<ai::WorldPosition const*> points;
+                    for (ai::WorldPosition const& p : zoneIt->second.points)
+                        if (p.getMapId() == bot->GetMapId())
+                            points.push_back(&p);
+                    if (points.empty())
+                        continue;
+                    ai::WorldPosition const point = *points[urand(0, static_cast<uint32>(points.size() - 1))];
+                    // Owned by the travel target from here: SetTarget deletes a temporary destination it replaces.
+                    auto* const destination = new ai::TemporaryTravelDestination(point);
+                    target->SetTarget(destination, destination->getPosition());
+                    target->SetForced(true); // a temporary destination is only kept while forced; the trip timer lets it go
+                    ai->GetAiObjectContext()->GetValue<bool>("travel target active")->Reset();
+                    ai->GetAiObjectContext()->GetValue<bool>("travel target traveling")->Reset();
+                    d.enRoute[move.guid] = DirectorEnRoute{move.to, turnNowMs ? turnNowMs : 1, point};
+                    ++d.steered;
+                    TB_LOG_DETAIL("TortoiseBots: director steer bot=%s level=%u from=%u to=%u map=%u (%.0f %.0f)",
+                        bot->GetName(), bot->GetLevel(), move.from, move.to, point.getMapId(), point.getX(), point.getY());
+                }
+            }
+            d.lastDemand = demand;
+            d.lastHave = have;
+        }
+        if (d.built)
+        {
+            if (!d.lineMs)
+                d.lineMs = turnNowMs ? turnNowMs : 1;
+            else if (WorldTimer::getMSTimeDiff(d.lineMs, turnNowMs) >= 60 * 1000)
+            {
+                d.lineMs = turnNowMs ? turnNowMs : 1;
+                TB_LOG_BASIC("TortoiseBots: %s", TortoiseBots::Director::Line(d.lastDemand, d.lastHave, d.steered,
+                    d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size())).c_str());
+                d.steered = d.arrived = d.expired = 0;
+            }
         }
     }
     // A parked bot no longer in the pool (logged out, removed; or owned by a player, which keeps it in m_bots and in

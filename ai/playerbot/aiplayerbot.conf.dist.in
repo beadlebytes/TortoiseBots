@@ -4325,6 +4325,17 @@ AiPlayerbot.TargetWorldTickMs = 100
 # line per zone with bots (all bots in the world; bands 1-5 ... 56-59, 60). 0 = off. The summary goes to the
 # server log; all lines, time-stamped, go to census.log beside the other bot logs.
 # AiPlayerbot.LivingCensusLogMinutes = 0
+
+# Director phase 1, steering (read at load). 1: the zone graph is built from the travel nodes' walk links at startup
+# ("director adjacency zones= links="); every LivingDirectorSec each real player's zone wants LivingZoneTarget bots
+# and its neighbour zones LivingNeighbourTarget, and free pool bots in the neighbour zones that fit the zone's level
+# get a travel target into it, at most LivingMovesPerSecond. No teleports, no logins. Per minute: "director
+# demand=<zone>:<target>/<have> steered= arrived= expired= enRoute=". 0 = off.
+# AiPlayerbot.LivingWorld = 0
+# AiPlayerbot.LivingDirectorSec = 10
+# AiPlayerbot.LivingZoneTarget = 60
+# AiPlayerbot.LivingNeighbourTarget = 25
+# AiPlayerbot.LivingMovesPerSecond = 1
 # Yards. 0 (unset): BOTPERF's near/far split stays as before (PoolNearPlayerYd, else 80) and MNEAR uses 250.
 # Set (e.g. 250 for the M-near round): both use it, and BOTPERF's nearYd= shows it.
 # AiPlayerbot.PerfNearYd = 0
