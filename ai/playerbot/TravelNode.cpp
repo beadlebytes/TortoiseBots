@@ -38,6 +38,23 @@
 #include "strategy/values/HazardsValue.h"
 #include "Timer.h"
 
+namespace
+{
+// T5-W W2 (race-hunt 7): a route search (GetRoute and the paths it builds) writes the node graph's caches: buildPath's
+// paths[node], getPathTo's operator[], hasRouteTo's routes. Callers held m_nMapMtx shared only, which let two
+// runners of the parallel bot phase write them at once. In the phase a route search now holds the phase lock
+// (T4_SERIAL, outermost, taken before m_nMapMtx), so runners search one at a time; off the phase nothing changes.
+// The depth marks a buildPath reached from such a search, which needs no "T5 unsafe" line.
+thread_local int t_routeSearch = 0;
+struct RouteSearchScope
+{
+    RouteSearchScope() { ++t_routeSearch; }
+    ~RouteSearchScope() { --t_routeSearch; }
+    RouteSearchScope(RouteSearchScope const&) = delete;
+    RouteSearchScope& operator=(RouteSearchScope const&) = delete;
+};
+}
+
 using namespace ai;
 using namespace MaNGOS;
 
@@ -642,9 +659,10 @@ TravelNodePath* TravelNode::buildPath(TravelNode* endNode, Unit* bot, bool postP
     if (returnNodePath->getComplete())
         return returnNodePath;
 
-    // T5-W W1 (W0 row 11): from here the path is written, and getPathTo above may have inserted it (paths[] is a map),
-    // with callers holding m_nMapMtx shared only.
-    T5_GUARD("TravelNode::buildPath write");
+    // T5-W W1 (W0 row 11): from here the path is written, and getPathTo above may have inserted it (paths[] is a map).
+    // W2: a route search holds the phase lock in the phase (RouteSearchScope); any other caller is reported.
+    if (!t_routeSearch)
+        T5_GUARD("TravelNode::buildPath write");
 
     std::vector<WorldPosition> path = returnNodePath->GetPath();
 
@@ -1944,8 +1962,9 @@ std::vector<TravelNode*> TravelNodeMap::getNodes(WorldPosition pos, float range,
     // re-ran the portal-aware distance() (with a vector alloc per call) on
     // every comparison: O(n log n) portal-table walks instead of O(n).
     std::vector<std::pair<TravelNode*, float>> scored;
-    scored.reserve(m_map_nodes[pos.GetMapId()].size());
-    for (auto& node : m_map_nodes[pos.GetMapId()])
+    std::vector<TravelNode*> const& mapNodes = MapNodes(pos.GetMapId()); // W2: find, no insert
+    scored.reserve(mapNodes.size());
+    for (auto& node : mapNodes)
     {
         if (transportEntry && node->GetTransportId() != transportEntry)
             continue;
@@ -3241,6 +3260,8 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
     {
         // The lock is held to the end of this block: a route holds pointers to nodes. (The old
         // order made the direct try before taking it; here the try is the rare case.)
+        T4_SERIAL(); // T5-W W2: in the parallel phase, one route search at a time (RouteSearchScope)
+        RouteSearchScope routeSearch;
         std::shared_lock<std::shared_timed_mutex> lock(sTravelNodeMap.m_nMapMtx);
         TravelNodeRoute route = sTravelNodeMap.GetRoute(startPos, endPos, beginPath, endPath, unit);
         static uint16_t profFarSlots[2] = { 0, 0 };
@@ -3320,6 +3341,8 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
     //[[Node pathfinding system]]
                 //We try to find nodes near the bot and near the end position that have a route between them.
                 //Then bot has to move towards/along the route.
+    T4_SERIAL(); // T5-W W2: in the parallel phase, one route search at a time (RouteSearchScope)
+    RouteSearchScope routeSearch;
     std::shared_lock<std::shared_timed_mutex> lock(sTravelNodeMap.m_nMapMtx);
 
     // GetRoute reuses beginPath for the leg to the first node; keep the direct navmesh

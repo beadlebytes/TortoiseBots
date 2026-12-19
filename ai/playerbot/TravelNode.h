@@ -561,7 +561,7 @@ namespace ai
         std::vector<TravelNode*> GetNodes(WorldPosition pos, float range = -1, uint32 transportEntry = 0) { return getNodes(pos, range, transportEntry); }
 
         //Find nearest node.
-        TravelNode* getNode(TravelNode* sameNode) { for (auto& node : m_map_nodes[sameNode->getMapId()]) { if (node->getName() == sameNode->getName() && node->getPosition() == sameNode->getPosition()) return node; } return nullptr; }
+        TravelNode* getNode(TravelNode* sameNode) { for (auto& node : MapNodes(sameNode->getMapId())) { if (node->getName() == sameNode->getName() && node->getPosition() == sameNode->getPosition()) return node; } return nullptr; }
         TravelNode* GetNode(TravelNode* sameNode) { return getNode(sameNode); }
         TravelNode* getNode(WorldPosition pos, std::vector<WorldPosition>& ppath, Unit* bot = nullptr, float range = -1);
         TravelNode* getNode(WorldPosition pos, Unit* bot = nullptr, float range = -1) { std::vector<WorldPosition> ppath; return getNode(pos, ppath, bot, range); }
@@ -670,6 +670,14 @@ namespace ai
     private:
         std::vector<TravelNode*> m_nodes;
         std::unordered_map<uint32, std::vector<TravelNode*>> m_map_nodes;
+        // T5-W W2 (race-hunt 7): a map's nodes by find, not operator[] (which inserts an empty list for a map with
+        // none, a write from a reader that may run on two runners at once). Empty for a map with no nodes.
+        std::vector<TravelNode*> m_noNodes; // never written
+        std::vector<TravelNode*> const& MapNodes(uint32 mapId) const
+        {
+            auto const found = m_map_nodes.find(mapId);
+            return found == m_map_nodes.end() ? m_noNodes : found->second;
+        }
 
         std::vector<std::pair<uint32, WorldPosition>> mapOffsets;
 
