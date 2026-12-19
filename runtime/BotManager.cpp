@@ -419,6 +419,9 @@ float PerfNearYd()
     return yd;
 }
 TortoiseBots::NearPerf::Window s_nearPerf;
+// M-near ring entry (world thread): bot guid low -> when it came within the ring of its player (NearPerf::NearLateMs);
+// erased when the scan finds it out of the ring.
+std::unordered_map<uint32_t, uint32_t> s_mnearSinceMs;
 // Director phase 0 (PopulationCensus.h), AiPlayerbot.LivingCensusLogMinutes (default 0 = off; read once): the census
 // lines every N minutes. Read-only.
 uint32_t LivingCensusLogMinutes()
@@ -4521,6 +4524,13 @@ void BotManager::UpdateBots(uint32_t diff)
             poolAi->SetCadenceBand(lodBand);
         // M-near: the real player this bot is near (in its zone), and the once-a-second count of near bots by kind.
         uint32_t const mnearPlayer = nearPerfOn ? NearPlayerOf(poolBot, mnearSq) : 0;
+        if (mnearPlayer)
+        {
+            if (s_mnearSinceMs.emplace(guidLow, turnNowMs).second)
+                s_nearPerf.RingEntry(mnearPlayer);
+        }
+        else if (nearPerfOn)
+            s_mnearSinceMs.erase(guidLow);
         if (nearSampleDue && mnearPlayer)
         {
             namespace TK = TortoiseBots::TurnKinds;
@@ -5118,7 +5128,14 @@ void BotManager::UpdateBots(uint32_t diff)
         else if (turn.situation == TurnSituation::Passive)
             ++m_perfPassiveTurns;
         (turn.nearForStats ? m_perfWaitNear : m_perfWaitFar).Add(lateMs);
-        s_nearPerf.AddTurn(turn.mnearPlayer, turnUs, lateMs); // M-near: 0 (not near, or off) adds nothing
+        if (turn.mnearPlayer) // M-near: 0 (not near, or off) adds nothing; the wait counts from the ring entry
+        {
+            auto const since = s_mnearSinceMs.find(turn.guidLow);
+            bool carried = false;
+            uint32_t const nearLateMs = since == s_mnearSinceMs.end() ? lateMs :
+                TortoiseBots::NearPerf::NearLateMs(turnNowMs, turn.dueMs, since->second, carried);
+            s_nearPerf.AddTurn(turn.mnearPlayer, turnUs, nearLateMs, carried);
+        }
         if (turn.lodBand < 3)
         {
             s_lodUs[turn.lodBand] += turnUs;

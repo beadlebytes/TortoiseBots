@@ -27,7 +27,7 @@ int main()
     {
         std::printf("%s\n", lines[0].c_str());
         CHECK(lines[0] == "MNEAR player=Jeff map=0 zone=12 nearYd=250 bots=2.0 active=50% turnsPerS=2.0 "
-                          "usPerTurn=500 lateAvgMs=10 lateMaxMs=90");
+                          "usPerTurn=500 lateAvgMs=10 lateMaxMs=90 ringEntries=0 carried=0");
     }
     // A player with turns but no sample says nothing.
     Window x;
@@ -37,6 +37,20 @@ int main()
     Window y;
     y.Seen(5, "Solo", 1, 14);
     CHECK(y.Lines(60000, 250).size() == 1 && y.Lines(60000, 250)[0].find("bots=0.0 active=0% turnsPerS=0.0") != std::string::npos);
+    // Ring entry: a turn due before the bot came into the ring counts from the entry, and is marked carried.
+    bool carried = false;
+    CHECK(NearLateMs(10000, 6400, 9900, carried) == 100 && carried);
+    CHECK(NearLateMs(10000, 9950, 9900, carried) == 50 && !carried);
+    CHECK(NearLateMs(10000, 9900, 9900, carried) == 100 && !carried);
+    CHECK(NearLateMs(5, 0xFFFFFF00u, 0xFFFFFFF0u, carried) == 21 && carried); // wraps
+    CHECK(NearLateMs(100, 50, 150, carried) == 0 && carried);                 // entered after "now": no negative
+    Window z;
+    z.Seen(9, "Anchor", 0, 33);
+    z.RingEntry(9);
+    z.RingEntry(0); // not near: nothing
+    z.AddTurn(9, 100, 100, true);
+    z.AddTurn(9, 100, 20);
+    CHECK(z.Lines(60000, 250)[0].find("lateAvgMs=60 lateMaxMs=100 ringEntries=1 carried=1") != std::string::npos);
     w.Reset();
     CHECK(w.players.empty());
     std::printf(failures ? "FAILED %d\n" : "ok\n", failures);

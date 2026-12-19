@@ -3,10 +3,14 @@
 // matter and far bots should be cheap). Measurement only, AiPlayerbot.BotPerfNear (default 0).
 // Once a minute, one line per real (network) player:
 //   "MNEAR player=<name> map=<id> zone=<id> nearYd=<yd> bots=<avg> active=<pct> turnsPerS=<n.n> usPerTurn=<us>
-//    lateAvgMs=<ms> lateMaxMs=<ms>"
+//    lateAvgMs=<ms> lateMaxMs=<ms> ringEntries=<n> carried=<n>"
 // bots= the average count of pool bots within nearYd of the player AND in its zone, sampled once a second;
 // active= their share whose turn kind is not idle (TurnKinds::StateOf != StateIdle: combat, run, busy, other);
 // turnsPerS, usPerTurn, late*: the turns those bots took in the window (a bot near two players counts for the first).
+// Lateness counts from when the turn came due or when the bot entered the ring, whichever is later (NearLateMs): a far
+// bot whose turn waited in the far queue and then walked or teleported into the ring brought its far wait with it
+// (R139: single 1.9-3.6 s lateMax spikes while far turns waited 3-6 s). ringEntries= bots that came into the ring;
+// carried= turns whose wait started before the bot's ring entry (counted from the entry instead).
 // World thread only (BotManager's pool pass). Plain C++ (tools/test_near_perf.cpp).
 
 #include <cstdint>
@@ -32,7 +36,18 @@ struct PlayerStats
     uint64_t turnUs = 0;
     uint64_t lateMsSum = 0;
     uint32_t lateMsMax = 0;
+    uint32_t ringEntries = 0;
+    uint32_t carried = 0;
 };
+
+// The near lateness of a turn due at dueMs, served at nowMs, for a bot in the ring since ringSinceMs (wrap-safe).
+inline uint32_t NearLateMs(uint32_t nowMs, uint32_t dueMs, uint32_t ringSinceMs, bool& carried)
+{
+    carried = static_cast<int32_t>(ringSinceMs - dueMs) > 0;
+    uint32_t const from = carried ? ringSinceMs : dueMs;
+    int32_t const late = static_cast<int32_t>(nowMs - from);
+    return late > 0 ? static_cast<uint32_t>(late) : 0u;
+}
 
 struct Window
 {
@@ -54,11 +69,18 @@ struct Window
         if (active)
             ++p.activeSamples;
     }
-    void AddTurn(uint32_t player, uint32_t turnUs, uint32_t lateMs)
+    void RingEntry(uint32_t player)
+    {
+        if (player)
+            ++players[player].ringEntries;
+    }
+    void AddTurn(uint32_t player, uint32_t turnUs, uint32_t lateMs, bool carried = false)
     {
         if (!player)
             return;
         PlayerStats& p = players[player];
+        if (carried)
+            ++p.carried;
         ++p.turns;
         p.turnUs += turnUs;
         p.lateMsSum += lateMs;
@@ -76,13 +98,13 @@ struct Window
             double const bots = static_cast<double>(p.botSamples) / p.samples;
             uint32_t const active = p.botSamples ? static_cast<uint32_t>(p.activeSamples * 100 / p.botSamples) : 0;
             double const perS = windowMs ? p.turns * 1000.0 / windowMs : 0.0;
-            char buf[320];
+            char buf[384];
             std::snprintf(buf, sizeof(buf),
                 "MNEAR player=%s map=%u zone=%u nearYd=%u bots=%.1f active=%u%% turnsPerS=%.1f usPerTurn=%u "
-                "lateAvgMs=%u lateMaxMs=%u",
+                "lateAvgMs=%u lateMaxMs=%u ringEntries=%u carried=%u",
                 p.name.c_str(), p.mapId, p.zone, nearYd, bots, active, perS,
                 p.turns ? static_cast<uint32_t>(p.turnUs / p.turns) : 0u,
-                p.turns ? static_cast<uint32_t>(p.lateMsSum / p.turns) : 0u, p.lateMsMax);
+                p.turns ? static_cast<uint32_t>(p.lateMsSum / p.turns) : 0u, p.lateMsMax, p.ringEntries, p.carried);
             out.push_back(buf);
         }
         return out;
