@@ -33,6 +33,27 @@ inline bool CharDbOffTickOn()
     return on;
 }
 
+// AiPlayerbot.BotOrderNoWaitMint (default 0; WOW Desktop's BOTPERF host, R135: botOrder max 245 ms): a `.bot make`
+// creation that has to mint a fresh pool account no longer sleeps on the world thread (200 ms a try, up to 10) until
+// the async account INSERT is visible. The mint is left pending, the order's next creation (500 ms later) looks once,
+// and the entry waits in the queue meanwhile. Hires keep the old wait. Read once (FindConfigEntries, then the conf).
+inline bool BotOrderNoWaitMintOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("BotOrderNoWaitMint"))
+            if (entry.first == "AiPlayerbot.BotOrderNoWaitMint")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.BotOrderNoWaitMint", "0");
+        bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.BotOrderNoWaitMint = %d", read ? 1 : 0);
+        return read;
+    }();
+    return on;
+}
+
 inline uint64_t CharDbNowMs()
 {
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(

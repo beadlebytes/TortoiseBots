@@ -105,6 +105,22 @@ private:
     uint32_t m_createMs = 0;
     size_t m_nextCreate = 0;
     bool m_running = false;
+
+    // Where a `.bot make` world tick goes (WOW Desktop's BOTPERF host: botOrder max 245 ms). One "bot make cost:"
+    // line a minute while an order runs, and one at its end. Log only.
+    struct CostPart
+    {
+        uint32_t calls = 0;
+        uint64_t totalUs = 0;
+        uint64_t maxUs = 0;
+        void Add(uint64_t us) { ++calls; totalUs += us; if (us > maxUs) maxUs = us; }
+    };
+    CostPart m_costCreate;      // CreateNext: the account pick, the character create, the login start
+    CostPart m_costKit;         // Kit: provisioning, skills, tools, mounts, autogear, SaveToDB
+    CostPart m_costPlace;       // Place
+    uint32_t m_mintWaits = 0;   // creations put back while a fresh account is written (BotOrderNoWaitMint)
+    uint32_t m_costLineMs = 0;
+    void CostLine(char const* when);
 };
 
 } // namespace TortoiseBots

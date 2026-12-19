@@ -23,6 +23,7 @@
 #include "ObjectAccessor.h"
 #include "Player.h"
 
+#include <chrono>
 #include <cmath>
 
 namespace TortoiseBots
@@ -248,8 +249,14 @@ void BotOrderService::Update(uint32_t diff)
     if (m_createMs >= kCreateEveryMs && m_nextCreate < m_entries.size())
     {
         m_createMs = 0;
+        auto const start = std::chrono::steady_clock::now();
         CreateNext();
+        m_costCreate.Add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - start).count()));
     }
+    m_costLineMs += diff;
+    if (m_costLineMs >= 60000)
+        CostLine("the last minute");
     bool open = m_nextCreate < m_entries.size();
     uint32_t kitBudget = 1;
     for (Entry& e : m_entries)
@@ -263,6 +270,7 @@ void BotOrderService::Update(uint32_t diff)
     {
         m_running = false;
         Report();
+        CostLine("the order's end");
     }
 }
 
@@ -290,6 +298,14 @@ void BotOrderService::CreateNext()
     }
     if (!HireProvisionService::Instance().CreateOrderedCharacter(sel, e.accountId, e.guid))
     {
+        if (HireProvisionService::Instance().LastCreateMintPending())
+        {
+            // A fresh pool account is still being written (BotOrderNoWaitMint): the same entry goes again at the
+            // next creation slot instead of the world thread waiting for it.
+            --m_nextCreate;
+            ++m_mintWaits;
+            return;
+        }
         Fail(e, "the character could not be created (no pool account with room, or no free name)");
         return;
     }
@@ -333,8 +349,15 @@ void BotOrderService::StepEntry(Entry& e, uint32_t diff, uint32_t& kitBudget)
             return;
         --kitBudget;
         e.name = bot->GetName();
+        auto const kitStart = std::chrono::steady_clock::now();
         Kit(e, bot);
-        if (Place(e, bot))
+        auto const placeStart = std::chrono::steady_clock::now();
+        m_costKit.Add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            placeStart - kitStart).count()));
+        bool const placed = Place(e, bot);
+        m_costPlace.Add(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - placeStart).count()));
+        if (placed)
         {
             e.step = Step::WaitPlace;
             e.stepMs = 0;
@@ -517,6 +540,23 @@ void BotOrderService::Fail(Entry& e, std::string const& why)
     e.why = why;
     if (why != "stopped")
         sLog.outString("TortoiseBots: bot make failed for %s: %s", BotOrder::Describe(e.pick).c_str(), why.c_str());
+}
+
+void BotOrderService::CostLine(char const* when)
+{
+    m_costLineMs = 0;
+    if (!m_costCreate.calls && !m_costKit.calls && !m_mintWaits)
+        return;
+    auto avg = [](CostPart const& p) { return p.calls ? static_cast<unsigned long long>(p.totalUs / p.calls) : 0ULL; };
+    sLog.outString("TortoiseBots: bot make cost (%s): create %u avg %llu us max %llu us, kit %u avg %llu us max %llu us, "
+        "place %u avg %llu us max %llu us, %u creations waited for a fresh account", when,
+        m_costCreate.calls, avg(m_costCreate), static_cast<unsigned long long>(m_costCreate.maxUs),
+        m_costKit.calls, avg(m_costKit), static_cast<unsigned long long>(m_costKit.maxUs),
+        m_costPlace.calls, avg(m_costPlace), static_cast<unsigned long long>(m_costPlace.maxUs), m_mintWaits);
+    m_costCreate = {};
+    m_costKit = {};
+    m_costPlace = {};
+    m_mintWaits = 0;
 }
 
 void BotOrderService::Report() const

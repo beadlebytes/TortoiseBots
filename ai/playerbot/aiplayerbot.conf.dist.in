@@ -2717,6 +2717,13 @@ AiPlayerbot.DungeonRunStragglerPull = 0
 # took N ms" for a query of 50 ms or more. Read once; needs a restart. 0: as before.
 # AiPlayerbot.CharDbOffTick = 0
 
+# `.bot make` without a world-thread wait for a fresh pool account (BOTPERF host R135: botOrder max 245 ms, a 200 ms
+# sleep per try while the async account INSERT drains). 1: a creation that has to mint an account leaves it pending
+# and the same order entry goes again at the next creation slot (500 ms), 10 s at most. Hires keep the old wait.
+# Lines: "bot make: fresh account X visible after N ms, no wait on the world thread"; always (any value) one
+# "bot make cost (...): create/kit/place ..." line a minute while an order runs. Read once; needs a restart. 0: as before.
+# AiPlayerbot.BotOrderNoWaitMint = 0
+
 # The straggler pull's wait (R113 step 74: the tank died killing one of two patrollers and the pull of the other
 # paused within a second, "no living tank is left to pull it", or found "no path that ends at the point" while the
 # patrol walked a lower floor). 1: a straggler pull whose tries run out waits up to 90 s instead: it tries again as

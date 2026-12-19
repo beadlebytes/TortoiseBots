@@ -894,8 +894,24 @@ static bool HireFullAccountSkipOn()
     return on;
 }
 
-bool HireProvisionService::CreateCandidate(HireSelection const& sel, uint32_t requesterTeam, uint32_t& accountId, ObjectGuid& guid)
+bool HireProvisionService::RegisterMintedAccount(uint32_t freshId, std::string const& username)
 {
+    RegisterResult registered = RandomBotAccountRegistry::Instance().RegisterCreatedAccount(
+        freshId, username, RegistrationSource::Hire);
+    if (registered != RegisterResult::Success && registered != RegisterResult::AlreadyRegistered)
+    {
+        sLog.outError("TortoiseBots: hire created account %s (%u) but could not register it as a managed pool account; refusing to use it",
+            username.c_str(), freshId);
+        return false;
+    }
+    sLog.outString("TortoiseBots: hire minted fresh account %s (%u)", username.c_str(), freshId);
+    return true;
+}
+
+bool HireProvisionService::CreateCandidate(HireSelection const& sel, uint32_t requesterTeam, uint32_t& accountId, ObjectGuid& guid,
+    bool noWaitMint)
+{
+    m_lastCreateMintPending = false;
     bool const skipFull = HireFullAccountSkipOn();
     uint32_t const nowMs = WorldTimer::getMSTime();
     if (skipFull && WorldTimer::getMSTimeDiff(m_accountLineMs, nowMs) >= 60000)
@@ -1037,6 +1053,32 @@ bool HireProvisionService::CreateCandidate(HireSelection const& sel, uint32_t re
                 break;
             }
         }
+        // BotOrderNoWaitMint: an account minted by an earlier call without waiting. Looked up once per call; the
+        // order's entry waits in its queue (LastCreateMintPending) until the id shows, 10 s at most.
+        if (!chosenAccount && noWaitMint && !m_pendingMintName.empty())
+        {
+            std::string const pendingName = m_pendingMintName;
+            if (uint32_t const pendingId = sAccountMgr.GetId(pendingName))
+            {
+                m_pendingMintName.clear();
+                if (!RegisterMintedAccount(pendingId, pendingName))
+                    return false;
+                sLog.outString("TortoiseBots: bot make: fresh account %s visible after %u ms, no wait on the world thread",
+                    pendingName.c_str(), WorldTimer::getMSTimeDiff(m_pendingMintMs, nowMs));
+                chosenAccount = pendingId;
+            }
+            else if (WorldTimer::getMSTimeDiff(m_pendingMintMs, nowMs) >= 10000)
+            {
+                // Given up on (or left by a stopped order): this call mints another below, as a hire would.
+                sLog.outError("TortoiseBots: hire created account %s but its id never became visible; giving up on it", pendingName.c_str());
+                m_pendingMintName.clear();
+            }
+            else
+            {
+                m_lastCreateMintPending = true;
+                return false;
+            }
+        }
         if (!chosenAccount)
         {
             // Allocate one fresh RNDBOT account. Password is random, hashed by the
@@ -1079,27 +1121,26 @@ bool HireProvisionService::CreateCandidate(HireSelection const& sel, uint32_t re
                 // connection), so it observes the just-committed row once the
                 // async INSERT drains. Retry the same hired name a few times
                 // instead of minting orphan accounts per attempt.
-                uint32_t freshId = 0;
-                for (int wait = 0; wait < 10 && !freshId; ++wait)
+                uint32_t freshId = sAccountMgr.GetId(username);
+                if (!freshId && noWaitMint)
                 {
+                    m_pendingMintName = username;
+                    m_pendingMintMs = nowMs;
+                    m_lastCreateMintPending = true;
+                    return false;
+                }
+                for (int wait = 1; wait < 10 && !freshId; ++wait)
+                {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(200));
                     freshId = sAccountMgr.GetId(username);
-                    if (!freshId)
-                        std::this_thread::sleep_for(std::chrono::milliseconds(200));
                 }
                 if (!freshId)
                 {
                     sLog.outError("TortoiseBots: hire created account %s but its id never became visible; giving up on it", username.c_str());
                     return false;
                 }
-                RegisterResult registered = RandomBotAccountRegistry::Instance().RegisterCreatedAccount(
-                    freshId, username, RegistrationSource::Hire);
-                if (registered != RegisterResult::Success && registered != RegisterResult::AlreadyRegistered)
-                {
-                    sLog.outError("TortoiseBots: hire created account %s (%u) but could not register it as a managed pool account; refusing to use it",
-                        username.c_str(), freshId);
+                if (!RegisterMintedAccount(freshId, username))
                     return false;
-                }
-                sLog.outString("TortoiseBots: hire minted fresh account %s (%u)", username.c_str(), freshId);
                 chosenAccount = freshId;
             }
         }
@@ -1369,7 +1410,7 @@ bool HireProvisionService::ProvisionNow(Player* bot, PendingProvision& pending)
 // (plus the seeding in BotManager::OnPlayerLogin) cost 2-3 full passes.
 bool HireProvisionService::CreateOrderedCharacter(HireSelection const& sel, uint32_t& accountId, ObjectGuid& guid)
 {
-    return CreateCandidate(sel, Player::TeamForRace(sel.race), accountId, guid);
+    return CreateCandidate(sel, Player::TeamForRace(sel.race), accountId, guid, BotOrderNoWaitMintOn());
 }
 
 void HireProvisionService::ProvisionOrderedBot(Player* bot, PlayerbotAI* ai, uint8 level, uint8 role, int specIndex, uint8 gearTier)

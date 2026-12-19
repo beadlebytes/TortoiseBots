@@ -187,6 +187,9 @@ public:
     // premade talents, spells and gear (ProvisionHeavy without a hire's tank strategies: it stays a free
     // pool bot). gearTier needs level 60 and the hire gear tiers, as for a hire.
     bool CreateOrderedCharacter(HireSelection const& sel, uint32_t& accountId, ObjectGuid& guid);
+    // The last CreateOrderedCharacter returned false only because its fresh account is still being written
+    // (BotOrderNoWaitMint): try the same entry again later, it did not fail.
+    bool LastCreateMintPending() const { return m_lastCreateMintPending; }
     void ProvisionOrderedBot(Player* bot, PlayerbotAI* ai, uint8 level, uint8 role, int specIndex, uint8 gearTier);
 
     // Highest known spell of a chain: the spell map holds every rank the
@@ -237,7 +240,14 @@ public:
     };
     // Every hire creates its own character on a managed pool account; the
     // character is deleted when the hire ends.
-    bool CreateCandidate(HireSelection const& sel, uint32_t requesterTeam, uint32_t& accountId, ObjectGuid& guid);
+    // noWaitMint: a fresh account whose id is not visible yet is left pending (LastCreateMintPending) instead of
+    // waiting for it on the world thread; a later call picks it up (BotOrderNoWaitMint, `.bot make` only).
+    bool CreateCandidate(HireSelection const& sel, uint32_t requesterTeam, uint32_t& accountId, ObjectGuid& guid,
+        bool noWaitMint = false);
+    bool RegisterMintedAccount(uint32_t freshId, std::string const& username);
+    std::string m_pendingMintName;      // the account minted without waiting, its id not seen yet
+    uint32_t m_pendingMintMs = 0;
+    bool m_lastCreateMintPending = false;
     bool ProvisionNow(Player* bot, PendingProvision& pending);
     // C6: a bound-raid seat hire that may not join: the hire ends (its character is deleted, as a dismiss) and
     // the fee goes back to the master (in hand, or by mail when he is offline). A hire already ended is left.
