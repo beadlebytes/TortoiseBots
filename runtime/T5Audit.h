@@ -233,7 +233,7 @@ struct RouteHold
 };
 inline RouteHold& RouteHolds()
 {
-    static RouteHold holds;
+    static RouteHold holds; // T4: locked (atomics; a magic static, no body)
     return holds;
 }
 bool AllowTaxi(::Player* player);
