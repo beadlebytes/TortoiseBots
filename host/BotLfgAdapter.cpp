@@ -1,6 +1,7 @@
 #include "BotLfgAdapter.h"
 
 #include "../runtime/BotLfgService.h"
+#include "../runtime/HostPerf.h"
 
 namespace TortoiseBots {
 
@@ -16,6 +17,7 @@ void BotLfgAdapter::OnStartup()
 
 void BotLfgAdapter::OnUpdate(uint32 diff)
 {
+    HostPerf::Scope timer(HostPerf::Lfg); // "BOTPERF host"
     BotLfgService::Instance().Update(diff);
 }
 

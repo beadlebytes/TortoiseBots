@@ -4245,6 +4245,12 @@ AiPlayerbot.TargetWorldTickMs = 100
 # and taxi starts; probesPerBot is the zone reads a bot (at most 16).
 # 0 - off (Default)
 # AiPlayerbot.BotPerfWorld = 0
+
+# "BOTPERF host" (read at startup; measurement only, no behaviour change). 1: every ~30 s one line with the module's
+# world-thread update cost by item (the command drain, the bot loop, the pass, the services, the Gear / Lfg / LftFill
+# adapters): "items=<name>:<calls>/<avgUs>/<maxUs>", and the tick's totalAvgUs, passAvgUs and nonPassAvgUs (should
+# match COREPROF "scripts" minus BOTPERF passUs). 0 - off (Default)
+# AiPlayerbot.BotPerfHost = 0
 # AiPlayerbot.ParallelInstanceThreads = 4
 
 # Crash dumps (T4.2's stop rule: a crash must be readable). 1: at startup the server gets a crash handler that writes

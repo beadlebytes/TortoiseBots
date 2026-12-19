@@ -1,6 +1,7 @@
 #include "LftFillAdapter.h"
 
 #include "../runtime/LftBotFillService.h"
+#include "../runtime/HostPerf.h"
 
 namespace TortoiseBots {
 
@@ -16,6 +17,7 @@ void LftFillAdapter::OnStartup()
 
 void LftFillAdapter::OnUpdate(uint32 diff)
 {
+    HostPerf::Scope timer(HostPerf::LftFill); // "BOTPERF host"
     LftBotFillService::Instance().Update(diff);
 }
 

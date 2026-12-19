@@ -21,6 +21,7 @@
 #include "../runtime/RunTrace.h"
 #include "../runtime/WhyTrace.h"
 #include "../runtime/DecisionCapture.h"
+#include "../runtime/HostPerf.h"
 #include "../ai/playerbot/RunTuningConfig.h"
 #include "../ai/playerbot/SpellListCaches.h"
 #include "../ai/playerbot/strategy/CustomStrategyWarm.h"
@@ -183,6 +184,17 @@ void BotHostAdapter::OnStartup()
 
     TB_LOG_BASIC("TortoiseBots %s (AI %s)", BuildVersion().c_str(), configured ? "enabled" : "disabled");
     TB_LOG_BASIC("%s", AttributionLine().c_str());
+    {
+        // "BOTPERF host" (measurement only): the module's world-thread update cost by item, every ~30 s.
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("BotPerfHost"))
+            if (entry.first == "AiPlayerbot.BotPerfHost")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.BotPerfHost", "0");
+        HostPerf::On() = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: BOTPERF host line (AiPlayerbot.BotPerfHost): %s", HostPerf::On() ? "on" : "off");
+    }
     if (sPlayerbotAIConfig.updateCheck)
         UpdateCheck::Instance().Start();
     ObservabilityEmitter::Instance().Initialize();
@@ -229,6 +241,8 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     // drain included: a `.bot hire` drops its level-up echo right after the
     // jump), so their packet hooks on this thread reach the AI inline.
     BotPacketAdapter::MarkWorldThread();
+    // "BOTPERF host": this tick's start (0 while the line is off).
+    uint64_t const hostStartUs = HostPerf::On() ? HostPerf::NowUs() : 0;
 
     // A `.reload config` came: the run leader's keys (AiPlayerbot.DungeonSelfClear,
     // AiPlayerbot.DungeonRun*) are read again from aiplayerbot.conf, only those.
@@ -244,6 +258,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     {
         ++m_ticks;
         // Expire stale leases before services select candidates (issue #89).
+        HostPerf::Scope timer(HostPerf::Leases);
         BotActivityLeaseManager::Instance().Update(diff);
     }
 
@@ -252,7 +267,11 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     // and before the bot update. This runs even with the AI disabled, so no
     // command ever executes off the world thread. Issue #846: before each
     // command it runs the bot chat and packets queued ahead of it.
-    uint64_t const deferredLimit = BotChatAdapter::DrainQueuedCommands();
+    uint64_t deferredLimit = 0;
+    {
+        HostPerf::Scope timer(HostPerf::Drain);
+        deferredLimit = BotChatAdapter::DrainQueuedCommands();
+    }
 
     // Read again: a command may have reloaded the configuration.
     if (!sPlayerbotAIConfig.enabled)
@@ -269,35 +288,56 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     // other threads (party / whisper commands included), before the bot update;
     // anything queued behind a command that arrived meanwhile waits for it
     // (issue #846).
-    BotPacketAdapter::DrainDeferredPackets(deferredLimit, true);
-    BotManager::Instance().OnWorldUpdate(diff);
+    { HostPerf::Scope timer(HostPerf::DeferredPackets); BotPacketAdapter::DrainDeferredPackets(deferredLimit, true); }
+    BotManager::Instance().OnWorldUpdate(diff); // its items time themselves
     // Issue #884: release remote-commander bindings whose commander logged
     // out or whose group broke up (nothing runs while none is bound).
-    BotCommands::UpdateRemoteCommanders(diff);
+    { HostPerf::Scope timer(HostPerf::RemoteCommanders); BotCommands::UpdateRemoteCommanders(diff); }
     // The Raids tab: the unbound raid groups' combat books. Outside the binding sweep, which returns early while nothing is
     // bound. One bool read per tick while AiPlayerbot.ObservabilityRaids is 0.
-    BotCommands::UpdateObservedRaids(diff);
-    PlayerConvenience::Instance().Update(diff);
-    RandomBotService::Instance().Update(diff);
-    BotCommands::UpdateWalkTest(diff); // the swarm walk test, when one was started by command
-    BotOrderService::Instance().Update(diff); // `.bot make`, when an order runs
+    { HostPerf::Scope timer(HostPerf::ObservedRaids); BotCommands::UpdateObservedRaids(diff); }
+    { HostPerf::Scope timer(HostPerf::PlayerConvenience); PlayerConvenience::Instance().Update(diff); }
+    { HostPerf::Scope timer(HostPerf::RandomBot); RandomBotService::Instance().Update(diff); }
+    { HostPerf::Scope timer(HostPerf::WalkTest); BotCommands::UpdateWalkTest(diff); } // the swarm walk test, when one was started by command
+    { HostPerf::Scope timer(HostPerf::BotOrder); BotOrderService::Instance().Update(diff); } // `.bot make`, when an order runs
     // Issue #192: complete queued hire provisions, then sweep grace timers.
-    HireProvisionService::Instance().Update(diff);
-    HireLifecycle::Instance().Update(diff);
-    GuildOrders::Update(diff);
-    AhMarketService::Instance().Update(diff);
-    AhBotService::Instance().Update(diff);
-    BattlegroundQueueService::Instance().Update(diff);
-    ObservabilityEmitter::Instance().Update(diff);
+    { HostPerf::Scope timer(HostPerf::HireProvision); HireProvisionService::Instance().Update(diff); }
+    { HostPerf::Scope timer(HostPerf::HireLifecycle); HireLifecycle::Instance().Update(diff); }
+    { HostPerf::Scope timer(HostPerf::GuildOrders); GuildOrders::Update(diff); }
+    { HostPerf::Scope timer(HostPerf::AhMarket); AhMarketService::Instance().Update(diff); }
+    { HostPerf::Scope timer(HostPerf::AhBot); AhBotService::Instance().Update(diff); }
+    { HostPerf::Scope timer(HostPerf::BattlegroundQueue); BattlegroundQueueService::Instance().Update(diff); }
+    { HostPerf::Scope timer(HostPerf::Observability); ObservabilityEmitter::Instance().Update(diff); }
     // Item-leg skip (spec D7): first world tick after startup: the crash
     // ledger cleanup for bots already in the world.
-    BotCommands::CleanupRunGivenItemsTick();
-    // Opt-in run trace (one atomic load per tick while no run is active).
-    RunTraceService::Instance().Update(diff);
-    // `.bot why`: the timeout, a traced bot leaving, strategy-change lines.
-    WhyTraceService::Instance().Update(diff);
-    // Decision capture: reaps the segment writers a finished capture left.
-    DecisionCaptureService::Instance().Update();
+    {
+        HostPerf::Scope timer(HostPerf::Traces);
+        BotCommands::CleanupRunGivenItemsTick();
+        // Opt-in run trace (one atomic load per tick while no run is active).
+        RunTraceService::Instance().Update(diff);
+        // `.bot why`: the timeout, a traced bot leaving, strategy-change lines.
+        WhyTraceService::Instance().Update(diff);
+        // Decision capture: reaps the segment writers a finished capture left.
+        DecisionCaptureService::Instance().Update();
+    }
+
+    // "BOTPERF host": the tick's total (the Gear / Lfg / LftFill adapters' time since the last tick folds in), and
+    // every ~30 s the line.
+    if (hostStartUs)
+    {
+        HostPerf::Window& window = HostPerf::Current();
+        window.EndTick(HostPerf::NowUs() - hostStartUs);
+        static uint32 s_hostLineMs = 0;
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (!s_hostLineMs)
+            s_hostLineMs = nowMs ? nowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(s_hostLineMs, nowMs) >= 30000)
+        {
+            TB_LOG_BASIC("TortoiseBots: %s", window.Line().c_str());
+            window.Reset();
+            s_hostLineMs = nowMs ? nowMs : 1;
+        }
+    }
 }
 
 void BotHostAdapter::OnShutdown()

@@ -25,6 +25,7 @@
 #include "../ai/playerbot/BotActionLog.h"
 #include "../ai/playerbot/TurnProfile.h"
 #include "WorldTurnPerf.h"
+#include "HostPerf.h"
 #include "../host/WorldTurnPerfAdapter.h"
 #include "GridDefines.h"
 #include "ThinkPool.h"
@@ -90,6 +91,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <memory>
+#include <optional>
 
 namespace ai
 {
@@ -4091,9 +4093,11 @@ void BotManager::UpdateBots(uint32_t diff)
 
 void BotManager::OnWorldUpdate(uint32_t diff)
 {
-    AltBotService::Instance().Update();
-    TortoiseBots::DowntimeService::Instance().Update();
-    TortoiseBots::PassingBuffsService::Instance().Update(diff);
+    namespace HP = TortoiseBots::HostPerf; // "BOTPERF host": one scope timer per item
+    { HP::Scope timer(HP::AltBot); AltBotService::Instance().Update(); }
+    { HP::Scope timer(HP::Downtime); TortoiseBots::DowntimeService::Instance().Update(); }
+    { HP::Scope timer(HP::PassingBuffs); TortoiseBots::PassingBuffsService::Instance().Update(diff); }
+    std::optional<HP::Scope> botsLoopTimer(std::in_place, HP::BotsLoop);
     // Core owns Headless session lifecycle (queue, LoginPlayer dispatch, reclaim).
     // Module only tracks BotRecord and polls adapter state. No pending promotion.
     for (auto it = m_bots.begin(); it != m_bots.end(); )
@@ -4229,6 +4233,9 @@ void BotManager::OnWorldUpdate(uint32_t diff)
         ++it;
     }
 
+    botsLoopTimer.reset();
+    std::optional<HP::Scope> syncTimer(std::in_place, HP::SyncNative);
+
     // Creature aura keep-out: a fresh hazard-snapshot refresh budget for this
     // world update, before anything here can run bot AI.
     ai::PossibleTriggersValue::BeginKeepoutTick();
@@ -4237,7 +4244,9 @@ void BotManager::OnWorldUpdate(uint32_t diff)
     // perception/social queries. Refresh it from the authoritative native
     // records immediately before any AI update; it never owns sessions.
     sRandomBotFacade.SyncNativePlayers();
-    UpdateBots(diff);
+    syncTimer.reset();
+    { HP::Scope timer(HP::Pass); UpdateBots(diff); }
+    HP::Scope sweepsTimer(HP::Sweeps); // to the end: the sweeps, the note drain, the tests, the master view
     SweepDeadBots(diff);
     SweepStrandedBots(diff);
     SweepAbandonedInstanceBots(diff);
