@@ -151,10 +151,12 @@ inline std::vector<Move> Plan(std::map<uint32_t, uint32_t> const& demand, std::s
     return moves;
 }
 
-// The minute's "director demand=<zone>:<target>/<have>,... steered=<n> arrived=<n> expired=<n>" (have includes the
-// bots on their way).
+// The minute's "director demand=<zone>:<target>/<have>,... steered=<n> arrived=<n> expired=<n> enRoute=<n> left=<n>
+// stayed=<n>" (have includes the bots on their way; left/stayed: arrivals that left the zone within kWatchMs, or
+// were still in it then; planner's phase 1b gate: build "stay" if left > 30% of left+stayed).
+constexpr uint32_t kWatchMs = 20 * 60 * 1000;
 inline std::string Line(std::map<uint32_t, uint32_t> const& demand, std::map<uint32_t, uint32_t> const& have,
-    uint32_t steered, uint32_t arrived, uint32_t expired, uint32_t enRoute)
+    uint32_t steered, uint32_t arrived, uint32_t expired, uint32_t enRoute, uint32_t left = 0, uint32_t stayed = 0)
 {
     std::string line = "director demand=";
     bool first = true;
@@ -168,7 +170,8 @@ inline std::string Line(std::map<uint32_t, uint32_t> const& demand, std::map<uin
     if (first)
         line += "-";
     line += " steered=" + std::to_string(steered) + " arrived=" + std::to_string(arrived) + " expired=" +
-        std::to_string(expired) + " enRoute=" + std::to_string(enRoute);
+        std::to_string(expired) + " enRoute=" + std::to_string(enRoute) + " left=" + std::to_string(left) + " stayed=" +
+        std::to_string(stayed);
     return line;
 }
 

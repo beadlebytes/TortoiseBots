@@ -4330,7 +4330,8 @@ AiPlayerbot.TargetWorldTickMs = 100
 # ("director adjacency zones= links="); every LivingDirectorSec each real player's zone wants LivingZoneTarget bots
 # and its neighbour zones LivingNeighbourTarget, and free pool bots in the neighbour zones that fit the zone's level
 # get a travel target into it, at most LivingMovesPerSecond. No teleports, no logins. Per minute: "director
-# demand=<zone>:<target>/<have> steered= arrived= expired= enRoute=". 0 = off.
+# demand=<zone>:<target>/<have> steered= arrived= expired= enRoute= left= stayed=" (arrivals that left the zone within
+# 20 min, or stayed). 0 = off.
 # AiPlayerbot.LivingWorld = 0
 # AiPlayerbot.LivingDirectorSec = 10
 # AiPlayerbot.LivingZoneTarget = 60

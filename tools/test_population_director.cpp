@@ -80,8 +80,8 @@ int main()
 
     std::string const line = D::Line(demand, {{33, 3}}, 3, 1, 0, 2);
     std::printf("%s\n", line.c_str());
-    CHECKD(line == "director demand=10:2/0,33:4/3 steered=3 arrived=1 expired=0 enRoute=2");
-    CHECKD(D::Line({}, {}, 0, 0, 0, 0) == "director demand=- steered=0 arrived=0 expired=0 enRoute=0");
+    CHECKD(line == "director demand=10:2/0,33:4/3 steered=3 arrived=1 expired=0 enRoute=2 left=0 stayed=0");
+    CHECKD(D::Line({}, {}, 0, 0, 0, 0, 2, 5) == "director demand=- steered=0 arrived=0 expired=0 enRoute=0 left=2 stayed=5");
     std::printf(g_fail ? "test_population_director: FAILED %d\n" : "test_population_director: passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

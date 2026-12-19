@@ -447,9 +447,10 @@ struct DirectorState
     TortoiseBots::Director::Adjacency adjacency;
     std::map<uint32_t, DirectorZone> zones;
     std::unordered_map<uint32_t, DirectorEnRoute> enRoute; // bot guid -> its trip
+    std::unordered_map<uint32_t, std::pair<uint32_t, uint32_t>> watched; // arrived bot guid -> (zone, arrived ms)
     uint32_t lastMs = 0, lineMs = 0;
     double credit = 0.0;
-    uint32_t steered = 0, arrived = 0, expired = 0;
+    uint32_t steered = 0, arrived = 0, expired = 0, left = 0, stayed = 0;
     std::map<uint32_t, uint32_t> lastDemand, lastHave;
 };
 DirectorState s_director; // world thread (the pool scan)
@@ -4539,6 +4540,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 else if (bot->GetCachedZoneId() == it->second.to)
                 {
                     ++d.arrived;
+                    d.watched[it->first] = {it->second.to, turnNowMs ? turnNowMs : 1};
                     it = d.enRoute.erase(it);
                 }
                 else if (!DirectorTripIsOurs(target, it->second.point))
@@ -4549,6 +4551,25 @@ void BotManager::UpdateBots(uint32_t diff)
                     ++d.expired;
                     TB_LOG_DETAIL("TortoiseBots: director trip expired bot=%s to=%u", bot->GetName(), it->second.to);
                     it = d.enRoute.erase(it);
+                }
+                else
+                    ++it;
+            }
+            // Arrivals watched for kWatchMs: left the zone (or the world) before, or stayed (phase 1b gate).
+            for (auto it = d.watched.begin(); it != d.watched.end();)
+            {
+                ::Player* const bot = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, it->first));
+                if (!bot || !bot->IsInWorld() || d.enRoute.count(it->first))
+                    it = d.watched.erase(it); // logged out, or steered again: neither
+                else if (bot->GetCachedZoneId() != it->second.first)
+                {
+                    ++d.left;
+                    it = d.watched.erase(it);
+                }
+                else if (WorldTimer::getMSTimeDiff(it->second.second, turnNowMs) >= TortoiseBots::Director::kWatchMs)
+                {
+                    ++d.stayed;
+                    it = d.watched.erase(it);
                 }
                 else
                     ++it;
@@ -4640,8 +4661,8 @@ void BotManager::UpdateBots(uint32_t diff)
             {
                 d.lineMs = turnNowMs ? turnNowMs : 1;
                 TB_LOG_BASIC("TortoiseBots: %s", TortoiseBots::Director::Line(d.lastDemand, d.lastHave, d.steered,
-                    d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size())).c_str());
-                d.steered = d.arrived = d.expired = 0;
+                    d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size()), d.left, d.stayed).c_str());
+                d.steered = d.arrived = d.expired = d.left = d.stayed = 0;
             }
         }
     }
