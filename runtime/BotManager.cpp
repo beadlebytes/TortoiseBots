@@ -24,6 +24,8 @@
 #include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/BotActionLog.h"
 #include "../ai/playerbot/TurnProfile.h"
+#include "WorldTurnPerf.h"
+#include "GridDefines.h"
 #include "ThinkPool.h"
 #include "NearTeleportLoopPolicy.h"
 #include "Transports/Transport.h"
@@ -254,6 +256,26 @@ struct RunFirstPerf
     uint32_t starvedServed = 0;
 };
 RunFirstPerf s_runFirstPerf;
+
+// T5.0, AiPlayerbot.BotPerfWorld (default 0; read once at the first pass, restart to change): the "BOTPERF world" line,
+// world (non-instanced map) bot turns by continent and MTCells band (WorldTurnPerf.h). Measurement only.
+bool BotPerfWorldOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("BotPerfWorld"))
+            if (entry.first == "AiPlayerbot.BotPerfWorld")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.BotPerfWorld", "0");
+        bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: BOTPERF world line (AiPlayerbot.BotPerfWorld): %s", read ? "on" : "off");
+        return read;
+    }();
+    return on;
+}
+TortoiseBots::WorldTurnPerf::Window s_worldPerf;
 } // namespace
 
 // T4.0, the parallel-turns audit (T4ParallelAudit.h). AiPlayerbot.ParallelInstanceTurns (default 0) is read once, at
@@ -3414,6 +3436,22 @@ void BotManager::UpdateBots(uint32_t diff)
                 perf.anyGuidLow = guidLow;
             }
         }
+        // T5.0 (AiPlayerbot.BotPerfWorld): a bot on a world map, by continent and the core's MTCells band, counted every
+        // pass (Map::UpdateActiveCellsCallback's maths, WorldTurnPerf.h).
+        // ComputeCellPair's y_coord is the row the core bands by (its CellPair takes the world x there).
+        uint32_t worldKey = 0;
+        if (BotPerfWorldOn() && poolBot && poolBot->IsInWorld())
+        {
+            Map* const worldMap = poolBot->FindMap();
+            if (worldMap && !worldMap->Instanceable())
+            {
+                CellPair const cell = MaNGOS::ComputeCellPair(poolBot->GetPositionX(), poolBot->GetPositionY());
+                worldKey = TortoiseBots::WorldTurnPerf::PackKey(worldMap->GetId(),
+                    TortoiseBots::WorldTurnPerf::MtCellsBand(cell.y_coord,
+                        sWorld.getConfig(CONFIG_UINT32_MTCELLS_SAFEDISTANCE), SIZE_OF_GRID_CELL));
+                ++s_worldPerf.botPasses;
+            }
+        }
         // `.bot make ... park` (BotParkPolicy.h): no AI turn until bound, except in a fight, dead or teleporting.
         if (!m_parked.empty())
         {
@@ -3443,6 +3481,7 @@ void BotManager::UpdateBots(uint32_t diff)
         {
             bool const nearNow = BotNearRealPlayer(poolBot, nearSq);
             m_dueTurns.push_back({guidLow, entry.turnDueMs, situation, nearYd > 0.0f && nearNow, nearNow, instanceKey});
+            m_dueTurns.back().worldKey = worldKey;
             if (t4On)
             {
                 m_dueTurns.back().t4Key = T4BatchKey(poolBot, poolAi);
@@ -3608,6 +3647,7 @@ void BotManager::UpdateBots(uint32_t diff)
             else if (lateMs >= kRunFirstStarveMs)
                 ++s_runFirstPerf.starvedServed;
         }
+        s_worldPerf.AddTurn(turn.worldKey, turnUs, lateMs); // T5.0: 0 (not a world turn, or off) adds nothing
         if (turn.instanceKey)
         {
             // BOTINST: this turn's whole cost, on the dungeon copy's account.
@@ -3873,6 +3913,12 @@ void BotManager::UpdateBots(uint32_t diff)
             static_cast<uint32_t>(m_perfNearUnservedSum / m_perfPassCount),
             m_perfUnservedLateMsMax,
             passiveBots, m_perfPassiveTurns, m_perfWakeRequests, cruisingBots);
+        // T5.0 (AiPlayerbot.BotPerfWorld): the world turns of the window; passShare is their share of the pass time.
+        if (BotPerfWorldOn())
+        {
+            TB_LOG_BASIC("TortoiseBots: %s", s_worldPerf.Line(m_perfPassCount, m_perfPassUsSum).c_str());
+            s_worldPerf.Reset();
+        }
         // T4.2: the phase lock's takes and waits since the last line (0 off ParallelInstanceTurns 2).
         if (ParallelInstanceTurnsMode() == 2)
             TB_LOG_BASIC("TortoiseBots: BOTPERF t4 phaseLockHits=%llu phaseLockWaitUs=%llu",
