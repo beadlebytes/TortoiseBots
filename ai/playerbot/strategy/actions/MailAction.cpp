@@ -91,19 +91,6 @@ TortoiseBots::GuildOrders::RelistMail MakeRelistMailView(Mail* mail, MasterPlaye
 
 std::map<std::string, MailProcessor*> MailAction::processors;
 
-// W-d: the processor map is static: filled once (startup prewarm, else the first "mail"), then only read.
-void MailAction::PrewarmProcessors()
-{
-    static std::once_flag s_once;  // T4: read-only (filled once under call_once, then only read)
-    std::call_once(s_once, []()
-    {
-        processors["?"] = &TellMailProcessor::instance;
-        processors["take"] = &TakeMailProcessor::instance;
-        processors["delete"] = &DeleteMailProcessor::instance;
-        processors["read"] = &ReadMailProcessor::instance;
-    });
-}
-
 class TellMailProcessor : public MailProcessor
 {
 public:
@@ -609,6 +596,19 @@ TellMailProcessor TellMailProcessor::instance;
 TakeMailProcessor TakeMailProcessor::instance;
 DeleteMailProcessor DeleteMailProcessor::instance;
 ReadMailProcessor ReadMailProcessor::instance;
+
+// W-d: the processor map is static: filled once (startup prewarm, else the first "mail"), then only read.
+void MailAction::PrewarmProcessors()
+{
+    static std::once_flag s_once;  // T4: read-only (filled once under call_once, then only read)
+    std::call_once(s_once, []()
+    {
+        processors["?"] = &TellMailProcessor::instance;
+        processors["take"] = &TakeMailProcessor::instance;
+        processors["delete"] = &DeleteMailProcessor::instance;
+        processors["read"] = &ReadMailProcessor::instance;
+    });
+}
 
 bool MailAction::Execute(Event& event)
 {
