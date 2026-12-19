@@ -1,0 +1,117 @@
+#pragma once
+
+// W-b, the serial-only action flag (T5 parallel world turns; planner, "Bot module - T5 parallel world bot turns",
+// class W-b). These actions call a global core registry: the group map and group writes, mail (send, take, delete:
+// the mail id generator and COD mail), guild and petition writes, the auction house, a quest reward (it may mail),
+// the homebind (a DB write) and pet creation (Map::Add). With AiPlayerbot.SerialOnlyActions = 1, one of them reached
+// inside a parallel phase does not run: the engine asks a serial turn for the bot (T4::RequestSerialTurn), keeps the
+// action queued and ends the turn's walk, so the serial turn runs it. One table, not per-site locks.
+//
+// tools/test_serial_only_actions.py keeps the table true: every action class whose source calls a listed core
+// handler (its own body or a base class's) must have its name here. Names the scan cannot see (MailAction reaches
+// the mail handlers through its processors) are listed by hand.
+//
+// Plain C++ (tools/test_serial_only_actions.cpp); the engine hook is Engine.cpp, the count line BotHostAdapter.cpp.
+
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace ai
+{
+namespace SerialOnly
+{
+
+// Action names (Action::getName), by the core registry they reach.
+inline char const* const* Names(std::size_t& count)
+{
+    static char const* const names[] = {
+        // group: invite, accept, leave, disband, uninvite, leader, raid convert (m_GroupMap, the group id generator)
+        "accept invitation", "invite", "invite nearby", "invite guild", "join", "leave", "leave far away",
+        "uninvite", "give leader", "leader", "lfg", "party command", "repop",
+        // guild and petitions (Guild::members, the guild id generator)
+        "guild accept", "guild demote", "guild invite", "guild join", "guild leader", "guild leave", "guild promote",
+        "guild remove", "buy petition", "petition offer", "petition offer nearby", "petition sign", "turn in petition",
+        // mail (the mail id generator; COD and returns send mail)
+        "sendmail", "check mail", "mail", "auto learn spell", "debug",
+        // auction house (mAitems)
+        "ah", "ah bid", "ah cancel", "guild order buy",
+        // quest reward (a reward that does not fit is mailed)
+        "reward", "talk to quest giver",
+        // homebind (the bind spell's DB write)
+        "home",
+        // pet create (Map::Add of the tamed pet)
+        "tame",
+    };
+    count = sizeof(names) / sizeof(names[0]);
+    return names;
+}
+
+// The table's own pointer for a listed name (static storage: safe to keep), or nullptr.
+inline char const* Find(std::string const& name)
+{
+    std::size_t count = 0;
+    char const* const* names = Names(count);
+    for (std::size_t i = 0; i < count; ++i)
+        if (name == names[i])
+            return names[i];
+    return nullptr;
+}
+
+// The deferrals by action since the last line. Any thread; the lock is a leaf.
+struct Stats
+{
+    std::mutex lock;
+    std::unordered_map<std::string, std::uint64_t> byAction;
+    std::uint64_t total = 0;
+};
+
+inline Stats& TheStats()
+{
+    static Stats stats;   // T4: locked (Stats::lock)
+    return stats;
+}
+
+inline void NoteDeferred(char const* name)
+{
+    Stats& s = TheStats();
+    std::lock_guard<std::mutex> guard(s.lock);
+    ++s.byAction[name ? name : "?"];
+    ++s.total;
+}
+
+// The window's total, and "BOTPERF serialDeferred total=<n> <action>=<n> ..." (most first; spaces in a name become
+// '_'), or "" when none; resets.
+inline std::pair<std::uint64_t, std::string> TakeWindow()
+{
+    Stats& s = TheStats();
+    std::vector<std::pair<std::string, std::uint64_t>> rows;
+    std::uint64_t total = 0;
+    {
+        std::lock_guard<std::mutex> guard(s.lock);
+        rows.assign(s.byAction.begin(), s.byAction.end());
+        total = s.total;
+        s.byAction.clear();
+        s.total = 0;
+    }
+    if (!total)
+        return {0, std::string()};
+    std::sort(rows.begin(), rows.end(), [](auto const& a, auto const& b)
+        { return a.second != b.second ? a.second > b.second : a.first < b.first; });
+    std::string line = "BOTPERF serialDeferred total=" + std::to_string(total);
+    for (auto const& row : rows)
+    {
+        std::string name = row.first;
+        std::replace(name.begin(), name.end(), ' ', '_');
+        line += " " + name + "=" + std::to_string(row.second);
+    }
+    return {total, line};
+}
+
+} // namespace SerialOnly
+} // namespace ai

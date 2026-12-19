@@ -4273,6 +4273,14 @@ AiPlayerbot.TargetWorldTickMs = 100
 # serially after the phase.
 # AiPlayerbot.ParallelInstanceTurns = 0
 
+# W-b, the serial-only action flag (T5; default 0, read at the first use). 1: an action that calls a global core
+# registry (group invite, accept, leave and leader; guild and petitions; mail; the auction house; a quest reward;
+# the homebind; taming: the table in ai/playerbot/strategy/SerialOnlyActions.h) reached inside a parallel phase does
+# not run there: the bot's next turn is asked to be serial ("T4 serial turn asked: <action>") and the action stays
+# queued for it. Counted on the BOTPERF host line (serialDeferred=) and, when any, one "BOTPERF serialDeferred
+# total=<n> <action>=<n> ..." line. No effect outside a parallel phase.
+# AiPlayerbot.SerialOnlyActions = 0
+
 # T5.0 baseline, the "BOTPERF world" line (read at load; measurement only, no behaviour change).
 # 1: with each BOTPERF line, one "BOTPERF world" line: world (non-instanced map) bots live,
 # their turns, usPerTurn, usMax, their share of the pass time, lateness, turns per map and

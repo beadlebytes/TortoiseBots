@@ -12,6 +12,9 @@
 // #include "playerbot/PerformanceMonitor.h" // E2E green
 #include "playerbot/BotActionLog.h"
 #include "playerbot/ForceRebuffPolicy.h"
+#include "playerbot/RunTuningConfig.h"
+#include "playerbot/strategy/SerialOnlyActions.h"
+#include "runtime/T4ParallelAudit.h"
 #include "../../../runtime/ObservabilityEmitter.h"
 #include "../../../runtime/WhyTrace.h"
 
@@ -305,6 +308,36 @@ struct SlowTurnGuard
 };
 }
 
+namespace
+{
+// W-b (SerialOnlyActions.h): AiPlayerbot.SerialOnlyActions (default 0), read once at the first use.
+bool SerialOnlyActionsOn()
+{
+    static bool const on = []()
+    {
+        bool const v = TortoiseBots::RunTuningConfFlag("SerialOnlyActions") != 0;
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.SerialOnlyActions: %s (W-b: a serial-only action reached in "
+            "a parallel phase waits for a serial turn)", v ? "1" : "0");
+        return v;
+    }();
+    return on;
+}
+
+// W-b: the table's name when the action is serial-only and the turn is in a parallel phase; the bot's next turn is
+// then asked to be serial and the deferral counted. nullptr: run it here.
+char const* SerialOnlyDeferral(PlayerbotAI* ai, Action* action)
+{
+    if (!SerialOnlyActionsOn() || !TortoiseBots::T4::InParallelBotPhase() || !ai || !ai->GetBot())
+        return nullptr;
+    char const* const name = ai::SerialOnly::Find(action->getName());
+    if (!name)
+        return nullptr;
+    TortoiseBots::T4::RequestSerialTurn(ai->GetBot()->GetGUIDLow(), name);
+    ai::SerialOnly::NoteDeferred(name);
+    return name;
+}
+}
+
 bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
 {
     SlowTurnGuard const slowTurn(ai, depth == 0);
@@ -551,6 +584,15 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                     }
 // E2E green: pmo stub
 
+                    if (isPossible && relevance && SerialOnlyDeferral(ai, action))
+                    {
+                        // W-b: not a failure (no backoff, no alternatives). The action stays queued with its event,
+                        // the walk ends, and the serial turn the deferral asked for runs it.
+                        LogAction("A:%s - DEFERRED to a serial turn (serial-only) src=%s", action->getName().c_str(),
+                            event.getSource().c_str());
+                        PushAgain(actionNode, relevance, event);
+                        break;
+                    }
                     if (isPossible && relevance)
                     {
                         // E2E green: PerformanceMonitor stub
@@ -1177,7 +1219,9 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
             sLog.outString("TortoiseBots AI: Engine executing Action=%s Trigger=%s bot=%s",
             action->getName().c_str(), event.getSource().c_str(), ai->GetBot()->GetName());
         }
-        if (actionExecutionListeners.AllowExecution(action, event))
+        if (SerialOnlyDeferral(ai, action))
+            actionExecuted = false; // W-b: a direct run (ExecuteAction, DoSpecificAction) does not run it in the phase
+        else if (actionExecutionListeners.AllowExecution(action, event))
         {
             turnprof::ObjectScope profile(action, turnprof::KIND_ACTION);
             std::uint64_t const executeStartUs = slowturn::NowUs();
