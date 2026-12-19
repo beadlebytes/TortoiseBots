@@ -410,7 +410,10 @@ uint32_t TestAnchorZone()
     {
         AreaTableEntry const* const area = ai::WorldPosition(anchor.map, anchor.x, anchor.y, anchor.z).GetArea();
         s_anchorZone = area ? (area->ZoneId ? area->ZoneId : area->Id) : 0;
-        TB_LOG_BASIC("TortoiseBots: test anchor on: map=%u zone=%u x=%.1f y=%.1f z=%.1f", anchor.map, s_anchorZone,
+        // Cells: the anchor is no object on the map, so it keeps no cells active the way a real player does
+        // (CellUpdateReach); bots standing near it are players and keep their own (planner's condition 1, logged).
+        TB_LOG_BASIC("TortoiseBots: test anchor on: map=%u zone=%u x=%.1f y=%.1f z=%.1f (cells around the anchor not "
+            "counted: no pseudo-player; nearby bots keep their own cells active)", anchor.map, s_anchorZone,
             anchor.x, anchor.y, anchor.z);
         if (!s_anchorZone)
             s_anchorZone = 0xFFFFFFFFu; // no area there: logged once, no zone (no director demand)
