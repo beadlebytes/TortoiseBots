@@ -1466,6 +1466,9 @@ void RequestSerialTurn(uint32_t guidLow, const char* why)
 }
 } // namespace T4
 
+uint64_t TakeAmmoInitRuns();    // PlayerbotAI.cpp: BOTPERF t5 ammoInit=[ran=]
+uint64_t TakeAmmoThrownSkips(); // PlayerbotAI.cpp: BOTPERF t5 ammoInit=[thrownSkip=]
+
 namespace T5 {
 uint32_t WorldTurnsMode()
 {
@@ -6472,7 +6475,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     "reachP99=%u reachP999=%u reachMax=%.0f writes=%llu beyondR=%llu wouldPreloadGrids=%u "
                     "reprobes=%llu probes=%llu probeUs=%llu R=%.0f auditUs=%llu unsafeSites=%u unsafeHits=%llu "
                     "mode=%u preloads=%llu preloadUs=%llu par=[phases=%llu batches=%llu cut=%llu turnCut=%llu turns=%llu wallUs=%llu "
-                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu refusedBy=[%s] tileAsks=%llu relocs=[%s] ackTwice=%llu",
+                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu refusedBy=[%s] tileAsks=%llu relocs=[%s] ackTwice=%llu ammoInit=[ran=%llu,thrownSkip=%llu]",
                     static_cast<unsigned long long>(p.passes), static_cast<unsigned long long>(total),
                     pct(p.sum.p1), pct(p.sum.p2), pct(p.sum.p3),
                     p.passes ? static_cast<double>(p.sum.p1Batches) / p.passes : 0.0,
@@ -6502,7 +6505,9 @@ void BotManager::UpdateBots(uint32_t diff)
                     T5::TakeRefusedBy().c_str(),
                     static_cast<unsigned long long>(T5::TileAsks().exchange(0, std::memory_order_relaxed)),
                     relocs.c_str(),
-                    static_cast<unsigned long long>(T5::s_ackDeferredTwice.exchange(0, std::memory_order_relaxed)));
+                    static_cast<unsigned long long>(T5::s_ackDeferredTwice.exchange(0, std::memory_order_relaxed)),
+                    static_cast<unsigned long long>(TakeAmmoInitRuns()),
+                    static_cast<unsigned long long>(TakeAmmoThrownSkips()));
             }
             s_t5Perf = T5Perf{};
             s_t5Perf.lineMs = lineNowMs ? lineNowMs : 1;

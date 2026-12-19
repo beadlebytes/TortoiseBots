@@ -106,7 +106,17 @@ void NoteAmmoInit(uint32 guidLow, uint32 nowMs)
     std::lock_guard<std::mutex> guard(s_ammoInitLock);
     s_ammoInitAtMs[guidLow] = nowMs;
 }
+
+// BOTPERF t5 ammoInit=[ran=,thrownSkip=]: per bot at most once a minute each, cleared per line.
+std::atomic<uint64_t> s_ammoInitRuns{0};
+std::atomic<uint64_t> s_ammoThrownSkips{0};
 } // namespace
+
+namespace TortoiseBots
+{
+uint64_t TakeAmmoInitRuns() { return s_ammoInitRuns.exchange(0, std::memory_order_relaxed); }
+uint64_t TakeAmmoThrownSkips() { return s_ammoThrownSkips.exchange(0, std::memory_order_relaxed); }
+}
 #include "strategy/actions/LogLevelAction.h"
 #include "strategy/actions/EmoteAction.h"
 #include "strategy/values/LastSpellCastValue.h"
@@ -986,7 +996,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
                     }
                 }
             }
-            else if (AmmoSubclassFor(bot))
+            else if (uint32 const ammoSub = AmmoSubclassFor(bot))
             {
                 // W2b (coder 2's triage): InitAmmo returns at once for a bot whose ranged slot is empty or takes no
                 // ammo (AmmoSubclassFor 0), which asked a serial turn every turn; one that would act runs at most
@@ -995,12 +1005,25 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
                 uint32 const nowMs = WorldTimer::getMSTime();
                 if (AmmoInitDue(bot->GetGUIDLow(), nowMs))
                 {
-                    static uint16_t profInitSlot = 0;
-                    ai::turnprof::SectionScope profInit(profInitSlot, "upkeep ammo init");
-                    if (!ai::SerialOnly::DeferInPhase(bot->GetGUIDLow(), "ammo init")) // W-b, as above
+                    // R147 soak (246-296 "ammo init" asks a minute, climbing as bots level): a rogue or warrior
+                    // with a thrown weapon equipped never has PLAYER_AMMO_ID set (thrown takes no ammo), so it came
+                    // here every minute, and InitAmmo only calls InitThrown, which returns at once when the ranged
+                    // slot already holds a thrown weapon (PlayerbotFactory.cpp InitThrown). Nothing to do: no ask.
+                    if (ammoSub == ITEM_SUBCLASS_THROWN)
                     {
                         NoteAmmoInit(bot->GetGUIDLow(), nowMs);
-                        PlayerbotFactory(bot, bot->GetLevel(), 0).InitAmmo();
+                        s_ammoThrownSkips.fetch_add(1, std::memory_order_relaxed);
+                    }
+                    else
+                    {
+                        static uint16_t profInitSlot = 0;
+                        ai::turnprof::SectionScope profInit(profInitSlot, "upkeep ammo init");
+                        if (!ai::SerialOnly::DeferInPhase(bot->GetGUIDLow(), "ammo init")) // W-b, as above
+                        {
+                            NoteAmmoInit(bot->GetGUIDLow(), nowMs);
+                            s_ammoInitRuns.fetch_add(1, std::memory_order_relaxed);
+                            PlayerbotFactory(bot, bot->GetLevel(), 0).InitAmmo();
+                        }
                     }
                 }
             }
