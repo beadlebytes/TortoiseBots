@@ -22,8 +22,12 @@
 // pi-lens-ignore: clang:pp_file_not_found
 #include "Player.h"
 
+#include "T4ParallelAudit.h"
+#include "../host/ModuleLog.h"
+
 #include <ctime>
 #include <chrono>
+#include <set>
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
@@ -421,51 +425,45 @@ std::string FormatAccessLine(uint32_t guildId, uint32_t askerGuidLow)
     return out.str();
 }
 
-uint32_t GuildBankTabCount(uint32_t guildId)
+namespace
+{
+using BankStock = std::unordered_map<uint32_t, uint32_t>;
+using BankClock = std::chrono::steady_clock;
+
+// The guild bank caches: tab count and stock per guild, with when each was read. Every find and insert is under
+// `lock` (a leaf lock: no other lock is taken under it, the DB reads happen outside it). Written by the world thread
+// (WarmBankCaches, and a serial turn's own read), read by turns on any runner.
+struct BankCache
+{
+    std::mutex lock;
+    std::unordered_map<uint32_t, std::pair<uint32_t, BankClock::time_point>> tabs;
+    std::unordered_map<uint32_t, std::pair<BankStock, BankClock::time_point>> stock;
+    std::set<uint32_t> missed;     // guilds a phase turn asked for with nothing cached
+    uint32_t phaseHits = 0;        // phase reads served from the cache
+    uint32_t phaseMisses = 0;      // phase reads with nothing cached (a serial turn asked)
+    uint32_t warmed = 0;           // guilds read by WarmBankCaches
+    uint32_t warmMs = 0;
+    uint32_t lineMs = 0;
+};
+
+BankCache& Bank()
+{
+    static BankCache cache; // T4: locked: a struct, its maps under cache.lock
+    return cache;
+}
+
+constexpr auto kBankTtl = std::chrono::seconds(30);
+constexpr auto kBankRefresh = std::chrono::seconds(20);
+
+uint32_t QueryBankTabCount(uint32_t guildId)
 {
     std::optional<std::vector<uint32_t>> tabMinRanks = BankTabMinRanks(guildId);
     return tabMinRanks ? uint32_t(tabMinRanks->size()) : 0;
 }
 
-bool GuildHasBank(uint32_t guildId)
+BankStock QueryBankStock(uint32_t guildId)
 {
-    if (!guildId)
-        return false;
-    static std::mutex lock;
-    // T4: locked: every find and insert under `lock` above
-    static std::unordered_map<uint32_t, std::pair<bool, std::chrono::steady_clock::time_point>> cache;
-    auto const now = std::chrono::steady_clock::now();
-    {
-        std::lock_guard<std::mutex> guard(lock);
-        auto it = cache.find(guildId);
-        if (it != cache.end() && now - it->second.second < std::chrono::seconds(30))
-            return it->second.first;
-    }
-    bool const has = GuildBankTabCount(guildId) > 0;
-    std::lock_guard<std::mutex> guard(lock);
-    cache[guildId] = { has, now };
-    return has;
-}
-
-uint32_t GuildBankItemCount(uint32_t guildId, uint32_t itemId)
-{
-    if (!guildId || !itemId)
-        return 0;
-    using Stock = std::unordered_map<uint32_t, uint32_t>;
-    static std::mutex lock;
-    // T4: locked: every find and insert under `lock` above
-    static std::unordered_map<uint32_t, std::pair<Stock, std::chrono::steady_clock::time_point>> cache;
-    auto const now = std::chrono::steady_clock::now();
-    {
-        std::lock_guard<std::mutex> guard(lock);
-        auto it = cache.find(guildId);
-        if (it != cache.end() && now - it->second.second < std::chrono::seconds(30))
-        {
-            auto found = it->second.first.find(itemId);
-            return found == it->second.first.end() ? 0 : found->second;
-        }
-    }
-    Stock stock;
+    BankStock stock;
     std::unique_ptr<QueryResult> result(CharacterDatabase.PQuery(
         "SELECT `item_template`, SUM(`count`) FROM `guild_bank` "
         "WHERE `guildid` = '%u' AND `isInferno` = '0' GROUP BY `item_template`", guildId));
@@ -477,11 +475,167 @@ uint32_t GuildBankItemCount(uint32_t guildId, uint32_t itemId)
             stock[fields[0].GetUInt32()] = fields[1].GetUInt32();
         } while (result->NextRow());
     }
+    return stock;
+}
+
+// A phase turn found nothing cached: the guild is warmed by the next WarmBankCaches, and the bot's next turn runs in
+// the serial rest (T4s S-b), where the read is allowed. Called with cache.lock NOT held.
+void NotePhaseMiss(uint32_t guildId, char const* why)
+{
+    {
+        BankCache& cache = Bank();
+        std::lock_guard<std::mutex> guard(cache.lock);
+        cache.missed.insert(guildId);
+        ++cache.phaseMisses;
+    }
+    if (uint32_t const guidLow = T4::PhaseBot().guidLow)
+        T4::RequestSerialTurn(guidLow, why);
+}
+} // namespace
+
+uint32_t GuildBankTabCount(uint32_t guildId)
+{
+    if (!guildId)
+        return 0;
+    BankCache& cache = Bank();
+    if (T4::InParallelBotPhase())
+    {
+        {
+            std::lock_guard<std::mutex> guard(cache.lock);
+            auto it = cache.tabs.find(guildId);
+            if (it != cache.tabs.end())
+            {
+                ++cache.phaseHits;
+                return it->second.first;
+            }
+        }
+        NotePhaseMiss(guildId, "guild bank tabs");
+        return 0;
+    }
+    uint32_t const tabs = QueryBankTabCount(guildId);
+    std::lock_guard<std::mutex> guard(cache.lock);
+    cache.tabs[guildId] = { tabs, BankClock::now() };
+    return tabs;
+}
+
+bool GuildHasBank(uint32_t guildId)
+{
+    if (!guildId)
+        return false;
+    BankCache& cache = Bank();
+    bool const inPhase = T4::InParallelBotPhase();
+    auto const now = BankClock::now();
+    {
+        std::lock_guard<std::mutex> guard(cache.lock);
+        auto it = cache.tabs.find(guildId);
+        // In the phase any cached count serves (WarmBankCaches keeps it under 30 s for guilds with orders).
+        if (it != cache.tabs.end() && (inPhase || now - it->second.second < kBankTtl))
+        {
+            if (inPhase)
+                ++cache.phaseHits;
+            return it->second.first > 0;
+        }
+    }
+    if (inPhase)
+    {
+        NotePhaseMiss(guildId, "guild bank tabs");
+        return false;
+    }
+    uint32_t const tabs = QueryBankTabCount(guildId);
+    std::lock_guard<std::mutex> guard(cache.lock);
+    cache.tabs[guildId] = { tabs, now };
+    return tabs > 0;
+}
+
+uint32_t GuildBankItemCount(uint32_t guildId, uint32_t itemId)
+{
+    if (!guildId || !itemId)
+        return 0;
+    BankCache& cache = Bank();
+    bool const inPhase = T4::InParallelBotPhase();
+    auto const now = BankClock::now();
+    {
+        std::lock_guard<std::mutex> guard(cache.lock);
+        auto it = cache.stock.find(guildId);
+        if (it != cache.stock.end() && (inPhase || now - it->second.second < kBankTtl))
+        {
+            if (inPhase)
+                ++cache.phaseHits;
+            auto found = it->second.first.find(itemId);
+            return found == it->second.first.end() ? 0 : found->second;
+        }
+    }
+    if (inPhase)
+    {
+        NotePhaseMiss(guildId, "guild bank stock");
+        return 0;
+    }
+    BankStock stock = QueryBankStock(guildId);
     auto found = stock.find(itemId);
     uint32_t const count = found == stock.end() ? 0 : found->second;
-    std::lock_guard<std::mutex> guard(lock);
-    cache[guildId] = { std::move(stock), now };
+    std::lock_guard<std::mutex> guard(cache.lock);
+    cache.stock[guildId] = { std::move(stock), now };
     return count;
+}
+
+bool BankCacheWarmDue(uint32_t diff)
+{
+    BankCache& cache = Bank();
+    std::lock_guard<std::mutex> guard(cache.lock);
+    cache.warmMs += diff;
+    cache.lineMs += diff;
+    if (cache.warmMs < 5000)
+        return false;
+    cache.warmMs = 0;
+    return true;
+}
+
+void WarmBankCaches(std::set<uint32_t> const& activeGuilds)
+{
+    BankCache& cache = Bank();
+    auto const now = BankClock::now();
+    std::vector<uint32_t> due;
+    {
+        std::lock_guard<std::mutex> guard(cache.lock);
+        std::set<uint32_t> wanted = activeGuilds;
+        wanted.insert(cache.missed.begin(), cache.missed.end());
+        for (uint32_t guildId : wanted)
+        {
+            if (!guildId)
+                continue;
+            auto tabs = cache.tabs.find(guildId);
+            auto stock = cache.stock.find(guildId);
+            bool const stale = tabs == cache.tabs.end() || stock == cache.stock.end() ||
+                now - tabs->second.second >= kBankRefresh || now - stock->second.second >= kBankRefresh;
+            if (stale)
+                due.push_back(guildId);
+            if (due.size() >= 8)
+                break;
+        }
+    }
+    for (uint32_t guildId : due)
+    {
+        // The reads outside the lock (world thread; no turn runs now).
+        uint32_t const tabs = QueryBankTabCount(guildId);
+        BankStock stock = QueryBankStock(guildId);
+        std::lock_guard<std::mutex> guard(cache.lock);
+        cache.tabs[guildId] = { tabs, now };
+        cache.stock[guildId] = { std::move(stock), now };
+        cache.missed.erase(guildId);
+        ++cache.warmed;
+    }
+    std::lock_guard<std::mutex> guard(cache.lock);
+    if (cache.lineMs >= 60000)
+    {
+        cache.lineMs = 0;
+        if (cache.phaseHits || cache.phaseMisses)
+            TB_LOG_BASIC("TortoiseBots: guild bank cache: %u phase reads from the cache, %u phase misses (serial turn asked), "
+                "%u guild reads off the phase in the last minute (%u guilds cached)", cache.phaseHits, cache.phaseMisses,
+                cache.warmed, static_cast<uint32_t>(cache.tabs.size()));
+        cache.phaseHits = 0;
+        cache.phaseMisses = 0;
+        cache.warmed = 0;
+    }
 }
 
 } // namespace GuildOrders
