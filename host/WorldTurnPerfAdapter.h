@@ -1,0 +1,84 @@
+#pragma once
+// T5.0's zone sample (runtime/WorldTurnPerf.h, AiPlayerbot.BotPerfWorld): the core seams for the events inside a world
+// bot turn. Header only (no new .cpp for the build to find); Module.cpp registers both. Every hook returns at once
+// unless the calling thread is inside a world bot turn (WorldTurnPerf::InWorldTurn: the world thread, switch on).
+#include "ScriptObjects.h"
+#include "Player.h"
+#include "Creature.h"
+#include "Spell.h"
+#include "../runtime/WorldTurnPerf.h"
+#include "../runtime/BotManager.h"
+
+namespace TortoiseBots {
+
+// The window's event counts, written by the hooks on the world thread; BotManager reads and resets them with the line.
+struct WorldTurnEvents
+{
+    uint32_t kills = 0;
+    uint32_t addCreature = 0;
+    uint32_t addObject = 0;
+    uint32_t tpFar = 0;
+    uint32_t tpNearFar = 0;
+};
+
+inline WorldTurnEvents& WorldTurnEventCounts()
+{
+    static WorldTurnEvents events;
+    return events;
+}
+
+// Creature deaths whose killer is a bot (or a bot's pet), inside a world bot turn.
+class WorldTurnKillAdapter final : public UnitScript
+{
+public:
+    WorldTurnKillAdapter() : UnitScript("tortoisebots_world_turn_kills", { UNITHOOK_ON_UNIT_DEATH }) {}
+
+    void OnUnitDeath(Unit* unit, Unit* killer) override
+    {
+        if (!WorldTurnPerf::InWorldTurn() || !unit || !killer || !unit->ToCreature())
+            return;
+        Player* const owner = killer->GetCharmerOrOwnerPlayerOrPlayerItself();
+        if (owner && BotManager::Instance().IsBot(owner->GetObjectGuid()))
+            ++WorldTurnEventCounts().kills;
+    }
+};
+
+// Casts executed inside a world bot turn that add a creature or a game object to the Map (Map::Add's proxy), and
+// teleports started inside one: to another map, or on the same map past 533 yd.
+class WorldTurnCastAdapter final : public PlayerScript
+{
+public:
+    WorldTurnCastAdapter()
+        : PlayerScript("tortoisebots_world_turn_casts", { PLAYERHOOK_ON_SPELL_CAST, PLAYERHOOK_ON_BEFORE_TELEPORT }) {}
+
+    void OnSpellCast(Player* player, Spell* spell, bool /*skipCheck*/) override
+    {
+        if (!WorldTurnPerf::InWorldTurn() || !player || !spell || !spell->m_spellInfo)
+            return;
+        for (uint32 i = 0; i < MAX_EFFECT_INDEX; ++i)
+        {
+            uint32_t const add = WorldTurnPerf::MapAddOfEffect(spell->m_spellInfo->Effect[i]);
+            if (add == 1)
+                ++WorldTurnEventCounts().addCreature;
+            else if (add == 2)
+                ++WorldTurnEventCounts().addObject;
+        }
+    }
+
+    void OnBeforeTeleport(Player* player, uint32 mapId, float x, float y, float /*z*/, float /*orientation*/) override
+    {
+        if (!WorldTurnPerf::InWorldTurn() || !player)
+            return;
+        if (mapId != player->GetMapId())
+            ++WorldTurnEventCounts().tpFar;
+        else
+        {
+            float const dx = x - player->GetPositionX();
+            float const dy = y - player->GetPositionY();
+            if (dx * dx + dy * dy > WorldTurnPerf::kInteriorFarYd * WorldTurnPerf::kInteriorFarYd)
+                ++WorldTurnEventCounts().tpNearFar;
+        }
+    }
+};
+
+} // namespace TortoiseBots

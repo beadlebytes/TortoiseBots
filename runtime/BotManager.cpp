@@ -25,6 +25,7 @@
 #include "../ai/playerbot/BotActionLog.h"
 #include "../ai/playerbot/TurnProfile.h"
 #include "WorldTurnPerf.h"
+#include "../host/WorldTurnPerfAdapter.h"
 #include "GridDefines.h"
 #include "ThinkPool.h"
 #include "NearTeleportLoopPolicy.h"
@@ -276,6 +277,9 @@ bool BotPerfWorldOn()
     return on;
 }
 TortoiseBots::WorldTurnPerf::Window s_worldPerf;
+// ... and the zone sample, once a minute (planner, T5.2's zone variant): its window and when it was taken.
+TortoiseBots::WorldTurnPerf::ZoneWindow s_zoneWindow;
+uint32_t s_zoneSampleMs = 0;
 } // namespace
 
 // T4.0, the parallel-turns audit (T4ParallelAudit.h). AiPlayerbot.ParallelInstanceTurns (default 0) is read once, at
@@ -3374,6 +3378,26 @@ void BotManager::UpdateBots(uint32_t diff)
     bool const runAwake = PoolRunBotsAwakeOn();
     uint32_t passiveBots = 0;
     uint32_t cruisingBots = 0;
+    // T5.0's zone sample (AiPlayerbot.BotPerfWorld): once a minute the last minute's line goes out and every world bot
+    // of this pass is sampled again (its zone, its rings at 250 and 533 yd: WorldTurnPerf::RingAt).
+    bool const zoneSampleDue = BotPerfWorldOn() &&
+        (!s_zoneSampleMs || WorldTimer::getMSTimeDiff(s_zoneSampleMs, turnNowMs) >= 60000);
+    if (zoneSampleDue)
+    {
+        if (s_zoneSampleMs)
+        {
+            WorldTurnEvents& events = WorldTurnEventCounts();
+            s_zoneWindow.kills = events.kills;
+            s_zoneWindow.addCreature = events.addCreature;
+            s_zoneWindow.addObject = events.addObject;
+            s_zoneWindow.tpFar = events.tpFar;
+            s_zoneWindow.tpNearFar = events.tpNearFar;
+            TB_LOG_BASIC("TortoiseBots: %s", s_zoneWindow.Line().c_str());
+        }
+        WorldTurnEventCounts() = WorldTurnEvents();
+        s_zoneWindow.StartSample();
+        s_zoneSampleMs = turnNowMs ? turnNowMs : 1;
+    }
     m_dueTurns.clear();
     for (uint32_t guidLow : poolGuids)
     {
@@ -3452,6 +3476,33 @@ void BotManager::UpdateBots(uint32_t diff)
                         sWorld.getConfig(CONFIG_UINT32_MTCELLS_SAFEDISTANCE), SIZE_OF_GRID_CELL));
                 worldInstance = worldMap->GetInstanceId(); // the continent part (MapManager GetContinentInstanceId)
                 ++s_worldPerf.botPasses;
+                if (zoneSampleDue)
+                {
+                    namespace WTP = TortoiseBots::WorldTurnPerf;
+                    WTP::BotZone zone;
+                    zone.mapId = worldMap->GetId();
+                    zone.zone = poolBot->GetCachedZoneId();
+                    float const bx = poolBot->GetPositionX(), by = poolBot->GetPositionY(), bz = poolBot->GetPositionZ();
+                    TerrainInfo const* const terrain = worldMap->GetTerrain();
+                    // An unloaded point reads kUnloadedZone: the probe never loads terrain.
+                    auto probeAt = [&](float r)
+                    {
+                        return [&, r](int i) -> uint32_t
+                        {
+                            float const a = static_cast<float>(i) * 0.78539816f; // i * 45 degrees
+                            float const px = bx + r * std::cos(a), py = by + r * std::sin(a);
+                            if (!MaNGOS::IsValidMapCoord(px, py))
+                                return 0u; // off the map: an edge
+                            if (!terrain || !worldMap->IsLoaded(px, py))
+                                return WTP::kUnloadedZone;
+                            return terrain->GetZoneId(px, py, bz);
+                        };
+                    };
+                    zone.nearRing = WTP::RingAt(zone.zone, probeAt(WTP::kInteriorNearYd), s_zoneWindow.probes);
+                    zone.farRing = WTP::FarRingAt(zone.nearRing, zone.zone, probeAt(WTP::kInteriorFarYd),
+                        s_zoneWindow.probes);
+                    s_zoneWindow.AddBot(guidLow, zone);
+                }
             }
         }
         // `.bot make ... park` (BotParkPolicy.h): no AI turn until bound, except in a fight, dead or teleporting.
@@ -3666,6 +3717,25 @@ void BotManager::UpdateBots(uint32_t diff)
     auto serveTurn = [&](DueTurn const& turn)
     {
         uint64_t const turnStartUs = nowUs();
+        if (turn.worldKey)
+        {
+            // T5.0's zone sample: the turn's events (kills, Map adds, teleports) count while this flag is up, and a
+            // taxi the turn started counts here.
+            auto const found = m_bots.find(turn.guidLow);
+            ::Player* const before = found == m_bots.end() ? nullptr :
+                sObjectAccessor.FindPlayerNotInWorld(found->second.record.characterGuid);
+            bool const taxiBefore = before && before->IsTaxiFlying();
+            TortoiseBots::WorldTurnPerf::InWorldTurn() = true;
+            runTurn(turn);
+            TortoiseBots::WorldTurnPerf::InWorldTurn() = false;
+            ::Player* const after = found == m_bots.end() ? nullptr :
+                sObjectAccessor.FindPlayerNotInWorld(found->second.record.characterGuid);
+            if (!taxiBefore && after && after->IsTaxiFlying())
+                ++s_zoneWindow.taxi;
+            s_zoneWindow.AddTurn(turn.guidLow, TortoiseBots::WorldTurnPerf::KeyMap(turn.worldKey));
+            noteTurn(turn, static_cast<uint32_t>(nowUs() - turnStartUs));
+            return;
+        }
         runTurn(turn);
         noteTurn(turn, static_cast<uint32_t>(nowUs() - turnStartUs));
     };

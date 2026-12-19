@@ -36,6 +36,7 @@
 // pi-lens-ignore: clang:pp_file_not_found
 #include "CombatMonitorAdapter.h"
 #include "RangedShotAdapter.h"
+#include "WorldTurnPerfAdapter.h"
 
 namespace TortoiseBots {
 
@@ -71,6 +72,9 @@ void RegisterScripts()
     new CombatMonitorCastAdapter();
     // The wedged rescue's shot count (runtime/RangedShotLedger.h): the authoritative evidence a ranged bot fired.
     new RangedShotAdapter();
+    // T5.0's zone sample (AiPlayerbot.BotPerfWorld): kills, Map adds and teleports inside world bot turns.
+    new WorldTurnKillAdapter();
+    new WorldTurnCastAdapter();
 }
 
 } // namespace TortoiseBots
