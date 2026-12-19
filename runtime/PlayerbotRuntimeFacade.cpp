@@ -3,6 +3,7 @@
 // These functions translate behavior-facing queries to the native owners. They
 // do not own sessions, players, AI instances, or random-bot population.
 
+#include "LockWaitStats.h"
 #include "CommandedGroupQuery.h"
 #include "../ai/playerbot/RandomBotFacade.h"
 #include "runtime/BotActivityLease.h"
@@ -161,7 +162,7 @@ uint32 RandomBotFacade::GetValue(Player* bot, std::string type)
 
 uint32 RandomBotFacade::GetValue(uint32 guid, std::string type)
 {
-    std::lock_guard<std::mutex> lock(s_valuesMutex);
+    TortoiseBots::LockWait::Guard<std::mutex> lock(s_valuesMutex, TortoiseBots::LockWait::Values());
     auto it = s_values.find(ValueKey(guid, type));
     if (it == s_values.end())
         return 0;
@@ -172,7 +173,7 @@ uint32 RandomBotFacade::GetValue(uint32 guid, std::string type)
 
 int32 RandomBotFacade::GetValueValidTime(uint32 guid, std::string event)
 {
-    std::lock_guard<std::mutex> lock(s_valuesMutex);
+    TortoiseBots::LockWait::Guard<std::mutex> lock(s_valuesMutex, TortoiseBots::LockWait::Values());
     auto it = s_values.find(ValueKey(guid, event));
     if (it == s_values.end() || !it->second.expiresAt)
         return it == s_values.end() ? 0 : it->second.validIn;
@@ -182,7 +183,7 @@ int32 RandomBotFacade::GetValueValidTime(uint32 guid, std::string event)
 
 std::string RandomBotFacade::GetData(uint32 guid, std::string type)
 {
-    std::lock_guard<std::mutex> lock(s_valuesMutex);
+    TortoiseBots::LockWait::Guard<std::mutex> lock(s_valuesMutex, TortoiseBots::LockWait::Values());
     auto it = s_values.find(ValueKey(guid, type));
     if (it == s_values.end() || (it->second.expiresAt && time(nullptr) >= it->second.expiresAt))
         return {};
@@ -191,7 +192,7 @@ std::string RandomBotFacade::GetData(uint32 guid, std::string type)
 
 void RandomBotFacade::SetValue(uint32 guid, std::string type, uint32 value, std::string data, int32 validIn)
 {
-    std::lock_guard<std::mutex> lock(s_valuesMutex);
+    TortoiseBots::LockWait::Guard<std::mutex> lock(s_valuesMutex, TortoiseBots::LockWait::Values());
     time_t expiresAt = validIn > 0 ? time(nullptr) + validIn : 0;
     s_values[ValueKey(guid, type)] = StoredValue{value, std::move(data), validIn, expiresAt};
 }
@@ -237,7 +238,7 @@ uint32 RandomBotFacade::GetTradeDiscount(Player* bot, Player* master)
     if (!bot || !master)
         return 0;
 
-    std::lock_guard<std::mutex> lock(s_valuesMutex);
+    TortoiseBots::LockWait::Guard<std::mutex> lock(s_valuesMutex, TortoiseBots::LockWait::Values());
     auto it = s_tradeDiscounts.find(TradeKey(bot->GetObjectGuid(), master->GetObjectGuid()));
     return it == s_tradeDiscounts.end() ? 0 : it->second;
 }
@@ -247,7 +248,7 @@ void RandomBotFacade::SetTradeDiscount(Player* bot, Player* master, uint32 value
     if (!bot || !master)
         return;
 
-    std::lock_guard<std::mutex> lock(s_valuesMutex);
+    TortoiseBots::LockWait::Guard<std::mutex> lock(s_valuesMutex, TortoiseBots::LockWait::Values());
     s_tradeDiscounts[TradeKey(bot->GetObjectGuid(), master->GetObjectGuid())] = value;
 }
 
