@@ -1563,6 +1563,13 @@ namespace
     }
 }
 
+// Not inlined while WposCopyOneCount exists: its _ReturnAddress must name the reading call site, not that site's
+// caller (review of 5204faf18).
+#ifdef _MSC_VER
+__declspec(noinline)
+#else
+__attribute__((noinline))
+#endif
 bool WorldPosition::loadMapAndVMap(uint32 mapId, uint32 instanceId, int x, int y)
 {
     if (WposCopyOneCountOn())
