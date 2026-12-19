@@ -236,6 +236,14 @@ inline RouteHold& RouteHolds()
     static RouteHold holds; // T4: locked (atomics; a magic static, no body)
     return holds;
 }
+
+// W2b: navmesh tile loads a world turn asked a serial turn for (mode 2) or would have (mode 1), for BOTPERF t5
+// tileAsks= (WorldPosition::loadMapAndVMap).
+inline std::atomic<std::uint64_t>& TileAsks()
+{
+    static std::atomic<std::uint64_t> asks{0}; // T4: locked (an atomic; a magic static, no body)
+    return asks;
+}
 bool AllowTaxi(::Player* player);
 
 } // namespace T5

@@ -1310,6 +1310,8 @@ public:
     }
     // "newest>older>oldest", "-" for none.
     std::string LastActionNames() const;
+    // The newest of them (the one running now, inside an Execute), "-" for none. W2b: the T5 lines' "last action".
+    std::string LastActionName() const;
     // H-mover diag (UnstuckTrip row): the outcomes of "move to travel target", "choose travel target" and "attack
     // anything" over the last 15 minutes (Engine notes them; this bot's own turn only).
     TortoiseBots::RecentOutcomes const& RecentMoverOutcomes() const { return m_recentOutcomes; }

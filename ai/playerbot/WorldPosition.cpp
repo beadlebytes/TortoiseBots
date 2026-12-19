@@ -1,5 +1,6 @@
 #include "WorldPosition.h"
 #include "runtime/T4ParallelAudit.h"
+#include "runtime/T5Audit.h"
 #include "GuidPosition.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/TravelMgr.h"
@@ -1607,6 +1608,18 @@ bool WorldPosition::loadMapAndVMap(uint32 mapId, uint32 instanceId, int x, int y
 
     if (sTravelMgr.IsBadMmap(mapId, x, y))
         return false;
+
+    // T5-W W2b: a world turn does not load a navmesh tile: MMapManager::loadMap adds it to the map's dtNavMesh while
+    // the other runners' path queries read it. In a world phase (ParallelWorldTurns 2) the turn asks for its bot's
+    // next turn in the serial rest and goes on without the tile (its path this turn may fail or come up short; the
+    // serial turn loads it); observe-only (1) counts the ask and loads it here as before.
+    if (TortoiseBots::T4::PhaseBot().tier &&
+        (TortoiseBots::T4::InParallelBotPhase() || TortoiseBots::T4::ObservingPhase()))
+    {
+        TortoiseBots::T5::TileAsks().fetch_add(1, std::memory_order_relaxed);
+        if (TortoiseBots::T4::DeferToSerialTurn(TortoiseBots::T4::PhaseBot().guidLow, "navmesh tile load"))
+            return false;
+    }
 
     bool isLoaded = false;
 

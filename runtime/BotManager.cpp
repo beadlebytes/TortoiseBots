@@ -1478,18 +1478,19 @@ T4::BotInPhase const* WorldTurnBotOf(::Player* player, char const* otherSite)
 std::mutex s_refusedByLock;
 std::map<std::string, uint64_t> s_refusedBy; // T4: locked (s_refusedByLock)
 
+// W2b: the turn's own teleports as AllowTeleport judged them (the runner's thread; runTurn clears it before the turn and
+// reads it after): 0 none, 1 every one allowed in the batch (inside R, into a loaded box), 2 one it would refuse.
+thread_local uint8_t t_turnTeleport = 0;
+
 void NoteRefusal(::Player* player, char const* why)
 {
     if (!T4::InParallelBotPhase() && !T4::ObservingPhase())
         return;
+    // W2b: the action running now (PlayerbotAI's executed-action ring), not Engine::GetLastAction (the action log's
+    // text, which also arms the log for the bot).
     std::string action = "-";
     if (::PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(player))
-        if (ai->GetCurrentEngine())
-        {
-            std::string const last = ai->GetCurrentEngine()->GetLastAction();
-            if (!last.empty())
-                action = last;
-        }
+        action = ai->LastActionName();
     std::string key = std::string(why) + ":" + action;
     std::replace(key.begin(), key.end(), ' ', '_');
     std::lock_guard<std::mutex> lock(s_refusedByLock);
@@ -1534,6 +1535,7 @@ bool AllowTeleport(::Player* player, uint32_t mapId, float x, float y)
     }
     if (why)
         NoteRefusal(player, why);
+    t_turnTeleport = std::max<uint8_t>(t_turnTeleport, why ? 2 : 1);
     return !why || !T4::DeferToSerialTurn(bot->guidLow, why);
 }
 
@@ -2588,6 +2590,22 @@ bool BotManager::RelocateStrandedBot(::Player* bot)
     return TeleportMisplacedBot(bot, areaLevel, "stranded bot");
 }
 
+// W2b: bots whose lowbie-home step waited for a serial turn (SendStrandedLowbieHome), run by updateOneBot off the phase.
+std::mutex s_lowbieHomeLock;
+std::unordered_set<uint32_t> s_lowbieHomeAsked; // T4: locked (s_lowbieHomeLock)
+std::atomic<bool> s_lowbieHomePending{false};
+
+bool TakeLowbieHomeAsk(uint32_t guidLow)
+{
+    if (!s_lowbieHomePending.load(std::memory_order_relaxed))
+        return false;
+    std::lock_guard<std::mutex> guard(s_lowbieHomeLock);
+    bool const taken = s_lowbieHomeAsked.erase(guidLow) != 0;
+    if (s_lowbieHomeAsked.empty())
+        s_lowbieHomePending.store(false, std::memory_order_relaxed);
+    return taken;
+}
+
 bool BotManager::SendStrandedLowbieHome(::Player* bot)
 {
     T4_GUARD_SERIAL("call BotManager::SendStrandedLowbieHome");
@@ -2623,6 +2641,17 @@ bool BotManager::SendStrandedLowbieHome(::Player* bot)
     if (!ai::ShouldSendLowbieHome(bot->GetLevel(), true, areaLevel, homeLevel))
         return false;
 
+    // W2b (coder 2's triage): the group leave below and the teleport are the world thread's: in a world phase the bot
+    // waits for its serial turn, which runs this again (updateOneBot); before the leave, so a refusal cannot leave a
+    // bot out of its group and still in place. Observe-only (mode 1) counts the ask and goes on.
+    if (T4::DeferToSerialTurn(bot->GetGUIDLow(), "lowbie home"))
+    {
+        std::lock_guard<std::mutex> guard(s_lowbieHomeLock);
+        s_lowbieHomeAsked.insert(bot->GetGUIDLow());
+        s_lowbieHomePending.store(true, std::memory_order_relaxed);
+        return false;
+    }
+
     // A rescue, not a hearth: TeleportToHomebind without the hearthstone
     // cooldown, like LongStuckFallbackTeleport. Leave a bot-only group first
     // so the moved bot is not pulled back (mirrors TeleportMisplacedBot).
@@ -2633,7 +2662,9 @@ bool BotManager::SendStrandedLowbieHome(::Player* bot)
     }
     if (!bot->TeleportToHomebind(0, false))
     {
-        sLog.outError("TortoiseBots: lowbie-home teleport failed for bot %s, retaining position", bot->GetName());
+        // W2b: a refusal by the teleport gate (a world phase) is not a failure; the deferral above makes it rare.
+        if (!T4::InParallelBotPhase())
+            sLog.outError("TortoiseBots: lowbie-home teleport failed for bot %s, retaining position", bot->GetName());
         return false;
     }
     bot->SaveToDB();
@@ -4677,6 +4708,11 @@ void BotManager::UpdateBots(uint32_t diff)
         if (entry.record.lifecycle != BotLifecycle::InWorld)
             return;
 
+        // W2b: a lowbie-home step deferred out of a world phase runs in this, its serial turn.
+        if (!T4::InParallelBotPhase() && TakeLowbieHomeAsk(guidLow))
+            if (::Player* const lowbie = sObjectAccessor.FindPlayer(entry.record.characterGuid))
+                SendStrandedLowbieHome(lowbie);
+
         // Next pool turn for every path below that returns before the AI runs
         // (teleport still pending, adapter not usable yet): retry at the cap.
         entry.turnDueMs = WorldTimer::getMSTime() + TurnMaxWaitMs(entry.turnSituation);
@@ -5731,6 +5767,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 });
         }
         T4::PhaseScope phase(inPhase, t5Turn && !inPool); // observe-only for a world turn off the pool (W1)
+        T5::t_turnTeleport = 0;
         updateOneBot(turn.guidLow);
         if (t4Turn)
             ++s_t4Perf.turns; // an atomic; a world turn's count is noteTurn's (world thread)
@@ -5745,14 +5782,10 @@ void BotManager::UpdateBots(uint32_t diff)
             // The last action is looked up only when a diff fires (wow's review: no per-turn cost for the line).
             auto report = [&](char const* what, bool shared)
             {
+                // W2b: the last action the turn executed (not the action log's text, which also armed the log).
                 std::string action = "-";
                 if (::PlayerbotAI* const afterAi = PlayerbotAIStorage::Instance().GetAI(after))
-                    if (afterAi->GetCurrentEngine())
-                    {
-                        std::string const last = afterAi->GetCurrentEngine()->GetLastAction();
-                        if (!last.empty())
-                            action = last;
-                    }
+                    action = afterAi->LastActionName();
                 T4::ReportUnsafe((std::string(what) + (shared && inPool ?
                     " during its turn (phase-wide diff: maybe another runner's), last action " :
                     " in its turn (diff), last action ") + action).c_str());
@@ -5768,8 +5801,12 @@ void BotManager::UpdateBots(uint32_t diff)
             else
             {
                 float const dx = after->GetPositionX() - inPhase.x, dy = after->GetPositionY() - inPhase.y;
+                // W2b: split by the gate's own verdict (AllowTeleport): inside R into a loaded box stays in its batch
+                // (safe by design at mode 2); one it would refuse waits for the serial turn there.
                 if (after->IsBeingTeleportedNear() || dx * dx + dy * dy > 30.0f * 30.0f)
-                    report("near teleport", false);
+                    report(t_turnTeleport == 1 ? "near teleport inside R into a loaded grid (batch-safe)" :
+                        t_turnTeleport == 2 ? "near teleport (would ask)" : "near teleport (no teleport hook: moved > 30 yd)",
+                        false);
                 if (!taxiBefore && after->IsTaxiFlying())
                     report("taxi", false);
                 for (int i = 0; i < gridsUnloaded; ++i)
@@ -5780,10 +5817,14 @@ void BotManager::UpdateBots(uint32_t diff)
                     }
             }
         }
-        if (!after || !after->IsInWorld())
-            T4::ReportUnsafe("left the world in its turn (diff)");
-        else if (after->IsBeingTeleportedFar() || after->GetMapId() != mapId || after->GetInstanceId() != instanceId)
+        // W2b: a far teleport takes the bot out of the world until its ack, so the W1 soak's 14 "left the world" lines
+        // were the same turns' far teleports (a battleground join; the W2 hook refuses those at mode 2). Left the
+        // world now means gone without one; a removal asked in a turn is queued (T4.2), so none is expected.
+        if (after && (after->IsBeingTeleportedFar() || (after->IsInWorld() &&
+            (after->GetMapId() != mapId || after->GetInstanceId() != instanceId))))
             T4::ReportUnsafe("far teleport in its turn (diff)");
+        else if (!after || !after->IsInWorld())
+            T4::ReportUnsafe("left the world in its turn (diff)");
         if (after)
         {
             Group const* const groupAfter = after->GetGroup();
@@ -6277,7 +6318,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     "reachP99=%u reachP999=%u reachMax=%.0f writes=%llu beyondR=%llu wouldPreloadGrids=%u "
                     "reprobes=%llu probes=%llu probeUs=%llu R=%.0f auditUs=%llu unsafeSites=%u unsafeHits=%llu "
                     "mode=%u preloads=%llu preloadUs=%llu par=[phases=%llu batches=%llu cut=%llu turnCut=%llu turns=%llu wallUs=%llu "
-                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu refusedBy=[%s]",
+                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu refusedBy=[%s] tileAsks=%llu",
                     static_cast<unsigned long long>(p.passes), static_cast<unsigned long long>(total),
                     pct(p.sum.p1), pct(p.sum.p2), pct(p.sum.p3),
                     p.passes ? static_cast<double>(p.sum.p1Batches) / p.passes : 0.0,
@@ -6304,7 +6345,8 @@ void BotManager::UpdateBots(uint32_t diff)
                     static_cast<unsigned long long>(T5::RouteHolds().searches.exchange(0, std::memory_order_relaxed)),
                     static_cast<unsigned long long>(T5::RouteHolds().us.exchange(0, std::memory_order_relaxed)),
                     static_cast<unsigned long long>(T5::RouteHolds().maxUs.exchange(0, std::memory_order_relaxed)),
-                    T5::TakeRefusedBy().c_str());
+                    T5::TakeRefusedBy().c_str(),
+                    static_cast<unsigned long long>(T5::TileAsks().exchange(0, std::memory_order_relaxed)));
             }
             s_t5Perf = T5Perf{};
             s_t5Perf.lineMs = lineNowMs ? lineNowMs : 1;

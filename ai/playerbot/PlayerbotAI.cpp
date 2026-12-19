@@ -26,6 +26,7 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <unordered_map>
 
 #include "playerbot/AiFactory.h"
 #include "playerbot/BotAreaTriggers.h"
@@ -61,6 +62,50 @@
 #include "Maps/GridNotifiersImpl.h"
 #include "Maps/CellImpl.h"
 #include "strategy/values/LastMovementValue.h"
+
+namespace
+{
+// W2b (coder 2's triage of the W1 soak: "ammo init" asked ~1.7k serial turns a minute): the ammo subclass
+// PlayerbotFactory::InitAmmo looks for, 0 = it returns at once (PlayerbotFactory.cpp InitAmmo: not a hunter, rogue
+// or warrior, an empty ranged slot, a hunter's thrown weapon, a wand).
+uint32 AmmoSubclassFor(Player* bot)
+{
+    if (bot->GetClass() != CLASS_HUNTER && bot->GetClass() != CLASS_ROGUE && bot->GetClass() != CLASS_WARRIOR)
+        return 0;
+    Item* const ranged = bot->GetItemByPos(INVENTORY_SLOT_BAG_0, EQUIPMENT_SLOT_RANGED);
+    if (!ranged)
+        return 0;
+    switch (ranged->GetProto()->SubClass)
+    {
+        case ITEM_SUBCLASS_WEAPON_GUN:
+            return ITEM_SUBCLASS_BULLET;
+        case ITEM_SUBCLASS_WEAPON_BOW:
+        case ITEM_SUBCLASS_WEAPON_CROSSBOW:
+            return ITEM_SUBCLASS_ARROW;
+        case ITEM_SUBCLASS_WEAPON_THROWN:
+            return bot->GetClass() != CLASS_HUNTER ? ITEM_SUBCLASS_THROWN : 0;
+        default:
+            return 0;
+    }
+}
+
+// The last InitAmmo run per bot (ms clock): once a minute at most. Any runner thread; a lock and a map.
+std::mutex s_ammoInitLock;
+std::unordered_map<uint32, uint32> s_ammoInitAtMs; // T4: locked (s_ammoInitLock)
+
+bool AmmoInitDue(uint32 guidLow, uint32 nowMs)
+{
+    std::lock_guard<std::mutex> guard(s_ammoInitLock);
+    auto const found = s_ammoInitAtMs.find(guidLow);
+    return found == s_ammoInitAtMs.end() || WorldTimer::getMSTimeDiff(found->second, nowMs) >= 60 * 1000;
+}
+
+void NoteAmmoInit(uint32 guidLow, uint32 nowMs)
+{
+    std::lock_guard<std::mutex> guard(s_ammoInitLock);
+    s_ammoInitAtMs[guidLow] = nowMs;
+}
+} // namespace
 #include "strategy/actions/LogLevelAction.h"
 #include "strategy/actions/EmoteAction.h"
 #include "strategy/values/LastSpellCastValue.h"
@@ -938,12 +983,23 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
                     }
                 }
             }
-            else
+            else if (AmmoSubclassFor(bot))
             {
-                static uint16_t profInitSlot = 0;
-                ai::turnprof::SectionScope profInit(profInitSlot, "upkeep ammo init");
-                if (!ai::SerialOnly::DeferInPhase(bot->GetGUIDLow(), "ammo init")) // W-b, as above
-                    PlayerbotFactory(bot, bot->GetLevel(), 0).InitAmmo();
+                // W2b (coder 2's triage): InitAmmo returns at once for a bot whose ranged slot is empty or takes no
+                // ammo (AmmoSubclassFor 0), which asked a serial turn every turn; one that would act runs at most
+                // once a minute (bags full, no ammo on the vendor list: it cannot resolve each turn). A deferred
+                // ask does not spend the minute, so the serial turn it asked for runs it.
+                uint32 const nowMs = WorldTimer::getMSTime();
+                if (AmmoInitDue(bot->GetGUIDLow(), nowMs))
+                {
+                    static uint16_t profInitSlot = 0;
+                    ai::turnprof::SectionScope profInit(profInitSlot, "upkeep ammo init");
+                    if (!ai::SerialOnly::DeferInPhase(bot->GetGUIDLow(), "ammo init")) // W-b, as above
+                    {
+                        NoteAmmoInit(bot->GetGUIDLow(), nowMs);
+                        PlayerbotFactory(bot, bot->GetLevel(), 0).InitAmmo();
+                    }
+                }
             }
         }
         }
@@ -1365,6 +1421,12 @@ void PlayerbotAI::SetCadenceBand(uint8 band)
             ResetAIInternalUpdateDelay();
     }
     m_cadBand = band;
+}
+
+std::string PlayerbotAI::LastActionName() const
+{
+    Action* const action = m_lastActions[(m_lastActionAt + 2) % 3];
+    return action ? action->getName() : "-";
 }
 
 std::string PlayerbotAI::LastActionNames() const
