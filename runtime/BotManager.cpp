@@ -1481,6 +1481,9 @@ std::map<std::string, uint64_t> s_refusedBy; // T4: locked (s_refusedByLock)
 // W2b: the turn's own teleports as AllowTeleport judged them (the runner's thread; runTurn clears it before the turn and
 // reads it after): 0 none, 1 every one allowed in the batch (inside R, into a loaded box), 2 one it would refuse.
 thread_local uint8_t t_turnTeleport = 0;
+// W2b (planner's follow-up): the turn acknowledged a near teleport asked before it (updateOneBot's headless ack: a spell
+// or an earlier turn's request); the move lands in this turn with no hook call in it.
+thread_local bool t_turnTeleportAck = false;
 
 void NoteRefusal(::Player* player, char const* why)
 {
@@ -4746,6 +4749,8 @@ void BotManager::UpdateBots(uint32_t diff)
                         player->GetPositionZ(), dest.x, dest.y, dest.z, WorldTimer::getMSTime()};
                 }
                 ai->HandleTeleportAck();
+                if (nearTeleport)
+                    T5::t_turnTeleportAck = true;
                 ++entry.teleportAcks;
                 if (player->IsBeingTeleportedNear())
                     ++entry.teleportAcksIgnored;
@@ -5768,6 +5773,7 @@ void BotManager::UpdateBots(uint32_t diff)
         }
         T4::PhaseScope phase(inPhase, t5Turn && !inPool); // observe-only for a world turn off the pool (W1)
         T5::t_turnTeleport = 0;
+        T5::t_turnTeleportAck = false;
         updateOneBot(turn.guidLow);
         if (t4Turn)
             ++s_t4Perf.turns; // an atomic; a world turn's count is noteTurn's (world thread)
@@ -5804,9 +5810,10 @@ void BotManager::UpdateBots(uint32_t diff)
                 // W2b: split by the gate's own verdict (AllowTeleport): inside R into a loaded box stays in its batch
                 // (safe by design at mode 2); one it would refuse waits for the serial turn there.
                 if (after->IsBeingTeleportedNear() || dx * dx + dy * dy > 30.0f * 30.0f)
-                    report(t_turnTeleport == 1 ? "near teleport inside R into a loaded grid (batch-safe)" :
-                        t_turnTeleport == 2 ? "near teleport (would ask)" : "near teleport (no teleport hook: moved > 30 yd)",
-                        false);
+                    report(T5::t_turnTeleport == 1 ? "near teleport inside R into a loaded grid (batch-safe)" :
+                        T5::t_turnTeleport == 2 ? "near teleport (would ask)" :
+                        T5::t_turnTeleportAck ? "near teleport (ack of a request made before the turn)" :
+                        "near teleport (no teleport hook: moved > 30 yd)", false);
                 if (!taxiBefore && after->IsTaxiFlying())
                     report("taxi", false);
                 for (int i = 0; i < gridsUnloaded; ++i)
