@@ -1625,6 +1625,9 @@ void RandomBotService::QueueOrderBots(uint32_t target, uint32_t perInterval, uin
     }
 }
 
+// BotManager.cpp (L-io): the logins a pool pass may start, from its per-interval cap.
+uint32_t LioPoolLoginBudget(uint32_t perInterval);
+
 void RandomBotService::MaintainOnlinePool()
 {
     if (!m_started || sWorld.IsShutdowning())
@@ -1652,7 +1655,8 @@ void RandomBotService::MaintainOnlinePool()
     if (online >= target || m_candidates.empty())
         return;
 
-    uint32 perInterval = sPlayerbotAIConfig.randomBotsMaxLoginsPerInterval;
+    // L-io (BotManager.cpp: AiPlayerbot.PoolLoginsInFlight, PoolLoginTickCeilingMs; both 0 = the cap as is).
+    uint32 perInterval = LioPoolLoginBudget(sPlayerbotAIConfig.randomBotsMaxLoginsPerInterval);
     if (!perInterval)
         return;
 

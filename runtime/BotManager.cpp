@@ -3003,6 +3003,144 @@ std::vector<OwnedCharacter> BotManager::GetOwnedCharacters(uint32_t ownerAccount
     return result;
 }
 
+// L-io: bulk login and logout throttle (WOW Desktop, 2026-12-19). R136 ramp: p95 tick 1952 ms at 2000 bots and 983 ms
+// at 1500, COREPROF results 492 ms (the login holders' callbacks run HandlePlayerLogin on the world thread); a 700-bot
+// logout burst (`.bot make remove` of a roster: one RemoveBot each, LogoutPlayer(save) inline) gave 4.3-8.9 s turns.
+// Three switches, all 0 = as before (FindConfigEntries + sConfig, read every 10 s):
+//   AiPlayerbot.LogoutsPerTick N: the first N removals of a world tick stop their session at once, as today; later ones
+//     are queued (Removing, no AI turn: UpdateBots serves InWorld only) and the post-update drain stops N a tick, in
+//     order. Never at shutdown.
+//   AiPlayerbot.PoolLoginsInFlight N: a pool pass starts logins only while fewer than N bots are PendingAdd (holder
+//     queued or loading), so the callbacks arrive spread instead of in one tick.
+//   AiPlayerbot.PoolLoginTickCeilingMs T: a pool pass starts no login when the last world tick took more than T ms.
+// The core's own per-tick budget for those callbacks is mangosd.conf AsyncQueriesTickTimeout (ms; the rest wait for
+// the next tick, in order). A line a minute while any is on: "L-io logouts ... | logins ...". World thread only.
+namespace {
+struct LioState
+{
+    uint32_t logoutsThisTick = 0;
+    uint32_t pendingAdd = 0;   // PendingAdd records at the last OnWorldUpdate
+    uint32_t lastDiffMs = 0;   // the last world tick's diff
+    uint32_t windowMs = 0;
+    uint32_t immediate = 0, deferred = 0, queueMax = 0;
+    uint32_t passes = 0, paused = 0, capped = 0, inFlightMax = 0, tickMsMax = 0;
+};
+
+LioState& Lio()
+{
+    // T4: world-thread (OnWorldUpdate, RemoveBot's serial path, the pool pass)
+    static LioState state;
+    return state;
+}
+
+uint32_t LioSwitch(char const* shortKey, char const* key, uint32_t& value, uint32_t& readAt, bool& logged)
+{
+    uint32_t const now = WorldTimer::getMSTime();
+    if (readAt && WorldTimer::getMSTimeDiff(readAt, now) < 10000)
+        return value;
+    readAt = now ? now : 1;
+    std::string text;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortKey))
+        if (entry.first == key)
+            text = entry.second;
+    if (text.empty())
+        text = sConfig.GetStringDefault(key, "0");
+    int const parsed = std::atoi(text.c_str());
+    uint32_t const next = parsed > 0 ? uint32_t(parsed) : 0;
+    if (!logged || next != value)
+        TB_LOG_BASIC("TortoiseBots: run switch %s = %u", key, next);
+    logged = true;
+    value = next;
+    return value;
+}
+
+uint32_t LogoutsPerTick()
+{
+    static uint32_t value = 0, readAt = 0;
+    static bool logged = false;
+    return LioSwitch("LogoutsPerTick", "AiPlayerbot.LogoutsPerTick", value, readAt, logged);
+}
+
+uint32_t PoolLoginsInFlight()
+{
+    static uint32_t value = 0, readAt = 0;
+    static bool logged = false;
+    return LioSwitch("PoolLoginsInFlight", "AiPlayerbot.PoolLoginsInFlight", value, readAt, logged);
+}
+
+uint32_t PoolLoginTickCeilingMs()
+{
+    static uint32_t value = 0, readAt = 0;
+    static bool logged = false;
+    return LioSwitch("PoolLoginTickCeilingMs", "AiPlayerbot.PoolLoginTickCeilingMs", value, readAt, logged);
+}
+
+// RemoveBot's serial path: true when this removal waits for the drain (the tick's budget is spent).
+bool LioDeferLogout()
+{
+    uint32_t const perTick = LogoutsPerTick();
+    if (!perTick || sWorld.IsShutdowning())
+        return false;
+    LioState& lio = Lio();
+    if (lio.logoutsThisTick < perTick)
+    {
+        ++lio.logoutsThisTick;
+        ++lio.immediate;
+        return false;
+    }
+    ++lio.deferred;
+    return true;
+}
+
+// OnWorldUpdate, at its start: a new tick's budget, and the minute line.
+void LioTick(uint32_t diff)
+{
+    LioState& lio = Lio();
+    lio.logoutsThisTick = 0;
+    lio.lastDiffMs = diff;
+    lio.tickMsMax = std::max(lio.tickMsMax, diff);
+    lio.windowMs += diff;
+    if (lio.windowMs < 60000)
+        return;
+    if (LogoutsPerTick() || PoolLoginsInFlight() || PoolLoginTickCeilingMs())
+        TB_LOG_BASIC("TortoiseBots: L-io logouts immediate=%u deferred=%u queueMax=%u | logins passes=%u paused=%u capped=%u inFlightMax=%u | tickMsMax=%u (%.0f s)",
+            lio.immediate, lio.deferred, lio.queueMax, lio.passes, lio.paused, lio.capped, lio.inFlightMax, lio.tickMsMax,
+            lio.windowMs / 1000.0);
+    uint32_t const keepTick = lio.logoutsThisTick, keepPending = lio.pendingAdd, keepDiff = lio.lastDiffMs;
+    lio = LioState();
+    lio.logoutsThisTick = keepTick;
+    lio.pendingAdd = keepPending;
+    lio.lastDiffMs = keepDiff;
+}
+} // namespace
+
+// RandomBotService::MaintainOnlinePool (declared there): the logins this pass may start, from its per-interval cap.
+uint32_t LioPoolLoginBudget(uint32_t perInterval)
+{
+    LioState& lio = Lio();
+    uint32_t const inFlightCap = PoolLoginsInFlight();
+    uint32_t const ceilingMs = PoolLoginTickCeilingMs();
+    if (!inFlightCap && !ceilingMs)
+        return perInterval;
+    ++lio.passes;
+    lio.inFlightMax = std::max(lio.inFlightMax, lio.pendingAdd);
+    if (ceilingMs && lio.lastDiffMs > ceilingMs)
+    {
+        ++lio.paused;
+        return 0;
+    }
+    if (inFlightCap)
+    {
+        uint32_t const room = inFlightCap > lio.pendingAdd ? inFlightCap - lio.pendingAdd : 0;
+        if (room < perInterval)
+        {
+            ++lio.capped;
+            return room;
+        }
+    }
+    return perInterval;
+}
+
 bool BotManager::RemoveBot(::ObjectGuid guid, bool save)
 {
     T4_GUARD_SERIAL("call BotManager::RemoveBot");
@@ -3048,6 +3186,33 @@ bool BotManager::RemoveBot(::ObjectGuid guid, bool save)
         }
         TB_LOG_DETAIL("TortoiseBots: RemoveBot %s deferred until AI update completes (Removing)",
             guid.GetString().c_str());
+        return true;
+    }
+
+    // L-io (AiPlayerbot.LogoutsPerTick): past this tick's budget the removal waits for the drain, like the reentrant
+    // case above (Removing now: no AI turn, the lease released, the pool sees it leaving).
+    if (LioDeferLogout())
+    {
+        rec.lifecycle = BotLifecycle::Removing;
+        sRandomBotFacade.MarkNativePlayersDirty();
+        BotActivityLeaseManager::Instance().Release(key, BotActivity::Grinding);
+        std::lock_guard<std::mutex> removalGuard(s_t4RemovalLock);
+        bool queued = false;
+        for (auto const& pending : m_pendingBotRemovals)
+            if (pending.characterGuid.GetCounter() == key)
+            {
+                queued = true;
+                break;
+            }
+        if (!queued)
+        {
+            PendingBotRemoval pending;
+            pending.characterGuid = guid;
+            pending.save = save;
+            m_pendingBotRemovals.push_back(pending);
+            Lio().queueMax = std::max(Lio().queueMax, uint32_t(m_pendingBotRemovals.size()));
+        }
+        TB_LOG_DETAIL("TortoiseBots: RemoveBot %s queued (AiPlayerbot.LogoutsPerTick)", guid.GetString().c_str());
         return true;
     }
 
@@ -4475,8 +4640,19 @@ void BotManager::UpdateBots(uint32_t diff)
     {
         std::vector<PendingBotRemoval> pending;
         pending.swap(m_pendingBotRemovals);
-        for (auto const& removal : pending)
-            RemoveBot(removal.characterGuid, removal.save);
+        // L-io (AiPlayerbot.LogoutsPerTick): only the tick's remaining budget is stopped; the rest go back to the
+        // front of the queue, in order (RemoveBot would queue each again, one scan each).
+        uint32_t const perTick = LogoutsPerTick();
+        size_t stop = pending.size();
+        if (perTick && !sWorld.IsShutdowning())
+        {
+            uint32_t const spent = Lio().logoutsThisTick;
+            stop = std::min<size_t>(stop, perTick > spent ? perTick - spent : 0);
+        }
+        for (size_t i = 0; i < stop; ++i)
+            RemoveBot(pending[i].characterGuid, pending[i].save);
+        if (stop < pending.size())
+            m_pendingBotRemovals.insert(m_pendingBotRemovals.begin(), pending.begin() + stop, pending.end());
     }
 
     // BOTPERF: module pass cost per world tick, one line per ~30 s of tick
@@ -4646,16 +4822,20 @@ void BotManager::OnWorldUpdate(uint32_t diff)
 {
     namespace HP = TortoiseBots::HostPerf; // "BOTPERF host": one scope timer per item
     NoteOwnerCacheMinute(diff);
+    LioTick(diff);
     { HP::Scope timer(HP::AltBot); AltBotService::Instance().Update(); }
     { HP::Scope timer(HP::Downtime); TortoiseBots::DowntimeService::Instance().Update(); }
     { HP::Scope timer(HP::PassingBuffs); TortoiseBots::PassingBuffsService::Instance().Update(diff); }
     std::optional<HP::Scope> botsLoopTimer(std::in_place, HP::BotsLoop);
     // Core owns Headless session lifecycle (queue, LoginPlayer dispatch, reclaim).
     // Module only tracks BotRecord and polls adapter state. No pending promotion.
+    uint32_t pendingAdd = 0; // L-io: logins in flight (AiPlayerbot.PoolLoginsInFlight)
     for (auto it = m_bots.begin(); it != m_bots.end(); )
     {
         BotEntry& entry = it->second;
         BotRecord& rec = entry.record;
+        if (rec.lifecycle == BotLifecycle::PendingAdd)
+            ++pendingAdd;
         ::Player* p = sObjectAccessor.FindPlayer(rec.characterGuid);
         HeadlessSessionState state = BotSessionAdapter::GetHeadlessSessionState(rec.characterGuid);
 
@@ -4785,6 +4965,7 @@ void BotManager::OnWorldUpdate(uint32_t diff)
         ++it;
     }
 
+    Lio().pendingAdd = pendingAdd;
     botsLoopTimer.reset();
     std::optional<HP::Scope> syncTimer(std::in_place, HP::SyncNative);
 

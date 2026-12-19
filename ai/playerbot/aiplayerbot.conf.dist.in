@@ -4646,6 +4646,17 @@ AiPlayerbot.WorldPvpSeek = 2
 # Intervals
 AiPlayerbot.RandomBotUpdateInterval = 500
 AiPlayerbot.RandomBotsMaxLoginsPerInterval = 30
+
+# L-io: bulk login and logout throttle. All 0 = as before. Lines at start: "run switch AiPlayerbot.<key> = N";
+# a line a minute while any is on: "L-io logouts immediate= deferred= queueMax= | logins passes= paused= capped=".
+# LogoutsPerTick N: the first N bot logouts of a world tick happen at once; later ones wait (no AI turn) and
+# go N a tick, in order (a `.bot make remove` of a whole roster no longer logs out in one tick). Not at shutdown.
+# PoolLoginsInFlight N: the pool starts a login only while fewer than N bot logins are still loading.
+# PoolLoginTickCeilingMs T: the pool starts no login after a world tick longer than T ms.
+# The core side: mangosd.conf AsyncQueriesTickTimeout (ms) caps the login callbacks run in one world tick.
+# AiPlayerbot.LogoutsPerTick = 0
+# AiPlayerbot.PoolLoginsInFlight = 0
+# AiPlayerbot.PoolLoginTickCeilingMs = 0
 #AiPlayerbot.MaxRandomBotInWorldTime = 21600
 # A pool bot below level 60 that earns no XP for this many minutes is
 # relogged (a relog clears whatever left it idle). 0 = off.
