@@ -92,8 +92,7 @@ static void TestTurnKinds()
     w.unclassed = 0;
     w.parkHolds = 40;
     std::string const line = w.Line(7);
-    std::cout << line << '
-';
+    std::cout << line << std::endl;
     CHECKC(line == "BOTPERF kinds turns=10 idlePct=60 combat=3 passive=0 run=1 travel=0 ordered=0 idle=6 other=0 "
         "unclassed=0 parkedBots=7 parkHolds=40");
     w.Reset();
