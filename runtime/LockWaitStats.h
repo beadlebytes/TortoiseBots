@@ -10,6 +10,14 @@
 namespace TortoiseBots {
 namespace LockWait {
 
+// This thread's waits on the counted locks (Values, Storage), summed: the T4 phase reads it around a batch to name the
+// slowest batch's own lock wait (the "T4 parallel:" line's lockWaitUs).
+inline uint64_t& ThreadWaitUs()
+{
+    thread_local uint64_t us = 0;
+    return us;
+}
+
 struct Stat
 {
     std::atomic<uint64_t> waits{ 0 };  // acquisitions that found the lock held
@@ -19,6 +27,7 @@ struct Stat
     {
         waits.fetch_add(1, std::memory_order_relaxed);
         waitUs.fetch_add(us, std::memory_order_relaxed);
+        ThreadWaitUs() += us;
     }
 };
 

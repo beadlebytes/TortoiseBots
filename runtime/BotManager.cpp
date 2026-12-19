@@ -84,6 +84,7 @@
 #include "MapNoAssert.h"
 #include "RunReleaseHold.h"
 #include "T4ParallelAudit.h"
+#include "LockWaitStats.h"
 #include "T4WorkerPool.h"
 #include "MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include "DeathRecapGlue.h"
@@ -423,9 +424,25 @@ struct T4ParallelPerf
     uint64_t wallUs = 0;     // the phases' wall time
     uint64_t busyUs = 0;     // the runners' time in batches, summed
     uint64_t maxBatchUs = 0; // the slowest batch
+    // ... and what it was: its map/instance (T4BatchKey), turns run, this runner's waits on the counted locks
+    // (LockWait::ThreadWaitUs) and the phase lock's waits by every runner while it ran (T4::PhaseLockWaitUs delta).
+    uint64_t maxBatchKey = 0;
+    uint32_t maxBatchTurns = 0;
+    uint64_t maxBatchLockUs = 0;
+    uint64_t maxBatchPhaseUs = 0;
     uint32_t lineMs = 0;
 };
 T4ParallelPerf s_t4Par;
+
+// One runner's slowest batch of a phase (written by that runner only).
+struct T4SlowBatch
+{
+    uint64_t us = 0;
+    uint64_t key = 0;
+    uint32_t turns = 0;
+    uint64_t lockUs = 0;
+    uint64_t phaseUs = 0;
+};
 
 // T4::MasterChangePending for a live bot (a group member that is no module bot counts as a real player).
 bool T4MasterPending(::Player* bot, PlayerbotAI* ai)
@@ -3867,11 +3884,15 @@ void BotManager::UpdateBots(uint32_t diff)
             std::vector<std::vector<PhaseTurn>> phaseTurns(runners);
             std::vector<uint64_t> busyUs(runners, 0);
             std::vector<uint64_t> maxBatchUs(runners, 0);
+            std::vector<T4SlowBatch> slowBatch(runners);
             uint64_t const phaseStartUs = nowUs();
             std::size_t const ran = pool.Run(batches.size(),
                 [&](unsigned slot, std::size_t batch)
                 {
                     uint64_t const batchStartUs = nowUs();
+                    uint64_t const lockStartUs = LockWait::ThreadWaitUs();
+                    uint64_t const phaseStartWaitUs = T4::PhaseLockWaitUs().load(std::memory_order_relaxed);
+                    uint32_t batchTurns = 0;
                     for (std::size_t const index : batches[batch])
                     {
                         // A bot with a teleport to acknowledge is left to the serial loop below (the ack path
@@ -3900,10 +3921,20 @@ void BotManager::UpdateBots(uint32_t diff)
                             throw;
                         }
                         phaseTurns[slot].push_back({index, static_cast<uint32_t>(nowUs() - turnStartUs)});
+                        ++batchTurns;
                     }
                     uint64_t const batchUs = nowUs() - batchStartUs;
                     busyUs[slot] += batchUs;
                     maxBatchUs[slot] = std::max(maxBatchUs[slot], batchUs);
+                    if (batchUs > slowBatch[slot].us && !batches[batch].empty())
+                    {
+                        T4SlowBatch& slow = slowBatch[slot];
+                        slow.us = batchUs;
+                        slow.key = m_dueTurns[batches[batch].front()].t4Key;
+                        slow.turns = batchTurns;
+                        slow.lockUs = LockWait::ThreadWaitUs() - lockStartUs;
+                        slow.phaseUs = T4::PhaseLockWaitUs().load(std::memory_order_relaxed) - phaseStartWaitUs;
+                    }
                 },
                 [&] { return !budgetActive || nowUs() - turnsStartUs < budgetUs; });
             uint64_t const wallUs = nowUs() - phaseStartUs;
@@ -3922,6 +3953,14 @@ void BotManager::UpdateBots(uint32_t diff)
             {
                 s_t4Par.busyUs += busyUs[slot];
                 s_t4Par.maxBatchUs = std::max(s_t4Par.maxBatchUs, maxBatchUs[slot]);
+                T4SlowBatch const& slow = slowBatch[slot];
+                if (slow.us && slow.us >= s_t4Par.maxBatchUs)
+                {
+                    s_t4Par.maxBatchKey = slow.key;
+                    s_t4Par.maxBatchTurns = slow.turns;
+                    s_t4Par.maxBatchLockUs = slow.lockUs;
+                    s_t4Par.maxBatchPhaseUs = slow.phaseUs;
+                }
             }
             s_t4Perf.batches += ran;
             if (ran < batches.size())
@@ -3991,12 +4030,17 @@ void BotManager::UpdateBots(uint32_t diff)
         {
             if (s_t4Par.lineMs)
                 sLog.outString("TortoiseBots: T4 parallel: %llu passes, %llu batches (%llu left by the budget), %llu turns; "
-                    "phase wall %llu us, runners busy %llu us (x%.2f on %u runners), slowest batch %llu us (last minute)",
+                    "phase wall %llu us, runners busy %llu us (x%.2f on %u runners), slowest batch %llu us (last minute); "
+                    "slowBatch=%llu key=%u/%u turns=%u lockWaitUs=%llu phaseWaitAllUs=%llu",
                     static_cast<unsigned long long>(s_t4Par.passes), static_cast<unsigned long long>(s_t4Par.batches),
                     static_cast<unsigned long long>(s_t4Par.cut), static_cast<unsigned long long>(s_t4Par.turns),
                     static_cast<unsigned long long>(s_t4Par.wallUs), static_cast<unsigned long long>(s_t4Par.busyUs),
                     s_t4Par.wallUs ? static_cast<double>(s_t4Par.busyUs) / static_cast<double>(s_t4Par.wallUs) : 0.0,
-                    ParallelInstanceThreads(), static_cast<unsigned long long>(s_t4Par.maxBatchUs));
+                    ParallelInstanceThreads(), static_cast<unsigned long long>(s_t4Par.maxBatchUs),
+                    static_cast<unsigned long long>(s_t4Par.maxBatchUs / 1000),
+                    static_cast<uint32_t>(s_t4Par.maxBatchKey >> 32), static_cast<uint32_t>(s_t4Par.maxBatchKey & 0xFFFFFFFFu),
+                    s_t4Par.maxBatchTurns, static_cast<unsigned long long>(s_t4Par.maxBatchLockUs),
+                    static_cast<unsigned long long>(s_t4Par.maxBatchPhaseUs));
             s_t4Par = T4ParallelPerf{};
             s_t4Par.lineMs = lineNowMs ? lineNowMs : 1;
         }

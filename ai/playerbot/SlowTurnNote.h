@@ -17,7 +17,7 @@ namespace ai
 {
 namespace slowturn
 {
-constexpr std::uint64_t kSlowTurnUs = 200000;
+constexpr std::uint64_t kSlowTurnUs = 50000; // 200000 before R134c: T4 batch outliers of 118-254 ms had no line
 constexpr std::uint64_t kSlowEndWalkUs = 50000;
 constexpr std::uint64_t kLineGapUs = 1000000;
 
