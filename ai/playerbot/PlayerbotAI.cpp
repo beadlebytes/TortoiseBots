@@ -36,6 +36,9 @@
 #include "../../runtime/AltBotService.h"
 #include "../../runtime/RunTrace.h"
 #include "RunTuningConfig.h"
+#include "runtime/Cadence.h"
+#include "runtime/HostPerf.h"
+#include "runtime/RunReleaseHold.h"
 #include "../../runtime/WhyTrace.h"
 #include "../../runtime/BotActivityLease.h"
 #include "../../runtime/HireLifecycle.h"
@@ -631,7 +634,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         }
         if (!inCombat && !isCasting && !isWaiting)
         {
-            ResetAIInternalUpdateDelay();
+            CadenceWake(TortoiseBots::Cadence::WakeCombat);
             // REACT_ACTIVITY has its own cache slot (separate from ALL_ACTIVITY above) that
             // can still be holding a stale "inactive" verdict from just before combat started -
             // force a fresh check now instead of waiting up to 5s for it to expire on its own.
@@ -640,7 +643,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         else if (!AllowActivity())
         {
             if (AllowActivity(ALL_ACTIVITY, true))
-                ResetAIInternalUpdateDelay();
+                CadenceWake(TortoiseBots::Cadence::WakeCombat);
         }
 
         inCombat = true;
@@ -648,7 +651,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     else
     {
         if (inCombat && !isCasting && !isWaiting)
-            ResetAIInternalUpdateDelay();
+            CadenceWake(TortoiseBots::Cadence::WakeCombat);
 
         inCombat = false;
 
@@ -670,7 +673,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             bot->SetStandState(UNIT_STAND_STATE_STAND);
             aiObjectContext->GetValue<std::list<ObjectGuid>>("attackers", 1)->Reset();
             aiObjectContext->GetValue<bool>("has attackers")->Reset();
-            ResetAIInternalUpdateDelay();
+            CadenceWake(TortoiseBots::Cadence::WakeGroupFight);
         }
 
         // Follow-first: a seated bot whose master walks out of follow range
@@ -684,7 +687,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             ai::FollowOverridesDowntime(sServerFacade.getDistance2d(bot, master), GetRange("follow")))
         {
             bot->SetStandState(UNIT_STAND_STATE_STAND);
-            ResetAIInternalUpdateDelay();
+            CadenceWake(TortoiseBots::Cadence::WakeRest);
         }
 
         // A meal's sleep is only a guess at the time to full: stand once
@@ -699,10 +702,12 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
                 (!eating || bot->GetHealth() >= bot->GetMaxHealth()))
             {
                 bot->SetStandState(UNIT_STAND_STATE_STAND);
-                ResetAIInternalUpdateDelay();
+                CadenceWake(TortoiseBots::Cadence::WakeRest);
             }
         }
     }
+    if (!isWaiting)
+        CadenceEvents(isCasting);
 
     // force stop if moving but should not
     static uint16_t profUpdateAi4 = 0;
@@ -1198,8 +1203,96 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
         SC_PHASE("UpdateAI.YieldAIInternalThread", bot ? bot->GetName() : "(null)");
         YieldAIInternalThread(min);
+        CadenceAfterTurn(minimal);
     }
     SC_PHASE("UpdateAI.exit", bot ? bot->GetName() : "(null)");
+}
+
+// R-cad C-0: a wake-up that cuts a wait is counted by reason (a reset of a 0 delay cuts nothing and is not counted).
+void PlayerbotAI::CadenceWake(uint8 reason)
+{
+    if (aiInternalUpdateDelay > 0)
+        TortoiseBots::Cadence::NoteWake(static_cast<TortoiseBots::Cadence::Wake>(reason));
+    ResetAIInternalUpdateDelay();
+}
+
+// R-cad C-1's wake-ups: damage taken, a new attacker, the target died, a queued command. Counted for a waiting bot
+// whenever they happen (C-0); they cut the wait only with the bot's cadence tiers on, so the defaults change nothing.
+void PlayerbotAI::CadenceEvents(bool isCasting)
+{
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (!m_cadTiersReadMs || nowMs - m_cadTiersReadMs >= 5000)
+    {
+        m_cadTiersReadMs = nowMs ? nowMs : 1;
+        TortoiseBots::RunTuning const t = TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue());
+        m_cadCombatMs = t.cadCombatMs;
+        m_cadRunMs = t.cadRunMs;
+        m_cadTravelMs = t.cadTravelMs;
+        m_cadIdleMs = t.cadIdleMs;
+        m_cadJitterPct = t.cadJitterPct;
+    }
+
+    namespace C = TortoiseBots::Cadence;
+    uint32 const health = bot->GetHealth();
+    uint32 const attackers = static_cast<uint32>(bot->getAttackers().size());
+    Unit* const victim = bot->GetVictim();
+    ObjectGuid const target = victim ? victim->GetObjectGuid() : ObjectGuid();
+    int wake = -1;
+    if (m_cadHealth && health < m_cadHealth)
+        wake = C::WakeDamage;
+    else if (attackers > m_cadAttackers)
+        wake = C::WakeAggro;
+    else if (!m_cadTarget.IsEmpty() && target != m_cadTarget)
+    {
+        Unit* const old = GetUnit(m_cadTarget);
+        if (!old || !old->IsAlive())
+            wake = C::WakeTargetDied;
+    }
+    if (wake < 0 && QueuedChatCommandCount())
+        wake = C::WakeCommand;
+    m_cadHealth = health;
+    m_cadAttackers = attackers;
+    m_cadTarget = target;
+
+    if (wake < 0 || aiInternalUpdateDelay == 0 || isCasting)
+        return;
+    C::NoteWake(static_cast<C::Wake>(wake));
+    if (CadenceOn())
+        ResetAIInternalUpdateDelay();
+}
+
+// R-cad: the delay this turn leaves. C-0 averages it per cadence bucket (BOTPERF host on); C-1 raises it to the
+// state's floor (+ jitter) when the bot's tiers are on.
+void PlayerbotAI::CadenceAfterTurn(bool minimal)
+{
+    bool const tiers = CadenceOn();
+    if (!tiers && !TortoiseBots::HostPerf::On())
+        return;
+    namespace TK = TortoiseBots::TurnKinds;
+    TK::Facts facts;
+    facts.combat = sServerFacade.IsInCombat(bot);
+    facts.other = !bot->IsAlive() || bot->IsBeingTeleported() || !bot->IsInWorld() || bot->InBattleGround();
+    facts.passive = minimal;
+    if (!facts.combat && !facts.other)
+    {
+        facts.heldByRun = TortoiseBots::RunReleaseHold::HeldByRun(bot);
+        facts.moving = bot->IsMoving();
+        facts.taxi = bot->IsTaxiFlying();
+        facts.hasMaster = GetMaster() != nullptr;
+    }
+    TK::Kind const kind = TK::KindOf(facts);
+    if (tiers)
+    {
+        TortoiseBots::Cadence::Tiers t;
+        t.combatMs = m_cadCombatMs;
+        t.runMs = m_cadRunMs;
+        t.travelMs = m_cadTravelMs;
+        t.idleMs = m_cadIdleMs;
+        t.jitterPct = m_cadJitterPct;
+        aiInternalUpdateDelay = TortoiseBots::Cadence::Apply(aiInternalUpdateDelay,
+            TortoiseBots::Cadence::FloorMs(t, kind), t.jitterPct, urand(0, 1000) / 1000.0);
+    }
+    TortoiseBots::Cadence::NoteDelay(kind, aiInternalUpdateDelay);
 }
 
 // The reaction cast guard's heal read (ReactionCastGuardPolicy.h): the spell heals outright (Flash Heal, Holy

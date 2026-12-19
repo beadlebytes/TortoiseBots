@@ -78,6 +78,12 @@ struct RunTuning
     std::uint32_t pullClockNearS = 8;       // ... with no fight this long: the try is spent
     // --- the patrol hold near the pull (DungeonRun::PatrolClearHolder) ---
     std::uint32_t patrolHoldNearPull = 0;   // AiPlayerbot.DungeonRunPatrolHoldNearPull
+    // --- R-cad C-1, the think cadence (runtime/Cadence.h): the floor of the next-think delay per state, 0 = today ---
+    std::uint32_t cadCombatMs = 0;          // AiPlayerbot.CadenceCombatMs (today: ReactDelay / the GCD)
+    std::uint32_t cadRunMs = 0;             // AiPlayerbot.CadenceRunMs (a run member out of combat)
+    std::uint32_t cadTravelMs = 0;          // AiPlayerbot.CadenceTravelMs (moving or on a taxi, no run)
+    std::uint32_t cadIdleMs = 0;            // AiPlayerbot.CadenceIdleMs (today: PassiveDelay when inactive)
+    std::uint32_t cadJitterPct = 0;         // AiPlayerbot.CadenceJitterPct: a random 0..N% of the floor added
 };
 
 namespace RunTuningDetail
@@ -138,6 +144,11 @@ inline const Field* Fields(std::size_t& count)
         {"pullClockNearYd", &RunTuning::pullClockNearYd, 7, 15},
         {"pullClockNearS", &RunTuning::pullClockNearS, 5, 15},
         {"patrolHoldNearPull", &RunTuning::patrolHoldNearPull, 0, 1},
+        {"cadCombatMs", &RunTuning::cadCombatMs, 0, 1000},
+        {"cadRunMs", &RunTuning::cadRunMs, 0, 3000},
+        {"cadTravelMs", &RunTuning::cadTravelMs, 0, 3000},
+        {"cadIdleMs", &RunTuning::cadIdleMs, 0, 10000},
+        {"cadJitterPct", &RunTuning::cadJitterPct, 0, 50},
     };
     count = sizeof(kFields) / sizeof(kFields[0]);
     return kFields;

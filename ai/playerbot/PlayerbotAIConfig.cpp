@@ -11,6 +11,7 @@
 #include "playerbot/strategy/values/MountValues.h"
 #include "playerbot/strategy/actions/MailAction.h"
 #include "../../runtime/EnchantCapital.h"
+#include "playerbot/RunTuningConfig.h"
 #include "../../runtime/BotNames.h"
 #include "../../runtime/HireLevelPolicy.h"
 #include "../../runtime/HireFeePolicy.h"
@@ -1623,6 +1624,7 @@ bool PlayerbotAIConfig::Initialize()
     ChatHelper::PrewarmStatics();
     MailAction::PrewarmProcessors();
     TortoiseBots::EnchantCapital::PrewarmInns();
+    TortoiseBots::CadenceFromConfig(); // R-cad C-1's conf, read (and logged) at load, not by the first turn
     sLog.outString("TortoiseBots: W-d prewarm: ChatHelper name maps, mail processors, capital inns filled at load");
 
     sRandomItemMgr.Init();

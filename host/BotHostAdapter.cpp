@@ -25,6 +25,7 @@
 #include "../runtime/LockWaitStats.h"
 #include "../runtime/SafeSpotStats.h"
 #include "../runtime/SpellEpochStats.h"
+#include "../runtime/Cadence.h"
 #include "../ai/playerbot/strategy/SerialOnlyActions.h"
 #include "../ai/playerbot/WorldPosition.h"
 #include "../ai/playerbot/RunTuningConfig.h"
@@ -350,6 +351,8 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             SpellEpoch::Window const spellEpoch = SpellEpoch::TakeWindow();
             // W-b: serial-only actions a parallel phase deferred to a serial turn (AiPlayerbot.SerialOnlyActions).
             auto const serialDeferred = ai::SerialOnly::TakeWindow();
+            // R-cad C-0: wake-ups that cut a wait, by reason, and the average next-think delay per cadence bucket.
+            std::string const cadence = TortoiseBots::Cadence::TakeWindow();
             // P7: the core's group map (ObjectMgr::m_GroupMap; RemoveMember at <= 2 members disbands but never deletes):
             // its size and its empty and one-member groups, read here on the world thread between turns.
             uint32 groups = 0, groupsEmpty = 0, groupsSolo = 0;
@@ -362,7 +365,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             }
             TB_LOG_BASIC("TortoiseBots: %s firstInstanceCalls=%llu valuesWaits=%llu valuesWaitUs=%llu storageWaits=%llu "
                 "storageWaitUs=%llu groups=%u groupsEmpty=%u groupsSolo=%u safeSpotSearchUs=%llu safeSpotNone=%llu "
-                "castRefresh=%llu castIdZero=%llu serialDeferred=%llu",
+                "castRefresh=%llu castIdZero=%llu serialDeferred=%llu %s",
                 window.Line().c_str(),
                 static_cast<unsigned long long>(firstInstanceCalls - s_firstInstanceCalls),
                 static_cast<unsigned long long>(locks.valuesWaits), static_cast<unsigned long long>(locks.valuesWaitUs),
@@ -370,7 +373,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 groups, groupsEmpty, groupsSolo, static_cast<unsigned long long>(safeSpot.searchMaxUs),
                 static_cast<unsigned long long>(safeSpot.none), static_cast<unsigned long long>(spellEpoch.refreshes),
                 static_cast<unsigned long long>(spellEpoch.idZero),
-                static_cast<unsigned long long>(serialDeferred.first));
+                static_cast<unsigned long long>(serialDeferred.first), cadence.c_str());
             if (!serialDeferred.second.empty())
                 TB_LOG_BASIC("TortoiseBots: %s", serialDeferred.second.c_str());
             s_firstInstanceCalls = firstInstanceCalls;

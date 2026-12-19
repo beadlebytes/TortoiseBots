@@ -4281,6 +4281,20 @@ AiPlayerbot.TargetWorldTickMs = 100
 # total=<n> <action>=<n> ..." line. No effect outside a parallel phase.
 # AiPlayerbot.SerialOnlyActions = 0
 
+# R-cad C-1, the think cadence (read at load; default 0 = today's cadence: ReactDelay or the GCD in combat,
+# PassiveDelay when inactive). A nonzero value is the floor of a bot's next-think delay in that state, in ms, plus a
+# random 0..CadenceJitterPct% of it. States: combat; run (a dungeon-run member out of combat); travel (moving or on a
+# taxi, no run); idle (nothing to do, and the passive sleep's turns). A master's companion standing still keeps
+# today's rule. Pool bots read these; a run genome's cadCombatMs/cadRunMs/cadTravelMs/cadIdleMs/cadJitterPct
+# override them for its members. With any of the four on, the bot also wakes early on damage taken, a new attacker,
+# its target dying and a queued command. The BOTPERF host line shows "wake=<reason>:<n>,..." (wake-ups that cut a
+# wait; damage/aggro/targetdied/command are counted even when off) and "delayAvg c/r/i/b/o=<ms>/..." per bucket.
+# AiPlayerbot.CadenceCombatMs = 0
+# AiPlayerbot.CadenceRunMs = 0
+# AiPlayerbot.CadenceTravelMs = 0
+# AiPlayerbot.CadenceIdleMs = 0
+# AiPlayerbot.CadenceJitterPct = 0
+
 # T5.0 baseline, the "BOTPERF world" line (read at load; measurement only, no behaviour change).
 # 1: with each BOTPERF line, one "BOTPERF world" line: world (non-instanced map) bots live,
 # their turns, usPerTurn, usMax, their share of the pass time, lateness, turns per map and
