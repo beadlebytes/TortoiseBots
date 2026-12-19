@@ -279,6 +279,28 @@ BotUnitAdapter::BotUnitAdapter()
 
 void BotUnitAdapter::OnUnitDeath(Unit* unit, Unit* killer)
 {
+    // A bot's pet dying (planner 2026-12-19, temp, for the K-7 MapUpdate.PetFollowsOwnerReach dungeon round): a
+    // bot_events.csv row "PetDeath" on the owner, with the pet's entry, the killer's entry ("player" for a player
+    // or a player's creature, "none" when unknown), the map and the owner's guid. Map thread; the hook runs right
+    // after the pet's JUST_DIED, before a demon is unsummoned.
+    if (unit && unit->IsPet())
+    {
+        Player* owner = unit->GetCharmerOrOwnerPlayerOrPlayerItself();
+        if (PlayerbotAI* ownerAi = owner ? GET_PLAYERBOT_AI(owner) : nullptr)
+        {
+            std::string killerEntry = "none";
+            if (killer && killer->GetCharmerOrOwnerGuid().IsPlayer())
+                killerEntry = "player";
+            else if (killer && killer->IsCreature())
+                killerEntry = std::to_string(killer->GetEntry());
+            else if (killer && killer->IsPlayer())
+                killerEntry = "player";
+            sPlayerbotAIConfig.logEvent(ownerAi, "PetDeath", std::to_string(unit->GetEntry()), killerEntry,
+                std::to_string(unit->GetMapId()), std::to_string(owner->GetGUIDLow()));
+        }
+        return;
+    }
+
     if (!unit || !unit->IsPlayer())
         return;
 
