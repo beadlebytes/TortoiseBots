@@ -12257,6 +12257,9 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
             farthest = std::max(farthest, u.distLead);
         // ... the release margin, not the hold distance: a patrol between the two still holds a step that waited.
         radius = std::min(std::max(radius, farthest + PatrolClearReleaseYd(f)), kPatrolClearReadMaxYd);
+        // The hold near the pull judges a patrol within its aggro reach (+ margin) of the pick, past the way's 30 yd.
+        if (f.patrolHoldNearPull)
+            radius = std::min(std::max(radius, farthest + 45.0f + kPatrolHoldReachMarginYd), kPatrolClearReadMaxYd);
         // Patrol mode 2 judges a patrol in the tank's shot against every pack within kPatrolPullNearYd of it.
         if (PatrolModeOf(f) >= 2)
             radius = std::min(std::max(radius, f.leadShotYd + kPatrolPullNearYd), kPatrolClearReadMaxYd);
@@ -12286,6 +12289,9 @@ void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool pat
         u.hostile = true;
         u.formation = RunFormationOf(c);
         u.patrols = true; // every unit of this read walks a patrol (RunWalksPatrol above): PatrolClearHolder asks it
+        // The patrol clear's lines name the reach with the hold near the pull off too (DungeonRun::NotePatrolNoneHeld).
+        if (patrolClear)
+            u.aggroYd = c->GetAttackDistance(lead);
         // Patrol mode 2 (DungeonRun::PatrolFirstWindow): whether the tank can shoot it, and whether it runs home.
         if (patrolClear && PatrolModeOf(f) >= 2)
         {

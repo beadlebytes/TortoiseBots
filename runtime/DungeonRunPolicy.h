@@ -1140,6 +1140,9 @@ struct UnitFact
     std::uint64_t formation = 0;
     // ... and it walks a patrol (its own waypoints, or a formation follower of a living waypoint leader). Not read: false.
     bool patrols = false;
+    // Facts::standPatrols with the patrol hold near the pull on (Facts::patrolHoldNearPull): the creature's aggro
+    // reach against the lead bot (the core's detection distance, its level against the lead's). -1: not read.
+    float aggroYd = -1.0f;
     // The units a pull can pick (units, patrollers, residue, hop units): the guids the core's own grouping
     // brings with this one, as the glue read them: its creature group's members, its creature_linking master
     // where the row makes the slave's aggro wake the master, and the linked slaves of it among the picks
@@ -2185,6 +2188,10 @@ struct Facts
     float losStandMaxWalkYd = 35.0f;
     // The patrol clear (AiPlayerbot.DungeonRunPatrolClear, PatrolClearHolder): plain pull rows read standPatrols too.
     bool patrolClear = false;
+    // AiPlayerbot.DungeonRunPatrolHoldNearPull (RunTuning patrolHoldNearPull): a patrol also holds the pull within its
+    // aggro reach (UnitFact::aggroYd) + kPatrolHoldReachMarginYd of the pick or of the fight spot (the way back's
+    // anchor, where a pullback fight happens), not only within patrolClearYd of the way (PatrolClearHolder).
+    bool patrolHoldNearPull = false;
     // R9c, the patrol mode (RunTuning patrolMode; kPatrolModeBuilt): 0 pull at once, 1 wait (patrolClear on). Facts
     // with patrolClear on and no mode act as mode 1 (PatrolModeOf).
     std::uint32_t patrolMode = 0;
@@ -8821,6 +8828,7 @@ inline void ApplyRunTuning(Facts& f, const RunTuning& t)
     f.lightRest = t.lightRest != 0;
     f.summonerFirst = t.summonerFirst != 0;
     f.pullClock.on = t.pullClockByHeadway != 0;
+    f.patrolHoldNearPull = t.patrolHoldNearPull != 0;
     f.pullClock.headwayYd = static_cast<float>(t.pullClockHeadwayYd);
     f.pullClock.windowMs = t.pullClockWindowS * 1000u;
     f.pullClock.capMs = t.pullClockCapS * 1000u;
@@ -16889,15 +16897,37 @@ constexpr float kPatrolClearReadMaxYd = 100.0f;
 // The patrol that holds a pull of `pull`, or null. `yd`: its distance to the pulled unit or to the way, whichever is less.
 // `clearYd`: a patrol farther than this holds nothing (kPatrolClearYd; kPatrolClearReleaseYd once the step has waited).
 // `nearest` / `nearestYd` (optional): the nearest patrol that counts at any distance, for the release note.
+// The patrol hold near the pull (Facts::patrolHoldNearPull; mine_a step 2, R124c/R132: the Evokers 1729 pass ~30 yd
+// from the pull point on the pack's far side, > 30 yd from the way, held nothing, and an Evoker was the first killer
+// in 13 of 18 groups): a patrol within its aggro reach + this of the pick or of the fight spot holds too.
+constexpr float kPatrolHoldReachMarginYd = 5.0f;
+
+// Where a pull's fight happens: the way back's anchor (a pullback fights at the lead's stand), else the lead bot.
+inline void PatrolFightSpot(const Run& r, const Facts& f, float& x, float& y)
+{
+    bool const anchored = r.anchorX != 0.0f || r.anchorY != 0.0f;
+    x = anchored ? r.anchorX : f.leadX;
+    y = anchored ? r.anchorY : f.leadY;
+}
+
+// `src` (optional): why the holder holds: "way" (within clearYd of the pick or its way), "pull" or "fight" (the hold
+// near the pull: within its aggro reach of the pick, or of the fight spot). Once the step has waited (clearYd past
+// the run's hold distance) the reach rule widens by the same release margin.
 inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const UnitFact& pull, float& yd,
-    float clearYd = kPatrolClearYd, const UnitFact** nearest = nullptr, float* nearestYd = nullptr)
+    float clearYd = kPatrolClearYd, const UnitFact** nearest = nullptr, float* nearestYd = nullptr,
+    const char** src = nullptr)
 {
     yd = 0.0f;
     if (nearest)
         *nearest = nullptr;
+    if (src)
+        *src = "way";
     if (pull.x == 0.0f && pull.y == 0.0f)
         return nullptr; // its position not read
     const UnitFact* holder = nullptr;
+    float fightX = 0.0f, fightY = 0.0f;
+    PatrolFightSpot(r, f, fightX, fightY);
+    float const releaseExtra = std::max(0.0f, clearYd - f.patrolClearYd);
     float const ax = pull.x, ay = pull.y, bx = f.leadX, by = f.leadY;
     float const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy;
     for (const UnitFact& u : f.standPatrols)
@@ -16924,12 +16954,26 @@ inline const UnitFact* PatrolClearHolder(const Run& r, const Facts& f, const Uni
             *nearest = &u;
             *nearestYd = way;
         }
+        float d = way;
+        const char* why = "way";
         if (way > clearYd)
-            continue;
-        if (!holder || way < yd)
+        {
+            if (!f.patrolHoldNearPull || u.aggroYd <= 0.0f)
+                continue;
+            float const reach = u.aggroYd + kPatrolHoldReachMarginYd + releaseExtra;
+            float const toPick = std::hypot(u.x - ax, u.y - ay);
+            float const toFight = std::hypot(u.x - fightX, u.y - fightY);
+            if (std::min(toPick, toFight) > reach)
+                continue;
+            d = std::min(toPick, toFight);
+            why = toPick <= toFight ? "pull" : "fight";
+        }
+        if (!holder || d < yd)
         {
             holder = &u;
-            yd = way;
+            yd = d;
+            if (src)
+                *src = why;
         }
     }
     return holder;
@@ -16975,7 +17019,7 @@ inline float PatrolNearestPackYd(const Facts& f, const UnitFact& patrol)
 // One "patrol mode M: <action> patrol <entry> <guid> (<yd> yd from pull, <yd> yd from nearest pack) for <unit>" line per
 // decision (a new action or another patrol this step), queued for the glue (Run::patrolModeLines).
 inline void NotePatrolMode(Run& r, const Facts& f, const char* action, const UnitFact& patrol, float pullYd,
-    const UnitFact& pick)
+    const UnitFact& pick, const char* src = "way")
 {
     if (r.patrolModeAction == action && r.patrolModeGuid == patrol.guid)
         return;
@@ -16988,7 +17032,7 @@ inline void NotePatrolMode(Run& r, const Facts& f, const char* action, const Uni
     std::string line = "patrol mode " + std::to_string(PatrolModeOf(f)) + ": " + action + " patrol " +
         std::to_string(patrol.entry) + " " + GuidArg(patrol.guid) + " (" + Num(pullYd) + " yd from pull, " +
         (packYd < 0.0f ? std::string("no pack read") : Num(packYd) + " yd from nearest pack") + ") for " +
-        std::to_string(pick.entry) + " " + GuidArg(pick.guid);
+        std::to_string(pick.entry) + " " + GuidArg(pick.guid) + " src=" + src;
     // Mode 2: what refused the window so far this step, and how clear of its packs the patrol ever got. Not on "wait":
     // it logs once per step at the first tick (patrolModeLogged), before anything was counted (wow's review of
     // 3bd71e9e0); the step's counts ride its later line (pull-patrol, fallback-wait, mode1-never-clear).
@@ -17001,6 +17045,30 @@ inline void NotePatrolMode(Run& r, const Facts& f, const char* action, const Uni
             std::to_string(r.patrolRefusedDist) + " budget=" + std::to_string(r.patrolRefusedBudget) +
             ", best pack clearance " + (r.patrolBestPackYd < 0.0f ? std::string("none read") :
                 Num(r.patrolBestPackYd) + " yd") + " (needs " + Num(f.assistRadiusYd + f.patrolPullMarginYd) + ")";
+    r.patrolModeLines.push_back(line);
+}
+
+// The patrol clear held nothing for this pick (the line is in with AiPlayerbot.DungeonRunPatrolHoldNearPull off too,
+// for the geometry): once per (step, pick), the nearest patrol read and how far it is from the way, the pull and the
+// fight spot, against what holds. Queued like the patrol mode lines (Run::patrolModeLines).
+inline void NotePatrolNoneHeld(Run& r, const Facts& f, const UnitFact& pick, const UnitFact* nearest, float wayYd,
+    float clearYd)
+{
+    if (!r.patrolModeLogged.insert(std::to_string(r.step) + " none " + std::to_string(pick.guid)).second)
+        return;
+    std::string line = "patrol clear: none held for " + std::to_string(pick.entry) + " " + GuidArg(pick.guid) + ": ";
+    if (!nearest)
+        line += "no patrol read";
+    else
+    {
+        float fightX = 0.0f, fightY = 0.0f;
+        PatrolFightSpot(r, f, fightX, fightY);
+        line += "nearest patrol " + std::to_string(nearest->entry) + " " + GuidArg(nearest->guid) + " " + Num(wayYd) +
+            " yd of the way, " + Num(std::hypot(nearest->x - pick.x, nearest->y - pick.y)) + " yd of the pull, " +
+            Num(std::hypot(nearest->x - fightX, nearest->y - fightY)) + " yd of the fight spot, reach " +
+            (nearest->aggroYd > 0.0f ? Num(nearest->aggroYd + kPatrolHoldReachMarginYd) : std::string("-"));
+    }
+    line += " (hold at " + Num(clearYd) + " yd of the way" + (f.patrolHoldNearPull ? "; near pull on)" : "; near pull off)");
     r.patrolModeLines.push_back(line);
 }
 
@@ -17269,7 +17337,11 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
             float const clearYd = waited ? releaseYd : f.patrolClearYd;
             const UnitFact* nearest = nullptr;
             float nearestYd = 0.0f;
-            if (const UnitFact* holder = PatrolClearHolder(r, f, *pick, yd, clearYd, &nearest, &nearestYd))
+            const char* src = "way";
+            const UnitFact* const holder = PatrolClearHolder(r, f, *pick, yd, clearYd, &nearest, &nearestYd, &src);
+            if (!holder && !waited)
+                NotePatrolNoneHeld(r, f, *pick, nearest, nearestYd, clearYd);
+            if (holder)
             {
                 // Its hold already ran out on this step (patrolHoldOnce): no second hold, the pull goes at once.
                 bool const spent = f.patrolHoldOnce && PatrolRemembers(r, holder->guid, kPatrolHoldSpent);
@@ -17346,19 +17418,19 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
                                 ++r.patrolRefusedBudget;
                         }
                     }
-                    NotePatrolMode(r, f, waitAction, *holder, yd, *pick);
+                    NotePatrolMode(r, f, waitAction, *holder, yd, *pick, src);
                     r.patrolClearMs += dt;
                     r.standPullShotGuid = 0; // the pull never went out
                     if (!peelNote.empty())
                         r.peelPick = pick->guid; // the peel's pick waits with it
                     r.note = "waiting for the patrol " + std::to_string(holder->entry) + " to walk past (" + Num(yd) +
-                        " yd from " + std::to_string(pick->entry) + " or its way; " +
+                        " yd from " + std::to_string(pick->entry) + " or its way; src=" + src + "; " +
                         std::to_string(r.patrolClearMs / 1000) + " of " + std::to_string(f.patrolClearWaitMs / 1000) +
                         " s; clear at " + Num(releaseYd) + " yd)" + firstWhy;
                     r.stepIdleMs = dt > r.stepIdleMs ? 0 : r.stepIdleMs - dt;
                     return;
                 }
-                NotePatrolMode(r, f, "pull-at-once", *holder, yd, *pick);
+                NotePatrolMode(r, f, "pull-at-once", *holder, yd, *pick, src);
                 if (spent)
                     patrolNote = "patrol clear: the patrol " + std::to_string(holder->entry) + " held a pull its full " +
                         std::to_string(f.patrolClearWaitMs / 1000) + " s earlier on this step, pulling at once (" + Num(yd) +

@@ -41,7 +41,7 @@ static void TestDefaults()
     CHECK(RunTuningFromJson(RunTuningToJson(t), back, err) && err.empty() && back == t);
     std::size_t count = 0;
     RunTuningDetail::Fields(count);
-    CHECK(count == 43); // 35 before H5 (patrolPullMarginYd had not bumped it), 37 before the pull clock
+    CHECK(count == 44); // 35 before H5 (patrolPullMarginYd had not bumped it), 37 before the pull clock, 43 before patrolHoldNearPull
 }
 
 static void TestJsonRoundTrip()

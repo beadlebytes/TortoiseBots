@@ -2944,6 +2944,12 @@ AiPlayerbot.DungeonRunLosPull = 0
 # 0 - off (Default)
 # AiPlayerbot.DungeonRunPullClockByHeadway = 0
 
+# The patrol hold near the pull (default 0): a plain pull row's pull also waits for a patrol within its own
+# aggro reach + 5 yd of the pulled unit or of the fight spot (where a pullback fights), not only within 30 yd of
+# the way. Lines: "patrol mode ... src=way|pull|fight" and, on or off, "patrol clear: none held for ..." once
+# per pull with the nearest patrol's distances. The hold's cap and fallback are the patrol clear's.
+# AiPlayerbot.DungeonRunPatrolHoldNearPull = 0
+
 # Death recap (H0b, temporary): what hit a dungeon-run bot in the 10 s before it died,
 # from the combat-log packets its own session gets (spell damage, melee, periodic
 # damage and heals, heals). One "death recap: <bot> <role> step N: taken X in 10 s:

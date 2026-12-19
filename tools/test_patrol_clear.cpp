@@ -405,6 +405,80 @@ static void TestHoldOncePerRun()
     CHECK(Tick(off, g).empty() && off.note.find("waiting for the patrol 1729 to walk past") == 0);
 }
 
+// The hold near the pull (AiPlayerbot.DungeonRunPatrolHoldNearPull; mine_a step 2, R124c/R132): an Evoker 31 yd from
+// the miner on its far side is past the way's 30 yd and holds nothing with the key off; with it on, it holds within
+// its aggro reach + 5 yd of the pick ("pull") or of the fight spot, the way back's anchor ("fight").
+static void TestHoldNearPull()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30, {598})};
+    Facts f = Party();
+    f.patrolClearYd = kPatrolClearYd;
+    f.units = {Miner()};
+    float yd = 0.0f;
+    const char* src = nullptr;
+    Run r = Start(&plan);
+    r.anchorX = 0.0f;
+    r.anchorY = 0.0f;
+    UnitFact evoker = Patrol(79139, 1729, 52, 22, 79139);
+    evoker.aggroYd = 28.0f; // reach 33
+    f.standPatrols = {evoker};
+    CHECK(!PatrolClearHolder(r, f, f.units[0], yd, kPatrolClearYd, nullptr, nullptr, &src));
+    f.patrolHoldNearPull = true;
+    CHECK(PatrolClearHolder(r, f, f.units[0], yd, kPatrolClearYd, nullptr, nullptr, &src));
+    CHECK(std::string(src) == "pull" && yd > 30.5f && yd < 31.5f);
+    // A reach not read holds by the way only.
+    f.standPatrols[0].aggroYd = -1.0f;
+    CHECK(!PatrolClearHolder(r, f, f.units[0], yd, kPatrolClearYd, nullptr, nullptr, &src));
+    // Out of its reach of both: nothing.
+    f.standPatrols[0].aggroYd = 20.0f; // reach 25
+    CHECK(!PatrolClearHolder(r, f, f.units[0], yd, kPatrolClearYd, nullptr, nullptr, &src));
+    // ... but once the step has waited, the release margin widens the reach as it does the way's (40 - 30 = 10).
+    CHECK(PatrolClearHolder(r, f, f.units[0], yd, kPatrolClearReleaseYd, nullptr, nullptr, &src));
+    // The fight spot: a pullback fights at the anchor, 40 yd west of the party; a patrol 31 yd north of it.
+    r.anchorX = -40.0f;
+    UnitFact west = Patrol(79140, 1729, -40, 31, 79140);
+    west.aggroYd = 28.0f;
+    f.standPatrols = {west};
+    CHECK(PatrolClearHolder(r, f, f.units[0], yd, kPatrolClearYd, nullptr, nullptr, &src));
+    CHECK(std::string(src) == "fight" && yd > 30.5f && yd < 31.5f);
+    // The way still wins where it holds, and says so.
+    f.standPatrols = {Patrol(1, 1729, 15, 20, 1)};
+    CHECK(PatrolClearHolder(r, f, f.units[0], yd, kPatrolClearYd, nullptr, nullptr, &src) && std::string(src) == "way");
+}
+
+// The "none held" line: once per (step, pick) on a pull the patrol clear let go, key off too, with the nearest
+// patrol's distances; the hold's own lines carry src=.
+static void TestNoneHeldLine()
+{
+    DungeonPlan plan;
+    plan.steps = {PullStep(30, {598})};
+    Facts f = Party();
+    f.patrolClearYd = kPatrolClearYd;
+    f.units = {Miner()};
+    Run r = Start(&plan);
+    UnitFact evoker = Patrol(79139, 1729, 52, 22, 79139);
+    evoker.aggroYd = 28.0f;
+    f.standPatrols = {evoker};
+    std::string const order = Tick(r, f);
+    CHECK(order == "pullback 79144");
+    std::size_t none = 0;
+    for (std::string const& line : r.patrolModeLines)
+        if (line.find("patrol clear: none held for 598 " + GuidArg(79144) + ": nearest patrol 1729 " + GuidArg(79139) + " ") == 0)
+        {
+            ++none;
+            CHECK(line.find(" yd of the pull, ") != std::string::npos && line.find("reach 33.0") != std::string::npos);
+            CHECK(line.find("near pull off)") != std::string::npos);
+        }
+    CHECK(none == 1);
+    // With the key on, the same Evoker holds, and the wait line names the rule.
+    Run held = Start(&plan);
+    f.patrolHoldNearPull = true;
+    CHECK(Tick(held, f).empty());
+    CHECK(held.note.find("waiting for the patrol 1729 to walk past (") == 0 && held.note.find("src=pull") != std::string::npos);
+    CHECK(held.patrolModeLines.size() == 1 && held.patrolModeLines[0].find(" src=pull") != std::string::npos);
+}
+
 int main()
 {
     TestPatrolLineOncePerStep();
@@ -415,6 +489,8 @@ int main()
     TestPatrolFirst();
     TestPatrolFirstShotRange();
     TestHoldOncePerRun();
+    TestHoldNearPull();
+    TestNoneHeldLine();
     std::cout << "test_patrol_clear: ok\n";
     return 0;
 }

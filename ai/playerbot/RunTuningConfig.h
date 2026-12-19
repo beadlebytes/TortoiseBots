@@ -85,6 +85,13 @@ inline std::uint32_t PullClockByHeadwayFromConfig()
     return on;
 }
 
+// AiPlayerbot.DungeonRunPatrolHoldNearPull (default 0): read once, as above. A genome's patrolHoldNearPull overrides it.
+inline std::uint32_t PatrolHoldNearPullFromConfig()
+{
+    static std::uint32_t const on = RunTuningConfFlag("DungeonRunPatrolHoldNearPull");
+    return on;
+}
+
 inline RunTuning RunTuningFromConfig()
 {
     RunTuning t; // the constants' defaults
@@ -108,6 +115,7 @@ inline RunTuning RunTuningFromConfig()
     t.summonerFirst = SummonerFirstFromConfig();
     t.estimateSummons = EstimateSummonsFromConfig();
     t.pullClockByHeadway = PullClockByHeadwayFromConfig();
+    t.patrolHoldNearPull = PatrolHoldNearPullFromConfig();
     return t;
 }
 

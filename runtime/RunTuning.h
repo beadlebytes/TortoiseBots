@@ -76,6 +76,8 @@ struct RunTuning
     std::uint32_t pullClockCapS = 60;       // the hard cap from the pull out
     std::uint32_t pullClockNearYd = 10;     // melee reach (~5 yd edge to edge) + 5 ...
     std::uint32_t pullClockNearS = 8;       // ... with no fight this long: the try is spent
+    // --- the patrol hold near the pull (DungeonRun::PatrolClearHolder) ---
+    std::uint32_t patrolHoldNearPull = 0;   // AiPlayerbot.DungeonRunPatrolHoldNearPull
 };
 
 namespace RunTuningDetail
@@ -135,6 +137,7 @@ inline const Field* Fields(std::size_t& count)
         {"pullClockCapS", &RunTuning::pullClockCapS, 30, 90},
         {"pullClockNearYd", &RunTuning::pullClockNearYd, 7, 15},
         {"pullClockNearS", &RunTuning::pullClockNearS, 5, 15},
+        {"patrolHoldNearPull", &RunTuning::patrolHoldNearPull, 0, 1},
     };
     count = sizeof(kFields) / sizeof(kFields[0]);
     return kFields;
