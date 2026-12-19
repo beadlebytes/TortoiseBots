@@ -1590,7 +1590,16 @@ bool AllowTeleport(::Player* player, uint32_t mapId, float x, float y)
 // T5Classify sends the bot to P3 (Rest::Moving) and its serial turn acks it. A second deferral of the same pending ack
 // would mean that did not happen (a loop). Deferred acks by bot, cleared when the ack runs; any thread, a leaf lock.
 std::mutex s_ackDeferLock;
-std::unordered_map<uint32_t, uint32_t> s_ackDeferred; // T4: locked (s_ackDeferLock)
+// Per bot: deferrals of its pending ack and when the last one was. One over a minute old is stale (the bot left the
+// world while deferred; coder 2's review): pruned at the next deferral, so a re-login never reads as "twice". A loop
+// defers each pass, far inside the minute.
+struct AckDeferral
+{
+    uint32_t times = 0;
+    uint32_t lastMs = 0;
+};
+constexpr uint32_t kAckDeferStaleMs = 60 * 1000;
+std::unordered_map<uint32_t, AckDeferral> s_ackDeferred; // T4: locked (s_ackDeferLock)
 std::atomic<bool> s_ackDeferPending{false};
 std::atomic<uint64_t> s_ackDeferredTwice{0}; // BOTPERF t5 ackTwice=, cleared per line
 
@@ -1609,8 +1618,14 @@ bool DeferTeleportAck(::Player* player)
         return false;
     uint32_t times = 0;
     {
+        uint32_t const nowMs = WorldTimer::getMSTime();
         std::lock_guard<std::mutex> guard(s_ackDeferLock);
-        times = ++s_ackDeferred[bot->guidLow];
+        for (auto it = s_ackDeferred.begin(); it != s_ackDeferred.end();)
+            it = WorldTimer::getMSTimeDiff(it->second.lastMs, nowMs) > kAckDeferStaleMs ? s_ackDeferred.erase(it) :
+                std::next(it);
+        AckDeferral& deferral = s_ackDeferred[bot->guidLow];
+        times = ++deferral.times;
+        deferral.lastMs = nowMs;
         s_ackDeferPending.store(true, std::memory_order_relaxed);
     }
     if (times >= 2)
