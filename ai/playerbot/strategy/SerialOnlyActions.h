@@ -57,6 +57,20 @@ inline char const* const* Names(std::size_t& count)
     return names;
 }
 
+// T5-W W2 (wow's review): the death actions whose teleport the world-turn gate (T5::AllowTeleport) could refuse after
+// the bot's state already changed: "release" / "auto release" (the repop opcode: RepopAtGraveyard makes the ghost, then
+// teleports), "find corpse" (resurrects at an instance entrance, then teleports) and "spirit healer" (RepopAtGraveyard,
+// then resurrects). Serial-only in a world turn of a parallel phase only ("repop" is in the table above): the whole
+// action waits for the bot's serial turn, so the teleport is never refused half way. Dungeon turns are unchanged.
+inline char const* FindWorldTurn(std::string const& name)
+{
+    static char const* const names[] = {"release", "auto release", "find corpse", "spirit healer"};
+    for (char const* const listed : names)
+        if (name == listed)
+            return listed;
+    return nullptr;
+}
+
 // The table's own pointer for a listed name (static storage: safe to keep), or nullptr.
 inline char const* Find(std::string const& name)
 {

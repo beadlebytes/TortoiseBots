@@ -15,6 +15,10 @@ int main()
     CHECKC(SO::Find("accept invitation") != nullptr);
     CHECKC(SO::Find("tame") != nullptr);
     CHECKC(SO::Find("attack") == nullptr);
+    // T5-W W2: the death actions, serial-only in world turns only
+    CHECKC(SO::FindWorldTurn("release") != nullptr && SO::FindWorldTurn("find corpse") != nullptr);
+    CHECKC(SO::FindWorldTurn("spirit healer") != nullptr && SO::FindWorldTurn("auto release") != nullptr);
+    CHECKC(SO::Find("release") == nullptr && SO::FindWorldTurn("attack") == nullptr);
     CHECKC(SO::Find("Accept invitation") == nullptr); // exact names
     CHECKC(SO::Find("leave") == SO::Find(std::string("leave"))); // the table's own pointer
     CHECKC(SO::TakeWindow().first == 0 && SO::TakeWindow().second.empty());

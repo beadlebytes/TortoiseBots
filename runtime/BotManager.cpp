@@ -1473,6 +1473,45 @@ T4::BotInPhase const* WorldTurnBotOf(::Player* player, char const* otherSite)
 }
 }
 
+// W2 (wow's review): the gate's refusals by the turn's last action, "<why>:<action>" (at 1: the ones mode 2 would
+// refuse), for BOTPERF t5 refusedBy=; so the soak shows which paths hit it. Rare: a lock and a map.
+std::mutex s_refusedByLock;
+std::map<std::string, uint64_t> s_refusedBy; // T4: locked (s_refusedByLock)
+
+void NoteRefusal(::Player* player, char const* why)
+{
+    if (!T4::InParallelBotPhase() && !T4::ObservingPhase())
+        return;
+    std::string action = "-";
+    if (::PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(player))
+        if (ai->GetCurrentEngine())
+        {
+            std::string const last = ai->GetCurrentEngine()->GetLastAction();
+            if (!last.empty())
+                action = last;
+        }
+    std::string key = std::string(why) + ":" + action;
+    std::replace(key.begin(), key.end(), ' ', '_');
+    std::lock_guard<std::mutex> lock(s_refusedByLock);
+    ++s_refusedBy[key];
+}
+
+// The window's refusals, "a=n,b=n" (most first), and a reset.
+std::string TakeRefusedBy()
+{
+    std::vector<std::pair<std::string, uint64_t>> rows;
+    {
+        std::lock_guard<std::mutex> lock(s_refusedByLock);
+        rows.assign(s_refusedBy.begin(), s_refusedBy.end());
+        s_refusedBy.clear();
+    }
+    std::sort(rows.begin(), rows.end(), [](auto const& a, auto const& b) { return a.second > b.second; });
+    std::string out;
+    for (auto const& row : rows)
+        out += (out.empty() ? "" : ",") + row.first + "=" + std::to_string(row.second);
+    return out;
+}
+
 bool AllowTeleport(::Player* player, uint32_t mapId, float x, float y)
 {
     T4::BotInPhase const* const bot = WorldTurnBotOf(player, "teleport of another player in its turn");
@@ -1493,12 +1532,16 @@ bool AllowTeleport(::Player* player, uint32_t mapId, float x, float y)
                  !T5ForGridBox(map, x, y, [map](float px, float py) { return map->IsLoaded(px, py); }))
             why = "teleport near to an unloaded grid";
     }
+    if (why)
+        NoteRefusal(player, why);
     return !why || !T4::DeferToSerialTurn(bot->guidLow, why);
 }
 
 bool AllowTaxi(::Player* player)
 {
     T4::BotInPhase const* const bot = WorldTurnBotOf(player, "taxi of another player in its turn");
+    if (bot)
+        NoteRefusal(player, "taxi");
     return !bot || !T4::DeferToSerialTurn(bot->guidLow, "taxi");
 }
 } // namespace T5
@@ -6234,7 +6277,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     "reachP99=%u reachP999=%u reachMax=%.0f writes=%llu beyondR=%llu wouldPreloadGrids=%u "
                     "reprobes=%llu probes=%llu probeUs=%llu R=%.0f auditUs=%llu unsafeSites=%u unsafeHits=%llu "
                     "mode=%u preloads=%llu preloadUs=%llu par=[phases=%llu batches=%llu cut=%llu turnCut=%llu turns=%llu wallUs=%llu "
-                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu",
+                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu refusedBy=[%s]",
                     static_cast<unsigned long long>(p.passes), static_cast<unsigned long long>(total),
                     pct(p.sum.p1), pct(p.sum.p2), pct(p.sum.p3),
                     p.passes ? static_cast<double>(p.sum.p1Batches) / p.passes : 0.0,
@@ -6260,7 +6303,8 @@ void BotManager::UpdateBots(uint32_t diff)
                     static_cast<unsigned long long>(p.parLockUs),
                     static_cast<unsigned long long>(T5::RouteHolds().searches.exchange(0, std::memory_order_relaxed)),
                     static_cast<unsigned long long>(T5::RouteHolds().us.exchange(0, std::memory_order_relaxed)),
-                    static_cast<unsigned long long>(T5::RouteHolds().maxUs.exchange(0, std::memory_order_relaxed)));
+                    static_cast<unsigned long long>(T5::RouteHolds().maxUs.exchange(0, std::memory_order_relaxed)),
+                    T5::TakeRefusedBy().c_str());
             }
             s_t5Perf = T5Perf{};
             s_t5Perf.lineMs = lineNowMs ? lineNowMs : 1;

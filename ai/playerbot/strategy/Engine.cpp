@@ -332,19 +332,27 @@ bool SerialOnlyInThisTurn()
 
 // W-b: the table's name when the action is serial-only and the turn is in a parallel phase; the bot's next turn is
 // then asked to be serial and the deferral counted. nullptr: run it here.
+// The table's name for the action: the W-b table, and in a world turn (its tier set) the death actions too.
+char const* SerialOnlyName(Action* action)
+{
+    if (char const* const name = ai::SerialOnly::Find(action->getName()))
+        return name;
+    return TortoiseBots::T4::PhaseBot().tier != 0 ? ai::SerialOnly::FindWorldTurn(action->getName()) : nullptr;
+}
+
 char const* SerialOnlyDeferral(PlayerbotAI* ai, Action* action)
 {
     // T5-W W1: an observe-only world turn (AiPlayerbot.ParallelWorldTurns 1) counts each serial-only action it reaches,
     // with the switch on or off, and runs it as before.
     if (TortoiseBots::T4::ObservingPhase())
     {
-        if (char const* const name = ai::SerialOnly::Find(action->getName()))
+        if (char const* const name = SerialOnlyName(action))
             TortoiseBots::T4::NoteWouldAsk(name);
         return nullptr;
     }
     if (!TortoiseBots::T4::InParallelBotPhase() || !SerialOnlyInThisTurn() || !ai || !ai->GetBot())
         return nullptr;
-    char const* const name = ai::SerialOnly::Find(action->getName());
+    char const* const name = SerialOnlyName(action);
     if (!name || !ai::SerialOnly::DeferInPhase(ai->GetBot()->GetGUIDLow(), name))
         return nullptr;
     return name;
