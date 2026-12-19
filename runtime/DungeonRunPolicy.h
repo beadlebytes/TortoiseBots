@@ -228,6 +228,103 @@ constexpr float kExactBackYd = 6.5f;              // a `cmd move` shorter than ~
                                                   // nearer than this is walked back along the plan's own points first
 constexpr std::uint32_t kExactCapMs = kWalkRetryMs * kWalkTries; // the tighten's ceiling out of combat (36 s): then pause
 constexpr std::uint32_t kPullNoFightMs = 25000;   // a pull that started no fight in this time failed
+
+// The pull clock by headway (AiPlayerbot.DungeonRunPullClockByHeadway, RunTuning pullClock*; pull tactics s9 rung 4,
+// the body pull's clock). The flat kPullNoFightMs cut a bear's walk-in short (step 71: 39 yd straight, 51 by mesh; druid
+// walk-ins to a fight: median 16 s, p90 50 s). With it on, the no-fight clock runs only while the tank is not closing on
+// the pulled unit: headwayYd or more of closing within windowMs starts it again. Within nearYd of the unit (melee reach
+// + 5 yd) with no fight for nearMs counts as the try; capMs from the pull out is the hard cap. The unit's distance not
+// read (gone from the step's units): no headway, so the flat clock, under the same cap.
+struct PullClockTuning
+{
+    bool on = false;
+    float headwayYd = 2.0f;
+    std::uint32_t windowMs = 3000;
+    std::uint32_t capMs = 60000;
+    float nearYd = 10.0f;            // GetDistance (edge to edge): melee reach ~5 yd, + 5
+    std::uint32_t nearMs = 8000;
+};
+
+// One pull's clock (Run::pullClock; PullUnit starts a new one with the pull).
+struct PullClock
+{
+    std::uint32_t totalMs = 0;       // since the pull went out
+    std::uint32_t noFightMs = 0;     // since the last headway (the flat clock with no distance read)
+    std::uint32_t windowMs = 0;      // the current headway window's age
+    std::uint32_t nearMs = 0;        // within nearYd, in a row
+    float anchorYd = -1.0f;          // the distance at the window's start (-1: none read yet)
+    float firstYd = -1.0f;           // the first distance read this pull
+    float lastYd = -1.0f;            // the last distance read (-1: none)
+};
+
+enum class PullClockEnd : std::uint8_t
+{
+    None,
+    NoFight, // no headway for kPullNoFightMs
+    Near,    // nearMs within nearYd and no fight
+    Cap,     // capMs since the pull went out
+};
+
+inline const char* PullClockEndName(PullClockEnd e)
+{
+    switch (e)
+    {
+        case PullClockEnd::None: return "running";
+        case PullClockEnd::NoFight: return "no headway";
+        case PullClockEnd::Near: return "near, no fight";
+        case PullClockEnd::Cap: return "cap";
+    }
+    return "?";
+}
+
+// One tick of the clock: `yd` the lead bot's distance to the pulled unit (negative: not read). Pure.
+inline PullClockEnd PullClockStep(PullClock& c, const PullClockTuning& t, std::uint32_t dt, float yd)
+{
+    c.totalMs += dt;
+    c.noFightMs += dt;
+    if (yd >= 0.0f)
+    {
+        if (c.firstYd < 0.0f)
+            c.firstYd = yd;
+        c.lastYd = yd;
+        if (c.anchorYd < 0.0f)
+        {
+            c.anchorYd = yd;
+            c.windowMs = 0;
+        }
+        else
+        {
+            c.windowMs += dt;
+            if (c.anchorYd - yd >= t.headwayYd)
+            {
+                c.noFightMs = 0; // closing: the clock starts again
+                c.anchorYd = yd;
+                c.windowMs = 0;
+            }
+            else if (c.windowMs >= t.windowMs)
+            {
+                c.anchorYd = yd; // a window with too little headway: the next one starts here
+                c.windowMs = 0;
+            }
+        }
+        c.nearMs = yd <= t.nearYd ? c.nearMs + dt : 0;
+    }
+    else
+        c.nearMs = 0;
+    if (c.totalMs >= t.capMs)
+        return PullClockEnd::Cap;
+    if (c.nearMs >= t.nearMs)
+        return PullClockEnd::Near;
+    if (c.noFightMs >= kPullNoFightMs)
+        return PullClockEnd::NoFight;
+    return PullClockEnd::None;
+}
+
+// The headway over the pull so far (first read minus last; 0 when not read).
+inline float PullClockHeadway(const PullClock& c)
+{
+    return c.firstYd >= 0.0f && c.lastYd >= 0.0f ? c.firstYd - c.lastYd : 0.0f;
+}
 // A pull's joiners: hostiles engaged with the party in this window after its pullback that are not in
 // the pulled pack (turtle-agent counts its own from the frames over the same 10 s).
 constexpr std::uint32_t kJoinerWindowMs = 10000;
@@ -1796,6 +1893,8 @@ struct Facts
     bool lightRest = true;
     // RunTuning summonerFirst (H5): the pack focus ranks a summoner after a healer, before every other caster.
     bool summonerFirst = false;
+    // AiPlayerbot.DungeonRunPullClockByHeadway (RunTuning pullClock*): the pull's no-fight clock (PullClockStep).
+    PullClockTuning pullClock;
     // RunTuning estimateSummons (H2): the glue's pull estimate adds the summons of its summoners (ReadPullJoiners).
     bool estimateSummons = false;
     // Fight forward's way, read by the glue on the tick after the policy asked (Run::fightForwardWanted) for that
@@ -3374,6 +3473,10 @@ struct Run
     std::string patrolModeAction;
     std::uint64_t patrolModeGuid = 0;
     std::vector<std::string> patrolModeLines;
+    // AiPlayerbot.DungeonRunPullClockByHeadway: the pull in flight's clock (PullUnit starts it), and the lines the glue
+    // logs ("pull clock: ..."), one per pull given up.
+    PullClock pullClock;
+    std::vector<std::string> pullClockLines;
     // Patrol mode 2 this step (ResetStep clears them): the window's refusals by cause, and the farthest the patrol's
     // nearest pack got (-1: none read), for the mode line.
     // AiPlayerbot.DungeonRunWaitClearPullIdle: the idle hostiles this step's wait_clear timeout pulled (once each;
@@ -8713,6 +8816,12 @@ inline void ApplyRunTuning(Facts& f, const RunTuning& t)
     f.losStandMaxWalkYd = static_cast<float>(t.losStandMaxWalkYd);
     f.lightRest = t.lightRest != 0;
     f.summonerFirst = t.summonerFirst != 0;
+    f.pullClock.on = t.pullClockByHeadway != 0;
+    f.pullClock.headwayYd = static_cast<float>(t.pullClockHeadwayYd);
+    f.pullClock.windowMs = t.pullClockWindowS * 1000u;
+    f.pullClock.capMs = t.pullClockCapS * 1000u;
+    f.pullClock.nearYd = static_cast<float>(t.pullClockNearYd);
+    f.pullClock.nearMs = t.pullClockNearS * 1000u;
     f.estimateSummons = t.estimateSummons != 0;
 }
 
@@ -12593,6 +12702,7 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
     if (!body)
         ++(walkBack ? r.walkBackPulls : r.pulls);
     r.pullGuid = u.guid;
+    r.pullClock = PullClock(); // AiPlayerbot.DungeonRunPullClockByHeadway: a new pull, a new clock
     // The pulled pack, recorded by guid now: a unit that dies, evades or leaves
     // the read is still pack, and the joiners are read against this set.
     r.joinerPack = PullPackOf(r, u, cc);
@@ -12653,9 +12763,26 @@ inline void PullUnit(Run& r, const Facts& f, const UnitFact& u, std::string& ord
 // give the pull up after kPullNoFightMs. A hop unit that never came is left
 // out of the hop picks at once (Run::neverCame: the agent's one pullback); a
 // step's own unit only for the step, after kPullTriesPerUnit such pulls.
-inline void AwaitPull(Run& r)
+// AiPlayerbot.DungeonRunPullClockByHeadway (Facts::pullClock.on): the clock by headway decides instead (PullClockStep),
+// and the give-up logs one "pull clock:" line with the tank's distance and headway.
+inline void AwaitPull(Run& r, const Facts& f, std::uint32_t dt)
 {
-    if (r.phaseMs < kPullNoFightMs)
+    if (f.pullClock.on)
+    {
+        const UnitFact* const u = StepUnit(f, r.pullGuid);
+        PullClockEnd const end = PullClockStep(r.pullClock, f.pullClock, dt, u ? u->distLead : -1.0f);
+        if (end == PullClockEnd::None)
+            return;
+        auto const it = r.pullTries.find(r.pullGuid);
+        r.pullClockLines.push_back("pull clock: " + std::string(r.pullHop ? "hop " : "") + "pull of " +
+            (u ? std::to_string(u->entry) + " " : std::string()) + GuidArg(r.pullGuid) + " drew no fight in " +
+            Num(r.pullClock.totalMs / 1000.0f) + " s (" + PullClockEndName(end) + "): tank at " +
+            (r.pullClock.lastYd >= 0.0f ? Num(r.pullClock.lastYd) + " yd" : std::string("? yd")) + ", headway " +
+            Num(PullClockHeadway(r.pullClock)) + " yd; try " +
+            std::to_string(it != r.pullTries.end() ? it->second : 0u) + " of " + std::to_string(kPullTriesPerUnit) +
+            " (step " + std::to_string(r.step + 1) + ")");
+    }
+    else if (r.phaseMs < kPullNoFightMs)
         return;
     auto it = r.pullTries.find(r.pullGuid);
     if (it != r.pullTries.end() && it->second >= kPullTriesPerUnit)
@@ -15047,7 +15174,7 @@ inline bool WalkBack(Run& r, const Facts& f, std::uint32_t dt, std::string& orde
     }
     if (r.phase == Phase::AwaitPull)
     {
-        AwaitPull(r);
+        AwaitPull(r, f, dt);
         if (r.phase == Phase::AwaitPull)
             return true;
     }
@@ -16963,7 +17090,7 @@ inline void FightStep(Run& r, const Facts& f, const PlanStep& s, const std::vect
 {
     if (r.phase == Phase::AwaitPull)
     {
-        AwaitPull(r);
+        AwaitPull(r, f, dt);
         if (r.phase == Phase::AwaitPull)
             return;
     }
@@ -17583,7 +17710,7 @@ inline void MoveStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
     };
     if (r.phase == Phase::AwaitPull)
     {
-        AwaitPull(r);
+        AwaitPull(r, f, dt);
         if (r.phase == Phase::AwaitPull)
             return;
     }
@@ -19299,7 +19426,7 @@ inline void HoldStep(Run& r, const Facts& f, const PlanStep& s, std::uint32_t dt
 {
     if (r.phase == Phase::AwaitPull)
     {
-        AwaitPull(r);
+        AwaitPull(r, f, dt);
         if (r.phase == Phase::AwaitPull)
             return;
     }
@@ -24912,7 +25039,7 @@ inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const Rest
             // AiPlayerbot.DungeonRunWaitClearPullIdle: the idle pull below waits for its fight like a pull row.
             if (f.waitClearPullIdle && r.phase == Phase::AwaitPull)
             {
-                AwaitPull(r);
+                AwaitPull(r, f, dt);
                 if (r.phase == Phase::AwaitPull)
                     break;
             }
