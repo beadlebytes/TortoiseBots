@@ -158,18 +158,28 @@ bool NoteStaticInit(const char* site);
 } // namespace T4
 } // namespace TortoiseBots
 
-#define T4_GUARD(site) \
+#define T4_CAT2(a, b) a##b
+#define T4_CAT(a, b) T4_CAT2(a, b)
+// The report alone (the line, no lock).
+#define T4_REPORT(site) \
     do { if (::TortoiseBots::T4::InParallelBotPhase()) ::TortoiseBots::T4::ReportUnsafe(site); } while (0)
-// Another map's (or copy's) player in the turn: its pointer is not the turn's to read on a worker thread.
+// T4s S-b 3 (fail closed): a site that is unsafe on a worker thread (a synchronous DB call, an insert or erase in
+// m_bots or DungeonRuns, a guild or mail write) logs as before and, in the phase, holds the phase lock to the end of
+// the enclosing scope, so no two runners are at such sites at once. Off the phase it locks nothing. A declaration:
+// never the lone body of an unbraced if, else or loop, never ahead of a later case label in the same braces (none at
+// the 2026-12-18 sites). Under it only module locks are taken (the phase lock is outermost), and nothing waits.
+#define T4_GUARD(site) \
+    T4_REPORT(site); std::unique_lock<std::recursive_mutex> T4_CAT(t4Guard_, __LINE__) = \
+        ::TortoiseBots::T4::SerialInPhase()
+// Another map's (or copy's) player in the turn: its pointer is not the turn's to read on a worker thread. Report only:
+// that player's own runner changes it without the phase lock, so a lock here would not make the read safe.
 #define T4_GUARD_PLAYER(site, player) \
     do { if (::TortoiseBots::T4::InParallelBotPhase() && (player)) \
         ::TortoiseBots::T4::ReportOtherMap(site, (player)->GetMapId(), (player)->GetInstanceId()); } while (0)
-#define T4_CAT2(a, b) a##b
-#define T4_CAT(a, b) T4_CAT2(a, b)
 // T4.2: a shared mutator a turn can reach (T4.0b's list): reported like T4_GUARD, and in the phase it holds the one
 // process-wide phase lock to the end of the enclosing scope, so two runners never write the same registry at once.
 // Recursive: RemoveBot and the master calls reach the lease manager under it. Off the phase it locks nothing.
-#define T4_GUARD_SERIAL(site)     T4_GUARD(site);     std::unique_lock<std::recursive_mutex> T4_CAT(t4Serial_, __LINE__) = ::TortoiseBots::T4::SerialInPhase()
+#define T4_GUARD_SERIAL(site)     T4_REPORT(site);     std::unique_lock<std::recursive_mutex> T4_CAT(t4Serial_, __LINE__) = ::TortoiseBots::T4::SerialInPhase()
 // The same lock with no line: a shared registry's reader (wow's review: a find during another runner's insert is
 // undefined behaviour, not just stale).
 #define T4_SERIAL()     std::unique_lock<std::recursive_mutex> T4_CAT(t4Serial_, __LINE__) = ::TortoiseBots::T4::SerialInPhase()
