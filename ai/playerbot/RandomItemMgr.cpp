@@ -22,6 +22,18 @@
 
 char * strstri (const char* str1, const char* str2);
 
+// T4s S-c: the weight scales are read-only after BuildItemInfoCache (every spec 0..MAX_STAT_SCALES is filled there).
+// operator[] on an id outside that range inserted, on whichever bot thread asked; reads go through find() now.
+namespace
+{
+WeightScale const& ScaleIn(std::map<uint32, WeightScale> const& scales, uint32 spec)
+{
+    static WeightScale const none = [] { WeightScale s; s.info.id = 0; s.info.classId = 0; return s; }();
+    auto const found = scales.find(spec);
+    return found == scales.end() ? none : found->second;
+}
+} // namespace
+
 namespace
 {
     bool IsRandomGearCandidate(ItemPrototype const* proto, uint8 clazz)
@@ -418,10 +430,10 @@ bool RandomItemMgr::ShouldEquipArmorForSpec(uint8 playerclass, uint8 spec, ItemP
     if (!spec)
         spec = static_cast<uint8>(GetFallbackSpecId(playerclass));
 
-    if (!m_weightScales[spec].info.id)
+    if (!ScaleIn(m_weightScales, spec).info.id)
         return false;
 
-    return ai::SpecArmorSubClassAllowed(playerclass, m_weightScales[spec].info.name, proto->InventoryType, proto->SubClass);
+    return ai::SpecArmorSubClassAllowed(playerclass, ScaleIn(m_weightScales, spec).info.name, proto->InventoryType, proto->SubClass);
 }
 
 bool RandomItemMgr::CanEquipArmor(uint8 clazz, uint8 spec, uint32 level, ItemPrototype const* proto)
@@ -546,7 +558,7 @@ bool RandomItemMgr::ShouldEquipWeaponForSpecInSlot(Player const* bot, uint8 play
     if (!spec)
         spec = static_cast<uint8>(GetFallbackSpecId(playerclass));
 
-    if (!m_weightScales[spec].info.id)
+    if (!ScaleIn(m_weightScales, spec).info.id)
         return false;
 
     // A weapon-in-each-hand spec cannot use the off hand before the core lets
@@ -565,13 +577,13 @@ bool RandomItemMgr::ShouldEquipWeaponForSpecInSlot(Player const* bot, uint8 play
     {
     case CLASS_WARRIOR:
     {
-        if (m_weightScales[spec].info.name == "prot")
+        if (ScaleIn(m_weightScales, spec).info.name == "prot")
         {
             mh_weapons = { ITEM_SUBCLASS_WEAPON_SWORD, ITEM_SUBCLASS_WEAPON_AXE, ITEM_SUBCLASS_WEAPON_MACE, ITEM_SUBCLASS_WEAPON_DAGGER, ITEM_SUBCLASS_WEAPON_FIST };
             oh_weapons = { ITEM_SUBCLASS_ARMOR_SHIELD };
             r_weapons = { ITEM_SUBCLASS_WEAPON_BOW, ITEM_SUBCLASS_WEAPON_CROSSBOW, ITEM_SUBCLASS_WEAPON_GUN };
         }
-        else if (m_weightScales[spec].info.name == "arms")
+        else if (ScaleIn(m_weightScales, spec).info.name == "arms")
         {
             mh_weapons = { ITEM_SUBCLASS_WEAPON_SWORD2, ITEM_SUBCLASS_WEAPON_AXE2, ITEM_SUBCLASS_WEAPON_MACE2, ITEM_SUBCLASS_WEAPON_POLEARM, ITEM_SUBCLASS_WEAPON_STAFF, ITEM_SUBCLASS_WEAPON_SWORD, ITEM_SUBCLASS_WEAPON_AXE, ITEM_SUBCLASS_WEAPON_MACE, ITEM_SUBCLASS_WEAPON_DAGGER, ITEM_SUBCLASS_WEAPON_FIST };
             r_weapons = { ITEM_SUBCLASS_WEAPON_BOW, ITEM_SUBCLASS_WEAPON_CROSSBOW, ITEM_SUBCLASS_WEAPON_GUN };
@@ -599,13 +611,13 @@ bool RandomItemMgr::ShouldEquipWeaponForSpecInSlot(Player const* bot, uint8 play
     }
     case CLASS_PALADIN:
     {
-        if (m_weightScales[spec].info.name == "prot")
+        if (ScaleIn(m_weightScales, spec).info.name == "prot")
         {
             mh_weapons = { ITEM_SUBCLASS_WEAPON_SWORD, ITEM_SUBCLASS_WEAPON_AXE, ITEM_SUBCLASS_WEAPON_MACE };
             oh_weapons = { ITEM_SUBCLASS_ARMOR_SHIELD };
             r_weapons = { ITEM_SUBCLASS_ARMOR_LIBRAM };
         }
-        else if (m_weightScales[spec].info.name == "holy")
+        else if (ScaleIn(m_weightScales, spec).info.name == "holy")
         {
             mh_weapons = { ITEM_SUBCLASS_WEAPON_SWORD, ITEM_SUBCLASS_WEAPON_AXE, ITEM_SUBCLASS_WEAPON_MACE };
             oh_weapons = { ITEM_SUBCLASS_ARMOR_SHIELD, ITEM_SUBCLASS_ARMOR_MISC };
@@ -640,7 +652,7 @@ bool RandomItemMgr::ShouldEquipWeaponForSpecInSlot(Player const* bot, uint8 play
                                             bot->HasSpell(ROGUE_TALENT_CONCUSSIVE_BLOWS_R4) ||
                                             bot->HasSpell(ROGUE_TALENT_CONCUSSIVE_BLOWS_R5);
 
-            std::string_view const specName = m_weightScales[spec].info.name;
+            std::string_view const specName = ScaleIn(m_weightScales, spec).info.name;
             for (uint32 subclass : { ITEM_SUBCLASS_WEAPON_DAGGER, ITEM_SUBCLASS_WEAPON_SWORD, ITEM_SUBCLASS_WEAPON_MACE, ITEM_SUBCLASS_WEAPON_FIST, ITEM_SUBCLASS_WEAPON_AXE })
             {
                 if (ai::RogueWeaponAllowed(specName, hasHackAndSlash, hasCloseQuartersCombat, hasConcussiveBlows, subclass))
@@ -652,14 +664,14 @@ bool RandomItemMgr::ShouldEquipWeaponForSpecInSlot(Player const* bot, uint8 play
         }
         else
         {
-            if (RogueSpecWantsDaggers(m_weightScales[spec].info.name))
+            if (RogueSpecWantsDaggers(ScaleIn(m_weightScales, spec).info.name))
             {
                 // Backstab/Ambush need a dagger main hand; the off hand keeps a
                 // dagger for the spec's fast-off-hand damage.
                 mh_weapons = { ITEM_SUBCLASS_WEAPON_DAGGER };
                 oh_weapons = { ITEM_SUBCLASS_WEAPON_DAGGER };
             }
-            else if (m_weightScales[spec].info.name == "combat")
+            else if (ScaleIn(m_weightScales, spec).info.name == "combat")
             {
                 // Rogues are taught fist skill; combat uses swords/maces + fists.
                 mh_weapons = { ITEM_SUBCLASS_WEAPON_SWORD, ITEM_SUBCLASS_WEAPON_MACE, ITEM_SUBCLASS_WEAPON_FIST };
@@ -684,7 +696,7 @@ bool RandomItemMgr::ShouldEquipWeaponForSpecInSlot(Player const* bot, uint8 play
     }
     case CLASS_SHAMAN:
     {
-        if (m_weightScales[spec].info.name == "shamantank")
+        if (ScaleIn(m_weightScales, spec).info.name == "shamantank")
         {
             // Shaman tank: slow 1H main hand (mace/axe/fist - no daggers, no
             // 2H), shield off hand, totem ranged. Speed preference lives in
@@ -693,13 +705,13 @@ bool RandomItemMgr::ShouldEquipWeaponForSpecInSlot(Player const* bot, uint8 play
             oh_weapons = { ITEM_SUBCLASS_ARMOR_SHIELD };
             r_weapons = { ITEM_SUBCLASS_ARMOR_TOTEM };
         }
-        else if (m_weightScales[spec].info.name == "resto")
+        else if (ScaleIn(m_weightScales, spec).info.name == "resto")
         {
             mh_weapons = { ITEM_SUBCLASS_WEAPON_STAFF, ITEM_SUBCLASS_WEAPON_DAGGER, ITEM_SUBCLASS_WEAPON_AXE, ITEM_SUBCLASS_WEAPON_MACE, ITEM_SUBCLASS_WEAPON_FIST };
             oh_weapons = { ITEM_SUBCLASS_ARMOR_MISC, ITEM_SUBCLASS_ARMOR_SHIELD };
             r_weapons = { ITEM_SUBCLASS_ARMOR_TOTEM };
         }
-        else if (m_weightScales[spec].info.name == "enhance")
+        else if (ScaleIn(m_weightScales, spec).info.name == "enhance")
         {
             mh_weapons = { ITEM_SUBCLASS_WEAPON_MACE2, ITEM_SUBCLASS_WEAPON_AXE2, ITEM_SUBCLASS_WEAPON_STAFF, ITEM_SUBCLASS_WEAPON_AXE, ITEM_SUBCLASS_WEAPON_MACE, ITEM_SUBCLASS_WEAPON_DAGGER, ITEM_SUBCLASS_WEAPON_FIST };
             oh_weapons = { ITEM_SUBCLASS_ARMOR_SHIELD };
@@ -723,19 +735,19 @@ bool RandomItemMgr::ShouldEquipWeaponForSpecInSlot(Player const* bot, uint8 play
     }
     case CLASS_DRUID:
     {
-        if (m_weightScales[spec].info.name == "feraltank")
+        if (ScaleIn(m_weightScales, spec).info.name == "feraltank")
         {
             mh_weapons = { ITEM_SUBCLASS_WEAPON_STAFF, ITEM_SUBCLASS_WEAPON_MACE2, ITEM_SUBCLASS_WEAPON_DAGGER, ITEM_SUBCLASS_WEAPON_MACE, ITEM_SUBCLASS_WEAPON_POLEARM, ITEM_SUBCLASS_WEAPON_FIST };
             oh_weapons = { ITEM_SUBCLASS_ARMOR_MISC };
             r_weapons = { ITEM_SUBCLASS_ARMOR_IDOL };
         }
-        else if (m_weightScales[spec].info.name == "resto")
+        else if (ScaleIn(m_weightScales, spec).info.name == "resto")
         {
             mh_weapons = { ITEM_SUBCLASS_WEAPON_STAFF, ITEM_SUBCLASS_WEAPON_DAGGER, ITEM_SUBCLASS_WEAPON_MACE, ITEM_SUBCLASS_WEAPON_MACE2, ITEM_SUBCLASS_WEAPON_POLEARM, ITEM_SUBCLASS_WEAPON_FIST };
             oh_weapons = { ITEM_SUBCLASS_ARMOR_MISC };
             r_weapons = { ITEM_SUBCLASS_ARMOR_IDOL };
         }
-        else if (m_weightScales[spec].info.name == "feraldps")
+        else if (ScaleIn(m_weightScales, spec).info.name == "feraldps")
         {
             mh_weapons = { ITEM_SUBCLASS_WEAPON_STAFF, ITEM_SUBCLASS_WEAPON_MACE2, ITEM_SUBCLASS_WEAPON_MACE, ITEM_SUBCLASS_WEAPON_DAGGER, ITEM_SUBCLASS_WEAPON_POLEARM, ITEM_SUBCLASS_WEAPON_FIST };
             oh_weapons = { ITEM_SUBCLASS_ARMOR_MISC };
@@ -781,12 +793,12 @@ bool RandomItemMgr::ShouldEquipWeaponForSlot(Player const* bot, uint8 playerclas
     if (!spec)
         spec = static_cast<uint8>(GetFallbackSpecId(playerclass));
 
-    if (!m_weightScales[spec].info.id)
+    if (!ScaleIn(m_weightScales, spec).info.id)
         return false;
 
     // Shield specs and slot-constrained classes have a slot-aware policy;
     // every other class asks the same spec sets for the requested slot.
-    std::string const& specName = m_weightScales[spec].info.name;
+    std::string const& specName = ScaleIn(m_weightScales, spec).info.name;
     bool const policySpec = playerclass == CLASS_WARRIOR || playerclass == CLASS_PALADIN ||
         playerclass == CLASS_HUNTER ||
         (playerclass == CLASS_SHAMAN && (specName == "shamantank" || specName == "enhance"));
@@ -950,7 +962,7 @@ void RandomItemMgr::BuildItemInfoCache()
         sLog.outString("Loaded %d weightscale stat weights", statcount);
     }
 
-    if (m_weightScales[1].stats.empty())
+    if (ScaleIn(m_weightScales, 1).stats.empty())
     {
         sLog.outInfo("TortoiseBots: optional item weight scales are empty; random gear scoring is unavailable");
         return;
@@ -1377,10 +1389,10 @@ void RandomItemMgr::BuildItemInfoCache()
 
             for (uint32 spec = 1; spec <= MAX_STAT_SCALES; ++spec)
             {
-                if (!m_weightScales[spec].info.id)
+                if (!ScaleIn(m_weightScales, spec).info.id)
                     continue;
 
-                if (m_weightScales[spec].info.classId != clazz)
+                if (ScaleIn(m_weightScales, spec).info.classId != clazz)
                     continue;
 
                 // check possible armor for spec
@@ -1449,7 +1461,7 @@ void RandomItemMgr::BuildItemInfoCache()
                 //statWeight.weight = statW;
                 // save item statWeight into ItemCache
                 cacheInfo->weights[spec] = statW;
-                sLog.outDetail("Item: %d, weight: %d, class: %d, spec: %s", proto->ItemId, statW, clazz, m_weightScales[spec].info.name.c_str());
+                sLog.outDetail("Item: %d, weight: %d, class: %d, spec: %s", proto->ItemId, statW, clazz, ScaleIn(m_weightScales, spec).info.name.c_str());
             }
         }
 
@@ -1945,7 +1957,7 @@ uint32 RandomItemMgr::CalculateStatWeight(uint8 playerclass, uint8 spec, ItemPro
             return 0;
 
         bool playerCaster = false;
-        for (std::vector<WeightScaleStat>::iterator i = m_weightScales[spec].stats.begin(); i != m_weightScales[spec].stats.end(); ++i)
+        for (std::vector<WeightScaleStat>::const_iterator i = ScaleIn(m_weightScales, spec).stats.begin(); i != ScaleIn(m_weightScales, spec).stats.end(); ++i)
         {
             if (i->stat == "splpwr" || i->stat == "int" || i->stat == "manargn" || i->stat == "splheal" || i->stat == "spellcritstrkrtng" || i->stat == "spellhitrtng")
             {
@@ -1964,7 +1976,7 @@ uint32 RandomItemMgr::CalculateStatWeight(uint8 playerclass, uint8 spec, ItemPro
             return 0;
 
         bool playerAttacker = false;
-        for (std::vector<WeightScaleStat>::iterator i = m_weightScales[spec].stats.begin(); i != m_weightScales[spec].stats.end(); ++i)
+        for (std::vector<WeightScaleStat>::const_iterator i = ScaleIn(m_weightScales, spec).stats.begin(); i != ScaleIn(m_weightScales, spec).stats.end(); ++i)
         {
             if (i->stat == "str" || i->stat == "agi" || i->stat == "atkpwr" || i->stat == "mledps" || i->stat == "rgddps" || i->stat == "hitrtng" || i->stat == "critstrkrtng")
             {
@@ -2232,7 +2244,7 @@ uint32 RandomItemMgr::ItemStatWeight(Player* player, Item* item, PlayerbotAI* fa
 uint32 RandomItemMgr::CalculateSingleStatWeight(uint8 playerclass, uint8 spec, std::string stat, int32 value)
 {
     uint32 statWeight = 0;
-    for (std::vector<WeightScaleStat>::iterator i = m_weightScales[spec].stats.begin(); i != m_weightScales[spec].stats.end(); ++i)
+    for (std::vector<WeightScaleStat>::const_iterator i = ScaleIn(m_weightScales, spec).stats.begin(); i != ScaleIn(m_weightScales, spec).stats.end(); ++i)
     {
         if (stat == i->stat)
         {
@@ -2244,7 +2256,7 @@ uint32 RandomItemMgr::CalculateSingleStatWeight(uint8 playerclass, uint8 spec, s
             if (weighted <= 0)
                 return 0;
             statWeight = (uint32)weighted;
-            sLog.outDetail("stat: %s, val: %d, weight: %d, total: %d, class: %d, spec: %s", stat.c_str(), value, i->weight, statWeight, playerclass, m_weightScales[spec].info.name.c_str());
+            sLog.outDetail("stat: %s, val: %d, weight: %d, total: %d, class: %d, spec: %s", stat.c_str(), value, i->weight, statWeight, playerclass, ScaleIn(m_weightScales, spec).info.name.c_str());
             return statWeight;
         }
     }
@@ -3293,18 +3305,18 @@ uint32 RandomItemMgr::GetUpgrade(Player* player, std::string spec, uint8 slot, u
 
     for (uint32 specNum = 1; specNum <= MAX_STAT_SCALES; ++specNum)
     {
-        if (!m_weightScales[specNum].info.id)
+        if (!ScaleIn(m_weightScales, specNum).info.id)
             continue;
 
         // Only the player's own class specs may be compared against each other;
         // scanning ids 1..4 limited this to the warrior and paladin specs.
-        if (m_weightScales[specNum].info.classId != player->GetClass())
+        if (ScaleIn(m_weightScales, specNum).info.classId != player->GetClass())
             continue;
 
-        classspecs.push_back(m_weightScales[specNum].info.id);
+        classspecs.push_back(ScaleIn(m_weightScales, specNum).info.id);
 
-        if (m_weightScales[specNum].info.name == spec)
-            specId = m_weightScales[specNum].info.id;
+        if (ScaleIn(m_weightScales, specNum).info.name == spec)
+            specId = ScaleIn(m_weightScales, specNum).info.id;
     }
     if (!specId)
         return 0;
@@ -3660,7 +3672,7 @@ uint32 RandomItemMgr::GetStatWeight(Player* player, uint32 itemId)
     if (specId == 0)
         return 0;
 
-    if (!m_weightScales[specId].info.id)
+    if (!ScaleIn(m_weightScales, specId).info.id)
         return 0;
 
     std::map<uint32, ItemInfoEntry*>::iterator itr = itemInfoCache.find(itemId);
@@ -3683,7 +3695,7 @@ uint32 RandomItemMgr::GetStatWeight(uint32 itemId, uint32 specId)
     uint32 statWeight = 0;
     std::vector<uint32> classspecs;
 
-    if (!m_weightScales[specId].info.id)
+    if (!ScaleIn(m_weightScales, specId).info.id)
         return 0;
 
     std::map<uint32, ItemInfoEntry*>::iterator itr = itemInfoCache.find(itemId);
@@ -3703,7 +3715,7 @@ uint32 RandomItemMgr::GetBestRandomEnchantStatWeight(uint32 itemId, uint32 specI
     if (!itemInfoCache[itemId])
         return 0;
 
-    if (!m_weightScales[specId].info.id)
+    if (!ScaleIn(m_weightScales, specId).info.id)
         return 0;
 
     uint8 plrClass = 0;
@@ -3746,7 +3758,7 @@ uint32 RandomItemMgr::GetLiveStatWeight(Player* player, uint32 itemId, uint32 sp
     if (specId == 0)
         return 0;
 
-    if (!m_weightScales[specId].info.id)
+    if (!ScaleIn(m_weightScales, specId).info.id)
         return 0;
 
     ItemInfoEntry* info = itemInfoCache[itemId];
@@ -3856,10 +3868,10 @@ uint32 RandomItemMgr::GetLiveStatWeight(Player* player, uint32 itemId, uint32 sp
     uint32 bestSpecScore = 0;
     for (uint32 spec = 1; spec < MAX_STAT_SCALES; ++spec)
     {
-        if (!m_weightScales[spec].info.id)
+        if (!ScaleIn(m_weightScales, spec).info.id)
             continue;
 
-        if (m_weightScales[spec].info.classId != player->GetClass())
+        if (ScaleIn(m_weightScales, spec).info.classId != player->GetClass())
             continue;
 
         if (info->weights[spec] > bestSpecScore && info->weights[spec] > 1)
@@ -4086,10 +4098,10 @@ void RandomItemMgr::BuildEquipCache()
 
                 for (uint32 spec = 1; spec <= MAX_STAT_SCALES; ++spec)
                 {
-                    if (!m_weightScales[spec].info.id)
+                    if (!ScaleIn(m_weightScales, spec).info.id)
                         continue;
 
-                    if (m_weightScales[spec].info.classId != clazz)
+                    if (ScaleIn(m_weightScales, spec).info.classId != clazz)
                         continue;
 
                     // check stat weight
@@ -4163,11 +4175,11 @@ void RandomItemMgr::BuildEquipCache()
 
         for (uint32 spec = 1; spec <= MAX_STAT_SCALES; ++spec)
         {
-            if (!m_weightScales[spec].info.id)
+            if (!ScaleIn(m_weightScales, spec).info.id)
                 continue;
 
             sLog.outBasic("[GearCache] class %u spec %u (%s): cached %llu items",
-                m_weightScales[spec].info.classId, spec, m_weightScales[spec].info.name.c_str(),
+                ScaleIn(m_weightScales, spec).info.classId, spec, ScaleIn(m_weightScales, spec).info.name.c_str(),
                 (unsigned long long)specItemCounts[spec]);
         }
 
@@ -4755,7 +4767,7 @@ uint32 RandomItemMgr::CalculateBestBotEnchantId(Player* bot, uint32 specId, Item
     uint8 playerclass = bot->GetClass();
     if (!specId)
         specId = GetFallbackSpecId(playerclass);
-    if (!specId || !m_weightScales[specId].info.id)
+    if (!specId || !ScaleIn(m_weightScales, specId).info.id)
         return 0;
 
     uint32 bestSpell = 0;

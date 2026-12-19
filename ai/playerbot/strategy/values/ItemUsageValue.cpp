@@ -1937,7 +1937,10 @@ bool ItemUsageValue::IsItemSoldByAnyVendorWithoutLimit(ItemPrototype const* prot
 
 bool ItemUsageValue::IsItemUsedBySkill(ItemPrototype const* proto, SkillType skillType)
 {
-    return m_reagentItemIdsForCraftingSkills[skillType].count(proto->ItemId) > 0;
+    // T4s S-c: read-only after the load fill; operator[] inserted (and could rehash) for a skill with no reagents,
+    // from whichever bot thread asked.
+    auto const skill = m_reagentItemIdsForCraftingSkills.find(skillType);
+    return skill != m_reagentItemIdsForCraftingSkills.end() && skill->second.count(proto->ItemId) > 0;
 }
 
 bool ItemUsageValue::IsItemUsedToCraftAnything(ItemPrototype const* proto)
