@@ -38,6 +38,7 @@
 #include "../ai/playerbot/BotActionLog.h"
 #include "Config/Config.h"
 #include "ObjectMgr.h"
+#include "Group.h"
 #include "Log.h"
 #include "ModuleLog.h"
 #include "ModuleVersion.h"
@@ -340,11 +341,22 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             uint64_t const firstInstanceCalls = ai::FirstInstanceIdCalls().load(std::memory_order_relaxed);
             // The global locks' waits since the last line (capacity rank 4).
             LockWait::Snapshot const locks = LockWait::TakeWindow();
+            // P7: the core's group map (ObjectMgr::m_GroupMap; RemoveMember at <= 2 members disbands but never deletes):
+            // its size and its empty and one-member groups, read here on the world thread between turns.
+            uint32 groups = 0, groupsEmpty = 0, groupsSolo = 0;
+            for (auto it = sObjectMgr.GetGroupMapBegin(); it != sObjectMgr.GetGroupMapEnd(); ++it)
+            {
+                ++groups;
+                uint32 const members = it->second ? it->second->GetMembersCount() : 0;
+                groupsEmpty += members == 0 ? 1 : 0;
+                groupsSolo += members == 1 ? 1 : 0;
+            }
             TB_LOG_BASIC("TortoiseBots: %s firstInstanceCalls=%llu valuesWaits=%llu valuesWaitUs=%llu storageWaits=%llu "
-                "storageWaitUs=%llu", window.Line().c_str(),
+                "storageWaitUs=%llu groups=%u groupsEmpty=%u groupsSolo=%u", window.Line().c_str(),
                 static_cast<unsigned long long>(firstInstanceCalls - s_firstInstanceCalls),
                 static_cast<unsigned long long>(locks.valuesWaits), static_cast<unsigned long long>(locks.valuesWaitUs),
-                static_cast<unsigned long long>(locks.storageWaits), static_cast<unsigned long long>(locks.storageWaitUs));
+                static_cast<unsigned long long>(locks.storageWaits), static_cast<unsigned long long>(locks.storageWaitUs),
+                groups, groupsEmpty, groupsSolo);
             s_firstInstanceCalls = firstInstanceCalls;
             window.Reset();
             s_hostLineMs = nowMs ? nowMs : 1;

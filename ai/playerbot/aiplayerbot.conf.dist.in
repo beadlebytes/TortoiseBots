@@ -4256,7 +4256,7 @@ AiPlayerbot.TargetWorldTickMs = 100
 # world-thread update cost by item (the command drain, the bot loop, the pass, the services, the Gear / Lfg / LftFill
 # adapters): "items=<name>:<calls>/<avgUs>/<maxUs>", and the tick's totalAvgUs, passAvgUs and nonPassAvgUs (should
 # match COREPROF "scripts" minus BOTPERF passUs), plus firstInstanceCalls= and the global locks' waits (valuesWaits=
-# valuesWaitUs= storageWaits= storageWaitUs=). Also "BOTPERF kinds" after each BOTPERF: the served turns by kind
+# valuesWaitUs= storageWaits= storageWaitUs=) and the core group map (groups= groupsEmpty= groupsSolo=). Also "BOTPERF kinds" after each BOTPERF: the served turns by kind
 # (combat, passive, run, travel, ordered, idle, other), idlePct, parkedBots and parkHolds. 0 - off (Default)
 # AiPlayerbot.BotPerfHost = 0
 # AiPlayerbot.ParallelInstanceThreads = 4
