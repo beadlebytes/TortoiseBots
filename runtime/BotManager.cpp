@@ -1586,6 +1586,14 @@ bool AllowTeleport(::Player* player, uint32_t mapId, float x, float y)
 // W2b (planner's ruling): updateOneBot's headless ack completes a near teleport asked before the turn (a spell effect,
 // an earlier turn), so the move lands in this turn without a hook call. In a world turn the ack meets the same rule
 // on its destination: true = the ack waits for the bot's serial turn (mode 2); mode 1 counts the would-ask.
+// Mode-2 gate (planner, from wow's review of W2b): a deferred ack leaves the teleport pending, so the next pass's
+// T5Classify sends the bot to P3 (Rest::Moving) and its serial turn acks it. A second deferral of the same pending ack
+// would mean that did not happen (a loop). Deferred acks by bot, cleared when the ack runs; any thread, a leaf lock.
+std::mutex s_ackDeferLock;
+std::unordered_map<uint32_t, uint32_t> s_ackDeferred; // T4: locked (s_ackDeferLock)
+std::atomic<bool> s_ackDeferPending{false};
+std::atomic<uint64_t> s_ackDeferredTwice{0}; // BOTPERF t5 ackTwice=, cleared per line
+
 bool DeferTeleportAck(::Player* player)
 {
     T4::BotInPhase const* const bot = WorldTurnBotOf(player, "teleport ack of another player in its turn");
@@ -1597,7 +1605,36 @@ bool DeferTeleportAck(::Player* player)
     if (!why)
         return false;
     NoteRefusal(player, "teleport ack");
-    return T4::DeferToSerialTurn(bot->guidLow, "teleport ack");
+    if (!T4::DeferToSerialTurn(bot->guidLow, "teleport ack"))
+        return false;
+    uint32_t times = 0;
+    {
+        std::lock_guard<std::mutex> guard(s_ackDeferLock);
+        times = ++s_ackDeferred[bot->guidLow];
+        s_ackDeferPending.store(true, std::memory_order_relaxed);
+    }
+    if (times >= 2)
+    {
+        s_ackDeferredTwice.fetch_add(1, std::memory_order_relaxed);
+        std::string action = "-";
+        if (::PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(player))
+            action = ai->LastActionName();
+        sLog.outString("TortoiseBots: T5 teleport ack deferred twice bot=%s guid=%u times=%u tier=P%u dest=(%u %.1f %.1f) "
+            "from=(%.1f %.1f) why=%s last=%s", player->GetName(), bot->guidLow, times, static_cast<uint32_t>(bot->tier),
+            dest.mapId, dest.x, dest.y, player->GetPositionX(), player->GetPositionY(), why, action.c_str());
+    }
+    return true;
+}
+
+// The ack ran (or the bot left): its deferrals start over.
+void NoteTeleportAckDone(uint32_t guidLow)
+{
+    if (!s_ackDeferPending.load(std::memory_order_relaxed))
+        return;
+    std::lock_guard<std::mutex> guard(s_ackDeferLock);
+    s_ackDeferred.erase(guidLow);
+    if (s_ackDeferred.empty())
+        s_ackDeferPending.store(false, std::memory_order_relaxed);
 }
 
 bool AllowTaxi(::Player* player)
@@ -4816,6 +4853,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 ai->HandleTeleportAck();
                 if (nearTeleport && !player->IsBeingTeleportedNear()) // an ignored ack moved nothing (coder 2)
                     T5::t_turnTeleportAck = true;
+                if (!player->IsBeingTeleported())
+                    T5::NoteTeleportAckDone(player->GetGUIDLow());
                 ++entry.teleportAcks;
                 if (player->IsBeingTeleportedNear())
                     ++entry.teleportAcksIgnored;
@@ -6418,7 +6457,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     "reachP99=%u reachP999=%u reachMax=%.0f writes=%llu beyondR=%llu wouldPreloadGrids=%u "
                     "reprobes=%llu probes=%llu probeUs=%llu R=%.0f auditUs=%llu unsafeSites=%u unsafeHits=%llu "
                     "mode=%u preloads=%llu preloadUs=%llu par=[phases=%llu batches=%llu cut=%llu turnCut=%llu turns=%llu wallUs=%llu "
-                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu refusedBy=[%s] tileAsks=%llu relocs=[%s]",
+                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu refusedBy=[%s] tileAsks=%llu relocs=[%s] ackTwice=%llu",
                     static_cast<unsigned long long>(p.passes), static_cast<unsigned long long>(total),
                     pct(p.sum.p1), pct(p.sum.p2), pct(p.sum.p3),
                     p.passes ? static_cast<double>(p.sum.p1Batches) / p.passes : 0.0,
@@ -6447,7 +6486,8 @@ void BotManager::UpdateBots(uint32_t diff)
                     static_cast<unsigned long long>(T5::RouteHolds().maxUs.exchange(0, std::memory_order_relaxed)),
                     T5::TakeRefusedBy().c_str(),
                     static_cast<unsigned long long>(T5::TileAsks().exchange(0, std::memory_order_relaxed)),
-                    relocs.c_str());
+                    relocs.c_str(),
+                    static_cast<unsigned long long>(T5::s_ackDeferredTwice.exchange(0, std::memory_order_relaxed)));
             }
             s_t5Perf = T5Perf{};
             s_t5Perf.lineMs = lineNowMs ? lineNowMs : 1;
