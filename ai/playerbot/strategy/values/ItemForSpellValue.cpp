@@ -13,7 +13,7 @@ inline int strcmpi(const char* s1, const char* s2)
 }
 #endif
 
-Item* ItemForSpellValue::Calculate()
+Item* ItemForSpellValue::CalculateItems()
 {
     uint32 spellid = atoi(qualifier.c_str());
     if (!spellid)

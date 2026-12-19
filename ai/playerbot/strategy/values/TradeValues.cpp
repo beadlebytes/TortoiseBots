@@ -26,7 +26,7 @@ bool ItemsUsefulToGiveValue::IsTradingItem(uint32 entry)
     return false;
 }
 
-std::list<Item*> ItemsUsefulToGiveValue::Calculate()
+std::list<Item*> ItemsUsefulToGiveValue::CalculateItems()
 {
     GuidPosition guidP = AI_VALUE(GuidPosition, "rpg target");
 
@@ -81,7 +81,7 @@ std::list<Item*> ItemsUsefulToGiveValue::Calculate()
     return giveItems;
 }
 
-std::list<Item*> ItemsUsefulToEnchantValue::Calculate()
+std::list<Item*> ItemsUsefulToEnchantValue::CalculateItems()
 {
     GuidPosition guidP = AI_VALUE(GuidPosition, "rpg target");
 
