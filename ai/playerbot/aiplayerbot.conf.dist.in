@@ -4231,6 +4231,14 @@ AiPlayerbot.TargetWorldTickMs = 100
 # time and runners' busy time (busy / wall = the parallel gain). Teleporting bots and batches the budget leaves run
 # serially after the phase.
 # AiPlayerbot.ParallelInstanceTurns = 0
+
+# T5.0 baseline, the "BOTPERF world" line (read at load; measurement only, no behaviour change).
+# 1: with each BOTPERF line, one "BOTPERF world" line: world (non-instanced map) bots live,
+# their turns, usPerTurn, usMax, their share of the pass time, lateness, turns per map and
+# per MTCells band (the core's band maths: cell row / (MTCells.SafeDistance / cell size + 1)),
+# the even/odd band split and the busiest bands ("map/band:turns").
+# 0 - off (Default)
+# AiPlayerbot.BotPerfWorld = 0
 # AiPlayerbot.ParallelInstanceThreads = 4
 
 # Crash dumps (T4.2's stop rule: a crash must be readable). 1: at startup the server gets a crash handler that writes
