@@ -374,6 +374,7 @@ uint32_t LivingCensusLogMinutes()
     return minutes;
 }
 uint32_t s_censusMs = 0; // the last census (world thread)
+bool s_censusLogOpen = false; // census.log opened (append) for this run (world thread)
 std::string CensusZoneName(uint32_t zoneId)
 {
     AreaTableEntry const* entry = zoneId ? AreaEntry::GetById(zoneId) : nullptr;
@@ -4312,8 +4313,21 @@ void BotManager::UpdateBots(uint32_t diff)
                 if (player && player->IsInWorld())
                     census.AddPlayer(player->GetName(), player->GetCachedZoneId());
             }
-            for (std::string const& line : census.Lines(CensusZoneName))
-                TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
+            // The summary to the server log; every line (summary and zones, ~150 at 2000 bots) to census.log, so the
+            // zone lines do not drown the lines the analyst greps there (wow). Each census.log line starts with the time.
+            std::vector<std::string> const lines = census.Lines(CensusZoneName);
+            TB_LOG_BASIC("TortoiseBots: %s", lines.front().c_str());
+            if (!s_censusLogOpen)
+                s_censusLogOpen = sPlayerbotAIConfig.openLog("census.log", "a", true);
+            if (s_censusLogOpen)
+            {
+                std::string const stamp = sPlayerbotAIConfig.GetTimestampStr() + " ";
+                for (std::string const& line : lines)
+                    sPlayerbotAIConfig.log("census.log", (stamp + line).c_str());
+            }
+            else
+                for (size_t i = 1; i < lines.size(); ++i)
+                    TB_LOG_BASIC("TortoiseBots: %s", lines[i].c_str());
         }
     }
     // A parked bot no longer in the pool (logged out, removed; or owned by a player, which keeps it in m_bots and in

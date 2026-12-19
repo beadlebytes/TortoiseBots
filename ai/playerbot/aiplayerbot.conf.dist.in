@@ -4322,7 +4322,8 @@ AiPlayerbot.TargetWorldTickMs = 100
 
 # Director phase 0, the census (read at load; read-only). N > 0: every N minutes, "census bots= a= h= zones=
 # players=<name>@<zone>(<id>) top10=<zone>(<id>):<n>,..." and one "census zone= name= bots= a= h= bands=<lvl>:<a>/<h>"
-# line per zone with bots (all bots in the world; bands 1-5 ... 56-59, 60). 0 = off.
+# line per zone with bots (all bots in the world; bands 1-5 ... 56-59, 60). 0 = off. The summary goes to the
+# server log; all lines, time-stamped, go to census.log beside the other bot logs.
 # AiPlayerbot.LivingCensusLogMinutes = 0
 # Yards. 0 (unset): BOTPERF's near/far split stays as before (PoolNearPlayerYd, else 80) and MNEAR uses 250.
 # Set (e.g. 250 for the M-near round): both use it, and BOTPERF's nearYd= shows it.
