@@ -64,6 +64,25 @@ static bool HearthLeadsSomewhereUseful(PlayerbotAI* ai, Player* bot)
 // a teleport needs no movement precondition, so the bot always ends up
 // somewhere else - the nearest graveyard, or its homebind when it is already
 // standing next to its graveyard.
+// Diag (planner 2026-12-19, temp; the mover split): where a long-stuck rescue sends the bot (hearth: its homebind,
+// the cast still to land; repop and the fallback: the teleport's destination).
+static void LogUnstuckDestination(Player* bot, char const* kind, uint32 mapId, float x, float y, float z)
+{
+    uint32 const areaId = sTerrainMgr.GetAreaId(mapId, x, y, z);
+    AreaTableEntry const* const area = areaId ? AreaEntry::GetById(areaId) : nullptr;
+    int32 areaLevel = 0;
+    bool const known = areaId && sTravelMgr.TryGetValidatedAreaLevel(areaId, areaLevel);
+    sLog.outString("TortoiseBots: unstuck %s %s level %u to map %u area %u (%s) areaLevel %s",
+        kind, bot->GetName(), bot->GetLevel(), mapId, areaId, area && area->Name ? area->Name : "-",
+        known ? std::to_string(areaLevel).c_str() : "n/a");
+}
+
+static void LogUnstuckTeleport(Player* bot, char const* kind)
+{
+    WorldLocation const& dest = bot->GetTeleportDest();
+    LogUnstuckDestination(bot, kind, dest.mapId, dest.x, dest.y, dest.z);
+}
+
 static bool LongStuckFallbackTeleport(PlayerbotAI* ai, Player* bot, Player* master)
 {
     AiObjectContext* context = ai->GetAiObjectContext();
@@ -132,7 +151,10 @@ static bool LongStuckFallbackTeleport(PlayerbotAI* ai, Player* bot, Player* mast
     {
         moved = bot->TeleportTo(grave->map_id, grave->x, grave->y, grave->z, 0.0f);
         if (moved)
+        {
             sPlayerbotAIConfig.logEvent(ai, "LongStuckFallback", "graveyard", master ? master->GetName() : "");
+            LogUnstuckDestination(bot, "graveyard", grave->map_id, grave->x, grave->y, grave->z);
+        }
         // A sub-10 pool bot landed above its level (valley GY in the next
         // town) goes straight home (LowbieGraveyardPolicy.h).
         if (moved)
@@ -143,7 +165,10 @@ static bool LongStuckFallbackTeleport(PlayerbotAI* ai, Player* bot, Player* mast
         // A rescue, not a hearth: keep the hearthstone cooldown untouched.
         moved = bot->TeleportToHomebind(0, false);
         if (moved)
+        {
             sPlayerbotAIConfig.logEvent(ai, "LongStuckFallback", "homebind", master ? master->GetName() : "");
+            LogUnstuckDestination(bot, "homebind", home.getMapId(), home.getX(), home.getY(), home.getZ());
+        }
     }
     if (!moved)
         return false;
@@ -176,13 +201,20 @@ static bool LongStuckRescue(PlayerbotAI* ai, Event& event, Player* bot, Player* 
         !hearthAttemptLeftBotInPlace && HearthLeadsSomewhereUseful(ai, bot))
     {
         if (ai->DoSpecificAction("hearthstone", event, true))
+        {
+            WorldPosition const home = bot->GetHomeBindLocation();
+            LogUnstuckDestination(bot, "hearth", home.getMapId(), home.getX(), home.getY(), home.getZ());
             return true;
+        }
 
         ai->TellDebug(master, "Unstuck: hearthstone did not cast, falling back to repop.", "debug unstuck");
     }
 
     if (ai->DoSpecificAction("repop", event, true))
+    {
+        LogUnstuckTeleport(bot, "repop");
         return true;
+    }
 
     ai->TellDebug(master, "Unstuck: repop did not move the bot, teleporting to a safe spot.", "debug unstuck");
     return LongStuckFallbackTeleport(ai, bot, master);

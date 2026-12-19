@@ -2275,6 +2275,27 @@ void BotManager::SweepStrandedBots(uint32_t diff)
         if (it == m_strandedSince.end())
         {
             m_strandedSince.emplace(key, now);
+            // Diag (planner 2026-12-19, temp; the mover split): what brought the bot here. The last action is "-"
+            // unless something read the bot's action log in the last minute (reading it arms the log); the travel
+            // destination says which mover sent it.
+            ::PlayerbotAI* const strandedAi = PlayerbotAIStorage::Instance().GetAI(p);
+            std::string lastAction = "-";
+            std::string state = "-";
+            if (strandedAi)
+            {
+                state = ::PlayerbotAI::BotStateToString(strandedAi->GetState());
+                if (strandedAi->GetCurrentEngine())
+                {
+                    std::string const action = strandedAi->GetCurrentEngine()->GetLastAction();
+                    if (!action.empty())
+                        lastAction = action;
+                }
+            }
+            ai::TravelTarget* const travel = DirectorTravelTarget(strandedAi);
+            std::string const travelTo = travel && travel->GetDestination() ? travel->GetDestination()->GetTitle() : "none";
+            sLog.outString("TortoiseBots: stranded stamp %s level %u: area %u areaLevel %d (grace %u s) state %s, last action %s, travel %s",
+                p->GetName(), p->GetLevel(), p->GetAreaId(), areaLevel, uint32(grace), state.c_str(), lastAction.c_str(),
+                travelTo.c_str());
             continue;
         }
         if (now - it->second < grace)
