@@ -7,6 +7,15 @@ above it:
 - T4_STATIC_INIT("..."): the audit's marker (runtime/T4ParallelAudit.h), which logs a first build in the phase; or
 - a comment with "T4: read-only" saying why it is safe (built in its initializer and only read, or locked).
 A new one without either fails this test: build it at load, make it const, or lock it and mark it.
+
+Rule E2 (wow, 2026-12-18; the ahMaps deadlock, 7fc86bed5): a once or a magic-static initializer must not take the
+phase lock. std::call_once and a function-local static's initialization hold an internal lock while their body runs;
+a body that waits on the phase lock (T4_GUARD, T4_GUARD_SERIAL, T4_SERIAL, a shared value's first read through
+GAI_VALUE, a DB query behind its guard) deadlocks with a runner that holds the phase lock and reaches the same once.
+Read shared values and do guarded work before the once, and keep its body pure (MaintenanceValues.cpp ahMaps), or
+build it at load (WarmSpellListCaches). The check: no such token inside a call_once lambda or a static's
+initializer lambda in ai/, runtime/, commands/, behavior/ (a named initializer function is not followed: name it in
+the audit instead).
 """
 import pathlib
 import re
@@ -17,6 +26,44 @@ CONTAINERS = r"(?:std::)?(?:unordered_map|unordered_set|map|set|multimap|multise
 # An indented static (in a .cpp: a function body or a lambda), not const or constexpr.
 STATIC_RE = re.compile(r"^\s+static\s+(?!const\b|constexpr\b|thread_local\b)(?:inline\s+)?" + CONTAINERS)
 MARKERS = ("T4_STATIC_INIT(", "T4: read-only")
+
+# Rule E2: tokens that reach the phase lock, and the bodies they must stay out of.
+PHASE_LOCK_TOKENS = ("T4_GUARD", "T4_SERIAL", "GAI_VALUE", "AI_VALUE", "Query(", "Execute(")
+ONCE_RE = re.compile(r"std::call_once\s*\(|^\s+static\b[^;=]*=\s*\[", re.M)
+
+
+def body_after(text, start):
+    """The text of the first {...} block at or after start (braces balanced), or ''."""
+    brace = text.find("{", start)
+    if brace < 0:
+        return ""
+    depth = 0
+    for i in range(brace, len(text)):
+        if text[i] == "{":
+            depth += 1
+        elif text[i] == "}":
+            depth -= 1
+            if depth == 0:
+                return text[brace:i + 1]
+    return ""
+
+
+def phase_lock_in_once(root):
+    found = []
+    for top in ("ai", "runtime", "commands", "behavior"):
+        for path in sorted((root / top).rglob("*.cpp")):
+            text = path.read_text(encoding="utf-8", errors="replace")
+            # Comments out (newlines kept, so line numbers hold): a comment may name call_once or a token.
+            text = re.sub(r"/\*.*?\*/", lambda c: re.sub(r"[^\n]", " ", c.group(0)), text, flags=re.S)
+            text = re.sub(r"//[^\n]*", "", text)
+            for m in ONCE_RE.finditer(text):
+                body = body_after(text, m.end())
+                for token in PHASE_LOCK_TOKENS:
+                    if token in body:
+                        line = text.count("\n", 0, m.start()) + 1
+                        found.append("%s:%d: %s in a once body" % (path.relative_to(root).as_posix(), line, token))
+                        break
+    return found
 
 
 def unmarked_statics(root):
@@ -37,6 +84,18 @@ class T4StaticRuleTest(unittest.TestCase):
     def test_every_mutable_static_container_in_ai_is_marked(self):
         found = unmarked_statics(ROOT)
         self.assertEqual([], found, "unmarked function-local static containers (T4 rule E):\n" + "\n".join(found))
+
+    def test_no_once_body_takes_the_phase_lock(self):
+        found = phase_lock_in_once(ROOT)
+        self.assertEqual([], found, "a once or static initializer reaches the phase lock (T4 rule E2):\n" +
+                         "\n".join(found))
+
+    def test_the_once_check_catches_a_guarded_body(self):
+        bad = "void f()\n{\n    std::call_once(flag, []()\n    {\n        T4_SERIAL();\n    });\n}\n"
+        m = ONCE_RE.search(bad)
+        self.assertIn("T4_SERIAL", body_after(bad, m.end()))
+        lam = "    static bool const on = []()\n    {\n        return GAI_VALUE(bool, \"x\");\n    }();\n"
+        self.assertTrue(ONCE_RE.search(lam))
 
     def test_the_pattern_catches_a_cache_and_skips_const(self):
         self.assertTrue(STATIC_RE.match("    static std::map<uint32, std::string> cache;"))
