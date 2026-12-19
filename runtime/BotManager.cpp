@@ -3574,7 +3574,23 @@ void BotManager::UpdateBots(uint32_t diff)
                         if (player && player->IsBeingTeleported())
                             continue;
                         uint64_t const turnStartUs = nowUs();
-                        runTurn(m_dueTurns[index]);
+                        try
+                        {
+                            runTurn(m_dueTurns[index]);
+                        }
+                        catch (std::exception const& e)
+                        {
+                            // The pool finishes the started batches, joins, and rethrows this on the world thread.
+                            sLog.outError("TortoiseBots: T4 turn threw on runner %u: bot %s (guid %u): %s", slot,
+                                player ? player->GetName() : "?", m_dueTurns[index].guidLow, e.what());
+                            throw;
+                        }
+                        catch (...)
+                        {
+                            sLog.outError("TortoiseBots: T4 turn threw on runner %u: bot %s (guid %u): not a std::exception",
+                                slot, player ? player->GetName() : "?", m_dueTurns[index].guidLow);
+                            throw;
+                        }
                         phaseTurns[slot].push_back({index, static_cast<uint32_t>(nowUs() - turnStartUs)});
                     }
                     uint64_t const batchUs = nowUs() - batchStartUs;
