@@ -34,6 +34,13 @@ public:
     // slot, issue #872) is not a quick logout: the level ladder must not set
     // the character aside for an hour.
     void ForgetDeliberateLogout(ObjectGuid guid);
+    // The training roster (tortoise_bots_roster): characters `.bot make` made or logged in. They stay pool candidates
+    // (account bookkeeping) but the pool never logs one in, counts it toward its target, or logs it out on a timer:
+    // only `.bot make login` brings one online. World thread.
+    bool IsRoster(uint32_t guidLow) const { return m_roster.count(guidLow) != 0; }
+    bool RosterAdd(uint32_t guidLow);     // true when newly added (one row written)
+    bool RosterRemove(uint32_t guidLow);  // true when it was on the roster
+    std::vector<uint32_t> RosterList() const { return std::vector<uint32_t>(m_roster.begin(), m_roster.end()); }
 
     // False while the startup pool reset is draining, deleting, verifying or
     // has failed. Every pool consumer (autologin, auto-create, pinned
@@ -78,6 +85,7 @@ private:
         uint32_t team = 0;      // Team enum from the race (ALLIANCE / HORDE)
         uint8_t race = 0;       // SharedDefines Races value, for the even-start-zone count
         int64_t lastSeen = 0;   // logout_time at load, then the last pass it was online
+        bool roster = false;    // on the training roster (IsRoster): never a pool login
     };
     // A lineage alt to create instead of a deficit character: this faction and class only.
     struct LineageRequest
@@ -134,6 +142,7 @@ private:
     bool IsPinnedGuid(uint32 guidLow) const { return m_pinnedGuids.find(guidLow) != m_pinnedGuids.end(); }
 
     std::vector<Candidate> m_candidates;
+    std::set<uint32_t> m_roster;
     PoolHealth m_poolHealth;
     uint32_t m_lineageElapsedMs = 0;
     uint32_t m_lineagePasses = 0;
