@@ -1,5 +1,6 @@
 #include "playerbot/strategy/actions/ViscidusActions.h"
 #include "runtime/T4ParallelAudit.h"
+#include "playerbot/strategy/SerialOnlyActions.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/CastCancelLog.h"
 #include "playerbot/policy/QueuedCommandAuthPolicy.h"
@@ -878,7 +879,10 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             if (ammoMismatch)
             {
                 uint32 nowMs = WorldTimer::getMSTime();
-                if (!m_lastAmmoResyncMs || nowMs - m_lastAmmoResyncMs >= 60 * 1000)
+                // W-b: InitAmmo can mail a replaced item (ReleaseReplacedItem); in a parallel phase it waits for a
+                // serial turn (AiPlayerbot.SerialOnlyActions), and the throttle is not spent.
+                if ((!m_lastAmmoResyncMs || nowMs - m_lastAmmoResyncMs >= 60 * 1000) &&
+                    !ai::SerialOnly::DeferInPhase(bot->GetGUIDLow(), "ammo resync"))
                 {
                     m_lastAmmoResyncMs = nowMs;
                     PlayerbotFactory(bot, bot->GetLevel(), 0).InitAmmo();
@@ -914,7 +918,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             {
                 static uint16_t profInitSlot = 0;
                 ai::turnprof::SectionScope profInit(profInitSlot, "upkeep ammo init");
-                PlayerbotFactory(bot, bot->GetLevel(), 0).InitAmmo();
+                if (!ai::SerialOnly::DeferInPhase(bot->GetGUIDLow(), "ammo init")) // W-b, as above
+                    PlayerbotFactory(bot, bot->GetLevel(), 0).InitAmmo();
             }
         }
         }

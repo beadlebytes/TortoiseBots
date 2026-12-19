@@ -93,6 +93,25 @@ def helpers():
 
 
 @functools.lru_cache(maxsize=None)
+def factory_mailers():
+    """PlayerbotFactory methods that reach ReleaseReplacedItem (it mails a replaced item), directly or through
+    another PlayerbotFactory method: a call to one is a call to the mail helper."""
+    text = strip_comments((ROOT / "ai" / "playerbot" / "PlayerbotFactory.cpp").read_text(encoding="utf-8",
+                                                                                     errors="replace"))
+    bodies = collections.defaultdict(str)
+    for m in re.finditer(r"^[\w:<>\*& \t]*?\bPlayerbotFactory::(\w+)[ \t]*\([^;{]*\)[^;{]*\{", text, re.M):
+        bodies[m.group(1)] += block(text, m.end() - 1)
+    reached = {name for name, body in bodies.items() if re.search(r"\bReleaseReplacedItem\s*\(", body)}
+    grew = True
+    while grew:
+        call_re = re.compile(r"\b(%s)\s*\(" % "|".join(sorted(reached)))
+        new = {name for name, body in bodies.items() if name not in reached and call_re.search(body)}
+        reached |= new
+        grew = bool(new)
+    return frozenset(reached)
+
+
+@functools.lru_cache(maxsize=None)
 def scan_all(root=STRATEGY):
     """{class: (names, categories incl. its bases' and one hop into helpers, is an Action)} for the strategy classes
     that reach a core handler."""
@@ -121,7 +140,9 @@ def scan_all(root=STRATEGY):
         return seen
 
     memo = {}
-    helper_map = helpers()
+    helper_map = dict(helpers())
+    for name in factory_mailers():
+        helper_map.setdefault(name, set()).add("mail")
     helper_re = re.compile(r"\b(%s)\s*\(" % "|".join(sorted(helper_map)))
 
     def own_cats(cls):
@@ -167,7 +188,9 @@ HELPER_SITES = {
     "ReleaseBinding", "HandleInvite", "HandleUninvite", "MakeRemove",                       # commands/
     "DeleteEmptyRelistMail", "TakeRelistValue", "TakeOrderMail", "MailServiceStackBack", "RelistSurplus",  # actions
     "MailGiverSurplus", "MailStacks", "RefundBidder", "SendBidderRefund", "TeleportMisplacedBot",          # runtime/
-    "ReleaseReplacedItem",                                                                   # PlayerbotFactory
+    "ReleaseReplacedItem",  # PlayerbotFactory (factory_mailers): in a turn only from the table's actions and the ammo
+                            # upkeep in PlayerbotAI::UpdateAI (DeferInPhase, pinned below); else world-thread runtime/
+                            # (login, BotGearService, BotOrderService, HireProvisionService) and commands/
     "SayToNamedChannel",                                                                     # PlayerbotAIChat
 }
 
@@ -179,6 +202,19 @@ class SerialOnlyActionsTest(unittest.TestCase):
                          "listed handler changed: update NON_ACTION_CLASSES (T5.3's T5_GUARD list)")
         self.assertEqual(sorted(HELPER_SITES), sorted(helpers()), "free helpers that reach a listed handler changed: "
                          "update HELPER_SITES (T5.3's T5_GUARD list) and check their action callers are in the table")
+
+    def test_turn_ammo_upkeep_defers_in_a_phase(self):
+        # PlayerbotAI::UpdateAI runs in the turn; its InitAmmo calls can mail a replaced item (factory_mailers).
+        text = strip_comments((ROOT / "ai" / "playerbot" / "PlayerbotAI.cpp").read_text(encoding="utf-8"))
+        self.assertIn("InitAmmo", factory_mailers())
+        calls = [m.start() for m in re.finditer(r"\.InitAmmo\(\)", text)]
+        self.assertEqual(2, len(calls))
+        for at in calls:
+            self.assertIn("ai::SerialOnly::DeferInPhase(", text[max(0, at - 400):at],
+                          "an InitAmmo call in the turn without the W-b deferral")
+        for name in sorted(factory_mailers()):
+            if name != "InitAmmo":
+                self.assertNotRegex(text, r"\.%s\(" % name, "PlayerbotAI calls a mailing factory method: defer it")
 
     def test_one_hop_reach(self):
         found = scan()

@@ -41,6 +41,9 @@ inline char const* const* Names(std::size_t& count)
         // mail through a module helper (one hop): the disenchant service mails results back (MailServiceStackBack), the
         // gear swap mails a replaced item (ReleaseReplacedItem), the order take reads order mail (TakeOrderMail)
         "guild disenchant service", "update gear", "guild order take mail",
+        // PlayerbotFactory gear paths that end in ReleaseReplacedItem: the pool top-up (InitEquipment), the respec
+        // refit (AutogearOwned) and the level-up starter kit (EnsureStarterKit)
+        "pool gear top up", "talents", "auto talents", "xp gain",
         // auction house (mAitems)
         "ah", "ah bid", "ah cancel", "guild order buy",
         // quest reward (a reward that does not fit is mailed)
@@ -64,6 +67,12 @@ inline char const* Find(std::string const& name)
             return names[i];
     return nullptr;
 }
+
+// Not an action, but the same rule (defined in Engine.cpp, with the switch): with AiPlayerbot.SerialOnlyActions = 1 and
+// the turn in a parallel phase, asks the bot a serial turn, counts `why` and returns true: the caller skips the work
+// this turn. Otherwise false: do it here. For turn code outside an action that can reach a listed handler (the ammo
+// upkeep's InitAmmo can mail a replaced item: ReleaseReplacedItem).
+bool DeferInPhase(std::uint32_t guidLow, char const* why);
 
 // The deferrals by action since the last line. Any thread; the lock is a leaf.
 struct Stats

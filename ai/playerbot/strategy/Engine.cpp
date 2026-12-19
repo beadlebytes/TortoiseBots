@@ -330,12 +330,19 @@ char const* SerialOnlyDeferral(PlayerbotAI* ai, Action* action)
     if (!SerialOnlyActionsOn() || !TortoiseBots::T4::InParallelBotPhase() || !ai || !ai->GetBot())
         return nullptr;
     char const* const name = ai::SerialOnly::Find(action->getName());
-    if (!name)
+    if (!name || !ai::SerialOnly::DeferInPhase(ai->GetBot()->GetGUIDLow(), name))
         return nullptr;
-    TortoiseBots::T4::RequestSerialTurn(ai->GetBot()->GetGUIDLow(), name);
-    ai::SerialOnly::NoteDeferred(name);
     return name;
 }
+}
+
+bool ai::SerialOnly::DeferInPhase(std::uint32_t guidLow, char const* why)
+{
+    if (!guidLow || !SerialOnlyActionsOn() || !TortoiseBots::T4::InParallelBotPhase())
+        return false;
+    TortoiseBots::T4::RequestSerialTurn(guidLow, why);
+    NoteDeferred(why);
+    return true;
 }
 
 bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
