@@ -78,6 +78,13 @@ inline std::uint32_t EstimateSummonsFromConfig()
     return on;
 }
 
+// AiPlayerbot.DungeonRunPullClockByHeadway (default 0): read once, as above. A genome's pullClockByHeadway overrides it.
+inline std::uint32_t PullClockByHeadwayFromConfig()
+{
+    static std::uint32_t const on = RunTuningConfFlag("DungeonRunPullClockByHeadway");
+    return on;
+}
+
 inline RunTuning RunTuningFromConfig()
 {
     RunTuning t; // the constants' defaults
@@ -100,6 +107,7 @@ inline RunTuning RunTuningFromConfig()
     t.tankHealBias = TankHealBiasFromConfig();
     t.summonerFirst = SummonerFirstFromConfig();
     t.estimateSummons = EstimateSummonsFromConfig();
+    t.pullClockByHeadway = PullClockByHeadwayFromConfig();
     return t;
 }
 

@@ -15437,6 +15437,10 @@ void TickDungeonRun(uint64 commanderRaw, uint32 dt)
         if (slot.run.phase == TortoiseBots::DungeonRun::Phase::Gather || slot.run.strandOn || slot.run.strandDue ||
             TortoiseBots::RunReset::IsTransitNote(slot.run.note))
             NoteRunTransit(commanderRaw);
+        // AiPlayerbot.DungeonRunPullClockByHeadway: a pull given up (DungeonRun::AwaitPull), one line each.
+        for (std::string const& line : slot.run.pullClockLines)
+            TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", commander ? commander->GetName() : "?", line.c_str());
+        slot.run.pullClockLines.clear();
         // R9c: the patrol mode's decisions (DungeonRun::NotePatrolMode), one line each.
         for (std::string const& line : slot.run.patrolModeLines)
             TB_LOG_BASIC("TortoiseBots: run leader of %s: %s", commander ? commander->GetName() : "?", line.c_str());
