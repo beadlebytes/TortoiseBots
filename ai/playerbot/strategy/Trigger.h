@@ -31,7 +31,7 @@ namespace ai
         virtual void ExternalEventForce(std::string param, Player* owner = NULL)
         {
             this->param = param;
-            this->owner = owner;
+            SetOwner(owner);
             this->triggered = true;
         }
         virtual bool IsActive() { return false; }
@@ -88,7 +88,11 @@ namespace ai
 		time_t lastCheckTime;
         std::string param;
         bool triggered;
-        Player* owner = nullptr;
+        // The sender by guid, not a raw pointer: a trigger can stay triggered past the tick its event came in.
+        ObjectGuid ownerGuid;
+        void SetOwner(Player* owner) { ownerGuid = owner ? owner->GetObjectGuid() : ObjectGuid(); }
+        // The live sender; false when there was one and it is gone (the trigger is then reset and counted).
+        bool LiveOwner(Player*& owner);
 	};
 
 

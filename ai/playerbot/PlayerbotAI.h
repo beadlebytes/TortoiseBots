@@ -328,24 +328,27 @@ private:
 class ChatCommandHolder
 {
 public:
-    ChatCommandHolder(std::string command, Player* owner = NULL, uint32 type = CHAT_MSG_WHISPER, time_t time = 0) : command(command), owner(owner), type(type), time(time) {}
+    ChatCommandHolder(std::string command, Player* owner = NULL, uint32 type = CHAT_MSG_WHISPER, time_t time = 0) : command(command), ownerGuid(owner ? owner->GetObjectGuid() : ObjectGuid()), type(type), time(time) {}
     ChatCommandHolder(ChatCommandHolder const& other)
     {
         this->command = other.command;
-        this->owner = other.owner;
+        this->ownerGuid = other.ownerGuid;
         this->type = other.type;
         this->time = other.time;
     }
 
 public:
     std::string GetCommand() { return command; }
-    Player* GetOwner() { return owner; }
+    // The sender, looked up again (a command can wait several ticks; a raw pointer outlived a sender who logged
+    // out). Null when there is none or the sender is gone: HasOwner tells those apart.
+    Player* GetOwner() const;
+    bool HasOwner() const { return !ownerGuid.IsEmpty(); }
     uint32 GetType() { return type; }
     time_t GetTime() { return time; }
 
 private:
     std::string command;
-    Player* owner;
+    ObjectGuid ownerGuid;
     uint32 type;
     time_t time;
 };
@@ -844,6 +847,8 @@ public:
     // Clear only the raw pointer after a human logout. Keep masterGuid so the
     // module can rebind the same owned bot when that character reconnects.
     void ClearMasterPointer() { this->master = nullptr; }
+    // The held master pointer is this player (a pointer compare, no deref): BotManager clears it at that player's logout.
+    bool MasterPointerIs(Player const* player) const { return master && master == player; }
     AiObjectContext* GetAiObjectContext() { return aiObjectContext; }
     void SetAiObjectContext(AiObjectContext* aiObjectContext) { this->aiObjectContext = aiObjectContext; }
     ChatHelper* GetChatHelper() { return &chatHelper; }

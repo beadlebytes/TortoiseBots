@@ -11,7 +11,7 @@ namespace ai
         virtual void ExternalEvent(std::string param, Player* owner = NULL) override
         {
             this->param = param;
-            this->owner = owner;
+            SetOwner(owner);
             triggered = true;
         }
 
@@ -20,6 +20,9 @@ namespace ai
             if (!triggered)
                 return Event();
 
+            Player* owner = nullptr;
+            if (!LiveOwner(owner))
+                return Event();
             return Event(getName(), param, owner);
         }
 

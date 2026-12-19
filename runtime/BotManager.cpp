@@ -2130,6 +2130,15 @@ void BotManager::OnPlayerBeforeLogout(::Player* player)
     if (!player)
         return;
 
+    // A bot's held master pointer to this player, owner or not (DetachOwnedBots below covers owned bots only; a
+    // group-set master is not one): cleared before the player is freed. GetLiveMaster re-checks most reads, but
+    // PlayerbotAI still dereferences `master` directly in places.
+    for (auto& kv : m_bots)
+        if (kv.second.aiAdapter)
+            if (::PlayerbotAI* ai = kv.second.aiAdapter->GetAI())
+                if (ai->MasterPointerIs(player))
+                    ai->ClearMasterPointer();
+
     ::WorldSession* session = player->GetSession();
     if (!session || !session->IsHeadless())
     {

@@ -2649,6 +2649,11 @@ void PlayerbotAI::OnResurrected()
     }
 }
 
+Player* ChatCommandHolder::GetOwner() const
+{
+    return LivePlayer(ownerGuid);
+}
+
 void PlayerbotAI::HandleCommands()
 {
     ExternalEventHelper helper(aiObjectContext);
@@ -2666,6 +2671,13 @@ void PlayerbotAI::HandleCommands()
 
         std::string command = holder.GetCommand();
         Player* owner = holder.GetOwner();
+        if (!owner && holder.HasOwner())
+        {
+            // Its sender logged out before it ran: dropped, never run with a dangling or missing requester.
+            NoteSenderGone("chat command", command);
+            chatCommands.pop();
+            continue;
+        }
         if (!helper.ParseChatCommand(command, owner) && holder.GetType() == CHAT_MSG_WHISPER)
         {
             //ostringstream out; out << "Unknown command " << command;
