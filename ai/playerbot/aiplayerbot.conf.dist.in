@@ -4353,6 +4353,11 @@ AiPlayerbot.TargetWorldTickMs = 100
 # refusedHostileTown= areaMismatch=". The relocate and random-teleport lines carry " area=<id>(<name>) areaLevel=
 # dbcLevel= zone=<id>(<name>) zoneLevel=" (and hostileTown= on the relocate). 0 = off.
 # AiPlayerbot.LoginAreaFit = 0
+
+# H-2 (read at load). 1: a masterless bot's travel destinations and rpg targets are refused within 60 yd of a guarded
+# town hostile to it, by the relocate's own test (neutral-town bruisers included; the older travel gate leaves those
+# open). Every 10 min: "travel hostile-town refused travel= (neutral= of them) rpg=". 0 = off.
+# AiPlayerbot.TravelAvoidHostileTown = 0
 # Yards. 0 (unset): BOTPERF's near/far split stays as before (PoolNearPlayerYd, else 80) and MNEAR uses 250.
 # Set (e.g. 250 for the M-near round): both use it, and BOTPERF's nearYd= shows it.
 # AiPlayerbot.PerfNearYd = 0
