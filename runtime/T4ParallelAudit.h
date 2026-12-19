@@ -154,6 +154,10 @@ inline bool MasterChangePending(bool hasMaster, bool masterIsLeader, bool groupe
 void ReportUnsafe(const char* site);
 void ReportOtherMap(const char* site, std::uint32_t mapId, std::uint32_t instanceId);
 bool NoteStaticInit(const char* site);
+// T4s S-b: a turn in the phase that needs a step only the world thread may take (a synchronous DB read, a life-state
+// change) skips the step and asks for its bot's next turn in the serial rest, where it runs as before. `why` is a
+// literal; one "T4 serial turn asked:" line per why a minute. Taken (cleared) by the next pool scan of the bot.
+void RequestSerialTurn(std::uint32_t guidLow, const char* why);
 
 } // namespace T4
 } // namespace TortoiseBots

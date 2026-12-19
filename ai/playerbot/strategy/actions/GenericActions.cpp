@@ -235,6 +235,13 @@ bool InitializePetAction::isUseful()
             bool hasTamedPet = false;
             if (storedPetLookup.ShouldQuery(false, time(nullptr)))
             {
+                // T4s S-b 4: not on a pool thread. The lookup (indexed, owner = guid) runs on the bot's next turn,
+                // which the ask puts in the serial rest; until then nothing to initialize.
+                if (TortoiseBots::T4::InParallelBotPhase())
+                {
+                    TortoiseBots::T4::RequestSerialTurn(bot->GetGUIDLow(), "stored pet lookup");
+                    return false;
+                }
                 T4_GUARD("db GenericActions.cpp:237");
                 std::unique_ptr<QueryResult> queryResult(CharacterDatabase.PQuery("SELECT id, entry, owner "
                                                                                     "FROM character_pet WHERE owner = '%u' AND (slot = '%u' OR slot > '%u') ",

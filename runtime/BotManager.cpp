@@ -85,6 +85,7 @@
 #include "BotParkPolicy.h"
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace ai
 {
@@ -326,6 +327,21 @@ T4::WorkerPool& T4Pool()
 }
 
 std::mutex s_t4Lock;
+// T4s S-b: bots whose next turn runs in the serial rest (T4::RequestSerialTurn), and the asks' lines by why.
+std::mutex s_t4SerialAskLock;
+std::unordered_set<uint32_t> s_t4SerialAsks;
+std::unordered_map<std::string, T4::SiteLog> s_t4SerialAskLog;
+std::atomic<uint64_t> s_t4SerialAsksTaken{0};
+
+// The pool scan (world thread): true once for a bot that asked, which then stays out of this pass's phase.
+bool T4TakeSerialAsk(uint32_t guidLow)
+{
+    std::lock_guard<std::mutex> guard(s_t4SerialAskLock);
+    if (s_t4SerialAsks.erase(guidLow) == 0)
+        return false;
+    s_t4SerialAsksTaken.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
 // T4.2: RemoveBot's queue for a removal asked inside a turn, which may be on a pool thread.
 std::mutex s_t4RemovalLock;
 std::unordered_map<std::string, T4::SiteLog>& T4Sites()
@@ -401,6 +417,8 @@ uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
             if (master != bot && (master->GetMapId() != mapId || master->GetInstanceId() != instanceId))
                 return 0;
     if (T4MasterPending(bot, ai))
+        return 0;
+    if (T4TakeSerialAsk(bot->GetGUIDLow()))
         return 0;
     return (static_cast<uint64_t>(mapId) << 32) | instanceId;
 }
@@ -534,6 +552,30 @@ bool NoteStaticInit(const char* site)
     if (InParallelBotPhase())
         ReportUnsafe(site);
     return true;
+}
+
+void RequestSerialTurn(uint32_t guidLow, const char* why)
+{
+    if (!guidLow)
+        return;
+    char const* const name = why ? why : "?";
+    BotInPhase const bot = PhaseBot();
+    uint32_t const nowMs = WorldTimer::getMSTime();
+    uint32_t since = 0;
+    uint32_t hits = 0;
+    {
+        std::lock_guard<std::mutex> guard(s_t4SerialAskLock);
+        s_t4SerialAsks.insert(guidLow);
+        SiteLog& log = s_t4SerialAskLog[name];
+        if (!NoteHit(log, nowMs))
+            return;
+        since = log.sinceLine;
+        hits = log.hits;
+        log.sinceLine = 0;
+    }
+    sLog.outString("TortoiseBots: T4 serial turn asked: %s bot=%s map=%u instance=%u (%u since its last line, %u in "
+        "all, %llu taken since start)", name, bot.name ? bot.name : "?", bot.mapId, bot.instanceId, since, hits,
+        static_cast<unsigned long long>(s_t4SerialAsksTaken.load(std::memory_order_relaxed)));
 }
 } // namespace T4
 
