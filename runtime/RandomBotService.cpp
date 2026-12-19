@@ -331,6 +331,22 @@ void RandomBotService::LoadCandidates()
         }
     }
 
+    // The training roster (`.bot make`'s characters; planner 2026-12-19: ~700 dungeon training bots were pool
+    // candidates, came back after every restart and stood stacked at a dungeon entrance). Kept as candidates, flagged.
+    m_roster.clear();
+    {
+        std::unique_ptr<QueryResult> roster(CharacterDatabase.PQuery(
+            "SELECT `character_guid` FROM `tortoise_bots_roster`"));
+        if (roster)
+        {
+            do
+            {
+                m_roster.insert(roster->Fetch()[0].GetUInt32());
+            } while (roster->NextRow());
+        }
+    }
+    uint32 rosterSkipped = 0, hireSkipped = 0;
+
     std::set<uint32> characterIds;
     for (uint32 accountId : accountIds)
     {
@@ -346,7 +362,10 @@ void RandomBotService::LoadCandidates()
             if (!guidLow || !characterIds.insert(guidLow).second)
                 continue;
             if (hiredCharacters.count(guidLow))
+            {
+                ++hireSkipped;
                 continue;
+            }
             if (AhBotSellerAccount::Instance().IsSellerGuid(guidLow))
                 continue;
 
@@ -357,6 +376,8 @@ void RandomBotService::LoadCandidates()
             candidate.race = fields[2].GetUInt8();
             candidate.team = Player::TeamForRace(candidate.race);
             candidate.lastSeen = int64_t(fields[3].GetUInt64());
+            candidate.roster = m_roster.count(guidLow) != 0;
+            rosterSkipped += candidate.roster ? 1 : 0;
             m_candidates.push_back(candidate);
         } while (characters->NextRow());
     }
@@ -374,6 +395,30 @@ void RandomBotService::LoadCandidates()
     m_ageMs.assign(m_candidates.size(), 0);
     m_strategyAgeMs.assign(m_candidates.size(), 0);
     m_randomizeAgeMs.assign(m_candidates.size(), 0);
+    TB_LOG_BASIC("TortoiseBots: pool candidates: %u (roster skipped %u, hire skipped %u)",
+        static_cast<uint32>(m_candidates.size()) - rosterSkipped, rosterSkipped, hireSkipped);
+}
+
+bool RandomBotService::RosterAdd(uint32_t guidLow)
+{
+    if (!guidLow || !m_roster.insert(guidLow).second)
+        return false;
+    for (Candidate& c : m_candidates)
+        if (c.characterGuid.GetCounter() == guidLow)
+            c.roster = true;
+    CharacterDatabase.PExecute("INSERT IGNORE INTO `tortoise_bots_roster` (`character_guid`) VALUES ('%u')", guidLow);
+    return true;
+}
+
+bool RandomBotService::RosterRemove(uint32_t guidLow)
+{
+    if (!m_roster.erase(guidLow))
+        return false;
+    for (Candidate& c : m_candidates)
+        if (c.characterGuid.GetCounter() == guidLow)
+            c.roster = false;
+    CharacterDatabase.PExecute("DELETE FROM `tortoise_bots_roster` WHERE `character_guid` = '%u'", guidLow);
+    return true;
 }
 
 uint32 RandomBotService::TargetCount() const
@@ -785,6 +830,7 @@ void RandomBotService::AddOrderedCandidate(uint32_t accountId, ObjectGuid guid, 
     created.team = Player::TeamForRace(race);
     created.lastSeen = int64_t(time(nullptr));
     m_candidates.push_back(created);
+    RosterAdd(guid.GetCounter()); // `.bot make`'s character: the training roster (sets created's flag)
     m_ageMs.push_back(0);
     m_strategyAgeMs.push_back(0);
     m_randomizeAgeMs.push_back(0);
@@ -1254,6 +1300,12 @@ void RandomBotService::RemoveExpiredBots(uint32_t diff)
             m_ageMs[i] = 0;
             continue;
         }
+        // The training roster: the driver logs its bots in and out (`.bot make login` / `remove`), never the timer.
+        if (candidate.roster)
+        {
+            m_ageMs[i] = 0;
+            continue;
+        }
         // Issue #968: claimed guild bots are kept like pinned/hired ones; the
         // random reap must never log them off mid-party. In-memory map
         // lookup, no DB per tick.
@@ -1428,6 +1480,8 @@ void RandomBotService::LadderBuildBuckets(std::vector<std::vector<size_t>>& buck
             ++skips.staleHold;
         }
         Candidate const& c = m_candidates[i];
+        if (c.roster)
+            continue; // the training roster: only `.bot make login` brings it online
         if (BotManager::Instance().IsBot(c.characterGuid))
         {
             ++skips.tracked;
@@ -1541,7 +1595,7 @@ void RandomBotService::QueueOrderBots(uint32_t target, uint32_t perInterval, uin
         [this, &unfinished](size_t i)
         {
             Candidate const& candidate = m_candidates[i];
-            if (BotManager::Instance().IsBot(candidate.characterGuid))
+            if (candidate.roster || BotManager::Instance().IsBot(candidate.characterGuid))
                 return false;
             return unfinished.count(candidate.characterGuid.GetCounter()) != 0;
         },
@@ -1590,8 +1644,8 @@ void RandomBotService::MaintainOnlinePool()
 
     uint32 online = 0;
     for (Candidate const& candidate : m_candidates)
-        if (BotManager::Instance().IsRandomBot(candidate.characterGuid))
-            ++online;
+        if (!candidate.roster && BotManager::Instance().IsRandomBot(candidate.characterGuid))
+            ++online; // a roster member online is the driver's, not a pool slot
 
     // Issue #872: each active alt-bot holds one pool slot.
     uint32 const target = PoolTargetWithAlts(m_targetCount, AltBotService::Instance().ActiveCount());
@@ -1752,7 +1806,7 @@ void RandomBotService::MaintainOnlinePool()
         ++attempts;
         Candidate const& candidate = m_candidates[index];
 
-        if (BotManager::Instance().IsBot(candidate.characterGuid))
+        if (candidate.roster || BotManager::Instance().IsBot(candidate.characterGuid))
             continue;
 
         if (Player* player = sObjectAccessor.FindPlayer(candidate.characterGuid))

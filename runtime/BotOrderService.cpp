@@ -136,6 +136,7 @@ std::string BotOrderService::Relogin(std::string const& name, bool park)
     }
     if (park)
         BotManager::Instance().ParkBot(guid);
+    RandomBotService::Instance().RosterAdd(guidLow); // a `.bot make login` character is the driver's: the roster
     m_relogs.push_back(Relog{guid, fixed, 0});
     return std::string();
 }

@@ -6,6 +6,8 @@
 #include "../runtime/BotOrderPolicy.h"
 #include "../runtime/BotOrderService.h"
 #include "../runtime/BotManager.h"
+#include "../runtime/RandomBotService.h"
+#include "../runtime/RandomBotAccountRegistry.h"
 #include "../runtime/HireLifecycle.h"
 #include "../runtime/CommandedGroupQuery.h"
 #include "../ai/playerbot/PlayerbotAIConfig.h"
@@ -246,6 +248,82 @@ bool HandleMake(ChatHandler* handler, char const* args)
     }
     handler->PSendSysMessage("Bot make started: %u bots (seed %u), one every %u ms. .bot make status shows progress; "
         "each bot and the summary go to the server log.", uint32(picks.size()), seed, BotOrderService::kCreateEveryMs);
+    return true;
+}
+
+// `.bot roster add|remove|list [name...]` (planner 2026-12-19): the training roster (RandomBotService::IsRoster).
+// `.bot make` puts its characters there itself; this is for the console. A roster member is never a pool login.
+bool HandleRoster(ChatHandler* handler, char const* args)
+{
+    if (!IsGmCliHandler(handler))
+    {
+        WorldSession* session = handler ? handler->GetSession() : nullptr;
+        if (!session || session->GetSecurity() < SEC_GAMEMASTER)
+        {
+            handler->PSendSysMessage("The training roster is for game masters and the server console.");
+            return true;
+        }
+    }
+    std::string const text = Trim(args ? args : "");
+    std::vector<std::string> words;
+    std::string word;
+    for (char c : text + " ")
+    {
+        if (c == ' ' || c == ',')
+        {
+            if (!word.empty())
+                words.push_back(word);
+            word.clear();
+        }
+        else
+            word += c;
+    }
+    std::string const sub = words.empty() ? std::string() : BotOrder::Lower(words[0]);
+    RandomBotService& pool = RandomBotService::Instance();
+    if (sub == "list")
+    {
+        std::vector<uint32_t> const guids = pool.RosterList();
+        std::string names;
+        uint32_t shown = 0;
+        for (uint32_t guidLow : guids)
+        {
+            std::string name;
+            if (shown < 100 && sObjectMgr.GetPlayerNameByGUID(ObjectGuid(HIGHGUID_PLAYER, guidLow), name))
+            {
+                names += (shown ? ", " : "") + name;
+                ++shown;
+            }
+        }
+        handler->PSendSysMessage("Training roster: %u character(s)%s%s", uint32(guids.size()), shown ? ": " : "",
+            names.c_str());
+        return true;
+    }
+    if ((sub != "add" && sub != "remove") || words.size() < 2)
+    {
+        handler->PSendSysMessage("Usage: .bot roster add|remove <name> [name...]  |  .bot roster list");
+        return true;
+    }
+    uint32_t changed = 0;
+    for (size_t i = 1; i < words.size(); ++i)
+    {
+        std::string name = words[i];
+        char const* refusal = nullptr;
+        ObjectGuid const guid = normalizePlayerName(name) ? sObjectMgr.GetPlayerGuidByName(name) : ObjectGuid();
+        uint32_t const accountId = guid.IsEmpty() ? 0 : sObjectMgr.GetPlayerAccountIdByGUID(guid);
+        if (guid.IsEmpty())
+            refusal = "no such character";
+        else if (!accountId || !RandomBotAccountRegistry::Instance().IsRegistered(accountId))
+            refusal = "not a pool bot (its account is not a pool account)";
+        else if (sub == "add" ? !pool.RosterAdd(guid.GetCounter()) : !pool.RosterRemove(guid.GetCounter()))
+            refusal = sub == "add" ? "already on the roster" : "not on the roster";
+        if (refusal)
+            handler->PSendSysMessage("Roster %s %s: %s.", sub.c_str(), name.c_str(), refusal);
+        else
+            ++changed;
+        sLog.outString("TortoiseBots: roster %s: %s %s", sub.c_str(), name.c_str(), refusal ? refusal : "done");
+    }
+    handler->PSendSysMessage("Training roster: %s %u of %u.", sub == "add" ? "added" : "removed", changed,
+        uint32(words.size() - 1));
     return true;
 }
 
