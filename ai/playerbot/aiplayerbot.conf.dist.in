@@ -4257,6 +4257,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # refused in form (NOT_SHAPESHIFT). Logs "pull spell in form:" once a pull. 0: as before.
 # AiPlayerbot.PullFeralFormFaerieFire = 0
 
+# Druid caster pull (P-dr, read at load). 1: a druid whose pull spell is Faerie Fire but
+# who has no Faerie Fire (Feral) (spell level 25 in Turtle) shifts out of bear or cat at
+# the pull's start, casts the plain Faerie Fire (770) from range, and goes back to bear
+# when the fight starts. Takes the druid's pull before PullFeralFormFaerieFire's walk-in.
+# Logs "druid caster pull: <bot> ff 770 on <entry>" once a pull. 0: as before.
+# AiPlayerbot.PullDruidCasterFaerieFire = 0
+
 # Pull spell retry (read at load). 1: a pull spell refused "not yet" (SPELL_IN_PROGRESS:
 # the paladin's seal pre-action still casting; NOT_READY), or a seal pre-action whose aura
 # is not up yet, holds the pull and checks again each tick, up to 1.5 s; then the pull

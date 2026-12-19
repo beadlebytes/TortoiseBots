@@ -377,6 +377,20 @@ bool PullStartAction::Execute(Event& event)
         Unit* target = strategy->GetTarget();
         if (target)
         {
+            // P-dr, AiPlayerbot.PullDruidCasterFaerieFire (PullSpellPolicy.h): out of bear or cat before the pull, so
+            // the plain Faerie Fire (770, refused in form: 61) can go out from range. The pull multiplier mutes the
+            // bear trigger (ACTION_MOVE + 9 < ACTION_INTERRUPT) while the pull has a target; once the fight starts,
+            // the combat strategy shifts back to bear. One line a pull (NoteFormSwapLogged).
+            if (strategy->DruidCasterPull() == DruidCasterPullGate::Pass)
+            {
+                ShapeshiftForm const form = bot->GetShapeshiftForm();
+                if (form != FORM_NONE)
+                    ai->RemoveShapeshift();
+                if (strategy->NoteFormSwapLogged())
+                    TB_LOG_BASIC("TortoiseBots: druid caster pull: %s ff 770 on %u (form %u, %.1f yd)", bot->GetName(),
+                        target->GetEntry(), static_cast<uint32>(form), bot->GetDistance(target));
+            }
+
             if (strategy->GetPreActionName().empty())
                 result = true;
             else

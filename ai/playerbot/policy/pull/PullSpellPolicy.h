@@ -23,6 +23,48 @@ namespace ai
         return hasFeral ? FormPullSpell::Feral : FormPullSpell::Body;
     }
 
+    // P-dr, AiPlayerbot.PullDruidCasterFaerieFire: an engage-ladder rung (pull tactics §9, rung 1 for a druid). A
+    // druid whose pull spell is Faerie Fire but who has no Faerie Fire (Feral) pulls in caster form: shift out of bear
+    // or cat at the pull's start, cast the plain one from range, then the combat strategy's bear trigger shifts back.
+    // Facts (turtle_world.spell_template, character_spell counts, 2026-12-18): 16857 Faerie Fire (Feral) spellLevel 25,
+    // rangeIndex 4, known by 0 of 517 level-23 druids; 770 Faerie Fire spellLevel 18, rangeIndex 4, known by 517 of 517;
+    // 770 has stance bit 0x40000000 and is refused in bear (SPELL_FAILED_NOT_SHAPESHIFT, 61); Bear Form 5487 level 10.
+    // Gate first (a rung's skip reason), then the act.
+    enum class DruidCasterPullGate : std::uint8_t
+    {
+        Pass,
+        Off,           // switch off
+        NotFaerieFire, // the druid's pull spell is something else (or a body order)
+        HasFeral,      // knows Faerie Fire (Feral): the feral rung pulls
+        NoPlain,       // does not know the plain Faerie Fire either
+    };
+
+    inline DruidCasterPullGate DruidCasterPullRung(bool on, bool plainFaerieFirePull, bool hasFeral, bool hasPlain)
+    {
+        if (!on)
+            return DruidCasterPullGate::Off;
+        if (!plainFaerieFirePull)
+            return DruidCasterPullGate::NotFaerieFire;
+        if (hasFeral)
+            return DruidCasterPullGate::HasFeral;
+        if (!hasPlain)
+            return DruidCasterPullGate::NoPlain;
+        return DruidCasterPullGate::Pass;
+    }
+
+    inline char const* DruidCasterPullGateName(DruidCasterPullGate gate)
+    {
+        switch (gate)
+        {
+            case DruidCasterPullGate::Pass: return "pass";
+            case DruidCasterPullGate::Off: return "off";
+            case DruidCasterPullGate::NotFaerieFire: return "not a faerie fire pull";
+            case DruidCasterPullGate::HasFeral: return "knows faerie fire (feral)";
+            case DruidCasterPullGate::NoPlain: return "no faerie fire";
+        }
+        return "?";
+    }
+
     // (b) AiPlayerbot.PullCastProbe: the pull spell's check not run yet reads 255 (0 is SPELL_FAILED_AFFECTING_COMBAT,
     // so 70% of R122's lines read "check 0" when nothing was checked).
     constexpr std::uint32_t kPullCheckNone = 255;
