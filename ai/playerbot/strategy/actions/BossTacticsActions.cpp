@@ -6898,7 +6898,10 @@ bool ai::AoeTauntStillNeeded(PlayerbotAI* ai, Player* bot)
     }
     for (Unit* member : members)
     {
-        if (!member || !member->IsInWorld())
+        // The bot's own copy only, as its siblings check (T4 lens scan): another map's member is another runner's (or
+        // thread's) object, and its attackers are not this fight's.
+        if (!member || !member->IsInWorld() || member->GetMapId() != bot->GetMapId() ||
+            member->GetInstanceId() != bot->GetInstanceId())
             continue;
         for (Unit* attacker : member->GetAttackers())
         {
