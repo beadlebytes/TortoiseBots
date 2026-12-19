@@ -2,6 +2,15 @@
 #include "LockWaitStats.h"
 #include "ObjectGuid.h"
 #include "Player.h"
+#include <shared_mutex>
+
+namespace
+{
+// Capacity rank 4: the registry's lock, readers (GetAI, GetBotGuid, GetPlayerForcedRole: every turn) shared, writers
+// (SetAI, RemoveAI's scan, the chat gate, forced roles) exclusive. Here, not the header's mutex_ (left unused), so the
+// 75 files that include PlayerbotAIStorage.h don't rebuild: Instance() is the only storage, so one lock is the same.
+std::shared_mutex s_storageMutex;
+}
 
 PlayerbotAIStorage& PlayerbotAIStorage::Instance()
 {
@@ -11,7 +20,7 @@ PlayerbotAIStorage& PlayerbotAIStorage::Instance()
 
 void PlayerbotAIStorage::SetAI(Player* player, PlayerbotAI* ai)
 {
-    TortoiseBots::LockWait::Guard<std::mutex> lock(mutex_, TortoiseBots::LockWait::Storage());
+    TortoiseBots::LockWait::Guard<std::shared_mutex> lock(s_storageMutex, TortoiseBots::LockWait::Storage());
     if (!player) return;
     ObjectGuid guid = player->GetObjectGuid();
     if (ai)
@@ -35,7 +44,7 @@ void PlayerbotAIStorage::RemoveAI(Player* player)
 {
     // PlayerbotAIAdapter can outlive Player during WorldSession logout. A raw
     // pointer remains a valid map key but must never be dereferenced here.
-    TortoiseBots::LockWait::Guard<std::mutex> lock(mutex_, TortoiseBots::LockWait::Storage());
+    TortoiseBots::LockWait::Guard<std::shared_mutex> lock(s_storageMutex, TortoiseBots::LockWait::Storage());
     if (!player) return;
     auto playerIt = byPlayer_.find(player);
     if (playerIt == byPlayer_.end()) return;
@@ -52,7 +61,7 @@ void PlayerbotAIStorage::RemoveAI(Player* player)
 
 PlayerbotAI* PlayerbotAIStorage::GetAI(Player* player) const
 {
-    TortoiseBots::LockWait::Guard<std::mutex> lock(mutex_, TortoiseBots::LockWait::Storage());
+    TortoiseBots::LockWait::SharedGuard<std::shared_mutex> lock(s_storageMutex, TortoiseBots::LockWait::Storage());
     if (!player) return nullptr;
     auto it = byPlayer_.find(player);
     if (it != byPlayer_.end()) return it->second;
@@ -67,14 +76,14 @@ PlayerbotAI* PlayerbotAIStorage::GetAI(Player* player) const
 
 PlayerbotAI* PlayerbotAIStorage::GetAI(ObjectGuid guid) const
 {
-    TortoiseBots::LockWait::Guard<std::mutex> lock(mutex_, TortoiseBots::LockWait::Storage());
+    TortoiseBots::LockWait::SharedGuard<std::shared_mutex> lock(s_storageMutex, TortoiseBots::LockWait::Storage());
     auto it = byGuid_.find(guid);
     return it != byGuid_.end() ? it->second : nullptr;
 }
 
 bool PlayerbotAIStorage::GetBotGuid(Player const* player, ObjectGuid& guid, TortoiseBots::BotChatGate* gate) const
 {
-    TortoiseBots::LockWait::Guard<std::mutex> lock(mutex_, TortoiseBots::LockWait::Storage());
+    TortoiseBots::LockWait::SharedGuard<std::shared_mutex> lock(s_storageMutex, TortoiseBots::LockWait::Storage());
     auto it = guidByPlayer_.find(player);
     if (it == guidByPlayer_.end())
         return false;
@@ -89,14 +98,14 @@ bool PlayerbotAIStorage::GetBotGuid(Player const* player, ObjectGuid& guid, Tort
 
 void PlayerbotAIStorage::SetBotChatGate(Player const* player, TortoiseBots::BotChatGate const& gate)
 {
-    TortoiseBots::LockWait::Guard<std::mutex> lock(mutex_, TortoiseBots::LockWait::Storage());
+    TortoiseBots::LockWait::Guard<std::shared_mutex> lock(s_storageMutex, TortoiseBots::LockWait::Storage());
     if (guidByPlayer_.find(player) != guidByPlayer_.end())
         chatGateByPlayer_[player] = gate;
 }
 
 void PlayerbotAIStorage::SetPlayerForcedRole(ObjectGuid guid, uint8 role)
 {
-    TortoiseBots::LockWait::Guard<std::mutex> lock(mutex_, TortoiseBots::LockWait::Storage());
+    TortoiseBots::LockWait::Guard<std::shared_mutex> lock(s_storageMutex, TortoiseBots::LockWait::Storage());
     if (role == 0)
         playerForcedRoles_.erase(guid);
     else
@@ -105,13 +114,13 @@ void PlayerbotAIStorage::SetPlayerForcedRole(ObjectGuid guid, uint8 role)
 
 uint8 PlayerbotAIStorage::GetPlayerForcedRole(ObjectGuid guid) const
 {
-    TortoiseBots::LockWait::Guard<std::mutex> lock(mutex_, TortoiseBots::LockWait::Storage());
+    TortoiseBots::LockWait::SharedGuard<std::shared_mutex> lock(s_storageMutex, TortoiseBots::LockWait::Storage());
     auto it = playerForcedRoles_.find(guid);
     return it != playerForcedRoles_.end() ? it->second : 0;
 }
 
 void PlayerbotAIStorage::ClearPlayerForcedRole(ObjectGuid guid)
 {
-    TortoiseBots::LockWait::Guard<std::mutex> lock(mutex_, TortoiseBots::LockWait::Storage());
+    TortoiseBots::LockWait::Guard<std::shared_mutex> lock(s_storageMutex, TortoiseBots::LockWait::Storage());
     playerForcedRoles_.erase(guid);
 }
