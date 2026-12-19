@@ -34,6 +34,7 @@
 #include "PopulationCensus.h"
 #include "PopulationDirector.h"
 #include "TestAnchor.h"
+#include "TravelHostileTown.h"
 #include "../ai/playerbot/TravelNode.h"
 #include "Cadence.h"
 #include "HostPerf.h"
@@ -118,6 +119,25 @@ void SetPlayerCellSleep(uint32 guidLow, bool asleep);
 namespace TortoiseBots {
 // host/BotHostAdapter.cpp: the calling thread's name for a minidump (SetThreadDescription); its thread id.
 uint32_t NameThreadForDumps(const char* name);
+
+// TravelHostileTown.h: AiPlayerbot.TravelAvoidHostileTown, read once.
+bool TravelHostileTown::On()
+{
+    static bool const on = []()  // T4: read-only (magic static)
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelAvoidHostileTown"))
+            if (entry.first == "AiPlayerbot.TravelAvoidHostileTown")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.TravelAvoidHostileTown", "0");
+        bool const v = std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TravelAvoidHostileTown: %u (H-2: travel and rpg picks refuse "
+            "guarded hostile towns, neutral ones included)", v ? 1u : 0u);
+        return v;
+    }();
+    return on;
+}
 
 // TestAnchor.h: AiPlayerbot.TestAnchor, read once.
 TestAnchor::Spot const& TestAnchor::Get()
@@ -420,6 +440,7 @@ uint32_t TestAnchorZone()
     }
     return s_anchorZone == 0xFFFFFFFFu ? 0 : s_anchorZone;
 }
+uint32_t s_h2LineMs = 0;  // H-2's 10-minute line (world thread)
 uint32_t s_censusMs = 0; // the last census (world thread)
 bool s_censusLogOpen = false; // census.log opened (append) for this run (world thread)
 std::string CensusZoneName(uint32_t zoneId)
@@ -4710,6 +4731,21 @@ void BotManager::UpdateBots(uint32_t diff)
             if (s_balanceLineMs)
                 TB_LOG_BASIC("TortoiseBots: %s", TortoiseBots::WorldBalance::TakeLine().c_str());
             s_balanceLineMs = turnNowMs ? turnNowMs : 1;
+        }
+    }
+    // H-2: the refused travel and rpg picks, every 10 minutes (TravelHostileTown.h).
+    if (TortoiseBots::TravelHostileTown::On())
+    {
+        if (!s_h2LineMs)
+            s_h2LineMs = turnNowMs ? turnNowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(s_h2LineMs, turnNowMs) >= 10 * 60 * 1000)
+        {
+            s_h2LineMs = turnNowMs ? turnNowMs : 1;
+            auto& counts = TortoiseBots::TravelHostileTown::TheCounts();
+            uint32_t const travel = counts.travel.exchange(0, std::memory_order_relaxed);
+            uint32_t const neutral = counts.neutral.exchange(0, std::memory_order_relaxed);
+            uint32_t const rpg = counts.rpg.exchange(0, std::memory_order_relaxed);
+            TB_LOG_BASIC("TortoiseBots: travel hostile-town refused travel=%u (neutral=%u of them) rpg=%u", travel, neutral, rpg);
         }
     }
     // Director phase 0: the census every LivingCensusLogMinutes, all bots in the world (pool, owned, hired) and the

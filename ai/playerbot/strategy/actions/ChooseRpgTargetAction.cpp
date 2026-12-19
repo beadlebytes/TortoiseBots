@@ -4,6 +4,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/strategy/values/PossibleRpgTargetsValue.h"
 #include "playerbot/TravelMgr.h"
+#include "runtime/TravelHostileTown.h"
 #include "playerbot/strategy/values/BudgetValues.h"
 #include "GuildCreateActions.h"
 #include "RpgSubActions.h"
@@ -628,6 +629,10 @@ bool ChooseRpgTargetAction::Execute(Event& event)
     }
 
     uint32 checked = 0;
+    // H-2 (AiPlayerbot.TravelAvoidHostileTown): a masterless bot leaves rpg targets in a guarded town hostile to it
+    // (the relocate's own test).
+    bool const h2Town = TortoiseBots::TravelHostileTown::On() && sPlayerbotAIConfig.avoidHostileTowns &&
+        !ai->HasRealPlayerMaster();
     for (auto it = begin(targets); it != end(targets);)
     {
         if (it->second >= 0)
@@ -636,6 +641,11 @@ bool ChooseRpgTargetAction::Execute(Event& event)
         bool shouldErase = false;
         if (it->second <= 0) //Remove empty targets.
             shouldErase = true;
+        else if (h2Town && GuidPosition(it->first, bot->GetMapId(), bot->GetInstanceId()).IsGuardedHostileTownFor(bot))
+        {
+            TortoiseBots::TravelHostileTown::TheCounts().rpg.fetch_add(1, std::memory_order_relaxed);
+            shouldErase = true;
+        }
         else if (hasGoodRelevance && it->second <= 1.0)  //Remove useless targets if there's any good ones.
             shouldErase = true;
         else if (!hasGoodRelevance && requester && requester != bot && (!masterRpgTarget || it->first != masterRpgTarget)) //Remove useless targets if it's not masters target. This prevents group members running all over the place to emote with random npc's which aren't near the master.

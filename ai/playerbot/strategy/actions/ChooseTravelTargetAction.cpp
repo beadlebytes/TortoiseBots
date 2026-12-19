@@ -28,6 +28,7 @@
 #include "playerbot/strategy/values/GuildValues.h"
 #include "playerbot/GuildOrderSources.h"
 #include "runtime/GuildOrderAccess.h"
+#include "runtime/TravelHostileTown.h"
 #include "runtime/GuildOrderStore.h"
 #include "runtime/GuildOrderAuctionPolicy.h"
 #include "runtime/GuildOrderDeliveryPolicy.h"
@@ -1877,9 +1878,19 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                     // Bay, Gadgetzan, Ratchet, Everlook) stay open: their bruisers
                     // only punish fighting in town, and refusing them cut every
                     // route through the boat hubs and zone centres.
+                    // H-2 (AiPlayerbot.TravelAvoidHostileTown): the relocate's own test instead, neutral towns
+                    // included, so no pick walks a bot into a town the relocate would call hopeless.
+                    bool const h2 = TortoiseBots::TravelHostileTown::On();
                     if (sPlayerbotAIConfig.avoidHostileTowns && !ai->HasRealPlayerMaster() &&
-                        position->IsGuardedHostileTownFor(bot, 60.0f, false))
+                        (h2 ? position->IsGuardedHostileTownFor(bot) : position->IsGuardedHostileTownFor(bot, 60.0f, false)))
                     {
+                        if (h2)
+                        {
+                            auto& h2Counts = TortoiseBots::TravelHostileTown::TheCounts();
+                            h2Counts.travel.fetch_add(1, std::memory_order_relaxed);
+                            if (!position->IsGuardedHostileTownFor(bot, 60.0f, false))
+                                h2Counts.neutral.fetch_add(1, std::memory_order_relaxed);
+                        }
                         ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - hostile town guards", "debug travel");
                         ++rejects["hostiletown"];
                         if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
