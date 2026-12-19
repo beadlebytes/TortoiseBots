@@ -8,7 +8,12 @@ The pins (lens2_qa.md tool 3; WOW Desktop 2026-12-18): fail on core a5080ca, pas
 - ObjectMgr::GeneratePetNumber: one caller at a time (7755816).
 - CharacterDatabaseCache: every method that touches the pet maps locks m_lock (7755816).
 - CreatureGroups: an instanced map uses its own copy, made under the map's lock (2fb1c4d).
-- MapPersistentState::Set*RespawnTime: the respawn tables under m_stateLock (b3e08bb, P8).
+- MapPersistentState: Set*/Get*RespawnTime, ClearRespawnTimes and the grid add/remove under m_stateLock (b3e08bb,
+  P8); Creature and GameObject pool changes go through Map::DeferPoolOp first (P8).
+- spell_mage Ignite: every s_igniteContributions lookup is keyed by MakeIgniteKey (map, instance, guid; d4d6fc6).
+- P0/P0b: SpellAuraHolder::GetCaster/GetRealCaster resolve through OnTargetsMapOrNull; Spell.cpp keeps its
+  OnCastersMapOrNull sites (a floor on the count: an upstream merge that drops one fails here).
+These are the fixes an upstream merge is most likely to undo (wow, 2026-12-18).
 
 The core is ROOT.parents[1] (the module sits in <core>/src/modules/TortoiseBots); TB_CORE_SRC overrides it (a
 clone checked out at another commit). Run: python -I tools/test_core_lock_pins.py
@@ -113,6 +118,48 @@ class CoreLockPins(unittest.TestCase):
             b = body(text, r"void\s+MapPersistentState::" + fn + r"\s*\(")
             self.assertIsNotNone(b, fn + " not found")
             self.assertIn("lock(m_stateLock)", b, fn + " writes the respawn table unlocked (P8, b3e08bb)")
+        for fn in ("ClearRespawnTimes", "AddCreatureToGrid", "RemoveCreatureFromGrid", "AddGameobjectToGrid",
+                   "RemoveGameobjectFromGrid"):
+            b = body(text, r"void\s+MapPersistentState::" + fn + r"\s*\(")
+            self.assertIsNotNone(b, fn + " not found")
+            self.assertIn("lock(m_stateLock)", b, fn + " runs unlocked (P8, b3e08bb)")
+        header = read("src/game/Maps/MapPersistentStateMgr.h")
+        for fn in ("GetCreatureRespawnTime", "GetGORespawnTime"):
+            b = body(header, r"time_t\s+" + fn + r"\s*\([^)]*\)\s*const")
+            self.assertIsNotNone(b, fn + " not found")
+            self.assertIn("lock(m_stateLock)", b, fn + " reads the respawn table unlocked (P8, b3e08bb)")
+
+    def test_pool_ops_deferred(self):
+        # Every pool spawn/despawn/update from a creature or gameobject sits after a DeferPoolOp check in the same
+        # function (a cell thread's pool change runs after the phase).
+        calls = re.compile(r"sPoolMgr\.(?:UpdatePool<|GetPool\w+\([^)]*\)\.(?:DespawnObject|SpawnObject)\()")
+        total = 0
+        for rel in ("src/game/Objects/Creature.cpp", "src/game/Objects/GameObject.cpp"):
+            text = read(rel)
+            for m in calls.finditer(text):
+                total += 1
+                head = text.rfind("\n{", 0, m.start())
+                self.assertIn("DeferPoolOp(", text[head:m.start()],
+                              "%s:%d changes a pool without DeferPoolOp first (P8)" % (rel, text.count("\n", 0, m.start()) + 1))
+        self.assertGreaterEqual(total, 5, "fewer pool call sites than when pinned (5): re-pin")
+
+    def test_ignite_keyed_by_map(self):
+        text = read("src/scripts/spells/spell_mage.cpp")
+        self.assertRegex(text, r"static\s+IgniteKey\s+MakeIgniteKey\s*\(", "MakeIgniteKey gone (d4d6fc6)")
+        keyed = re.findall(r"s_igniteContributions(?:\[|\.find\(|\.erase\()\s*([^\]\)]*\)?)", text)
+        self.assertGreaterEqual(len(keyed), 4, "fewer Ignite map lookups than when pinned (4): re-pin")
+        bad = [k for k in keyed if not k.startswith("MakeIgniteKey(")]
+        self.assertEqual([], bad, "s_igniteContributions looked up without MakeIgniteKey (d4d6fc6)")
+
+    def test_off_map_unit_helpers(self):
+        auras = read("src/game/Spells/SpellAuras.cpp")
+        for fn in ("GetCaster", "GetRealCaster"):
+            b = body(auras, r"SpellAuraHolder::" + fn + r"\s*\(\s*\)\s*const")
+            self.assertIsNotNone(b, "SpellAuraHolder::" + fn + " not found")
+            self.assertIn("OnTargetsMapOrNull(", b, "SpellAuraHolder::" + fn + " finds a caster on any map again (P0)")
+        spell = read("src/game/Spells/Spell.cpp")
+        n = spell.count("OnCastersMapOrNull(") - 1  # minus the definition
+        self.assertGreaterEqual(n, 8, "Spell.cpp has fewer OnCastersMapOrNull sites than when pinned (8, P0b)")
 
 
 if __name__ == "__main__":
