@@ -1303,6 +1303,13 @@ TravelTarget::~TravelTarget()
     // A bot that logs out must not leave its grind spot counted as taken, or the
     // pool would slowly fill the world with "crowded" spots nobody is on.
     sTravelMgr.ReleaseGrindSpot(tDestination);
+    // A temporary destination is owned by the target that holds it (SetTarget deletes
+    // the one it replaces); one still held at logout went with nobody (WalkTest, the
+    // director's steering trips: wow, 2026-12-19). Only the bot's own target ever holds
+    // one: group copies skip forced targets, and temporary ones are always forced.
+    if (dynamic_cast<TemporaryTravelDestination*>(tDestination))
+        delete tDestination;
+    tDestination = nullptr;
 }
 
 void TravelTarget::CopyTarget(TravelTarget* const target) {
