@@ -205,6 +205,7 @@ struct DueTurn
     uint32_t mnearPlayer = 0;
     // LOD (Cadence::Band) this pass, for BOTPERF's per-band turn time; 3 = unknown. Never read by the ordering.
     uint8_t lodBand = 3;
+    bool lodRun = false; // held by a dungeon run (RunReleaseHold::HeldByRun), out of combat: LOD never slows it
 };
 
 // PoolRunBotsFirst's starvation guard: a bot not in a run that has waited this
