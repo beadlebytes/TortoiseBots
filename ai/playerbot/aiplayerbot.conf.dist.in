@@ -2894,6 +2894,12 @@ AiPlayerbot.DungeonRunLosPull = 0
 # 0 - off (Default)
 # AiPlayerbot.DungeonRunClearStart = 0
 
+# The maps a cleared start may run on (map ids, comma or space separated): each is
+# listed once its instance script's death hooks are read for the clear's
+# self-kill. The done line also reads the doors near the route ("doors ..."; a
+# closed one is under "left"). Read at load.
+# AiPlayerbot.DungeonRunClearStartMaps = 36
+
 # A system run's lead bot gets the tank role back at bind when it has no forced
 # role, does not read as a tank now, and its talent tree reads tank. The role is memory only, so a bot logged
 # back in (.bot make login) lost it, and a feral druid played Cat and read as DPS

@@ -168,6 +168,57 @@ constexpr std::uint32_t kClearQuietKillMs = 3000;   // the sweep after the kills
                                                     // (Sneed is ejected from the shredder's corpse on its death)
 constexpr std::uint32_t kClearQuietObjectMs = 5000; // ... the one after the objects (the cannon's pirates run in 3 s)
 constexpr std::uint32_t kClearSweepCapMs = 20000;   // a sweep never runs longer
+// wow's review of 0e675e1c0: an instance script opens a door at its trigger (a boss's death, the cannon) only if the
+// door is loaded then, and never later. Before every kill and object use, the grids of every game object spawn within
+// this of it are loaded (a grid is 533 yd; the door is usually in the same one, but nothing guarantees it).
+constexpr float kClearDoorLoadYd = 120.0f;
+
+// Whether (x, y, z) is within `yd` (2D, kRouteDz up or down) of a leg between consecutive pointed rows before `until`:
+// the doors the clear's done line reads.
+inline bool NearRouteBefore(const std::vector<ai::PlanStep>& steps, std::size_t until, float x, float y, float z,
+    float yd = kRouteYd)
+{
+    until = std::min(until, steps.size());
+    long prev = -1;
+    for (std::size_t i = 0; i < until; ++i)
+    {
+        if (!HasPoint(steps[i]))
+            continue;
+        if (prev >= 0)
+        {
+            const ai::PlanStep& a = steps[static_cast<std::size_t>(prev)];
+            const ai::PlanStep& b = steps[i];
+            float legZ = 0.0f;
+            if (LegDistance(a.x, a.y, a.z, b.x, b.y, b.z, x, y, legZ) <= yd && std::fabs(z - legZ) <= kRouteDz)
+                return true;
+        }
+        prev = static_cast<long>(i);
+    }
+    return false;
+}
+
+// AiPlayerbot.DungeonRunClearStartMaps: map ids, comma or space separated ("36 349"). The clear kills by the
+// creature's own death; a map is listed once its instance script's death hooks are read (wow's review of 0e675e1c0).
+inline bool MapListed(const std::string& list, std::uint32_t mapId)
+{
+    std::size_t i = 0;
+    while (i < list.size())
+    {
+        while (i < list.size() && (list[i] < '0' || list[i] > '9'))
+            ++i;
+        std::uint64_t v = 0;
+        bool any = false;
+        while (i < list.size() && list[i] >= '0' && list[i] <= '9')
+        {
+            v = v * 10 + static_cast<std::uint64_t>(list[i] - '0');
+            any = true;
+            ++i;
+        }
+        if (any && v == mapId)
+            return true;
+    }
+    return false;
+}
 
 // The row whose point the party is staged at for a start at `start` (0-based): the last row with a point before it,
 // where a real run stood when it began that row; -1: none (the party stays where it is).
@@ -186,6 +237,7 @@ struct ClearCounts
     std::uint32_t killedRows = 0, killedRoute = 0, killedSweep = 0;
     std::uint32_t absent = 0;   // spawn rows with no creature on the map (a pool's other member, an event's)
     std::string objects;        // " <entry>@<spawn>=<state>" per object row's spawn, after the clear
+    std::string doors;          // " <entry>@<spawn>=<state>" per door spawn near the route before the start
     std::uint32_t staged = 0;   // bots teleported to the stage
     long stageRow = -1;
     float x = 0.0f, y = 0.0f, z = 0.0f;
@@ -197,7 +249,8 @@ inline std::string ClearDoneLine(std::size_t start, const ClearCounts& c)
     std::string line = "clear: steps 1-" + std::to_string(start) + " done in " + std::to_string(c.ms) + " ms: killed " +
         std::to_string(c.killedRows + c.killedRoute + c.killedSweep) + " (rows " + std::to_string(c.killedRows) +
         ", route " + std::to_string(c.killedRoute) + ", sweep " + std::to_string(c.killedSweep) + "), absent " +
-        std::to_string(c.absent) + "; objects" + (c.objects.empty() ? std::string(" none") : c.objects) + "; staged " +
+        std::to_string(c.absent) + "; objects" + (c.objects.empty() ? std::string(" none") : c.objects) + "; doors" +
+        (c.doors.empty() ? std::string(" none") : c.doors) + "; staged " +
         std::to_string(c.staged) + " bots at " + Num1(c.x) + " " + Num1(c.y) + " " + Num1(c.z) +
         (c.stageRow >= 0 ? " (step " + std::to_string(c.stageRow + 1) + ")" : std::string(" (where they stood)"));
     if (!c.left.empty())

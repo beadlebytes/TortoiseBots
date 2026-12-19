@@ -10423,6 +10423,7 @@ struct SegmentGoSpawn
     uint32 entry = 0;
     float x = 0.0f, y = 0.0f, z = 0.0f;
     int dbState = -1; // the row's state, as the plan's wait_object values (0 ready, 1 active, 2 alternative)
+    bool door = false; // GAMEOBJECT_TYPE_DOOR (the clear's done line reads the doors near its route)
 };
 struct SegmentMapSpawns
 {
@@ -10470,8 +10471,9 @@ static SegmentMapSpawns const& SegmentSpawnsOn(uint32 mapId)
         GameObjectData const& data = pair.second;
         if (data.position.mapId != mapId)
             return false;
+        GameObjectInfo const* const info = sObjectMgr.GetGameObjectInfo(data.id);
         spawns.objects.push_back(SegmentGoSpawn{pair.first, data.id, data.position.x, data.position.y,
-            data.position.z, SegmentGoState(data.go_state)});
+            data.position.z, SegmentGoState(data.go_state), info && info->type == GAMEOBJECT_TYPE_DOOR});
         return false;
     };
     sObjectMgr.DoGOData(objects);
@@ -10546,6 +10548,28 @@ static std::string StepAuditLine(Player* lead, ai::DungeonPlan const& plan, std:
         spawns.creatures, owned, alive);
 }
 
+// AiPlayerbot.DungeonRunClearStartMaps (default "36", Deadmines): the maps a cleared start may run on, each listed
+// once its instance script is read for the clear's self-kill (wow's review of 0e675e1c0). Read at load.
+static std::string const& ClearStartMaps()
+{
+    static std::string const maps = []()
+    {
+        std::string value;
+        bool found = false;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunClearStartMaps"))
+            if (entry.first == "AiPlayerbot.DungeonRunClearStartMaps")
+            {
+                value = entry.second;
+                found = true;
+            }
+        if (!found)
+            value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunClearStartMaps", "36");
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.DungeonRunClearStartMaps: %s", value.c_str());
+        return value;
+    }();
+    return maps;
+}
+
 // S2 segment training (`start <plan> from step X clear`; the planner's go of 2026-12-18): with it off a cleared start
 // is refused. Read at load.
 static bool ClearStartOn()
@@ -10568,8 +10592,21 @@ static bool ClearStartOn()
 // A kill of the clear: the creature's own (no tapper: no loot, XP, reputation or quest credit; every death hook runs,
 // the instance script's door openings among them), its corpse not lootable (Unit::Kill flags any creature with a loot
 // id), kept as a sweep centre.
+// wow's review of 0e675e1c0: an instance script opens a door at its trigger only if the door is loaded then (Deadmines'
+// OnCreatureDeath and the cannon's SetData), and never restores it. The grids of every object spawn within
+// kClearDoorLoadYd of (x, y) loaded first.
+static void SegmentLoadObjectGridsNear(Map* map, float x, float y)
+{
+    float const yd = TortoiseBots::SegmentClear::kClearDoorLoadYd;
+    for (SegmentGoSpawn const& go : SegmentSpawnsOn(map->GetId()).objects)
+        if ((go.x - x) * (go.x - x) + (go.y - y) * (go.y - y) <= yd * yd && !map->IsLoaded(go.x, go.y))
+            map->LoadGrid(Cell(MaNGOS::ComputeCellPair(go.x, go.y)));
+}
+
 static void SegmentClearKill(Creature* creature, SegmentClearSlot& clear)
 {
+    if (Map* const map = creature->FindMap())
+        SegmentLoadObjectGridsNear(map, creature->GetPositionX(), creature->GetPositionY());
     creature->DoKillUnit();
     creature->RemoveFlag(UNIT_DYNAMIC_FLAGS, UNIT_DYNFLAG_LOOTABLE);
     clear.corpses.push_back(creature->GetObjectGuid());
@@ -10623,8 +10660,7 @@ static void SegmentClearObjects(Map* map, Player* lead, ai::DungeonPlan const& p
         {
             if (go.entry != s.entry || ai::PlanDistance(go.x, go.y, go.z, s.x, s.y, s.z) > SC::kObjectYd)
                 continue;
-            if (!map->IsLoaded(go.x, go.y))
-                map->LoadGrid(Cell(MaNGOS::ComputeCellPair(go.x, go.y)));
+            SegmentLoadObjectGridsNear(map, go.x, go.y); // its own grid, and the doors its use opens
             GameObject* const g = map->GetGameObject(::ObjectGuid(HIGHGUID_GAMEOBJECT, go.entry, go.low));
             if (!g)
             {
@@ -10647,6 +10683,20 @@ static void SegmentClearObjects(Map* map, Player* lead, ai::DungeonPlan const& p
                     std::to_string(state) + ", step " + std::to_string(row + 1) + " waits for " +
                     std::to_string(s.param));
         }
+    }
+    // The doors near the route before the start, after the clear (loaded ones): a closed one may be a trigger the
+    // clear missed, so it goes under "left" too.
+    for (SegmentGoSpawn const& go : spawns.objects)
+    {
+        if (!go.door || !SC::NearRouteBefore(plan.steps, until, go.x, go.y, go.z))
+            continue;
+        GameObject* const g = map->GetGameObject(::ObjectGuid(HIGHGUID_GAMEOBJECT, go.entry, go.low));
+        if (!g)
+            continue;
+        int const state = SegmentGoState(g->GetGoState());
+        counts.doors += " " + std::to_string(go.entry) + "@" + std::to_string(go.low) + "=" + std::to_string(state);
+        if (state == 0)
+            counts.left.push_back("door " + std::to_string(go.entry) + "@" + std::to_string(go.low) + " closed");
     }
 }
 
@@ -17600,12 +17650,16 @@ static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const
             return true;
         }
         // S2: a cleared start (`... from step X clear`) needs the switch, a start past the first step, and a bot run.
-        if (startArgs.clear && (!ClearStartOn() || startStep == 0 || playerLedStart.playerLed))
+        if (startArgs.clear && (!ClearStartOn() || startStep == 0 || playerLedStart.playerLed ||
+                !TortoiseBots::SegmentClear::MapListed(ClearStartMaps(), plan->map)))
         {
             SendActionError(handler, intent, "clear",
                 !ClearStartOn() ? "A cleared start is off (AiPlayerbot.DungeonRunClearStart = 0)."
                 : startStep == 0 ? "A cleared start needs `from` past the first step: nothing is before it."
-                                 : "A player-led run cannot start cleared.");
+                : playerLedStart.playerLed ? "A player-led run cannot start cleared."
+                : ("A cleared start runs only on maps " + ClearStartMaps() +
+                      " (AiPlayerbot.DungeonRunClearStartMaps): this map's instance script is not read for it yet.")
+                      .c_str());
             return true;
         }
         // The stop the run ends before (ResolveUntilStep), from the step it starts at: the gossip that starts an
