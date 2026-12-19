@@ -31,6 +31,7 @@ public:
     virtual std::string GetName() = 0;
     virtual bool PrintAlways() { return true; }
 
+    // T4: read-only after its one fill under std::call_once (T4.2 tier 1).
     static std::list<ReadyChecker*> checkers;
 };
 
