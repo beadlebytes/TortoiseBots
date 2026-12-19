@@ -20,7 +20,9 @@ Player* Event::getOwner() const
 
 Player* ai::LivePlayer(ObjectGuid guid)
 {
-    return guid.IsEmpty() ? nullptr : sObjectAccessor.FindPlayer(guid);
+    // Not in world counts: a sender mid far teleport (zoning into a dungeon, a hearth, a summon) is alive, and its
+    // commands ran before (review of e5cd3aaf1). Only a sender whose Player object is gone is dropped.
+    return guid.IsEmpty() ? nullptr : sObjectAccessor.FindPlayerNotInWorld(guid);
 }
 
 void ai::NoteSenderGone(char const* where, std::string const& what)
