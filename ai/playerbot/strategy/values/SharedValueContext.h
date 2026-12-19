@@ -5,6 +5,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <mutex>
+#include <chrono>
 
 #include "PvpValues.h"
 #include "QuestValues.h"
@@ -92,7 +93,9 @@ namespace ai
                     return dynamic_cast<Value<T>*>(it->second);
             }
             T4_SERIAL();
-            std::lock_guard<std::recursive_mutex> miss(m_missLock);
+            std::unique_lock<std::recursive_mutex> miss(m_missLock, std::try_to_lock);
+            if (!miss.owns_lock())
+                LockMissTimed(miss, name);
             {
                 std::shared_lock<std::shared_mutex> read(m_readyLock);
                 auto const it = m_ready.find(name);
@@ -134,6 +137,19 @@ namespace ai
         }
     protected:
         NamedObjectContextList<UntypedValue> valueContexts;
+        // The miss lock was held by another thread (a first calculation, or a ThinkPool job's): wait, and log once per
+        // name a wait over 50 ms (review of 9a5b23297: a cheap tripwire, not a measure).
+        void LockMissTimed(std::unique_lock<std::recursive_mutex>& miss, std::string const& name)
+        {
+            auto const start = std::chrono::steady_clock::now();
+            miss.lock();
+            auto const waitedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start).count();
+            if (waitedMs > 50 && m_slowMissLogged.insert(name).second)
+                sLog.outString("TortoiseBots: shared value miss waited %lld ms for the miss lock (%s)",
+                    static_cast<long long>(waitedMs), name.c_str());
+        }
+
         // The names this thread is calculating now (GetValue's re-entry guard).
         static std::unordered_set<std::string>& Calculating()
         {
@@ -142,6 +158,7 @@ namespace ai
         }
 
         std::recursive_mutex m_missLock;
+        std::unordered_set<std::string> m_slowMissLogged; // under m_missLock
         std::shared_mutex m_readyLock;
         std::unordered_map<std::string, UntypedValue*> m_ready; // calculated values by name (never erased)
     };
