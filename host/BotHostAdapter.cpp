@@ -23,6 +23,7 @@
 #include "../runtime/DecisionCapture.h"
 #include "../runtime/HostPerf.h"
 #include "../runtime/LockWaitStats.h"
+#include "../runtime/SafeSpotStats.h"
 #include "../ai/playerbot/WorldPosition.h"
 #include "../ai/playerbot/RunTuningConfig.h"
 #include "../ai/playerbot/SpellListCaches.h"
@@ -341,6 +342,8 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             uint64_t const firstInstanceCalls = ai::FirstInstanceIdCalls().load(std::memory_order_relaxed);
             // The global locks' waits since the last line (capacity rank 4).
             LockWait::Snapshot const locks = LockWait::TakeWindow();
+            // The safe-distance search's slowest call and its searches that found no point (wait for attack).
+            SafeSpot::Window const safeSpot = SafeSpot::TakeWindow();
             // P7: the core's group map (ObjectMgr::m_GroupMap; RemoveMember at <= 2 members disbands but never deletes):
             // its size and its empty and one-member groups, read here on the world thread between turns.
             uint32 groups = 0, groupsEmpty = 0, groupsSolo = 0;
@@ -352,11 +355,13 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 groupsSolo += members == 1 ? 1 : 0;
             }
             TB_LOG_BASIC("TortoiseBots: %s firstInstanceCalls=%llu valuesWaits=%llu valuesWaitUs=%llu storageWaits=%llu "
-                "storageWaitUs=%llu groups=%u groupsEmpty=%u groupsSolo=%u", window.Line().c_str(),
+                "storageWaitUs=%llu groups=%u groupsEmpty=%u groupsSolo=%u safeSpotSearchUs=%llu safeSpotNone=%llu",
+                window.Line().c_str(),
                 static_cast<unsigned long long>(firstInstanceCalls - s_firstInstanceCalls),
                 static_cast<unsigned long long>(locks.valuesWaits), static_cast<unsigned long long>(locks.valuesWaitUs),
                 static_cast<unsigned long long>(locks.storageWaits), static_cast<unsigned long long>(locks.storageWaitUs),
-                groups, groupsEmpty, groupsSolo);
+                groups, groupsEmpty, groupsSolo, static_cast<unsigned long long>(safeSpot.searchMaxUs),
+                static_cast<unsigned long long>(safeSpot.none));
             s_firstInstanceCalls = firstInstanceCalls;
             window.Reset();
             s_hostLineMs = nowMs ? nowMs : 1;

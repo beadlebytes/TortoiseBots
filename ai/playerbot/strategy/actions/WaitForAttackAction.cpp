@@ -3,8 +3,26 @@
 #include "playerbot/InstanceWorldReads.h"
 #include "WaitForAttackAction.h"
 #include "playerbot/strategy/generic/CombatStrategy.h"
+#include "../../runtime/SafeSpotStats.h"
+#include <chrono>
 
 using namespace ai;
+
+namespace
+{
+// The search's bounds (planner 2026-12-18; R134 21:55: one search took 244 ms in a cramped Deadmines room, ~71
+// points each with a height read, a target LOS, an LOS per enemy and a pathfind, all failing late). A point found
+// early is found as before; the walk is coarser and its pathfinds are capped.
+constexpr float kSafeSpotStepDeg = 15.0f;          // 5 before: ~24 points over both sides instead of ~71
+constexpr uint32 kSafeSpotMaxPathfinds = 4;        // canPathTo calls per search
+constexpr uint32 kSafeSpotNoneCooldownMs = 3000;   // after a search that found nothing: stay put this long
+
+uint64 SafeSpotNowUs()
+{
+    return static_cast<uint64>(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+}
 
 bool WaitForAttackKeepSafeDistanceAction::Execute(Event& event)
 {
@@ -19,8 +37,24 @@ bool WaitForAttackKeepSafeDistanceAction::Execute(Event& event)
         const float safeDistance = std::max(float(target->GetCombatReach(bot, false, 0.0f) + ATTACK_DISTANCE), WaitForAttackStrategy::GetSafeDistance());
         const float safeDistanceThreshold = WaitForAttackStrategy::GetSafeDistanceThreshold();
 
+        // A search that found nothing a moment ago: stay put, as a search that finds nothing does (its point is the
+        // bot's own position), without searching the same room again (it would fail late again).
+        uint32 const nowMs = WorldTimer::getMSTime();
+        bool const coolingDown = noPointUntilMs && WorldTimer::getMSTimeDiff(nowMs, noPointUntilMs) <= kSafeSpotNoneCooldownMs;
+        if (!coolingDown)
+            noPointUntilMs = 0;
+
         // Find the best point around the target.
-        const WorldPosition bestPoint = GetBestPoint(target, (safeDistance - safeDistanceThreshold), safeDistance);
+        WorldPosition bestPoint(bot);
+        if (!coolingDown)
+        {
+            bool found = false;
+            uint64 const searchStartUs = SafeSpotNowUs();
+            bestPoint = GetBestPoint(target, (safeDistance - safeDistanceThreshold), safeDistance, found);
+            TortoiseBots::SafeSpot::NoteSearch(SafeSpotNowUs() - searchStartUs, found);
+            if (!found)
+                noPointUntilMs = (nowMs + kSafeSpotNoneCooldownMs) ? nowMs + kSafeSpotNoneCooldownMs : 1;
+        }
         if (bestPoint)
         {
             // Move to the best point
@@ -31,13 +65,16 @@ bool WaitForAttackKeepSafeDistanceAction::Execute(Event& event)
     return false;
 }
 
-const ai::WorldPosition WaitForAttackKeepSafeDistanceAction::GetBestPoint(Unit* target, float minDistance, float maxDistance) const
+const ai::WorldPosition WaitForAttackKeepSafeDistanceAction::GetBestPoint(Unit* target, float minDistance, float maxDistance,
+    bool& found) const
 {
+    found = false;
+    uint32 pathfinds = 0;
     const Map* map = target->GetMap();
     const WorldPosition botPosition(bot);
     const WorldPosition targetPosition(target);
     const int8 startDir = urand(0, 1) * 2 - 1;
-    const float radiansIncrement = (5.0f / 180.0f) * (M_PI_F);
+    const float radiansIncrement = (kSafeSpotStepDeg / 180.0f) * (M_PI_F);
     const float startAngle = targetPosition.GetAngleTo(botPosition) + urand(0.f,radiansIncrement) * startDir;
     const float distance = frand(minDistance, maxDistance);
     const std::list<ObjectGuid> enemies = AI_VALUE(std::list<ObjectGuid>, "possible targets no los");
@@ -75,7 +112,10 @@ const ai::WorldPosition WaitForAttackKeepSafeDistanceAction::GetBestPoint(Unit* 
             if (IsEnemyClose(point, enemies))
                 continue;
 
-            // Check if the bot can move to this point.
+            // Check if the bot can move to this point (the last check, and capped: a pathfind is the dear one).
+            if (pathfinds >= kSafeSpotMaxPathfinds)
+                return botPosition;
+            ++pathfinds;
             if (!botPosition.canPathTo(point,bot))
                 continue;
 
@@ -84,6 +124,7 @@ const ai::WorldPosition WaitForAttackKeepSafeDistanceAction::GetBestPoint(Unit* 
                 Creature* wpCreature = bot->SummonCreature(15631, point.getX(), point.getY(), point.getZ(), 0.0f, TEMPSPAWN_TIMED_DESPAWN, 5000.0f + tryAngle * 1000.0f);
             }
 
+            found = true;
             return point;
         }
     }
@@ -100,19 +141,13 @@ bool WaitForAttackKeepSafeDistanceAction::IsEnemyClose(const WorldPosition& poin
         Unit* enemy = ai->GetUnit(enemyGUID);
         if (enemy)
         {
-            // If the enemy is visible in the same map
-            if (enemy->IsWithinLOSInMap(bot))
+            // Cheap checks first: the distance, then hostility; the LOS (the dear one) only for an enemy within reach.
+            const float enemyAttackRange = enemy->GetCombatReach(bot, false, 0.0f) + ATTACK_DISTANCE;
+            const float distanceToPoint = WorldPosition(enemy).sqDistance(point);
+            if (distanceToPoint <= (enemyAttackRange * enemyAttackRange) && enemy->IsHostileTo(bot) &&
+                enemy->IsWithinLOSInMap(bot))
             {
-                // If the enemy is not neutral
-                if (enemy->IsHostileTo(bot))
-                {
-                    const float enemyAttackRange = enemy->GetCombatReach(bot, false, 0.0f) + ATTACK_DISTANCE;
-                    const float distanceToPoint = WorldPosition(enemy).sqDistance(point);
-                    if (distanceToPoint <= (enemyAttackRange * enemyAttackRange))
-                    {
-                        return true;
-                    }
-                }
+                return true;
             }
         }
     }
