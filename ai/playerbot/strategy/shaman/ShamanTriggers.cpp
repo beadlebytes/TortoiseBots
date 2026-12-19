@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include <mutex>
 #include "ShamanTriggers.h"
 #include "ShamanActions.h"
 #include "playerbot/policy/class/ShamanFireGatePolicy.h"
@@ -20,13 +21,15 @@ bool ShamanWeaponTrigger::IsActive()
     // bot never trained also has no spell id, so the trigger now requires a
     // trained spell it can actually cast - the newest known rank, since
     // HasSpell resolves the highest rank - and skips unknown imbues.
-    if (spells.empty())
+    // T4.2 (WOW Desktop's scan): the shared list's first fill can be in two parallel dungeon turns at once; once only.
+    static std::once_flag filled;
+    std::call_once(filled, []()
     {
         spells.push_back("windfury weapon");
         spells.push_back("flametongue weapon");
         spells.push_back("frostbrand weapon");
         spells.push_back("rockbiter weapon");
-    }
+    });
 
     for (std::list<std::string>::iterator i = spells.begin(); i != spells.end(); ++i)
     {

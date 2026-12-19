@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include <mutex>
 #include "ReadyCheckAction.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ReadyRebuffPolicy.h"
@@ -202,7 +203,9 @@ bool ReadyCheckAction::ReadyCheck(Player* requester)
 
 void ReadyCheckAction::ReportReadiness(Player* requester)
 {
-    if (ReadyChecker::checkers.empty())
+    // T4.2 (WOW Desktop's scan): the shared list's first fill can be in two parallel dungeon turns at once; once only.
+    static std::once_flag filled;
+    std::call_once(filled, []()
     {
         ReadyChecker::checkers.push_back(new HealthChecker());
         ReadyChecker::checkers.push_back(new ManaChecker());
@@ -213,7 +216,7 @@ void ReadyCheckAction::ReportReadiness(Player* requester)
         ReadyChecker::checkers.push_back(new ManaPotionChecker("drink", "Water"));
         ReadyChecker::checkers.push_back(new ItemCountChecker("healing potion", "Hpot"));
         ReadyChecker::checkers.push_back(new ManaPotionChecker("mana potion", "Mpot"));
-    }
+    });
 
     // Diagnostics first (donor ReportReadinessToMaster shape): hunter ammo /
     // pet warnings must fire on the deferred path too, which never reaches

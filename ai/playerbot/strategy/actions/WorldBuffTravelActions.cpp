@@ -259,6 +259,8 @@ bool WorldBuffTravelApplyAction::TrySummonFarAwayMembers(WorldBuffTravelStep ste
         return false;
 
     T4_STATIC_INIT("static WorldBuffTravelActions.cpp:260");
+    // T4.2 (WOW Desktop's scan): a shared map every caller reads and writes; the phase lock to the end of the call.
+    T4_SERIAL();
     static std::map<ObjectGuid, time_t> lastSummonAttempt;
     time_t now = time(nullptr);
     ObjectGuid botGuid = bot->getObjectGuid();

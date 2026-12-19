@@ -1,5 +1,8 @@
 #pragma once
 #include "playerbot/strategy/AiObjectContext.h"
+#include "runtime/T4ParallelAudit.h"
+#include <shared_mutex>
+#include <unordered_map>
 
 #include "PvpValues.h"
 #include "QuestValues.h"
@@ -60,13 +63,44 @@ namespace ai
             // values kept a dangling pointer to the deleted one. One never-freed placeholder instead, so the
             // pointer stays valid and nothing runs in a static destructor at shutdown.
             static PlayerbotAI* const placeholderAi = new PlayerbotAI();
+            // T4.2 (WOW Desktop's scan): a new name inserts into the context's map (NamedObjectContext::Create);
+            // the phase lock (off the phase: none).
+            T4_SERIAL();
             return valueContexts.GetObject(name, placeholderAi);
         }
 
+        // T4.2 (WOW Desktop's scan): one context for the process, read by every bot's turn, the parallel dungeon
+        // turns too. Every shared value is a SingleCalculatedValue (calculated once, never again) but "global string"
+        // (a manual set), and its Refresh marks it calculated before Calculate fills it. So a value is published
+        // to `m_ready` only after its one calculation: a hit there (the usual case) takes a shared read lock and no
+        // phase lock, and reads a finished value. A miss takes the phase lock (outermost, recursive: a shared
+        // value's Calculate may read another), inserts and calculates, then publishes.
         template<class T>
         Value<T>* GetValue(const std::string& name)
         {
-            return dynamic_cast<Value<T>*>(GetUntypedValue(name));
+            {
+                std::shared_lock<std::shared_mutex> read(m_readyLock);
+                auto const it = m_ready.find(name);
+                if (it != m_ready.end())
+                    return dynamic_cast<Value<T>*>(it->second);
+            }
+            T4_SERIAL();
+            {
+                std::shared_lock<std::shared_mutex> read(m_readyLock);
+                auto const it = m_ready.find(name);
+                if (it != m_ready.end())
+                    return dynamic_cast<Value<T>*>(it->second);
+            }
+            UntypedValue* const untyped = GetUntypedValue(name);
+            Value<T>* const value = dynamic_cast<Value<T>*>(untyped);
+            if (value)
+                (void)value->GetRef(); // its one calculation, before it is published
+            if (untyped)
+            {
+                std::unique_lock<std::shared_mutex> write(m_readyLock);
+                m_ready.emplace(name, untyped);
+            }
+            return value;
         }
 
         template<class T>
@@ -83,6 +117,8 @@ namespace ai
         }
     protected:
         NamedObjectContextList<UntypedValue> valueContexts;
+        std::shared_mutex m_readyLock;
+        std::unordered_map<std::string, UntypedValue*> m_ready; // calculated values by name (never erased)
     };
 #define sSharedObjectContext MaNGOS::Singleton<SharedObjectContext>::Instance()
 }

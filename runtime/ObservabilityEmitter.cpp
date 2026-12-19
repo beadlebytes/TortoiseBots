@@ -17,6 +17,13 @@
 #endif
 
 #include "ObservabilityEmitter.h"
+#include <mutex>
+
+// T4.2 (WOW Desktop's scan before the 2-thread go-live): the failure, anomaly-cooldown, death-killer and pending-event
+// stores are written from bot turns (Engine's failed action, a death's anomaly, a kill's activity event), which run in
+// parallel in the T4 phase. One lock for those four, held only around their own reads and writes (never across a
+// send or another emitter call).
+static std::mutex s_obsStateLock;
 #include "RandomBotService.h"
 #include "../ai/playerbot/CampMgr.h"
 
@@ -701,9 +708,13 @@ void ObservabilityEmitter::Shutdown()
     m_stateBucketElapsedMs = 0;
     std::memset(m_stateWindow, 0, sizeof(m_stateWindow));
     m_botTracking.clear();
-    m_actionFailures.clear();
-    m_anomalyCooldowns.clear();
-    m_pendingEvents.clear();
+    {
+        std::lock_guard<std::mutex> guard(s_obsStateLock);
+        m_actionFailures.clear();
+        m_anomalyCooldowns.clear();
+        m_pendingEvents.clear();
+        m_deathKillers.clear();
+    }
 }
 
 bool ObservabilityEmitter::IsEnabled() const
@@ -817,6 +828,7 @@ void ObservabilityEmitter::SendDatagram(std::string const& payload)
 bool ObservabilityEmitter::AnomalyAllowed(uint32 guid, uint8 typeId, uint32 nowMs)
 {
     uint64 key = (static_cast<uint64>(guid) << 8) | typeId;
+    std::lock_guard<std::mutex> guard(s_obsStateLock);
     auto it = m_anomalyCooldowns.find(key);
     if (it != m_anomalyCooldowns.end() && (nowMs - it->second) < kAnomalyCooldownMs)
         return false;
@@ -901,26 +913,34 @@ void ObservabilityEmitter::OnActionFailed(Player* bot,
     uint32 nowMs = WorldTimer::getMSTime();
     std::string key = std::to_string(bot->GetGUIDLow()) + "|" + actionName;
 
-    ActionFailureRecord& rec = m_actionFailures[key];
-    if (rec.firstFailTimeMs == 0 || (nowMs - rec.firstFailTimeMs) > 2000)
+    bool report = false;
     {
-        rec.firstFailTimeMs = nowMs;
-        rec.count = 1;
-        rec.reported = false;
-    }
-    else
-    {
-        ++rec.count;
-    }
-    rec.lastFailTimeMs = nowMs;
+        std::lock_guard<std::mutex> guard(s_obsStateLock);
+        ActionFailureRecord& rec = m_actionFailures[key];
+        if (rec.firstFailTimeMs == 0 || (nowMs - rec.firstFailTimeMs) > 2000)
+        {
+            rec.firstFailTimeMs = nowMs;
+            rec.count = 1;
+            rec.reported = false;
+        }
+        else
+        {
+            ++rec.count;
+        }
+        rec.lastFailTimeMs = nowMs;
 
-    // A bot stuck on the same failing action would otherwise raise a new
-    // anomaly every 2 s window; report each bot/action pair at most every 5 min.
-    if (rec.count >= 5 && !rec.reported &&
-        (rec.lastReportMs == 0 || (nowMs - rec.lastReportMs) > 300000))
+        // A bot stuck on the same failing action would otherwise raise a new
+        // anomaly every 2 s window; report each bot/action pair at most every 5 min.
+        if (rec.count >= 5 && !rec.reported &&
+            (rec.lastReportMs == 0 || (nowMs - rec.lastReportMs) > 300000))
+        {
+            rec.reported = true;
+            rec.lastReportMs = nowMs;
+            report = true;
+        }
+    }
+    if (report)
     {
-        rec.reported = true;
-        rec.lastReportMs = nowMs;
         std::string details = "Action '" + actionName + "' failed >= 5 times within 2 seconds";
         PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
         std::string activeStrat = !strategy.empty() ? strategy : FormatStrategies(ai);
@@ -969,6 +989,7 @@ void ObservabilityEmitter::EmitBotActivity(std::string const& event,
     // borrow is always restored before the next event, so the delta stays real.
     ss << ",\"money\":" << bot->GetMoney() << "}";
 
+    std::lock_guard<std::mutex> guard(s_obsStateLock);
     if (m_pendingEvents.size() >= kMaxPendingEvents)
         m_pendingEvents.clear();
     m_pendingEvents.push_back(ss.str());
@@ -976,10 +997,15 @@ void ObservabilityEmitter::EmitBotActivity(std::string const& event,
 
 void ObservabilityEmitter::FlushBotEvents(uint64 seq)
 {
-    if (m_pendingEvents.empty())
+    std::vector<std::string> pending;
+    {
+        std::lock_guard<std::mutex> guard(s_obsStateLock);
+        pending.swap(m_pendingEvents);
+    }
+    if (pending.empty())
         return;
 
-    size_t const total = m_pendingEvents.size();
+    size_t const total = pending.size();
     for (size_t start = 0; start < total; start += kEventBatchSize)
     {
         size_t const end = std::min(start + kEventBatchSize, total);
@@ -993,12 +1019,11 @@ void ObservabilityEmitter::FlushBotEvents(uint64 seq)
         for (size_t i = start; i < end; ++i)
         {
             if (i > start) ss << ",";
-            ss << m_pendingEvents[i];
+            ss << pending[i];
         }
         ss << "]}";
         SendDatagram(ss.str());
     }
-    m_pendingEvents.clear();
 }
 
 void ObservabilityEmitter::AddStateTime(size_t stateIndex, uint32 diff)
@@ -1030,6 +1055,7 @@ void ObservabilityEmitter::PruneState(uint32 nowMs)
     if (m_botTracking.size() > kMaxTrackedBots)
         m_botTracking.clear();
 
+    std::lock_guard<std::mutex> guard(s_obsStateLock);
     for (auto it = m_actionFailures.begin(); it != m_actionFailures.end();)
     {
         if ((nowMs - it->second.lastFailTimeMs) > kActionFailureTtlMs)
@@ -1051,6 +1077,7 @@ void ObservabilityEmitter::PruneState(uint32 nowMs)
 
 void ObservabilityEmitter::NoteDeathKiller(uint32 guid, std::string const& name, uint32 level)
 {
+    std::lock_guard<std::mutex> guard(s_obsStateLock);
     if (m_deathKillers.size() >= kMaxDeathKillers && m_deathKillers.find(guid) == m_deathKillers.end())
         return;
     DeathKillerInfo info;
@@ -1468,17 +1495,20 @@ void ObservabilityEmitter::EmitSnapshotCycle(std::vector<Player*> const& activeB
         snap.strategy = FormatStrategies(ai);
         snap.worldPvpSeeker = ai && (ai->HasStrategy("world pvp", BotState::BOT_STATE_NON_COMBAT) ||
             ai->HasStrategy("world pvp", BotState::BOT_STATE_COMBAT));
-        if (!bot->IsAlive())
         {
-            auto killerIt = m_deathKillers.find(bot->GetGUIDLow());
-            if (killerIt != m_deathKillers.end())
+            std::lock_guard<std::mutex> guard(s_obsStateLock);
+            if (!bot->IsAlive())
             {
-                snap.killer = killerIt->second.name;
-                snap.killerLevel = killerIt->second.level;
+                auto killerIt = m_deathKillers.find(bot->GetGUIDLow());
+                if (killerIt != m_deathKillers.end())
+                {
+                    snap.killer = killerIt->second.name;
+                    snap.killerLevel = killerIt->second.level;
+                }
             }
+            else
+                m_deathKillers.erase(bot->GetGUIDLow());
         }
-        else
-            m_deathKillers.erase(bot->GetGUIDLow());
         snap.state = MacroStateName(state);
         FillTravelInfo(ai, snap.travelPurpose, snap.travelTo, snap.travelStatus, snap.travelDist);
         BotManager::Instance().GetAiVisitInfo(bot->GetGUIDLow(), snap.aiVisits, snap.aiAgeMs);
