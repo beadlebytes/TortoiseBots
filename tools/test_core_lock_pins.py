@@ -151,6 +151,34 @@ class CoreLockPins(unittest.TestCase):
         bad = [k for k in keyed if not k.startswith("MakeIgniteKey(")]
         self.assertEqual([], bad, "s_igniteContributions looked up without MakeIgniteKey (d4d6fc6)")
 
+    def _uses_locked(self, text, name_re, lock_re, why):
+        """Every use of name_re (not its definition at column 0) has a lock matching lock_re earlier in the same
+        function (from the nearest column-0 '{' before it). Returns the number of uses."""
+        uses = 0
+        for m in re.finditer(name_re, text):
+            line_start = text.rfind("\n", 0, m.start()) + 1
+            line_end = text.find("\n", m.end())
+            if text[line_start] not in " \t" and re.match(r"\s*;", text[m.end():line_end]):
+                continue  # the definition at column 0 ("Type Class::name;" or "Type name;")
+            uses += 1
+            head = text.rfind("\n{", 0, m.start())
+            self.assertRegex(text[head:m.start()], lock_re,
+                             "%s used without its lock at line %d (%s)" % (name_re, text.count("\n", 0, m.start()) + 1, why))
+        return uses
+
+    def test_player_name_maps_locked(self):
+        text = read("src/game/ObjectAccessor.cpp")
+        self.assertIn("std::shared_mutex playerNameLock", read("src/game/ObjectAccessor.h"), "playerNameLock gone (P10)")
+        n = self._uses_locked(text, r"\bplayerNameTo(?:Master)?PlayerPointer\b",
+                              r"(?:shared|unique)_lock<std::shared_mutex>\s+\w+\(\s*playerNameLock\s*\)", "P10")
+        self.assertGreaterEqual(n, 8, "fewer player name map uses than when pinned (8): re-pin")
+
+    def test_area_attacked_cooldowns_locked(self):
+        text = read("src/game/Objects/Creature.cpp")
+        n = self._uses_locked(text, r"\bs_areaAttackedCooldowns\b(?!Lock)",
+                              r"lock_guard<std::mutex>\s+\w+\(\s*s_areaAttackedCooldownsLock\s*\)", "P11")
+        self.assertGreaterEqual(n, 1, "s_areaAttackedCooldowns not used: re-pin (P11)")
+
     def test_off_map_unit_helpers(self):
         auras = read("src/game/Spells/SpellAuras.cpp")
         for fn in ("GetCaster", "GetRealCaster"):

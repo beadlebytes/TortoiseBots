@@ -2,7 +2,7 @@
 #   <path>|<name>|<status>: <why>
 # status: locked | load-only | world-thread | dormant | known-race. A new static fails the test until it is listed
 # here; prefer locking it or making it const. Ranks refer to lens2_qa.md (2026-12-18). Classified on core 98475c6.
-# known-race is a debt list, not an approval: each line names its planner item (P10-P12, S6).
+# known-race is a debt list, not an approval: each line names its planner item (P12, S6).
 # Covers function-local statics, file-scope containers (anonymous namespaces too) and static members.
 src/game/AI/PlayerAI.cpp|priestSkipSpells|load-only: file-scope initializer list, only read
 src/game/AI/PlayerAI.cpp|hunterSkipSpells|load-only: file-scope initializer list, only read
@@ -13,8 +13,8 @@ src/game/Chat/Chat.h|m_rbacAccountGrantedPermissions|load-only: filled by LoadRb
 src/game/Chat/Chat.h|m_rbacAccountBannedPermissions|load-only: filled by LoadRbacPermissions at startup, read with find after
 src/game/Database/DBCStores.cpp|sTalentPosInInspect|load-only: filled while the DBC stores load, read after
 src/game/Database/DBCStores.cpp|sTalentTabSizeInInspect|load-only: filled while the DBC stores load, read after
-src/game/ObjectAccessor.h|playerNameToPlayerPointer|known-race: P10 (planner), lens2 rank 1; written on login/logout, read by chat, whisper and command lookups from the async packet thread
-src/game/Objects/Creature.cpp|areaAttackedCooldowns|known-race: P11 (planner); function-local cooldown map written from any map thread's creature (operator[]), unlocked
+src/game/ObjectAccessor.h|playerNameToPlayerPointer|locked: P10, ObjectAccessor::playerNameLock (shared_mutex leaf; finds shared, Add/RemoveObject exclusive); pinned
+src/game/Objects/Creature.cpp|s_areaAttackedCooldowns|locked: P11, s_areaAttackedCooldownsLock; pinned
 src/game/Objects/Player.cpp|excludedQuestIds|load-only: initializer list, only read
 src/game/Objects/Player.cpp|levelRewards|load-only: initializer list, only read (no operator[])
 src/game/Objects/Player.h|challenge_spells|load-only: initializer list, only read (no operator[])
@@ -40,7 +40,7 @@ src/scripts/miscellaneous/random_scripts_3.cpp|weightedDrops|dormant: easter egg
 src/scripts/spells/spell_mage.cpp|s_igniteContributions|locked: s_igniteContributionsMutex (d4d6fc6)
 src/scripts/spells/spell_mage.cpp|s_resonanceCascadeProcs|locked: s_resonanceCascadeProcsMutex (6dc4aef); pinned in test_core_lock_pins.py
 src/scripts/world/ungoro_crater.cpp|cooldown|known-race: P12 (planner, a T5.3 gate); area trigger summon cooldown, unlocked, one zone
-src/game/ObjectAccessor.h|playerNameToMasterPlayerPointer|known-race: P10 (planner); the same login/logout name map class as playerNameToPlayerPointer
+src/game/ObjectAccessor.h|playerNameToMasterPlayerPointer|locked: P10, ObjectAccessor::playerNameLock, as playerNameToPlayerPointer; pinned
 src/game/Database/DBCStores.cpp|SkillRaceClassInfoBySkill|load-only: filled while the DBC stores load, read after
 src/game/Database/DBCStores.cpp|sTalentSpellPosMap|load-only: filled while the DBC stores load, read after
 src/game/HttpApi/TransferController.cpp|transferredNames|dormant: HTTP API character transfers (HttpApi.Enable = 0 here); unlocked, httplib request threads if enabled
