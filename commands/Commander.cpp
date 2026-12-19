@@ -1343,7 +1343,8 @@ uint32 ReleaseBinding(uint64 commanderRaw, RemoteCommander::ReleaseReason reason
     std::string leadName = lead ? std::string(lead->GetName()) : std::string();
     if (!lead && !(removed.leadGuid && sObjectMgr.GetPlayerNameByGUID(::ObjectGuid(removed.leadGuid), leadName)))
         leadName = "(offline)";
-    TB_LOG_DETAIL("TortoiseBots: %s %s released group of %s: %s",
+    // Basic (planner, K3): one line per release, a run-state change the driver reads (telemetry register row 42: keep).
+    TB_LOG_BASIC("TortoiseBots: %s %s released group of %s: %s",
         removed.system ? "system run" : "remote commander",
         commander ? commander->GetName() : "(offline)", leadName.c_str(),
         RemoteCommander::ReleaseReasonText(reason));
