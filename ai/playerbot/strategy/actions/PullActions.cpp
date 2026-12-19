@@ -401,6 +401,7 @@ static void NoteFirstPullBuffs(PlayerbotAI* ai)
     if (!group)
         return;
     {
+        // T4: read-only rule E: not read-only but locked; every read and write of `logged` is under `lock`.
         static std::mutex lock;
         static std::set<std::pair<uint32, uint32>> logged; // (tank guid low, instance id)
         std::lock_guard<std::mutex> guard(lock);

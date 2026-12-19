@@ -548,6 +548,16 @@ static bool DungeonRunSpreadTicksOn()
     return on;
 }
 
+// DungeonRunSpreadTicks: each run's last tick on the spread clock, by the commander's raw guid. World thread only
+// (UpdateRemoteCommanders runs after the T4 join). A run's start drops its entry (wow's review of a95afd731), so a
+// commander's stop and new start between two updates never inherits the old run's stamp.
+static std::unordered_map<uint64, uint32>& RunSpreadLastTickMs()
+{
+    // T4: read-only rule E does not apply: world thread only, never touched from a bot turn.
+    static std::unordered_map<uint64, uint32> lastTickMs;
+    return lastTickMs;
+}
+
 // Where remoteCommanders' world-tick time goes (BOTPERF host item), log only: one "remote commanders cost" line a
 // minute while a binding stands. World thread only, like the rest of the commander state.
 struct RemoteCommanderCost
@@ -16796,8 +16806,9 @@ static void UpdateDungeonRuns(uint32 diff)
     if (DungeonRunSpreadTicksOn())
     {
         // Each run on its own clock (DungeonRunSpreadTicksOn). A run is a commander's raw guid; an erased run's
-        // entry is dropped here, a new run's is stamped now and ticks kTickMs later.
-        static std::unordered_map<uint64, uint32> lastTickMs;
+        // entry is dropped here, a new run's is stamped now and ticks kTickMs later. T4: read-only does not apply:
+        // world thread only (after the T4 join), like every static here.
+        std::unordered_map<uint64, uint32>& lastTickMs = RunSpreadLastTickMs();
         static uint32 clockMs = 0;
         static std::vector<std::pair<uint64, uint32>> due;
         static uint32 syncMs = 0;
@@ -17882,6 +17893,7 @@ static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const
         slot.run.genomeId = slot.genomeId; // the status line and the done note name it (DungeonRun::GenomeLabel)
         T4_GUARD("DungeonRuns insert");
         DungeonRunSlot& stored = DungeonRuns()[commanderRaw] = slot;
+        RunSpreadLastTickMs().erase(commanderRaw); // DungeonRunSpreadTicks: a new run, a fresh clock
         RebuildRunGroups(); // one index rebuild per start (BotAreaTriggerWiringTest pins this adjacency)
         if (stored.tuning)
         {
