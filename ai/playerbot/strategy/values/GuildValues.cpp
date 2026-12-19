@@ -877,6 +877,11 @@ void RefreshGuildOrderSupply(PlayerbotAI* ai, Player* bot, OrderRecord const& or
         (order.state != TortoiseBots::GuildOrders::OrderState::Working &&
             !(order.type == OrderType::Enchant && order.state == TortoiseBots::GuildOrders::OrderState::Ready)))
         return;
+    // T4 rule E (DB): the ladder below routes on the guild bank (FindSupplyCandidate, ChooseSourceStep). In the parallel
+    // phase with the bank not cached, a miss would read as "no bank" and change the order's route: the whole refresh
+    // waits for the serial turn GuildBankKnown asked, where the real read decides.
+    if (!TortoiseBots::GuildOrders::GuildBankKnown(bot->GetGuildId()))
+        return;
     // The set turns over with the order or supply item, on this map thread
     // (the spell map is safe to read here). Runs at most once per tick: the
     // store no-ops when the keys already match.
