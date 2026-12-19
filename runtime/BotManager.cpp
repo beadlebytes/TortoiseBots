@@ -1027,6 +1027,10 @@ std::mutex s_t5Lock;
 std::map<std::string, uint64_t> s_t5WouldAsk;
 T5::ReachHist s_t5Reach;
 uint64_t s_t5BeyondR = 0;
+// The "T5 unsafe:" sites, apart from T4's (s_t4Lock): a transparent comparator finds a hit by its literal with no
+// string built; only a site's first hit inserts.
+std::map<std::string, T4::SiteLog, std::less<>> s_t5Sites;
+uint64_t s_t5AuditUs = 0; // the pool scan's T5 work (classify, probes, the pass shape), the minute's; world thread
 
 // The bot's P1 zone at R: all 8 compass points at R + kProbeMarginYd loaded and in its zone; 0 = not interior. Cached
 // per bot (T5Audit.h). The probe never loads terrain: an unloaded point is an edge. A probe also notes the unloaded
@@ -1100,6 +1104,19 @@ T5Turn T5Classify(::Player* bot, PlayerbotAI* ai, uint32_t nowMs)
         return rest(T5::Rest::Commands);
     if (T4MayLeaveGroup(bot))
         return rest(T5::Rest::MayLeave);
+    // A real player in the group, or as the master: serial, as in T4 (T4MasterPending says the same; named apart).
+    // So two bots of one group never act on the same human from two runners (invites, trades, whispers).
+    {
+        bool human = false;
+        if (Group* const group = bot->GetGroup())
+            for (Group::MemberSlot const& slot : group->GetMemberSlots())
+                human = human || !BotManager::Instance().IsBot(slot.guid);
+        if (ai)
+            if (::Player* const master = ai->GetMaster())
+                human = human || (master != bot && !BotManager::Instance().IsBot(master->GetObjectGuid()));
+        if (human)
+            return rest(T5::Rest::Human);
+    }
     if (T4MasterPending(bot, ai))
         return rest(T5::Rest::MasterPending);
     uint32_t const mapId = map->GetId();
@@ -1239,8 +1256,19 @@ void ReportUnsafe(const char* site)
     uint32_t hits = 0;
     {
         std::lock_guard<std::mutex> guard(s_t4Lock);
-        // T5-W W1: a world turn's hits are counted apart from a dungeon turn's at the same site.
-        SiteLog& log = T4Sites()[bot.tier ? std::string("T5 ") + name : std::string(name)];
+        // T5-W W1: a world turn's hits are counted apart from a dungeon turn's at the same site, without building a
+        // key string per hit (they come from nearly every world turn in the audit).
+        SiteLog* found = nullptr;
+        if (bot.tier)
+        {
+            auto it = s_t5Sites.find(name);
+            if (it == s_t5Sites.end())
+                it = s_t5Sites.emplace(name, SiteLog{}).first;
+            found = &it->second;
+        }
+        else
+            found = &T4Sites()[name];
+        SiteLog& log = *found;
         if (!NoteHit(log, nowMs))
             return;
         since = log.sinceLine;
@@ -5093,7 +5121,9 @@ void BotManager::UpdateBots(uint32_t diff)
             // serial-turn ask for this.
             if (t5On)
             {
+                uint64_t const classifyStartUs = TortoiseBots::HostPerf::NowUs();
                 T5Turn const t5 = T5Classify(poolBot, poolAi, turnNowMs);
+                s_t5AuditUs += TortoiseBots::HostPerf::NowUs() - classifyStartUs;
                 m_dueTurns.back().t5Tier = static_cast<uint8_t>(t5.tier);
                 m_dueTurns.back().t5Key = t5.key;
                 if (t5.tier == T5::Tier::P3)
@@ -5399,6 +5429,7 @@ void BotManager::UpdateBots(uint32_t diff)
     // T5-W W1: this pass's due world turns by tier and batch (the shares and the expected factor of BOTPERF t5).
     if (t5On)
     {
+        uint64_t const shapeStartUs = TortoiseBots::HostPerf::NowUs();
         T5::PassShape shape;
         std::unordered_map<uint64_t, uint64_t> batchTurns;
         for (DueTurn const& due : m_dueTurns)
@@ -5440,6 +5471,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 s_t5Perf.maxBatchPassTotal = shape.Total();
             }
         }
+        s_t5AuditUs += TortoiseBots::HostPerf::NowUs() - shapeStartUs;
     }
     OrderDueTurns(m_dueTurns, turnNowMs, runFirst);
 
@@ -5504,11 +5536,12 @@ void BotManager::UpdateBots(uint32_t diff)
             inPhase.y = before->GetPositionY();
             taxiBefore = before->IsTaxiFlying();
             tilesBefore = MMAP::MMapFactory::createOrGetMMapManager()->getLoadedTilesCount();
+            static float const kCos[8] = {1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f, 0.0f, 0.70710678f};
+            static float const kSin[8] = {0.0f, 0.70710678f, 1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f};
             for (int i = 0; i < 9; ++i)
             {
-                float const a = static_cast<float>(i - 1) * 0.78539816f;
-                gridPx[i] = i == 0 ? inPhase.x : inPhase.x + 250.0f * std::cos(a);
-                gridPy[i] = i == 0 ? inPhase.y : inPhase.y + 250.0f * std::sin(a);
+                gridPx[i] = i == 0 ? inPhase.x : inPhase.x + 250.0f * kCos[i - 1];
+                gridPy[i] = i == 0 ? inPhase.y : inPhase.y + 250.0f * kSin[i - 1];
                 gridLoaded[i] = !mapBefore || !MaNGOS::IsValidMapCoord(gridPx[i], gridPy[i]) ||
                     mapBefore->IsLoaded(gridPx[i], gridPy[i]);
             }
@@ -5522,33 +5555,41 @@ void BotManager::UpdateBots(uint32_t diff)
         ::Player* const after = sObjectAccessor.FindPlayerNotInWorld(guid);
         if (t5Turn && after && mapBefore)
         {
-            std::string action = "-";
-            if (::PlayerbotAI* const afterAi = PlayerbotAIStorage::Instance().GetAI(after))
-                if (afterAi->GetCurrentEngine())
-                {
-                    std::string const last = afterAi->GetCurrentEngine()->GetLastAction();
-                    if (!last.empty())
-                        action = last;
-                }
-            // The far teleport is also T4's "far teleport in its turn (diff)" line; this one names the action.
+            // Nothing else loads grids or tiles while bot turns run: sMapMgr.Update has waited for every map thread
+            // (MapManager.cpp continents.wait) and World::Update for its async tasks before the scripts' OnUpdate,
+            // and the think pool never loads terrain (ThinkPool.h). So a change across the turn is the turn's.
+            // The last action is looked up only when a diff fires (wow's review: no per-turn cost for the line).
+            auto report = [&](char const* what)
+            {
+                std::string action = "-";
+                if (::PlayerbotAI* const afterAi = PlayerbotAIStorage::Instance().GetAI(after))
+                    if (afterAi->GetCurrentEngine())
+                    {
+                        std::string const last = afterAi->GetCurrentEngine()->GetLastAction();
+                        if (!last.empty())
+                            action = last;
+                    }
+                T4::ReportUnsafe((std::string(what) + " in its turn (diff), last action " + action).c_str());
+            };
             if (MMAP::MMapFactory::createOrGetMMapManager()->getLoadedTilesCount() > tilesBefore)
-                T4::ReportUnsafe(("navmesh tile load in its turn (diff), last action " + action).c_str());
+                report("navmesh tile load");
+            // The far teleport is also T4's "far teleport in its turn (diff)" line; this one names the action.
             if (!after->IsInWorld() || after->IsBeingTeleportedFar() || after->FindMap() != mapBefore)
             {
                 if (after->IsInWorld() || after->IsBeingTeleportedFar())
-                    T4::ReportUnsafe(("far teleport in its turn (diff), last action " + action).c_str());
+                    report("far teleport");
             }
             else
             {
                 float const dx = after->GetPositionX() - inPhase.x, dy = after->GetPositionY() - inPhase.y;
                 if (after->IsBeingTeleportedNear() || dx * dx + dy * dy > 30.0f * 30.0f)
-                    T4::ReportUnsafe(("near teleport in its turn (diff), last action " + action).c_str());
+                    report("near teleport");
                 if (!taxiBefore && after->IsTaxiFlying())
-                    T4::ReportUnsafe(("taxi in its turn (diff), last action " + action).c_str());
+                    report("taxi");
                 for (int i = 0; i < 9; ++i)
                     if (!gridLoaded[i] && mapBefore->IsLoaded(gridPx[i], gridPy[i]))
                     {
-                        T4::ReportUnsafe(("grid load in its turn (diff), last action " + action).c_str());
+                        report("grid load");
                         break;
                     }
             }
@@ -5894,6 +5935,14 @@ void BotManager::UpdateBots(uint32_t diff)
                 beyondR = s_t5BeyondR;
                 s_t5BeyondR = 0;
             }
+            uint32_t unsafeSites = 0;
+            uint64_t unsafeHits = 0; // since start
+            {
+                std::lock_guard<std::mutex> guard(s_t4Lock);
+                unsafeSites = static_cast<uint32_t>(s_t5Sites.size());
+                for (auto const& site : s_t5Sites)
+                    unsafeHits += site.second.hits;
+            }
             if (s_t5Perf.lineMs)
             {
                 T5Perf const& p = s_t5Perf;
@@ -5910,7 +5959,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     "p1BatchesPerPass=%.1f p2BatchesPerPass=%.1f maxBatch=%llu maxBatchPct=%.1f factor=%.2f factorBal=%.2f "
                     "runners=%u served=%llu maxBatchUs=%llu maxBatchMap=%u maxBatchZone=%u p3=[%s] wouldAsk=[%s] "
                     "reachP99=%u reachP999=%u reachMax=%.0f writes=%llu beyondR=%llu wouldPreloadGrids=%u "
-                    "reprobes=%llu probes=%llu probeUs=%llu R=%.0f",
+                    "reprobes=%llu probes=%llu probeUs=%llu R=%.0f auditUs=%llu unsafeSites=%u unsafeHits=%llu",
                     static_cast<unsigned long long>(p.passes), static_cast<unsigned long long>(total),
                     pct(p.sum.p1), pct(p.sum.p2), pct(p.sum.p3),
                     p.passes ? static_cast<double>(p.sum.p1Batches) / p.passes : 0.0,
@@ -5925,11 +5974,13 @@ void BotManager::UpdateBots(uint32_t diff)
                     static_cast<unsigned long long>(reach.count), static_cast<unsigned long long>(beyondR),
                     static_cast<uint32_t>(s_t5WouldPreload.size()), static_cast<unsigned long long>(p.reprobes),
                     static_cast<unsigned long long>(p.probes), static_cast<unsigned long long>(p.probeUs),
-                    ParallelWorldReach());
+                    ParallelWorldReach(), static_cast<unsigned long long>(s_t5AuditUs), unsafeSites,
+                    static_cast<unsigned long long>(unsafeHits));
             }
             s_t5Perf = T5Perf{};
             s_t5Perf.lineMs = lineNowMs ? lineNowMs : 1;
             s_t5WouldPreload.clear();
+            s_t5AuditUs = 0;
         }
     }
     MeleeFlankProbe::MaybeLogSummary(WorldTimer::getMSTime()); // melee flank probe (temporary)

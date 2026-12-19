@@ -46,6 +46,9 @@ static void TestKey()
     CHECK(T5::PackKey(T5::Tier::P3, 0, 0, 12) == 0 && T5::PackKey(T5::Tier::None, 0, 0, 12) == 0);
     CHECK(p1 != 0 && p2 != 0);
     CHECK(std::string(T5::RestName(T5::Rest::GroupMaps)) == "groupMaps");
+    CHECK(std::string(T5::RestName(T5::Rest::Human)) == "human");
+    for (int i = 1; i < static_cast<int>(T5::Rest::Count); ++i)
+        CHECK(std::string(T5::RestName(static_cast<T5::Rest>(i))) != "none"); // every why has a name
 }
 
 static void TestCache()

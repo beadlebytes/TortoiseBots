@@ -33,7 +33,9 @@ enum class Rest : std::uint8_t
     LifeState,     // dead, a ghost, or asked to resurrect (T4s S-a)
     Commands,      // chat commands queued (T4s S-a 2)
     MayLeave,      // may leave its group on its own (T4s S-a 4)
-    MasterPending, // a master change due in the turn (T4.2), a group with a real player included
+    Human,         // a real player in its group, or its master (T4's rule: MasterChangePending's humanInGroup, and an
+                   // ungrouped master; named apart so the share of world turns it keeps serial shows)
+    MasterPending, // a master change due in the turn (T4.2)
     SerialAsk,     // a serial turn asked by its last turn (T4s S-b)
     GroupMaps,     // a group member on another Map object, or teleporting
     MasterMap,     // the master on another Map object
@@ -48,6 +50,7 @@ inline char const* RestName(Rest r)
         case Rest::LifeState: return "lifeState";
         case Rest::Commands: return "commands";
         case Rest::MayLeave: return "mayLeave";
+        case Rest::Human: return "human";
         case Rest::MasterPending: return "masterPending";
         case Rest::SerialAsk: return "serialAsk";
         case Rest::GroupMaps: return "groupMaps";
