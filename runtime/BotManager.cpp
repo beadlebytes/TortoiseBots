@@ -302,6 +302,16 @@ bool ParallelInstanceTurnsOn()
     return ParallelInstanceTurnsMode() != 0;
 }
 
+// T4s S-b 5: a pool thread's MySQL client state. A turn that still reaches a synchronous query (the "T4 unsafe: db"
+// sites, under the phase lock since S-b 3) runs it on a pool thread, and libmysql wants mysql_thread_init on each thread
+// that uses it (the world thread's is WorldRunnable's; one call covers every connection, as there). Ended when the
+// thread exits (the pool's join at shutdown), before the databases themselves, which were built first.
+struct T4PoolDbThread
+{
+    T4PoolDbThread() { WorldDatabase.ThreadStart(); }
+    ~T4PoolDbThread() { WorldDatabase.ThreadEnd(); }
+};
+
 // Built at the first parallel pass, joined at exit.
 T4::WorkerPool& T4Pool()
 {
@@ -309,6 +319,8 @@ T4::WorkerPool& T4Pool()
     static T4::WorkerPool pool(ParallelInstanceThreads() - 1, [](unsigned slot)
     {
         thread_name(("T4 pool " + std::to_string(slot)).c_str());
+        thread_local T4PoolDbThread dbThread;
+        (void)dbThread;
     });
     return pool;
 }
