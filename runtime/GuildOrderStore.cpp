@@ -4444,6 +4444,7 @@ void Update(uint32_t diff)
 
         // One status line per running order every 5 minutes: where it stands
         // even when nothing changed, so a quiet order reads as quiet.
+        // T4: world-thread (2026-12-18): GuildOrders::Update, from the host update
         static std::unordered_map<uint32_t, uint32_t> lastBeat;
         uint32_t& beat = lastBeat[guidLow];
         if (!beat || now - beat >= 300000)
