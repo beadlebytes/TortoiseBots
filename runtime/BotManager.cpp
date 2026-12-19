@@ -27,6 +27,7 @@
 #include "../ai/playerbot/BotActionLog.h"
 #include "../ai/playerbot/TurnProfile.h"
 #include "WorldTurnPerf.h"
+#include "WorldBalance.h"
 #include "HostPerf.h"
 #include "TurnKind.h"
 #include "../host/WorldTurnPerfAdapter.h"
@@ -279,6 +280,25 @@ bool BotPerfWorldOn()
             value = sConfig.GetStringDefault("AiPlayerbot.BotPerfWorld", "0");
         bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
         TB_LOG_BASIC("TortoiseBots: BOTPERF world line (AiPlayerbot.BotPerfWorld): %s", read ? "on" : "off");
+        return read;
+    }();
+    return on;
+}
+// Continent balance (WorldBalance.h), AiPlayerbot.WorldBalance (default 0; read once at the first use, restart to
+// change): the level-fitting teleport picker weights the continent against its share of world bots.
+bool WorldBalanceOn()
+{
+    static bool const on = []()  // T4: read-only (magic static)
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("WorldBalance"))
+            if (entry.first == "AiPlayerbot.WorldBalance")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.WorldBalance", "0");
+        bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.WorldBalance: %s (the level-fitting teleport weights the "
+            "continent against its share of world bots)", read ? "1" : "0");
         return read;
     }();
     return on;
@@ -932,10 +952,55 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
         candidates.push_back(c.point);
     }
 
+    // Continent balance (AiPlayerbot.WorldBalance): with fitting points on both continents, the preferred one's points
+    // are tried first (the rest stay as the fallback, so a terrain miss there does not lose the teleport).
+    bool balanceSingle = true;
+    size_t preferredCount = candidates.size();
+    if (WorldBalanceOn())
+    {
+        namespace WB = TortoiseBots::WorldBalance;
+        bool hasEk = false, hasKal = false;
+        for (ai::WorldPosition const* point : candidates)
+        {
+            hasEk = hasEk || point->getMapId() == WB::kEasternKingdoms;
+            hasKal = hasKal || point->getMapId() == WB::kKalimdor;
+        }
+        if (hasEk && hasKal)
+        {
+            balanceSingle = false;
+            uint32 const preferred = WB::PreferredMap(WB::TheState().ek.load(std::memory_order_relaxed),
+                WB::TheState().kal.load(std::memory_order_relaxed), urand(0, 9999) / 10000.0);
+            auto const split = std::stable_partition(candidates.begin(), candidates.end(),
+                [preferred](ai::WorldPosition const* point) { return point->getMapId() == preferred; });
+            preferredCount = static_cast<size_t>(split - candidates.begin());
+        }
+    }
+
     ai::WorldPosition* chosen = nullptr;
     uint32 terrainChecks = 0;
     while (!candidates.empty() && terrainChecks < maxTerrainChecks)
     {
+        // The preferred continent's points sit at the front [0, preferredCount): draw from them while any are left.
+        if (preferredCount > candidates.size())
+            preferredCount = candidates.size();
+        if (preferredCount && preferredCount < candidates.size())
+        {
+            size_t const pick = urand(0, static_cast<uint32>(preferredCount - 1));
+            ai::WorldPosition* const point = candidates[pick];
+            candidates[pick] = candidates[preferredCount - 1];
+            candidates.erase(candidates.begin() + (preferredCount - 1));
+            --preferredCount;
+            if (sPlayerbotAIConfig.avoidHostileTowns && point->IsGuardedHostileTownFor(bot, 120.0f, false))
+                continue;
+            ++terrainChecks;
+            if (IsUsableTeleportPoint(*point))
+            {
+                chosen = point;
+                break;
+            }
+            continue;
+        }
+        preferredCount = 0;
         size_t pick = urand(0, static_cast<uint32>(candidates.size() - 1));
         ai::WorldPosition* point = candidates[pick];
         candidates[pick] = candidates.back();
@@ -957,6 +1022,8 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
             bot->GetName(), bot->GetLevel(), (uint32)nextUnchecked, (uint32)cache.size());
         return nullptr;
     }
+    if (WorldBalanceOn())
+        TortoiseBots::WorldBalance::NotePick(chosen->getMapId(), balanceSingle);
     return chosen;
 }
 
@@ -3622,6 +3689,7 @@ void BotManager::UpdateBots(uint32_t diff)
         s_zoneSampleMs = turnNowMs ? turnNowMs : 1;
     }
     m_dueTurns.clear();
+    uint32_t balanceEk = 0, balanceKal = 0; // world bots per continent (WorldBalance.h), this pass
     for (uint32_t guidLow : poolGuids)
     {
         auto it = m_bots.find(guidLow);
@@ -3630,6 +3698,12 @@ void BotManager::UpdateBots(uint32_t diff)
         BotEntry& entry = it->second;
         ::Player* poolBot = sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid);
         PlayerbotAI* poolAi = entry.aiAdapter ? entry.aiAdapter->GetAI() : nullptr;
+        if (poolBot && poolBot->IsInWorld())
+        {
+            uint32_t const mapId = poolBot->GetMapId();
+            balanceEk += mapId == TortoiseBots::WorldBalance::kEasternKingdoms ? 1 : 0;
+            balanceKal += mapId == TortoiseBots::WorldBalance::kKalimdor ? 1 : 0;
+        }
         // A bot not in the world yet (logging in, mid-teleport) is never
         // passive: nothing is known about who can see it.
         entry.passiveAllowed = passiveSleep && poolBot && poolBot->IsInWorld() &&
@@ -3810,6 +3884,18 @@ void BotManager::UpdateBots(uint32_t diff)
             if (DeathRecap::On() && poolBot && poolBot->IsInWorld())
                 DeathRecap::MarkMember(poolBot,
                     m_dueTurns.back().runBound || (!runFirst && RunReleaseHold::HeldByRun(poolBot)));
+        }
+    }
+    // Continent balance: the counts for the picker, and with the switch on the minute's line (world thread).
+    TortoiseBots::WorldBalance::SetCounts(balanceEk, balanceKal);
+    if (WorldBalanceOn())
+    {
+        static uint32_t s_balanceLineMs = 0;  // T4: world-thread (the pool scan)
+        if (!s_balanceLineMs || turnNowMs - s_balanceLineMs >= 60 * 1000)
+        {
+            if (s_balanceLineMs)
+                TB_LOG_BASIC("TortoiseBots: %s", TortoiseBots::WorldBalance::TakeLine().c_str());
+            s_balanceLineMs = turnNowMs ? turnNowMs : 1;
         }
     }
     // A parked bot no longer in the pool (logged out, removed; or owned by a player, which keeps it in m_bots and in

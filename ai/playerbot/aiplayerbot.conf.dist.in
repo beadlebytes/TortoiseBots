@@ -4295,6 +4295,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.CadenceIdleMs = 0
 # AiPlayerbot.CadenceJitterPct = 0
 
+# Continent balance (default 0, read at the first use). 1: the pool's level-fitting teleport (login scatter of an
+# out-of-place bot, the misplaced-bot rescue, the level-zone teleport) picks the continent first, weighted against its
+# share of the world bots (Kalimdor with probability EK bots / all), then a fitting point there; the other continent
+# stays the fallback. Only among points that already fit the bot. Bots in the world are never moved for it. Once a
+# minute: "worldBalance ek=<n> kal=<n> picks ek=<n> kal=<n> single=<n>".
+# AiPlayerbot.WorldBalance = 0
+
 # T5.0 baseline, the "BOTPERF world" line (read at load; measurement only, no behaviour change).
 # 1: with each BOTPERF line, one "BOTPERF world" line: world (non-instanced map) bots live,
 # their turns, usPerTurn, usMax, their share of the pass time, lateness, turns per map and
