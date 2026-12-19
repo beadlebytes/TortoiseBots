@@ -90,7 +90,9 @@ const ai::WorldPosition WaitForAttackKeepSafeDistanceAction::GetBestPoint(Unit* 
 
     for (float tryAngle = 0.0f; tryAngle < M_PI_F; tryAngle += radiansIncrement)
     {
-        for (int8 tryDir = -1; tryAngle && tryDir < 1; tryDir += 2)
+        // The straight-away point (tryAngle 0) once, then both sides of each step. The old `tryAngle && tryDir < 1`
+        // skipped angle 0 altogether: the most direct retreat was never tried.
+        for (int8 tryDir = tryAngle ? -1 : 1; tryDir < 2; tryDir += 2)
         {
             float pointAngle = startAngle;
             pointAngle += tryAngle * startDir * tryDir;
