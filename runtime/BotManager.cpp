@@ -4538,6 +4538,7 @@ void BotManager::UpdateBots(uint32_t diff)
         bool ringPromote = false;
         if (poolAi && poolBot && lodBand == TortoiseBots::Cadence::BandNear && !TurnIsDue(turnNowMs, entry.turnDueMs))
         {
+            // Cadence::BandName's strings (pinned by tools/test_cadence.cpp; the AI's band is not public otherwise).
             char const* const before = poolAi->CadenceBandName();
             if (before && (!std::strcmp(before, "mid") || !std::strcmp(before, "far")))
             {
