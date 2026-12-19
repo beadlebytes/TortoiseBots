@@ -627,6 +627,28 @@ bool HandleRemove(ChatHandler* handler, char const* args)
     return true;
 }
 
+// Canary hook (planner, K2): a refused `.bot logout` was silent in the server log (the reply goes only to the caller).
+// One "bot logout: <name> refused (<why>)" line per refusal.
+static std::string LogoutRefusal(ChatHandler* handler, char const* args)
+{
+    std::string name = Trim(args ? args : "");
+    if (name.empty() || !normalizePlayerName(name))
+        return "no character name";
+    if (!Requester(handler))
+        return "no player session: same-account only, so the console cannot log a bot out";
+    Player* bot = sObjectMgr.GetPlayer(name.c_str());
+    if (!bot)
+        bot = sObjectAccessor.FindPlayerByName(name.c_str());
+    if (!bot)
+        return "not online";
+    BotRecord* const record = BotManager::Instance().FindBot(bot->GetObjectGuid());
+    if (!record)
+        return "not a module bot";
+    if (!CanControlBot(Requester(handler), record))
+        return "not on the caller's account";
+    return "not a live headless bot (a network client holds it, or its session is closing)";
+}
+
 bool HandleLogout(ChatHandler* handler, char const* args)
 {
     Player* requester = Requester(handler);
@@ -635,7 +657,10 @@ bool HandleLogout(ChatHandler* handler, char const* args)
     std::string name;
     if (!requester || !ResolveOwnedBot(handler, args, bot, record, name))
     {
-        handler->PSendSysMessage("Usage: .bot logout <online bot name> (same account only)");
+        std::string const why = LogoutRefusal(handler, args);
+        sLog.outString("TortoiseBots: bot logout: %s refused (%s)", Trim(args ? args : "").c_str(), why.c_str());
+        handler->PSendSysMessage("Bot logout refused (%s). Usage: .bot logout <online bot name> (same account only)",
+            why.c_str());
         return true;
     }
 
@@ -651,9 +676,11 @@ bool HandleLogout(ChatHandler* handler, char const* args)
 
     if (!BotManager::Instance().RemoveBot(bot->GetObjectGuid(), true))
     {
+        sLog.outString("TortoiseBots: bot logout: %s refused (RemoveBot found no removable record)", name.c_str());
         handler->PSendSysMessage("Bot %s could not be logged out.", name.c_str());
         return true;
     }
+    sLog.outString("TortoiseBots: bot logout: %s logout requested", name.c_str());
 
     // Remove/logout deliberately leaves tortoise_bots_owned_character intact.
     handler->PSendSysMessage("Bot %s logout requested; durable ownership was retained.", name.c_str());

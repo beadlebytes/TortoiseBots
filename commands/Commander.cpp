@@ -10972,7 +10972,7 @@ void ReadPullJoiners(Player* lead, std::vector<Player*> const& bots, ai::PlanSte
             for (ai::AggroMember const& member : estimate.members)
                 list += (list.empty() ? "" : ", ") + std::to_string(mobs[member.index].guid) + " " +
                     ai::AggroWhyName(member.why);
-            TB_LOG_DETAIL("TortoiseBots: run leader: pull estimate for %u: %u bodies, %u joiners%s: %s", unit.entry,
+            TB_LOG_DETAIL("TortoiseBots: run leader: pull estimate for %u (lead %s): %u bodies, %u joiners%s: %s", unit.entry, lead->GetName(),
                 estimate.bodies, estimate.joiners, estimate.losBudgetSpent ? ", LOS budget spent" : "", list.c_str());
         }
         else
@@ -11029,8 +11029,8 @@ void ReadPullJoiners(Player* lead, std::vector<Player*> const& bots, ai::PlanSte
                                 break;
                             }
             if (add.summons && interrupter)
-                TB_LOG_BASIC("TortoiseBots: run leader: pull estimate for %u: %u summoners, %s can interrupt: no "
-                    "summons counted (%u bodies)", unit.entry, add.summoners, interrupter->GetName(), unit.estBodies);
+                TB_LOG_BASIC("TortoiseBots: run leader: pull estimate for %u (lead %s): %u summoners, %s can interrupt: no "
+                    "summons counted (%u bodies)", unit.entry, lead->GetName(), add.summoners, interrupter->GetName(), unit.estBodies);
             else if (add.summons)
             {
                 std::uint32_t const more = add.summons + static_cast<std::uint32_t>(add.neighbours.size());
@@ -11040,8 +11040,8 @@ void ReadPullJoiners(Player* lead, std::vector<Player*> const& bots, ai::PlanSte
                 if (walkRing)
                     for (std::size_t j : add.neighbours)
                         unit.estGuids.push_back(mobs[j].guid);
-                TB_LOG_BASIC("TortoiseBots: run leader: pull estimate for %u: %u summoners add %u summons and %u "
-                    "assist neighbours: %u bodies", unit.entry, add.summoners, add.summons,
+                TB_LOG_BASIC("TortoiseBots: run leader: pull estimate for %u (lead %s): %u summoners add %u summons and %u "
+                    "assist neighbours: %u bodies", unit.entry, lead->GetName(), add.summoners, add.summons,
                     static_cast<uint32>(add.neighbours.size()), unit.estBodies);
             }
         }
