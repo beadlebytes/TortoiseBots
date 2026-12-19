@@ -1230,6 +1230,8 @@ void PlayerbotAI::CadenceEvents(bool isCasting)
         m_cadTravelMs = t.cadTravelMs;
         m_cadIdleMs = t.cadIdleMs;
         m_cadJitterPct = t.cadJitterPct;
+        m_cadMidMs = t.cadMidMs;
+        m_cadFarMs = t.cadFarMs;
     }
 
     namespace C = TortoiseBots::Cadence;
@@ -1289,10 +1291,28 @@ void PlayerbotAI::CadenceAfterTurn(bool minimal)
         t.travelMs = m_cadTravelMs;
         t.idleMs = m_cadIdleMs;
         t.jitterPct = m_cadJitterPct;
+        t.midMs = m_cadMidMs;
+        t.farMs = m_cadFarMs;
         aiInternalUpdateDelay = TortoiseBots::Cadence::Apply(aiInternalUpdateDelay,
-            TortoiseBots::Cadence::FloorMs(t, kind), t.jitterPct, urand(0, 1000) / 1000.0);
+            TortoiseBots::Cadence::BandFloorMs(t, kind, static_cast<TortoiseBots::Cadence::Band>(m_cadBand)),
+            t.jitterPct, urand(0, 1000) / 1000.0);
     }
     TortoiseBots::Cadence::NoteDelay(kind, aiInternalUpdateDelay);
+    TortoiseBots::Cadence::NoteBand(static_cast<TortoiseBots::Cadence::Band>(m_cadBand));
+}
+
+// LOD: the band BotManager's pool pass gives this bot (world thread, before its turn). Coming near a real player from
+// mid or far wakes it, with its cadence tuning on (off: today's rule, counted only).
+void PlayerbotAI::SetCadenceBand(uint8 band)
+{
+    namespace C = TortoiseBots::Cadence;
+    if (band == C::BandNear && (m_cadBand == C::BandMid || m_cadBand == C::BandFar) && aiInternalUpdateDelay > 0)
+    {
+        C::NoteWake(C::WakeNear);
+        if (CadenceOn())
+            ResetAIInternalUpdateDelay();
+    }
+    m_cadBand = band;
 }
 
 // The reaction cast guard's heal read (ReactionCastGuardPolicy.h): the spell heals outright (Flash Heal, Holy

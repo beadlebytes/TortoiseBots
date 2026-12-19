@@ -39,8 +39,31 @@ int main()
     CHECKC(C::Apply(100, 300, 20, 7.0) == 360);  // a roll is clamped to [0, 1]
     CHECKC(C::Apply(100, 300, 20, -1.0) == 300);
 
+    // LOD: bands by distance, and the band floor on run/travel/idle only.
+    CHECKC(C::BandOf(false, false, 0.0f, 250.0f * 250.0f) == C::BandFar);      // no real player on the map
+    CHECKC(C::BandOf(true, true, 1e12f, 250.0f * 250.0f) == C::BandNear);      // a real player in its dungeon copy
+    CHECKC(C::BandOf(true, false, 249.0f * 249.0f, 250.0f * 250.0f) == C::BandNear);
+    CHECKC(C::BandOf(true, false, 600.0f * 600.0f, 250.0f * 250.0f) == C::BandMid);
+    CHECKC(C::BandOf(true, false, 1001.0f * 1001.0f, 250.0f * 250.0f) == C::BandFar);
+    C::Tiers lod;
+    CHECKC(!lod.On());
+    lod.midMs = 1500; lod.farMs = 5000;
+    CHECKC(lod.On());
+    CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandNear) == 0);       // near: today's rule
+    CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandUnknown) == 0);    // not a pool bot: today's rule
+    CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandMid) == 1500);
+    CHECKC(C::BandFloorMs(lod, TK::Travel, C::BandFar) == 5000);
+    CHECKC(C::BandFloorMs(lod, TK::Run, C::BandFar) == 5000);
+    CHECKC(C::BandFloorMs(lod, TK::Passive, C::BandMid) == 1500);
+    CHECKC(C::BandFloorMs(lod, TK::Combat, C::BandFar) == 0);      // combat keeps its rule
+    CHECKC(C::BandFloorMs(lod, TK::Ordered, C::BandFar) == 0);     // a companion keeps its rule
+    CHECKC(C::BandFloorMs(lod, TK::Other, C::BandFar) == 0);
+    lod.idleMs = 8000;
+    CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandFar) == 8000);     // the larger floor wins
+    CHECKC(C::BandFloorMs(off, TK::Idle, C::BandFar) == 0);        // all 0: today
+
     // The window: wake counts by reason, the average delay per bucket (c/r/i/b/o), reset after a take.
-    CHECKC(C::TakeWindow() == "wake=combat:0,groupfight:0,rest:0,damage:0,aggro:0,targetdied:0,command:0 delayAvg c/r/i/b/o=0/0/0/0/0");
+    CHECKC(C::TakeWindow() == "wake=combat:0,groupfight:0,rest:0,damage:0,aggro:0,targetdied:0,command:0,near:0 delayAvg c/r/i/b/o=0/0/0/0/0 lod n/m/f=0/0/0");
     std::vector<std::thread> threads;
     for (int i = 0; i < 4; ++i)
         threads.emplace_back([] {
@@ -58,9 +81,12 @@ int main()
     C::NoteDelay(TK::Travel, 1500);
     C::NoteDelay(TK::Ordered, 400);
     std::string const line = C::TakeWindow();
+    C::NoteBand(C::BandNear); C::NoteBand(C::BandFar); C::NoteBand(C::BandFar); C::NoteBand(C::BandUnknown);
+    C::NoteWake(C::WakeNear);
+    CHECKC(C::TakeWindow() == "wake=combat:0,groupfight:0,rest:0,damage:0,aggro:0,targetdied:0,command:0,near:1 delayAvg c/r/i/b/o=0/0/0/0/0 lod n/m/f=1/0/2");
     std::printf("%s\n", line.c_str());
-    CHECKC(line == "wake=combat:1000,groupfight:0,rest:0,damage:0,aggro:0,targetdied:1,command:0 delayAvg c/r/i/b/o=100/1000/5000/1500/400");
-    CHECKC(C::TakeWindow() == "wake=combat:0,groupfight:0,rest:0,damage:0,aggro:0,targetdied:0,command:0 delayAvg c/r/i/b/o=0/0/0/0/0");
+    CHECKC(line == "wake=combat:1000,groupfight:0,rest:0,damage:0,aggro:0,targetdied:1,command:0,near:0 delayAvg c/r/i/b/o=100/1000/5000/1500/400 lod n/m/f=0/0/0");
+    CHECKC(C::TakeWindow() == "wake=combat:0,groupfight:0,rest:0,damage:0,aggro:0,targetdied:0,command:0,near:0 delayAvg c/r/i/b/o=0/0/0/0/0 lod n/m/f=0/0/0");
 
     std::printf("test_cadence: %s\n", g_fail ? "FAILED" : "passed");
     return g_fail ? 1 : 0;

@@ -112,6 +112,7 @@ inline std::uint32_t RunTuningConfUInt(char const* key, std::uint32_t def)
 struct CadenceConf
 {
     std::uint32_t combatMs, runMs, travelMs, idleMs, jitterPct;
+    std::uint32_t midMs, farMs; // LOD (AiPlayerbot.CadenceMidMs, CadenceFarMs)
 };
 inline CadenceConf const& CadenceFromConfig()
 {
@@ -119,9 +120,11 @@ inline CadenceConf const& CadenceFromConfig()
     {
         CadenceConf c{RunTuningConfUInt("CadenceCombatMs", 0), RunTuningConfUInt("CadenceRunMs", 0),
             RunTuningConfUInt("CadenceTravelMs", 0), RunTuningConfUInt("CadenceIdleMs", 0),
-            RunTuningConfUInt("CadenceJitterPct", 0)};
-        sLog.outString("TortoiseBots: run switch AiPlayerbot.Cadence*: combat %u run %u travel %u idle %u ms, jitter %u%% "
-            "(R-cad C-1; 0 = today's cadence)", c.combatMs, c.runMs, c.travelMs, c.idleMs, c.jitterPct);
+            RunTuningConfUInt("CadenceJitterPct", 0), RunTuningConfUInt("CadenceMidMs", 0),
+            RunTuningConfUInt("CadenceFarMs", 0)};
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.Cadence*: combat %u run %u travel %u idle %u ms, jitter %u%%, "
+            "LOD mid %u far %u ms (R-cad C-1; 0 = today's cadence)", c.combatMs, c.runMs, c.travelMs, c.idleMs,
+            c.jitterPct, c.midMs, c.farMs);
         return c;
     }();
     return conf;
@@ -157,6 +160,8 @@ inline RunTuning RunTuningFromConfig()
     t.cadTravelMs = cad.travelMs;
     t.cadIdleMs = cad.idleMs;
     t.cadJitterPct = cad.jitterPct;
+    t.cadMidMs = cad.midMs;
+    t.cadFarMs = cad.farMs;
     return t;
 }
 

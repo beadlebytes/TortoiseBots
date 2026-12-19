@@ -29,6 +29,7 @@
 #include "WorldTurnPerf.h"
 #include "WorldBalance.h"
 #include "NearPerf.h"
+#include "Cadence.h"
 #include "HostPerf.h"
 #include "TurnKind.h"
 #include "../host/WorldTurnPerfAdapter.h"
@@ -3705,6 +3706,37 @@ void BotManager::UpdateBots(uint32_t diff)
         }
         return false;
     };
+    // LOD (Cadence::BandOf): near within mnearSq of a real player on its map and copy, or any real player in its dungeon
+    // copy; mid within Cadence::kMidYd; else far.
+    auto CadenceBandOf = [&nearByMap](::Player* bot, float nearSq) -> uint8_t
+    {
+        namespace C = TortoiseBots::Cadence;
+        if (!bot || !bot->IsInWorld())
+            return C::BandUnknown;
+        auto it = nearByMap.find(bot->GetMapId());
+        if (it == nearByMap.end())
+            return C::BandFar;
+        Map* const map = bot->FindMap();
+        bool const instanced = map && map->Instanceable();
+        uint32_t const instance = bot->GetInstanceId();
+        float const bx = bot->GetPositionX();
+        float const by = bot->GetPositionY();
+        bool any = false;
+        float nearest = 0.0f;
+        for (NearPlayerSpot const& spot : it->second)
+        {
+            if (spot.instanceId != instance)
+                continue;
+            if (instanced)
+                return C::BandNear;
+            float const dx = bx - spot.x;
+            float const dy = by - spot.y;
+            float const d = dx * dx + dy * dy;
+            nearest = any ? std::min(nearest, d) : d;
+            any = true;
+        }
+        return C::BandOf(any, false, nearest, nearSq);
+    };
     // M-near: the first real player within nearSq of the bot and in its zone (its guid low), 0 = none.
     auto NearPlayerOf = [&nearByMap](::Player* bot, float nearSq) -> uint32_t
     {
@@ -3817,6 +3849,9 @@ void BotManager::UpdateBots(uint32_t diff)
             ++s_runAwake.kept;
             s_runAwake.lastName = poolBot->GetName();
         }
+        // LOD: the bot's distance band for its cadence floor (Cadence.h); the floors are 0 unless CadenceMid/FarMs are set.
+        if (poolAi)
+            poolAi->SetCadenceBand(CadenceBandOf(poolBot, mnearSq));
         // M-near: the real player this bot is near (in its zone), and the once-a-second count of near bots by kind.
         uint32_t const mnearPlayer = nearPerfOn ? NearPlayerOf(poolBot, mnearSq) : 0;
         if (nearSampleDue && mnearPlayer)

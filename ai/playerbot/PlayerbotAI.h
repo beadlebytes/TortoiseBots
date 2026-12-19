@@ -1257,11 +1257,20 @@ protected:
     // R-cad (runtime/Cadence.h): the bot's tier table (from its RunTuning, read every 5 s) and the new wake-ups' last
     // readings (health, attackers, target).
     uint32 m_cadCombatMs = 0, m_cadRunMs = 0, m_cadTravelMs = 0, m_cadIdleMs = 0, m_cadJitterPct = 0;
+    uint32 m_cadMidMs = 0, m_cadFarMs = 0; // LOD
+    // LOD band (Cadence::Band), set by BotManager's pool pass on the world thread before the turns; 3 = unknown.
+    uint8 m_cadBand = 3;
     uint32 m_cadTiersReadMs = 0;
     uint32 m_cadHealth = 0;
     uint32 m_cadAttackers = 0;
     ObjectGuid m_cadTarget;
-    bool CadenceOn() const { return m_cadCombatMs || m_cadRunMs || m_cadTravelMs || m_cadIdleMs; }
+    bool CadenceOn() const
+    {
+        return m_cadCombatMs || m_cadRunMs || m_cadTravelMs || m_cadIdleMs || m_cadMidMs || m_cadFarMs;
+    }
+public:
+    void SetCadenceBand(uint8 band);
+protected:
     void CadenceWake(uint8 reason);
     void CadenceEvents(bool isCasting);
     void CadenceAfterTurn(bool minimal);

@@ -84,6 +84,8 @@ struct RunTuning
     std::uint32_t cadTravelMs = 0;          // AiPlayerbot.CadenceTravelMs (moving or on a taxi, no run)
     std::uint32_t cadIdleMs = 0;            // AiPlayerbot.CadenceIdleMs (today: PassiveDelay when inactive)
     std::uint32_t cadJitterPct = 0;         // AiPlayerbot.CadenceJitterPct: a random 0..N% of the floor added
+    std::uint32_t cadMidMs = 0;             // AiPlayerbot.CadenceMidMs: LOD, a mid-band bot's run/travel/idle floor
+    std::uint32_t cadFarMs = 0;             // AiPlayerbot.CadenceFarMs: LOD, a far-band bot's run/travel/idle floor
 };
 
 namespace RunTuningDetail
@@ -149,6 +151,8 @@ inline const Field* Fields(std::size_t& count)
         {"cadTravelMs", &RunTuning::cadTravelMs, 0, 3000},
         {"cadIdleMs", &RunTuning::cadIdleMs, 0, 10000},
         {"cadJitterPct", &RunTuning::cadJitterPct, 0, 50},
+        {"cadMidMs", &RunTuning::cadMidMs, 0, 10000},
+        {"cadFarMs", &RunTuning::cadFarMs, 0, 30000},
     };
     count = sizeof(kFields) / sizeof(kFields[0]);
     return kFields;
