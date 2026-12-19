@@ -39,7 +39,7 @@ int main()
     CHECKC(C::Apply(100, 300, 20, 7.0) == 360);  // a roll is clamped to [0, 1]
     CHECKC(C::Apply(100, 300, 20, -1.0) == 300);
 
-    // LOD: bands by distance, and the band floor on run/travel/idle only.
+    // LOD: bands by distance, and the band floor on travel/idle only.
     CHECKC(C::BandOf(false, false, 0.0f, 250.0f * 250.0f) == C::BandFar);      // no real player on the map
     CHECKC(C::BandOf(true, true, 1e12f, 250.0f * 250.0f) == C::BandNear);      // a real player in its dungeon copy
     CHECKC(C::BandOf(true, false, 249.0f * 249.0f, 250.0f * 250.0f) == C::BandNear);
@@ -53,7 +53,7 @@ int main()
     CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandUnknown) == 0);    // not a pool bot: today's rule
     CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandMid) == 1500);
     CHECKC(C::BandFloorMs(lod, TK::Travel, C::BandFar) == 5000);
-    CHECKC(C::BandFloorMs(lod, TK::Run, C::BandFar) == 5000);
+    CHECKC(C::BandFloorMs(lod, TK::Run, C::BandFar) == 0);         // a dungeon run keeps its rule (wow)
     CHECKC(C::BandFloorMs(lod, TK::Passive, C::BandMid) == 1500);
     CHECKC(C::BandFloorMs(lod, TK::Combat, C::BandFar) == 0);      // combat keeps its rule
     CHECKC(C::BandFloorMs(lod, TK::Ordered, C::BandFar) == 0);     // a companion keeps its rule

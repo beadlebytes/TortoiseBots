@@ -9,8 +9,8 @@
 // A nonzero value is the floor of the next-think delay in that state, plus a random 0..jitter% of it.
 // LOD (planner 2026-12-19, T5 "World north star"): a distance band per pool bot from the nearest real player, set by
 // BotManager's pool pass: near (<= the near radius, or any real player in its dungeon copy), mid (<= kMidYd), far.
-// cadMidMs / cadFarMs raise the floor of a mid / far bot's run, travel and idle turns; combat, companions (Ordered)
-// and Other keep their rule. 0 = today. A bot going from mid/far to near is woken (wake "near").
+// cadMidMs / cadFarMs raise the floor of a mid / far bot's travel and idle turns; combat, dungeon runs (Run: training
+// groups run with no real player on their map, wow), companions (Ordered) and Other keep their rule. 0 = today. A bot going from mid/far to near is woken (wake "near").
 // Plain C++ (tools/test_cadence.cpp).
 
 #include "TurnKind.h"
@@ -81,13 +81,13 @@ inline uint32_t FloorMs(Tiers const& t, TurnKinds::Kind kind)
     }
 }
 
-// The floor with the LOD band: a mid / far bot's run, travel and idle turns at least cadMidMs / cadFarMs.
+// The floor with the LOD band: a mid / far bot's travel and idle turns at least cadMidMs / cadFarMs. Run keeps cadRunMs
+// alone (wow: a far training group's positioning and pulls between fights would be slowed, and its genome scored on it).
 inline uint32_t BandFloorMs(Tiers const& t, TurnKinds::Kind kind, Band band)
 {
     uint32_t const base = FloorMs(t, kind);
     switch (kind)
     {
-        case TurnKinds::Run:
         case TurnKinds::Travel:
         case TurnKinds::Idle:
         case TurnKinds::Passive:

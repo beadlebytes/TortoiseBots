@@ -4301,8 +4301,8 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.CadenceIdleMs = 0
 # AiPlayerbot.CadenceJitterPct = 0
 # LOD (distance cadence): a pool bot's band from the nearest real player: near (MNEAR's radius, PerfNearYd or 250,
-# or any real player in its dungeon copy), mid (<= 1000 yd), far. A mid / far bot's run, travel and idle turns
-# think no sooner than these (plus jitter); combat, companions and the near band keep the rules above. A real
+# or any real player in its dungeon copy), mid (<= 1000 yd), far. A mid / far bot's travel and idle turns
+# think no sooner than these (plus jitter); combat, dungeon runs, companions and the near band keep the rules above. A real
 # player coming near wakes it ("near" on the wake= counts). BOTPERF host: "lod n/m/f=" turns per band. 0 = today.
 # AiPlayerbot.CadenceMidMs = 0
 # AiPlayerbot.CadenceFarMs = 0

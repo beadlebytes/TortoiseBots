@@ -203,6 +203,8 @@ struct DueTurn
     // AiPlayerbot.BotPerfNear (M-near, NearPerf.h): the real player (guid low) the bot is near, in its zone; 0 = none
     // or off. MNEAR only, never read by the ordering.
     uint32_t mnearPlayer = 0;
+    // LOD (Cadence::Band) this pass, for BOTPERF's per-band turn time; 3 = unknown. Never read by the ordering.
+    uint8_t lodBand = 3;
 };
 
 // PoolRunBotsFirst's starvation guard: a bot not in a run that has waited this

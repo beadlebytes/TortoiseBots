@@ -354,6 +354,9 @@ float PerfNearYd()
 TortoiseBots::NearPerf::Window s_nearPerf;
 uint32_t s_nearSampleMs = 0; // the last once-a-second M-near sample
 uint32_t s_nearLineMs = 0;   // the window's start
+// LOD go/no-go (planner 2026-12-19): the window's pool turn time by band (near/mid/far), and its combat part, on BOTPERF.
+uint64_t s_lodUs[3] = {};
+uint64_t s_lodCombatUs[3] = {};
 } // namespace
 
 // T4.0, the parallel-turns audit (T4ParallelAudit.h). AiPlayerbot.ParallelInstanceTurns (default 0) is read once, at
@@ -3850,8 +3853,9 @@ void BotManager::UpdateBots(uint32_t diff)
             s_runAwake.lastName = poolBot->GetName();
         }
         // LOD: the bot's distance band for its cadence floor (Cadence.h); the floors are 0 unless CadenceMid/FarMs are set.
+        uint8_t const lodBand = CadenceBandOf(poolBot, mnearSq);
         if (poolAi)
-            poolAi->SetCadenceBand(CadenceBandOf(poolBot, mnearSq));
+            poolAi->SetCadenceBand(lodBand);
         // M-near: the real player this bot is near (in its zone), and the once-a-second count of near bots by kind.
         uint32_t const mnearPlayer = nearPerfOn ? NearPlayerOf(poolBot, mnearSq) : 0;
         if (nearSampleDue && mnearPlayer)
@@ -3989,6 +3993,7 @@ void BotManager::UpdateBots(uint32_t diff)
             m_dueTurns.back().worldKey = worldKey;
             m_dueTurns.back().worldInstance = worldInstance;
             m_dueTurns.back().mnearPlayer = mnearPlayer;
+            m_dueTurns.back().lodBand = lodBand;
             if (TortoiseBots::HostPerf::On())
             {
                 namespace TK = TortoiseBots::TurnKinds;
@@ -4184,6 +4189,12 @@ void BotManager::UpdateBots(uint32_t diff)
             ++m_perfPassiveTurns;
         (turn.nearForStats ? m_perfWaitNear : m_perfWaitFar).Add(lateMs);
         s_nearPerf.AddTurn(turn.mnearPlayer, turnUs, lateMs); // M-near: 0 (not near, or off) adds nothing
+        if (turn.lodBand < 3)
+        {
+            s_lodUs[turn.lodBand] += turnUs;
+            if (turn.situation == TurnSituation::Combat)
+                s_lodCombatUs[turn.lodBand] += turnUs;
+        }
         if (runFirst)
         {
             if (turn.runBound)
@@ -4491,7 +4502,7 @@ void BotManager::UpdateBots(uint32_t diff)
             TB_LOG_BASIC("TortoiseBots: %s", s_turnKinds.Line(static_cast<uint32_t>(m_parked.size())).c_str());
             s_turnKinds.Reset();
         }
-        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u targetMs=%u",
+        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u targetMs=%u lodNearUs=%llu lodMidUs=%llu lodFarUs=%llu lodNearCombatUs=%llu lodMidCombatUs=%llu lodFarCombatUs=%llu",
             static_cast<unsigned long long>(m_perfPassUsSum / m_perfPassCount),
             playerBots, ownedAccountBots, masterBots, poolBots, poolProcessed,
             static_cast<uint32_t>(m_dueTurns.size()), budgetHit ? 1u : 0u,
@@ -4513,7 +4524,12 @@ void BotManager::UpdateBots(uint32_t diff)
             static_cast<uint32_t>(m_perfNearUnservedSum / m_perfPassCount),
             m_perfUnservedLateMsMax,
             passiveBots, m_perfPassiveTurns, m_perfWakeRequests, cruisingBots,
-            static_cast<uint32_t>(sPlayerbotAIConfig.targetWorldTickMs));
+            static_cast<uint32_t>(sPlayerbotAIConfig.targetWorldTickMs),
+            static_cast<unsigned long long>(s_lodUs[0]), static_cast<unsigned long long>(s_lodUs[1]),
+            static_cast<unsigned long long>(s_lodUs[2]), static_cast<unsigned long long>(s_lodCombatUs[0]),
+            static_cast<unsigned long long>(s_lodCombatUs[1]), static_cast<unsigned long long>(s_lodCombatUs[2]));
+        for (int b = 0; b < 3; ++b)
+            s_lodUs[b] = s_lodCombatUs[b] = 0;
         // T5.0 (AiPlayerbot.BotPerfWorld): the world turns of the window; passShare is their share of the pass time.
         if (BotPerfWorldOn())
         {
