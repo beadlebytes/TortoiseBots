@@ -2832,14 +2832,14 @@ void PlayerbotAI::HandleCommands()
 {
     ExternalEventHelper helper(aiObjectContext);
     std::list<ChatCommandHolder> delayed;
-    while (!chatCommands.empty())
+    ChatCommandHolder holder("");
+    while (FrontChatCommand(holder))
     {
-        ChatCommandHolder holder = chatCommands.front();
         time_t checkTime = holder.GetTime();
         if (checkTime && time(0) < checkTime)
         {
             delayed.push_back(holder);
-            chatCommands.pop();
+            PopChatCommand();
             continue;
         }
 
@@ -2849,7 +2849,7 @@ void PlayerbotAI::HandleCommands()
         {
             // Its sender logged out before it ran: dropped, never run with a dangling or missing requester.
             NoteSenderGone("chat command", command);
-            chatCommands.pop();
+            PopChatCommand();
             continue;
         }
         // S1: the command's own tier, checked again as it runs, for its sender looked up again (HandleCommand checked
@@ -2871,12 +2871,12 @@ void PlayerbotAI::HandleCommands()
                 {
                     holder.MarkOwnerDeferred();
                     delayed.push_back(holder);
-                    chatCommands.pop();
+                    PopChatCommand();
                     continue;
                 }
                 sLog.outString("TortoiseBots: chat command refused: %s (%s: \"%s\" from %s) (owner unknown)",
                     QA::TierName(static_cast<uint8>(tier)), bot->GetName(), command.c_str(), owner->GetName());
-                chatCommands.pop();
+                PopChatCommand();
                 continue;
             }
             if (QA::NeedsAuth(facts))
@@ -2885,7 +2885,7 @@ void PlayerbotAI::HandleCommands()
             {
                 sLog.outString("TortoiseBots: chat command refused: %s (%s: \"%s\" from %s)",
                     QA::TierName(static_cast<uint8>(tier)), bot->GetName(), command.c_str(), owner->GetName());
-                chatCommands.pop();
+                PopChatCommand();
                 continue;
             }
         }
@@ -2896,12 +2896,12 @@ void PlayerbotAI::HandleCommands()
             //helper.ParseChatCommand("help");
         }
 
-        chatCommands.pop();
+        PopChatCommand();
     }
 
     for (std::list<ChatCommandHolder>::iterator i = delayed.begin(); i != delayed.end(); ++i)
     {
-        chatCommands.push(*i);
+        PushChatCommand(*i);
     }
 }
 
@@ -3557,9 +3557,10 @@ void PlayerbotAI::HandleCommand(uint32 type, const std::string& text, Player& fr
             }
         }
         ChatCommandHolder cmd(remaining, &fromPlayer, type, time(0) + index);
-        // T5-W W1 (W0 row 5): chatCommands is not locked; a world turn writing another bot's queue crosses batches.
+        // T5-W W1 (W0 row 5): the queue is locked since W2, but HandleCommand's other branches (reset, logout, wait)
+        // write this bot directly, so another bot's turn reaching here still crosses batches: reported.
         T5_GUARD_OTHER_BOT("chat command into another bot's queue", bot ? bot->GetGUIDLow() : 0u);
-        chatCommands.push(cmd);
+        PushChatCommand(cmd);
     }
     else if (filtered == "reset")
     {
@@ -3612,7 +3613,7 @@ void PlayerbotAI::HandleCommand(uint32 type, const std::string& text, Player& fr
                filtered.c_str());
         ChatCommandHolder cmd(filtered, &fromPlayer, type);
         T5_GUARD_OTHER_BOT("chat command into another bot's queue", bot ? bot->GetGUIDLow() : 0u); // T5-W W1, W0 row 5
-        chatCommands.push(cmd);
+        PushChatCommand(cmd);
     }
 }
 
@@ -5896,8 +5897,12 @@ void PlayerbotAI::UpdateCharmedAllyPetHold()
 
 size_t PlayerbotAI::DropQueuedMovementOrders()
 {
-    size_t const dropped = TortoiseBots::DropQueuedMovementOrders(chatCommands,
-        [](ChatCommandHolder& holder) { return holder.GetCommand(); });
+    size_t dropped = 0;
+    {
+        std::lock_guard<std::mutex> lock(chatCommandsMtx); // T5-W W2: the queue's leaf lock
+        dropped = TortoiseBots::DropQueuedMovementOrders(chatCommands,
+            [](ChatCommandHolder& holder) { return holder.GetCommand(); });
+    }
     // HandleCommands may already have turned a queued order into a pending
     // trigger that the engine has not processed yet: clear that too.
     if (aiObjectContext)

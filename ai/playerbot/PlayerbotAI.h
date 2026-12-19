@@ -1,5 +1,6 @@
 #pragma once
 #include <atomic>
+#include <mutex>
 #include "PlayerbotAIBase.h"
 #include "strategy/AiObjectContext.h"
 #include "strategy/ReactionEngine.h"
@@ -378,8 +379,8 @@ public:
 
     void HandleCommands();
     // Chat commands waiting for the next reaction pass (HandleCommands drains them).
-    size_t QueuedChatCommandCount() const { return chatCommands.size(); }
-    void QueueChatCommand(std::string const& command, Player* owner, time_t at) { chatCommands.push(ChatCommandHolder(command, owner, CHAT_MSG_WHISPER, at)); }
+    size_t QueuedChatCommandCount() const { std::lock_guard<std::mutex> lock(chatCommandsMtx); return chatCommands.size(); }
+    void QueueChatCommand(std::string const& command, Player* owner, time_t at) { PushChatCommand(ChatCommandHolder(command, owner, CHAT_MSG_WHISPER, at)); }
 private:
     void UpdateAIInternal(uint32 elapsed, bool minimal = false) override;
 public:
@@ -1201,6 +1202,19 @@ protected:
     BotState currentState;
     ChatHelper chatHelper;
     std::queue<ChatCommandHolder> chatCommands;
+    // T5-W W2 (race-hunt 3): a leaf lock on chatCommands, held only for one push, front or pop (never across a
+    // command's run), so another bot's turn on another runner may queue into it. Only this bot's turn pops.
+    mutable std::mutex chatCommandsMtx;
+    void PushChatCommand(ChatCommandHolder const& holder) { std::lock_guard<std::mutex> lock(chatCommandsMtx); chatCommands.push(holder); }
+    bool FrontChatCommand(ChatCommandHolder& out) const
+    {
+        std::lock_guard<std::mutex> lock(chatCommandsMtx);
+        if (chatCommands.empty())
+            return false;
+        out = chatCommands.front();
+        return true;
+    }
+    void PopChatCommand() { std::lock_guard<std::mutex> lock(chatCommandsMtx); chatCommands.pop(); }
     PacketHandlingHelper botOutgoingPacketHandlers;
     PacketHandlingHelper masterIncomingPacketHandlers;
     PacketHandlingHelper masterOutgoingPacketHandlers;
