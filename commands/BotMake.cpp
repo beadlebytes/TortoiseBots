@@ -99,6 +99,35 @@ void MakeRemove(ChatHandler* handler, std::string const& names)
 }
 }
 
+// `.bot relog <name>` (K3 canary hook): a pool bot out and back in, for the driver's re-login test. GM and console only.
+bool HandleRelog(ChatHandler* handler, char const* args)
+{
+    if (!IsGmCliHandler(handler))
+    {
+        WorldSession* session = handler ? handler->GetSession() : nullptr;
+        if (!session || session->GetSecurity() < SEC_GAMEMASTER)
+        {
+            sLog.outString("TortoiseBots: bot relog: %s refused (not a game master)", Trim(args ? args : "").c_str());
+            handler->PSendSysMessage("Bot relog is for game masters and the server console.");
+            return true;
+        }
+    }
+    std::string const name = Trim(args ? args : "");
+    std::string const why = BotOrderService::Instance().RelogBot(name);
+    if (why.empty())
+    {
+        sLog.outString("TortoiseBots: bot relog: %s accepted, logging out", name.c_str());
+        handler->PSendSysMessage("Bot relog: %s logging out; \"bot relog: %s back in the world\" follows in the server "
+            "log.", name.c_str(), name.c_str());
+    }
+    else
+    {
+        sLog.outString("TortoiseBots: bot relog: %s refused (%s)", name.c_str(), why.c_str());
+        handler->PSendSysMessage("Bot relog: %s refused (%s).", name.c_str(), why.c_str());
+    }
+    return true;
+}
+
 bool HandleMake(ChatHandler* handler, char const* args)
 {
     if (!IsGmCliHandler(handler))

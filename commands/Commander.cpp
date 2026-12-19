@@ -1339,9 +1339,13 @@ uint32 ReleaseBinding(uint64 commanderRaw, RemoteCommander::ReleaseReason reason
     // A server-owned run's party is kept a while for the driver's next bind (RunGroupKeep).
     if (removed.system)
         NoteReleasedRunGroup(removed.groupId);
+    // The lead's name even when it is out of the world (a LeadLeft release; the K3 relog reads it).
+    std::string leadName = lead ? std::string(lead->GetName()) : std::string();
+    if (!lead && !(removed.leadGuid && sObjectMgr.GetPlayerNameByGUID(::ObjectGuid(removed.leadGuid), leadName)))
+        leadName = "(offline)";
     TB_LOG_DETAIL("TortoiseBots: %s %s released group of %s: %s",
         removed.system ? "system run" : "remote commander",
-        commander ? commander->GetName() : "(offline)", lead ? lead->GetName() : "(offline)",
+        commander ? commander->GetName() : "(offline)", leadName.c_str(),
         RemoteCommander::ReleaseReasonText(reason));
     if (notify)
         if (std::unique_ptr<ChatHandler> const chat = CommanderReplyHandler(commanderRaw, removed.system))

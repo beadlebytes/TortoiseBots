@@ -8,6 +8,7 @@
 #include "RandomBotAccountRegistry.h"
 #include "AhBotSellerAccount.h"
 #include "ClaimLifecycle.h"
+#include "HireLifecycle.h"
 #include "ObjectMgr.h"
 #include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/PlayerbotAIConfig.h"
@@ -138,6 +139,71 @@ std::string BotOrderService::Relogin(std::string const& name, bool park)
     return std::string();
 }
 
+std::string BotOrderService::RelogBot(std::string const& name)
+{
+    std::string fixed = name;
+    if (fixed.empty() || !normalizePlayerName(fixed))
+        return "not a character name";
+    Player* const bot = sObjectAccessor.FindPlayerByName(fixed.c_str());
+    if (!bot)
+        return "not online";
+    ObjectGuid const guid = bot->GetObjectGuid();
+    uint32_t const guidLow = guid.GetCounter();
+    if (!BotManager::Instance().IsBot(guid))
+        return "not a module bot";
+    for (RelogOut const& r : m_relogOuts)
+        if (r.guid == guid)
+            return "its relog is under way";
+    for (Relog const& r : m_relogs)
+        if (r.guid == guid)
+            return "its login is under way";
+    // What Relogin takes back in, checked before the logout so a refused relog leaves the bot where it is.
+    uint32_t const accountId = sObjectMgr.GetPlayerAccountIdByGUID(guid);
+    if (!accountId || !RandomBotAccountRegistry::Instance().IsRegistered(accountId))
+        return "not a pool bot (its account is not a pool account)";
+    if (AhBotSellerAccount::Instance().IsSellerGuid(guidLow))
+        return "the auction seller";
+    if (ClaimLifecycle::Instance().IsClaimed(guidLow))
+        return "a guild's claimed bot";
+    if (HireLifecycle::Instance().IsHired(guid))
+        return "a hire (its logout ends the hire)";
+    if (!BotManager::Instance().RemoveBot(guid, true))
+        return "RemoveBot found no removable record";
+    m_relogOuts.push_back(RelogOut{guid, fixed, 0});
+    return std::string();
+}
+
+void BotOrderService::UpdateRelogOuts(uint32_t diff)
+{
+    for (auto it = m_relogOuts.begin(); it != m_relogOuts.end();)
+    {
+        it->ms += diff;
+        if (!sObjectAccessor.FindPlayerNotInWorld(it->guid) && !BotManager::Instance().IsBot(it->guid))
+        {
+            std::string const why = Relogin(it->name, false);
+            if (why.empty())
+            {
+                m_relogs.back().relog = true;
+                sLog.outString("TortoiseBots: bot relog: %s logged out after %u ms, login started", it->name.c_str(),
+                    it->ms);
+            }
+            else
+                sLog.outString("TortoiseBots: bot relog: %s refused (logged out, its login: %s)", it->name.c_str(),
+                    why.c_str());
+            it = m_relogOuts.erase(it);
+            continue;
+        }
+        if (it->ms >= kStepTimeoutMs)
+        {
+            sLog.outString("TortoiseBots: bot relog: %s refused (it never left the world in %u s)", it->name.c_str(),
+                kStepTimeoutMs / 1000);
+            it = m_relogOuts.erase(it);
+            continue;
+        }
+        ++it;
+    }
+}
+
 void BotOrderService::UpdateRelogs(uint32_t diff)
 {
     for (auto it = m_relogs.begin(); it != m_relogs.end();)
@@ -147,7 +213,8 @@ void BotOrderService::UpdateRelogs(uint32_t diff)
         if (bot && bot->IsInWorld() && !bot->IsBeingTeleported() && PlayerbotAIStorage::Instance().GetAI(bot))
         {
             Group const* const group = bot->GetGroup();
-            sLog.outString("TortoiseBots: make login: %s logged in at %.1f %.1f %.1f map %u instance %u%s%s",
+            sLog.outString(it->relog ? "TortoiseBots: bot relog: %s back in the world at %.1f %.1f %.1f map %u instance %u%s%s"
+                : "TortoiseBots: make login: %s logged in at %.1f %.1f %.1f map %u instance %u%s%s",
                 it->name.c_str(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetMapId(),
                 bot->GetInstanceId(), group ? ", in its party" : ", no party",
                 BotManager::Instance().IsParked(it->guid) ? ", parked" : "");
@@ -156,7 +223,8 @@ void BotOrderService::UpdateRelogs(uint32_t diff)
         }
         if (it->ms >= kStepTimeoutMs)
         {
-            sLog.outString("TortoiseBots: make login: %s refused (it never came into the world in %u s)",
+            sLog.outString(it->relog ? "TortoiseBots: bot relog: %s refused (it never came into the world in %u s)"
+                : "TortoiseBots: make login: %s refused (it never came into the world in %u s)",
                 it->name.c_str(), kStepTimeoutMs / 1000);
             it = m_relogs.erase(it);
             continue;
@@ -167,6 +235,8 @@ void BotOrderService::UpdateRelogs(uint32_t diff)
 
 void BotOrderService::Update(uint32_t diff)
 {
+    if (!m_relogOuts.empty())
+        UpdateRelogOuts(diff);
     if (!m_relogs.empty())
         UpdateRelogs(diff);
     if (!m_running)

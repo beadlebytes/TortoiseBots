@@ -44,6 +44,11 @@ public:
     // binds are the core's). Empty: the login started ("make login: <name> logged in" follows once it is in the
     // world); else the reason it was refused. `park`: parked once registered (BotManager::ParkBot).
     std::string Relogin(std::string const& name, bool park);
+    // `.bot relog` (K3 canary hook): logs an online pool bot out, then back in by Relogin once it has left the world.
+    // Empty: the logout started ("bot relog: <name> logged out, login started", then "bot relog: <name> back in the
+    // world ..." follow); else the reason it was refused. A run's lead going out releases its binding (LeadLeft); the
+    // driver binds again.
+    std::string RelogBot(std::string const& name);
 
 private:
     enum class Step : uint8_t { Queued, WaitWorld, WaitPlace, WaitFinish, Done, Failed };
@@ -76,9 +81,20 @@ private:
         ObjectGuid guid;
         std::string name;
         uint32_t ms = 0;
+        bool relog = false; // `.bot relog`: its own "bot relog:" lines
     };
     std::vector<Relog> m_relogs;
     void UpdateRelogs(uint32_t diff);
+
+    // `.bot relog` logouts, watched until the bot has left the world (kStepTimeoutMs at most), then Relogin.
+    struct RelogOut
+    {
+        ObjectGuid guid;
+        std::string name;
+        uint32_t ms = 0;
+    };
+    std::vector<RelogOut> m_relogOuts;
+    void UpdateRelogOuts(uint32_t diff);
 
     BotOrder::Request m_request;
     std::vector<Entry> m_entries;
