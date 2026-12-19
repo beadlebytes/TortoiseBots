@@ -6,6 +6,8 @@
 #include "../runtime/BotManager.h"
 #include "../runtime/BotActivityLease.h"
 #include "../runtime/HireLifecycle.h"
+#include "../runtime/CommandedGroupQuery.h"
+#include "../ai/playerbot/RandomBotFacade.h"
 #include "../runtime/ClaimLifecycle.h"
 #include "../runtime/AltBotPolicy.h"
 #include "../runtime/AltBotService.h"
@@ -649,9 +651,74 @@ static std::string LogoutRefusal(ChatHandler* handler, char const* args)
     return "not a live headless bot (a network client holds it, or its session is closing)";
 }
 
+// The console (planner, the capacity driver's step-down): no requester, so no account to match. Only an unbound pool
+// bot may be logged out from there: a random bot that is live and headless, with no master, no hire, no pin, no group
+// or kept run group, and an Idle or Grinding activity lease. Anything else is refused with its reason. Returns the
+// bot, or null with `why` set.
+static Player* ConsoleLogoutTarget(char const* args, std::string& name, std::string& why)
+{
+    name = Trim(args ? args : "");
+    if (name.empty() || !normalizePlayerName(name))
+    {
+        why = "no character name";
+        return nullptr;
+    }
+    Player* bot = sObjectMgr.GetPlayer(name.c_str());
+    if (!bot)
+        bot = sObjectAccessor.FindPlayerByName(name.c_str());
+    if (!bot)
+    {
+        why = "not online";
+        return nullptr;
+    }
+    BotRecord* const record = BotManager::Instance().FindBot(bot->GetObjectGuid());
+    uint32 const guidLow = bot->GetGUIDLow();
+    BotActivity const activity = BotActivityLeaseManager::Instance().GetActivity(guidLow);
+    if (!record)
+        why = "not a module bot";
+    else if (!bot->GetSession() || !bot->GetSession()->IsHeadless() || bot->GetSession()->HasNetworkTransport())
+        why = "not a live headless bot (a network client holds it, or its session is closing)";
+    else if (!record->random)
+        why = "console: only a pool bot, and this is an owned bot";
+    else if (!record->masterGuid.IsEmpty())
+        why = "console: it has a master";
+    else if (HireLifecycle::Instance().IsHired(bot->GetObjectGuid()))
+        why = "console: it is hired";
+    else if (sRandomBotFacade.IsPinnedBot(guidLow))
+        why = "console: it is pinned";
+    else if (activity != BotActivity::Idle && activity != BotActivity::Grinding)
+        why = std::string("console: bound (activity ") + BotActivityName(activity) + ")";
+    else if (bot->GetGroup() || KeepsRunGroup(bot))
+        why = "console: bound (in a group or a run)";
+    else
+        return bot;
+    return nullptr;
+}
+
 bool HandleLogout(ChatHandler* handler, char const* args)
 {
     Player* requester = Requester(handler);
+    if (!requester)
+    {
+        std::string name, why;
+        Player* const bot = ConsoleLogoutTarget(args, name, why);
+        if (!bot)
+        {
+            sLog.outString("TortoiseBots: bot logout: %s refused (%s)", Trim(args ? args : "").c_str(), why.c_str());
+            handler->PSendSysMessage("Bot logout refused (%s). From the console: .bot logout <unbound pool bot name>",
+                why.c_str());
+            return true;
+        }
+        if (!BotManager::Instance().RemoveBot(bot->GetObjectGuid(), true))
+        {
+            sLog.outString("TortoiseBots: bot logout: %s refused (RemoveBot found no removable record)", name.c_str());
+            handler->PSendSysMessage("Bot %s could not be logged out.", name.c_str());
+            return true;
+        }
+        sLog.outString("TortoiseBots: bot logout: %s logged out (console)", name.c_str());
+        handler->PSendSysMessage("Bot %s logout requested (console, unbound pool bot).", name.c_str());
+        return true;
+    }
     Player* bot = nullptr;
     BotRecord* record = nullptr;
     std::string name;
