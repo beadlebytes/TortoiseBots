@@ -381,7 +381,11 @@ bool PullStartAction::Execute(Event& event)
             // the plain Faerie Fire (770, refused in form: 61) can go out from range. The pull multiplier mutes the
             // bear trigger (ACTION_MOVE + 9 < ACTION_INTERRUPT) while the pull has a target; once the fight starts,
             // the combat strategy shifts back to bear. One line a pull (NoteFormSwapLogged).
-            if (strategy->DruidCasterPull() == DruidCasterPullGate::Pass)
+            // The gate is latched here, once a pull (the cast's own mana must not flip it to a walk-in); a druid
+            // short of mana for the cast and the shift back walks in, with one skip line a pull.
+            DruidCasterPullGate const casterGate = strategy->DruidCasterPull();
+            strategy->LatchDruidCasterPull(casterGate);
+            if (casterGate == DruidCasterPullGate::Pass)
             {
                 ShapeshiftForm const form = bot->GetShapeshiftForm();
                 if (form != FORM_NONE)
@@ -389,6 +393,13 @@ bool PullStartAction::Execute(Event& event)
                 if (strategy->NoteFormSwapLogged())
                     TB_LOG_BASIC("TortoiseBots: druid caster pull: %s ff 770 on %u (form %u, %.1f yd)", bot->GetName(),
                         target->GetEntry(), static_cast<uint32>(form), bot->GetDistance(target));
+            }
+            else if (casterGate == DruidCasterPullGate::LowMana && strategy->NoteFormSwapLogged())
+            {
+                uint32 have = 0;
+                uint32 const need = strategy->DruidCasterPullMana(&have);
+                TB_LOG_BASIC("TortoiseBots: druid caster pull: %s skipped on %u: %s (mana %u, needs %u)", bot->GetName(),
+                    target->GetEntry(), DruidCasterPullGateName(casterGate), have, need);
             }
 
             if (strategy->GetPreActionName().empty())

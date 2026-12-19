@@ -62,6 +62,10 @@ namespace ai
         // P-dr, AiPlayerbot.PullDruidCasterFaerieFire (PullSpellPolicy.h): the caster Faerie Fire rung's gate for this
         // druid's pull. Pass: the pull spell is the plain Faerie Fire, cast out of form (PullStartAction shifts out).
         DruidCasterPullGate DruidCasterPull() const;
+        // ... latched once a pull by PullStartAction (the mana the cast spends must not flip the pull to a walk-in);
+        // the mana the gate wants (the Faerie Fire and the shift back) and what the druid has, for the skip line.
+        void LatchDruidCasterPull(DruidCasterPullGate gate) { casterPullGate = static_cast<int>(gate); }
+        uint32 DruidCasterPullMana(uint32* have = nullptr) const;
         bool NoteFormSwapLogged()
         {
             bool const first = !formSwapLogged;
@@ -180,6 +184,7 @@ namespace ai
         uint32 pullRetryStartMs = 0;    // AiPlayerbot.PullSpellRetry: the first hold of this pull (WorldTimer ms), or 0
         bool pullRetryGaveUp = false;   // ... the "gave up" line went out
         bool formSwapLogged = false;    // AiPlayerbot.PullFeralFormFaerieFire: this pull's swap line went out
+        int casterPullGate = -1;        // P-dr: the gate latched this pull (DruidCasterPullGate), or -1 not yet
         ReactStates petReactState;
         // Per-command return mode: set by the pull/pullback command, restored
         // to the tank's default when the pull ends. Never sticky.
