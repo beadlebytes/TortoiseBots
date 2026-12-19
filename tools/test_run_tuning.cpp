@@ -33,13 +33,15 @@ static void TestDefaults()
     CHECK(t.paladinJudgementCrusader == 1 && t.paladinBlessingOwners == 1);
     CHECK(t.tankHealBias == 10);
     CHECK(t.summonerFirst == 0 && t.estimateSummons == 0);
+    CHECK(t.pullClockByHeadway == 0 && t.pullClockHeadwayYd == 2 && t.pullClockWindowS == 3);
+    CHECK(t.pullClockCapS == 60 && t.pullClockNearYd == 10 && t.pullClockNearS == 8);
     // Every default lies inside its own range and keeps the rules: the JSON of the defaults reads back unchanged.
     RunTuning back;
     std::string err;
     CHECK(RunTuningFromJson(RunTuningToJson(t), back, err) && err.empty() && back == t);
     std::size_t count = 0;
     RunTuningDetail::Fields(count);
-    CHECK(count == 37); // 35 before H5 (patrolPullMarginYd had not bumped it)
+    CHECK(count == 43); // 35 before H5 (patrolPullMarginYd had not bumped it), 37 before the pull clock
 }
 
 static void TestJsonRoundTrip()

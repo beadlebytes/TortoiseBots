@@ -20780,8 +20780,129 @@ static void TestStepUnitsNeverEnterTheRunWideSet()
         r.pullHop = false;
         EnterPhase(r, Phase::AwaitPull);
         r.phaseMs = kPullNoFightMs;
-        AwaitPull(r);
-        CHECK(r.phase == Phase::Begin && r.neverCame.empty());
+        Facts const off; // AiPlayerbot.DungeonRunPullClockByHeadway off: the flat clock
+        AwaitPull(r, off, kTickMs);
+        CHECK(r.phase == Phase::Begin && r.neverCame.empty() && r.pullClockLines.empty());
+    }
+}
+
+// AiPlayerbot.DungeonRunPullClockByHeadway (PullClockStep): the no-fight clock runs only while the tank is not closing.
+static void TestPullClockByHeadway()
+{
+    PullClockTuning t;
+    t.on = true;
+    {
+        // A walk-in at 3 yd/s from 120 yd: headway every window, so no cut before the cap.
+        PullClock c;
+        PullClockEnd end = PullClockEnd::None;
+        std::uint32_t ms = 0;
+        float yd = 120.0f;
+        while (end == PullClockEnd::None && ms < 120000)
+        {
+            ms += 500;
+            yd = std::max(11.0f, yd - 1.5f);
+            end = PullClockStep(c, t, 500, yd);
+        }
+        // closing until 11 yd (~36 s), then standing at 11 yd: 25 s without headway ends it past the old 25 s
+        CHECK(end == PullClockEnd::NoFight || end == PullClockEnd::Cap);
+        CHECK(ms > kPullNoFightMs);
+        CHECK(PullClockHeadway(c) > 100.0f && c.lastYd == 11.0f);
+    }
+    {
+        // A tank that stands still from the start: the flat 25 s.
+        PullClock c;
+        std::uint32_t ms = 0;
+        PullClockEnd end = PullClockEnd::None;
+        while (end == PullClockEnd::None)
+        {
+            ms += 500;
+            end = PullClockStep(c, t, 500, 30.0f);
+        }
+        CHECK(end == PullClockEnd::NoFight && ms == kPullNoFightMs);
+    }
+    {
+        // Distance not read: the flat clock too.
+        PullClock c;
+        std::uint32_t ms = 0;
+        PullClockEnd end = PullClockEnd::None;
+        while (end == PullClockEnd::None)
+        {
+            ms += 500;
+            end = PullClockStep(c, t, 500, -1.0f);
+        }
+        CHECK(end == PullClockEnd::NoFight && ms == kPullNoFightMs && PullClockHeadway(c) == 0.0f);
+    }
+    {
+        // At the unit with no fight: 8 s near spends the try.
+        PullClock c;
+        std::uint32_t ms = 0;
+        PullClockEnd end = PullClockEnd::None;
+        while (end == PullClockEnd::None)
+        {
+            ms += 500;
+            end = PullClockStep(c, t, 500, 4.0f);
+        }
+        CHECK(end == PullClockEnd::Near && ms == t.nearMs);
+    }
+    {
+        // Closing forever (a mob that kites away and back): the 60 s cap.
+        PullClock c;
+        std::uint32_t ms = 0;
+        PullClockEnd end = PullClockEnd::None;
+        float yd = 500.0f;
+        while (end == PullClockEnd::None)
+        {
+            ms += 500;
+            yd -= 2.0f;
+            end = PullClockStep(c, t, 500, yd);
+        }
+        CHECK(end == PullClockEnd::Cap && ms == t.capMs);
+    }
+    {
+        // Slow closing (1 yd per 3 s window) is not headway.
+        PullClock c;
+        std::uint32_t ms = 0;
+        PullClockEnd end = PullClockEnd::None;
+        float yd = 60.0f;
+        while (end == PullClockEnd::None)
+        {
+            ms += 500;
+            yd -= 1.0f / 6.0f;
+            end = PullClockStep(c, t, 500, yd);
+        }
+        CHECK(end == PullClockEnd::NoFight && ms == kPullNoFightMs);
+    }
+    {
+        // Through AwaitPull: a walking tank outlives the flat 25 s; the give-up line names distance and headway.
+        DungeonPlan plan;
+        plan.steps = {PullStep(10, {4851})};
+        Run r = Start(&plan);
+        r.pullGuid = 5;
+        r.pullTries[5] = 1;
+        EnterPhase(r, Phase::AwaitPull);
+        Facts f;
+        f.pullClock = t;
+        UnitFact u;
+        u.guid = 5;
+        u.entry = 4851;
+        u.distLead = 100.0f;
+        f.units = {u};
+        for (std::uint32_t ms = 0; ms < kPullNoFightMs + 5000; ms += kTickMs)
+        {
+            f.units[0].distLead = std::max(20.0f, f.units[0].distLead - 4.0f * kTickMs / 1000.0f); // 4 yd/s to 20 yd
+            r.phaseMs += kTickMs;
+            AwaitPull(r, f, kTickMs);
+        }
+        CHECK(r.phase == Phase::AwaitPull && r.pullClockLines.empty());
+        for (std::uint32_t ms = 0; ms < kPullNoFightMs && r.phase == Phase::AwaitPull; ms += kTickMs)
+        {
+            r.phaseMs += kTickMs;
+            AwaitPull(r, f, kTickMs); // standing still now, 20 yd off
+        }
+        CHECK(r.phase == Phase::Begin && r.pullClockLines.size() == 1);
+        CHECK(r.pullClockLines[0].find("pull clock: pull of 4851 ") == 0);
+        CHECK(r.pullClockLines[0].find("(no headway): tank at ") != std::string::npos);
+        CHECK(r.pullClockLines[0].find("tank at 20") != std::string::npos && r.pullClockLines[0].find("headway 76") != std::string::npos); // first read 96 -> 20 yd
     }
 }
 
@@ -39108,6 +39229,7 @@ static void TestPlayerPauseResumeKeepsNearestRoutePoint()
 
 int main()
 {
+    TestPullClockByHeadway();
     TestZgC3HopDipsIntoThePool();
     TestLeadInPoolHeadingAshoreIsNotWet();
     TestWetBetweenTwoDryCorners();
