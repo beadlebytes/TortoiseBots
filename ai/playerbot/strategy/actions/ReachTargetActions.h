@@ -1002,21 +1002,42 @@ namespace ai
     public:
         ReachPullAction(PlayerbotAI* ai) : ReachTargetAction(ai, "reach pull")
         {
+            RefreshRange();
+        }
+
+        // The pull's range, read again on every use (step 71, R132: symptom of a pull opening degraded without its
+        // movement plan). The action is created once per bot and kept (NamedObjectContext), so a range read only here
+        // at construction stayed whatever the bot's first pull was: a ranged pull's ~30 yd. A later body pull ("reach
+        // pull": ATTACK_DISTANCE) then judged the tank in reach, or chased to 75% of 30 yd, and the tank stood short.
+        // Reduced slightly for a more accurate pull (moving targets can get out of reach).
+        void RefreshRange()
+        {
             PullStrategy* strategy = PullStrategy::Get(ai);
-            if (strategy)
-            {
-                range = strategy->GetRange();
-            }
+            if (!strategy)
+                return;
+            range = strategy->GetRange();
+            const float threshold = 5.0f;
+            range = range > threshold ? range - threshold : range;
+            // A body pull casts nothing: the qualified object ("reach pull::{<spell>,pull target}", kept per qualifier)
+            // still names the last ranged pull's spell, and isUseful would ask CanCastSpell for it (a Moonfire in bear
+            // form: never castable, so the walk-in never runs) and IsWithinReach would judge by its envelope.
+            if (strategy->GetPullActionName() == "reach pull")
+                spellName.clear();
         }
 
         void Qualify(const std::string& qualifier) override
         {
             ReachTargetAction::Qualify(qualifier);
-
-            // Reduce the range slightly for a more accurate pull (moving targets can get out of reach)
-            const float threshold = 5.0f;
-            range = range > threshold ? range - threshold : range;
+            RefreshRange();
         }
+
+        bool isUseful() override
+        {
+            RefreshRange();
+            return ReachTargetAction::isUseful();
+        }
+
+        float GetReachRange() const { return range; } // the range this reach walks to (PullAction's refusal line)
 
         std::string GetTargetName() override { return "pull target"; }
         bool RequiresAttackableTarget() const override { return true; }
@@ -1036,6 +1057,7 @@ namespace ai
             // tick only after the reach really ran (commands/Action.cpp, PullWalkStarted).
             if (PullStrategy* strategy = PullStrategy::Get(ai))
                 strategy->NoteReachPullAttempted();
+            RefreshRange();
             return ReachTargetAction::Execute(event);
         }
 

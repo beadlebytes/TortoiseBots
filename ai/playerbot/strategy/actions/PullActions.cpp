@@ -9,6 +9,9 @@
 #include "../../runtime/BotManager.h"
 #include "../../runtime/PlayerbotAIStorage.h"
 #include "host/ModuleLog.h"
+#include "ReachTargetActions.h"
+#include <mutex>
+#include <unordered_map>
 
 using namespace ai;
 
@@ -447,6 +450,39 @@ PullAction::PullAction(PlayerbotAI* ai, std::string name) : CastSpellAction(ai, 
     InitPullAction();
 }
 
+// The body pull's walk-in that did not run, once per (puller, target) (step 71, R132). Pull turns can run on the T4
+// runners: the once-set takes a lock, only on this refusal path.
+static void NoteReachRefused(PlayerbotAI* ai, PullStrategy* strategy, Unit* target, float distance)
+{
+    Player* const bot = ai->GetBot();
+    AiObjectContext* const context = ai->GetAiObjectContext();
+    static std::mutex lock;
+    static std::unordered_map<uint64, uint64> logged; // puller guid -> the target last logged
+    uint64 const puller = bot->GetObjectGuid().GetRawValue();
+    uint64 const victim = target->GetObjectGuid().GetRawValue();
+    {
+        std::lock_guard<std::mutex> guard(lock);
+        auto& last = logged[puller];
+        if (last == victim)
+            return;
+        last = victim;
+    }
+    float reachRange = -1.0f;
+    bool reachUseful = false;
+    if (Action* reach = context->GetAction("reach pull"))
+    {
+        reachUseful = reach->isUseful();
+        if (ReachPullAction* const reachPull = dynamic_cast<ReachPullAction*>(reach))
+            reachRange = reachPull->GetReachRange();
+    }
+    TB_LOG_BASIC("TortoiseBots: pull reach refused: %s at %.1f yd of %s (entry %u): pull %s range %.1f, reach range %.1f "
+        "useful %d, form %u, motion %u, stay %d, rooted %d", bot->GetName(), distance, target->GetName(),
+        target->GetEntry(), strategy->GetPullActionName().c_str(), strategy->GetRange(), reachRange,
+        reachUseful ? 1 : 0, static_cast<uint32>(bot->GetShapeshiftForm()),
+        static_cast<uint32>(bot->GetMotionMaster()->GetCurrentMovementGeneratorType()),
+        ai->HasStrategy("stay", ai->GetState()) ? 1 : 0, bot->HasUnitState(UNIT_STAT_CAN_NOT_MOVE) ? 1 : 0);
+}
+
 bool PullAction::Execute(Event& event)
 {
     InitPullAction();
@@ -471,7 +507,12 @@ bool PullAction::Execute(Event& event)
                 // Retry the reach pull action
                 strategy->RequestPull(target, false);
                 ai::Event reachEvent(event.GetSource(), "", event.GetOwner());
-                ai->DoSpecificAction("reach pull", reachEvent, true);
+                bool const reached = ai->DoSpecificAction("reach pull", reachEvent, true);
+                // Step 71 (R132): the tank stood ~38 yd short of the boss with no move line. When the walk-in does
+                // not run and the tank is not moving, say why once per (puller, target): its distance, the reach's
+                // own range against the pull's, its form and its motion.
+                if (!reached && !sServerFacade.isMoving(bot))
+                    NoteReachRefused(ai, strategy, target, distanceToTarget);
                 return false;
             }
 
@@ -651,13 +692,20 @@ void PullAction::InitPullAction()
         std::string spellName = strategy->GetSpellName();
         if (!spellName.empty())
         {
-            SetSpellName(spellName);
+            // Forced: the spell id is read again, not kept from the object's first pull (a rank learned since, a
+            // spell unknown then: id 0 and never possible). Step 71 (R132), same class as the reach pull's range.
+            SetSpellName(spellName, "spell id", true);
 
             float spellRange;
             if (ai->GetSpellRange(spellName, &spellRange))
             {
                 range = spellRange;
             }
+        }
+        else
+        {
+            // A body pull ("reach pull"): the last ranged pull's spell range no longer applies.
+            range = ATTACK_DISTANCE;
         }
     }
 }
@@ -670,6 +718,7 @@ bool PullAction::isUseful()
     if (strategy && strategy->HasPullActionCast())
         return true;
 
+    InitPullAction(); // this pull's spell and range, not the object's first pull's (step 71)
     return CastSpellAction::isUseful();
 }
 
