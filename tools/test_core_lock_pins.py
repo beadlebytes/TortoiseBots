@@ -159,7 +159,9 @@ class CoreLockPins(unittest.TestCase):
             self.assertIn("OnTargetsMapOrNull(", b, "SpellAuraHolder::" + fn + " finds a caster on any map again (P0)")
         spell = read("src/game/Spells/Spell.cpp")
         n = spell.count("OnCastersMapOrNull(") - 1  # minus the definition
-        self.assertGreaterEqual(n, 8, "Spell.cpp has fewer OnCastersMapOrNull sites than when pinned (8, P0b)")
+        # Exact: the other GetUnit calls are same-tick, same-map or packet-only (coder 1, 98475c6). A new wrapped site
+        # or a dropped one both trip this for review.
+        self.assertEqual(n, 8, "Spell.cpp OnCastersMapOrNull sites changed from 8 (P0b): review and re-pin")
 
 
 if __name__ == "__main__":
