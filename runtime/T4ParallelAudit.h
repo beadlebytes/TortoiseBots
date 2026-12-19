@@ -250,9 +250,9 @@ inline bool DeferToSerialTurn(std::uint32_t guidLow, const char* why)
     do { if (::TortoiseBots::T4::ReportingPhase() && ::TortoiseBots::T4::PhaseBot().tier) \
         ::TortoiseBots::T4::ReportUnsafe(site); } while (0)
 // The same for a write to another bot's state (its chat-command queue): reports when guidLow is not the turn's bot.
-#define T5_GUARD_OTHER_BOT(site, guidLow) \
+#define T5_GUARD_OTHER_BOT(site, otherGuidLow) \
     do { if (::TortoiseBots::T4::ReportingPhase() && ::TortoiseBots::T4::PhaseBot().tier && \
-        (guidLow) != ::TortoiseBots::T4::PhaseBot().guidLow) ::TortoiseBots::T4::ReportUnsafe(site); } while (0)
+        (otherGuidLow) != ::TortoiseBots::T4::PhaseBot().guidLow) ::TortoiseBots::T4::ReportUnsafe(site); } while (0)
 // Before a function-local static: reports when the first pass through it (its lazy build) is in the phase.
 #define T4_STATIC_INIT(site) \
     static bool const T4_CAT(t4StaticInit_, __LINE__) = ::TortoiseBots::T4::NoteStaticInit(site); \
