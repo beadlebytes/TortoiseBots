@@ -2158,16 +2158,24 @@ void BotManager::SweepAbandonedInstanceBots(uint32_t diff)
 
 namespace {
 // AiPlayerbot.ReapEmptyGroups (default 0): free the groups the module's own RemoveMember calls left empty (see
-// SweepEmptyGroups). Read like the pool switches (FindConfigEntries, else sConfig), again each sweep.
+// SweepEmptyGroups). Read once like the pool switches (FindConfigEntries, else sConfig), with its start line (switch
+// audit 2026-12-19: it was re-read each sweep and had no start line).
 bool ReapEmptyGroupsOn()
 {
-    std::string value;
-    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("ReapEmptyGroups"))
-        if (entry.first == "AiPlayerbot.ReapEmptyGroups")
-            value = entry.second;
-    if (value.empty())
-        value = sConfig.GetStringDefault("AiPlayerbot.ReapEmptyGroups", "0");
-    return !value.empty() && std::atoi(value.c_str()) != 0;
+    static bool const on = []()  // T4: read-only (magic static)
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("ReapEmptyGroups"))
+            if (entry.first == "AiPlayerbot.ReapEmptyGroups")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.ReapEmptyGroups", "0");
+        bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.ReapEmptyGroups: %s (free empty groups in the minute sweep)",
+            read ? "on" : "off");
+        return read;
+    }();
+    return on;
 }
 }
 
@@ -2184,6 +2192,7 @@ void BotManager::SweepEmptyGroups(uint32_t diff)
     m_emptyGroupSweepElapsedMs += diff;
     if (m_emptyGroupSweepElapsedMs < 60000)
         return;
+    ReapEmptyGroupsOn(); // read (and its start line) at the first sweep, empty groups or not
     m_emptyGroupSweepElapsedMs = 0;
     if (T4::InParallelBotPhase())
         return;
