@@ -251,9 +251,10 @@ bool HandleMake(ChatHandler* handler, char const* args)
     return true;
 }
 
-// `.bot roster add|remove|list [name...]` (planner 2026-12-19): the training roster (RandomBotService::IsRoster).
+// `.bot trainroster add|remove|list [name...]` (planner 2026-12-19): the training roster (RandomBotService::IsRoster).
+// Not `.bot roster`: that is the guild roster (Info.cpp HandleRoster, the addon's TBM:ROSTER).
 // `.bot make` puts its characters there itself; this is for the console. A roster member is never a pool login.
-bool HandleRoster(ChatHandler* handler, char const* args)
+bool HandleTrainingRoster(ChatHandler* handler, char const* args)
 {
     if (!IsGmCliHandler(handler))
     {
@@ -300,7 +301,7 @@ bool HandleRoster(ChatHandler* handler, char const* args)
     }
     if ((sub != "add" && sub != "remove") || words.size() < 2)
     {
-        handler->PSendSysMessage("Usage: .bot roster add|remove <name> [name...]  |  .bot roster list");
+        handler->PSendSysMessage("Usage: .bot trainroster add|remove <name> [name...]  |  .bot trainroster list");
         return true;
     }
     uint32_t changed = 0;
