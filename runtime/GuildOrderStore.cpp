@@ -1,5 +1,6 @@
 #include "GuildOrderStore.h"
 #include "GuildOrderStoreColumns.h"
+#include "GuildOrderAccess.h"
 
 #include "GuildOrderAuctionPolicy.h"
 #include "GuildOrderBringPolicy.h"
@@ -16,6 +17,8 @@
 #include "GuildOrderProtectedItems.h"
 #include "../commands/CommandShared.h"
 #include "../host/ModuleLog.h"
+
+#include <set>
 #include "../ai/playerbot/PlayerbotAI.h"
 #include "../ai/playerbot/GuildOrderSources.h"
 #include "../ai/playerbot/GuildOrderCraft.h"
@@ -4298,6 +4301,16 @@ void Update(uint32_t diff)
     // the auction ended, or the core's 30-day mail lifetime ran out (one log
     // line each).
     uint64_t nowSec = static_cast<uint64_t>(std::time(nullptr));
+    // The guild bank caches a parallel bot turn reads (GuildOrderAccess.h WarmBankCaches): the guilds with an active
+    // order, every 5 s, on the world thread.
+    if (BankCacheWarmDue(diff))
+    {
+        std::set<uint32_t> guilds;
+        for (OrderRecord const& order : OrderStore::Instance().All())
+            if (!IsFinished(order.state) && !order.cancelled && order.guildId)
+                guilds.insert(order.guildId);
+        WarmBankCaches(guilds);
+    }
     if (OrderStore::Instance().RelistExpireDue(nowSec))
         OrderStore::Instance().ExpireStaleRelists(nowSec);
     PlaceSubOrders(now);

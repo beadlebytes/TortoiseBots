@@ -26,6 +26,7 @@ struct BotInPhase
     const char* name = nullptr;
     std::uint32_t mapId = 0;
     std::uint32_t instanceId = 0;
+    std::uint32_t guidLow = 0; // 0: not given (a site that needs it, e.g. RequestSerialTurn, then does without)
 };
 
 inline bool& PhaseFlag()
@@ -93,9 +94,9 @@ inline std::unique_lock<std::recursive_mutex> SerialInPhase()
 // The flag on for one turn, off again on any exit.
 struct PhaseScope
 {
-    PhaseScope(const char* name, std::uint32_t mapId, std::uint32_t instanceId)
+    PhaseScope(const char* name, std::uint32_t mapId, std::uint32_t instanceId, std::uint32_t guidLow = 0)
     {
-        PhaseBot() = BotInPhase{name, mapId, instanceId};
+        PhaseBot() = BotInPhase{name, mapId, instanceId, guidLow};
         PhaseFlag() = true;
     }
     ~PhaseScope()
