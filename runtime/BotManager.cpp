@@ -376,6 +376,7 @@ struct T4AuditPerf
     uint64_t ineligible = 0; // due turns of the pool that were not eligible
     uint64_t masterPending = 0; // of those, turns that would change the bot's master (T4::MasterChangePending)
     uint64_t lifeState = 0;     // of those, a dead or ghost bot, or one asked to resurrect (T4s S-a)
+    uint64_t commands = 0;      // of those, a bot with chat commands queued (T4s S-a 2)
     uint32_t lineMs = 0;
 };
 T4AuditPerf s_t4Perf;
@@ -426,6 +427,12 @@ uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
     if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsTaxiFlying() || bot->GetTransport())
         return 0;
     if (T4LifeStatePending(bot))
+        return 0;
+    // T4s S-a 2: a queued chat command (a whisper, `.bot party <cmd>`: the driver's reset, leave or logout on a reused
+    // group) runs in the bot's turn and may reset its AI from the DB, leave the group or log it out. R128 18:31:59
+    // instance 666: "left the world in its turn", "group write in its turn", "db ResetAiAction.cpp:39". Run orders
+    // do not use the queue, so a dungeon turn stays parallel; the commands run serially, as before T4.
+    if (ai && ai->QueuedChatCommandCount())
         return 0;
     Map* const map = bot->FindMap();
     if (!map || !map->IsDungeon())
@@ -3446,6 +3453,8 @@ void BotManager::UpdateBots(uint32_t diff)
                         ++s_t4Perf.masterPending;
                     if (poolBot && T4LifeStatePending(poolBot))
                         ++s_t4Perf.lifeState;
+                    if (poolAi && poolAi->QueuedChatCommandCount())
+                        ++s_t4Perf.commands;
                 }
             }
             // Asked only with the switch on: one group lookup (RunSlotOf) per due bot.
@@ -3758,12 +3767,13 @@ void BotManager::UpdateBots(uint32_t diff)
             }
             if (s_t4Perf.lineMs)
                 sLog.outString("TortoiseBots: T4 audit: %llu eligible turns in %llu instance batches, %llu due pool turns "
-                    "not eligible (masterPending=%llu, lifeState=%llu); %u unsafe sites, %llu hits; %llu ledger writes in phase "
+                    "not eligible (masterPending=%llu, lifeState=%llu, commands=%llu); %u unsafe sites, %llu hits; %llu ledger writes in phase "
                     "(since start)",
                     static_cast<unsigned long long>(s_t4Perf.turns.load()), static_cast<unsigned long long>(s_t4Perf.batches),
                     static_cast<unsigned long long>(s_t4Perf.ineligible),
                     static_cast<unsigned long long>(s_t4Perf.masterPending),
-                    static_cast<unsigned long long>(s_t4Perf.lifeState), static_cast<uint32_t>(sites),
+                    static_cast<unsigned long long>(s_t4Perf.lifeState),
+                    static_cast<unsigned long long>(s_t4Perf.commands), static_cast<uint32_t>(sites),
                     static_cast<unsigned long long>(hits),
                     static_cast<unsigned long long>(T4::LedgerWritesInPhase().load(std::memory_order_relaxed)));
             s_t4Perf.lineMs = lineNowMs ? lineNowMs : 1;
