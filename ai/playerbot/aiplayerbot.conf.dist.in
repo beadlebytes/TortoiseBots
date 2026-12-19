@@ -694,6 +694,12 @@ AiPlayerbot.AhMarketBatchSize = 1
 AiPlayerbot.AhMarketBuyer = 1
 AiPlayerbot.AhMarketBudgetUs = 2000
 AiPlayerbot.AhMarketMaxOperations = 32
+# The budget above is checked between buyer steps, and one step (one auction) read the whole bot roster to examine
+# 8 bots (R136: ahMarket 5.7-8.6 ms a tick at 2000 bots with a 500 us budget). 1: the roster is read once per buy
+# pass and a step looks up only the bots it examines, and only a bot within 30 yd of an auctioneer looks for one
+# nearby (the "nearest npcs" value); same bots, same order. Line at start: "run switch
+# AiPlayerbot.AhMarketRosterPerPass = N". Read once; needs a restart. 0: as before.
+# AiPlayerbot.AhMarketRosterPerPass = 0
 AiPlayerbot.AhMarketChanceBuy = 10
 AiPlayerbot.AhMarketBuyValue = 80
 AiPlayerbot.AhMarketMaxSpendPerBot = 0

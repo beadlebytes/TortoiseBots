@@ -21,6 +21,8 @@
 
 #include "AuctionHouse/AuctionHouseMgr.h"
 #include "ObjectMgr.h"
+#include "ObjectAccessor.h"
+#include "Config/Config.h"
 #include "World.h"
 #include "Player.h"
 #include "WorldSession.h"
@@ -43,11 +45,49 @@
 
 #include <list>
 #include <string>
+#include <cstdlib>
 #include <vector>
 #include <sstream>
 #include <chrono>
 #include <algorithm>
 #include <cmath>
+
+namespace TortoiseBots
+{
+namespace
+{
+// AiPlayerbot.AhMarketRosterPerPass (default 0; R136, 2026-12-19: ahMarket 5.7-8.6 ms a tick at 2000 bots with
+// AhMarketBudgetUs 500). The buyer's budget is checked between steps, and one step (one auction) copied the whole bot
+// list (GetAllBots: a FindPlayer and a session check per bot) to examine 8 of them. With 1 the roster is read once per
+// buy pass as guids and a step resolves only the bots it examines (ai::kBuyerExamineCap). The same bots are examined
+// in the same order; a bot logged in during the pass waits for the next pass. It also skips the "nearest npcs" value for
+// a bot 30 yd or more from every loaded auctioneer.
+bool AhMarketRosterPerPassOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("AhMarketRosterPerPass"))
+            if (entry.first == "AiPlayerbot.AhMarketRosterPerPass")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.AhMarketRosterPerPass", "0");
+        bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.AhMarketRosterPerPass = %u", read ? 1u : 0u);
+        return read;
+    }();
+    return on;
+}
+
+// The buy pass's roster (guids), written at the pass start: AhMarketService::Update, host, world thread only.
+std::vector<ObjectGuid>& BuyRoster()
+{
+    // T4: world-thread (AhMarketService::Update from the host update; no bot-turn caller)
+    static std::vector<ObjectGuid> roster;
+    return roster;
+}
+} // namespace
+} // namespace TortoiseBots
 
 namespace TortoiseBots
 {
@@ -518,8 +558,12 @@ bool AhMarketService::BuyAuctionCandidate(AuctionEntry* auction, AuctionHouseObj
     uint32 count = aItem ? aItem->GetCount() : 1;
     if (!count) count = 1;
 
-    std::vector<Player*> bots = BotManager::Instance().GetAllBots();
-    if (bots.empty())
+    bool const rosterPerPass = AhMarketRosterPerPassOn();
+    std::vector<Player*> bots;
+    if (!rosterPerPass)
+        bots = BotManager::Instance().GetAllBots();
+    std::vector<ObjectGuid> const& roster = BuyRoster();
+    if (rosterPerPass ? roster.empty() : bots.empty())
         return false;
 
     // Organic model (issue #405 rework, review 2, NO buyer teleport): bid
@@ -528,7 +572,7 @@ bool AhMarketService::BuyAuctionCandidate(AuctionEntry* auction, AuctionHouseObj
     // finding 6): examine == probe (ai::kBuyerExamineCap ==
     // ai::kBuyerProbeCap), so every touched entry is fully probed and
     // m_buyerScanIndex cycles the whole pool over passes.
-    size_t poolSize = bots.size();
+    size_t poolSize = rosterPerPass ? roster.size() : bots.size();
     size_t start = poolSize ? (m_buyerScanIndex % poolSize) : 0;
     Player* buyer = nullptr;
     ::PlayerbotAI* ai = nullptr;
@@ -537,8 +581,13 @@ bool AhMarketService::BuyAuctionCandidate(AuctionEntry* auction, AuctionHouseObj
     for (size_t offset = 0; offset < poolSize && examined < ai::kBuyerExamineCap && !buyer; ++offset)
     {
         size_t idx = (start + offset) % poolSize;
-        Player* bot = bots[idx];
+        Player* bot = rosterPerPass ? sObjectAccessor.FindPlayer(roster[idx]) : bots[idx];
         ++examined;
+        // The roster is a guid list: a bot that logged out or was reclaimed by a client since the pass started is
+        // skipped (GetAllBots's live-headless filter).
+        if (rosterPerPass && bot && (!bot->GetSession() || !bot->GetSession()->IsHeadless() ||
+                bot->GetSession()->HasNetworkTransport()))
+            continue;
         if (!bot || !IsBotAvailableForMarket(bot))
             continue;
         if (!sRandomBotFacade.IsRandomBot(bot))
@@ -559,6 +608,27 @@ bool AhMarketService::BuyAuctionCandidate(AuctionEntry* auction, AuctionHouseObj
         ::PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot);
         if (!botAi)
             continue;
+        // With AhMarketRosterPerPass: the "nearest npcs" value (a grid search when its cache has run out) only for a
+        // bot within 30 yd of a loaded auctioneer of its map; the others cannot interact with one anyway. Loaded
+        // auctioneers are the overworld ones this service already posts at (EnsurePositionsLoaded).
+        if (rosterPerPass)
+        {
+            bool nearAuctioneer = false;
+            for (AuctioneerPos const& pos : m_auctioneerPositions)
+            {
+                if (pos.mapId != bot->GetMapId())
+                    continue;
+                float const dx = pos.x - bot->GetPositionX();
+                float const dy = pos.y - bot->GetPositionY();
+                if (dx * dx + dy * dy <= 30.0f * 30.0f)
+                {
+                    nearAuctioneer = true;
+                    break;
+                }
+            }
+            if (!nearAuctioneer)
+                continue;
+        }
         Unit* nearby = FindNearbyAuctioneer(bot, botAi);
         if (!nearby || !nearby->IsInWorld())
             continue;
@@ -671,6 +741,13 @@ void AhMarketService::StepPhase()
                 m_scanHouse = m_actionCycle;
                 m_scanCursor = 0;
                 m_phase = Phase::Buy;
+                if (AhMarketRosterPerPassOn())
+                {
+                    std::vector<ObjectGuid>& roster = BuyRoster();
+                    roster.clear();
+                    for (Player* bot : BotManager::Instance().GetAllBots())
+                        roster.push_back(bot->GetObjectGuid());
+                }
             }
             else
             {

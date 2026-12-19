@@ -597,9 +597,14 @@ void ObservabilityEmitter::Initialize()
     // Re-initialization must not leak the previous socket or stale state.
     Shutdown();
 
-    m_enabled = sPlayerbotAIConfig.observability ||
-                sConfig.GetBoolDefault("AiPlayerbot.Observability", true) ||
+    // Either config file turns it off (R136, 2026-12-19: "AiPlayerbot.Observability = 0" in aiplayerbot.conf did not,
+    // as mangosd.conf's absent key read true and was OR'ed in; 17-23 ms a tick at 2000 bots). Both must allow it, as
+    // the dashboard autostart already reads them (DashboardLauncher.cpp). TortoiseBots.Observability stays an opt-in.
+    m_enabled = (sPlayerbotAIConfig.observability && sConfig.GetBoolDefault("AiPlayerbot.Observability", true)) ||
                 sConfig.GetBoolDefault("TortoiseBots.Observability", false);
+    sLog.outString("TortoiseBots: observability emitter %s (AiPlayerbot.Observability: aiplayerbot.conf %u, mangosd.conf %u)",
+        m_enabled ? "on" : "off", sPlayerbotAIConfig.observability ? 1u : 0u,
+        sConfig.GetBoolDefault("AiPlayerbot.Observability", true) ? 1u : 0u);
 
     if (!m_enabled)
         return;
