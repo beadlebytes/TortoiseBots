@@ -48,7 +48,15 @@ static void TestKey()
     CHECK(std::string(T5::RestName(T5::Rest::GroupMaps)) == "groupMaps");
     CHECK(std::string(T5::RestName(T5::Rest::Human)) == "human");
     CHECK(std::string(T5::RestName(T5::Rest::Grids)) == "grids");
-    CHECK(T5::kPreloadYd * 2.0f < 533.3333f); // the 2 x 2 grid bound the 9 preload points rely on
+    // The preload box (coder 2's review): its sample step stays under a grid's side, so no grid it touches is missed.
+    for (float const activation : {0.0f, 100.0f, 250.0f, 400.0f, 533.0f, 900.0f})
+    {
+        float const half = T5::PreloadHalfSide(activation);
+        std::uint32_t const steps = T5::PreloadSteps(half);
+        CHECK(half >= std::max(activation, T5::kPreloadYd) + T5::kGridCellYd);
+        CHECK(2.0f * half / static_cast<float>(steps) < T5::kGridYd);
+    }
+    CHECK(T5::PreloadSteps(T5::PreloadHalfSide(250.0f)) == 2); // 3 x 3 points at the continents' 250 yd
     for (int i = 1; i < static_cast<int>(T5::Rest::Count); ++i)
         CHECK(std::string(T5::RestName(static_cast<T5::Rest>(i))) != "none"); // every why has a name
 }

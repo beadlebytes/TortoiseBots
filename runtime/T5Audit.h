@@ -85,11 +85,29 @@ inline std::uint32_t KeyZone(std::uint64_t key) { return static_cast<std::uint32
 constexpr float kProbeMarginYd = 30.0f;
 constexpr float kCacheMoveYd = 30.0f;
 constexpr std::uint32_t kCacheMs = 60000;
-// W2 (race-hunt 1): object grids within this reach of a due P1/P2 bot are loaded before the phase (Map::LoadGrid on the
-// world thread), at most kPreloadGridsPerPass a pass; a bot whose grids are not all loaded then runs in P3. 250 yd
-// spans at most 2 x 2 grids (533 yd), and the bot's spot plus 8 points on that circle find every one of them.
+// W2 (race-hunt 1): the object grids the core would load around a due P1/P2 bot are loaded before the phase
+// (Map::LoadGrid on the world thread), at most kPreloadGridsPerPass a pass; a bot whose grids are not all loaded then
+// runs in P3. The core loads a square, not a circle (coder 2's review): Player::SetPosition and Player::Update call
+// LoadMapCellsAround(GetGridActivationDistance()), and Cell::CalculateCellArea rounds the box out to whole cells. So
+// the box's half side is the activation distance (at least kPreloadYd, Visibility.Distance.Continents 250) plus a
+// cell plus a turn's move; up to 3 x 3 grids.
 constexpr float kPreloadYd = 250.0f;
 constexpr std::uint32_t kPreloadGridsPerPass = 2;
+constexpr float kGridYd = 533.3333f;          // SIZE_OF_GRIDS
+constexpr float kGridCellYd = kGridYd / 16.0f; // SIZE_OF_GRID_CELL
+constexpr float kPreloadMoveYd = 20.0f;       // how far a turn may move the bot before the core loads around it
+inline float PreloadHalfSide(float activationYd)
+{
+    return std::max(activationYd, kPreloadYd) + kGridCellYd + kPreloadMoveYd;
+}
+// The sample points along one axis: offsets -half + i * 2 half / steps, i = 0..steps. Both edges and steps under a
+// grid's side, so every grid the box touches holds one (the grids split the box's span: an edge grid holds an edge, a
+// middle one is wider than a step).
+inline std::uint32_t PreloadSteps(float half)
+{
+    std::uint32_t const steps = static_cast<std::uint32_t>(std::ceil(2.0f * half / (kGridYd - 1.0f)));
+    return steps ? steps : 1;
+}
 
 struct Interior
 {

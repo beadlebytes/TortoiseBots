@@ -45,7 +45,7 @@ struct SelectedCopy
 std::unordered_map<uint32_t, SelectedCopy>& RaidSet()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
-    T4_WORLD_THREAD_ONLY("ObservedRaids.cpp:47"); // T5-W W2 (race-hunt 9): the thread-role check
+    T4_WORLD_THREAD_ONLY("ObservedRaids.cpp"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32_t, SelectedCopy> set;
     return set;
 }
@@ -54,7 +54,7 @@ std::unordered_map<uint32_t, SelectedCopy>& RaidSet()
 std::unordered_map<uint32_t, BoundFight::LeadAway>& RaidAway()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
-    T4_WORLD_THREAD_ONLY("ObservedRaids.cpp:55"); // T5-W W2 (race-hunt 9): the thread-role check
+    T4_WORLD_THREAD_ONLY("ObservedRaids.cpp"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32_t, BoundFight::LeadAway> away;
     return away;
 }
@@ -112,7 +112,7 @@ struct DetailCache
 std::unordered_map<uint32_t, DetailCache>& DetailCaches()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
-    T4_WORLD_THREAD_ONLY("ObservedRaids.cpp:112"); // T5-W W2 (race-hunt 9): the thread-role check
+    T4_WORLD_THREAD_ONLY("ObservedRaids.cpp"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32_t, DetailCache> caches;
     return caches;
 }

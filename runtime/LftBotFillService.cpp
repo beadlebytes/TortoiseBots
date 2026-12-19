@@ -55,7 +55,7 @@ LftLevelRange const* FindDungeonLevelRange(std::string const& raw)
     if (!range)
     {
         // T4: world-thread (2026-12-18): FindDungeonLevelRange, only from LftBotFillService::Update (host)
-        T4_WORLD_THREAD_ONLY("LftBotFillService.cpp:57"); // T5-W W2 (race-hunt 9): the thread-role check
+        T4_WORLD_THREAD_ONLY("LftBotFillService.cpp"); // T5-W W2 (race-hunt 9): the thread-role check
         static std::set<std::string> loggedUnknown;
         static bool loggedOverflow = false;
         if (loggedUnknown.find(raw) == loggedUnknown.end())

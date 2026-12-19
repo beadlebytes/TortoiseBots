@@ -254,12 +254,16 @@ inline bool DeferToSerialTurn(std::uint32_t guidLow, const char* why)
     do { if (::TortoiseBots::T4::ReportingPhase() && ::TortoiseBots::T4::PhaseBot().tier && \
         (otherGuidLow) != ::TortoiseBots::T4::PhaseBot().guidLow) ::TortoiseBots::T4::ReportUnsafe(site); } while (0)
 // T5-W W2 (race-hunt 9), the thread-role check of a "T4: world-thread" static (T4 rule E: safe only while no bot turn
-// reaches it): reports "world-thread-only static reached in a turn: <file:line>" when a turn under the flag (a dungeon
+// reaches it): reports "world-thread-only static reached in a turn: <file>:<line>" when a turn under the flag (a dungeon
 // turn of T4's phase, or a world turn, observe-only included) reaches it, so a caller moved into a turn shows at once.
-// tools/test_t4_static_rule.py checks every marker carries one. Not at T4Sites, the report path itself.
-#define T4_WORLD_THREAD_ONLY(site) \
+// At ParallelWorldTurns 1 the world turns are serial (observe only): a line there is a caller mode 2 would race, not a
+// race now. tools/test_t4_static_rule.py checks every marker carries one. Not at T4Sites, the report path itself.
+#define T4_STR2(a) #a
+#define T4_STR(a) T4_STR2(a)
+#define T4_WORLD_THREAD_ONLY(file) \
     do { if (::TortoiseBots::T4::ReportingPhase()) \
-        ::TortoiseBots::T4::ReportUnsafe("world-thread-only static reached in a turn: " site); } while (0)
+        ::TortoiseBots::T4::ReportUnsafe("world-thread-only static reached in a turn: " file ":" T4_STR(__LINE__)); } \
+    while (0)
 // Before a function-local static: reports when the first pass through it (its lazy build) is in the phase.
 #define T4_STATIC_INIT(site) \
     static bool const T4_CAT(t4StaticInit_, __LINE__) = ::TortoiseBots::T4::NoteStaticInit(site); \

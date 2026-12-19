@@ -165,7 +165,7 @@ class T4StaticRuleTest(unittest.TestCase):
                     if j < len(lines) and "T4::SiteLog> sites" in lines[j]:
                         continue
                     missing.append("%s:%d" % (path.relative_to(ROOT).as_posix(), i + 1))
-        self.assertEqual([], missing, "'T4: world-thread' markers without T4_WORLD_THREAD_ONLY(\"<file:line>\") on the "
+        self.assertEqual([], missing, "'T4: world-thread' markers without T4_WORLD_THREAD_ONLY(\"<file>\") on the "
                          "next code line:\n" + "\n".join(missing))
 
     def test_no_once_body_takes_the_phase_lock(self):

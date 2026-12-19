@@ -84,7 +84,7 @@ bool AhMarketRosterPerPassOn()
 std::vector<ObjectGuid>& BuyRoster()
 {
     // T4: world-thread (AhMarketService::Update from the host update; no bot-turn caller)
-    T4_WORLD_THREAD_ONLY("AhMarketService.cpp:86"); // T5-W W2 (race-hunt 9): the thread-role check
+    T4_WORLD_THREAD_ONLY("AhMarketService.cpp"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::vector<ObjectGuid> roster;
     return roster;
 }

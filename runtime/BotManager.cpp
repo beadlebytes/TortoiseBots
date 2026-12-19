@@ -277,7 +277,7 @@ static RunAwakePerf s_runAwake;
 static std::unordered_map<uint32_t, TortoiseBots::NearTeleportLoop::State>& NearTeleportLoops()
 {
     // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
-    T4_WORLD_THREAD_ONLY("BotManager.cpp:280"); // T5-W W2 (race-hunt 9): the thread-role check
+    T4_WORLD_THREAD_ONLY("BotManager.cpp"); // T5-W W2 (race-hunt 9): the thread-role check
     static std::unordered_map<uint32_t, TortoiseBots::NearTeleportLoop::State> loops;
     return loops;
 }
@@ -805,6 +805,10 @@ uint32_t ParallelWorldTurnsMode()
     {
         int const v = std::atoi(ReadT4Setting("ParallelWorldTurns", "AiPlayerbot.ParallelWorldTurns", "0").c_str());
         uint32_t const m = static_cast<uint32_t>(std::clamp(v, 0, 2));
+        if (m == 2 && sWorld.getConfig(CONFIG_BOOL_GRID_UNLOAD))
+            sLog.outError("TortoiseBots: ParallelWorldTurns 2 with GridUnload 1: the pre-loaded grids are not marked "
+                "active (Map::LoadGrid), so an idle one may unload in a map update and load again before the next "
+                "phase (churn, not a load in a turn); the pre-load is planned for GridUnload 0");
         if (m == 2)
             sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelWorldTurns: 2 (T5-W parallel, read at load: "
                 "world turns tiered P1/P2/P3 each pass at R %.0f yd (AiPlayerbot.ParallelWorldReach); P1 batches by "
@@ -1031,6 +1035,7 @@ struct T5Perf
     uint64_t parPhases = 0;
     uint64_t parBatches = 0;        // batches run ...
     uint64_t parCut = 0;            // ... and left by the budget (their turns stay due)
+    uint64_t parTurnCut = 0;        // turns of a started batch left by the per-turn budget check (stay due)
     uint64_t parTurns = 0;
     uint64_t parWallUs = 0;
     uint64_t parBusyUs = 0;         // the runners' batch time summed: busy / wall = runners at work on average
@@ -1096,29 +1101,45 @@ uint32_t T5InteriorZone(::Player* bot, Map* map, uint32_t nowMs)
     return cached.zone;
 }
 
+// W2 (coder 2's review): calls f(px, py) at the sample points of the box the core loads around (x, y) on map
+// (T5::PreloadHalfSide, PreloadSteps: one point in every grid the box touches); stops and returns false when f does.
+template <class F>
+bool T5ForGridBox(Map* map, float x, float y, F&& f)
+{
+    float const half = T5::PreloadHalfSide(map->GetGridActivationDistance());
+    uint32_t const steps = T5::PreloadSteps(half);
+    float const step = 2.0f * half / static_cast<float>(steps);
+    for (uint32_t i = 0; i <= steps; ++i)
+        for (uint32_t j = 0; j <= steps; ++j)
+        {
+            float const px = x - half + step * static_cast<float>(i);
+            float const py = y - half + step * static_cast<float>(j);
+            if (MaNGOS::IsValidMapCoord(px, py) && !f(px, py))
+                return false;
+        }
+    return true;
+}
+
 // W2 (race-hunt 1): Map::EnsureGridLoaded takes no lock, and a grid's load also loads its terrain and navmesh tile
 // (Map::EnsureGridCreated -> LoadMapAndVMap -> MMapManager::loadMap: dtNavMesh::addTile, which races another runner's
-// path query). So before the phases every object grid within kPreloadYd of a P1/P2 bot is loaded here, on the world
-// thread, at most kPreloadGridsPerPass a pass; true when all are loaded. At 1 nothing loads: a grid is counted as if
-// it were (s_t5VirtualGrids, kept, as a real load is with GridUnload 0), so the P3 "grids" share matches 2's.
-// A load inside a turn is still reported ("grid load" / "navmesh tile load in its turn (diff)").
+// path query). So before the phases every object grid of the box the core loads around a P1/P2 bot (T5ForGridBox) is
+// loaded here, on the world thread, at most kPreloadGridsPerPass a pass; true when all are loaded. At 1 nothing loads:
+// a grid is counted as if it were (s_t5VirtualGrids, kept, as a real load is with GridUnload 0), so the P3 "grids"
+// share matches 2's. Map::LoadGrid does not mark the grid active or reset its expiry (EnsureGridLoadedAtEnter does):
+// with GridUnload 0 (this server) nothing unloads; with 1 an idle grid may unload in a map update and load again here
+// (the load line warns). A load inside a turn is still reported ("grid load" / "navmesh tile load").
 bool T5EnsureGrids(::Player* bot, Map* map)
 {
     bool const load = ParallelWorldTurnsMode() == 2;
-    float const x = bot->GetPositionX(), y = bot->GetPositionY();
-    static float const kCos[8] = {1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f, 0.0f, 0.70710678f};
-    static float const kSin[8] = {0.0f, 0.70710678f, 1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f};
-    for (int i = -1; i < 8; ++i)
+    return T5ForGridBox(map, bot->GetPositionX(), bot->GetPositionY(), [&](float px, float py)
     {
-        float const px = i < 0 ? x : x + T5::kPreloadYd * kCos[i];
-        float const py = i < 0 ? y : y + T5::kPreloadYd * kSin[i];
-        if (!MaNGOS::IsValidMapCoord(px, py) || map->IsLoaded(px, py))
-            continue;
+        if (map->IsLoaded(px, py))
+            return true;
         GridPair const grid = MaNGOS::ComputeGridPair(px, py);
         uint64_t const key = (static_cast<uint64_t>(map->GetId()) << 32) |
             (static_cast<uint64_t>(grid.x_coord & 0xFFFFu) << 16) | (grid.y_coord & 0xFFFFu);
         if (!load && s_t5VirtualGrids.count(key))
-            continue;
+            return true;
         if (!s_t5PreloadLeft)
             return false;
         --s_t5PreloadLeft;
@@ -1126,13 +1147,13 @@ bool T5EnsureGrids(::Player* bot, Map* map)
         if (!load)
         {
             s_t5VirtualGrids.insert(key);
-            continue;
+            return true;
         }
         uint64_t const startUs = TortoiseBots::HostPerf::NowUs();
         map->LoadGrid(Cell(MaNGOS::ComputeCellPair(px, py)));
         s_t5Perf.preloadUs += TortoiseBots::HostPerf::NowUs() - startUs;
-    }
-    return true;
+        return true;
+    });
 }
 
 struct T5Turn
@@ -1203,10 +1224,11 @@ T5Turn T5Classify(::Player* bot, PlayerbotAI* ai, uint32_t nowMs)
                 if (tier == T5::Tier::P1 && T5InteriorZone(master, map, nowMs) != zone)
                     tier = T5::Tier::P2;
             }
-    if (!T5EnsureGrids(bot, map))
-        return rest(T5::Rest::Grids);
+    // The serial ask first (coder 2's review): a bot going to P3 anyway spends none of the pass's pre-loads.
     if (T4TakeSerialAsk(bot->GetGUIDLow()))
         return rest(T5::Rest::SerialAsk);
+    if (!T5EnsureGrids(bot, map))
+        return rest(T5::Rest::Grids);
     turn.tier = tier;
     turn.key = T5::PackKey(tier, mapId, instanceId, zone);
     return turn;
@@ -1466,7 +1488,9 @@ bool AllowTeleport(::Player* player, uint32_t mapId, float x, float y)
         Map* const map = player->FindMap();
         if (bot->tier == static_cast<uint8_t>(Tier::P1) && dx * dx + dy * dy > reach * reach)
             why = "teleport near past R";
-        else if (!map || !MaNGOS::IsValidMapCoord(x, y) || !map->IsLoaded(x, y))
+        // The core loads its whole box around the destination (SetPosition: LoadMapCellsAround), not just its grid.
+        else if (!map || !MaNGOS::IsValidMapCoord(x, y) ||
+                 !T5ForGridBox(map, x, y, [map](float px, float py) { return map->IsLoaded(px, py); }))
             why = "teleport near to an unloaded grid";
     }
     return !why || !T4::DeferToSerialTurn(bot->guidLow, why);
@@ -3955,7 +3979,7 @@ struct LioState
 bool& LioOff()
 {
     // T4: world-thread
-    T4_WORLD_THREAD_ONLY("BotManager.cpp:3957"); // T5-W W2 (race-hunt 9): the thread-role check
+    T4_WORLD_THREAD_ONLY("BotManager.cpp"); // T5-W W2 (race-hunt 9): the thread-role check
     static bool off = false;
     return off;
 }
@@ -3963,7 +3987,7 @@ bool& LioOff()
 LioState& Lio()
 {
     // T4: world-thread (OnWorldUpdate, RemoveBot's serial path, the pool pass)
-    T4_WORLD_THREAD_ONLY("BotManager.cpp:3964"); // T5-W W2 (race-hunt 9): the thread-role check
+    T4_WORLD_THREAD_ONLY("BotManager.cpp"); // T5-W W2 (race-hunt 9): the thread-role check
     static LioState state;
     return state;
 }
@@ -4958,7 +4982,7 @@ void BotManager::UpdateBots(uint32_t diff)
     // K-2 (AiPlayerbot.CellSleep): this pass's own-cell sleepers and why far sleeping bots stayed awake; the minute
     // line reports the last full pass. Turned off at run time: one pass clears every pool bot's flag.
     // T4: world-thread (the pool pass)
-    T4_WORLD_THREAD_ONLY("BotManager.cpp:4958"); // T5-W W2 (race-hunt 9): the thread-role check
+    T4_WORLD_THREAD_ONLY("BotManager.cpp"); // T5-W W2 (race-hunt 9): the thread-role check
     static uint32_t s_cellSleepLineMs = 0;
     static bool s_cellSleepWasOn = false;
     static uint32_t s_cellSleepLast[6] = {};
@@ -5639,8 +5663,9 @@ void BotManager::UpdateBots(uint32_t diff)
         // loaded, and which of the grids within 250 yd (its own and 8 points) are loaded.
         bool taxiBefore = false;
         uint32_t tilesBefore = 0;
-        float gridPx[9] = {}, gridPy[9] = {};
-        bool gridLoaded[9] = {};
+        // The box's grids not loaded before the turn (T5ForGridBox; at most 16 kept: after the pre-load, none).
+        float gridPx[16] = {}, gridPy[16] = {};
+        int gridsUnloaded = 0;
         Map* const mapBefore = t5Turn ? before->FindMap() : nullptr;
         if (t5Turn)
         {
@@ -5650,15 +5675,17 @@ void BotManager::UpdateBots(uint32_t diff)
             inPhase.y = before->GetPositionY();
             taxiBefore = before->IsTaxiFlying();
             tilesBefore = MMAP::MMapFactory::createOrGetMMapManager()->getLoadedTilesCount();
-            static float const kCos[8] = {1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f, 0.0f, 0.70710678f};
-            static float const kSin[8] = {0.0f, 0.70710678f, 1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f};
-            for (int i = 0; i < 9; ++i)
-            {
-                gridPx[i] = i == 0 ? inPhase.x : inPhase.x + 250.0f * kCos[i - 1];
-                gridPy[i] = i == 0 ? inPhase.y : inPhase.y + 250.0f * kSin[i - 1];
-                gridLoaded[i] = !mapBefore || !MaNGOS::IsValidMapCoord(gridPx[i], gridPy[i]) ||
-                    mapBefore->IsLoaded(gridPx[i], gridPy[i]);
-            }
+            if (mapBefore)
+                T5ForGridBox(mapBefore, inPhase.x, inPhase.y, [&](float px, float py)
+                {
+                    if (!mapBefore->IsLoaded(px, py) && gridsUnloaded < 16)
+                    {
+                        gridPx[gridsUnloaded] = px;
+                        gridPy[gridsUnloaded] = py;
+                        ++gridsUnloaded;
+                    }
+                    return true;
+                });
         }
         T4::PhaseScope phase(inPhase, t5Turn && !inPool); // observe-only for a world turn off the pool (W1)
         updateOneBot(turn.guidLow);
@@ -5667,11 +5694,13 @@ void BotManager::UpdateBots(uint32_t diff)
         ::Player* const after = sObjectAccessor.FindPlayerNotInWorld(guid);
         if (t5Turn && after && mapBefore)
         {
-            // Nothing else loads grids or tiles while bot turns run: sMapMgr.Update has waited for every map thread
+            // Nothing but bot turns loads grids or tiles while they run: sMapMgr.Update has waited for every map thread
             // (MapManager.cpp continents.wait) and World::Update for its async tasks before the scripts' OnUpdate,
-            // and the think pool never loads terrain (ThinkPool.h). So a change across the turn is the turn's.
+            // and the think pool never loads terrain (ThinkPool.h). Serially a change across the turn is the turn's.
+            // In a parallel phase (inPool) the tile count is process-wide and P1 batches of one Map run at once, so a
+            // tile or grid load may be another runner's: those lines say "(phase-wide diff)" (coder 2's review).
             // The last action is looked up only when a diff fires (wow's review: no per-turn cost for the line).
-            auto report = [&](char const* what)
+            auto report = [&](char const* what, bool shared)
             {
                 std::string action = "-";
                 if (::PlayerbotAI* const afterAi = PlayerbotAIStorage::Instance().GetAI(after))
@@ -5681,27 +5710,29 @@ void BotManager::UpdateBots(uint32_t diff)
                         if (!last.empty())
                             action = last;
                     }
-                T4::ReportUnsafe((std::string(what) + " in its turn (diff), last action " + action).c_str());
+                T4::ReportUnsafe((std::string(what) + (shared && inPool ?
+                    " during its turn (phase-wide diff: maybe another runner's), last action " :
+                    " in its turn (diff), last action ") + action).c_str());
             };
             if (MMAP::MMapFactory::createOrGetMMapManager()->getLoadedTilesCount() > tilesBefore)
-                report("navmesh tile load");
+                report("navmesh tile load", true);
             // The far teleport is also T4's "far teleport in its turn (diff)" line; this one names the action.
             if (!after->IsInWorld() || after->IsBeingTeleportedFar() || after->FindMap() != mapBefore)
             {
                 if (after->IsInWorld() || after->IsBeingTeleportedFar())
-                    report("far teleport");
+                    report("far teleport", false);
             }
             else
             {
                 float const dx = after->GetPositionX() - inPhase.x, dy = after->GetPositionY() - inPhase.y;
                 if (after->IsBeingTeleportedNear() || dx * dx + dy * dy > 30.0f * 30.0f)
-                    report("near teleport");
+                    report("near teleport", false);
                 if (!taxiBefore && after->IsTaxiFlying())
-                    report("taxi");
-                for (int i = 0; i < 9; ++i)
-                    if (!gridLoaded[i] && mapBefore->IsLoaded(gridPx[i], gridPy[i]))
+                    report("taxi", false);
+                for (int i = 0; i < gridsUnloaded; ++i)
+                    if (mapBefore->IsLoaded(gridPx[i], gridPy[i]))
                     {
-                        report("grid load");
+                        report("grid load", true);
                         break;
                     }
             }
@@ -5718,14 +5749,16 @@ void BotManager::UpdateBots(uint32_t diff)
                 T4::ReportUnsafe("group write in its turn (diff)");
         }
         if (m_bots.size() != bots)
-            T4::ReportUnsafe("m_bots insert/erase in its turn (diff)");
+            T4::ReportUnsafe(inPool ? "m_bots insert/erase during a world turn (phase-wide diff)" :
+                "m_bots insert/erase in its turn (diff)");
         std::size_t removalsAfter = 0;
         {
             std::lock_guard<std::mutex> removalGuard(s_t4RemovalLock);
             removalsAfter = m_pendingBotRemovals.size();
         }
         if (removalsAfter != removals)
-            T4::ReportUnsafe("bot removal queued in its turn (diff)");
+            T4::ReportUnsafe(inPool ? "bot removal queued during a world turn (phase-wide diff)" :
+                "bot removal queued in its turn (diff)");
     };
     std::vector<char> t4Served; // the turns served this pass, when a phase serves turns out of queue order
     bool const servedTrack = t4On || t5Par;
@@ -5954,9 +5987,11 @@ void BotManager::UpdateBots(uint32_t diff)
     // T5-W W2 (ParallelWorldTurns 2): the P1 world batches (one per Map and zone), then the P2 batches (one per Map),
     // each tier one parallel phase on the pool and this thread, after T4's dungeon phase. A batch keeps its turns' order;
     // two P1 batches are different zones, each bot's reach inside its own (T5Classify); the two P2 batches are the two
-    // continents (separate Map objects). As in T4, a batch starts only while the pass is under budget, a bot with a
-    // teleport to acknowledge is left to the serial loop, and the stats are noted on the world thread after the phase,
-    // T5.0's world accounting (serveTurn's) included.
+    // continents (separate Map objects). A batch starts only while the pass is under budget, and (coder 2's review: a P2
+    // batch is a whole continent) a runner checks the budget before every turn too and leaves the rest of its batch due
+    // (par turnCut=). A P2 batch is not split: its bots' reach crosses zones, so at most 2 runners work in P2. A bot with
+    // a teleport to acknowledge is left to the serial loop, and the stats are noted on the world thread after the
+    // phase, T5.0's world accounting (serveTurn's) included.
     if (t5Par)
         for (T5::Tier const tier : {T5::Tier::P1, T5::Tier::P2})
         {
@@ -5994,14 +6029,22 @@ void BotManager::UpdateBots(uint32_t diff)
             unsigned const runners = pool.Runners();
             std::vector<std::vector<WorldPhaseTurn>> phaseTurns(runners); // one slot per runner, written by it only
             std::vector<uint64_t> busyUs(runners, 0);
+            std::vector<uint64_t> turnCut(runners, 0); // turns left due by the per-turn budget check
             uint64_t const phaseStartUs = nowUs();
             uint64_t const phaseLockStartUs = T4::PhaseLockWaitUs().load(std::memory_order_relaxed);
             std::size_t const ran = pool.Run(batches.size(),
                 [&](unsigned slot, std::size_t batch)
                 {
                     uint64_t const batchStartUs = nowUs();
-                    for (std::size_t const index : batches[batch])
+                    std::vector<std::size_t> const& batchTurns = batches[batch];
+                    for (std::size_t at = 0; at < batchTurns.size(); ++at)
                     {
+                        if (at && budgetActive && nowUs() - turnsStartUs >= budgetUs)
+                        {
+                            turnCut[slot] += batchTurns.size() - at;
+                            break;
+                        }
+                        std::size_t const index = batchTurns[at];
                         DueTurn const& due = m_dueTurns[index];
                         auto const found = m_bots.find(due.guidLow);
                         ::Player* const player = found == m_bots.end() ? nullptr :
@@ -6057,7 +6100,11 @@ void BotManager::UpdateBots(uint32_t diff)
             s_t5Perf.parCut += batches.size() - ran;
             for (uint64_t const us : busyUs)
                 s_t5Perf.parBusyUs += us;
-            if (ran < batches.size())
+            uint64_t cutTurns = 0;
+            for (uint64_t const cut : turnCut)
+                cutTurns += cut;
+            s_t5Perf.parTurnCut += cutTurns;
+            if (ran < batches.size() || cutTurns)
                 budgetHit = true;
         }
     for (std::size_t i = 0; i < m_dueTurns.size() && !budgetHit; ++i)
@@ -6186,7 +6233,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     "runners=%u served=%llu maxBatchUs=%llu maxBatchMap=%u maxBatchZone=%u p3=[%s] wouldAsk=[%s] "
                     "reachP99=%u reachP999=%u reachMax=%.0f writes=%llu beyondR=%llu wouldPreloadGrids=%u "
                     "reprobes=%llu probes=%llu probeUs=%llu R=%.0f auditUs=%llu unsafeSites=%u unsafeHits=%llu "
-                    "mode=%u preloads=%llu preloadUs=%llu par=[phases=%llu batches=%llu cut=%llu turns=%llu wallUs=%llu "
+                    "mode=%u preloads=%llu preloadUs=%llu par=[phases=%llu batches=%llu cut=%llu turnCut=%llu turns=%llu wallUs=%llu "
                     "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu",
                     static_cast<unsigned long long>(p.passes), static_cast<unsigned long long>(total),
                     pct(p.sum.p1), pct(p.sum.p2), pct(p.sum.p3),
@@ -6206,6 +6253,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     static_cast<unsigned long long>(unsafeHits), t5Mode, static_cast<unsigned long long>(p.preloads),
                     static_cast<unsigned long long>(p.preloadUs), static_cast<unsigned long long>(p.parPhases),
                     static_cast<unsigned long long>(p.parBatches), static_cast<unsigned long long>(p.parCut),
+                    static_cast<unsigned long long>(p.parTurnCut),
                     static_cast<unsigned long long>(p.parTurns), static_cast<unsigned long long>(p.parWallUs),
                     static_cast<unsigned long long>(p.parBusyUs),
                     p.parWallUs ? static_cast<double>(p.parBusyUs) / static_cast<double>(p.parWallUs) : 0.0,
