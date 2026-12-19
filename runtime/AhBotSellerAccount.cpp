@@ -6,6 +6,7 @@
 #include "runtime/policy/provision/BotAppearancePolicy.h"
 #include "../ai/playerbot/PlayerbotAIConfig.h"
 #include "../host/ModuleLog.h"
+#include "CharDbOffTick.h"
 
 #include "AccountMgr.h"
 #include "Database/DBCStores.h"
@@ -240,6 +241,16 @@ void AhBotSellerAccount::EnsureLoadedLocked() const
 
 void AhBotSellerAccount::Update(uint32_t diff)
 {
+    // The repair's synchronous character-DB queries run on the world tick: their time, logged (a MyISAM lock wait
+    // shows here first: the 542 s freeze of 2026-12-18).
+    auto runRepairTimed = [this]()
+    {
+        uint64_t const startMs = CharDbNowMs();
+        RunRepairCheck();
+        uint64_t const tookMs = CharDbNowMs() - startMs;
+        TB_LOG_BASIC("TortoiseBots: AhBot seller repair took %llu ms on the world tick (ready %s; CharDbOffTick %d)",
+            static_cast<unsigned long long>(tookMs), IsReady() ? "yes" : "no", CharDbOffTickOn() ? 1 : 0);
+    };
     if (sWorld.IsShutdowning())
         return;
 
@@ -275,7 +286,7 @@ void AhBotSellerAccount::Update(uint32_t diff)
                 m_knownSellerAccounts.insert(resolvedId);
             }
             m_passwordRotatedThisRun = true;
-            RunRepairCheck();
+            runRepairTimed();
             return;
         }
         if (m_pendingElapsedMs >= kPendingAccountTimeoutMs)
@@ -300,6 +311,10 @@ void AhBotSellerAccount::Update(uint32_t diff)
 
     if (m_initialCheckDone)
     {
+        // AiPlayerbot.CharDbOffTick: once the sellers are ready, no more repair queries on the world tick (the seller
+        // account's characters change only through this code; a failed repair still retries until ready).
+        if (CharDbOffTickOn() && IsReady())
+            return;
         m_repairElapsedMs += diff;
         uint32_t intervalSec = std::max<uint32_t>(10, sPlayerbotAIConfig.ahBotSellerRepairIntervalSeconds);
         if (!ai::IsSellerRepairDue(true, m_repairElapsedMs, intervalSec))
@@ -308,8 +323,9 @@ void AhBotSellerAccount::Update(uint32_t diff)
 
     m_repairElapsedMs = 0;
     m_initialCheckDone = true;
-    RunRepairCheck();
+    runRepairTimed();
 }
+
 
 bool AhBotSellerAccount::CreateSellerCharacter(uint32_t accountId, uint8_t factionIndex, uint32_t& outGuid)
 {
