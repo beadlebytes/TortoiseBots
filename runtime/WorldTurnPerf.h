@@ -48,8 +48,11 @@ struct Window
     std::map<uint32_t, uint32_t> mapTurns;   // map id -> turns
     std::map<uint32_t, uint32_t> bandTurns;  // key (map, band) -> turns
     uint32_t evenTurns = 0;                  // turns in even bands (the core's step 0), the rest are odd
+    // T5.2's revised key (planner): the Map object, the core's continent part (MapManager GetContinentInstanceId):
+    // (map id << 32 | instance id) -> turns.
+    std::map<uint64_t, uint32_t> mapObjTurns;
 
-    void AddTurn(uint32_t key, uint32_t turnUs, uint32_t lateMs)
+    void AddTurn(uint32_t key, uint32_t turnUs, uint32_t lateMs, uint32_t instanceId = 0)
     {
         if (!key)
             return;
@@ -60,6 +63,7 @@ struct Window
         lateMsMax = std::max(lateMsMax, lateMs);
         ++mapTurns[KeyMap(key)];
         ++bandTurns[key];
+        ++mapObjTurns[(static_cast<uint64_t>(KeyMap(key)) << 32) | instanceId];
         if (KeyBand(key) % 2 == 0)
             ++evenTurns;
     }
@@ -100,6 +104,22 @@ struct Window
         {
             line += (first ? "" : ",") + std::to_string(KeyMap(bands[i].first)) + "/" +
                 std::to_string(KeyBand(bands[i].first)) + ":" + std::to_string(bands[i].second);
+            first = false;
+        }
+        if (first)
+            line += "-";
+        // The Map objects (T5.2's key): how many, the busiest one's share, and the busiest (map/instance:turns).
+        std::vector<std::pair<uint64_t, uint32_t>> objs(mapObjTurns.begin(), mapObjTurns.end());
+        std::sort(objs.begin(), objs.end(), [](auto const& a, auto const& b)
+            { return a.second != b.second ? a.second > b.second : a.first < b.first; });
+        uint32_t const objMax = objs.empty() ? 0 : objs.front().second;
+        line += " mapObjCount=" + std::to_string(objs.size()) + " mapObjMaxPct=" +
+            std::to_string(turns ? objMax * 100 / turns : 0u) + " mapObjs=";
+        first = true;
+        for (std::size_t i = 0; i < objs.size() && i < topBands; ++i)
+        {
+            line += (first ? "" : ",") + std::to_string(objs[i].first >> 32) + "/" +
+                std::to_string(objs[i].first & 0xFFFFFFFFu) + ":" + std::to_string(objs[i].second);
             first = false;
         }
         if (first)

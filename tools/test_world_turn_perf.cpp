@@ -43,8 +43,8 @@ static void TestWindow()
     Window w;
     w.AddTurn(0, 999, 999); // not a world turn
     CHECKC(w.turns == 0);
-    w.AddTurn(PackKey(0, 4), 100, 10);
-    w.AddTurn(PackKey(0, 4), 300, 30);
+    w.AddTurn(PackKey(0, 4), 100, 10, 2);
+    w.AddTurn(PackKey(0, 4), 300, 30, 2);
     w.AddTurn(PackKey(1, 7), 200, 50);
     w.botPasses = 30;
     std::string const line = w.Line(10, 6000);
@@ -53,10 +53,11 @@ static void TestWindow()
     CHECKC(line.find("turnLateAvgMs=30 turnLateMaxMs=50 bands=2 bandMaxPct=66 evenTurns=2 oddTurns=1") !=
         std::string::npos);
     CHECKC(line.find(" maps=0:2,1:1 topBands=0/4:2,1/7:1") != std::string::npos);
+    CHECKC(line.find(" mapObjCount=2 mapObjMaxPct=66 mapObjs=0/2:2,1/0:1") != std::string::npos);
     w.Reset();
     std::string const empty = w.Line(0, 0);
     CHECKC(empty.find("turns=0 usPerTurn=0") != std::string::npos);
-    CHECKC(empty.find(" maps=- topBands=-") != std::string::npos);
+    CHECKC(empty.find(" maps=- topBands=- mapObjCount=0 mapObjMaxPct=0 mapObjs=-") != std::string::npos);
 }
 
 int main()

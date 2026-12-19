@@ -3440,6 +3440,7 @@ void BotManager::UpdateBots(uint32_t diff)
         // pass (Map::UpdateActiveCellsCallback's maths, WorldTurnPerf.h).
         // ComputeCellPair's y_coord is the row the core bands by (its CellPair takes the world x there).
         uint32_t worldKey = 0;
+        uint32_t worldInstance = 0;
         if (BotPerfWorldOn() && poolBot && poolBot->IsInWorld())
         {
             Map* const worldMap = poolBot->FindMap();
@@ -3449,6 +3450,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 worldKey = TortoiseBots::WorldTurnPerf::PackKey(worldMap->GetId(),
                     TortoiseBots::WorldTurnPerf::MtCellsBand(cell.y_coord,
                         sWorld.getConfig(CONFIG_UINT32_MTCELLS_SAFEDISTANCE), SIZE_OF_GRID_CELL));
+                worldInstance = worldMap->GetInstanceId(); // the continent part (MapManager GetContinentInstanceId)
                 ++s_worldPerf.botPasses;
             }
         }
@@ -3482,6 +3484,7 @@ void BotManager::UpdateBots(uint32_t diff)
             bool const nearNow = BotNearRealPlayer(poolBot, nearSq);
             m_dueTurns.push_back({guidLow, entry.turnDueMs, situation, nearYd > 0.0f && nearNow, nearNow, instanceKey});
             m_dueTurns.back().worldKey = worldKey;
+            m_dueTurns.back().worldInstance = worldInstance;
             if (t4On)
             {
                 m_dueTurns.back().t4Key = T4BatchKey(poolBot, poolAi);
@@ -3647,7 +3650,7 @@ void BotManager::UpdateBots(uint32_t diff)
             else if (lateMs >= kRunFirstStarveMs)
                 ++s_runFirstPerf.starvedServed;
         }
-        s_worldPerf.AddTurn(turn.worldKey, turnUs, lateMs); // T5.0: 0 (not a world turn, or off) adds nothing
+        s_worldPerf.AddTurn(turn.worldKey, turnUs, lateMs, turn.worldInstance); // T5.0: 0 (not a world turn, or off) adds nothing
         if (turn.instanceKey)
         {
             // BOTINST: this turn's whole cost, on the dungeon copy's account.
