@@ -37,6 +37,8 @@
 #include "TravelHostileTown.h"
 #include "../ai/playerbot/TravelNode.h"
 #include "Cadence.h"
+#include "../ai/playerbot/RunTuningConfig.h"
+#include <cstring>
 #include "HostPerf.h"
 #include "CombatQueuePerf.h"
 #include "TurnKind.h"
@@ -4530,6 +4532,23 @@ void BotManager::UpdateBots(uint32_t diff)
         }
         // LOD: the bot's distance band for its cadence floor (Cadence.h); the floors are 0 unless CadenceMid/FarMs are set.
         uint8_t const lodBand = CadenceBandOf(poolBot, mnearSq);
+        // LOD ring wake (planner 2026-12-19): SetCadenceBand's near wake resets only the AI's own delay; a turn the
+        // scheduler holds for later under a mid/far floor would still wait the floor out in view. On the far/mid ->
+        // near edge, with the bot's LOD floors on (CadenceMidMs/FarMs, its run's or the conf's), the turn is due now.
+        bool ringPromote = false;
+        if (poolAi && poolBot && lodBand == TortoiseBots::Cadence::BandNear && !TurnIsDue(turnNowMs, entry.turnDueMs))
+        {
+            char const* const before = poolAi->CadenceBandName();
+            if (before && (!std::strcmp(before, "mid") || !std::strcmp(before, "far")))
+            {
+                TortoiseBots::RunTuning const tuning = TortoiseBots::RunTuningFor(poolBot->GetObjectGuid().GetRawValue());
+                if (tuning.cadMidMs || tuning.cadFarMs)
+                {
+                    entry.turnDueMs = turnNowMs;
+                    ringPromote = true;
+                }
+            }
+        }
         if (poolAi)
             poolAi->SetCadenceBand(lodBand);
         // M-near: the real player this bot is near (in its zone), and the once-a-second count of near bots by kind.
@@ -4541,6 +4560,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 s_nearPerf.RingEntry(mnearPlayer);
             else
                 ring.first->second.scan = s_mnearScan;
+            if (ringPromote)
+                s_nearPerf.RingPromote(mnearPlayer);
         }
         else if (nearPerfOn)
             s_mnearSinceMs.erase(guidLow);

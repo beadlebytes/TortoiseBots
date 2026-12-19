@@ -27,7 +27,7 @@ int main()
     {
         std::printf("%s\n", lines[0].c_str());
         CHECK(lines[0] == "MNEAR player=Jeff map=0 zone=12 nearYd=250 bots=2.0 active=50% turnsPerS=2.0 "
-                          "usPerTurn=500 lateAvgMs=10 lateMaxMs=90 late=fromEntry ringEntries=0 carried=0");
+                          "usPerTurn=500 lateAvgMs=10 lateMaxMs=90 late=fromEntry ringEntries=0 carried=0 ringPromote=0");
     }
     // A player with turns but no sample says nothing.
     Window x;
@@ -50,7 +50,9 @@ int main()
     z.RingEntry(0); // not near: nothing
     z.AddTurn(9, 100, 100, true);
     z.AddTurn(9, 100, 20);
-    CHECK(z.Lines(60000, 250)[0].find("lateAvgMs=60 lateMaxMs=100 late=fromEntry ringEntries=1 carried=1") != std::string::npos);
+    z.RingPromote(9);
+    z.RingPromote(0); // not near: nothing
+    CHECK(z.Lines(60000, 250)[0].find("lateAvgMs=60 lateMaxMs=100 late=fromEntry ringEntries=1 carried=1 ringPromote=1") != std::string::npos);
     w.Reset();
     CHECK(w.players.empty());
     std::printf(failures ? "FAILED %d\n" : "ok\n", failures);

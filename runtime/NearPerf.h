@@ -3,7 +3,7 @@
 // matter and far bots should be cheap). Measurement only, AiPlayerbot.BotPerfNear (default 0).
 // Once a minute, one line per real (network) player:
 //   "MNEAR player=<name> map=<id> zone=<id> nearYd=<yd> bots=<avg> active=<pct> turnsPerS=<n.n> usPerTurn=<us>
-//    lateAvgMs=<ms> lateMaxMs=<ms> late=fromEntry ringEntries=<n> carried=<n>"
+//    lateAvgMs=<ms> lateMaxMs=<ms> late=fromEntry ringEntries=<n> carried=<n> ringPromote=<n>"
 // bots= the average count of pool bots within nearYd of the player AND in its zone, sampled once a second;
 // active= their share whose turn kind is not idle (TurnKinds::StateOf != StateIdle: combat, run, busy, other);
 // turnsPerS, usPerTurn, late*: the turns those bots took in the window (a bot near two players counts for the first).
@@ -39,6 +39,7 @@ struct PlayerStats
     uint32_t lateMsMax = 0;
     uint32_t ringEntries = 0;
     uint32_t carried = 0;
+    uint32_t ringPromote = 0; // LOD ring wake: turns made due at the far/mid -> near edge (cadence floors on)
 };
 
 // The near lateness of a turn due at dueMs, served at nowMs, for a bot in the ring since ringSinceMs (wrap-safe).
@@ -69,6 +70,11 @@ struct Window
         ++p.botSamples;
         if (active)
             ++p.activeSamples;
+    }
+    void RingPromote(uint32_t player)
+    {
+        if (player)
+            ++players[player].ringPromote;
     }
     void RingEntry(uint32_t player)
     {
@@ -102,10 +108,11 @@ struct Window
             char buf[384];
             std::snprintf(buf, sizeof(buf),
                 "MNEAR player=%s map=%u zone=%u nearYd=%u bots=%.1f active=%u%% turnsPerS=%.1f usPerTurn=%u "
-                "lateAvgMs=%u lateMaxMs=%u late=fromEntry ringEntries=%u carried=%u",
+                "lateAvgMs=%u lateMaxMs=%u late=fromEntry ringEntries=%u carried=%u ringPromote=%u",
                 p.name.c_str(), p.mapId, p.zone, nearYd, bots, active, perS,
                 p.turns ? static_cast<uint32_t>(p.turnUs / p.turns) : 0u,
-                p.turns ? static_cast<uint32_t>(p.lateMsSum / p.turns) : 0u, p.lateMsMax, p.ringEntries, p.carried);
+                p.turns ? static_cast<uint32_t>(p.lateMsSum / p.turns) : 0u, p.lateMsMax, p.ringEntries, p.carried,
+                p.ringPromote);
             out.push_back(buf);
         }
         return out;
