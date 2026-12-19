@@ -1747,6 +1747,67 @@ void BotManager::SweepAbandonedInstanceBots(uint32_t diff)
     }
 }
 
+namespace {
+// AiPlayerbot.ReapEmptyGroups (default 0): free the groups the module's own RemoveMember calls left empty (see
+// SweepEmptyGroups). Read like the pool switches (FindConfigEntries, else sConfig), again each sweep.
+bool ReapEmptyGroupsOn()
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("ReapEmptyGroups"))
+        if (entry.first == "AiPlayerbot.ReapEmptyGroups")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.ReapEmptyGroups", "0");
+    return !value.empty() && std::atoi(value.c_str()) != 0;
+}
+}
+
+// Groups left empty (WOW Desktop's lens, 2026-12-18). Group::RemoveMember at 2 members or fewer disbands the group,
+// and the core's callers then take it out of the group map and delete it (Player::RemoveFromGroup). The module's
+// direct RemoveMember calls (about 15 sites: Commander, Party, BotLfgService, HireLifecycle, HireProvisionService,
+// ReleaseSpiritAction) skip that step, so each such group stays in sObjectMgr's map with no members until restart.
+// Counted once a minute here, on the world thread after the turns. A group in the map always has members from
+// Group::Create on (GroupHandler, LFG and LFT add it only after Create), so 0 members means disbanded. With
+// AiPlayerbot.ReapEmptyGroups = 1 the empty ones are freed the core's way (RemoveGroup, then delete). A
+// battleground's raid groups are left alone: their BattleGround owns them.
+void BotManager::SweepEmptyGroups(uint32_t diff)
+{
+    m_emptyGroupSweepElapsedMs += diff;
+    if (m_emptyGroupSweepElapsedMs < 60000)
+        return;
+    m_emptyGroupSweepElapsedMs = 0;
+    if (T4::InParallelBotPhase())
+        return;
+
+    std::vector<Group*> empty;
+    uint32 total = 0;
+    for (auto it = sObjectMgr.GetGroupMapBegin(); it != sObjectMgr.GetGroupMapEnd(); ++it)
+    {
+        ++total;
+        Group* group = it->second;
+        if (group && group->GetMembersCount() == 0 && !group->isBGGroup())
+            empty.push_back(group);
+    }
+    if (empty.empty())
+        return;
+
+    std::string ids;
+    for (size_t i = 0; i < empty.size() && i < 8; ++i)
+        ids += (i ? " " : "") + std::to_string(empty[i]->GetId());
+    bool const reap = ReapEmptyGroupsOn();
+    sLog.outString("TortoiseBots: empty groups: %u of %u in the group map have no members (disbanded, never freed; "
+        "ids %s%s)%s", uint32(empty.size()), total, ids.c_str(), empty.size() > 8 ? " ..." : "",
+        reap ? ", freed now (ReapEmptyGroups)" : "");
+    if (!reap)
+        return;
+
+    for (Group* group : empty)
+    {
+        sObjectMgr.RemoveGroup(group);
+        delete group;
+    }
+}
+
 void BotManager::SweepOrphanedBotGroups(uint32_t diff)
 {
     m_orphanedGroupSweepElapsedMs += diff;
@@ -4287,6 +4348,7 @@ void BotManager::OnWorldUpdate(uint32_t diff)
     SweepStrandedBots(diff);
     SweepAbandonedInstanceBots(diff);
     SweepOrphanedBotGroups(diff);
+    SweepEmptyGroups(diff);
     // Guild public notes queued by map threads (package 7): Guild state is
     // only touched here, on the world thread.
     DrainPublicNoteQueue();
