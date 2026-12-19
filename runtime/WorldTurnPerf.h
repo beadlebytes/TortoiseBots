@@ -133,7 +133,7 @@ struct Window
 // A world bot is "interior" at R when 8 compass points at R yd all read its zone (an unloaded point: not known). Turns
 // are put on the zone the last sample read for the bot. The expected parallel factor: interior turns / the largest
 // zone's interior turns. And three kinds of event from inside a world bot turn (InWorldTurn, the world thread):
-// creature kills by a bot, casts that add a creature or a game object to the Map (Map::Add's proxy: the core has no
+// creature kills by a bot (any thread, on a continent: WorldBotKillCount), casts that add a creature or a game object to the Map (Map::Add's proxy: the core has no
 // add hook without Eluna), and teleports (far, near past 533 yd, taxi).
 
 constexpr float kInteriorNearYd = 250.0f;

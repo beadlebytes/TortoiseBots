@@ -3812,7 +3812,7 @@ void BotManager::UpdateBots(uint32_t diff)
         if (s_zoneSampleMs)
         {
             WorldTurnEvents& events = WorldTurnEventCounts();
-            s_zoneWindow.kills = events.kills;
+            s_zoneWindow.kills = WorldBotKillCount().exchange(0, std::memory_order_relaxed);
             s_zoneWindow.addCreature = events.addCreature;
             s_zoneWindow.addObject = events.addObject;
             s_zoneWindow.tpFar = events.tpFar;
@@ -3820,6 +3820,8 @@ void BotManager::UpdateBots(uint32_t diff)
             TB_LOG_BASIC("TortoiseBots: %s", s_zoneWindow.Line().c_str());
         }
         WorldTurnEventCounts() = WorldTurnEvents();
+        if (!s_zoneSampleMs)
+            WorldBotKillCount().store(0, std::memory_order_relaxed);
         s_zoneWindow.StartSample();
         s_zoneSampleMs = turnNowMs ? turnNowMs : 1;
     }

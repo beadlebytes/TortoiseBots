@@ -6,15 +6,18 @@
 #include "Player.h"
 #include "Creature.h"
 #include "Spell.h"
+#include "Map.h"
+#include "WorldSession.h"
 #include "../runtime/WorldTurnPerf.h"
 #include "../runtime/BotManager.h"
+
+#include <atomic>
 
 namespace TortoiseBots {
 
 // The window's event counts, written by the hooks on the world thread; BotManager reads and resets them with the line.
 struct WorldTurnEvents
 {
-    uint32_t kills = 0;
     uint32_t addCreature = 0;
     uint32_t addObject = 0;
     uint32_t tpFar = 0;
@@ -27,7 +30,16 @@ inline WorldTurnEvents& WorldTurnEventCounts()
     return events;
 }
 
-// Creature deaths whose killer is a bot (or a bot's pet), inside a world bot turn.
+// Creature deaths on a continent whose killer is a bot (or a bot's pet). Not gated on InWorldTurn: a melee swing or a
+// spell's damage lands in the Map update (map 0 and 1 on their own threads), never inside the bot's turn, so the
+// gated count read 0 (R136: kills=0 with 726 loots and 173 deaths in the window, analyst 2026-12-19). Hence an atomic,
+// and a bot is a player whose session is headless (WorldSession::IsHeadless: no registry read off the world thread).
+inline std::atomic<uint32_t>& WorldBotKillCount()
+{
+    static std::atomic<uint32_t> kills{0};
+    return kills;
+}
+
 class WorldTurnKillAdapter final : public UnitScript
 {
 public:
@@ -35,11 +47,15 @@ public:
 
     void OnUnitDeath(Unit* unit, Unit* killer) override
     {
-        if (!WorldTurnPerf::InWorldTurn() || !unit || !killer || !unit->ToCreature())
+        if (!unit || !killer || !unit->ToCreature())
+            return;
+        Map* const map = unit->FindMap();
+        if (!map || !map->IsContinent())
             return;
         Player* const owner = killer->GetCharmerOrOwnerPlayerOrPlayerItself();
-        if (owner && BotManager::Instance().IsBot(owner->GetObjectGuid()))
-            ++WorldTurnEventCounts().kills;
+        WorldSession const* const session = owner ? owner->GetSession() : nullptr;
+        if (session && session->IsHeadless())
+            WorldBotKillCount().fetch_add(1, std::memory_order_relaxed);
     }
 };
 
