@@ -121,9 +121,9 @@ namespace TortoiseBots {
 uint32_t NameThreadForDumps(const char* name);
 
 // TravelHostileTown.h: AiPlayerbot.TravelAvoidHostileTown, read once.
-bool TravelHostileTown::On()
+uint32_t TravelHostileTown::Mode()
 {
-    static bool const on = []()  // T4: read-only (magic static)
+    static uint32_t const mode = []()  // T4: read-only (magic static)
     {
         std::string value;
         for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelAvoidHostileTown"))
@@ -131,9 +131,28 @@ bool TravelHostileTown::On()
                 value = entry.second;
         if (value.empty())
             value = sConfig.GetStringDefault("AiPlayerbot.TravelAvoidHostileTown", "0");
-        bool const v = std::atoi(value.c_str()) != 0;
+        int const v = std::atoi(value.c_str());
+        uint32_t const m = v >= 2 ? 2u : v == 1 ? 1u : 0u;
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TravelAvoidHostileTown: %u (H-2: travel and rpg picks refuse "
-            "guarded hostile towns, neutral ones included)", v ? 1u : 0u);
+            "guarded towns: 1 enemy faction, 2 also neutral)", m);
+        return m;
+    }();
+    return mode;
+}
+
+bool TravelHostileTown::BruiserByReputation()
+{
+    static bool const on = []()  // T4: read-only (magic static)
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("BruiserByReputation"))
+            if (entry.first == "AiPlayerbot.BruiserByReputation")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.BruiserByReputation", "0");
+        bool const v = std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.BruiserByReputation: %u (H-2: neutral-town bruisers count "
+            "only against bots Hostile with the town)", v ? 1u : 0u);
         return v;
     }();
     return on;
@@ -4745,7 +4764,8 @@ void BotManager::UpdateBots(uint32_t diff)
             uint32_t const travel = counts.travel.exchange(0, std::memory_order_relaxed);
             uint32_t const neutral = counts.neutral.exchange(0, std::memory_order_relaxed);
             uint32_t const rpg = counts.rpg.exchange(0, std::memory_order_relaxed);
-            TB_LOG_BASIC("TortoiseBots: travel hostile-town refused travel=%u (neutral=%u of them) rpg=%u", travel, neutral, rpg);
+            TB_LOG_BASIC("TortoiseBots: travel hostile-town refused travel=%u (neutral=%u of them) rpg=%u mode=%u", travel,
+                neutral, rpg, TortoiseBots::TravelHostileTown::Mode());
         }
     }
     // Director phase 0: the census every LivingCensusLogMinutes, all bots in the world (pool, owned, hired) and the
