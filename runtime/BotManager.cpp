@@ -1,6 +1,7 @@
 #include "../ai/playerbot/GroupMembers.h"
 #include "BotManager.h"
 #include "OwnerCache.h"
+#include "../ai/playerbot/policy/rpg/GroupHygienePolicy.h"
 #include "AbandonedInstancePolicy.h"
 #include "BotActivityLease.h"
 #include "BotGuidKey.h"
@@ -413,6 +414,7 @@ struct T4AuditPerf
     uint64_t masterPending = 0; // of those, turns that would change the bot's master (T4::MasterChangePending)
     uint64_t lifeState = 0;     // of those, a dead or ghost bot, or one asked to resurrect (T4s S-a)
     uint64_t commands = 0;      // of those, a bot with chat commands queued (T4s S-a 2)
+    uint64_t mayLeave = 0;      // of those, a grouped bot free to leave its group on its own (T4s S-a 4)
     uint32_t lineMs = 0;
 };
 T4AuditPerf s_t4Perf;
@@ -474,6 +476,19 @@ bool T4LifeStatePending(::Player* bot)
     return !bot->IsAlive() || bot->IsRessurectRequested();
 }
 
+// T4s S-a 4 (R135 23:32:37, Mathan, map 36 instance 915: "group write in its turn (diff)" with ClearBotMaster and
+// ReleaseMaster in the same turn). A grouped bot that is not hired, not in a commanded or run-kept group and not on a
+// dungeon crew's lease may leave the group on its own: LeaveFarAwayAction (and the "master left the party" roll, the
+// same gate, ai::FarAwayLeaveAllowed) runs HandleGroupDisbandOpcode and clears its durable master in its turn. That is
+// a bot whose run was released (the driver's STOPNOW teardown, a capacity step-down's unbind, a first-wave cut) while
+// it is still in the copy. It runs serially until it is out of the group; a bound run's bots never match.
+bool T4MayLeaveGroup(::Player* bot)
+{
+    return bot->GetGroup() && ::ai::FarAwayLeaveAllowed(
+        HireLifecycle::Instance().IsHired(bot->GetObjectGuid()), BotCommands::KeepsRunGroup(bot),
+        BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) == BotActivity::Dungeon);
+}
+
 uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
 {
     if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsTaxiFlying() || bot->GetTransport())
@@ -488,6 +503,8 @@ uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
         return 0;
     Map* const map = bot->FindMap();
     if (!map || !map->IsDungeon())
+        return 0;
+    if (T4MayLeaveGroup(bot))
         return 0;
     uint32_t const mapId = map->GetId();
     uint32_t const instanceId = map->GetInstanceId();
@@ -3773,6 +3790,9 @@ void BotManager::UpdateBots(uint32_t diff)
                         ++s_t4Perf.lifeState;
                     if (poolAi && poolAi->QueuedChatCommandCount())
                         ++s_t4Perf.commands;
+                    if (poolBot && poolBot->IsInWorld() && poolBot->FindMap() && poolBot->FindMap()->IsDungeon() &&
+                        T4MayLeaveGroup(poolBot))
+                        ++s_t4Perf.mayLeave;
                 }
             }
             // Asked only with the switch on: one group lookup (RunSlotOf) per due bot.
@@ -4135,13 +4155,14 @@ void BotManager::UpdateBots(uint32_t diff)
             }
             if (s_t4Perf.lineMs)
                 sLog.outString("TortoiseBots: T4 audit: %llu eligible turns in %llu instance batches, %llu due pool turns "
-                    "not eligible (masterPending=%llu, lifeState=%llu, commands=%llu); %u unsafe sites, %llu hits; %llu ledger writes in phase "
+                    "not eligible (masterPending=%llu, lifeState=%llu, commands=%llu, mayLeave=%llu); %u unsafe sites, %llu hits; %llu ledger writes in phase "
                     "(since start)",
                     static_cast<unsigned long long>(s_t4Perf.turns.load()), static_cast<unsigned long long>(s_t4Perf.batches),
                     static_cast<unsigned long long>(s_t4Perf.ineligible),
                     static_cast<unsigned long long>(s_t4Perf.masterPending),
                     static_cast<unsigned long long>(s_t4Perf.lifeState),
-                    static_cast<unsigned long long>(s_t4Perf.commands), static_cast<uint32_t>(sites),
+                    static_cast<unsigned long long>(s_t4Perf.commands),
+                    static_cast<unsigned long long>(s_t4Perf.mayLeave), static_cast<uint32_t>(sites),
                     static_cast<unsigned long long>(hits),
                     static_cast<unsigned long long>(T4::LedgerWritesInPhase().load(std::memory_order_relaxed)));
             s_t4Perf.lineMs = lineNowMs ? lineNowMs : 1;
