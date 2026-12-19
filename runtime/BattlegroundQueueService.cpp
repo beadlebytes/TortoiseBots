@@ -1,4 +1,5 @@
 #include "BattlegroundQueueService.h"
+#include "runtime/T4ParallelAudit.h"
 #include "runtime/policy/pvp/AutonomousBgPolicy.h"
 #include "runtime/policy/pvp/HumanBgDemandPolicy.h"
 #include "BotActivityLease.h"
@@ -582,6 +583,12 @@ void BattlegroundQueueService::PruneOwnedQueueSet()
 bool BattlegroundQueueService::TryQueue(::Player* bot, uint32 queueTypeValue)
 {
     if (!IsEligible(bot) || queueTypeValue >= MAX_BATTLEGROUND_QUEUE_TYPES)
+        return false;
+
+    // W2b (planner): the join writes the global BG queue (HandleBattlemasterJoinOpcode). Its callers are this service's
+    // Update (the world thread, outside any bot turn), so this is a backstop: a world turn that ever reaches it asks a
+    // serial turn (mode 2: not queued now, the next interval retries) or counts the would-ask (mode 1).
+    if (TortoiseBots::T4::PhaseBot().tier && TortoiseBots::T4::DeferToSerialTurn(bot->GetGUIDLow(), "bg queue join"))
         return false;
 
     BattleGroundQueueTypeId queueType = BattleGroundQueueTypeId(queueTypeValue);

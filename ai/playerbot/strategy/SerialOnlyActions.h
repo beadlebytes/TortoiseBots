@@ -64,11 +64,12 @@ inline char const* const* Names(std::size_t& count)
 // action waits for the bot's serial turn, so the teleport is never refused half way. Dungeon turns are unchanged.
 // W2b (coder 2's review): "bg status" (HandleBattleFieldPortOpcode) and "bg leave" / "bg free" (the leave and port
 // opcodes) change the global battleground queue and the bot's BG state before the TeleportTo the gate may refuse: a bot
-// out of the queue, its BG id set, never arriving. Same rule: the whole action waits for the serial turn.
+// out of the queue, its BG id set, never arriving. Same rule: the whole action waits for the serial turn. "bg status
+// check" (HandleBattlefieldStatusOpcode) reads that queue (planner: serial-only until a trace shows it is read-only).
 inline char const* FindWorldTurn(std::string const& name)
 {
     static char const* const names[] = {"release", "auto release", "find corpse", "spirit healer",
-        "bg status", "bg leave", "bg free"};
+        "bg status", "bg leave", "bg free", "bg status check"};
     for (char const* const listed : names)
         if (name == listed)
             return listed;
