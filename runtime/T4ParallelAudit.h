@@ -198,7 +198,8 @@ void RequestSerialTurn(std::uint32_t guidLow, const char* why);
 void NoteWouldAsk(const char* why);
 // A player another turn may own: a different map or copy (as ReportOtherMap), or in a P1 world turn a player beyond
 // the turn's reach from the bot (another batch's ground).
-void ReportOtherPlayer(const char* site, std::uint32_t mapId, std::uint32_t instanceId, float x, float y);
+void ReportOtherPlayer(const char* site, std::uint32_t guidLow, std::uint32_t mapId, std::uint32_t instanceId, float x,
+    float y);
 
 // A deferral site (a world-thread step in a turn): true = the serial turn is asked, skip the step (the parallel
 // phase); false = do it here. An observe-only turn counts the ask it would make and returns false.
@@ -235,7 +236,7 @@ inline bool DeferToSerialTurn(std::uint32_t guidLow, const char* why)
 // that player's own runner changes it without the phase lock, so a lock here would not make the read safe.
 #define T4_GUARD_PLAYER(site, player) \
     do { if (::TortoiseBots::T4::ReportingPhase() && (player)) \
-        ::TortoiseBots::T4::ReportOtherPlayer(site, (player)->GetMapId(), (player)->GetInstanceId(), \
+        ::TortoiseBots::T4::ReportOtherPlayer(site, (player)->GetGUIDLow(), (player)->GetMapId(), (player)->GetInstanceId(), \
             (player)->GetPositionX(), (player)->GetPositionY()); } while (0)
 // T4.2: a shared mutator a turn can reach (T4.0b's list): reported like T4_GUARD, and in the phase it holds the one
 // process-wide phase lock to the end of the enclosing scope, so two runners never write the same registry at once.

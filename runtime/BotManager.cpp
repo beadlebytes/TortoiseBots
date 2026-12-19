@@ -1161,6 +1161,7 @@ struct T5Turn
     T5::Tier tier = T5::Tier::None;
     uint64_t key = 0;
     T5::Rest rest = T5::Rest::None;
+    std::vector<uint32_t> related; // W2b: a P1/P2 bot's group members and master (guid lows), for ReportOtherPlayer
 };
 
 // A due bot's tier (T5Audit.h): None off the continents; P3 with its why (T4BatchKey's rules, then the group and master
@@ -1231,6 +1232,14 @@ T5Turn T5Classify(::Player* bot, PlayerbotAI* ai, uint32_t nowMs)
         return rest(T5::Rest::Grids);
     turn.tier = tier;
     turn.key = T5::PackKey(tier, mapId, instanceId, zone);
+    if (Group* const group = bot->GetGroup())
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+            if (slot.guid.GetCounter() != bot->GetGUIDLow())
+                turn.related.push_back(slot.guid.GetCounter());
+    if (ai)
+        if (::Player* const master = ai->GetMaster())
+            if (master != bot)
+                turn.related.push_back(master->GetGUIDLow());
     return turn;
 }
 } // namespace
@@ -1329,6 +1338,15 @@ void BotManager::ParkBot(ObjectGuid guid)
     NoteParkEvent();
 }
 
+// W2b (planner, from coder 2's triage of "player GuidPosition::GetPlayer (beyond R)"): this pass's P1/P2 batch keys by
+// bot, and each P1/P2 bot's group members and master. Written by the pool scan (world thread) before the phases and
+// only read in them.
+std::unordered_map<uint32_t, uint64_t> s_t5PassKey;                   // T4: world-thread writes, read-only in the phase
+std::unordered_map<uint32_t, std::vector<uint32_t>> s_t5PassRelated; // T4: world-thread writes, read-only in the phase
+// The world turn's own batch key and AI (the runner's thread; runTurn sets them before the turn and clears them after).
+thread_local uint64_t t_turnKey = 0;
+thread_local PlayerbotAI* t_turnAi = nullptr;
+
 namespace T4 {
 void ReportUnsafe(const char* site)
 {
@@ -1374,12 +1392,19 @@ void ReportOtherMap(const char* site, uint32_t mapId, uint32_t instanceId)
     ReportUnsafe(site);
 }
 
-void ReportOtherPlayer(const char* site, uint32_t mapId, uint32_t instanceId, float x, float y)
+void ReportOtherPlayer(const char* site, uint32_t guidLow, uint32_t mapId, uint32_t instanceId, float x, float y)
 {
     BotInPhase const& bot = PhaseBot();
+    // W2b: a world turn's line names its last executed action ("<site> last=<action>"), as refusedBy does.
+    auto named = [&](std::string line)
+    {
+        if (bot.tier && t_turnAi)
+            line += " last=" + t_turnAi->LastActionName();
+        return line;
+    };
     if (mapId != bot.mapId || instanceId != bot.instanceId)
     {
-        ReportUnsafe(site);
+        ReportUnsafe(named(site ? site : "?").c_str());
         return;
     }
     // T5-W W1: in a P1 turn a player beyond R from the bot stands on another batch's ground.
@@ -1387,8 +1412,20 @@ void ReportOtherPlayer(const char* site, uint32_t mapId, uint32_t instanceId, fl
         return;
     float const dx = x - bot.x, dy = y - bot.y;
     float const reach = ParallelWorldReach();
-    if (dx * dx + dy * dy > reach * reach)
-        ReportUnsafe((std::string(site ? site : "?") + " (beyond R)").c_str());
+    if (dx * dx + dy * dy <= reach * reach)
+        return;
+    // W2b: unless it runs in this turn's batch (its key this pass is the turn's), or is the bot's group member or
+    // master (T5Classify keeps those with the bot): what remains is a reach into another batch.
+    if (guidLow == bot.guidLow)
+        return;
+    auto const key = s_t5PassKey.find(guidLow);
+    if (key != s_t5PassKey.end() && t_turnKey && key->second == t_turnKey)
+        return;
+    auto const related = s_t5PassRelated.find(bot.guidLow);
+    if (related != s_t5PassRelated.end() &&
+        std::find(related->second.begin(), related->second.end(), guidLow) != related->second.end())
+        return;
+    ReportUnsafe(named(std::string(site ? site : "?") + " (beyond R)").c_str());
 }
 
 bool NoteStaticInit(const char* site)
@@ -5091,6 +5128,8 @@ void BotManager::UpdateBots(uint32_t diff)
         s_zoneSampleMs = turnNowMs ? turnNowMs : 1;
     }
     m_dueTurns.clear();
+    s_t5PassKey.clear(); // W2b: this pass's batch keys (filled with the tiers below)
+    s_t5PassRelated.clear();
     // K-2 (AiPlayerbot.CellSleep): this pass's own-cell sleepers and why far sleeping bots stayed awake; the minute
     // line reports the last full pass. Turned off at run time: one pass clears every pool bot's flag.
     // T4: world-thread (the pool pass)
@@ -5370,10 +5409,16 @@ void BotManager::UpdateBots(uint32_t diff)
             if (t5On)
             {
                 uint64_t const classifyStartUs = TortoiseBots::HostPerf::NowUs();
-                T5Turn const t5 = T5Classify(poolBot, poolAi, turnNowMs);
+                T5Turn t5 = T5Classify(poolBot, poolAi, turnNowMs);
                 s_t5AuditUs += TortoiseBots::HostPerf::NowUs() - classifyStartUs;
                 m_dueTurns.back().t5Tier = static_cast<uint8_t>(t5.tier);
                 m_dueTurns.back().t5Key = t5.key;
+                if (t5.key)
+                {
+                    s_t5PassKey[guidLow] = t5.key;
+                    if (!t5.related.empty())
+                        s_t5PassRelated[guidLow] = std::move(t5.related);
+                }
                 if (t5.tier == T5::Tier::P3)
                     ++s_t5Perf.rest[static_cast<std::size_t>(t5.rest)];
             }
@@ -5803,8 +5848,12 @@ void BotManager::UpdateBots(uint32_t diff)
         T5::t_turnTeleport = 0;
         T5::t_turnTeleportAck = false;
         T5::TurnTileState() = 0;
+        t_turnKey = t5Turn ? turn.t5Key : 0;
+        t_turnAi = t5Turn ? PlayerbotAIStorage::Instance().GetAI(before) : nullptr;
         updateOneBot(turn.guidLow);
         T5::TurnTileState() = 0; // the runner's next work (or the world thread's serial rest) starts clean
+        t_turnKey = 0;
+        t_turnAi = nullptr;
         if (t4Turn)
             ++s_t4Perf.turns; // an atomic; a world turn's count is noteTurn's (world thread)
         ::Player* const after = sObjectAccessor.FindPlayerNotInWorld(guid);
