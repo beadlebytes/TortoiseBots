@@ -8,8 +8,20 @@
 #include "Log.h"
 #include "../host/ModuleLog.h"
 
+#include <mutex>
+#include <shared_mutex>
+#include <utility>
+#include <vector>
+
 namespace TortoiseBots
 {
+
+// T4.2 (Jeff via WOW Desktop: the biggest scaling brake): every bot turn reads its lease (PlayerbotAI.cpp:3613), and
+// the readers took T4_SERIAL, the whole phase's lock. The lease map has its own reader-writer lock now: readers take
+// it shared and no phase lock; writers keep their T4_GUARD_SERIAL (phase lock first, then this one, unique). No
+// lock is held across EvictService (a service's eviction reaches core and its hooks), and no reader nests another
+// reader (a shared_mutex is not recursive): each reader locks once.
+static std::shared_mutex s_leaseLock;
 
 BotActivityLeaseManager& BotActivityLeaseManager::Instance()
 {
@@ -26,43 +38,45 @@ bool BotActivityLeaseManager::TryAcquire(uint32_t guidLow, BotActivity activity,
     if (activity == BotActivity::PlayerMaster)
         return false;
 
-    auto it = m_leases.find(guidLow);
-    if (it == m_leases.end())
     {
-        m_leases.emplace(guidLow, ActivityLease{activity, m_elapsedMs, maxDurationMs});
-        return true;
-    }
+        std::unique_lock<std::shared_mutex> write(s_leaseLock);
+        auto it = m_leases.find(guidLow);
+        if (it == m_leases.end())
+        {
+            m_leases.emplace(guidLow, ActivityLease{activity, m_elapsedMs, maxDurationMs});
+            return true;
+        }
 
-    BotActivity current = it->second.activity;
-    if (current == BotActivity::Idle)
-    {
+        BotActivity current = it->second.activity;
+        if (current == BotActivity::Idle)
+        {
+            it->second = ActivityLease{activity, m_elapsedMs, maxDurationMs};
+            return true;
+        }
+        if (current == activity)
+        {
+            // Idempotent re-grant: extend duration.
+            it->second.acquiredTick = m_elapsedMs;
+            it->second.maxDurationMs = maxDurationMs;
+            return true;
+        }
+        if (current == BotActivity::PlayerMaster)
+            return false;
+        // Trading / LftQueued / BgQueued are mutually exclusive.
+        if (current != BotActivity::Grinding)
+            return false;
+        // Grinding is soft: structured background work preempts it.
         it->second = ActivityLease{activity, m_elapsedMs, maxDurationMs};
-        return true;
     }
-    if (current == activity)
-    {
-        // Idempotent re-grant: extend duration.
-        it->second.acquiredTick = m_elapsedMs;
-        it->second.maxDurationMs = maxDurationMs;
-        return true;
-    }
-    if (current == BotActivity::PlayerMaster)
-        return false;
-    // Grinding is soft: structured background work preempts it.
-    if (current == BotActivity::Grinding)
-    {
-        EvictService(guidLow, current);
-        it->second = ActivityLease{activity, m_elapsedMs, maxDurationMs};
-        return true;
-    }
-    // Trading / LftQueued / BgQueued are mutually exclusive.
-    return false;
+    EvictService(guidLow, BotActivity::Grinding); // outside the lock (a no-op for Grinding today)
+    return true;
 }
 
 void BotActivityLeaseManager::Release(uint32_t guidLow, BotActivity expectedActivity,
     BotActivity restoreActivity)
 {
     T4_GUARD_SERIAL("call BotActivityLeaseManager::Release");
+    std::unique_lock<std::shared_mutex> write(s_leaseLock);
     auto it = m_leases.find(guidLow);
     if (it == m_leases.end() || it->second.activity != expectedActivity)
         return;
@@ -78,16 +92,25 @@ void BotActivityLeaseManager::ClaimForMaster(uint32_t guidLow)
     T4_GUARD_SERIAL("call BotActivityLeaseManager::ClaimForMaster");
     if (!guidLow)
         return;
-    auto it = m_leases.find(guidLow);
-    if (it != m_leases.end() && it->second.activity != BotActivity::Idle &&
-        it->second.activity != BotActivity::PlayerMaster)
-        EvictService(guidLow, it->second.activity);
-    m_leases[guidLow] = ActivityLease{BotActivity::PlayerMaster, m_elapsedMs, 0};
+    BotActivity evicted = BotActivity::Idle;
+    {
+        std::unique_lock<std::shared_mutex> write(s_leaseLock);
+        auto it = m_leases.find(guidLow);
+        if (it != m_leases.end() && it->second.activity != BotActivity::Idle &&
+            it->second.activity != BotActivity::PlayerMaster)
+            evicted = it->second.activity;
+        m_leases[guidLow] = ActivityLease{BotActivity::PlayerMaster, m_elapsedMs, 0};
+    }
+    // Outside the lock; the service's cleanup now runs just after the master claim is recorded (no service's
+    // OnLeaseEvicted reads the lease).
+    if (evicted != BotActivity::Idle)
+        EvictService(guidLow, evicted);
 }
 
 void BotActivityLeaseManager::ReleaseMaster(uint32_t guidLow)
 {
     T4_GUARD_SERIAL("call BotActivityLeaseManager::ReleaseMaster");
+    std::unique_lock<std::shared_mutex> write(s_leaseLock);
     auto it = m_leases.find(guidLow);
     if (it != m_leases.end() && it->second.activity == BotActivity::PlayerMaster)
         m_leases.erase(it);
@@ -95,7 +118,7 @@ void BotActivityLeaseManager::ReleaseMaster(uint32_t guidLow)
 
 BotActivity BotActivityLeaseManager::GetActivity(uint32_t guidLow) const
 {
-    T4_SERIAL();
+    std::shared_lock<std::shared_mutex> read(s_leaseLock);
     auto it = m_leases.find(guidLow);
     if (it == m_leases.end())
         return BotActivity::Idle;
@@ -104,20 +127,18 @@ BotActivity BotActivityLeaseManager::GetActivity(uint32_t guidLow) const
 
 bool BotActivityLeaseManager::IsIdle(uint32_t guidLow) const
 {
-    T4_SERIAL();
     return GetActivity(guidLow) == BotActivity::Idle;
 }
 
 bool BotActivityLeaseManager::IsAvailableForBackground(uint32_t guidLow) const
 {
-    T4_SERIAL();
     BotActivity activity = GetActivity(guidLow);
     return activity == BotActivity::Idle || activity == BotActivity::Grinding;
 }
 
 uint32_t BotActivityLeaseManager::GetRemainingMs(uint32_t guidLow) const
 {
-    T4_SERIAL();
+    std::shared_lock<std::shared_mutex> read(s_leaseLock);
     auto it = m_leases.find(guidLow);
     if (it == m_leases.end() || !it->second.maxDurationMs)
         return 0;
@@ -130,7 +151,7 @@ uint32_t BotActivityLeaseManager::GetRemainingMs(uint32_t guidLow) const
 void BotActivityLeaseManager::GetActivityCounts(uint32_t& grinding, uint32_t& trading,
     uint32_t& lft, uint32_t& bg, uint32_t& master) const
 {
-    T4_SERIAL();
+    std::shared_lock<std::shared_mutex> read(s_leaseLock);
     grinding = trading = lft = bg = master = 0;
     for (auto const& kv : m_leases)
     {
@@ -149,7 +170,7 @@ void BotActivityLeaseManager::GetActivityCounts(uint32_t& grinding, uint32_t& tr
 
 std::vector<ActivityLeaseInfo> BotActivityLeaseManager::GetActiveLeases() const
 {
-    T4_SERIAL();
+    std::shared_lock<std::shared_mutex> read(s_leaseLock);
     std::vector<ActivityLeaseInfo> leases;
     leases.reserve(m_leases.size());
     for (auto const& kv : m_leases)
@@ -159,31 +180,36 @@ std::vector<ActivityLeaseInfo> BotActivityLeaseManager::GetActiveLeases() const
 
 void BotActivityLeaseManager::Update(uint32_t diff)
 {
-    m_elapsedMs += diff;
-    for (auto it = m_leases.begin(); it != m_leases.end(); )
+    // The expired leases are erased under the lock, and their services evicted after it (no lock across a service;
+    // before, the eviction ran first and the erase second, in the same tick).
+    std::vector<std::pair<uint32_t, BotActivity>> expired;
     {
-        if (!it->second.maxDurationMs ||
-            (m_elapsedMs - it->second.acquiredTick) <= it->second.maxDurationMs)
+        std::unique_lock<std::shared_mutex> write(s_leaseLock);
+        m_elapsedMs += diff;
+        for (auto it = m_leases.begin(); it != m_leases.end(); )
         {
-            ++it;
-            continue;
+            if (!it->second.maxDurationMs ||
+                (m_elapsedMs - it->second.acquiredTick) <= it->second.maxDurationMs)
+            {
+                ++it;
+                continue;
+            }
+            // #404: an expiry is routine protection (a Trading trip that outran its lease), not an
+            // operator event, so TB_LOG_DEBUG is enough.
+            TB_LOG_DEBUG("TortoiseBots: activity lease %s for bot %u expired after %u ms, evicting",
+                BotActivityName(it->second.activity), it->first, it->second.maxDurationMs);
+            expired.emplace_back(it->first, it->second.activity);
+            it = m_leases.erase(it);
         }
-        uint32_t guidLow = it->first;
-        BotActivity activity = it->second.activity;
-        // #404: an expiry is routine protection (a Trading trip that outran its lease), not an
-        // operator event - this fired as outError ~30x per measurement. Evictions clear stale
-        // state and the eviction hooks re-arm the owning service, so TB_LOG_DEBUG is enough.
-        TB_LOG_DEBUG("TortoiseBots: activity lease %s for bot %u expired after %u ms, evicting",
-            BotActivityName(activity), guidLow, it->second.maxDurationMs);
-        // Evict first so the owning service cancels native queue/teleport
-        // state, then drop the lease back to Idle.
-        EvictService(guidLow, activity);
-        it = m_leases.erase(it);
     }
+    // Evicting cancels the owning service's native queue/teleport state; the lease is already back to Idle.
+    for (auto const& lease : expired)
+        EvictService(lease.first, lease.second);
 }
 
 void BotActivityLeaseManager::Clear()
 {
+    std::unique_lock<std::shared_mutex> write(s_leaseLock);
     m_leases.clear();
     m_elapsedMs = 0;
 }
