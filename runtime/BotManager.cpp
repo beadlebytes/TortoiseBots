@@ -1,5 +1,6 @@
 #include "../ai/playerbot/GroupMembers.h"
 #include "BotManager.h"
+#include "OwnerCache.h"
 #include "AbandonedInstancePolicy.h"
 #include "BotActivityLease.h"
 #include "BotGuidKey.h"
@@ -1988,6 +1989,13 @@ void BotManager::OnPlayerLogin(::Player* player)
 
     auto it = m_bots.find(player->GetObjectGuid().GetCounter());
     ::WorldSession* session = player->GetSession();
+    if (it != m_bots.end())
+    {
+        // The owner cache (OwnerCache.h): the bot's own row, read here on the world thread so its turns in the
+        // parallel phase answer IsBotOwnerOrGm without a DB read.
+        OwnedCharacter owned;
+        GetOwnedCharacter(player->GetObjectGuid(), owned);
+    }
     if (!session || session->HasNetworkTransport())
     {
         if (it != m_bots.end())
@@ -2384,6 +2392,8 @@ void BotManager::OnPlayerLogout(::Player* player)
         it->second.aiAdapter->Shutdown();
     if (it != m_bots.end())
         it->second.record.syncedInWorld = false;
+    // The owner cache: read again at the next login (an owner change while offline is seen then).
+    OwnerCache::Forget(player->GetObjectGuid().GetCounter());
     sRandomBotFacade.MarkNativePlayersDirty();
 }
 
@@ -2662,6 +2672,86 @@ bool BotManager::AddBotWithMaster(uint32_t accountId, ::ObjectGuid guid, ::Objec
     return true;
 }
 
+namespace
+{
+// The owner cache (OwnerCache.h). rows: character guid low -> its owner row, or nullopt for "no row" (cached too, so
+// a bot nobody owns is answered in the phase). Every find, insert and erase under `lock` (a leaf lock: the DB read
+// and RequestSerialTurn run outside it).
+struct OwnerCacheState
+{
+    std::mutex lock;
+    std::unordered_map<uint32_t, std::optional<OwnedCharacter>> rows;
+    uint32_t phaseHits = 0;
+    uint32_t phaseMisses = 0;
+    uint32_t lineMs = 0;
+};
+
+OwnerCacheState& Owners()
+{
+    static OwnerCacheState state; // T4: locked: a struct, its map under state.lock
+    return state;
+}
+
+bool QueryOwnedCharacter(uint32_t characterGuidLow, OwnedCharacter& result)
+{
+    std::unique_ptr<QueryResult> query(CharacterDatabase.PQuery(
+        "SELECT `owner_account_id`, `character_account_id`, `character_guid`, `master_guid` "
+        "FROM `tortoise_bots_owned_character` WHERE `character_guid` = '%u' LIMIT 1",
+        characterGuidLow));
+    if (!query)
+        return false;
+
+    Field* fields = query->Fetch();
+    result.ownerAccountId = fields[0].GetUInt32();
+    result.characterAccountId = fields[1].GetUInt32();
+    result.characterGuid = ::ObjectGuid(HIGHGUID_PLAYER, fields[2].GetUInt32());
+    result.masterGuid = ::ObjectGuid(HIGHGUID_PLAYER, fields[3].GetUInt32());
+    return true;
+}
+
+// World thread, from OnWorldUpdate: the minute's line, only when the phase read the cache.
+void NoteOwnerCacheMinute(uint32_t diff)
+{
+    OwnerCacheState& cache = Owners();
+    std::lock_guard<std::mutex> guard(cache.lock);
+    cache.lineMs += diff;
+    if (cache.lineMs < 60000)
+        return;
+    cache.lineMs = 0;
+    if (cache.phaseHits || cache.phaseMisses)
+        TB_LOG_BASIC("TortoiseBots: owner cache: %u phase hits, %u misses (serial turn asked) in the last minute "
+            "(%u characters cached)", cache.phaseHits, cache.phaseMisses, static_cast<uint32_t>(cache.rows.size()));
+    cache.phaseHits = 0;
+    cache.phaseMisses = 0;
+}
+} // namespace
+
+namespace OwnerCache
+{
+bool LookupWouldDefer(uint32_t characterGuidLow)
+{
+    if (!T4::InParallelBotPhase())
+        return false;
+    OwnerCacheState& cache = Owners();
+    {
+        std::lock_guard<std::mutex> guard(cache.lock);
+        if (cache.rows.count(characterGuidLow))
+            return false;
+        ++cache.phaseMisses;
+    }
+    if (uint32_t const guidLow = T4::PhaseBot().guidLow)
+        T4::RequestSerialTurn(guidLow, "owner lookup");
+    return true;
+}
+
+void Forget(uint32_t characterGuidLow)
+{
+    OwnerCacheState& cache = Owners();
+    std::lock_guard<std::mutex> guard(cache.lock);
+    cache.rows.erase(characterGuidLow);
+}
+} // namespace OwnerCache
+
 bool BotManager::RegisterOwnedCharacter(uint32_t ownerAccountId, uint32_t characterAccountId,
     ::ObjectGuid characterGuid, ::ObjectGuid masterGuid)
 {
@@ -2686,24 +2776,53 @@ bool BotManager::RegisterOwnedCharacter(uint32_t ownerAccountId, uint32_t charac
 
     if (BotRecord* record = FindBot(characterGuid))
         record->ownerAccountId = ownerAccountId;
+    {
+        OwnedCharacter row;
+        row.ownerAccountId = ownerAccountId;
+        row.characterAccountId = characterAccountId;
+        row.characterGuid = characterGuid;
+        row.masterGuid = masterGuid;
+        OwnerCacheState& cache = Owners();
+        std::lock_guard<std::mutex> guard(cache.lock);
+        cache.rows[characterGuid.GetCounter()] = row;
+    }
     return true;
 }
 
+// In the parallel phase: the cached row only (OwnerCache.h). A miss answers "no owner" for this turn and asks a
+// serial turn, where the read runs; a queued command's auth defers instead (PlayerbotAI::HandleCommands, S1).
 bool BotManager::GetOwnedCharacter(::ObjectGuid characterGuid, OwnedCharacter& result)
 {
-    std::unique_ptr<QueryResult> query(CharacterDatabase.PQuery(
-        "SELECT `owner_account_id`, `character_account_id`, `character_guid`, `master_guid` "
-        "FROM `tortoise_bots_owned_character` WHERE `character_guid` = '%u' LIMIT 1",
-        characterGuid.GetCounter()));
-    if (!query)
+    uint32_t const guidLow = characterGuid.GetCounter();
+    OwnerCacheState& cache = Owners();
+    if (T4::InParallelBotPhase())
+    {
+        {
+            std::lock_guard<std::mutex> guard(cache.lock);
+            auto it = cache.rows.find(guidLow);
+            if (it != cache.rows.end())
+            {
+                ++cache.phaseHits;
+                if (!it->second)
+                    return false;
+                result = *it->second;
+                return true;
+            }
+        }
+        OwnerCache::LookupWouldDefer(guidLow);
         return false;
-
-    Field* fields = query->Fetch();
-    result.ownerAccountId = fields[0].GetUInt32();
-    result.characterAccountId = fields[1].GetUInt32();
-    result.characterGuid = ::ObjectGuid(HIGHGUID_PLAYER, fields[2].GetUInt32());
-    result.masterGuid = ::ObjectGuid(HIGHGUID_PLAYER, fields[3].GetUInt32());
-    return true;
+    }
+    OwnedCharacter row;
+    bool const found = QueryOwnedCharacter(guidLow, row);
+    std::lock_guard<std::mutex> guard(cache.lock);
+    if (found)
+    {
+        cache.rows[guidLow] = row;
+        result = row;
+    }
+    else
+        cache.rows[guidLow] = std::nullopt;
+    return found;
 }
 
 std::vector<OwnedCharacter> BotManager::GetOwnedCharacters(uint32_t ownerAccountId)
@@ -4238,6 +4357,7 @@ void BotManager::UpdateBots(uint32_t diff)
 void BotManager::OnWorldUpdate(uint32_t diff)
 {
     namespace HP = TortoiseBots::HostPerf; // "BOTPERF host": one scope timer per item
+    NoteOwnerCacheMinute(diff);
     { HP::Scope timer(HP::AltBot); AltBotService::Instance().Update(); }
     { HP::Scope timer(HP::Downtime); TortoiseBots::DowntimeService::Instance().Update(); }
     { HP::Scope timer(HP::PassingBuffs); TortoiseBots::PassingBuffsService::Instance().Update(diff); }

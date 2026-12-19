@@ -1,5 +1,6 @@
 #include "playerbot/strategy/actions/ViscidusActions.h"
 #include "runtime/T4ParallelAudit.h"
+#include "runtime/OwnerCache.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/CastCancelLog.h"
 #include "playerbot/policy/QueuedCommandAuthPolicy.h"
@@ -2689,6 +2690,23 @@ void PlayerbotAI::HandleCommands()
             facts.senderHuman = owner && owner != bot && owner->GetSession() && !owner->GetSession()->IsHeadless();
             BotCommandAuthTier const tier = AuthTierForCommand(command);
             facts.tactical = tier == BotCommandAuthTier::Tactical;
+            // In the parallel phase with this bot's owner row not cached, the auth would read the DB: the command is
+            // kept for the serial turn (LookupWouldDefer asked it) once, and that turn checks the tier against the
+            // real lookup (fails closed with no row). "Unknown" only defers, never grants; a second one refuses.
+            if (QA::NeedsAuth(facts) && TortoiseBots::OwnerCache::LookupWouldDefer(bot->GetGUIDLow()))
+            {
+                if (!holder.OwnerDeferred())
+                {
+                    holder.MarkOwnerDeferred();
+                    delayed.push_back(holder);
+                    chatCommands.pop();
+                    continue;
+                }
+                sLog.outString("TortoiseBots: chat command refused: %s (%s: \"%s\" from %s) (owner unknown)",
+                    QA::TierName(static_cast<uint8>(tier)), bot->GetName(), command.c_str(), owner->GetName());
+                chatCommands.pop();
+                continue;
+            }
             if (QA::NeedsAuth(facts))
                 facts.authorized = CheckBotCommandAuth(*owner, command, holder.GetType() != CHAT_MSG_WHISPER);
             if (QA::VerdictOf(facts) == QA::Verdict::Refused)

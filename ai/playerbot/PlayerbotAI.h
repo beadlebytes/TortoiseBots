@@ -335,6 +335,7 @@ public:
         this->ownerGuid = other.ownerGuid;
         this->type = other.type;
         this->time = other.time;
+        this->ownerDeferred = other.ownerDeferred;
     }
 
 public:
@@ -345,12 +346,17 @@ public:
     bool HasOwner() const { return !ownerGuid.IsEmpty(); }
     uint32 GetType() { return type; }
     time_t GetTime() { return time; }
+    // S1 in the parallel phase: kept once for the serial turn because its auth needed an uncached owner row
+    // (OwnerCache.h). A second "unknown" refuses it.
+    bool OwnerDeferred() const { return ownerDeferred; }
+    void MarkOwnerDeferred() { ownerDeferred = true; }
 
 private:
     std::string command;
     ObjectGuid ownerGuid;
     uint32 type;
     time_t time;
+    bool ownerDeferred = false;
 };
 
 class PlayerbotAI : public PlayerbotAIBase
