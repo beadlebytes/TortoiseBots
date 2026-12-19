@@ -29,6 +29,7 @@
 #include "WorldTurnPerf.h"
 #include "WorldBalance.h"
 #include "NearPerf.h"
+#include "PopulationCensus.h"
 #include "Cadence.h"
 #include "HostPerf.h"
 #include "CombatQueuePerf.h"
@@ -353,6 +354,32 @@ float PerfNearYd()
     return yd;
 }
 TortoiseBots::NearPerf::Window s_nearPerf;
+// Director phase 0 (PopulationCensus.h), AiPlayerbot.LivingCensusLogMinutes (default 0 = off; read once): the census
+// lines every N minutes. Read-only.
+uint32_t LivingCensusLogMinutes()
+{
+    static uint32_t const minutes = []()  // T4: read-only (magic static)
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("LivingCensusLogMinutes"))
+            if (entry.first == "AiPlayerbot.LivingCensusLogMinutes")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.LivingCensusLogMinutes", "0");
+        long const v = std::atol(value.c_str());
+        uint32_t const read = v > 0 ? static_cast<uint32_t>(v) : 0u;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingCensusLogMinutes: %u (0 = off; census lines)", read);
+        return read;
+    }();
+    return minutes;
+}
+uint32_t s_censusMs = 0; // the last census (world thread)
+std::string CensusZoneName(uint32_t zoneId)
+{
+    AreaTableEntry const* entry = zoneId ? AreaEntry::GetById(zoneId) : nullptr;
+    AreaTableEntry const* zone = entry && entry->ZoneId ? AreaEntry::GetById(entry->ZoneId) : entry;
+    return zone && zone->Name ? std::string(zone->Name) : std::string("-");
+}
 uint32_t s_nearSampleMs = 0; // the last once-a-second M-near sample
 uint32_t s_nearLineMs = 0;   // the window's start
 // LOD go/no-go (planner 2026-12-19): the window's pool turn time by band (near/mid/far), and its combat part, on BOTPERF.
@@ -4257,6 +4284,36 @@ void BotManager::UpdateBots(uint32_t diff)
             if (s_balanceLineMs)
                 TB_LOG_BASIC("TortoiseBots: %s", TortoiseBots::WorldBalance::TakeLine().c_str());
             s_balanceLineMs = turnNowMs ? turnNowMs : 1;
+        }
+    }
+    // Director phase 0: the census every LivingCensusLogMinutes, all bots in the world (pool, owned, hired) and the
+    // real players, read from the positions the server tracks. One pass over m_bots every N minutes.
+    if (uint32_t const censusMin = LivingCensusLogMinutes())
+    {
+        if (!s_censusMs)
+            s_censusMs = turnNowMs ? turnNowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(s_censusMs, turnNowMs) >= censusMin * 60 * 1000)
+        {
+            s_censusMs = turnNowMs ? turnNowMs : 1;
+            TortoiseBots::Census::Snapshot census;
+            for (auto const& botPair : m_bots)
+            {
+                if (botPair.second.record.lifecycle != BotLifecycle::InWorld)
+                    continue;
+                ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(botPair.second.record.characterGuid);
+                if (!bot || !bot->IsInWorld())
+                    continue;
+                census.AddBot(bot->GetCachedZoneId(), bot->GetTeam() == HORDE, bot->GetLevel());
+            }
+            for (auto const& sessionPair : sWorld.GetAllSessions())
+            {
+                ::WorldSession* const session = sessionPair.second;
+                ::Player* const player = session && session->HasNetworkTransport() ? session->GetPlayer() : nullptr;
+                if (player && player->IsInWorld())
+                    census.AddPlayer(player->GetName(), player->GetCachedZoneId());
+            }
+            for (std::string const& line : census.Lines(CensusZoneName))
+                TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
     // A parked bot no longer in the pool (logged out, removed; or owned by a player, which keeps it in m_bots and in
