@@ -83,6 +83,9 @@ namespace ai
         // order phase -> miss, and a thread off the phase never takes the phase lock), inserts and calculates, then
         // publishes. A value of another type is not published (it would never be calculated); a value asked for again
         // inside its own calculation is returned as is, unpublished, so a half-built value is never published.
+        // Rule: a shared value's Calculate takes no module lock (TravelMgr, RandomItemMgr, any mutex or T4_SERIAL) and
+        // reads only core storages and other shared values. A module lock taken under the miss lock could deadlock
+        // against a runner that holds it and misses (checked for all 15 shared values in 7176b5c39's review).
         template<class T>
         Value<T>* GetValue(const std::string& name)
         {
