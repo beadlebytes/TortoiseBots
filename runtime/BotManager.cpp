@@ -114,6 +114,8 @@ void WarmRealPlayerGuids(); // PlayerbotAI.cpp
 
 // Core Map.cpp (K-2, core ca24969f4): this character keeps only its own cell updating while asleep far away.
 void SetPlayerCellSleep(uint32 guidLow, bool asleep);
+// Core Map.cpp (K-5, MapUpdate.HeadlessCombatReach): the test anchor counts as a real player for the combat reach.
+void SetCellAnchorSpot(uint32 mapId, float x, float y);
 
 namespace TortoiseBots {
 // host/BotHostAdapter.cpp: the calling thread's name for a minidump (SetThreadDescription); its thread id.
@@ -132,6 +134,8 @@ TestAnchor::Spot const& TestAnchor::Get()
             value = sConfig.GetStringDefault("AiPlayerbot.TestAnchor", "");
         TestAnchor::Spot const read = TestAnchor::Parse(value);
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TestAnchor: %s", read.on ? value.c_str() : "off");
+        if (read.on)
+            ::SetCellAnchorSpot(read.map, read.x, read.y); // K-5: core reach rule (no-op while its switch is 0)
         return read;
     }();
     return spot;
