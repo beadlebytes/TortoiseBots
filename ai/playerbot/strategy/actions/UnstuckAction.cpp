@@ -2,6 +2,7 @@
 
 #include "playerbot/playerbot.h"
 #include "UnstuckAction.h"
+#include "runtime/T4ParallelAudit.h"
 #include "playerbot/policy/travel/LongStuckRescuePolicy.h"
 #include "playerbot/policy/travel/GraveyardTeleportPolicy.h"
 #include "playerbot/TravelRepickPolicy.h"
@@ -258,6 +259,14 @@ bool UnstuckAction::Execute(Event& event)
     // MoveToTravelTargetAction::TryRescueNoPathTrap.
     if (bot->IsGameMaster())
         return false;
+
+    // T4s S-a: every rescue here (hearth, repop, a graveyard or homebind teleport, SaveToDB) is a world-thread step;
+    // the bot's next turn, which the ask puts in the serial rest, runs it.
+    if (TortoiseBots::T4::InParallelBotPhase())
+    {
+        TortoiseBots::T4::RequestSerialTurn(bot->GetGUIDLow(), "unstuck");
+        return false;
+    }
 
     // UseHearthStoneAction records where a hearthstone cast started. A cast that gets
     // interrupted never moves the bot, and its position timer keeps running, so the

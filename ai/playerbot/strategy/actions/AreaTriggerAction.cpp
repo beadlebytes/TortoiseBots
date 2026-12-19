@@ -5,6 +5,7 @@
 #include "playerbot/RandomBotFacade.h"
 #include "playerbot/BoundRunMapGuard.h"
 #include "../../../../runtime/CommandedGroupQuery.h"
+#include "runtime/T4ParallelAudit.h"
 
 using namespace ai;
 
@@ -58,6 +59,14 @@ bool ReachAreaTriggerAction::Execute(Event& event)
 bool AreaTriggerAction::Execute(Event& event)
 {
     LastMovement& movement = context->GetValue<LastMovement&>("last area trigger")->Get();
+
+    // T4s S-a: an exit portal or entrance (HandleAreaTriggerOpcode, a far teleport) is a world-thread step. The trigger
+    // stays armed and fires on the bot's next turn, which the ask puts in the serial rest.
+    if (movement.lastAreaTrigger && TortoiseBots::T4::InParallelBotPhase())
+    {
+        TortoiseBots::T4::RequestSerialTurn(bot->GetGUIDLow(), "area trigger");
+        return false;
+    }
 
     uint32 triggerId = movement.lastAreaTrigger;
     movement.lastAreaTrigger = 0;

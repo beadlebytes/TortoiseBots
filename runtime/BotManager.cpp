@@ -357,6 +357,7 @@ struct T4AuditPerf
     uint64_t batches = 0;    // instances whose batch opened
     uint64_t ineligible = 0; // due turns of the pool that were not eligible
     uint64_t masterPending = 0; // of those, turns that would change the bot's master (T4::MasterChangePending)
+    uint64_t lifeState = 0;     // of those, a dead or ghost bot, or one asked to resurrect (T4s S-a)
     uint32_t lineMs = 0;
 };
 T4AuditPerf s_t4Perf;
@@ -394,10 +395,19 @@ bool T4MasterPending(::Player* bot, PlayerbotAI* ai)
 
 // The batch of a due pool bot's turn under T4.0's phase-1 rule: in a dungeon copy, in the world, not teleporting, not
 // on a taxi or transport, every group member in the same copy (or offline), and no master in another copy; and (T4.2)
-// no master change due in the turn (T4MasterPending). 0: the turn stays in the serial rest.
+// no master change due in the turn (T4MasterPending); (T4s S-a) alive and not asked to resurrect, as a release, a
+// corpse run or a resurrect changes the group, teleports far and saves synchronously; and (S-b) no serial turn asked.
+// 0: the turn stays in the serial rest.
+bool T4LifeStatePending(::Player* bot)
+{
+    return !bot->IsAlive() || bot->IsRessurectRequested();
+}
+
 uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
 {
     if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->IsTaxiFlying() || bot->GetTransport())
+        return 0;
+    if (T4LifeStatePending(bot))
         return 0;
     Map* const map = bot->FindMap();
     if (!map || !map->IsDungeon())
@@ -3408,6 +3418,8 @@ void BotManager::UpdateBots(uint32_t diff)
                     ++s_t4Perf.ineligible;
                     if (T4MasterPending(poolBot, poolAi))
                         ++s_t4Perf.masterPending;
+                    if (poolBot && T4LifeStatePending(poolBot))
+                        ++s_t4Perf.lifeState;
                 }
             }
             // Asked only with the switch on: one group lookup (RunSlotOf) per due bot.
@@ -3720,11 +3732,12 @@ void BotManager::UpdateBots(uint32_t diff)
             }
             if (s_t4Perf.lineMs)
                 sLog.outString("TortoiseBots: T4 audit: %llu eligible turns in %llu instance batches, %llu due pool turns "
-                    "not eligible (masterPending=%llu); %u unsafe sites, %llu hits; %llu ledger writes in phase "
+                    "not eligible (masterPending=%llu, lifeState=%llu); %u unsafe sites, %llu hits; %llu ledger writes in phase "
                     "(since start)",
                     static_cast<unsigned long long>(s_t4Perf.turns.load()), static_cast<unsigned long long>(s_t4Perf.batches),
                     static_cast<unsigned long long>(s_t4Perf.ineligible),
-                    static_cast<unsigned long long>(s_t4Perf.masterPending), static_cast<uint32_t>(sites),
+                    static_cast<unsigned long long>(s_t4Perf.masterPending),
+                    static_cast<unsigned long long>(s_t4Perf.lifeState), static_cast<uint32_t>(sites),
                     static_cast<unsigned long long>(hits),
                     static_cast<unsigned long long>(T4::LedgerWritesInPhase().load(std::memory_order_relaxed)));
             s_t4Perf.lineMs = lineNowMs ? lineNowMs : 1;
