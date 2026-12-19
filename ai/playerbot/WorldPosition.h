@@ -35,6 +35,14 @@ namespace ai
 
     typedef std::pair<int, int> mGridPair;
 
+    // getFirstInstanceId's calls (any thread, relaxed): "BOTPERF host" prints the count per window
+    // (firstInstanceCalls=), so moving callers to the bot's own map shows as a drop.
+    inline std::atomic<uint64_t>& FirstInstanceIdCalls()
+    {
+        static std::atomic<uint64_t> calls{ 0 };
+        return calls;
+    }
+
     //Extension of WorldLocation with distance functions.
     class WorldPosition : public WorldLocation
     {
@@ -226,7 +234,16 @@ namespace ai
         // Penqle uses sMapStorage (SQLStorage) with templated LookupEntry.
         const MapEntry* getMapEntry() const { return sMapStorage.LookupEntry<MapEntry>(mapId); }
         const MapEntry* GetMapEntry() const { return getMapEntry(); }
-        uint32 getFirstInstanceId() const { for (auto& map : sMapMgr.Maps()) { if (map.second->GetId() == getMapId()) return map.second->GetInstanceId(); }; return 0; }
+        // The map's lowest instance id: MapManager keeps its copies in a std::map ordered by (map id, instance id), so
+        // the first copy is one lower_bound away (capacity rank 2: the old walk over every copy of every lower map id
+        // cost O(groups) per call, O(groups^2) a tick). Same answer as the walk.
+        uint32 getFirstInstanceId() const
+        {
+            FirstInstanceIdCalls().fetch_add(1, std::memory_order_relaxed);
+            auto const& maps = sMapMgr.Maps();
+            auto const it = maps.lower_bound(MapID(getMapId(), 0));
+            return it != maps.end() && it->first.nMapId == getMapId() ? it->second->GetInstanceId() : 0;
+        }
 
         Map* getMap(uint32 instanceId) const { if (!*this) return nullptr; loadMapAndVMap(instanceId); return sMapMgr.FindMap(mapId, instanceId ? instanceId : (getMapEntry()->Instanceable() ? getFirstInstanceId() : 0)); }
         const TerrainInfo* getTerrain() const { Map* const map = getMap(getFirstInstanceId()); return map ? map->GetTerrain() : sTerrainMgr.LoadTerrain(getMapId()); }
