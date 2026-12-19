@@ -159,6 +159,9 @@ static std::string const& WorldDatabaseName()
     return name;
 }
 
+// Fresh seed only (MakeComplete): the orphan delete below removes every item_instance of this character that no
+// character_inventory row holds, which on a live bot would include its mailed and auctioned items. Do not reuse it
+// on a bot that may have mail or auctions.
 void PlayerbotFactory::PruneDuplicateEquipRows()
 {
     if (!bot)
