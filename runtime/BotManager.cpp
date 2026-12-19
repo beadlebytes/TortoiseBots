@@ -94,6 +94,8 @@ void WarmRealPlayerGuids(); // PlayerbotAI.cpp
 }
 
 namespace TortoiseBots {
+// host/BotHostAdapter.cpp: the calling thread's name for a minidump (SetThreadDescription); its thread id.
+uint32_t NameThreadForDumps(const char* name);
 
 namespace {
 // AiPlayerbot.PoolRunBotsFirst (default 0): bots bound to an active dungeon run
@@ -326,7 +328,10 @@ T4::WorkerPool& T4Pool()
         // Named "T4 pool N" (a crash dump's thread list, AiPlayerbot.CrashDumps).
         s_t4Pool.reset(new T4::WorkerPool(s_t4PoolStopped ? 0u : ParallelInstanceThreads() - 1, [](unsigned slot)
         {
-            thread_name(("T4 pool " + std::to_string(slot)).c_str());
+            std::string const name = "T4 pool " + std::to_string(slot);
+            thread_name(name.c_str());
+            uint32_t const tid = NameThreadForDumps(name.c_str());
+            sLog.outString("TortoiseBots: %s is thread %u (a dump's thread list)", name.c_str(), tid);
             thread_local T4PoolDbThread dbThread;
             (void)dbThread;
         }));

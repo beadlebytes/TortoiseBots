@@ -457,12 +457,35 @@ void InstallCrashDumps()
     TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.CrashDumps: on (a crash writes one minidump to %s)",
         g_crashDir);
 }
+
+// The calling thread's name for a dump (the analyst's R128 dump had no ThreadNames stream: the core's thread_name uses
+// the old debugger exception, which only a live debugger sees). SetThreadDescription (Windows 10 1607+, resolved at
+// run time) is what dbghelp writes into a minidump's ThreadNames stream; no MINIDUMP_TYPE flag is needed. Returns
+// the thread id, for the log.
+uint32_t NameThreadForDumps(const char* name)
+{
+    using SetThreadDescriptionFn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
+    static SetThreadDescriptionFn const setDescription = reinterpret_cast<SetThreadDescriptionFn>(
+        GetProcAddress(GetModuleHandleA("kernel32.dll"), "SetThreadDescription"));
+    if (setDescription && name)
+    {
+        wchar_t wide[64] = {};
+        MultiByteToWideChar(CP_UTF8, 0, name, -1, wide, 63);
+        setDescription(GetCurrentThread(), wide);
+    }
+    return static_cast<uint32_t>(GetCurrentThreadId());
+}
 } // namespace TortoiseBots
 #else
 namespace TortoiseBots
 {
 void InstallCrashDumps()
 {
+}
+
+uint32_t NameThreadForDumps(const char*)
+{
+    return 0;
 }
 } // namespace TortoiseBots
 #endif
