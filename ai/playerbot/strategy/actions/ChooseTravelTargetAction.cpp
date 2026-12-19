@@ -1878,11 +1878,11 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                     // Bay, Gadgetzan, Ratchet, Everlook) stay open: their bruisers
                     // only punish fighting in town, and refusing them cut every
                     // route through the boat hubs and zone centres.
-                    // H-2 (AiPlayerbot.TravelAvoidHostileTown): the relocate's own test instead, neutral towns
-                    // included, so no pick walks a bot into a town the relocate would call hopeless.
+                    // H-2 (AiPlayerbot.TravelAvoidHostileTown): 2 adds neutral towns (the relocate's default call);
+                    // 1 keeps this gate as it was (enemy-faction towns) and only counts.
                     bool const h2 = TortoiseBots::TravelHostileTown::On();
                     if (sPlayerbotAIConfig.avoidHostileTowns && !ai->HasRealPlayerMaster() &&
-                        (h2 ? position->IsGuardedHostileTownFor(bot) : position->IsGuardedHostileTownFor(bot, 60.0f, false)))
+                        position->IsGuardedHostileTownFor(bot, 60.0f, TortoiseBots::TravelHostileTown::NeutralToo()))
                     {
                         if (h2)
                         {

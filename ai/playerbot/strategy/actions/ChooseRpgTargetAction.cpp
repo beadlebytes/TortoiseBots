@@ -630,7 +630,7 @@ bool ChooseRpgTargetAction::Execute(Event& event)
 
     uint32 checked = 0;
     // H-2 (AiPlayerbot.TravelAvoidHostileTown): a masterless bot leaves rpg targets in a guarded town hostile to it
-    // (the relocate's own test).
+    // (the relocate's test; neutral towns only at 2).
     bool const h2Town = TortoiseBots::TravelHostileTown::On() && sPlayerbotAIConfig.avoidHostileTowns &&
         !ai->HasRealPlayerMaster();
     for (auto it = begin(targets); it != end(targets);)
@@ -641,7 +641,8 @@ bool ChooseRpgTargetAction::Execute(Event& event)
         bool shouldErase = false;
         if (it->second <= 0) //Remove empty targets.
             shouldErase = true;
-        else if (h2Town && GuidPosition(it->first, bot->GetMapId(), bot->GetInstanceId()).IsGuardedHostileTownFor(bot))
+        else if (h2Town && GuidPosition(it->first, bot->GetMapId(), bot->GetInstanceId()).IsGuardedHostileTownFor(bot, 60.0f,
+            TortoiseBots::TravelHostileTown::NeutralToo()))
         {
             TortoiseBots::TravelHostileTown::TheCounts().rpg.fetch_add(1, std::memory_order_relaxed);
             shouldErase = true;

@@ -1,10 +1,13 @@
 #pragma once
 // H-2 (planner 2026-12-19; analyst high_area_2026-12-19: 4 hostile-town death loops from vendor/mail/gather picks):
-// AiPlayerbot.TravelAvoidHostileTown (default 0, read once). 1: a masterless bot's travel destinations and rpg targets
-// are refused when the relocate's own town test holds there (WorldPosition::IsGuardedHostileTownFor(bot) with its
-// defaults: 60 yd, neutral-town bruisers included; MisplacedBotEligible logs that case as "area level 55"). The travel
-// pick's older gate leaves neutral towns open; this switch closes them too. Counts per 10 minutes (BotManager):
-// "travel hostile-town refused travel= (neutral= of them) rpg=".
+// AiPlayerbot.TravelAvoidHostileTown (default 0, read once), for a masterless bot's travel destinations and rpg
+// targets, by the relocate's own town test (WorldPosition::IsGuardedHostileTownFor, 60 yd):
+//   1 = towns guarded by the bot's enemy faction only (neutralTowns=false; the travel gate already did this, so 1 adds
+//       the test to rpg targets, which had none). The value the planner runs: neutral towns (Booty Bay, Gadgetzan,
+//       Ratchet, Everlook) stay open, they are where the world looks busy.
+//   2 = neutral-town bruisers too (the relocate's default call): all of them, or with BruiserByReputation=1 only
+//       the towns the bot is Hostile with.
+// Counts per 10 minutes (BotManager): "travel hostile-town refused travel= (neutral= of them) rpg= mode=".
 
 #include <atomic>
 #include <cstdint>
@@ -12,7 +15,14 @@
 namespace TortoiseBots {
 namespace TravelHostileTown {
 
-bool On(); // BotManager.cpp
+uint32_t Mode(); // BotManager.cpp: 0 off, 1 enemy-faction towns, 2 also neutral towns
+inline bool On() { return Mode() != 0; }
+inline bool NeutralToo() { return Mode() >= 2; }
+// AiPlayerbot.BruiserByReputation (default 0, read once; BotManager.cpp). 1: the shared town test
+// (WorldPosition::IsGuardedHostileTownFor, used by the relocate, the H-1 picker and the travel gates) counts a
+// neutral-town bruiser only against a bot at war with, or Hostile or worse with, the town's faction. 0: all bots
+// (the old rule, which made the relocate evict bots from neutral towns that welcome them: "area level 55").
+bool BruiserByReputation();
 
 struct Counts
 {

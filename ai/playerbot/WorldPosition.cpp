@@ -8,6 +8,7 @@
 #include "playerbot/SwimPathPolicy.h"
 #include "../../runtime/PlayerbotAIStorage.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
+#include "../../runtime/TravelHostileTown.h"
 #include "playerbot/MmapGate.h"
 #include "playerbot/PlayerbotAIConfig.h"
 
@@ -998,7 +999,17 @@ bool WorldPosition::isGuardedHostileTownFor(Player const* bot, float radius, boo
                 // guarded inside the radius.
                 if (guard.neutralBruiser)
                 {
-                    if (neutralTowns)
+                    if (!neutralTowns)
+                        continue;
+                    // H-2 (AiPlayerbot.BruiserByReputation): bruisers only count against a bot that is Hostile or
+                    // worse with the town's faction (Facts: templates 121/475/637/854 are factions 21/369/470/577,
+                    // our 1 hostile 8, neutral to both player templates: a bot at Neutral or better is welcome).
+                    if (!TortoiseBots::TravelHostileTown::BruiserByReputation())
+                        return true;
+                    FactionTemplateEntry const* bruiserFaction = sObjectMgr.GetFactionTemplateEntry(guard.factionTemplate);
+                    FactionEntry const* townFaction = bruiserFaction ? sObjectMgr.GetFactionEntry(bruiserFaction->faction) : nullptr;
+                    if (!townFaction || bot->GetReputationMgr().IsAtWar(townFaction) ||
+                        bot->GetReputationMgr().GetRank(townFaction) <= REP_HOSTILE)
                         return true;
                     continue;
                 }
