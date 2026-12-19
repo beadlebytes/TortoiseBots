@@ -64,8 +64,9 @@ static bool HearthLeadsSomewhereUseful(PlayerbotAI* ai, Player* bot)
 // a teleport needs no movement precondition, so the bot always ends up
 // somewhere else - the nearest graveyard, or its homebind when it is already
 // standing next to its graveyard.
-// Diag (planner 2026-12-19, temp; the mover split): where a long-stuck rescue sends the bot (hearth: its homebind,
-// the cast still to land; repop and the fallback: the teleport's destination).
+// Diag (planner 2026-12-19, temp; the mover split): where a long-stuck rescue sends the bot ("hearth dest": its
+// homebind, the cast only started; repop and the fallback: the teleport's destination). Runs only in a serial turn
+// (UnstuckAction::Execute hands a parallel-phase call to one), so the terrain lookup never holds a worker phase.
 static void LogUnstuckDestination(Player* bot, char const* kind, uint32 mapId, float x, float y, float z)
 {
     uint32 const areaId = sTerrainMgr.GetAreaId(mapId, x, y, z);
@@ -77,8 +78,17 @@ static void LogUnstuckDestination(Player* bot, char const* kind, uint32 mapId, f
         known ? std::to_string(areaLevel).c_str() : "n/a");
 }
 
+// The teleport destination stays on the Player after a trip: read it only while a teleport is pending (a repop that
+// only resurrected in place, or failed first, would print the previous trip).
 static void LogUnstuckTeleport(Player* bot, char const* kind)
 {
+    if (!bot->IsBeingTeleported())
+    {
+        sLog.outString("TortoiseBots: unstuck %s no teleport %s level %u at map %u area %u (%.1f %.1f %.1f)",
+            kind, bot->GetName(), bot->GetLevel(), bot->GetMapId(), bot->GetAreaId(),
+            bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+        return;
+    }
     WorldLocation const& dest = bot->GetTeleportDest();
     LogUnstuckDestination(bot, kind, dest.mapId, dest.x, dest.y, dest.z);
 }
@@ -203,7 +213,7 @@ static bool LongStuckRescue(PlayerbotAI* ai, Event& event, Player* bot, Player* 
         if (ai->DoSpecificAction("hearthstone", event, true))
         {
             WorldPosition const home = bot->GetHomeBindLocation();
-            LogUnstuckDestination(bot, "hearth", home.getMapId(), home.getX(), home.getY(), home.getZ());
+            LogUnstuckDestination(bot, "hearth dest", home.getMapId(), home.getX(), home.getY(), home.getZ());
             return true;
         }
 
