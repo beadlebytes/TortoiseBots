@@ -1,5 +1,6 @@
 #include "playerbot/strategy/actions/ViscidusActions.h"
 #include "runtime/T4ParallelAudit.h"
+#include "runtime/T5Audit.h"
 #include "playerbot/playerbot.h"
 #include "PlayerbotAI.h"
 #include "playerbot/strategy/actions/FankrissFocusActions.h"
@@ -1131,6 +1132,8 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
 
     if (!target)
         target = bot;
+    // T5-W W1: the reach probe (a no-op off a world turn under the flag): the cast's target, and how far.
+    TortoiseBots::T5::NoteTurnWrite("cast target", target->GetMapId(), target->GetPositionX(), target->GetPositionY());
 
     // Catches both "no target given" (defaulted to self above) and "current target"
     // having already resolved to the bot's own Unit* before CastSpell was ever called -
@@ -1463,6 +1466,8 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
 
     if (!spellId)
         return false;
+    if (goTarget) // T5-W W1: the reach probe
+        TortoiseBots::T5::NoteTurnWrite("cast object", goTarget->GetMapId(), goTarget->GetPositionX(), goTarget->GetPositionY());
 
     aiObjectContext->GetValue<LastMovement&>("last movement")->Get().Set(NULL);
     aiObjectContext->GetValue<time_t>("stay time")->Set(0);
@@ -1613,6 +1618,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
 
     if (!spellId)
         return false;
+    TortoiseBots::T5::NoteTurnWrite("cast point", bot->GetMapId(), x, y); // T5-W W1: the reach probe
 
     Pet* pet = bot->GetPet();
     if (pet && pet->HasSpell(spellId))

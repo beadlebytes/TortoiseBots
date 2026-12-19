@@ -327,6 +327,14 @@ bool SerialOnlyActionsOn()
 // then asked to be serial and the deferral counted. nullptr: run it here.
 char const* SerialOnlyDeferral(PlayerbotAI* ai, Action* action)
 {
+    // T5-W W1: an observe-only world turn (AiPlayerbot.ParallelWorldTurns 1) counts each serial-only action it reaches,
+    // with the switch on or off, and runs it as before.
+    if (TortoiseBots::T4::ObservingPhase())
+    {
+        if (char const* const name = ai::SerialOnly::Find(action->getName()))
+            TortoiseBots::T4::NoteWouldAsk(name);
+        return nullptr;
+    }
     if (!SerialOnlyActionsOn() || !TortoiseBots::T4::InParallelBotPhase() || !ai || !ai->GetBot())
         return nullptr;
     char const* const name = ai::SerialOnly::Find(action->getName());
@@ -338,6 +346,8 @@ char const* SerialOnlyDeferral(PlayerbotAI* ai, Action* action)
 
 bool ai::SerialOnly::DeferInPhase(std::uint32_t guidLow, char const* why)
 {
+    if (guidLow && TortoiseBots::T4::ObservingPhase())
+        TortoiseBots::T4::NoteWouldAsk(why); // T5-W W1: counted; done here as before
     if (!guidLow || !SerialOnlyActionsOn() || !TortoiseBots::T4::InParallelBotPhase())
         return false;
     TortoiseBots::T4::RequestSerialTurn(guidLow, why);

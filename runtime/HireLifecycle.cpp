@@ -40,6 +40,7 @@
 #include <cstddef>
 #include <ctime>
 #include <memory>
+#include "T4ParallelAudit.h"
 
 namespace TortoiseBots
 {
@@ -106,12 +107,14 @@ bool HireLifecycle::Claim(ObjectGuid botGuid, ObjectGuid masterGuid, uint32_t ow
     record.masterOfflineSince = 0;
     record.greeted = false;
     record.hireOrder = ++m_nextHireOrder;
+    T5_GUARD("HireLifecycle m_hired write"); // T5-W W1 (W0 row 6): no lock; read in world turns
     m_hired[botGuidLow] = record;
     return true;
 }
 
 void HireLifecycle::Forget(ObjectGuid botGuid)
 {
+    T5_GUARD("HireLifecycle m_hired write"); // T5-W W1
     m_hired.erase(botGuid.GetCounter());
 }
 
@@ -524,6 +527,7 @@ bool HireLifecycle::Dismiss(HiredRecord const& record, char const* reason, bool 
 
     // Issue #243: Erase from active hired registry up-front so that any subsequent
     // group callbacks (e.g. Group::Disband triggered by RemoveMember) do not see this bot as an active hire.
+    T5_GUARD("HireLifecycle m_hired write"); // T5-W W1
     m_hired.erase(botGuidLow);
 
     Player* bot = sObjectAccessor.FindPlayer(record.botGuid);

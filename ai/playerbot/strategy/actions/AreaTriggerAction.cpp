@@ -62,11 +62,9 @@ bool AreaTriggerAction::Execute(Event& event)
 
     // T4s S-a: an exit portal or entrance (HandleAreaTriggerOpcode, a far teleport) is a world-thread step. The trigger
     // stays armed and fires on the bot's next turn, which the ask puts in the serial rest.
-    if (movement.lastAreaTrigger && TortoiseBots::T4::InParallelBotPhase())
-    {
-        TortoiseBots::T4::RequestSerialTurn(bot->GetGUIDLow(), "area trigger");
+    // (T5-W W1: an observe-only turn counts the ask and runs on.)
+    if (movement.lastAreaTrigger && TortoiseBots::T4::DeferToSerialTurn(bot->GetGUIDLow(), "area trigger"))
         return false;
-    }
 
     uint32 triggerId = movement.lastAreaTrigger;
     movement.lastAreaTrigger = 0;

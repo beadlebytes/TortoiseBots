@@ -642,6 +642,10 @@ TravelNodePath* TravelNode::buildPath(TravelNode* endNode, Unit* bot, bool postP
     if (returnNodePath->getComplete())
         return returnNodePath;
 
+    // T5-W W1 (W0 row 11): from here the path is written, and getPathTo above may have inserted it (paths[] is a map),
+    // with callers holding m_nMapMtx shared only.
+    T5_GUARD("TravelNode::buildPath write");
+
     std::vector<WorldPosition> path = returnNodePath->GetPath();
 
     WorldPosition startPos = *getPosition();

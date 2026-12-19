@@ -304,11 +304,9 @@ bool UnstuckAction::Execute(Event& event)
 
     // T4s S-a: every rescue here (hearth, repop, a graveyard or homebind teleport, SaveToDB) is a world-thread step;
     // the bot's next turn, which the ask puts in the serial rest, runs it.
-    if (TortoiseBots::T4::InParallelBotPhase())
-    {
-        TortoiseBots::T4::RequestSerialTurn(bot->GetGUIDLow(), "unstuck");
+    // (T5-W W1: an observe-only turn counts the ask and runs on.)
+    if (TortoiseBots::T4::DeferToSerialTurn(bot->GetGUIDLow(), "unstuck"))
         return false;
-    }
 
     // UseHearthStoneAction records where a hearthstone cast started. A cast that gets
     // interrupted never moves the bot, and its position timer keeps running, so the

@@ -26,6 +26,7 @@
 #include "ModuleLog.h"
 #include "ModuleVersion.h"
 #include "Pet.h"
+#include "../runtime/T5Audit.h"
 
 namespace TortoiseBots {
 
@@ -324,6 +325,9 @@ void BotUnitAdapter::OnUnitDeath(Unit* unit, Unit* killer)
 
 void BotUnitAdapter::OnDamage(Unit* attacker, Unit* victim, uint32& /*damage*/)
 {
+    // T5-W W1: the reach probe (a no-op off a world turn under the flag): what the turn damages, and how far.
+    if (victim)
+        T5::NoteTurnWrite("damage", victim->GetMapId(), victim->GetPositionX(), victim->GetPositionY());
     if (!attacker || !victim || attacker == victim || !victim->IsPlayer())
         return;
 

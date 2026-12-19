@@ -3557,6 +3557,8 @@ void PlayerbotAI::HandleCommand(uint32 type, const std::string& text, Player& fr
             }
         }
         ChatCommandHolder cmd(remaining, &fromPlayer, type, time(0) + index);
+        // T5-W W1 (W0 row 5): chatCommands is not locked; a world turn writing another bot's queue crosses batches.
+        T5_GUARD_OTHER_BOT("chat command into another bot's queue", bot ? bot->GetGUIDLow() : 0u);
         chatCommands.push(cmd);
     }
     else if (filtered == "reset")
@@ -3609,6 +3611,7 @@ void PlayerbotAI::HandleCommand(uint32 type, const std::string& text, Player& fr
                (unsigned)type,
                filtered.c_str());
         ChatCommandHolder cmd(filtered, &fromPlayer, type);
+        T5_GUARD_OTHER_BOT("chat command into another bot's queue", bot ? bot->GetGUIDLow() : 0u); // T5-W W1, W0 row 5
         chatCommands.push(cmd);
     }
 }

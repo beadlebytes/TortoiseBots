@@ -237,11 +237,9 @@ bool InitializePetAction::isUseful()
             {
                 // T4s S-b 4: not on a pool thread. The lookup (indexed, owner = guid) runs on the bot's next turn,
                 // which the ask puts in the serial rest; until then nothing to initialize.
-                if (TortoiseBots::T4::InParallelBotPhase())
-                {
-                    TortoiseBots::T4::RequestSerialTurn(bot->GetGUIDLow(), "stored pet lookup");
+                // (T5-W W1: an observe-only turn counts the ask and runs on.)
+                if (TortoiseBots::T4::DeferToSerialTurn(bot->GetGUIDLow(), "stored pet lookup"))
                     return false;
-                }
                 T4_GUARD("db GenericActions.cpp:237");
                 std::unique_ptr<QueryResult> queryResult(CharacterDatabase.PQuery("SELECT id, entry, owner "
                                                                                     "FROM character_pet WHERE owner = '%u' AND (slot = '%u' OR slot > '%u') ",

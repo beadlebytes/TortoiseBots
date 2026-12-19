@@ -29,6 +29,8 @@
 #include "../ai/playerbot/BotActionLog.h"
 #include "../ai/playerbot/TurnProfile.h"
 #include "WorldTurnPerf.h"
+#include "T5Audit.h"
+#include "Maps/MoveMap.h"
 #include "WorldBalance.h"
 #include "NearPerf.h"
 #include "PopulationCensus.h"
@@ -96,6 +98,7 @@
 #include <chrono>
 #include <ctime>
 #include <map>
+#include <set>
 #include "MapNoAssert.h"
 #include "RunReleaseHold.h"
 #include "T4ParallelAudit.h"
@@ -777,6 +780,41 @@ bool ParallelInstanceTurnsOn()
     return ParallelInstanceTurnsMode() != 0;
 }
 
+// T5-W W1 (T5Audit.h): AiPlayerbot.ParallelWorldReach (default 533 yd, 100-533), the R of the P1 interior test.
+float ParallelWorldReach()
+{
+    static float const reach = []
+    {
+        int const v = std::atoi(ReadT4Setting("ParallelWorldReach", "AiPlayerbot.ParallelWorldReach", "533").c_str());
+        return static_cast<float>(std::clamp(v, 100, 533));
+    }();
+    return reach;
+}
+
+// T5-W W1: AiPlayerbot.ParallelWorldTurns (default 0), read once at the first pass (restart to change it). 1 = the
+// audit: every due world bot gets a tier each pass, and the P1 and P2 turns run as before (world thread, queue order)
+// under the observe-only flag, so the guards log "T5 unsafe:" lines and the deferral sites count the asks they would
+// make, with no change in behaviour. 2 is W3's parallel mode, not built yet: it runs as 1.
+uint32_t ParallelWorldTurnsMode()
+{
+    static uint32_t const mode = []
+    {
+        int const v = std::atoi(ReadT4Setting("ParallelWorldTurns", "AiPlayerbot.ParallelWorldTurns", "0").c_str());
+        uint32_t const asked = static_cast<uint32_t>(std::clamp(v, 0, 2));
+        uint32_t const m = std::min<uint32_t>(asked, 1);
+        if (m)
+            sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelWorldTurns: 1%s (T5-W W1 audit, read at load: "
+                "world turns tiered P1/P2/P3 each pass at R %.0f yd (AiPlayerbot.ParallelWorldReach); P1 and P2 turns "
+                "run as before under the observe-only flag: \"T5 unsafe:\" lines, would-ask counts, BOTPERF t5)",
+                asked == 2 ? " (2 asked: the parallel mode is W3's, not built; running the audit)" : "",
+                ParallelWorldReach());
+        else
+            sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelWorldTurns: 0 (T5-W, read at load: off)");
+        return m;
+    }();
+    return mode;
+}
+
 // T4s S-b 5: a pool thread's MySQL client state. A turn that still reaches a synchronous query (the "T4 unsafe: db"
 // sites, under the phase lock since S-b 3) runs it on a pool thread, and libmysql wants mysql_thread_init on each thread
 // that uses it (the world thread's is WorldRunnable's; one call covers every connection, as there). Ended when the
@@ -961,6 +999,140 @@ uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
         return 0;
     return (static_cast<uint64_t>(mapId) << 32) | instanceId;
 }
+
+// T5-W W1 (T5Audit.h): the world turns' audit numbers, the minute's, for the BOTPERF t5 line. World thread (the pool
+// scan, the observe-only turns and the line), except the locked part below.
+struct T5Perf
+{
+    uint64_t passes = 0;            // passes with due world turns
+    T5::PassShape sum;              // the passes' due world turns by tier, and batches, summed
+    uint64_t maxBatch = 0;          // the largest P1 batch of any pass (turns) ...
+    uint64_t maxBatchPassTotal = 0; // ... and that pass's due world turns
+    double planTime = 0.0;          // the passes' parallel time by the plan's rule (turns), summed
+    double balancedTime = 0.0;      // ... with each tier's floor at its largest batch
+    uint64_t rest[static_cast<std::size_t>(T5::Rest::Count)] = {}; // P3 by why
+    uint64_t served = 0;            // P1 and P2 turns run under the observe-only flag
+    uint64_t maxBatchUs = 0;        // the largest batch's served time in one pass ...
+    uint64_t maxBatchKey = 0;       // ... and its batch
+    uint64_t reprobes = 0;          // interior probes run (cache misses) ...
+    uint64_t probes = 0;            // ... the points they read ...
+    uint64_t probeUs = 0;           // ... and their time
+    uint32_t lineMs = 0;
+};
+T5Perf s_t5Perf;
+std::unordered_map<uint32_t, T5::Interior> s_t5Interior; // by guid low; world thread (the pool scan)
+std::set<uint64_t> s_t5WouldPreload; // the minute's unloaded grids within 250 yd of a probed bot (map << 32 | x << 16 | y)
+// Written from inside a turn under the flag (the would-ask counts, the reach probe): locked, a leaf lock.
+std::mutex s_t5Lock;
+std::map<std::string, uint64_t> s_t5WouldAsk;
+T5::ReachHist s_t5Reach;
+uint64_t s_t5BeyondR = 0;
+
+// The bot's P1 zone at R: all 8 compass points at R + kProbeMarginYd loaded and in its zone; 0 = not interior. Cached
+// per bot (T5Audit.h). The probe never loads terrain: an unloaded point is an edge. A probe also notes the unloaded
+// grids within 250 yd (the would-preload count). World thread.
+uint32_t T5InteriorZone(::Player* bot, Map* map, uint32_t nowMs)
+{
+    float const x = bot->GetPositionX(), y = bot->GetPositionY();
+    T5::Interior& cached = s_t5Interior[bot->GetGUIDLow()];
+    if (!T5::NeedsProbe(cached, map->GetId(), map->GetInstanceId(), x, y, nowMs))
+        return cached.zone;
+    uint64_t const startUs = TortoiseBots::HostPerf::NowUs();
+    cached.valid = true;
+    cached.mapId = map->GetId();
+    cached.instanceId = map->GetInstanceId();
+    cached.x = x;
+    cached.y = y;
+    cached.atMs = nowMs;
+    uint32_t const zone = bot->GetCachedZoneId();
+    TerrainInfo const* const terrain = map->GetTerrain();
+    float const z = bot->GetPositionZ();
+    float const r = ParallelWorldReach() + T5::kProbeMarginYd;
+    bool interior = zone != 0 && terrain != nullptr;
+    for (int i = 0; i < 8 && interior; ++i)
+    {
+        float const a = static_cast<float>(i) * 0.78539816f; // i * 45 degrees
+        float const px = x + r * std::cos(a), py = y + r * std::sin(a);
+        ++s_t5Perf.probes;
+        interior = MaNGOS::IsValidMapCoord(px, py) && map->IsLoaded(px, py) && terrain->GetZoneId(px, py, z) == zone;
+    }
+    cached.zone = interior ? zone : 0;
+    for (int i = -1; i < 8; ++i)
+    {
+        float const a = static_cast<float>(i) * 0.78539816f;
+        float const px = i < 0 ? x : x + 250.0f * std::cos(a), py = i < 0 ? y : y + 250.0f * std::sin(a);
+        if (!MaNGOS::IsValidMapCoord(px, py) || map->IsLoaded(px, py))
+            continue;
+        GridPair const grid = MaNGOS::ComputeGridPair(px, py);
+        s_t5WouldPreload.insert((static_cast<uint64_t>(map->GetId()) << 32) |
+            (static_cast<uint64_t>(grid.x_coord & 0xFFFFu) << 16) | (grid.y_coord & 0xFFFFu));
+    }
+    ++s_t5Perf.reprobes;
+    s_t5Perf.probeUs += TortoiseBots::HostPerf::NowUs() - startUs;
+    return cached.zone;
+}
+
+struct T5Turn
+{
+    T5::Tier tier = T5::Tier::None;
+    uint64_t key = 0;
+    T5::Rest rest = T5::Rest::None;
+};
+
+// A due bot's tier (T5Audit.h): None off the continents; P3 with its why (T4BatchKey's rules, then the group and master
+// on another Map object, then a serial-turn ask, taken last); else P1 by (Map, zone) when it, its group's members and
+// its master are interior to the same zone, or P2 by Map. World thread (the pool scan).
+T5Turn T5Classify(::Player* bot, PlayerbotAI* ai, uint32_t nowMs)
+{
+    T5Turn turn;
+    if (!bot || !bot->IsInWorld())
+        return turn;
+    Map* const map = bot->FindMap();
+    if (!map || map->Instanceable())
+        return turn;
+    turn.tier = T5::Tier::P3;
+    auto rest = [&turn](T5::Rest why) { turn.rest = why; return turn; };
+    if (bot->IsBeingTeleported() || bot->IsTaxiFlying() || bot->GetTransport())
+        return rest(T5::Rest::Moving);
+    if (T4LifeStatePending(bot))
+        return rest(T5::Rest::LifeState);
+    if (ai && ai->QueuedChatCommandCount())
+        return rest(T5::Rest::Commands);
+    if (T4MayLeaveGroup(bot))
+        return rest(T5::Rest::MayLeave);
+    if (T4MasterPending(bot, ai))
+        return rest(T5::Rest::MasterPending);
+    uint32_t const mapId = map->GetId();
+    uint32_t const instanceId = map->GetInstanceId();
+    uint32_t const zone = T5InteriorZone(bot, map, nowMs);
+    T5::Tier tier = zone ? T5::Tier::P1 : T5::Tier::P2;
+    if (Group* const group = bot->GetGroup())
+        for (Group::MemberSlot const& slot : group->GetMemberSlots())
+        {
+            ::Player* const member = sObjectAccessor.FindPlayerNotInWorld(slot.guid);
+            if (!member || member == bot)
+                continue;
+            if (!member->IsInWorld() || member->IsBeingTeleported() || member->GetMapId() != mapId ||
+                member->GetInstanceId() != instanceId)
+                return rest(T5::Rest::GroupMaps);
+            if (tier == T5::Tier::P1 && T5InteriorZone(member, map, nowMs) != zone)
+                tier = T5::Tier::P2;
+        }
+    if (ai)
+        if (::Player* const master = ai->GetMaster())
+            if (master != bot)
+            {
+                if (!master->IsInWorld() || master->GetMapId() != mapId || master->GetInstanceId() != instanceId)
+                    return rest(T5::Rest::MasterMap);
+                if (tier == T5::Tier::P1 && T5InteriorZone(master, map, nowMs) != zone)
+                    tier = T5::Tier::P2;
+            }
+    if (T4TakeSerialAsk(bot->GetGUIDLow()))
+        return rest(T5::Rest::SerialAsk);
+    turn.tier = tier;
+    turn.key = T5::PackKey(tier, mapId, instanceId, zone);
+    return turn;
+}
 } // namespace
 
 // make park's one line per wave (telemetry register row 12: it was one line per bot, ~600 an hour): parks and
@@ -1067,15 +1239,20 @@ void ReportUnsafe(const char* site)
     uint32_t hits = 0;
     {
         std::lock_guard<std::mutex> guard(s_t4Lock);
-        SiteLog& log = T4Sites()[name];
+        // T5-W W1: a world turn's hits are counted apart from a dungeon turn's at the same site.
+        SiteLog& log = T4Sites()[bot.tier ? std::string("T5 ") + name : std::string(name)];
         if (!NoteHit(log, nowMs))
             return;
         since = log.sinceLine;
         hits = log.hits;
         log.sinceLine = 0;
     }
-    sLog.outString("TortoiseBots: T4 unsafe: %s bot=%s map=%u instance=%u (%u since its last line, %u in all)", name,
-        bot.name ? bot.name : "?", bot.mapId, bot.instanceId, since, hits);
+    if (bot.tier)
+        sLog.outString("TortoiseBots: T5 unsafe: %s bot=%s map=%u zone=%u tier=P%u (%u since its last line, %u in all)",
+            name, bot.name ? bot.name : "?", bot.mapId, bot.zone, static_cast<uint32_t>(bot.tier), since, hits);
+    else
+        sLog.outString("TortoiseBots: T4 unsafe: %s bot=%s map=%u instance=%u (%u since its last line, %u in all)", name,
+            bot.name ? bot.name : "?", bot.mapId, bot.instanceId, since, hits);
 }
 
 void ReportOtherMap(const char* site, uint32_t mapId, uint32_t instanceId)
@@ -1086,11 +1263,34 @@ void ReportOtherMap(const char* site, uint32_t mapId, uint32_t instanceId)
     ReportUnsafe(site);
 }
 
+void ReportOtherPlayer(const char* site, uint32_t mapId, uint32_t instanceId, float x, float y)
+{
+    BotInPhase const& bot = PhaseBot();
+    if (mapId != bot.mapId || instanceId != bot.instanceId)
+    {
+        ReportUnsafe(site);
+        return;
+    }
+    // T5-W W1: in a P1 turn a player beyond R from the bot stands on another batch's ground.
+    if (bot.tier != static_cast<uint8_t>(T5::Tier::P1))
+        return;
+    float const dx = x - bot.x, dy = y - bot.y;
+    float const reach = ParallelWorldReach();
+    if (dx * dx + dy * dy > reach * reach)
+        ReportUnsafe((std::string(site ? site : "?") + " (beyond R)").c_str());
+}
+
 bool NoteStaticInit(const char* site)
 {
-    if (InParallelBotPhase())
+    if (ReportingPhase())
         ReportUnsafe(site);
     return true;
+}
+
+void NoteWouldAsk(const char* why)
+{
+    std::lock_guard<std::mutex> guard(s_t5Lock);
+    ++s_t5WouldAsk[why ? why : "?"];
 }
 
 void RequestSerialTurn(uint32_t guidLow, const char* why)
@@ -1117,6 +1317,33 @@ void RequestSerialTurn(uint32_t guidLow, const char* why)
         static_cast<unsigned long long>(s_t4SerialAsksTaken.load(std::memory_order_relaxed)));
 }
 } // namespace T4
+
+namespace T5 {
+uint32_t WorldTurnsMode()
+{
+    return ParallelWorldTurnsMode();
+}
+
+void NoteTurnWrite(char const* kind, uint32_t mapId, float x, float y)
+{
+    if (!T4::ReportingPhase())
+        return;
+    T4::BotInPhase const& bot = T4::PhaseBot();
+    if (!bot.tier || mapId != bot.mapId)
+        return;
+    float const dx = x - bot.x, dy = y - bot.y;
+    float const yd = std::sqrt(dx * dx + dy * dy);
+    bool const beyond = bot.tier == static_cast<uint8_t>(Tier::P1) && yd > ParallelWorldReach();
+    {
+        std::lock_guard<std::mutex> guard(s_t5Lock);
+        s_t5Reach.Add(yd);
+        if (beyond)
+            ++s_t5BeyondR;
+    }
+    if (beyond)
+        T4::ReportUnsafe((std::string("write beyond R (") + (kind ? kind : "?") + ")").c_str());
+}
+} // namespace T5
 
 namespace {
 // Upper bound on the elapsed time one AI update may consume; a bot parked
@@ -3409,7 +3636,21 @@ namespace OwnerCache
 bool LookupWouldDefer(uint32_t characterGuidLow)
 {
     if (!T4::InParallelBotPhase())
+    {
+        // T5-W W1: an observe-only turn counts the ask a miss would make, and reads on as before.
+        if (T4::ObservingPhase())
+        {
+            OwnerCacheState& cache = Owners();
+            bool miss = false;
+            {
+                std::lock_guard<std::mutex> guard(cache.lock);
+                miss = !cache.rows.count(characterGuidLow);
+            }
+            if (miss)
+                T4::NoteWouldAsk("owner lookup");
+        }
         return false;
+    }
     OwnerCacheState& cache = Owners();
     {
         std::lock_guard<std::mutex> guard(cache.lock);
@@ -3490,6 +3731,8 @@ bool BotManager::GetOwnedCharacter(::ObjectGuid characterGuid, OwnedCharacter& r
         OwnerCache::LookupWouldDefer(guidLow);
         return false;
     }
+    if (T4::ObservingPhase())
+        OwnerCache::LookupWouldDefer(guidLow); // T5-W W1: counts a miss's ask; the read runs below as before
     OwnedCharacter row;
     bool const found = QueryOwnedCharacter(guidLow, row);
     std::lock_guard<std::mutex> guard(cache.lock);
@@ -4543,8 +4786,9 @@ void BotManager::UpdateBots(uint32_t diff)
     bool const runFirst = PoolRunBotsFirstOn();
     bool const t4On = ParallelInstanceTurnsOn();
     uint32_t const t4Mode = ParallelInstanceTurnsMode();
+    bool const t5On = ParallelWorldTurnsMode() != 0; // T5-W W1 (T5Audit.h)
     // T4.2: the loop's real-player list built here, on the world thread, so the phase's turns only read it.
-    if (t4On)
+    if (t4On || t5On)
         ai::WarmRealPlayerGuids();
     bool const runAwake = PoolRunBotsAwakeOn();
     uint32_t passiveBots = 0;
@@ -4845,6 +5089,16 @@ void BotManager::UpdateBots(uint32_t diff)
                         ++s_t4Perf.mayLeave;
                 }
             }
+            // T5-W W1: the world bot's tier and batch (T5Classify), after T4's key: T4BatchKey leaves a world bot's
+            // serial-turn ask for this.
+            if (t5On)
+            {
+                T5Turn const t5 = T5Classify(poolBot, poolAi, turnNowMs);
+                m_dueTurns.back().t5Tier = static_cast<uint8_t>(t5.tier);
+                m_dueTurns.back().t5Key = t5.key;
+                if (t5.tier == T5::Tier::P3)
+                    ++s_t5Perf.rest[static_cast<std::size_t>(t5.rest)];
+            }
             // Asked only with the switch on: one group lookup (RunSlotOf) per due bot.
             if (runFirst && poolBot && poolBot->IsInWorld())
                 m_dueTurns.back().runBound = RunReleaseHold::HeldByRun(poolBot);
@@ -5142,6 +5396,51 @@ void BotManager::UpdateBots(uint32_t diff)
         s_runAwake.kept = 0;
         s_runAwake.lineMs = turnNowMs ? turnNowMs : 1;
     }
+    // T5-W W1: this pass's due world turns by tier and batch (the shares and the expected factor of BOTPERF t5).
+    if (t5On)
+    {
+        T5::PassShape shape;
+        std::unordered_map<uint64_t, uint64_t> batchTurns;
+        for (DueTurn const& due : m_dueTurns)
+        {
+            T5::Tier const tier = static_cast<T5::Tier>(due.t5Tier);
+            if (tier == T5::Tier::P3)
+                ++shape.p3;
+            else if (tier == T5::Tier::P1 || tier == T5::Tier::P2)
+            {
+                ++(tier == T5::Tier::P1 ? shape.p1 : shape.p2);
+                ++batchTurns[due.t5Key];
+            }
+        }
+        for (auto const& batch : batchTurns)
+            if (T5::KeyTier(batch.first) == T5::Tier::P1)
+            {
+                ++shape.p1Batches;
+                shape.maxP1Batch = std::max(shape.maxP1Batch, batch.second);
+            }
+            else
+            {
+                ++shape.p2Batches;
+                shape.maxP2Batch = std::max(shape.maxP2Batch, batch.second);
+            }
+        if (shape.Total())
+        {
+            unsigned const runners = ParallelInstanceThreads();
+            ++s_t5Perf.passes;
+            s_t5Perf.sum.p1 += shape.p1;
+            s_t5Perf.sum.p2 += shape.p2;
+            s_t5Perf.sum.p3 += shape.p3;
+            s_t5Perf.sum.p1Batches += shape.p1Batches;
+            s_t5Perf.sum.p2Batches += shape.p2Batches;
+            s_t5Perf.planTime += shape.PlanTime(runners);
+            s_t5Perf.balancedTime += shape.BalancedTime(runners);
+            if (shape.maxP1Batch > s_t5Perf.maxBatch)
+            {
+                s_t5Perf.maxBatch = shape.maxP1Batch;
+                s_t5Perf.maxBatchPassTotal = shape.Total();
+            }
+        }
+    }
     OrderDueTurns(m_dueTurns, turnNowMs, runFirst);
 
     auto const nowUs = []()
@@ -5155,9 +5454,14 @@ void BotManager::UpdateBots(uint32_t diff)
     uint64_t const turnLoopStartUs = nowUs();
     // T4.0: an eligible turn runs under the phase flag; the bot's map, copy, group and the registries are compared
     // around it (a far teleport, a group write, a bot added or removed by the turn: "(diff)" sites).
+    // T5-W W1: a P1 or P2 world turn runs the same way under the observe-only flag (its tier and zone on the lines),
+    // with the world diffs (a near teleport, a taxi, a grid or navmesh tile load in the turn) named by its last action.
     auto runTurn = [&](DueTurn const& turn)
     {
-        if (!t4On || !turn.t4Key)
+        bool const t4Turn = t4On && turn.t4Key;
+        T5::Tier const t5Tier = static_cast<T5::Tier>(turn.t5Tier);
+        bool const t5Turn = !t4Turn && t5On && (t5Tier == T5::Tier::P1 || t5Tier == T5::Tier::P2);
+        if (!t4Turn && !t5Turn)
         {
             updateOneBot(turn.guidLow);
             return;
@@ -5172,8 +5476,8 @@ void BotManager::UpdateBots(uint32_t diff)
         }
         ::ObjectGuid const guid = before->GetObjectGuid();
         std::string const name = before->GetName();
-        uint32_t const mapId = static_cast<uint32_t>(turn.t4Key >> 32);
-        uint32_t const instanceId = static_cast<uint32_t>(turn.t4Key & 0xFFFFFFFFu);
+        uint32_t const mapId = t4Turn ? static_cast<uint32_t>(turn.t4Key >> 32) : T5::KeyMap(turn.t5Key);
+        uint32_t const instanceId = t4Turn ? static_cast<uint32_t>(turn.t4Key & 0xFFFFFFFFu) : T5::KeyInstance(turn.t5Key);
         Group const* const groupBefore = before->GetGroup();
         uint32_t const groupId = groupBefore ? groupBefore->GetId() : 0;
         ::ObjectGuid const leader = groupBefore ? groupBefore->GetLeaderGuid() : ::ObjectGuid();
@@ -5184,10 +5488,71 @@ void BotManager::UpdateBots(uint32_t diff)
             std::lock_guard<std::mutex> removalGuard(s_t4RemovalLock);
             removals = m_pendingBotRemovals.size();
         }
-        T4::PhaseScope phase(name.c_str(), mapId, instanceId, turn.guidLow);
+        T4::BotInPhase inPhase{name.c_str(), mapId, instanceId, turn.guidLow};
+        // T5-W W1: before the turn, what the world diffs compare: where the bot stands, its taxi, the navmesh tiles
+        // loaded, and which of the grids within 250 yd (its own and 8 points) are loaded.
+        bool taxiBefore = false;
+        uint32_t tilesBefore = 0;
+        float gridPx[9] = {}, gridPy[9] = {};
+        bool gridLoaded[9] = {};
+        Map* const mapBefore = t5Turn ? before->FindMap() : nullptr;
+        if (t5Turn)
+        {
+            inPhase.tier = turn.t5Tier;
+            inPhase.zone = T5::KeyZone(turn.t5Key);
+            inPhase.x = before->GetPositionX();
+            inPhase.y = before->GetPositionY();
+            taxiBefore = before->IsTaxiFlying();
+            tilesBefore = MMAP::MMapFactory::createOrGetMMapManager()->getLoadedTilesCount();
+            for (int i = 0; i < 9; ++i)
+            {
+                float const a = static_cast<float>(i - 1) * 0.78539816f;
+                gridPx[i] = i == 0 ? inPhase.x : inPhase.x + 250.0f * std::cos(a);
+                gridPy[i] = i == 0 ? inPhase.y : inPhase.y + 250.0f * std::sin(a);
+                gridLoaded[i] = !mapBefore || !MaNGOS::IsValidMapCoord(gridPx[i], gridPy[i]) ||
+                    mapBefore->IsLoaded(gridPx[i], gridPy[i]);
+            }
+        }
+        T4::PhaseScope phase(inPhase, t5Turn); // observe-only for a world turn (W1)
         updateOneBot(turn.guidLow);
-        ++s_t4Perf.turns;
+        if (t4Turn)
+            ++s_t4Perf.turns;
+        else
+            ++s_t5Perf.served;
         ::Player* const after = sObjectAccessor.FindPlayerNotInWorld(guid);
+        if (t5Turn && after && mapBefore)
+        {
+            std::string action = "-";
+            if (::PlayerbotAI* const afterAi = PlayerbotAIStorage::Instance().GetAI(after))
+                if (afterAi->GetCurrentEngine())
+                {
+                    std::string const last = afterAi->GetCurrentEngine()->GetLastAction();
+                    if (!last.empty())
+                        action = last;
+                }
+            // The far teleport is also T4's "far teleport in its turn (diff)" line; this one names the action.
+            if (MMAP::MMapFactory::createOrGetMMapManager()->getLoadedTilesCount() > tilesBefore)
+                T4::ReportUnsafe(("navmesh tile load in its turn (diff), last action " + action).c_str());
+            if (!after->IsInWorld() || after->IsBeingTeleportedFar() || after->FindMap() != mapBefore)
+            {
+                if (after->IsInWorld() || after->IsBeingTeleportedFar())
+                    T4::ReportUnsafe(("far teleport in its turn (diff), last action " + action).c_str());
+            }
+            else
+            {
+                float const dx = after->GetPositionX() - inPhase.x, dy = after->GetPositionY() - inPhase.y;
+                if (after->IsBeingTeleportedNear() || dx * dx + dy * dy > 30.0f * 30.0f)
+                    T4::ReportUnsafe(("near teleport in its turn (diff), last action " + action).c_str());
+                if (!taxiBefore && after->IsTaxiFlying())
+                    T4::ReportUnsafe(("taxi in its turn (diff), last action " + action).c_str());
+                for (int i = 0; i < 9; ++i)
+                    if (!gridLoaded[i] && mapBefore->IsLoaded(gridPx[i], gridPy[i]))
+                    {
+                        T4::ReportUnsafe(("grid load in its turn (diff), last action " + action).c_str());
+                        break;
+                    }
+            }
+        }
         if (!after || !after->IsInWorld())
             T4::ReportUnsafe("left the world in its turn (diff)");
         else if (after->IsBeingTeleportedFar() || after->GetMapId() != mapId || after->GetInstanceId() != instanceId)
@@ -5214,8 +5579,11 @@ void BotManager::UpdateBots(uint32_t diff)
         t4Served.assign(m_dueTurns.size(), 0);
     // A served turn's stats (BOTPERF, BOTINST, run-first), on the world thread: right after the turn, or after the
     // parallel phase for the turns it ran (T4.2).
+    std::unordered_map<uint64_t, uint64_t> t5BatchUs; // T5-W W1: this pass's served P1/P2 time by batch
     auto noteTurn = [&](DueTurn const& turn, uint32_t turnUs)
     {
+        if (t5On && turn.t5Key && !(t4On && turn.t4Key))
+            t5BatchUs[turn.t5Key] += turnUs;
         uint32_t const lateMs = static_cast<uint32_t>(turnNowMs - turn.dueMs);
         if (TortoiseBots::HostPerf::On())
         {
@@ -5503,6 +5871,65 @@ void BotManager::UpdateBots(uint32_t diff)
                     static_cast<unsigned long long>(s_t4Par.maxBatchPhaseUs));
             s_t4Par = T4ParallelPerf{};
             s_t4Par.lineMs = lineNowMs ? lineNowMs : 1;
+        }
+    }
+    if (t5On)
+    {
+        for (auto const& batch : t5BatchUs)
+            if (batch.second > s_t5Perf.maxBatchUs)
+            {
+                s_t5Perf.maxBatchUs = batch.second;
+                s_t5Perf.maxBatchKey = batch.first;
+            }
+        uint32_t const lineNowMs = WorldTimer::getMSTime();
+        if (!s_t5Perf.lineMs || WorldTimer::getMSTimeDiff(s_t5Perf.lineMs, lineNowMs) >= 60000)
+        {
+            std::map<std::string, uint64_t> wouldAsk;
+            T5::ReachHist reach;
+            uint64_t beyondR = 0;
+            {
+                std::lock_guard<std::mutex> guard(s_t5Lock);
+                wouldAsk.swap(s_t5WouldAsk);
+                std::swap(reach, s_t5Reach);
+                beyondR = s_t5BeyondR;
+                s_t5BeyondR = 0;
+            }
+            if (s_t5Perf.lineMs)
+            {
+                T5Perf const& p = s_t5Perf;
+                uint64_t const total = p.sum.Total();
+                auto pct = [total](uint64_t n) { return total ? 100.0 * static_cast<double>(n) / total : 0.0; };
+                std::string rest;
+                for (std::size_t i = 1; i < static_cast<std::size_t>(T5::Rest::Count); ++i)
+                    rest += (rest.empty() ? "" : ",") + std::string(T5::RestName(static_cast<T5::Rest>(i))) + "=" +
+                        std::to_string(p.rest[i]);
+                std::string asks;
+                for (auto const& ask : wouldAsk)
+                    asks += (asks.empty() ? "" : ",") + ask.first + "=" + std::to_string(ask.second);
+                sLog.outString("TortoiseBots: BOTPERF t5 passes=%llu dueWorld=%llu p1Pct=%.1f p2Pct=%.1f p3Pct=%.1f "
+                    "p1BatchesPerPass=%.1f p2BatchesPerPass=%.1f maxBatch=%llu maxBatchPct=%.1f factor=%.2f factorBal=%.2f "
+                    "runners=%u served=%llu maxBatchUs=%llu maxBatchMap=%u maxBatchZone=%u p3=[%s] wouldAsk=[%s] "
+                    "reachP99=%u reachP999=%u reachMax=%.0f writes=%llu beyondR=%llu wouldPreloadGrids=%u "
+                    "reprobes=%llu probes=%llu probeUs=%llu R=%.0f",
+                    static_cast<unsigned long long>(p.passes), static_cast<unsigned long long>(total),
+                    pct(p.sum.p1), pct(p.sum.p2), pct(p.sum.p3),
+                    p.passes ? static_cast<double>(p.sum.p1Batches) / p.passes : 0.0,
+                    p.passes ? static_cast<double>(p.sum.p2Batches) / p.passes : 0.0,
+                    static_cast<unsigned long long>(p.maxBatch),
+                    p.maxBatchPassTotal ? 100.0 * static_cast<double>(p.maxBatch) / p.maxBatchPassTotal : 0.0,
+                    p.planTime > 0.0 ? static_cast<double>(total) / p.planTime : 0.0,
+                    p.balancedTime > 0.0 ? static_cast<double>(total) / p.balancedTime : 0.0,
+                    ParallelInstanceThreads(), static_cast<unsigned long long>(p.served),
+                    static_cast<unsigned long long>(p.maxBatchUs), T5::KeyMap(p.maxBatchKey), T5::KeyZone(p.maxBatchKey),
+                    rest.c_str(), asks.c_str(), reach.Percentile(0.99), reach.Percentile(0.999), reach.maxYd,
+                    static_cast<unsigned long long>(reach.count), static_cast<unsigned long long>(beyondR),
+                    static_cast<uint32_t>(s_t5WouldPreload.size()), static_cast<unsigned long long>(p.reprobes),
+                    static_cast<unsigned long long>(p.probes), static_cast<unsigned long long>(p.probeUs),
+                    ParallelWorldReach());
+            }
+            s_t5Perf = T5Perf{};
+            s_t5Perf.lineMs = lineNowMs ? lineNowMs : 1;
+            s_t5WouldPreload.clear();
         }
     }
     MeleeFlankProbe::MaybeLogSummary(WorldTimer::getMSTime()); // melee flank probe (temporary)

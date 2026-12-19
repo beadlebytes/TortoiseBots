@@ -196,6 +196,10 @@ struct DueTurn
     // AiPlayerbot.ParallelInstanceTurns (T4.0, T4ParallelAudit.h): the batch of an eligible dungeon turn (map id << 32 |
     // instance id), 0 = not eligible or the switch off. Never read by the ordering.
     uint64_t t4Key = 0;
+    // AiPlayerbot.ParallelWorldTurns (T5-W W1, T5Audit.h): a world turn's tier (T5::Tier: 0 not a world turn or off,
+    // 1 P1, 2 P2, 3 P3) and its batch (T5::PackKey; 0 for P3). Never read by the ordering.
+    uint8_t t5Tier = 0;
+    uint64_t t5Key = 0;
     // AiPlayerbot.BotPerfWorld (T5.0, WorldTurnPerf.h): a world bot's (continent, MTCells band) key, 0 = not on a
     // world map or the line off. BOTPERF only, never read by the ordering.
     uint32_t worldKey = 0;

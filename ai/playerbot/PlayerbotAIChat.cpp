@@ -1,6 +1,7 @@
 #include "playerbot/playerbot.h"
 #include "PlayerbotAI.h"
 #include "Chat/ChannelMgr.h"
+#include "runtime/T4ParallelAudit.h"
 
 using namespace ai;
 
@@ -249,6 +250,7 @@ bool PlayerbotAI::Yell(std::string msg, bool likePlayer)
 {
     if (msg.empty())
         return false;
+    T5_GUARD("yell (300 yd)"); // T5-W W1 (W0 row 5): a yell reaches past R 250
 
     SanitizeCommandLikeChat(msg);
     uint32 lang = LANG_UNIVERSAL;
