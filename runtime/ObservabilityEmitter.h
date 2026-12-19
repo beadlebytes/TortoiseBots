@@ -297,6 +297,14 @@ private:
     };
     RealtimeTiming m_realtimeTiming;
     uint32 m_realtimeLogMs = 0;
+    // AiPlayerbot.ObservabilityBotPassMs: the per-bot pass (states, stuck, unreachable) every N ms instead of every
+    // world tick; its cost, once a minute.
+    uint32 m_botPassElapsedMs = 0;
+    uint32 m_botPassLogMs = 0;
+    uint32 m_botPasses = 0;
+    uint32 m_botPassBots = 0;
+    uint64 m_botPassSumUs = 0;
+    uint64 m_botPassMaxUs = 0;
     bool m_realtimeOn = true;
     bool m_realtimeEvents = true;
     uint32_t m_eventGapMs = 250;

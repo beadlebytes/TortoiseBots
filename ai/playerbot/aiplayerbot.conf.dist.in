@@ -2724,6 +2724,13 @@ AiPlayerbot.DungeonRunStragglerPull = 0
 # "bot make cost (...): create/kit/place ..." line a minute while an order runs. Read once; needs a restart. 0: as before.
 # AiPlayerbot.BotOrderNoWaitMint = 0
 
+# The observability emitter's per-bot pass (activity, state time, stuck and unreachable checks) every N ms instead of
+# every world tick (BOTPERF host R135: observability avg 485 us a tick, steady). Its windows are 1 s and longer, so
+# 250 is the suggested value. The 2 s snapshot and the realtime feed keep their own cadence. Line, once a minute:
+# "observability bot pass every N ms: P passes in the last minute over B bots, avg X us max Y us". Capped at 1000.
+# Read once; needs a restart. 0: every tick, as before.
+# AiPlayerbot.ObservabilityBotPassMs = 0
+
 # The straggler pull's wait (R113 step 74: the tank died killing one of two patrollers and the pull of the other
 # paused within a second, "no living tank is left to pull it", or found "no path that ends at the point" while the
 # patrol walked a lower floor). 1: a straggler pull whose tries run out waits up to 90 s instead: it tries again as

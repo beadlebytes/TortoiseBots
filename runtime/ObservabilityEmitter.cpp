@@ -74,6 +74,30 @@ constexpr int kProtocolVersion = 12;
 // MTU so a large roster arrives as several unpredictable chunks; the receiver
 // assembles them per Seq.
 constexpr uint32 kSnapshotIntervalMs = 2000;
+
+// AiPlayerbot.ObservabilityBotPassMs (default 0; WOW Desktop's BOTPERF host, R135: observability avg 485 us a world
+// tick, steady): the per-bot pass of Update (activity, state time, stuck, unreachable) runs once every N ms, with the
+// time since the last pass, instead of on every world tick. Its windows are 1 s (stuck sample), 8 s, 10 s and 45 s,
+// so 250 ms loses nothing they judge. The 2 s snapshot, server info and the realtime feed keep their own cadence.
+// Read once (FindConfigEntries, then mangosd.conf); capped at 1000. 0: every tick, as before.
+uint32 ObservabilityBotPassMs()
+{
+    static uint32 const ms = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("ObservabilityBotPassMs"))
+            if (entry.first == "AiPlayerbot.ObservabilityBotPassMs")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.ObservabilityBotPassMs", "0");
+        int const read = value.empty() ? 0 : std::atoi(value.c_str());
+        uint32 const clamped = read <= 0 ? 0 : (read > 1000 ? 1000 : static_cast<uint32>(read));
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.ObservabilityBotPassMs = %u", clamped);
+        return clamped;
+    }();
+    return ms;
+}
+std::vector<Player*> const s_noBots;
 // 10 bots per 2 s snapshot refreshes a 500-bot pool every ~100 s.
 constexpr size_t kArmoryBotsPerSnapshot = 10;
 constexpr size_t kBatchSize = 25;
@@ -1097,11 +1121,25 @@ void ObservabilityEmitter::Update(uint32 diff)
         RetryHostResolution(diff);
 
     uint32 nowMs = WorldTimer::getMSTime();
-    std::vector<Player*> activeBots = BotManager::Instance().GetAllBots();
-    if (m_externalRosterProvider)
-        m_externalRosterProvider(activeBots);
+    // ObservabilityBotPassMs: the roster is read only on a tick that runs the per-bot pass or the snapshot; with 0
+    // both are every tick's, as before. passDiff is the time the pass covers (diff with 0).
+    uint32 const botPassEveryMs = ObservabilityBotPassMs();
+    m_botPassElapsedMs += diff;
+    bool const botPassDue = m_botPassElapsedMs >= botPassEveryMs;
+    uint32 const passDiff = botPassDue ? m_botPassElapsedMs : 0;
+    if (botPassDue)
+        m_botPassElapsedMs = 0;
+    std::vector<Player*> activeBots;
+    if (botPassDue || m_snapshotTimerMs + diff >= kSnapshotIntervalMs)
+    {
+        activeBots = BotManager::Instance().GetAllBots();
+        if (m_externalRosterProvider)
+            m_externalRosterProvider(activeBots);
+    }
 
-    for (Player* bot : activeBots)
+    auto const botPassStart = std::chrono::steady_clock::now();
+    std::vector<Player*> const& passBots = botPassDue ? activeBots : s_noBots;
+    for (Player* bot : passBots)
     {
         if (!bot || !bot->IsInWorld())
             continue;
@@ -1174,7 +1212,7 @@ void ObservabilityEmitter::Update(uint32 diff)
         }
         track.stateIndex = state;
         track.lastSeenMs = nowMs;
-        AddStateTime(state, diff);
+        AddStateTime(state, passDiff);
 
         // Anomaly 1: stuck while an active movement generator owns the bot. The
         // displacement is judged once a second against the position sampled a second
@@ -1262,7 +1300,7 @@ void ObservabilityEmitter::Update(uint32 diff)
 
             if (unreachable)
             {
-                track.unreachableDurationMs += diff;
+                track.unreachableDurationMs += passDiff;
                 // Re-report every cooldown window while the target stays
                 // unreachable, so the daemon has a liveness signal and can
                 // expire the episode when the condition clears.
@@ -1296,6 +1334,31 @@ void ObservabilityEmitter::Update(uint32 diff)
         {
             track.unreachableDurationMs = 0;
             track.unreachableReported = false;
+        }
+    }
+    if (botPassEveryMs)
+    {
+        if (botPassDue)
+        {
+            uint64 const us = static_cast<uint64>(std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - botPassStart).count());
+            ++m_botPasses;
+            m_botPassBots = static_cast<uint32>(activeBots.size());
+            m_botPassSumUs += us;
+            m_botPassMaxUs = std::max(m_botPassMaxUs, us);
+        }
+        m_botPassLogMs += diff;
+        if (m_botPassLogMs >= 60000)
+        {
+            m_botPassLogMs = 0;
+            if (m_botPasses)
+                sLog.outString("TortoiseBots: observability bot pass every %u ms: %u passes in the last minute over %u bots, "
+                    "avg %llu us max %llu us", botPassEveryMs, m_botPasses, m_botPassBots,
+                    static_cast<unsigned long long>(m_botPassSumUs / m_botPasses),
+                    static_cast<unsigned long long>(m_botPassMaxUs));
+            m_botPasses = 0;
+            m_botPassSumUs = 0;
+            m_botPassMaxUs = 0;
         }
     }
 
