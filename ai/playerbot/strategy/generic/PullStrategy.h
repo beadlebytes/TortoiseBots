@@ -59,6 +59,9 @@ namespace ai
         // AiPlayerbot.PullFeralFormFaerieFire (PullSpellPolicy.h): a druid in bear or cat form pulls with Faerie Fire
         // (Feral), or walks in without it. PullStartAction logs the swap once a pull (NoteFormSwapLogged).
         FormPullSpell DruidFormSwap() const;
+        // P-dr, AiPlayerbot.PullDruidCasterFaerieFire (PullSpellPolicy.h): the caster Faerie Fire rung's gate for this
+        // druid's pull. Pass: the pull spell is the plain Faerie Fire, cast out of form (PullStartAction shifts out).
+        DruidCasterPullGate DruidCasterPull() const;
         bool NoteFormSwapLogged()
         {
             bool const first = !formSwapLogged;
@@ -202,6 +205,7 @@ namespace ai
     bool PullCastProbeOn();
     // The R122 probe read's fixes (PullSpellPolicy.h; default 0, each logs): (a) and (c).
     bool PullFeralFormFaerieFireOn();
+    bool PullDruidCasterFaerieFireOn();
     bool PullSpellRetryOn();
 
     class PullMultiplier : public Multiplier

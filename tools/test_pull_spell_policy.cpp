@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <string>
 
 #define CHECK(x) do { \
     if (!(x)) { \
@@ -25,6 +26,17 @@ static void TestDruidFormPullSpell()
     CHECKC(DruidFormPullSpell(true, false, true, true) == FormPullSpell::Keep); // already the feral one, or not faerie fire
     CHECKC(DruidFormPullSpell(false, true, true, true) == FormPullSpell::Keep);
     CHECKC(DruidFormPullSpell(false, true, true, false) == FormPullSpell::Keep);
+}
+
+// P-dr: the caster Faerie Fire rung passes only for a faerie fire pull, without the feral one, with the plain one.
+static void TestDruidCasterPullRung()
+{
+    CHECKC(DruidCasterPullRung(true, true, false, true) == DruidCasterPullGate::Pass);
+    CHECKC(DruidCasterPullRung(false, true, false, true) == DruidCasterPullGate::Off);
+    CHECKC(DruidCasterPullRung(true, false, false, true) == DruidCasterPullGate::NotFaerieFire);
+    CHECKC(DruidCasterPullRung(true, true, true, true) == DruidCasterPullGate::HasFeral);
+    CHECKC(DruidCasterPullRung(true, true, false, false) == DruidCasterPullGate::NoPlain);
+    CHECKC(std::string(DruidCasterPullGateName(DruidCasterPullGate::HasFeral)) == "knows faerie fire (feral)");
 }
 
 // (b) "Not checked" is not a spell result; the line waits 10 s and any fight drops it.
@@ -53,6 +65,7 @@ static void TestRetryHold()
 int main()
 {
     TestDruidFormPullSpell();
+    TestDruidCasterPullRung();
     TestProbeLine();
     TestRetryHold();
     std::cout << "test_pull_spell_policy: " << checks << " checks passed\n";
