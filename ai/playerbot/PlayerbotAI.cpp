@@ -2,6 +2,7 @@
 #include "runtime/T4ParallelAudit.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/CastCancelLog.h"
+#include "playerbot/policy/QueuedCommandAuthPolicy.h"
 #include <vector>
 #include "playerbot/strategy/actions/FankrissRaidActions.h"
 #include "playerbot/strategy/actions/FankrissFocusActions.h"
@@ -2677,6 +2678,26 @@ void PlayerbotAI::HandleCommands()
             NoteSenderGone("chat command", command);
             chatCommands.pop();
             continue;
+        }
+        // S1: the command's own tier, checked again as it runs, for its sender looked up again (HandleCommand checked
+        // only a line's first word: "queue <owner-only command>" passed as "queue").
+        {
+            namespace QA = ai::QueuedCommandAuth;
+            QA::Facts facts;
+            facts.hasSender = holder.HasOwner();
+            facts.senderFound = owner != nullptr;
+            facts.senderHuman = owner && owner != bot && owner->GetSession() && !owner->GetSession()->IsHeadless();
+            BotCommandAuthTier const tier = AuthTierForCommand(command);
+            facts.tactical = tier == BotCommandAuthTier::Tactical;
+            if (QA::NeedsAuth(facts))
+                facts.authorized = CheckBotCommandAuth(*owner, command, holder.GetType() != CHAT_MSG_WHISPER);
+            if (QA::VerdictOf(facts) == QA::Verdict::Refused)
+            {
+                sLog.outString("TortoiseBots: chat command refused: %s (%s: \"%s\" from %s)",
+                    QA::TierName(static_cast<uint8>(tier)), bot->GetName(), command.c_str(), owner->GetName());
+                chatCommands.pop();
+                continue;
+            }
         }
         if (!helper.ParseChatCommand(command, owner) && holder.GetType() == CHAT_MSG_WHISPER)
         {
