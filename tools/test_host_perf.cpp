@@ -1,5 +1,10 @@
 // "BOTPERF host" (runtime/HostPerf.h): the window, the tick total and the line.
 #include "../runtime/HostPerf.h"
+#include "../runtime/TurnKind.h"
+#include "../runtime/LockWaitStats.h"
+
+#include <mutex>
+#include <shared_mutex>
 
 #include <cstdlib>
 #include <iostream>
@@ -59,11 +64,70 @@ static void TestScope()
     On() = false;
 }
 
+static void TestTurnKinds()
+{
+    namespace TK = TortoiseBots::TurnKinds;
+    TK::Facts f;
+    CHECKC(TK::KindOf(f) == TK::Idle);
+    f.hasMaster = true;
+    CHECKC(TK::KindOf(f) == TK::Ordered);
+    f.moving = true;
+    CHECKC(TK::KindOf(f) == TK::Travel);
+    f.heldByRun = true;
+    CHECKC(TK::KindOf(f) == TK::Run);
+    f.passive = true;
+    CHECKC(TK::KindOf(f) == TK::Passive);
+    f.other = true;
+    CHECKC(TK::KindOf(f) == TK::Other);
+    f.combat = true;
+    CHECKC(TK::KindOf(f) == TK::Combat);
+    TK::Facts taxi;
+    taxi.taxi = true;
+    CHECKC(TK::KindOf(taxi) == TK::Travel);
+
+    TK::Window w;
+    for (int i = 0; i < 6; ++i) w.Add(TK::Idle);
+    for (int i = 0; i < 3; ++i) w.Add(TK::Combat);
+    w.Add(TK::Run);
+    w.unclassed = 0;
+    w.parkHolds = 40;
+    std::string const line = w.Line(7);
+    std::cout << line << '
+';
+    CHECKC(line == "BOTPERF kinds turns=10 idlePct=60 combat=3 passive=0 run=1 travel=0 ordered=0 idle=6 other=0 "
+        "unclassed=0 parkedBots=7 parkHolds=40");
+    w.Reset();
+    CHECKC(w.Line(0) == "BOTPERF kinds turns=0 idlePct=0 combat=0 passive=0 run=0 travel=0 ordered=0 idle=0 other=0 "
+        "unclassed=0 parkedBots=0 parkHolds=0");
+}
+
+static void TestLockWait()
+{
+    namespace LW = TortoiseBots::LockWait;
+    LW::TakeWindow(); // a fresh window
+    std::mutex m;
+    { LW::Guard<std::mutex> g(m, LW::Values()); } // free: not counted
+    std::shared_mutex sm;
+    {
+        LW::SharedGuard<std::shared_mutex> a(sm, LW::Storage());
+        LW::SharedGuard<std::shared_mutex> b(sm, LW::Storage()); // readers share: not a wait
+    }
+    LW::Snapshot const s = LW::TakeWindow();
+    CHECKC(s.valuesWaits == 0 && s.storageWaits == 0);
+    LW::Values().Add(25);
+    LW::Values().Add(5);
+    LW::Snapshot const t = LW::TakeWindow();
+    CHECKC(t.valuesWaits == 2 && t.valuesWaitUs == 30 && t.storageWaits == 0);
+    CHECKC(LW::TakeWindow().valuesWaits == 0); // the window moved on
+}
+
 int main()
 {
     TestNames();
     TestWindow();
     TestScope();
+    TestTurnKinds();
+    TestLockWait();
     std::cout << "test_host_perf: " << checks << " checks passed\n";
     return 0;
 }

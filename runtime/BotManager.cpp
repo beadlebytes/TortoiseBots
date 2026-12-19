@@ -26,6 +26,7 @@
 #include "../ai/playerbot/TurnProfile.h"
 #include "WorldTurnPerf.h"
 #include "HostPerf.h"
+#include "TurnKind.h"
 #include "../host/WorldTurnPerfAdapter.h"
 #include "GridDefines.h"
 #include "ThinkPool.h"
@@ -282,6 +283,9 @@ TortoiseBots::WorldTurnPerf::Window s_worldPerf;
 // ... and the zone sample, once a minute (planner, T5.2's zone variant): its window and when it was taken.
 TortoiseBots::WorldTurnPerf::ZoneWindow s_zoneWindow;
 uint32_t s_zoneSampleMs = 0;
+// "BOTPERF kinds" (on the BOTPERF host switch): each due turn's kind, set at the scan and read when it is served.
+TortoiseBots::TurnKinds::Window s_turnKinds;
+std::unordered_map<uint32_t, uint8_t> s_turnKindOf;
 } // namespace
 
 // T4.0, the parallel-turns audit (T4ParallelAudit.h). AiPlayerbot.ParallelInstanceTurns (default 0) is read once, at
@@ -3519,6 +3523,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 if (verdict == BotPark::Verdict::Hold)
                 {
                     ++parkIt->second.held;
+                    if (TortoiseBots::HostPerf::On())
+                        ++s_turnKinds.parkHolds;
                     if (TurnIsDue(turnNowMs, entry.turnDueMs))
                         entry.turnDueMs = turnNowMs + TurnMaxWaitMs(TurnSituation::Normal);
                     continue;
@@ -3538,6 +3544,23 @@ void BotManager::UpdateBots(uint32_t diff)
             m_dueTurns.push_back({guidLow, entry.turnDueMs, situation, nearYd > 0.0f && nearNow, nearNow, instanceKey});
             m_dueTurns.back().worldKey = worldKey;
             m_dueTurns.back().worldInstance = worldInstance;
+            if (TortoiseBots::HostPerf::On())
+            {
+                namespace TK = TortoiseBots::TurnKinds;
+                TK::Facts facts;
+                facts.combat = situation == TurnSituation::Combat;
+                facts.passive = situation == TurnSituation::Passive;
+                facts.other = situation == TurnSituation::Dead || situation == TurnSituation::Teleport ||
+                    situation == TurnSituation::Battleground || !poolBot || !poolBot->IsInWorld();
+                if (poolBot && !facts.other)
+                {
+                    facts.heldByRun = RunReleaseHold::HeldByRun(poolBot);
+                    facts.moving = poolBot->IsMoving();
+                    facts.taxi = poolBot->IsTaxiFlying();
+                    facts.hasMaster = poolAi && poolAi->GetMaster() != nullptr;
+                }
+                s_turnKindOf[guidLow] = TK::KindOf(facts);
+            }
             if (t4On)
             {
                 m_dueTurns.back().t4Key = T4BatchKey(poolBot, poolAi);
@@ -3673,6 +3696,14 @@ void BotManager::UpdateBots(uint32_t diff)
     auto noteTurn = [&](DueTurn const& turn, uint32_t turnUs)
     {
         uint32_t const lateMs = static_cast<uint32_t>(turnNowMs - turn.dueMs);
+        if (TortoiseBots::HostPerf::On())
+        {
+            auto const kind = s_turnKindOf.find(turn.guidLow);
+            if (kind == s_turnKindOf.end())
+                ++s_turnKinds.unclassed;
+            else
+                s_turnKinds.Add(static_cast<TortoiseBots::TurnKinds::Kind>(kind->second));
+        }
         m_perfLateMsSum += lateMs;
         m_perfLateMsMax = std::max(m_perfLateMsMax, lateMs);
         ++m_perfTurns;
@@ -3966,6 +3997,11 @@ void BotManager::UpdateBots(uint32_t diff)
         uint32_t const keepoutScans = ai::PossibleTriggersValue::hazardSnapshotRefreshCount.exchange(0, std::memory_order_relaxed);
         // Lookups due a refresh after the world update's refresh budget was spent (stale reuse or live list only).
         uint32_t const keepoutBudgetMiss = ai::PossibleTriggersValue::hazardSnapshotBudgetMissCount.exchange(0, std::memory_order_relaxed);
+        if (TortoiseBots::HostPerf::On())
+        {
+            TB_LOG_BASIC("TortoiseBots: %s", s_turnKinds.Line(static_cast<uint32_t>(m_parked.size())).c_str());
+            s_turnKinds.Reset();
+        }
         TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u",
             static_cast<unsigned long long>(m_perfPassUsSum / m_perfPassCount),
             playerBots, ownedAccountBots, masterBots, poolBots, poolProcessed,
