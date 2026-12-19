@@ -2908,6 +2908,17 @@ AiPlayerbot.DungeonRunLosPull = 0
 # 0 - off (Default)
 # AiPlayerbot.DungeonRunEstimateSummons = 0
 
+# The pull clock by headway (read at load; a run genome's pullClockByHeadway overrides it).
+# 1: a pull's 25 s no-fight clock runs only while the lead bot is not closing on the
+# pulled unit (2 yd closer within 3 s starts it again), with a 60 s cap from the pull
+# out; within 10 yd (melee + 5) with no fight for 8 s spends the try. A body pull's
+# walk-in is no longer cut short. Line: "pull clock: pull of <entry> <guid> drew no
+# fight in N s (no headway|near, no fight|cap): tank at D yd, headway H yd; try T of 2".
+# The numbers are run genome fields (pullClockHeadwayYd, pullClockWindowS,
+# pullClockCapS, pullClockNearYd, pullClockNearS).
+# 0 - off (Default)
+# AiPlayerbot.DungeonRunPullClockByHeadway = 0
+
 # Death recap (H0b, temporary): what hit a dungeon-run bot in the 10 s before it died,
 # from the combat-log packets its own session gets (spell damage, melee, periodic
 # damage and heals, heals). One "death recap: <bot> <role> step N: taken X in 10 s:

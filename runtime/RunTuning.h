@@ -69,6 +69,13 @@ struct RunTuning
     // --- H5 / H2 (pull tactics s8): the one summoner fact (ai::IsSummoner) ---
     std::uint32_t summonerFirst = 0;        // AiPlayerbot.DungeonRunSummonerFirst: healer > summoner > caster > rest
     std::uint32_t estimateSummons = 0;      // AiPlayerbot.DungeonRunEstimateSummons: a pull's summoners add their summons
+    // --- the pull clock by headway (pull tactics s9 rung 4; DungeonRun::PullClockStep) ---
+    std::uint32_t pullClockByHeadway = 0;   // AiPlayerbot.DungeonRunPullClockByHeadway
+    std::uint32_t pullClockHeadwayYd = 2;   // closing this much ...
+    std::uint32_t pullClockWindowS = 3;     // ... within this long starts the no-fight clock again
+    std::uint32_t pullClockCapS = 60;       // the hard cap from the pull out
+    std::uint32_t pullClockNearYd = 10;     // melee reach (~5 yd edge to edge) + 5 ...
+    std::uint32_t pullClockNearS = 8;       // ... with no fight this long: the try is spent
 };
 
 namespace RunTuningDetail
@@ -122,6 +129,12 @@ inline const Field* Fields(std::size_t& count)
         {"tankHealBias", &RunTuning::tankHealBias, 0, 30},
         {"summonerFirst", &RunTuning::summonerFirst, 0, 1},
         {"estimateSummons", &RunTuning::estimateSummons, 0, 1},
+        {"pullClockByHeadway", &RunTuning::pullClockByHeadway, 0, 1},
+        {"pullClockHeadwayYd", &RunTuning::pullClockHeadwayYd, 1, 4},
+        {"pullClockWindowS", &RunTuning::pullClockWindowS, 2, 6},
+        {"pullClockCapS", &RunTuning::pullClockCapS, 30, 90},
+        {"pullClockNearYd", &RunTuning::pullClockNearYd, 7, 15},
+        {"pullClockNearS", &RunTuning::pullClockNearS, 5, 15},
     };
     count = sizeof(kFields) / sizeof(kFields[0]);
     return kFields;
