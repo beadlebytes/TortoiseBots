@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "AttackersValue.h"
 #include <atomic>
 #include <chrono>
@@ -74,7 +75,7 @@ std::list<ObjectGuid> AttackersValue::Calculate()
     if (bot->IsBeingTeleported())
         return result;
 
-    if (bot->IsFlying() && WorldPosition(bot).currentHeight() > 10.0f)
+    if (bot->IsFlying() && (bot->GetPositionZ() - ai::InstanceReads::Height(WorldPosition(bot), bot)) > 10.0f)
         return result;
 
     // Lost control, e.g. a battleground ended.

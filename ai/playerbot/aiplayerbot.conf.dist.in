@@ -4211,6 +4211,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.CrashDumps: on (a crash writes one minidump to <folder>)". Read at startup. 0: none (default).
 # AiPlayerbot.CrashDumps = 0
 
+# S-d copy-one read count (TEMPORARY, read at load; remove once the header-wide fix lands). Bots' line-of-sight and
+# height reads in a dungeon now use their own instance copy (InstanceWorldReads.h); reads still served by copy #1 of
+# an instanced map while another copy exists are counted. 1: "wpos dyn without instance: N reads of copy #1 ..." at
+# 1, 2, 4, 8 ... reads, and "wpos dyn without instance: new caller <address>" for each of the first 32 distinct
+# callers (resolve the address with the PDB). 0: no count (default).
+# AiPlayerbot.WposCopyOneCount = 0
+
 # Melee flank probe (TEMPORARY, read at load; remove once 2 rounds show the share). 1: counters for dungeon-run bots
 # (melee non-tanks' swing and ability arcs on the target, parries / blocks / dodges, "rear flank" moves, from-behind
 # spells cast or refused not behind; tanks' hits taken and parries), one "melee flank (last 10 min) <class>:" line per

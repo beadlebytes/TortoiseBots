@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "AttackAction.h"
 #include "FankrissFocusActions.h"
 #include "PatchwerkSoakerActions.h"
@@ -279,7 +280,7 @@ bool AttackAction::Attack(Player* requester, Unit* target, float maxDistance, bo
     }
 
     MotionMaster &mm = *bot->GetMotionMaster();
-	if (mm.GetCurrentMovementGeneratorType() == TAXI_MOTION_TYPE || (bot->IsFlying() && WorldPosition(bot).currentHeight() > 10.0f))
+	if (mm.GetCurrentMovementGeneratorType() == TAXI_MOTION_TYPE || (bot->IsFlying() && (bot->GetPositionZ() - ai::InstanceReads::Height(WorldPosition(bot), bot)) > 10.0f))
     {
         SC_LOG("attack-cmd FAIL bot=%s — taxi/flying", bot ? bot->GetName() : "(null)");
         if (verbose)

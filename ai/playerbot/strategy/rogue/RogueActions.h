@@ -1,5 +1,6 @@
 #pragma once
 #include "playerbot/GroupMembers.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "playerbot/CastCancelLog.h"
 #include "../../../runtime/policy/class/RogueSapApproachPolicy.h"
 #include "../../../runtime/policy/class/RogueThreatPolicy.h"
@@ -305,7 +306,7 @@ namespace ai
                 target->GetPositionX() + standDist * std::cos(angle),
                 target->GetPositionY() + standDist * std::sin(angle),
                 target->GetPositionZ());
-            stand.setZ(stand.GetHeight());
+            stand.setZ(ai::InstanceReads::Height(stand, bot));
             return MoveTo(stand.GetMapId(), stand.getX(), stand.getY(), stand.getZ());
         }
 

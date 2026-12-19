@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "DebugAction.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include <playerbot/TravelNode.h>
@@ -804,7 +805,7 @@ bool DebugAction::HandleHeightForLos(Event& event, Player* requester, const std:
     out << "Bot: (" << botPos.print() << ")\n";
     out << "Master: (" << masterPos.print() << ")\n";
 
-    bool initialLos = botPos.IsInLineOfSight(masterPos, 1.5f);
+    bool initialLos = ai::InstanceReads::Los(botPos, masterPos, bot, 1.5f);
     out << "Initial LoS (1.5f offset): " << (initialLos ? "YES" : "NO") << "\n";
 
     if (initialLos)
@@ -822,7 +823,7 @@ bool DebugAction::HandleHeightForLos(Event& event, Player* requester, const std:
     out << "Searching for bot height...\n";
     for (float botHeight = 0.0f; botHeight <= maxHeight; botHeight += heightStep)
     {
-        bool los = botPos.IsInLineOfSight(masterPos, botHeight);
+        bool los = ai::InstanceReads::Los(botPos, masterPos, bot, botHeight);
         if (los)
         {
             out << "Found LoS with bot +" << botHeight;

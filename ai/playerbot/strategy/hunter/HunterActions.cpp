@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "playerbot/strategy/actions/GenericActions.h"
 #include "playerbot/strategy/actions/HunterRangedTelemetry.h"
 #include "playerbot/ServerFacade.h"
@@ -336,7 +337,7 @@ bool HunterStepOutAction::Execute(Event& event)
     {
         float const heading = away + offset;
         WorldPosition cand = botPos + WorldPosition(0, step * cos(heading), step * sin(heading), 1.0f);
-        cand.setZ(cand.GetHeight());
+        cand.setZ(ai::InstanceReads::Height(cand, bot));
 
         // A fanned step must still land outside the dead zone.
         float const landingCenter = sqrtf((cand.getX() - target->GetPositionX()) * (cand.getX() - target->GetPositionX()) +

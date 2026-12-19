@@ -1,5 +1,6 @@
 #pragma once
 #include "playerbot/PlayerbotAI.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "playerbot/CastCancelLog.h"
 #include "DungeonActions.h"
 #include "AttackAction.h"
@@ -300,7 +301,7 @@ namespace ai
             float tx = boss->GetPositionX() + radius * cos(moveAngle);
             float ty = boss->GetPositionY() + radius * sin(moveAngle);
             WorldPosition dest(bot->GetMapId(), tx, ty, bot->GetPositionZ());
-            dest.setZ(dest.GetHeight());
+            dest.setZ(ai::InstanceReads::Height(dest, bot));
             if (!bot->IsWithinLOS(dest.getX(), dest.getY(), dest.getZ() + bot->GetCollisionHeight()))
                 return false;
             return MoveTo(bot->GetMapId(), dest.getX(), dest.getY(), dest.getZ(), false, IsReaction(), false, true, "bwl_step_behind");

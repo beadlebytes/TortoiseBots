@@ -1,5 +1,6 @@
 
 #include "playerbot/strategy/ItemVisitors.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "playerbot/playerbot.h"
 #include "FankrissFocusActions.h"
 #include "PatchwerkSoakerActions.h"
@@ -1437,7 +1438,7 @@ bool UseHearthStoneAction::Execute(Event& event)
 
     if (AI_VALUE2(uint32, "current mount speed", "self target"))
     {
-        if (bot->IsFlying() && WorldPosition(bot).currentHeight() > 10.0f)
+        if (bot->IsFlying() && (bot->GetPositionZ() - ai::InstanceReads::Height(WorldPosition(bot), bot)) > 10.0f)
             return false;
 
         ai->Unmount();
@@ -1495,7 +1496,7 @@ bool UseHearthStoneAction::isUseful()
     if (master && master != bot && !WorldPosition(bot).isOverworld() && (bot->GetMapId() == master->GetMapId() || !master->IsAlive()))
         return false;
 
-    if (bot->IsFlying() && WorldPosition(bot).currentHeight() > 10.0f)
+    if (bot->IsFlying() && (bot->GetPositionZ() - ai::InstanceReads::Height(WorldPosition(bot), bot)) > 10.0f)
         return false;
 
     return true;

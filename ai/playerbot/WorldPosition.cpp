@@ -24,6 +24,11 @@
 
 #include <numeric>
 #include <atomic>
+#include <mutex>
+#ifdef _MSC_VER
+#include <intrin.h>
+#endif
+#include <atomic>
 #include <iomanip>
 #include <cstring>
 
@@ -1482,8 +1487,90 @@ namespace ai
     }
 }
 
+namespace
+{
+    // S-d (InstanceWorldReads.h): AiPlayerbot.WposCopyOneCount (default 0). Read once.
+    bool WposCopyOneCountOn()
+    {
+        static bool const on = []()
+        {
+            std::string value;
+            for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("WposCopyOneCount"))
+                if (entry.first == "AiPlayerbot.WposCopyOneCount")
+                    value = entry.second;
+            if (value.empty())
+                value = sConfig.GetStringDefault("AiPlayerbot.WposCopyOneCount", "0");
+            bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
+            sLog.outString("TortoiseBots: run switch AiPlayerbot.WposCopyOneCount = %d", read ? 1 : 0);
+            return read;
+        }();
+        return on;
+    }
+
+    // Every getMap() comes through loadMapAndVMap, the inline header reads too. A read of an instanced map that is
+    // served by copy #1 while another copy of the map exists is one that may read the wrong copy: counted, the
+    // total logged at 1, 2, 4, 8 ... and each of the first 32 distinct callers (return address; WOW Desktop's PDB
+    // names it) logged once. A caller that passes its own bot's instance, and that bot is in copy #1, is counted
+    // too: the T4 note's source list tells those apart.
+    void NoteWposCopyOne(uint32 mapId, uint32 instanceId, void const* caller)
+    {
+        if (!instanceId)
+            return;
+        MapEntry const* const entry = sMapStorage.LookupEntry<MapEntry>(mapId);
+        if (!entry || !entry->Instanceable())
+            return;
+        uint32 first = 0;
+        bool other = false;
+        for (auto& map : sMapMgr.Maps())
+        {
+            if (map.second->GetId() != mapId)
+                continue;
+            if (!first)
+                first = map.second->GetInstanceId();
+            else
+            {
+                other = true;
+                break;
+            }
+        }
+        if (instanceId != first || !other)
+            return;
+
+        static std::atomic<uint64> count{ 0 };
+        uint64 const n = ++count;
+        if ((n & (n - 1)) == 0)
+            sLog.outString("TortoiseBots: wpos dyn without instance: %llu reads of copy #1 while another copy exists "
+                "(map %u, last caller %p)", static_cast<unsigned long long>(n), mapId, caller);
+
+        static std::atomic<bool> full{ false };
+        if (full.load(std::memory_order_relaxed))
+            return;
+        static std::mutex lock;
+        static void const* seen[32] = {};
+        static uint32 seenCount = 0;
+        std::lock_guard<std::mutex> guard(lock);
+        for (uint32 i = 0; i < seenCount; ++i)
+            if (seen[i] == caller)
+                return;
+        if (seenCount >= 32)
+        {
+            full.store(true, std::memory_order_relaxed);
+            return;
+        }
+        seen[seenCount++] = caller;
+        sLog.outString("TortoiseBots: wpos dyn without instance: new caller %p (map %u, %u of 32)", caller, mapId,
+            seenCount);
+    }
+}
+
 bool WorldPosition::loadMapAndVMap(uint32 mapId, uint32 instanceId, int x, int y)
 {
+    if (WposCopyOneCountOn())
+#ifdef _MSC_VER
+        NoteWposCopyOne(mapId, instanceId, _ReturnAddress());
+#else
+        NoteWposCopyOne(mapId, instanceId, __builtin_return_address(0));
+#endif
     // Static: every getMap() comes through here, and building the string on each call was a
     // heap allocation on one of the module's hottest paths.
     T4_STATIC_INIT("static WorldPosition.cpp:1487");

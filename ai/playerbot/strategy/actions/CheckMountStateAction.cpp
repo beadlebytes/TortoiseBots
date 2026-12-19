@@ -1,5 +1,6 @@
 
 #include "playerbot/MountDismountPolicy.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "playerbot/policy/travel/MountShopPolicy.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/playerbot.h"
@@ -70,7 +71,7 @@ bool CheckMountStateAction::Decide(Player* requester)
     //Mount up in battle grounds
     if (bot->InBattleGround())
     {
-        if (WorldPosition(bot).currentHeight() < -5.0f)
+        if ((bot->GetPositionZ() - ai::InstanceReads::Height(WorldPosition(bot), bot)) < -5.0f)
             return UnMount();
 
         if (!canAttackTarget)
@@ -675,7 +676,7 @@ bool CheckMountStateAction::UnMount() const
     if (!AI_VALUE2(uint32, "current mount speed", "self target"))
         return false;
 
-    if (bot->IsFlying() && WorldPosition(bot).currentHeight() > 10.0f)
+    if (bot->IsFlying() && (bot->GetPositionZ() - ai::InstanceReads::Height(WorldPosition(bot), bot)) > 10.0f)
     {
         return false;
     }

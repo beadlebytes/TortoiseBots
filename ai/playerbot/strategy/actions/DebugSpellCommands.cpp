@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "DebugAction.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include <playerbot/TravelNode.h>
@@ -184,7 +185,7 @@ bool DebugAction::HandleDSpell(Event& event, Player* requester, const std::strin
 
         botPos.setX(botPos.getX() + cos(ang) * dist);
         botPos.setY(botPos.getY() + sin(ang) * dist);
-        botPos.setZ(botPos.GetHeight(bot->GetInstanceId()) + 2);
+        botPos.setZ(ai::InstanceReads::Height(botPos, bot) + 2);
 
         Creature* wpCreature = bot->SummonCreature(2334, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
         if (!wpCreature)
@@ -213,7 +214,7 @@ bool DebugAction::HandleVSpell(Event& event, Player* requester, const std::strin
 
         botPos.setX(botPos.getX() + cos(ang) * dist);
         botPos.setY(botPos.getY() + sin(ang) * dist);
-        botPos.setZ(botPos.GetHeight(bot->GetInstanceId()) + 2);
+        botPos.setZ(ai::InstanceReads::Height(botPos, bot) + 2);
 
         Creature* wpCreature = bot->SummonCreature(2334, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
 
@@ -245,7 +246,7 @@ bool DebugAction::HandleASpell(Event& event, Player* requester, const std::strin
 
         botPos.setX(botPos.getX() + cos(ang) * dist);
         botPos.setY(botPos.getY() + sin(ang) * dist);
-        botPos.setZ(botPos.GetHeight(bot->GetInstanceId()) + 2);
+        botPos.setZ(ai::InstanceReads::Height(botPos, bot) + 2);
 
         Creature* wpCreature = bot->SummonCreature(2334, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 5000.0f + i * 100.0f);
         if (!wpCreature)
@@ -272,7 +273,7 @@ bool DebugAction::HandleCSpell(Event& event, Player* requester, const std::strin
 
         botPos.setX(botPos.getX() + cos(ang) * dist);
         botPos.setY(botPos.getY() + sin(ang) * dist);
-        botPos.setZ(botPos.GetHeight(bot->GetInstanceId()) + 2);
+        botPos.setZ(ai::InstanceReads::Height(botPos, bot) + 2);
 
         Creature* wpCreature = bot->SummonCreature(2334, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
         if (!wpCreature)
@@ -346,7 +347,7 @@ bool DebugAction::HandleTSpellMap(Event& event, Player* requester, const std::st
 
             botPos.setX(botPos.getX() + (dx - 5) * 5);
             botPos.setY(botPos.getY() + (dy - 5) * 5);
-            botPos.setZ(botPos.GetHeight(bot->GetInstanceId()));
+            botPos.setZ(ai::InstanceReads::Height(botPos, bot));
 
             Creature* wpCreature = bot->SummonCreature(6, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
 
@@ -377,7 +378,7 @@ bool DebugAction::HandleUSpellMap(Event& event, Player* requester, const std::st
 
             botPos.setX(botPos.getX() + (dx - 5) * 5);
             botPos.setY(botPos.getY() + (dy - 5) * 5);
-            botPos.setZ(botPos.GetHeight(bot->GetInstanceId()));
+            botPos.setZ(ai::InstanceReads::Height(botPos, bot));
 
             Creature* wpCreature = bot->SummonCreature(effect, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
         }
@@ -397,7 +398,7 @@ bool DebugAction::HandleDSpellMap(Event& event, Player* requester, const std::st
 
             botPos.setX(botPos.getX() + (dx - 5) * 5);
             botPos.setY(botPos.getY() + (dy - 5) * 5);
-            botPos.setZ(botPos.GetHeight(bot->GetInstanceId()));
+            botPos.setZ(ai::InstanceReads::Height(botPos, bot));
 
             FakeSpell(effect, bot, nullptr, ObjectGuid(), {}, {}, botPos, botPos, true);
         }
@@ -418,7 +419,7 @@ bool DebugAction::HandleVSpellMap(Event& event, Player* requester, const std::st
 
             botPos.setX(botPos.getX() + (dx - 5) * 5);
             botPos.setY(botPos.getY() + (dy - 5) * 5);
-            botPos.setZ(botPos.GetHeight(bot->GetInstanceId()));
+            botPos.setZ(ai::InstanceReads::Height(botPos, bot));
 
             Creature* wpCreature = bot->SummonCreature(2334, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
 
@@ -464,7 +465,7 @@ bool DebugAction::HandleISpellMap(Event& event, Player* requester, const std::st
 
             botPos.setX(botPos.getX() + (dx - 5) * 5);
             botPos.setY(botPos.getY() + (dy - 5) * 5);
-            botPos.setZ(botPos.GetHeight(bot->GetInstanceId()));
+            botPos.setZ(ai::InstanceReads::Height(botPos, bot));
 
             Creature* wpCreature = bot->SummonCreature(6, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
 
@@ -509,7 +510,7 @@ bool DebugAction::HandleCSpellMap(Event& event, Player* requester, const std::st
 
             botPos.setX(botPos.getX() + (dx - 5) * 5);
             botPos.setY(botPos.getY() + (dy - 5) * 5);
-            botPos.setZ(botPos.GetHeight(bot->GetInstanceId()));
+            botPos.setZ(ai::InstanceReads::Height(botPos, bot));
 
             wpCreature = bot->SummonCreature(6, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
 
@@ -538,7 +539,7 @@ bool DebugAction::HandleASpellMap(Event& event, Player* requester, const std::st
 
             botPos.setX(botPos.getX() + (dx - 5) * 5);
             botPos.setY(botPos.getY() + (dy - 5) * 5);
-            botPos.setZ(botPos.GetHeight(bot->GetInstanceId()));
+            botPos.setZ(ai::InstanceReads::Height(botPos, bot));
 
             wpCreature = bot->SummonCreature(2334, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
 
@@ -572,7 +573,7 @@ bool DebugAction::HandleGSpellMap(Event& event, Player* requester, const std::st
 
             botPos.setX(botPos.getX() + (dx - 5) * 5);
             botPos.setY(botPos.getY() + (dy - 5) * 5);
-            botPos.setZ(botPos.GetHeight(bot->GetInstanceId()));
+            botPos.setZ(ai::InstanceReads::Height(botPos, bot));
 
             Creature* wpCreature = bot->SummonCreature(2334, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
             if (!wpCreature)
@@ -652,7 +653,7 @@ bool DebugAction::HandleMSpellMap(Event& event, Player* requester, const std::st
 
             botPos.setX(botPos.getX() + (dx - 5) * 5);
             botPos.setY(botPos.getY() + (dy - 5) * 5);
-            botPos.setZ(botPos.GetHeight(bot->GetInstanceId()));
+            botPos.setZ(ai::InstanceReads::Height(botPos, bot));
 
             Creature* wpCreature = bot->SummonCreature(2334, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
             if (!wpCreature)
@@ -732,7 +733,7 @@ bool DebugAction::HandleSoundMap(Event& event, Player* requester, const std::str
 
             botPos.setX(botPos.getX() + (dx - 5) * 5);
             botPos.setY(botPos.getY() + (dy - 5) * 5);
-            botPos.setZ(botPos.GetHeight(bot->GetInstanceId()));
+            botPos.setZ(ai::InstanceReads::Height(botPos, bot));
 
             Creature* wpCreature = bot->SummonCreature(6, botPos.getX(), botPos.getY(), botPos.getZ(), 0, TEMPSPAWN_TIMED_DESPAWN, 10000.0f);
             if (!wpCreature)

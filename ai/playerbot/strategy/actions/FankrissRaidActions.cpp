@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "FankrissRaidActions.h"
 #include "playerbot/FankrissGauntletPolicy.h"
 #include "FankrissFocusActions.h"
@@ -247,7 +248,7 @@ bool FankrissStackAction::Execute(Event& event)
     }
     WorldPosition const start(bot);
     WorldPosition destination(bot->GetMapId(), goal.x, goal.y, boss->GetPositionZ());
-    destination.setZ(destination.GetHeight());
+    destination.setZ(ai::InstanceReads::Height(destination, bot));
     if (std::abs(destination.getZ() - boss->GetPositionZ()) > 3.0f ||
         !IsMovingAllowed(destination.getMapId(), destination.getX(), destination.getY(), destination.getZ())) return false;
     auto const path = start.GetPathTo(destination, bot);
