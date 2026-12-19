@@ -1,6 +1,7 @@
 // pi-lens-ignore-file: clang:pp_file_not_found,clang:unknown_typename,clang:use_of_undeclared_identifier,clang:unknown_type_name,clang:undeclared_var_use,clang:incomplete_member_access
 #include "../ai/playerbot/GroupMembers.h"
 #include "HireProvisionService.h"
+#include "CharDbOffTick.h"
 #include "HireCost.h"
 #include "ReplacedGear.h"
 #include "BotNameService.h"
@@ -945,8 +946,19 @@ bool HireProvisionService::CreateCandidate(HireSelection const& sel, uint32_t re
             }
             ++m_accountQueries;
         }
-        std::unique_ptr<QueryResult> rows(CharacterDatabase.PQuery(
-            "SELECT guid, race, account FROM characters WHERE account = '%u' AND deleteDate IS NULL", id));
+        // AiPlayerbot.CharDbOffTick: no per-account query on the world tick; the core's cache below (loaded at startup,
+        // updated by CreateCharacter; its deleted characters count too, which only errs toward full) decides alone.
+        std::unique_ptr<QueryResult> rows;
+        if (!CharDbOffTickOn())
+        {
+            uint64_t const startMs = CharDbNowMs();
+            rows.reset(CharacterDatabase.PQuery(
+                "SELECT guid, race, account FROM characters WHERE account = '%u' AND deleteDate IS NULL", id));
+            uint64_t const tookMs = CharDbNowMs() - startMs;
+            if (tookMs >= 50)
+                TB_LOG_BASIC("TortoiseBots: hire account scan: account %u query took %llu ms on the world tick", id,
+                    static_cast<unsigned long long>(tookMs));
+        }
         uint32_t count = 0;
         bool hasAlliance = false;
         bool hasHorde = false;
