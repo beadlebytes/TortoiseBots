@@ -3,6 +3,8 @@
 #include "runtime/T4ParallelAudit.h"
 #include <shared_mutex>
 #include <unordered_map>
+#include <unordered_set>
+#include <mutex>
 
 #include "PvpValues.h"
 #include "QuestValues.h"
@@ -63,9 +65,11 @@ namespace ai
             // values kept a dangling pointer to the deleted one. One never-freed placeholder instead, so the
             // pointer stays valid and nothing runs in a static destructor at shutdown.
             static PlayerbotAI* const placeholderAi = new PlayerbotAI();
-            // T4.2 (WOW Desktop's scan): a new name inserts into the context's map (NamedObjectContext::Create);
-            // the phase lock (off the phase: none).
+            // T4.2 (WOW Desktop's scan): a new name inserts into the context's map (NamedObjectContext::Create).
+            // The phase lock first (in the phase), then the miss lock always: a ThinkPool job (ChooseTravelTargetAction)
+            // misses off the phase, on its own thread, at the same time as the world thread or a runner.
             T4_SERIAL();
+            std::lock_guard<std::recursive_mutex> miss(m_missLock);
             return valueContexts.GetObject(name, placeholderAi);
         }
 
@@ -73,8 +77,11 @@ namespace ai
         // turns too. Every shared value is a SingleCalculatedValue (calculated once, never again) but "global string"
         // (a manual set), and its Refresh marks it calculated before Calculate fills it. So a value is published
         // to `m_ready` only after its one calculation: a hit there (the usual case) takes a shared read lock and no
-        // phase lock, and reads a finished value. A miss takes the phase lock (outermost, recursive: a shared
-        // value's Calculate may read another), inserts and calculates, then publishes.
+        // phase lock, and reads a finished value. A miss takes the phase lock (in the phase; outermost, recursive: a
+        // shared value's Calculate may read another), then the miss lock (always: off-phase ThinkPool jobs miss too;
+        // order phase -> miss, and a thread off the phase never takes the phase lock), inserts and calculates, then
+        // publishes. A value of another type is not published (it would never be calculated); a value asked for again
+        // inside its own calculation is returned as is, unpublished, so a half-built value is never published.
         template<class T>
         Value<T>* GetValue(const std::string& name)
         {
@@ -85,6 +92,7 @@ namespace ai
                     return dynamic_cast<Value<T>*>(it->second);
             }
             T4_SERIAL();
+            std::lock_guard<std::recursive_mutex> miss(m_missLock);
             {
                 std::shared_lock<std::shared_mutex> read(m_readyLock);
                 auto const it = m_ready.find(name);
@@ -93,9 +101,18 @@ namespace ai
             }
             UntypedValue* const untyped = GetUntypedValue(name);
             Value<T>* const value = dynamic_cast<Value<T>*>(untyped);
-            if (value)
-                (void)value->GetRef(); // its one calculation, before it is published
-            if (untyped)
+            if (!value)
+                return nullptr;
+            std::unordered_set<std::string>& calculating = Calculating();
+            if (!calculating.insert(name).second)
+                return value; // asked for again inside its own calculation: not published
+            struct Done
+            {
+                std::unordered_set<std::string>& set;
+                std::string const& name;
+                ~Done() { set.erase(name); }
+            } const done{ calculating, name };
+            (void)value->GetRef(); // its one calculation, before it is published
             {
                 std::unique_lock<std::shared_mutex> write(m_readyLock);
                 m_ready.emplace(name, untyped);
@@ -117,6 +134,14 @@ namespace ai
         }
     protected:
         NamedObjectContextList<UntypedValue> valueContexts;
+        // The names this thread is calculating now (GetValue's re-entry guard).
+        static std::unordered_set<std::string>& Calculating()
+        {
+            thread_local std::unordered_set<std::string> names;
+            return names;
+        }
+
+        std::recursive_mutex m_missLock;
         std::shared_mutex m_readyLock;
         std::unordered_map<std::string, UntypedValue*> m_ready; // calculated values by name (never erased)
     };
