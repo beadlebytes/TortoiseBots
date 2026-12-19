@@ -433,7 +433,10 @@ uint32 RandomBotService::TargetCount() const
     if (range)
         configuredTarget += static_cast<uint32>(std::time(nullptr) % (range + 1));
 
-    return std::min<uint32>(configuredTarget, static_cast<uint32>(m_candidates.size()));
+    // The training roster is no pool supply (only `.bot make login` brings it online): R137c, 2026-12-19.
+    uint32 const supply = static_cast<uint32>(std::count_if(m_candidates.begin(), m_candidates.end(),
+        [](Candidate const& c) { return !c.roster; }));
+    return std::min<uint32>(configuredTarget, supply);
 }
 
 uint32 RandomBotService::DesiredTargetCount() const
@@ -857,7 +860,11 @@ bool RandomBotService::TryAutoCreate(LineageRequest const* lineage)
     uint32 desired = m_targetCount;
     if (!desired)
         return false;
-    if (!lineage && m_candidates.size() >= desired)
+    // Pool supply only: the training roster stays a candidate (flagged) but is never logged in by the pool, so
+    // counting it held creation off for good (R137c, 2026-12-19: 7285 candidates, 5822 of them roster, target
+    // 2000, pool stuck at 1463).
+    if (!lineage && static_cast<size_t>(std::count_if(m_candidates.begin(), m_candidates.end(),
+            [](Candidate const& c) { return !c.roster; })) >= desired)
         return false;
 
     // One bounded attempt per cadence (caller is throttled to
@@ -1563,9 +1570,17 @@ void RandomBotService::LadderLog(uint32_t diff)
     m_ladderLogMs = 0;
     uint32_t bands = LadderBandCount();
     std::vector<uint32_t> online(bands, 0), pool(bands, 0);
-    uint32_t reserve = 0, maxLevel = 0;
+    uint32_t reserve = 0, maxLevel = 0, roster = 0, rosterOnline = 0;
     for (Candidate const& c : m_candidates)
     {
+        // The training roster is not the ladder's supply: counted apart (R137c showed 21-25 at pool(6175)).
+        if (c.roster)
+        {
+            ++roster;
+            if (BotManager::Instance().IsRandomBot(c.characterGuid))
+                ++rosterOnline;
+            continue;
+        }
         uint32_t band = LadderBandOf(c.level);
         ++pool[band];
         maxLevel = std::max<uint32_t>(maxLevel, c.level);
@@ -1577,7 +1592,8 @@ void RandomBotService::LadderLog(uint32_t diff)
     std::string line;
     for (uint32_t b = 0; b < bands; ++b)
         line += (b ? " " : "") + LadderBandName(b) + ":" + std::to_string(online[b]) + "/" + std::to_string(LadderBandTarget(b)) + "(" + std::to_string(pool[b]) + ")";
-    TB_LOG_BASIC("TortoiseBots: level ladder online/target(pool) per band %s | reserve %u, highest level %u", line.c_str(), reserve, maxLevel);
+    TB_LOG_BASIC("TortoiseBots: level ladder online/target(pool) per band %s | reserve %u, highest level %u | roster %u (online %u), not in the bands",
+        line.c_str(), reserve, maxLevel, roster, rosterOnline);
 }
 
 void RandomBotService::QueueOrderBots(uint32_t target, uint32_t perInterval, uint32_t& online, uint32_t& added)
