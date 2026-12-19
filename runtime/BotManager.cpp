@@ -2655,8 +2655,23 @@ void BotManager::ReleaseToClient(::Player* player)
     BotActivityLeaseManager::Instance().ReleaseMaster(guidLow);
 }
 
+namespace {
+bool& LioOff(); // L-io, defined before RemoveBot
+} // namespace
+
 void BotManager::Shutdown()
 {
+    // L-io (wow review): no logout budget from here, and the removals still queued go first, each with its own save
+    // flag, so every one gets its LogoutPlayer before the teardown.
+    LioOff() = true;
+    if (!m_pendingBotRemovals.empty())
+    {
+        std::vector<PendingBotRemoval> pending;
+        pending.swap(m_pendingBotRemovals);
+        for (auto const& removal : pending)
+            RemoveBot(removal.characterGuid, removal.save);
+    }
+
     std::vector<::ObjectGuid> guids;
     guids.reserve(m_bots.size());
     for (auto const& pair : m_bots)
@@ -3024,7 +3039,17 @@ struct LioState
     uint32_t windowMs = 0;
     uint32_t immediate = 0, deferred = 0, queueMax = 0;
     uint32_t passes = 0, paused = 0, capped = 0, inFlightMax = 0, tickMsMax = 0;
+    uint32_t pausedRun = 0;    // consecutive paused passes now (kept across windows)
+    uint32_t pausedRunMax = 0; // the longest run in the window
 };
+
+// BotManager::Shutdown sets it before its logouts: from then on no budget, whatever IsShutdowning says.
+bool& LioOff()
+{
+    // T4: world-thread
+    static bool off = false;
+    return off;
+}
 
 LioState& Lio()
 {
@@ -3079,7 +3104,7 @@ uint32_t PoolLoginTickCeilingMs()
 bool LioDeferLogout()
 {
     uint32_t const perTick = LogoutsPerTick();
-    if (!perTick || sWorld.IsShutdowning())
+    if (!perTick || LioOff() || sWorld.IsShutdowning())
         return false;
     LioState& lio = Lio();
     if (lio.logoutsThisTick < perTick)
@@ -3103,14 +3128,16 @@ void LioTick(uint32_t diff)
     if (lio.windowMs < 60000)
         return;
     if (LogoutsPerTick() || PoolLoginsInFlight() || PoolLoginTickCeilingMs())
-        TB_LOG_BASIC("TortoiseBots: L-io logouts immediate=%u deferred=%u queueMax=%u | logins passes=%u paused=%u capped=%u inFlightMax=%u | tickMsMax=%u (%.0f s)",
-            lio.immediate, lio.deferred, lio.queueMax, lio.passes, lio.paused, lio.capped, lio.inFlightMax, lio.tickMsMax,
-            lio.windowMs / 1000.0);
+        TB_LOG_BASIC("TortoiseBots: L-io logouts immediate=%u deferred=%u queueMax=%u | logins passes=%u paused=%u capped=%u inFlightMax=%u pausedRunNow=%u pausedRunMax=%u | tickMsMax=%u (%.0f s)",
+            lio.immediate, lio.deferred, lio.queueMax, lio.passes, lio.paused, lio.capped, lio.inFlightMax, lio.pausedRun,
+            lio.pausedRunMax, lio.tickMsMax, lio.windowMs / 1000.0);
     uint32_t const keepTick = lio.logoutsThisTick, keepPending = lio.pendingAdd, keepDiff = lio.lastDiffMs;
+    uint32_t const keepRun = lio.pausedRun;
     lio = LioState();
     lio.logoutsThisTick = keepTick;
     lio.pendingAdd = keepPending;
     lio.lastDiffMs = keepDiff;
+    lio.pausedRun = keepRun;
 }
 } // namespace
 
@@ -3126,9 +3153,13 @@ uint32_t LioPoolLoginBudget(uint32_t perInterval)
     lio.inFlightMax = std::max(lio.inFlightMax, lio.pendingAdd);
     if (ceilingMs && lio.lastDiffMs > ceilingMs)
     {
+        // Back-pressure, not a fault: the pool holds its size while ticks stay long. pausedRunNow/Max on the line.
         ++lio.paused;
+        ++lio.pausedRun;
+        lio.pausedRunMax = std::max(lio.pausedRunMax, lio.pausedRun);
         return 0;
     }
+    lio.pausedRun = 0;
     if (inFlightCap)
     {
         uint32_t const room = inFlightCap > lio.pendingAdd ? inFlightCap - lio.pendingAdd : 0;
@@ -4644,7 +4675,7 @@ void BotManager::UpdateBots(uint32_t diff)
         // front of the queue, in order (RemoveBot would queue each again, one scan each).
         uint32_t const perTick = LogoutsPerTick();
         size_t stop = pending.size();
-        if (perTick && !sWorld.IsShutdowning())
+        if (perTick && !LioOff() && !sWorld.IsShutdowning())
         {
             uint32_t const spent = Lio().logoutsThisTick;
             stop = std::min<size_t>(stop, perTick > spent ? perTick - spent : 0);
