@@ -61,6 +61,8 @@ int main()
     lod.idleMs = 8000;
     CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandFar) == 8000);     // the larger floor wins
     CHECKC(C::BandFloorMs(off, TK::Idle, C::BandFar) == 0);        // all 0: today
+    CHECKC(std::string(C::BandName(C::BandNear)) == "near" && std::string(C::BandName(C::BandMid)) == "mid" &&
+        std::string(C::BandName(C::BandFar)) == "far" && std::string(C::BandName(C::BandUnknown)) == "na");
 
     // The window: wake counts by reason, the average delay per bucket (c/r/i/b/o), reset after a take.
     CHECKC(C::TakeWindow() == "wake=combat:0,groupfight:0,rest:0,damage:0,aggro:0,targetdied:0,command:0,near:0 delayAvg c/r/i/b/o=0/0/0/0/0 lod n/m/f=0/0/0");

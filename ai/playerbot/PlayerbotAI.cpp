@@ -1315,6 +1315,11 @@ void PlayerbotAI::SetCadenceBand(uint8 band)
     m_cadBand = band;
 }
 
+char const* PlayerbotAI::CadenceBandName() const
+{
+    return TortoiseBots::Cadence::BandName(static_cast<TortoiseBots::Cadence::Band>(m_cadBand));
+}
+
 // The reaction cast guard's heal read (ReactionCastGuardPolicy.h): the spell heals outright (Flash Heal, Holy
 // Light, Regrowth's direct part) or over time (Renew, a Regrowth's bloom), by its effects. The bot role read
 // (IsHealSpell) also carries class-icon shortcuts and the max-health heal; the guard wants the heal itself.
@@ -2639,6 +2644,7 @@ void PlayerbotAI::OnDeath()
                     deathDetails << " to Falling / Environment";
                 else if (!killerName.empty())
                     deathDetails << " to " << killerName << " (" << killerLevel << ")";
+                deathDetails << " band=" << CadenceBandName(); // LOD A/B: far deaths per bot-hour (planner)
 
                 sObservabilityEmitter.EmitAnomaly("BOT_DEATH", "INFO", bot, deathDetails.str(),
                     killerName, "", "death", killerLevel);
@@ -2651,7 +2657,7 @@ void PlayerbotAI::OnDeath()
             // death is visible only in deaths.csv.
             sPlayerbotAIConfig.logEvent(this, "BotDeath",
                 !killerName.empty() ? killerName : (lastKiller_.isEnvironment ? "Environment" : "none"),
-                std::to_string(killerLevel));
+                std::to_string(killerLevel), std::string("band=") + CadenceBandName());
 
             if (sPlayerbotAIConfig.hasLog("deaths.csv"))
             {
@@ -2712,6 +2718,7 @@ void PlayerbotAI::OnDeath()
                 if (travelTarget && travelTarget->GetDestination())
                     travelInfo = travelTarget->GetDestination()->GetTitle();
                 out << ",\"" << travelInfo << "\"";
+                out << ",\"band=" << CadenceBandName() << "\""; // LOD: appended column (readers index by position)
 
                 sPlayerbotAIConfig.log("deaths.csv", out.str().c_str());
             }

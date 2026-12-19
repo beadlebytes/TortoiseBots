@@ -289,7 +289,8 @@ bool UnstuckAction::Execute(Event& event)
 
     if (newEpisode || time(0) - lastLogged >= UNSTUCK_LOG_WINDOW)
     {
-        sPlayerbotAIConfig.logEvent(ai, "UnstuckTrip", source, std::to_string(repeats));
+        sPlayerbotAIConfig.logEvent(ai, "UnstuckTrip", source, std::to_string(repeats),
+            std::string("band=") + ai->CadenceBandName()); // LOD A/B: far stuck trips per bot-hour (planner)
         SET_AI_VALUE2(WorldPosition, "custom position", "unstuck trip anchor", WorldPosition(bot));
         SET_AI_VALUE2(time_t, "manual time", "unstuck trip logged at", time(0));
         repeats = 0;

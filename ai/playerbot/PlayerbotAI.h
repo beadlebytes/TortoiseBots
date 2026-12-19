@@ -1270,6 +1270,8 @@ protected:
     }
 public:
     void SetCadenceBand(uint8 band);
+    // LOD: "near", "mid", "far" or "na" (the last pool pass's band), for the death and stuck rows.
+    char const* CadenceBandName() const;
 protected:
     void CadenceWake(uint8 reason);
     void CadenceEvents(bool isCasting);

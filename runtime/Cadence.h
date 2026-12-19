@@ -81,6 +81,18 @@ inline uint32_t FloorMs(Tiers const& t, TurnKinds::Kind kind)
     }
 }
 
+// The band's name for event rows: near, mid, far; "na" for a bot with no band (not a pool bot, not scanned yet).
+inline char const* BandName(Band band)
+{
+    switch (band)
+    {
+        case BandNear: return "near";
+        case BandMid: return "mid";
+        case BandFar: return "far";
+        default: return "na";
+    }
+}
+
 // The floor with the LOD band: a mid / far bot's travel and idle turns at least cadMidMs / cadFarMs. Run keeps cadRunMs
 // alone (wow: a far training group's positioning and pulls between fights would be slowed, and its genome scored on it).
 inline uint32_t BandFloorMs(Tiers const& t, TurnKinds::Kind kind, Band band)
