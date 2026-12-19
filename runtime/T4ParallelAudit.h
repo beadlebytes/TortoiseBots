@@ -171,7 +171,8 @@ void RequestSerialTurn(std::uint32_t guidLow, const char* why);
 // m_bots or DungeonRuns, a guild or mail write) logs as before and, in the phase, holds the phase lock to the end of
 // the enclosing scope, so no two runners are at such sites at once. Off the phase it locks nothing. A declaration:
 // never the lone body of an unbraced if, else or loop, never ahead of a later case label in the same braces (none at
-// the 2026-12-18 sites). Under it only module locks are taken (the phase lock is outermost), and nothing waits.
+// the 2026-12-18 sites). Under it only module locks are taken, and nothing waits. The rule (wow's review): no T4_GUARD,
+// T4_GUARD_SERIAL or T4_SERIAL site may be reached while holding a module mutex; the phase lock stays outermost.
 #define T4_GUARD(site) \
     T4_REPORT(site); std::unique_lock<std::recursive_mutex> T4_CAT(t4Guard_, __LINE__) = \
         ::TortoiseBots::T4::SerialInPhase()

@@ -86,6 +86,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <memory>
 
 namespace ai
 {
@@ -306,24 +307,36 @@ bool ParallelInstanceTurnsOn()
 // T4s S-b 5: a pool thread's MySQL client state. A turn that still reaches a synchronous query (the "T4 unsafe: db"
 // sites, under the phase lock since S-b 3) runs it on a pool thread, and libmysql wants mysql_thread_init on each thread
 // that uses it (the world thread's is WorldRunnable's; one call covers every connection, as there). Ended when the
-// thread exits (the pool's join at shutdown), before the databases themselves, which were built first.
+// thread exits: the pool's join in BotManager::Shutdown (StopT4Pool), while the databases are still up (wow's review:
+// not at static destruction, which runs after Master has closed them and ended the MySQL library).
 struct T4PoolDbThread
 {
     T4PoolDbThread() { WorldDatabase.ThreadStart(); }
     ~T4PoolDbThread() { WorldDatabase.ThreadEnd(); }
 };
 
-// Built at the first parallel pass, joined at exit.
+// Built at the first parallel pass (world thread only), joined by StopT4Pool in BotManager::Shutdown. A pass after
+// the stop (none is expected: the bots are gone) gets a pool of no threads, the caller alone.
+std::unique_ptr<T4::WorkerPool> s_t4Pool;
+bool s_t4PoolStopped = false;
+
 T4::WorkerPool& T4Pool()
 {
-    // Named "T4 pool N" (a crash dump's thread list, AiPlayerbot.CrashDumps).
-    static T4::WorkerPool pool(ParallelInstanceThreads() - 1, [](unsigned slot)
-    {
-        thread_name(("T4 pool " + std::to_string(slot)).c_str());
-        thread_local T4PoolDbThread dbThread;
-        (void)dbThread;
-    });
-    return pool;
+    if (!s_t4Pool)
+        // Named "T4 pool N" (a crash dump's thread list, AiPlayerbot.CrashDumps).
+        s_t4Pool.reset(new T4::WorkerPool(s_t4PoolStopped ? 0u : ParallelInstanceThreads() - 1, [](unsigned slot)
+        {
+            thread_name(("T4 pool " + std::to_string(slot)).c_str());
+            thread_local T4PoolDbThread dbThread;
+            (void)dbThread;
+        }));
+    return *s_t4Pool;
+}
+
+void StopT4Pool()
+{
+    s_t4PoolStopped = true;
+    s_t4Pool.reset(); // joins: each pool thread's T4PoolDbThread ends its MySQL state on the way out
 }
 
 std::mutex s_t4Lock;
@@ -2388,6 +2401,9 @@ void BotManager::Shutdown()
     // Think pool last: the bots that held its futures are gone, and a job
     // still running finishes before the travel data it reads is torn down.
     ThinkPool::Instance().Stop();
+    // T4s S-b 5: the parallel-turn threads end here, while the databases are up (OnShutdown runs before the core's
+    // final saves), not at static destruction.
+    StopT4Pool();
 }
 
 namespace
@@ -2614,6 +2630,11 @@ std::vector<OwnedCharacter> BotManager::GetOwnedCharacters(uint32_t ownerAccount
 bool BotManager::RemoveBot(::ObjectGuid guid, bool save)
 {
     T4_GUARD_SERIAL("call BotManager::RemoveBot");
+    {
+        // A pending serial-turn ask dies with the bot (T4::RequestSerialTurn; the ask lock is a leaf).
+        std::lock_guard<std::mutex> askGuard(s_t4SerialAskLock);
+        s_t4SerialAsks.erase(guid.GetCounter());
+    }
     uint32_t key = 0;
     if (!BotRegistryKey(guid.GetRawValue(), key))
         return false;
