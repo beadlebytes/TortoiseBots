@@ -1516,30 +1516,51 @@ std::string TakeRefusedBy()
     return out;
 }
 
+// The gate's rule for a move of the turn's bot to (mapId, x, y): the why it waits for a serial turn, null if the move
+// stays in its batch (another map; past R in a P1 turn; a destination box not all loaded).
+char const* TeleportRefusal(T4::BotInPhase const& bot, ::Player* player, uint32_t mapId, float x, float y)
+{
+    if (mapId != player->GetMapId())
+        return "teleport far";
+    float const dx = x - bot.x, dy = y - bot.y;
+    float const reach = ParallelWorldReach();
+    Map* const map = player->FindMap();
+    if (bot.tier == static_cast<uint8_t>(Tier::P1) && dx * dx + dy * dy > reach * reach)
+        return "teleport near past R";
+    // The core loads its whole box around the destination (SetPosition: LoadMapCellsAround), not just its grid.
+    if (!map || !MaNGOS::IsValidMapCoord(x, y) ||
+        !T5ForGridBox(map, x, y, [map](float px, float py) { return map->IsLoaded(px, py); }))
+        return "teleport near to an unloaded grid";
+    return nullptr;
+}
+
 bool AllowTeleport(::Player* player, uint32_t mapId, float x, float y)
 {
     T4::BotInPhase const* const bot = WorldTurnBotOf(player, "teleport of another player in its turn");
     if (!bot)
         return true;
-    char const* why = nullptr;
-    if (mapId != player->GetMapId())
-        why = "teleport far";
-    else
-    {
-        float const dx = x - bot->x, dy = y - bot->y;
-        float const reach = ParallelWorldReach();
-        Map* const map = player->FindMap();
-        if (bot->tier == static_cast<uint8_t>(Tier::P1) && dx * dx + dy * dy > reach * reach)
-            why = "teleport near past R";
-        // The core loads its whole box around the destination (SetPosition: LoadMapCellsAround), not just its grid.
-        else if (!map || !MaNGOS::IsValidMapCoord(x, y) ||
-                 !T5ForGridBox(map, x, y, [map](float px, float py) { return map->IsLoaded(px, py); }))
-            why = "teleport near to an unloaded grid";
-    }
+    char const* const why = TeleportRefusal(*bot, player, mapId, x, y);
     if (why)
         NoteRefusal(player, why);
     t_turnTeleport = std::max<uint8_t>(t_turnTeleport, why ? 2 : 1);
     return !why || !T4::DeferToSerialTurn(bot->guidLow, why);
+}
+
+// W2b (planner's ruling): updateOneBot's headless ack completes a near teleport asked before the turn (a spell effect,
+// an earlier turn), so the move lands in this turn without a hook call. In a world turn the ack meets the same rule
+// on its destination: true = the ack waits for the bot's serial turn (mode 2); mode 1 counts the would-ask.
+bool DeferTeleportAck(::Player* player)
+{
+    T4::BotInPhase const* const bot = WorldTurnBotOf(player, "teleport ack of another player in its turn");
+    if (!bot)
+        return false;
+    WorldLocation const& dest = player->GetTeleportDest();
+    char const* const why = TeleportRefusal(*bot, player, dest.mapId, dest.x, dest.y);
+    t_turnTeleport = std::max<uint8_t>(t_turnTeleport, why ? 2 : 1);
+    if (!why)
+        return false;
+    NoteRefusal(player, "teleport ack");
+    return T4::DeferToSerialTurn(bot->guidLow, "teleport ack");
 }
 
 bool AllowTaxi(::Player* player)
@@ -4737,6 +4758,13 @@ void BotManager::UpdateBots(uint32_t diff)
             // before the destination has been installed.
             PlayerbotAI* ai = entry.aiAdapter->GetAI();
             bool const nearTeleport = player->IsBeingTeleportedNear();
+            // W2b: in a world phase a near teleport's ack whose destination fails the gate's rule waits for the bot's
+            // serial turn (due at once; the ask keeps it out of the next phase).
+            if (nearTeleport && ai && T5::DeferTeleportAck(player))
+            {
+                entry.turnDueMs = WorldTimer::getMSTime();
+                return;
+            }
             if ((nearTeleport || player->IsBeingTeleportedFar()) && ai)
             {
                 // A near teleport to the bot's own spot, again and again (NearTeleportLoopPolicy.h): read before the
@@ -6316,6 +6344,17 @@ void BotManager::UpdateBots(uint32_t diff)
                 for (std::size_t i = 1; i < static_cast<std::size_t>(T5::Rest::Count); ++i)
                     rest += (rest.empty() ? "" : ",") + std::string(T5::RestName(static_cast<T5::Rest>(i))) + "=" +
                         std::to_string(p.rest[i]);
+                // W2b: the world turns' hook-less moves, "knockback=n/maxYd,landing=...,jump=..." (planner's gate: max <= 30).
+                std::string relocs;
+                for (int r = 0; r < static_cast<int>(T5::Reloc::Count); ++r)
+                {
+                    uint64_t const n = T5::Relocs().n[r].exchange(0, std::memory_order_relaxed);
+                    uint32_t const deci = T5::Relocs().maxDeciYd[r].exchange(0, std::memory_order_relaxed);
+                    char part[64];
+                    snprintf(part, sizeof(part), "%s%s=%llu/%.1f", r ? "," : "", T5::RelocName(static_cast<T5::Reloc>(r)),
+                        static_cast<unsigned long long>(n), deci / 10.0);
+                    relocs += part;
+                }
                 std::string asks;
                 for (auto const& ask : wouldAsk)
                     asks += (asks.empty() ? "" : ",") + ask.first + "=" + std::to_string(ask.second);
@@ -6325,7 +6364,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     "reachP99=%u reachP999=%u reachMax=%.0f writes=%llu beyondR=%llu wouldPreloadGrids=%u "
                     "reprobes=%llu probes=%llu probeUs=%llu R=%.0f auditUs=%llu unsafeSites=%u unsafeHits=%llu "
                     "mode=%u preloads=%llu preloadUs=%llu par=[phases=%llu batches=%llu cut=%llu turnCut=%llu turns=%llu wallUs=%llu "
-                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu refusedBy=[%s] tileAsks=%llu",
+                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu refusedBy=[%s] tileAsks=%llu relocs=[%s]",
                     static_cast<unsigned long long>(p.passes), static_cast<unsigned long long>(total),
                     pct(p.sum.p1), pct(p.sum.p2), pct(p.sum.p3),
                     p.passes ? static_cast<double>(p.sum.p1Batches) / p.passes : 0.0,
@@ -6353,7 +6392,8 @@ void BotManager::UpdateBots(uint32_t diff)
                     static_cast<unsigned long long>(T5::RouteHolds().us.exchange(0, std::memory_order_relaxed)),
                     static_cast<unsigned long long>(T5::RouteHolds().maxUs.exchange(0, std::memory_order_relaxed)),
                     T5::TakeRefusedBy().c_str(),
-                    static_cast<unsigned long long>(T5::TileAsks().exchange(0, std::memory_order_relaxed)));
+                    static_cast<unsigned long long>(T5::TileAsks().exchange(0, std::memory_order_relaxed)),
+                    relocs.c_str());
             }
             s_t5Perf = T5Perf{};
             s_t5Perf.lineMs = lineNowMs ? lineNowMs : 1;

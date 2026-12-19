@@ -237,6 +237,48 @@ inline RouteHold& RouteHolds()
     return holds;
 }
 
+// W2b (planner's ruling on the near-teleport line): the moves a world turn makes with Player::Relocate, which skips the
+// teleport hook: the knockback packet's jump point (PlayerbotAIPackets), the landing after a knockback or jump
+// (PlayerbotAI::UpdateAI) and the jump action (MovementActions). Batch-safe while within the probe's 30 yd margin:
+// count and max yd per source on BOTPERF t5 relocs=; the mode-2 gate is max <= 30.
+enum class Reloc : std::uint8_t { Knockback, Landing, Jump, Count };
+
+inline char const* RelocName(Reloc r)
+{
+    switch (r)
+    {
+        case Reloc::Knockback: return "knockback";
+        case Reloc::Landing: return "landing";
+        case Reloc::Jump: return "jump";
+        default: return "?";
+    }
+}
+
+struct RelocStats
+{
+    std::atomic<std::uint64_t> n[static_cast<int>(Reloc::Count)];
+    std::atomic<std::uint32_t> maxDeciYd[static_cast<int>(Reloc::Count)]; // tenths of a yard
+
+    void Add(Reloc r, float fromX, float fromY, float toX, float toY)
+    {
+        int const i = static_cast<int>(r);
+        if (i < 0 || i >= static_cast<int>(Reloc::Count))
+            return;
+        float const yd = std::sqrt((toX - fromX) * (toX - fromX) + (toY - fromY) * (toY - fromY));
+        std::uint32_t const deci = yd >= 400000000.0f || !(yd >= 0.0f) ? 4000000000u : static_cast<std::uint32_t>(yd * 10.0f);
+        n[i].fetch_add(1, std::memory_order_relaxed);
+        std::uint32_t seen = maxDeciYd[i].load(std::memory_order_relaxed);
+        while (deci > seen && !maxDeciYd[i].compare_exchange_weak(seen, deci, std::memory_order_relaxed))
+        {
+        }
+    }
+};
+inline RelocStats& Relocs()
+{
+    static RelocStats stats; // T4: locked (atomics; a magic static, no body)
+    return stats;
+}
+
 // W2b: navmesh tile loads a world turn asked a serial turn for (mode 2) or would have (mode 1), for BOTPERF t5
 // tileAsks= (WorldPosition::loadMapAndVMap).
 inline std::atomic<std::uint64_t>& TileAsks()

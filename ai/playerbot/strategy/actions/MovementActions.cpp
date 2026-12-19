@@ -3,6 +3,8 @@
 #include "playerbot/InstanceWorldReads.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/RunTuningConfig.h"
+#include "runtime/T4ParallelAudit.h"
+#include "runtime/T5Audit.h"
 #include "playerbot/TaxiRouteGuard.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/PerformanceMonitor.h"
@@ -7058,6 +7060,8 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
 
     // change position to highest position
     // todo add in between points to avoid mobs instant aggro before landing
+    if (TortoiseBots::T4::PhaseBot().tier && TortoiseBots::T4::ReportingPhase()) // W2b: a world turn's hook-less move
+        TortoiseBots::T5::Relocs().Add(TortoiseBots::T5::Reloc::Jump, bot->GetPositionX(), bot->GetPositionY(), highestPoint.getX(), highestPoint.getY());
     bot->Relocate(highestPoint.getX(), highestPoint.getY(), highestPoint.getZ());
 
     if (ai->HasStrategy("debug", BotState::BOT_STATE_NON_COMBAT))

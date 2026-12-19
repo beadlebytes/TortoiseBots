@@ -1,5 +1,6 @@
 #include "playerbot/strategy/actions/ViscidusActions.h"
 #include "runtime/T4ParallelAudit.h"
+#include "runtime/T5Audit.h"
 #include "playerbot/strategy/SerialOnlyActions.h"
 #include "runtime/OwnerCache.h"
 #include "playerbot/TurnProfile.h"
@@ -787,6 +788,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         // might be not needed
         if (GetJumpDestination())
         {
+            if (TortoiseBots::T4::PhaseBot().tier && TortoiseBots::T4::ReportingPhase()) // W2b: a world turn's hook-less move
+                TortoiseBots::T5::Relocs().Add(TortoiseBots::T5::Reloc::Landing, bot->GetPositionX(), bot->GetPositionY(), jumpDestination.getX(), jumpDestination.getY());
             bot->Relocate(jumpDestination.getX(), jumpDestination.getY(), jumpDestination.getZ());
         }
 

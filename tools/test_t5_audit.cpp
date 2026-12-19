@@ -132,6 +132,19 @@ static void TestReach()
     CHECK(h.count == 0 && h.Percentile(0.5) == 0 && h.maxYd == 0.0f);
 }
 
+// W2b: the world turns' hook-less moves (count and max yd per source).
+static void TestReloc()
+{
+    T5::RelocStats s{};
+    s.Add(T5::Reloc::Knockback, 0.0f, 0.0f, 3.0f, 4.0f);   // 5 yd
+    s.Add(T5::Reloc::Knockback, 0.0f, 0.0f, 0.0f, 31.25f); // 31.2 yd
+    s.Add(T5::Reloc::Jump, 10.0f, 10.0f, 10.0f, 10.0f);    // 0 yd
+    CHECK(s.n[0].load() == 2 && s.maxDeciYd[0].load() == 312);
+    CHECK(s.n[1].load() == 0 && s.maxDeciYd[1].load() == 0);
+    CHECK(s.n[2].load() == 1 && s.maxDeciYd[2].load() == 0);
+    CHECK(std::string(T5::RelocName(T5::Reloc::Landing)) == "landing");
+}
+
 static void TestObserveFlag()
 {
     using namespace TortoiseBots::T4;
@@ -180,6 +193,7 @@ int main()
     TestCache();
     TestShape();
     TestReach();
+    TestReloc();
     TestObserveFlag();
     std::printf("test_t5_audit: %d checks passed\n", checks);
     return 0;

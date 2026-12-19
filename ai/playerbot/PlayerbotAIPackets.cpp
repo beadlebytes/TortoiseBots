@@ -1,5 +1,6 @@
 #include "playerbot/playerbot.h"
 #include "runtime/T4ParallelAudit.h"
+#include "runtime/T5Audit.h"
 #include "PlayerbotAI.h"
 #include "PlayerbotAIPackets.h"
 #include "../../runtime/BotChatGate.h"
@@ -590,6 +591,8 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                 highestPoint = point;
         }
 
+        if (TortoiseBots::T4::PhaseBot().tier && TortoiseBots::T4::ReportingPhase()) // W2b: a world turn's hook-less move
+            TortoiseBots::T5::Relocs().Add(TortoiseBots::T5::Reloc::Knockback, bot->GetPositionX(), bot->GetPositionY(), highestPoint.getX(), highestPoint.getY());
         bot->Relocate(highestPoint.getX(), highestPoint.getY(), highestPoint.getZ());
         //bot->m_movementInfo.ChangePosition(dest_calculated.getX(), dest_calculated.getY(), dest_calculated.getZ(), bot->getOrientation());
         sLog.outDetail("%s: KNOCKBACK x: %f, y: %f, z: %f, time: %f, dist: %f, maxHeight: %f inPlace: %u, landTime: %u", bot->GetName(), dest_calculated.getX(), dest_calculated.getY(), dest_calculated.getZ(), timeToLand, distToLand, maxHeight, jumpInPlace, jumpTime);
