@@ -92,6 +92,41 @@ inline std::uint32_t PatrolHoldNearPullFromConfig()
     return on;
 }
 
+// AiPlayerbot.<key> as a number (default `def`), read once per key by the caller's static: FindConfigEntries, then
+// mangosd.conf. Not a PlayerbotAIConfig member; a change needs a restart.
+inline std::uint32_t RunTuningConfUInt(char const* key, std::uint32_t def)
+{
+    std::string const full = std::string("AiPlayerbot.") + key;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(key))
+        if (entry.first == full)
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(full.c_str(), std::to_string(def).c_str());
+    long const v = std::atol(value.c_str());
+    return v > 0 ? static_cast<std::uint32_t>(v) : 0u;
+}
+
+// R-cad C-1: AiPlayerbot.CadenceCombatMs, CadenceRunMs, CadenceTravelMs, CadenceIdleMs, CadenceJitterPct (default 0 =
+// today's cadence), read once. Pool bots read these; a run's genome (cad* fields) overrides them for its members.
+struct CadenceConf
+{
+    std::uint32_t combatMs, runMs, travelMs, idleMs, jitterPct;
+};
+inline CadenceConf const& CadenceFromConfig()
+{
+    static CadenceConf const conf = []()  // T4: read-only (magic static)
+    {
+        CadenceConf c{RunTuningConfUInt("CadenceCombatMs", 0), RunTuningConfUInt("CadenceRunMs", 0),
+            RunTuningConfUInt("CadenceTravelMs", 0), RunTuningConfUInt("CadenceIdleMs", 0),
+            RunTuningConfUInt("CadenceJitterPct", 0)};
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.Cadence*: combat %u run %u travel %u idle %u ms, jitter %u%% "
+            "(R-cad C-1; 0 = today's cadence)", c.combatMs, c.runMs, c.travelMs, c.idleMs, c.jitterPct);
+        return c;
+    }();
+    return conf;
+}
+
 inline RunTuning RunTuningFromConfig()
 {
     RunTuning t; // the constants' defaults
@@ -116,6 +151,12 @@ inline RunTuning RunTuningFromConfig()
     t.estimateSummons = EstimateSummonsFromConfig();
     t.pullClockByHeadway = PullClockByHeadwayFromConfig();
     t.patrolHoldNearPull = PatrolHoldNearPullFromConfig();
+    CadenceConf const& cad = CadenceFromConfig();
+    t.cadCombatMs = cad.combatMs;
+    t.cadRunMs = cad.runMs;
+    t.cadTravelMs = cad.travelMs;
+    t.cadIdleMs = cad.idleMs;
+    t.cadJitterPct = cad.jitterPct;
     return t;
 }
 

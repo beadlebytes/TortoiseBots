@@ -1254,6 +1254,17 @@ protected:
     // Last ms clock InitAmmo ran from the per-tick ammo refill (#401): a
     // failed resync (bags full) retries at most once a minute, never busy-loops.
     uint32 m_lastAmmoResyncMs = 0;
+    // R-cad (runtime/Cadence.h): the bot's tier table (from its RunTuning, read every 5 s) and the new wake-ups' last
+    // readings (health, attackers, target).
+    uint32 m_cadCombatMs = 0, m_cadRunMs = 0, m_cadTravelMs = 0, m_cadIdleMs = 0, m_cadJitterPct = 0;
+    uint32 m_cadTiersReadMs = 0;
+    uint32 m_cadHealth = 0;
+    uint32 m_cadAttackers = 0;
+    ObjectGuid m_cadTarget;
+    bool CadenceOn() const { return m_cadCombatMs || m_cadRunMs || m_cadTravelMs || m_cadIdleMs; }
+    void CadenceWake(uint8 reason);
+    void CadenceEvents(bool isCasting);
+    void CadenceAfterTurn(bool minimal);
     // Last ms clock the pool ration top-up ran; it walks the bags, so once per
     // 30 s per bot is plenty for a stack that is never eaten down.
     uint32 m_lastRationRefillMs = 0;
