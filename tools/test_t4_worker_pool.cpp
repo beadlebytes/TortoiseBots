@@ -10,6 +10,8 @@
 #include <cstdlib>
 #include <mutex>
 #include <set>
+#include <stdexcept>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -99,12 +101,50 @@ static void TestCallerOnly()
     CHECK(pool.Run(0, [&](unsigned, std::size_t) { CHECK(false); }, [] { return true; }) == 0);
 }
 
+// A job that throws (on a pool thread or on the caller): Run finishes the batches already started, starts no new one,
+// joins every runner, then rethrows the first exception on the caller; the pool runs the next Run normally.
+static void TestJobThrows()
+{
+    for (int thrower = 0; thrower < 2; ++thrower)
+    {
+        WorkerPool pool(3);
+        std::atomic<int> started{0}, finished{0};
+        bool caught = false;
+        try
+        {
+            pool.Run(200, [&](unsigned slot, std::size_t index)
+            {
+                ++started;
+                // thrower 0: the caller's first job throws; thrower 1: the first job on a pool thread does.
+                bool const throwHere = thrower == 0 ? slot == 0 : (slot != 0 && index < 50);
+                if (throwHere)
+                    throw std::runtime_error("job failed");
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                ++finished;
+            }, [] { return true; });
+        }
+        catch (std::runtime_error const& e)
+        {
+            caught = std::string(e.what()) == "job failed";
+        }
+        CHECK(caught);
+        // Every job that started either finished or threw, and the throw stopped the rest well short of 200.
+        CHECK(finished.load() < started.load());
+        CHECK(started.load() < 200);
+        // Reusable: the next Run on the same pool runs every index.
+        std::atomic<int> runs{0};
+        CHECK(pool.Run(20, [&](unsigned, std::size_t) { ++runs; }, [] { return true; }) == 20);
+        CHECK(runs.load() == 20);
+    }
+}
+
 int main()
 {
     TestEachIndexOnce();
     TestRunsInParallel();
     TestKeepGoing();
     TestCallerOnly();
+    TestJobThrows();
     // The pool's destructor stops and joins its threads (every test above ends with one).
     std::printf("ok %d checks\n", checks);
     return 0;

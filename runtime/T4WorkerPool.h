@@ -8,11 +8,18 @@
 // pass's wall-time budget): false starts no new batch, and the batches not run stay due for the next pass.
 //
 // Plain C++ (tools/test_t4_worker_pool.cpp); no core includes. Runner slot 0 is the calling thread, 1..N the pool.
+//
+// A job that throws (S-b, from WOW Desktop's concurrency lens): its runner stops, no runner starts a new batch, the
+// batches already started finish, every runner joins, and Run rethrows the first exception on the calling thread (the
+// world thread), so it still ends where an exception there always did (std::terminate and the crash dump). Before,
+// one on slot 0 unwound Run while the pool threads still used its job, and one on a pool thread ended that thread with
+// std::terminate while the others ran. Not swallowed: a half-run turn leaves state no one can trust.
 
 #include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <mutex>
 #include <thread>
@@ -72,6 +79,8 @@ public:
             m_count = count;
             m_next.store(0, std::memory_order_relaxed);
             m_ran.store(0, std::memory_order_relaxed);
+            m_failed.store(false, std::memory_order_relaxed);
+            m_error = nullptr;
             m_busy = static_cast<unsigned>(m_threads.size());
             ++m_generation;
         }
@@ -81,6 +90,13 @@ public:
         m_idle.wait(lock, [this] { return m_busy == 0; });
         m_job = nullptr;
         m_keepGoing = nullptr;
+        if (m_error)
+        {
+            std::exception_ptr const error = m_error;
+            m_error = nullptr;
+            lock.unlock();
+            std::rethrow_exception(error);
+        }
         return m_ran.load(std::memory_order_relaxed);
     }
 
@@ -107,12 +123,23 @@ private:
     {
         for (;;)
         {
-            if (!(*m_keepGoing)())
+            if (m_failed.load(std::memory_order_relaxed) || !(*m_keepGoing)())
                 return;
             std::size_t const index = m_next.fetch_add(1, std::memory_order_relaxed);
             if (index >= m_count)
                 return;
-            (*m_job)(slot, index);
+            try
+            {
+                (*m_job)(slot, index);
+            }
+            catch (...)
+            {
+                std::lock_guard<std::mutex> lock(m_lock);
+                if (!m_error)
+                    m_error = std::current_exception();
+                m_failed.store(true, std::memory_order_relaxed);
+                return;
+            }
             m_ran.fetch_add(1, std::memory_order_relaxed);
         }
     }
@@ -129,6 +156,8 @@ private:
     std::size_t m_count = 0;
     std::atomic<std::size_t> m_next{0};
     std::atomic<std::size_t> m_ran{0};
+    std::atomic<bool> m_failed{false};
+    std::exception_ptr m_error; // the first job's exception, under m_lock
 };
 
 } // namespace T4
