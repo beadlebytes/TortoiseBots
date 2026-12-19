@@ -29,7 +29,13 @@ namespace ai
     // Facts (turtle_world.spell_template, character_spell counts, 2026-12-18): 16857 Faerie Fire (Feral) spellLevel 25,
     // rangeIndex 4, known by 0 of 517 level-23 druids; 770 Faerie Fire spellLevel 18, rangeIndex 4, known by 517 of 517;
     // 770 has stance bit 0x40000000 and is refused in bear (SPELL_FAILED_NOT_SHAPESHIFT, 61); Bear Form 5487 level 10.
-    // Gate first (a rung's skip reason), then the act.
+    // Mana (wow's review): the rung spends mana twice, the Faerie Fire and the shift back, and a bear's mana does not
+    // come back in form. A druid that could cast 770 but not shift back would tank in caster form, worse than a walk-in,
+    // so the gate wants mana for both (Spell::CalculatePowerCost). turtle_world.spell_template, 2026-12-18:
+    //   770 Faerie Fire r1: powerType 0, manaCost 55, manaCostPercentage 0 (778 r2: 75, 9749 r3: 95, 9907 r4: 115)
+    //   5487 Bear Form: powerType 0, manaCost 0, manaCostPercentage 35 (of base mana); 9634 Dire Bear Form the same
+    // Gate first (a rung's skip reason), then the act. PullStartAction latches the gate once a pull, so the mana spent
+    // on the cast does not flip the pull to a walk-in halfway.
     enum class DruidCasterPullGate : std::uint8_t
     {
         Pass,
@@ -37,9 +43,11 @@ namespace ai
         NotFaerieFire, // the druid's pull spell is something else (or a body order)
         HasFeral,      // knows Faerie Fire (Feral): the feral rung pulls
         NoPlain,       // does not know the plain Faerie Fire either
+        LowMana,       // not enough mana for the Faerie Fire and the shift back: walk in
     };
 
-    inline DruidCasterPullGate DruidCasterPullRung(bool on, bool plainFaerieFirePull, bool hasFeral, bool hasPlain)
+    inline DruidCasterPullGate DruidCasterPullRung(bool on, bool plainFaerieFirePull, bool hasFeral, bool hasPlain,
+        bool manaForBoth)
     {
         if (!on)
             return DruidCasterPullGate::Off;
@@ -49,6 +57,8 @@ namespace ai
             return DruidCasterPullGate::HasFeral;
         if (!hasPlain)
             return DruidCasterPullGate::NoPlain;
+        if (!manaForBoth)
+            return DruidCasterPullGate::LowMana;
         return DruidCasterPullGate::Pass;
     }
 
@@ -61,6 +71,7 @@ namespace ai
             case DruidCasterPullGate::NotFaerieFire: return "not a faerie fire pull";
             case DruidCasterPullGate::HasFeral: return "knows faerie fire (feral)";
             case DruidCasterPullGate::NoPlain: return "no faerie fire";
+            case DruidCasterPullGate::LowMana: return "low mana: walking in";
         }
         return "?";
     }
