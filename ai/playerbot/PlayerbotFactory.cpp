@@ -122,9 +122,14 @@ void PlayerbotFactory::MakeComplete(bool freshSeed)
     // survives in the DB (3243 live duplicates found). Keep only the best
     // item per contested slot and drop the loser plus its orphaned instance
     // row — two indexed statements, idempotent.
-    PruneDuplicateEquipRows();
+    // D3-a (planner 2026-12-19; 7 deadlocks [1213] at the 2000 start, guids 7318 7339 7594 7604): the prune ran as two
+    // plain async statements, on any character DB worker, while this bot's own save transaction (Player::SaveToDB,
+    // serial on the bot's guid) wrote the same character_inventory and item_instance rows on another worker. It now
+    // goes after the save, in the save's serial order (PruneDuplicateEquipRows), and only if the save was queued: the
+    // contested starter row is only a duplicate once the new item is saved too.
     EnchantEquipment();
-    bot->SaveToDB();
+    if (bot->SaveToDB())
+        PruneDuplicateEquipRows();
 }
 
 // The world DB name differs per install (tw_world, i1_world, t4_world, ...);
@@ -161,6 +166,10 @@ void PlayerbotFactory::PruneDuplicateEquipRows()
 
     uint32 guid = bot->GetGUIDLow();
     std::string const& worldDb = WorldDatabaseName();
+    // D3-a: one transaction with the bot's guid as its serial id, the same as Player::SaveToDB's, so the character DB
+    // runs it on the save's worker after the save and never beside it; the two deletes in a fixed order. If a
+    // transaction is already open on this thread, the statements join it as before.
+    bool const ownTransaction = CharacterDatabase.BeginTransaction(guid);
     if (!worldDb.empty())
     {
         T4_GUARD("db PlayerbotFactory.cpp:163");
@@ -178,6 +187,8 @@ void PlayerbotFactory::PruneDuplicateEquipRows()
         "DELETE ii FROM item_instance ii LEFT JOIN character_inventory ci ON ci.item = ii.guid "
         "WHERE ci.item IS NULL AND ii.owner_guid = %u",
         guid);
+    if (ownTransaction)
+        CharacterDatabase.CommitTransaction();
 }
 
 // Issue #473: incremental-only re-gear of an owned bot at its level within
