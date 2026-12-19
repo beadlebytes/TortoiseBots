@@ -2731,6 +2731,14 @@ AiPlayerbot.DungeonRunStragglerPull = 0
 # Read once; needs a restart. 0: every tick, as before.
 # AiPlayerbot.ObservabilityBotPassMs = 0
 
+# The run leader's run ticks spread over the second (BOTPERF host R135 at ~1000 groups: remoteCommanders avg 11-12 ms
+# a world tick, max 272 ms: every run ticked in the same world tick once a second). 1: each run is ticked once 1000 ms
+# have passed for it, at most runs x diff / 1000 + 1 runs a world tick, the longest-waiting first; the healer and run
+# back syncs stay once a second. Line (always, once a minute while a binding stands): "remote commanders cost (60 s,
+# ...): avg/max us sweep views tasks runSync runTicks fights; run ticks N, most in one world tick M, longest wait W ms".
+# Read once; needs a restart. 0: as before.
+# AiPlayerbot.DungeonRunSpreadTicks = 0
+
 # The straggler pull's wait (R113 step 74: the tank died killing one of two patrollers and the pull of the other
 # paused within a second, "no living tank is left to pull it", or found "no path that ends at the point" while the
 # patrol walked a lower floor). 1: a straggler pull whose tries run out waits up to 90 s instead: it tries again as

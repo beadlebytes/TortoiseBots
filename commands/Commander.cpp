@@ -524,6 +524,55 @@ std::unordered_map<uint64, uint64>& RunWalkers()
 void SyncRunWalkers();
 
 uint32 s_dungeonRunMs = 0;
+
+// AiPlayerbot.DungeonRunSpreadTicks (default 0; WOW Desktop's BOTPERF host, R135 at ~1000 groups: remoteCommanders avg
+// 11-12 ms a world tick, max 272 ms). With 0 every run is ticked in the same world tick once a second (and any run's
+// start or resume resets that shared clock for all). 1: each run keeps its own last-tick time and is ticked once
+// kTickMs has passed for it, with what it waited as dt; at most ceil(runs x diff / kTickMs) + 1 runs a world tick, the
+// longest-waiting first, so the second's work is spread over its world ticks instead of landing in one. A new run's
+// first tick comes kTickMs after it is first seen, as the reset gave it. Read once (FindConfigEntries, then the conf).
+static bool DungeonRunSpreadTicksOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonRunSpreadTicks"))
+            if (entry.first == "AiPlayerbot.DungeonRunSpreadTicks")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.DungeonRunSpreadTicks", "0");
+        bool const v = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.DungeonRunSpreadTicks: %s", v ? "on" : "off");
+        return v;
+    }();
+    return on;
+}
+
+// Where remoteCommanders' world-tick time goes (BOTPERF host item), log only: one "remote commanders cost" line a
+// minute while a binding stands. World thread only, like the rest of the commander state.
+struct RemoteCommanderCost
+{
+    struct Part
+    {
+        uint64 totalUs = 0;
+        uint64 maxUs = 0;
+        void Add(uint64 us) { totalUs += us; if (us > maxUs) maxUs = us; }
+    };
+    uint32 ticks = 0;
+    Part sweep, views, tasks, runSync, runTicks, fights;
+    uint32 runTickCalls = 0;    // TickDungeonRun calls
+    uint32 maxRunsInTick = 0;   // the most runs ticked in one world tick
+    uint32 longestWaitMs = 0;   // the longest a run waited for its tick (spread mode)
+    uint32 lineMs = 0;
+};
+static RemoteCommanderCost s_remoteCost;
+
+static uint64 RemoteCostNowUs()
+{
+    return static_cast<uint64>(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
+
 bool s_runIssuing = false;    // the run leader is sending an order now (it does not pause itself)
 // The run leader's line-of-sight corner for the order being sent (DungeonRun::LosAnchorFor): the pull of that unit
 // returns to it (CommanderContext). Set only around IssueRunOrder of the run's own order.
@@ -16744,6 +16793,76 @@ static void UpdateDungeonRuns(uint32 diff)
         s_dungeonRunMs = 0;
         return;
     }
+    if (DungeonRunSpreadTicksOn())
+    {
+        // Each run on its own clock (DungeonRunSpreadTicksOn). A run is a commander's raw guid; an erased run's
+        // entry is dropped here, a new run's is stamped now and ticks kTickMs later.
+        static std::unordered_map<uint64, uint32> lastTickMs;
+        static uint32 clockMs = 0;
+        static std::vector<std::pair<uint64, uint32>> due;
+        static uint32 syncMs = 0;
+        clockMs += diff;
+        syncMs += diff;
+        uint32 const now = clockMs;
+        for (auto it = lastTickMs.begin(); it != lastTickMs.end();)
+        {
+            if (DungeonRuns().count(it->first))
+                ++it;
+            else
+                it = lastTickMs.erase(it);
+        }
+        due.clear();
+        for (auto const& entry : DungeonRuns())
+        {
+            auto const found = lastTickMs.find(entry.first);
+            if (found == lastTickMs.end())
+            {
+                lastTickMs.emplace(entry.first, now);
+                continue;
+            }
+            uint32 const waited = now - found->second;
+            if (waited >= TortoiseBots::DungeonRun::kTickMs)
+                due.emplace_back(entry.first, waited);
+        }
+        // The two syncs walk every run (SyncRunHealOnly: each running run's party): once a kTickMs, as before,
+        // on their own clock, not after every world tick's share of the runs.
+        bool const syncDue = syncMs >= TortoiseBots::DungeonRun::kTickMs;
+        if (syncDue)
+            syncMs = 0;
+        if (due.empty())
+        {
+            if (syncDue)
+            {
+                SyncRunBackPassive();
+                SyncRunHealOnly();
+            }
+            return;
+        }
+        std::size_t const runs = DungeonRuns().size();
+        std::size_t const budget = (runs * diff + TortoiseBots::DungeonRun::kTickMs - 1) / TortoiseBots::DungeonRun::kTickMs + 1;
+        if (due.size() > budget)
+        {
+            std::partial_sort(due.begin(), due.begin() + budget, due.end(),
+                [](std::pair<uint64, uint32> const& a, std::pair<uint64, uint32> const& b) { return a.second > b.second; });
+            due.resize(budget);
+        }
+        uint64 const ticksStart = RemoteCostNowUs();
+        for (auto const& run : due)
+        {
+            lastTickMs[run.first] = now;
+            s_remoteCost.longestWaitMs = std::max(s_remoteCost.longestWaitMs, run.second);
+            TickDungeonRun(run.first, run.second);
+        }
+        if (syncDue)
+        {
+            SyncRunBackPassive();
+            SyncRunHealOnly();
+        }
+        s_remoteCost.runTickCalls += static_cast<uint32>(due.size());
+        s_remoteCost.maxRunsInTick = std::max(s_remoteCost.maxRunsInTick, static_cast<uint32>(due.size()));
+        s_remoteCost.runTicks.Add(RemoteCostNowUs() - ticksStart);
+        return;
+    }
     s_dungeonRunMs += diff;
     if (s_dungeonRunMs < TortoiseBots::DungeonRun::kTickMs)
         return;
@@ -16753,10 +16872,14 @@ static void UpdateDungeonRuns(uint32 diff)
     commanders.reserve(DungeonRuns().size());
     for (auto const& entry : DungeonRuns())
         commanders.push_back(entry.first);
+    uint64 const ticksStart = RemoteCostNowUs();
     for (uint64 commanderRaw : commanders)
         TickDungeonRun(commanderRaw, dt);
     SyncRunBackPassive();
     SyncRunHealOnly();
+    s_remoteCost.runTickCalls += static_cast<uint32>(commanders.size());
+    s_remoteCost.maxRunsInTick = std::max(s_remoteCost.maxRunsInTick, static_cast<uint32>(commanders.size()));
+    s_remoteCost.runTicks.Add(RemoteCostNowUs() - ticksStart);
 }
 
 void PauseDungeonRunForPlayer(uint64 commanderRaw, std::string const& order)
@@ -17995,6 +18118,7 @@ void UpdateRemoteCommanders(uint32_t diff)
             HeldAttacks().clear();
         return;
     }
+    uint64 t0 = RemoteCostNowUs();
     s_commanderSweepMs += diff;
     if (s_commanderSweepMs >= RemoteCommander::kSweepIntervalMs)
     {
@@ -18003,16 +18127,45 @@ void UpdateRemoteCommanders(uint32_t diff)
             StandingBinding(commanderRaw);
         SweepCommanderAutonomy();
     }
+    uint64 t1 = RemoteCostNowUs();
+    s_remoteCost.sweep.Add(t1 - t0);
     // Issue #884, phase 2: the perception feed of the bindings that stand.
     UpdateCommanderViews(diff);
+    t0 = RemoteCostNowUs();
+    s_remoteCost.views.Add(t0 - t1);
     // Attacks held for bots that had lost control of themselves.
     UpdateHeldAttacks(diff);
     // The bot tasks (loot, open, use) of the commanders.
     UpdateCommanderTasks(diff);
+    t1 = RemoteCostNowUs();
+    s_remoteCost.tasks.Add(t1 - t0);
     // The run leaders (`.bot run`), after the tasks so they see this tick's answers.
+    uint64 const runTicksBefore = s_remoteCost.runTicks.totalUs;
     UpdateDungeonRuns(diff);
+    t0 = RemoteCostNowUs();
+    // runSync: UpdateDungeonRuns less its run ticks (the group index rebuild, the syncs, the gates).
+    uint64 const runAll = t0 - t1;
+    uint64 const runTicksNow = s_remoteCost.runTicks.totalUs - runTicksBefore;
+    s_remoteCost.runSync.Add(runAll > runTicksNow ? runAll - runTicksNow : 0);
     // The combat books of the bound groups whose run did not feed them this second.
     SampleBoundFights(diff);
+    s_remoteCost.fights.Add(RemoteCostNowUs() - t0);
+    ++s_remoteCost.ticks;
+    s_remoteCost.lineMs += diff;
+    if (s_remoteCost.lineMs >= 60000)
+    {
+        RemoteCommanderCost const& c = s_remoteCost;
+        auto avg = [&c](RemoteCommanderCost::Part const& p)
+        { return static_cast<unsigned long long>(c.ticks ? p.totalUs / c.ticks : 0); };
+        auto mx = [](RemoteCommanderCost::Part const& p) { return static_cast<unsigned long long>(p.maxUs); };
+        TB_LOG_BASIC("TortoiseBots: remote commanders cost (60 s, %u ticks, %u bindings, %u runs): avg/max us sweep %llu/%llu "
+            "views %llu/%llu tasks %llu/%llu runSync %llu/%llu runTicks %llu/%llu fights %llu/%llu; run ticks %u, most in "
+            "one world tick %u, longest wait %u ms (spread %s)", c.ticks, static_cast<uint32>(CommanderBindings().Commanders().size()),
+            static_cast<uint32>(DungeonRuns().size()), avg(c.sweep), mx(c.sweep), avg(c.views), mx(c.views), avg(c.tasks),
+            mx(c.tasks), avg(c.runSync), mx(c.runSync), avg(c.runTicks), mx(c.runTicks), avg(c.fights), mx(c.fights),
+            c.runTickCalls, c.maxRunsInTick, c.longestWaitMs, DungeonRunSpreadTicksOn() ? "on" : "off");
+        s_remoteCost = RemoteCommanderCost();
+    }
 }
 
 void NoteCommanderOrderResult(ChatHandler* handler, std::string const& intent, bool ok,
