@@ -53,6 +53,7 @@ LftLevelRange const* FindDungeonLevelRange(std::string const& raw)
     LftLevelRange const* range = LftDungeonRange(raw);
     if (!range)
     {
+        // T4: world-thread (2026-12-18): FindDungeonLevelRange, only from LftBotFillService::Update (host)
         static std::set<std::string> loggedUnknown;
         static bool loggedOverflow = false;
         if (loggedUnknown.find(raw) == loggedUnknown.end())

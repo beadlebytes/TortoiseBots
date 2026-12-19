@@ -432,6 +432,7 @@ bool GuildHasBank(uint32_t guildId)
     if (!guildId)
         return false;
     static std::mutex lock;
+    // T4: locked: every find and insert under `lock` above
     static std::unordered_map<uint32_t, std::pair<bool, std::chrono::steady_clock::time_point>> cache;
     auto const now = std::chrono::steady_clock::now();
     {
@@ -452,6 +453,7 @@ uint32_t GuildBankItemCount(uint32_t guildId, uint32_t itemId)
         return 0;
     using Stock = std::unordered_map<uint32_t, uint32_t>;
     static std::mutex lock;
+    // T4: locked: every find and insert under `lock` above
     static std::unordered_map<uint32_t, std::pair<Stock, std::chrono::steady_clock::time_point>> cache;
     auto const now = std::chrono::steady_clock::now();
     {

@@ -658,6 +658,7 @@ void RunTraceService::ResolveBots(std::vector<Player*>& bots)
     // Every controllable bot of the group (or the one bot), then the permission
     // filter: the group changes while a run lasts, the requester's rights over
     // its members must hold at every frame, not only at the start.
+    // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
     static std::vector<Player*> found;
     found.clear();
     Group* group = anchor->GetGroup();
@@ -688,16 +689,23 @@ void RunTraceService::ResolveBots(std::vector<Player*>& bots)
 
 void RunTraceService::Sample()
 {
+    // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
     static std::vector<Player*> bots;
+    // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
     static std::vector<RunTrace::BotSample> botSamples;
+    // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
     static std::vector<RunTrace::MobSample> mobSamples;
+    // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
     static std::unordered_set<uint64_t> frameMobs;
+    // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
     static std::list<ObjectGuid> cached;
+    // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
     static std::vector<RunTrace::MemberState> members;
 
     ResolveBots(bots);
     // The hooks record only for this frame's bots: replace the set before the
     // empty check, so an empty frame stops their records too.
+    // T4: world-thread (2026-12-18): Sample runs from RunTraceService::Update (host) and Start (`.bot trace`, a chat command); no turn hook calls it
     static std::vector<uint64_t> scopeList;
     scopeList.clear();
     for (Player* bot : bots)
