@@ -65,6 +65,7 @@ bool IsVendorStockItem(std::uint32_t itemId)
 
 void WarmSpellListCaches()
 {
+    // T4 rule E2: this warm at load keeps Caches()'s T4_GUARD'd initializer (a world-DB read) out of the phase; keep it.
     SpellListCaches const& caches = Caches();
     sLog.outString("TortoiseBots: T4: spell list caches built at load (%u skill spells, %u vendor items)",
         uint32(caches.skillSpells.size()), uint32(caches.vendorItems.size()));
