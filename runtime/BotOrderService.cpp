@@ -183,7 +183,10 @@ void BotOrderService::UpdateRelogOuts(uint32_t diff)
             std::string const why = Relogin(it->name, false);
             if (why.empty())
             {
-                m_relogs.back().relog = true;
+                // By guid, not back(): Relogin's success need not be the last entry pushed (wow, review).
+                for (Relog& r : m_relogs)
+                    if (r.guid == it->guid)
+                        r.relog = true;
                 sLog.outString("TortoiseBots: bot relog: %s logged out after %u ms, login started", it->name.c_str(),
                     it->ms);
             }
