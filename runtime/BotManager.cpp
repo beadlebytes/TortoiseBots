@@ -330,7 +330,8 @@ bool BotPerfNearOn()
     }();
     return on;
 }
-// AiPlayerbot.PerfNearYd (default 250, was a fixed 80): the BOTPERF near/far split and M-near's radius. Read once.
+// AiPlayerbot.PerfNearYd (default 0 = unset; read once): when set, the BOTPERF near/far split and M-near's radius.
+// Unset keeps BOTPERF's split as it was (PoolNearPlayerYd, else 80; comparable with R124-R137, wow) and M-near at 250.
 float PerfNearYd()
 {
     static float const yd = []()  // T4: read-only (magic static)
@@ -340,10 +341,11 @@ float PerfNearYd()
             if (entry.first == "AiPlayerbot.PerfNearYd")
                 value = entry.second;
         if (value.empty())
-            value = sConfig.GetStringDefault("AiPlayerbot.PerfNearYd", "250");
+            value = sConfig.GetStringDefault("AiPlayerbot.PerfNearYd", "0");
         long const v = std::atol(value.c_str());
-        float const read = v > 0 ? static_cast<float>(v) : static_cast<float>(TortoiseBots::NearPerf::kDefaultNearYd);
-        TB_LOG_BASIC("TortoiseBots: AiPlayerbot.PerfNearYd: %.0f yd (BOTPERF near/far split, MNEAR)", read);
+        float const read = v > 0 ? static_cast<float>(v) : 0.0f;
+        TB_LOG_BASIC("TortoiseBots: AiPlayerbot.PerfNearYd: %.0f yd (0: BOTPERF split as before, MNEAR at %u)", read,
+            TortoiseBots::NearPerf::kDefaultNearYd);
         return read;
     }();
     return yd;
@@ -3650,11 +3652,16 @@ void BotManager::UpdateBots(uint32_t diff)
         uint32_t zone;
     };
     float const nearYd = sPlayerbotAIConfig.poolNearPlayerYd;
-    // BOTPERF splits turn waits into near / far from a real player, by AiPlayerbot.PerfNearYd (default 250; M-near,
-    // planner 2026-12-19: it was a fixed 80, or PoolNearPlayerYd when near-first was on). Only the ordering flag
-    // depends on PoolNearPlayerYd.
-    float const statYd = PerfNearYd();
+    // BOTPERF splits turn waits into near / far from a real player. With
+    // near-first off the split still uses a fixed radius, so the two settings
+    // can be compared; only the ordering flag depends on the setting.
+    // AiPlayerbot.PerfNearYd, when set, replaces both (M-near); unset, M-near alone uses 250.
+    constexpr float kPerfNearYd = 80.0f;
+    float const perfNearYd = PerfNearYd();
+    float const statYd = perfNearYd > 0.0f ? perfNearYd : (nearYd > 0.0f ? nearYd : kPerfNearYd);
     float const nearSq = statYd * statYd;
+    float const mnearYd = perfNearYd > 0.0f ? perfNearYd : static_cast<float>(TortoiseBots::NearPerf::kDefaultNearYd);
+    float const mnearSq = mnearYd * mnearYd;
     uint32_t realPlayers = 0;
     // Passive sleep: a real player within this range keeps a bot out of it,
     // and walking into range wakes a sleeping bot at once.
@@ -3735,7 +3742,7 @@ void BotManager::UpdateBots(uint32_t diff)
         uint32_t const windowMs = WorldTimer::getMSTimeDiff(s_nearLineMs, turnNowMs);
         if (windowMs >= 60000)
         {
-            for (std::string const& line : s_nearPerf.Lines(windowMs, static_cast<uint32_t>(statYd)))
+            for (std::string const& line : s_nearPerf.Lines(windowMs, static_cast<uint32_t>(mnearYd)))
                 TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
             s_nearPerf.Reset();
             s_nearLineMs = turnNowMs ? turnNowMs : 1;
@@ -3811,7 +3818,7 @@ void BotManager::UpdateBots(uint32_t diff)
             s_runAwake.lastName = poolBot->GetName();
         }
         // M-near: the real player this bot is near (in its zone), and the once-a-second count of near bots by kind.
-        uint32_t const mnearPlayer = nearPerfOn ? NearPlayerOf(poolBot, nearSq) : 0;
+        uint32_t const mnearPlayer = nearPerfOn ? NearPlayerOf(poolBot, mnearSq) : 0;
         if (nearSampleDue && mnearPlayer)
         {
             namespace TK = TortoiseBots::TurnKinds;
