@@ -3744,7 +3744,7 @@ void BotManager::UpdateBots(uint32_t diff)
             std::lock_guard<std::mutex> removalGuard(s_t4RemovalLock);
             removals = m_pendingBotRemovals.size();
         }
-        T4::PhaseScope phase(name.c_str(), mapId, instanceId);
+        T4::PhaseScope phase(name.c_str(), mapId, instanceId, turn.guidLow);
         updateOneBot(turn.guidLow);
         ++s_t4Perf.turns;
         ::Player* const after = sObjectAccessor.FindPlayerNotInWorld(guid);

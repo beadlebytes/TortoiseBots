@@ -6,6 +6,7 @@
 // (one row per guild holding a real rank 1..lowest, written when the master
 // picks a rank); guilds without a row use the lowest rank. The whole
 // feature is an on/off switch (`AiPlayerbot.GuildOrderBotRank`).
+#include <set>
 #include <cstdint>
 #include <optional>
 
@@ -67,7 +68,9 @@ std::string FormatAccessLine(uint32_t guildId, uint32_t askerGuidLow);
 // Number of unlocked bank tabs of the guild, 0 when the guild never bought
 // a bank (no guild_bank_tabs row). Reads the same rows the core loads its
 // bank state from. Sync database read: travel requests and arrival checks
-// only, never per-tick logic.
+// only, never per-tick logic. In a parallel bot turn (T4/T5 phase) it never
+// reads the database: the cached count (WarmBankCaches), else 0 with a serial
+// turn asked for the bot.
 uint32_t GuildBankTabCount(uint32_t guildId);
 
 // True when the guild has bought a bank. Cached for half a minute per guild,
@@ -77,6 +80,14 @@ bool GuildHasBank(uint32_t guildId);
 // How many of the item the guild bank holds, all tabs. Cached for half a
 // minute per guild like GuildHasBank, so the supply planner may ask per tick.
 uint32_t GuildBankItemCount(uint32_t guildId, uint32_t itemId);
+
+// The bank caches off the parallel phase (wow, 2026-12-18: a synchronous character-DB read inside the phase stalls
+// every runner at the join; on turtle_char's MyISAM tables it is the 542 s freeze's class). World thread only:
+// GuildOrders::Update asks BankCacheWarmDue every tick and, when due (every 5 s), passes the guilds with an active
+// order; WarmBankCaches re-reads the tab count and stock of each whose entry is older than 20 s, and of each guild a
+// phase turn missed, at most 8 guilds a call. One "guild bank cache" line a minute while the phase reads it.
+bool BankCacheWarmDue(uint32_t diff);
+void WarmBankCaches(std::set<uint32_t> const& activeGuilds);
 
 } // namespace GuildOrders
 } // namespace TortoiseBots
