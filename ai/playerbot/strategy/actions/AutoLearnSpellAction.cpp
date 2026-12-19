@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include <mutex>
 #include "runtime/T4ParallelAudit.h"
 #include "AutoLearnSpellAction.h"
 #include "playerbot/ServerFacade.h"
@@ -180,8 +181,10 @@ void AutoLearnSpellAction::LearnTrainerSpells(std::ostringstream* out)
     static std::map<uint8, std::vector<CachedTrainer>> s_classTrainers;
     T4_STATIC_INIT("static AutoLearnSpellAction.cpp:179");
     static std::vector<CachedTrainer> s_tradeskillTrainers;
-    static bool s_trainersCached = false;
-    if (!s_trainersCached)
+    // T4s S-c: filled once under call_once (a level-up on two runners at once both filled it: the flag was set after
+    // the fill); read-only afterwards.
+    static std::once_flag s_trainersOnce;
+    std::call_once(s_trainersOnce, []()
     {
         for (uint32 id = 0; id < sCreatureStorage.GetMaxEntry(); ++id)
         {
@@ -206,8 +209,7 @@ void AutoLearnSpellAction::LearnTrainerSpells(std::ostringstream* out)
             else
                 s_classTrainers[co->trainer_class].push_back(entry);
         }
-        s_trainersCached = true;
-    }
+    });
 
     std::vector<CachedTrainer const*> trainers;
     auto classIt = s_classTrainers.find(bot->GetClass());

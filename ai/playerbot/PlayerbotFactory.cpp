@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include <mutex>
 #include "runtime/T4ParallelAudit.h"
 #include "playerbot/PlayerbotFactory.h"
 #include <map>
@@ -3122,7 +3123,9 @@ void PlayerbotFactory::EnsureSkillRewardedSpells(Player* bot)
     // run - the table is loaded once at startup.
     T4_STATIC_INIT("static PlayerbotFactory.cpp:3110");
     static std::vector<SkillLineAbilityEntry const*> s_skillRewardedSpells;
-    if (s_skillRewardedSpells.empty())
+    // T4s S-c: filled once under call_once (an empty() check then a fill raced between two runners); read-only after.
+    static std::once_flag s_skillRewardedOnce;
+    std::call_once(s_skillRewardedOnce, []()
     {
         for (uint32 id = 0; id < sSkillLineAbilityStore.GetNumRows(); ++id)
         {
@@ -3132,7 +3135,7 @@ void PlayerbotFactory::EnsureSkillRewardedSpells(Player* bot)
 
             s_skillRewardedSpells.push_back(ability);
         }
-    }
+    });
 
     uint32 const raceMask = bot->GetRaceMask();
     uint32 const classMask = bot->GetClassMask();

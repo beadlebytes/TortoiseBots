@@ -1,6 +1,7 @@
 
 #include "playerbot/playerbot.h"
 #include "runtime/T4ParallelAudit.h"
+#include <mutex>
 #include "GuildValues.h"
 #include "playerbot/strategy/values/BudgetValues.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
@@ -68,6 +69,13 @@ struct SupplyCandidate
 // only (no behaviour change across restarts); entries prune themselves
 // when a bot refreshes less often than the window.
 inline constexpr uint32_t kSupplyRefreshCoalesceMs = 1500;
+// T4s S-c: the per-bot note maps of this file (refreshedMs, lastNote, lastCount) are written by any bot's turn, on
+// any runner. One leaf lock, held only around the map access (never across a log line or a GuildOrders call).
+inline std::mutex& GuildNoteMapsLock()
+{
+    static std::mutex lock;
+    return lock;
+}
 inline std::unordered_map<uint32_t, uint32_t>& SupplyRefreshMsByBot()
 {
     T4_STATIC_INIT("static GuildValues.cpp:72");
@@ -76,6 +84,7 @@ inline std::unordered_map<uint32_t, uint32_t>& SupplyRefreshMsByBot()
 }
 inline bool SupplyRefreshDue(uint32_t botGuidLow, uint32_t nowMs)
 {
+    std::lock_guard<std::mutex> guard(GuildNoteMapsLock());
     auto& refreshed = SupplyRefreshMsByBot();
     auto found = refreshed.find(botGuidLow);
     if (found == refreshed.end())
@@ -90,6 +99,7 @@ inline bool SupplyRefreshDue(uint32_t botGuidLow, uint32_t nowMs)
 }
 inline void NoteSupplyRefreshed(uint32_t botGuidLow, uint32_t nowMs)
 {
+    std::lock_guard<std::mutex> guard(GuildNoteMapsLock());
     SupplyRefreshMsByBot()[botGuidLow] = nowMs;
 }
 // One Refresh's view of the bot's bags, mailbox and recipes: bag counts and
@@ -1285,10 +1295,13 @@ bool HasGuildTravelOrderValue::Calculate()
     {
         T4_STATIC_INIT("static GuildValues.cpp:1284");
         static std::unordered_map<uint32_t, time_t> lastNote;
-        time_t& last = lastNote[bot->GetGUIDLow()];
-        if (time(nullptr) - last < 60)
-            return;
-        last = time(nullptr);
+        {
+            std::lock_guard<std::mutex> guard(GuildNoteMapsLock());
+            time_t& last = lastNote[bot->GetGUIDLow()];
+            if (time(nullptr) - last < 60)
+                return;
+            last = time(nullptr);
+        }
         std::optional<OrderRecord> stored = TortoiseBots::GuildOrders::Find(bot->GetGUIDLow());
         if (stored && stored->state == TortoiseBots::GuildOrders::OrderState::Working)
             TB_LOG_DETAIL("TortoiseBots: order %s does not travel: %s (step %s)", bot->GetName(), why,
@@ -1359,10 +1372,16 @@ bool HasGuildTravelOrderValue::Calculate()
         {
             T4_STATIC_INIT("static GuildValues.cpp:1357");
             static std::unordered_map<uint32_t, time_t> lastCount;
-            time_t& at = lastCount[bot->GetGUIDLow()];
-            if (time(nullptr) - at >= 60)
+            bool due = false;
             {
-                at = time(nullptr);
+                std::lock_guard<std::mutex> guard(GuildNoteMapsLock());
+                time_t& at = lastCount[bot->GetGUIDLow()];
+                due = time(nullptr) - at >= 60;
+                if (due)
+                    at = time(nullptr);
+            }
+            if (due)
+            {
                 TB_LOG_DETAIL("TortoiseBots: order %s counts: delivered %u bags %u mail %u of %u (record item %u, order item %u, state %s)",
                     bot->GetName(), current->delivered, bot->GetItemCount(order.itemId),
                     ai::OrderMailboxItems(bot, order.itemId), order.amount, current->itemId, order.itemId,
