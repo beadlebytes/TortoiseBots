@@ -11,7 +11,10 @@
 #include "host/ModuleLog.h"
 #include "ReachTargetActions.h"
 #include <mutex>
+#include <set>
+#include <string>
 #include <unordered_map>
+#include <utility>
 
 using namespace ai;
 
@@ -371,6 +374,101 @@ Unit* PullRTITargetAction::GetTarget(Event& event)
     return AI_VALUE(Unit*, "rti target");
 }
 
+// "first pull:" (planner, 2026-12-18; register row 57, temporary): the tank's party buffs at its first pull in a
+// dungeon copy, and how many group members are not on its map yet (R135: 3-4 stragglers per group start, up to 8 s).
+// Facts (turtle_world spell_template / spell_chain, snapshot 2026-12-18 22:35; the test bots are level 23):
+//   fort  Power Word: Fortitude R2 1244 (chain 1243), 999 of 999 priests
+//   motw  Mark of the Wild R3 6756 (chain 1126), 667 of 667 druids
+//   ai    Arcane Intellect R2 1460 (chain 1459), 310 of 310 mages (13326, unranked, level 20, is outside the chain
+//         and known by none)
+//   bless Blessing of Might R3 19835 (chain 19740) or Wisdom R1 19742 (chain 19742), 1519 of 1519 paladins
+//   Kings (20217, 0 of 1519) and Divine Spirit (level 30) are left out.
+// A buff is listed when an aura of its chain is on the tank, "-" + name when a group member can cast it and it is
+// missing, left out when nobody can. Members on the tank's map are asked HasSpell; one not on it (a straggler, its
+// state another map thread's) counts by class, as every test-level bot of that class knows its buff.
+// Once per (tank, instance). Pull turns can run on the T4 runners: the once-set is under a leaf lock (rule E;
+// std::mutex is constexpr-constructed, rule E2).
+static void NoteFirstPullBuffs(PlayerbotAI* ai)
+{
+    Player* const bot = ai->GetBot();
+    Map* const map = bot->FindMap();
+    if (!map || !map->IsDungeon())
+        return;
+    Group* const group = bot->GetGroup();
+    if (!group)
+        return;
+    {
+        static std::mutex lock;
+        static std::set<std::pair<uint32, uint32>> logged; // (tank guid low, instance id)
+        std::lock_guard<std::mutex> guard(lock);
+        if (!logged.insert(std::make_pair(bot->GetGUIDLow(), map->GetInstanceId())).second)
+            return;
+    }
+    struct Buff
+    {
+        char const* name;
+        uint32 spells[2]; // a rank the test bots know, per chain (0: none)
+        uint8 classId;
+    };
+    static Buff const kBuffs[] = {
+        { "fort", { 1244, 0 }, CLASS_PRIEST },
+        { "motw", { 6756, 0 }, CLASS_DRUID },
+        { "ai", { 1460, 0 }, CLASS_MAGE },
+        { "bless", { 19835, 19742 }, CLASS_PALADIN },
+    };
+    std::set<uint32> onTank; // the first spell of each aura chain on the tank
+    for (auto const& entry : bot->GetSpellAuraHolderMap())
+        if (entry.second)
+            onTank.insert(sSpellMgr.GetFirstSpellInChain(entry.second->GetId()));
+    std::set<uint8> casterClassesAway;
+    std::vector<Player*> here;
+    uint32 strag = 0;
+    uint32 members = 0;
+    for (GroupReference* ref = group->GetFirstMember(); ref; ref = ref->next())
+    {
+        Player* const member = ref->getSource();
+        if (!member)
+            continue;
+        ++members;
+        if (member->IsInWorld() && member->FindMap() == map)
+            here.push_back(member);
+        else
+        {
+            ++strag;
+            casterClassesAway.insert(member->GetClass());
+        }
+    }
+    std::string buffs;
+    for (Buff const& buff : kBuffs)
+    {
+        bool has = false;
+        bool castable = casterClassesAway.count(buff.classId) != 0;
+        for (uint32 spell : buff.spells)
+        {
+            if (!spell)
+                continue;
+            uint32 const first = sSpellMgr.GetFirstSpellInChain(spell);
+            if (onTank.count(first))
+                has = true;
+            for (Player* member : here)
+                if (!castable && (member->HasSpell(spell) || member->HasSpell(first)))
+                    castable = true;
+        }
+        if (!has && !castable)
+            continue;
+        if (!buffs.empty())
+            buffs += ',';
+        if (!has)
+            buffs += '-';
+        buffs += buff.name;
+    }
+    if (buffs.empty())
+        buffs = "none";
+    sLog.outString("TortoiseBots: first pull: %s map %u/%u: buffs=%s strag=%u (of %u)", bot->GetName(), map->GetId(),
+        map->GetInstanceId(), buffs.c_str(), strag, members);
+    sPlayerbotAIConfig.logEvent(ai, "FirstPullBuffs", buffs, std::to_string(strag));
+}
+
 bool PullStartAction::Execute(Event& event)
 {
     bool result = false;
@@ -380,6 +478,7 @@ bool PullStartAction::Execute(Event& event)
         Unit* target = strategy->GetTarget();
         if (target)
         {
+            NoteFirstPullBuffs(ai);
             // P-dr, AiPlayerbot.PullDruidCasterFaerieFire (PullSpellPolicy.h): out of bear or cat before the pull, so
             // the plain Faerie Fire (770, refused in form: 61) can go out from range. The pull multiplier mutes the
             // bear trigger (ACTION_MOVE + 9 < ACTION_INTERRUPT) while the pull has a target; once the fight starts,
