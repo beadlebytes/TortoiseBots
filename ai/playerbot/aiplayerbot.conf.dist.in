@@ -4345,6 +4345,14 @@ AiPlayerbot.TargetWorldTickMs = 100
 # server. It keeps no map cells active (it is no object). E.g. STV, Grom'gol (game_tele 322):
 # "0 -12388.9 172.578 2.83358".
 # AiPlayerbot.TestAnchor = ""
+
+# H-1, login and rescue teleports landing in areas above the bot (read at load). 1: the level-fitting picker reads a
+# point's area the way a bot standing there does (live terrain lookup), and also refuses points whose zone level does
+# not fit the bot (+-5) or that lie in a guarded town hostile to it. Always logged: "login picker area mismatch" (first
+# 30 points whose stored area differs from the live read) and every 10 min "login picker H-1 picks= refusedZoneLevel=
+# refusedHostileTown= areaMismatch=". The relocate and random-teleport lines carry " area=<id>(<name>) areaLevel=
+# dbcLevel= zone=<id>(<name>) zoneLevel=" (and hostileTown= on the relocate). 0 = off.
+# AiPlayerbot.LoginAreaFit = 0
 # Yards. 0 (unset): BOTPERF's near/far split stays as before (PoolNearPlayerYd, else 80) and MNEAR uses 250.
 # Set (e.g. 250 for the M-near round): both use it, and BOTPERF's nearYd= shows it.
 # AiPlayerbot.PerfNearYd = 0

@@ -1150,6 +1150,57 @@ bool IsUsableTeleportPoint(ai::WorldPosition const& point)
         point.getZ() >= groundZ && point.getZ() <= maxZ + 2.0f;
 }
 
+// H-1 (planner 2026-12-19, analyst high_area_2026-12-19): AiPlayerbot.LoginAreaFit (default 0; read once). 1: the
+// level-fitting picker reads each point's area the way a bot standing there reads it (the live terrain lookup, not a
+// travel point's stored area flag), and refuses a point whose zone level does not fit the bot (a sub-area island in a
+// harder zone: the bot walks out into the zone and is stranded) or that lies in a guarded town hostile to the bot (the
+// relocate's own hostile-town test, which logs as "area level 55").
+bool LoginAreaFitOn()
+{
+    static bool const on = []()  // T4: read-only (magic static)
+    {
+        bool const v = std::atoi(ReadT4Setting("LoginAreaFit", "AiPlayerbot.LoginAreaFit", "0").c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LoginAreaFit: %u (H-1: live area read, zone level and hostile "
+            "town checks in the level-fitting picker)", v ? 1u : 0u);
+        return v;
+    }();
+    return on;
+}
+
+// The area id a bot standing at the spot reads (WorldObject::GetAreaId: the terrain's area flag, WMO first, then the
+// map grid), with the spot's vmap tile loaded first (WorldPosition::getAreaFlag). A plain WorldPosition: a travel
+// point's GuidPosition keeps the flag it stored at load instead.
+uint32 LiveAreaIdAt(uint32 mapId, float x, float y, float z)
+{
+    uint16 const flag = ai::WorldPosition(mapId, x, y, z).getAreaFlag();
+    return flag ? TerrainManager::GetAreaIdByAreaFlag(flag, mapId) : 0;
+}
+
+// " area=<id>(<name>) areaLevel=<n> dbcLevel=<n> zone=<id>(<name>) zoneLevel=<n>" (n/a when unknown): the level the
+// relocate and the picker use (TryGetValidatedAreaLevel: zone_level row, then the zone's row, then the DBC levels),
+// next to the area's own DBC level and its zone's level, so a line names the area and where its level came from.
+std::string AreaLevelDiag(uint32 areaId)
+{
+    auto& travelMgr = MaNGOS::Singleton<ai::TravelMgr>::Instance();
+    auto nameOf = [](AreaTableEntry const* a)
+    {
+        std::string n = a && a->Name ? a->Name : "-";
+        std::replace(n.begin(), n.end(), ' ', '_');
+        return n;
+    };
+    auto levelOf = [&travelMgr](uint32 id)
+    {
+        int32 level = 0;
+        return id && travelMgr.TryGetValidatedAreaLevel(id, level) ? std::to_string(level) : std::string("n/a");
+    };
+    AreaTableEntry const* const area = areaId ? AreaEntry::GetById(areaId) : nullptr;
+    uint32 const zoneId = area ? (area->ZoneId ? area->ZoneId : area->Id) : 0;
+    AreaTableEntry const* const zone = zoneId ? AreaEntry::GetById(zoneId) : nullptr;
+    return " area=" + std::to_string(areaId) + "(" + nameOf(area) + ") areaLevel=" + levelOf(areaId) + " dbcLevel=" +
+        std::to_string(area ? area->AreaLevel : 0) + " zone=" + std::to_string(zoneId) + "(" + nameOf(zone) +
+        ") zoneLevel=" + levelOf(zoneId);
+}
+
 // Shared level-fitting picker for login scatter and post-rez rescue.
 // Probes GenericRpg destinations in the bot's ±5 validated level window and
 // returns a terrain-validated point. Destinations stay TravelMgr-owned.
@@ -1186,6 +1237,7 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
     {
         ai::WorldPosition* point = nullptr;
         int32 areaLevel = 0;
+        int32 zoneLevel = 0;     // H-1: the area's zone level (0 = unknown)
         bool usable = false;     // passed the static checks
         bool capital = false;
         bool enemyHomeForAlliance = false;
@@ -1198,6 +1250,11 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
     static bool cacheBuilt = false;
     constexpr size_t maxNewPointChecksPerCall = 256;
     constexpr uint32 maxTerrainChecks = 8;
+    // H-1 counters (cacheMutex): points whose stored area flag differs from the live read, of those checked; picks;
+    // candidates refused for their zone level or a hostile town; the line every 10 minutes.
+    static uint32 h1Checked = 0, h1FlagMismatch = 0, h1Picks = 0, h1RefusedZone = 0, h1RefusedTown = 0;
+    static uint32 h1LineMs = 0;
+    static uint32 h1MismatchLogged = 0;
 
     std::lock_guard<std::mutex> lock(cacheMutex);
     if (!cacheBuilt)
@@ -1222,9 +1279,26 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
     {
         CachedPoint& c = cache[nextUnchecked];
         // Reject unresolved area flag rather than silently using linkedZone fallback.
-        if (c.point->getAreaFlag() == 0)
+        uint16 const storedFlag = c.point->getAreaFlag();
+        if (storedFlag == 0)
             continue;
         AreaTableEntry const* area = c.point->GetArea();
+        // H-1: the area a bot standing on the point reads; with LoginAreaFit it decides.
+        uint32 const liveAreaId = LiveAreaIdAt(c.point->getMapId(), c.point->getX(), c.point->getY(), c.point->getZ());
+        ++h1Checked;
+        if (area && liveAreaId && liveAreaId != area->Id)
+        {
+            ++h1FlagMismatch;
+            if (h1MismatchLogged < 30)
+            {
+                ++h1MismatchLogged;
+                TB_LOG_BASIC("TortoiseBots: login picker area mismatch map=%u (%.0f %.0f %.0f) stored%s | live%s",
+                    c.point->getMapId(), c.point->getX(), c.point->getY(), c.point->getZ(), AreaLevelDiag(area->Id).c_str(),
+                    AreaLevelDiag(liveAreaId).c_str());
+            }
+        }
+        if (LoginAreaFitOn())
+            area = liveAreaId ? AreaEntry::GetById(liveAreaId) : nullptr;
         if (!area)
             continue;
         uint32 zoneId = area->ZoneId ? area->ZoneId : area->Id;
@@ -1235,6 +1309,8 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
             continue;
         if (!travelMgr.TryGetValidatedAreaLevel(area->Id, c.areaLevel))
             continue;
+        if (!travelMgr.TryGetValidatedAreaLevel(zoneId, c.zoneLevel) || c.zoneLevel <= 0)
+            c.zoneLevel = 0;
         c.capital = c.point->HasAreaFlag(AREA_FLAG_CAPITAL);
         c.enemyHomeForAlliance = c.point->IsEnemyHomeZoneFor(ALLIANCE);
         c.enemyHomeForHorde = c.point->IsEnemyHomeZoneFor(HORDE);
@@ -1253,7 +1329,33 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
             continue;
         if (!ai::LevelFittingTeleportAllowsZone(c.areaLevel, botLevel, c.capital))
             continue;
+        if (LoginAreaFitOn())
+        {
+            // H-1: the zone around the area must fit too, and no guarded town hostile to the bot (the relocate's test).
+            if (c.zoneLevel > 0 && !ai::LevelFittingTeleportAllowsZone(c.zoneLevel, botLevel, false))
+            {
+                ++h1RefusedZone;
+                continue;
+            }
+            if (sPlayerbotAIConfig.avoidHostileTowns && c.point->IsGuardedHostileTownFor(bot))
+            {
+                ++h1RefusedTown;
+                continue;
+            }
+        }
         candidates.push_back(c.point);
+    }
+    ++h1Picks;
+    uint32 const h1NowMs = WorldTimer::getMSTime();
+    if (!h1LineMs)
+        h1LineMs = h1NowMs ? h1NowMs : 1;
+    else if (WorldTimer::getMSTimeDiff(h1LineMs, h1NowMs) >= 10 * 60 * 1000)
+    {
+        TB_LOG_BASIC("TortoiseBots: login picker H-1 picks=%u refusedZoneLevel=%u refusedHostileTown=%u areaMismatch=%u "
+            "of %u checked points (LoginAreaFit %s)", h1Picks, h1RefusedZone, h1RefusedTown, h1FlagMismatch, h1Checked,
+            LoginAreaFitOn() ? "on" : "off");
+        h1Picks = h1RefusedZone = h1RefusedTown = 0;
+        h1LineMs = h1NowMs ? h1NowMs : 1;
     }
 
     // Continent balance (AiPlayerbot.WorldBalance): with fitting points on both continents, the preferred one's points
@@ -1389,7 +1491,9 @@ bool TryRandomTeleport(::Player* bot, BotRecord const& record)
 
     bool ok = bot->TeleportTo(chosen->getMapId(), chosen->getX(), chosen->getY(), chosen->getZ(), bot->GetOrientation(), 0);
     if (ok)
-        TB_LOG_DETAIL("TortoiseBots: random teleport bot %s level %u to map %u %.1f %.1f %.1f", bot->GetName(), bot->GetLevel(), chosen->getMapId(), chosen->getX(), chosen->getY(), chosen->getZ());
+        TB_LOG_DETAIL("TortoiseBots: random teleport bot %s level %u to map %u %.1f %.1f %.1f%s", bot->GetName(), bot->GetLevel(),
+            chosen->getMapId(), chosen->getX(), chosen->getY(), chosen->getZ(),
+            AreaLevelDiag(LiveAreaIdAt(chosen->getMapId(), chosen->getX(), chosen->getY(), chosen->getZ())).c_str());
     else
         sLog.outError("TortoiseBots: random teleport TeleportTo failed for bot %s to map %u %.1f %.1f %.1f, retaining position", bot->GetName(), chosen->getMapId(), chosen->getX(), chosen->getY(), chosen->getZ());
     return ok;
@@ -1523,6 +1627,10 @@ constexpr time_t DEAD_REVIVE_GRACE_SEC = 90;
 // count on success so the fresh start is not mistaken for a loop.
 bool TeleportMisplacedBot(::Player* bot, int32 areaLevel, const std::string& cause)
 {
+    // H-1: where the bot is moved from (its live area, the level sources) and whether the hostile-town test holds
+    // there (MisplacedBotEligible reports that case as area level 55).
+    std::string const fromDiag = AreaLevelDiag(bot->GetAreaId()) + " hostileTown=" +
+        (sPlayerbotAIConfig.avoidHostileTowns && ai::WorldPosition(bot).IsGuardedHostileTownFor(bot) ? "1" : "0");
     // Leave a bot-only group first: the others stay where they are, the moved bot must not
     // be pulled back or keep them as "attackers" context from another zone.
     if (bot->GetGroup() && bot->GetSession())
@@ -1568,11 +1676,11 @@ bool TeleportMisplacedBot(::Player* bot, int32 areaLevel, const std::string& cau
         ai->ClearHostileTownDeaths();
     }
     if (areaLevel > 0)
-        sLog.outString("TortoiseBots: relocated %s %s level %u from area level %d",
-            cause.c_str(), bot->GetName(), bot->GetLevel(), areaLevel);
+        sLog.outString("TortoiseBots: relocated %s %s level %u from area level %d%s",
+            cause.c_str(), bot->GetName(), bot->GetLevel(), areaLevel, fromDiag.c_str());
     else
-        sLog.outString("TortoiseBots: relocated %s %s level %u from area level n/a",
-            cause.c_str(), bot->GetName(), bot->GetLevel());
+        sLog.outString("TortoiseBots: relocated %s %s level %u from area level n/a%s",
+            cause.c_str(), bot->GetName(), bot->GetLevel(), fromDiag.c_str());
     return true;
 }
 } // namespace
