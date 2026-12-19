@@ -117,6 +117,8 @@ void WarmRealPlayerGuids(); // PlayerbotAI.cpp
 
 // Core Map.cpp (K-2, core ca24969f4): this character keeps only its own cell updating while asleep far away.
 void SetPlayerCellSleep(uint32 guidLow, bool asleep);
+// Core Map.cpp (K-5, MapUpdate.HeadlessCombatReach): the test anchor counts as a real player for the combat reach.
+void SetCellAnchorSpot(uint32 mapId, float x, float y);
 
 namespace TortoiseBots {
 // host/BotHostAdapter.cpp: the calling thread's name for a minidump (SetThreadDescription); its thread id.
@@ -198,6 +200,8 @@ AnchorSpots const& ReadAnchorSpots()
             read.spot[1] = read.spot[0];
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TestAnchorHop: %s every %u min (diag: arrival burst)",
             read.hopMs ? hop.c_str() : "off", read.hopMs / 60000u);
+        if (read.spot[0].on)
+            ::SetCellAnchorSpot(read.spot[0].map, read.spot[0].x, read.spot[0].y); // K-5: core reach rule (no-op at 0)
         return read;
     }();
     return spots;
@@ -524,6 +528,7 @@ void TestAnchorHopTick(uint32_t nowMs)
     TortoiseBots::TestAnchor::Spot const& spot = spots.spot[to];
     TB_LOG_BASIC("TortoiseBots: anchor hop to %u: map=%u zone=%u x=%.1f y=%.1f z=%.1f", static_cast<uint32_t>(to),
         spot.map, TestAnchorZone(), spot.x, spot.y, spot.z);
+    ::SetCellAnchorSpot(spot.map, spot.x, spot.y); // K-5: the core's reach rule follows the hop
 }
 uint32_t s_h2LineMs = 0;  // H-2's 10-minute line (world thread)
 uint32_t s_censusMs = 0; // the last census (world thread)
