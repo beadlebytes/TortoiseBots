@@ -1255,6 +1255,11 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
     static uint32 h1Checked = 0, h1FlagMismatch = 0, h1Picks = 0, h1RefusedZone = 0, h1RefusedTown = 0;
     static uint32 h1LineMs = 0;
     static uint32 h1MismatchLogged = 0;
+    // Per 5-level band (1-5 ... 56-59, 60): candidates the old rules passed, of those refused by H-1, and picks left
+    // with no candidate (the bot keeps its place: fail closed); the cache fill's longest step.
+    static uint32 h1BandPassed[13] = {}, h1BandRefused[13] = {}, h1BandEmpty[13] = {};
+    static uint64_t h1FillMaxUs = 0;
+    uint64_t const h1FillStartUs = TortoiseBots::HostPerf::NowUs();
 
     std::lock_guard<std::mutex> lock(cacheMutex);
     if (!cacheBuilt)
@@ -1316,10 +1321,12 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
         c.enemyHomeForHorde = c.point->IsEnemyHomeZoneFor(HORDE);
         c.usable = true;
     }
+    h1FillMaxUs = std::max<uint64_t>(h1FillMaxUs, TortoiseBots::HostPerf::NowUs() - h1FillStartUs);
 
     int32 botLevel = (int32)bot->GetLevel();
     Team const team = info.GetTeam();
     std::vector<ai::WorldPosition*> candidates;
+    uint32 const h1Band = botLevel >= 60 ? 12u : static_cast<uint32>(std::max<int32>(botLevel, 1) - 1) / 5;
     for (size_t i = 0; i < nextUnchecked; ++i)
     {
         CachedPoint const& c = cache[i];
@@ -1331,30 +1338,49 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
             continue;
         if (LoginAreaFitOn())
         {
+            ++h1BandPassed[h1Band];
             // H-1: the zone around the area must fit too, and no guarded town hostile to the bot (the relocate's test).
             if (c.zoneLevel > 0 && !ai::LevelFittingTeleportAllowsZone(c.zoneLevel, botLevel, false))
             {
                 ++h1RefusedZone;
+                ++h1BandRefused[h1Band];
                 continue;
             }
             if (sPlayerbotAIConfig.avoidHostileTowns && c.point->IsGuardedHostileTownFor(bot))
             {
                 ++h1RefusedTown;
+                ++h1BandRefused[h1Band];
                 continue;
             }
         }
         candidates.push_back(c.point);
     }
     ++h1Picks;
+    if (candidates.empty() && LoginAreaFitOn())
+        ++h1BandEmpty[h1Band]; // no fallback to the unfiltered set: the caller keeps the bot where it is
     uint32 const h1NowMs = WorldTimer::getMSTime();
     if (!h1LineMs)
         h1LineMs = h1NowMs ? h1NowMs : 1;
     else if (WorldTimer::getMSTimeDiff(h1LineMs, h1NowMs) >= 10 * 60 * 1000)
     {
+        // bands=<band>:<refused>/<passed>(<pct>%) empty=<n>, bands with candidates or empty picks only.
+        std::string bands;
+        for (uint32 b = 0; b < 13; ++b)
+        {
+            if (!h1BandPassed[b] && !h1BandEmpty[b])
+                continue;
+            std::string const name = b == 12 ? "60" : std::to_string(b * 5 + 1) + "-" + std::to_string(b == 11 ? 59 : b * 5 + 5);
+            bands += (bands.empty() ? "" : ",") + name + ":" + std::to_string(h1BandRefused[b]) + "/" +
+                std::to_string(h1BandPassed[b]) + "(" + std::to_string(h1BandPassed[b] ? h1BandRefused[b] * 100 / h1BandPassed[b] : 0) +
+                "%) empty=" + std::to_string(h1BandEmpty[b]);
+            h1BandPassed[b] = h1BandRefused[b] = h1BandEmpty[b] = 0;
+        }
         TB_LOG_BASIC("TortoiseBots: login picker H-1 picks=%u refusedZoneLevel=%u refusedHostileTown=%u areaMismatch=%u "
-            "of %u checked points (LoginAreaFit %s)", h1Picks, h1RefusedZone, h1RefusedTown, h1FlagMismatch, h1Checked,
+            "of %u checked points fillMaxUs=%llu bands=%s (LoginAreaFit %s)", h1Picks, h1RefusedZone, h1RefusedTown,
+            h1FlagMismatch, h1Checked, static_cast<unsigned long long>(h1FillMaxUs), bands.empty() ? "-" : bands.c_str(),
             LoginAreaFitOn() ? "on" : "off");
         h1Picks = h1RefusedZone = h1RefusedTown = 0;
+        h1FillMaxUs = 0;
         h1LineMs = h1NowMs ? h1NowMs : 1;
     }
 
