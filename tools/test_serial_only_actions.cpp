@@ -19,6 +19,8 @@ int main()
     CHECKC(SO::FindWorldTurn("release") != nullptr && SO::FindWorldTurn("find corpse") != nullptr);
     CHECKC(SO::FindWorldTurn("spirit healer") != nullptr && SO::FindWorldTurn("auto release") != nullptr);
     CHECKC(SO::Find("release") == nullptr && SO::FindWorldTurn("attack") == nullptr);
+    CHECKC(SO::FindWorldTurn("bg status") != nullptr && SO::FindWorldTurn("bg leave") != nullptr); // W2b
+    CHECKC(SO::FindWorldTurn("bg free") != nullptr && SO::Find("bg status") == nullptr);
     CHECKC(SO::Find("Accept invitation") == nullptr); // exact names
     CHECKC(SO::Find("leave") == SO::Find(std::string("leave"))); // the table's own pointer
     CHECKC(SO::TakeWindow().first == 0 && SO::TakeWindow().second.empty());

@@ -1,5 +1,6 @@
 #include <array>
 #include "runtime/T4ParallelAudit.h"
+#include "runtime/T5Audit.h"
 #include "playerbot/SlowTurnNote.h"
 #include <atomic>
 #include <cstdlib>
@@ -2506,7 +2507,7 @@ bool StartWalkReaches(WorldPosition const& startPos, TravelNode* startNode, Unit
         static uint16_t profAskSlot = 0;
         ai::turnprof::SectionScope profAsk(profAskSlot, "route nodes only start walk asked");
         path = startPos.GetPathTo(startNodePosition, unit);
-        if (startMemoUsable)
+        if (startMemoUsable && !TortoiseBots::T5::TurnSkippedTile()) // W2b: no tile-less path in the memo
         {
             std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
             if (StartWalkMemo().size() >= kEndWalkMemoMax)
@@ -2957,7 +2958,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                         }
                     }
 
-                    if (memoUsable && !memoHit)
+                    if (memoUsable && !memoHit && !TortoiseBots::T5::TurnSkippedTile()) // W2b: as the start memo
                     {
                         std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
                         if (EndWalkMemo().size() >= kEndWalkMemoMax)
@@ -3052,7 +3053,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                 if (!startMemoHit)
                 {
                     newStartPath = startPos.GetPathTo(startNodePosition, unit);
-                    if (startMemoUsable)
+                    if (startMemoUsable && !TortoiseBots::T5::TurnSkippedTile()) // W2b: no tile-less path in the memo
                     {
                         std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
                         if (StartWalkMemo().size() >= kEndWalkMemoMax)

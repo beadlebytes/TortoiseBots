@@ -1,5 +1,6 @@
 #include "host/ModuleLog.h"
 #include "runtime/T4ParallelAudit.h"
+#include "runtime/T5Audit.h"
 #include "playerbot/GroupMembers.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/LootObjectStack.h"
@@ -1724,6 +1725,9 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
     }
 
     bool const ok = RouteIsSurvivableUncached(bot, start, position, blocker, avoidTowns);
+    // W2b (coder 2's review): a turn that went without a navmesh tile judged on short paths; not kept for 300 s.
+    if (TortoiseBots::T5::TurnSkippedTile())
+        return ok;
     std::lock_guard<std::mutex> lock(cacheMutex);
     if (cache.size() > 50000)
     {

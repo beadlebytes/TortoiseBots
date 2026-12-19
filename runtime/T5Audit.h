@@ -286,6 +286,22 @@ inline std::atomic<std::uint64_t>& TileAsks()
     static std::atomic<std::uint64_t> asks{0}; // T4: locked (an atomic; a magic static, no body)
     return asks;
 }
+
+// W2b (coder 2's review): the world turn's navmesh tile state, the runner's own (runTurn clears it before and after
+// each turn): 0 none, 1 asked (observe-only: loaded as before), 2 deferred (a world phase: the tile was not loaded, so
+// this turn's paths may be short or failed). One ask per turn, and a deferred turn does not cache what it found.
+inline std::uint8_t& TurnTileState()
+{
+    thread_local std::uint8_t state = 0;
+    return state;
+}
+
+// True in a turn whose tile load was deferred: the path caches (TravelNode's start and end walk memos, the route
+// verdict cache) skip their insert, so a tile-less failure is not replayed after the serial turn loads the tile.
+inline bool TurnSkippedTile()
+{
+    return TurnTileState() == 2;
+}
 bool AllowTaxi(::Player* player);
 
 } // namespace T5

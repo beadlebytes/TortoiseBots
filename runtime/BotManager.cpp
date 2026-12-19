@@ -4777,7 +4777,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         player->GetPositionZ(), dest.x, dest.y, dest.z, WorldTimer::getMSTime()};
                 }
                 ai->HandleTeleportAck();
-                if (nearTeleport)
+                if (nearTeleport && !player->IsBeingTeleportedNear()) // an ignored ack moved nothing (coder 2)
                     T5::t_turnTeleportAck = true;
                 ++entry.teleportAcks;
                 if (player->IsBeingTeleportedNear())
@@ -5802,7 +5802,9 @@ void BotManager::UpdateBots(uint32_t diff)
         T4::PhaseScope phase(inPhase, t5Turn && !inPool); // observe-only for a world turn off the pool (W1)
         T5::t_turnTeleport = 0;
         T5::t_turnTeleportAck = false;
+        T5::TurnTileState() = 0;
         updateOneBot(turn.guidLow);
+        T5::TurnTileState() = 0; // the runner's next work (or the world thread's serial rest) starts clean
         if (t4Turn)
             ++s_t4Perf.turns; // an atomic; a world turn's count is noteTurn's (world thread)
         ::Player* const after = sObjectAccessor.FindPlayerNotInWorld(guid);

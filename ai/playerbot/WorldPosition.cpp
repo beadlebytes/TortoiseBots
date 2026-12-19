@@ -1613,12 +1613,24 @@ bool WorldPosition::loadMapAndVMap(uint32 mapId, uint32 instanceId, int x, int y
     // the other runners' path queries read it. In a world phase (ParallelWorldTurns 2) the turn asks for its bot's
     // next turn in the serial rest and goes on without the tile (its path this turn may fail or come up short; the
     // serial turn loads it); observe-only (1) counts the ask and loads it here as before.
+    // One ask per turn (getMap() reaches here many times a turn): tileAsks= counts turns, and a deferred turn skips
+    // every later load without asking again.
     if (TortoiseBots::T4::PhaseBot().tier &&
         (TortoiseBots::T4::InParallelBotPhase() || TortoiseBots::T4::ObservingPhase()))
     {
-        TortoiseBots::T5::TileAsks().fetch_add(1, std::memory_order_relaxed);
-        if (TortoiseBots::T4::DeferToSerialTurn(TortoiseBots::T4::PhaseBot().guidLow, "navmesh tile load"))
+        std::uint8_t& tileState = TortoiseBots::T5::TurnTileState();
+        if (tileState == 2)
             return false;
+        if (tileState == 0)
+        {
+            TortoiseBots::T5::TileAsks().fetch_add(1, std::memory_order_relaxed);
+            tileState = 1;
+            if (TortoiseBots::T4::DeferToSerialTurn(TortoiseBots::T4::PhaseBot().guidLow, "navmesh tile load"))
+            {
+                tileState = 2;
+                return false;
+            }
+        }
     }
 
     bool isLoaded = false;
