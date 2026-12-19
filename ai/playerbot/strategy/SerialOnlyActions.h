@@ -8,10 +8,9 @@
 // action queued and ends the turn's walk, so the serial turn runs it. One table, not per-site locks.
 //
 // tools/test_serial_only_actions.py keeps the table true: every action class whose source calls a listed core
-// handler (its own body or a base class's) must have its name here. Names the scan cannot see (MailAction reaches
-// the mail handlers through its processors) are listed by hand.
-//
-// Plain C++ (tools/test_serial_only_actions.cpp); the engine hook is Engine.cpp, the count line BotHostAdapter.cpp.
+// handler (its own body, a base class's, or one hop into a module free helper) must have its name here. Names the
+// scan cannot see (MailAction reaches the mail handlers through its processors) are listed by hand. The test also
+// pins the non-action sites (mail processors, free helpers) for T5.3.
 
 #include <algorithm>
 #include <cstdint>
@@ -39,6 +38,9 @@ inline char const* const* Names(std::size_t& count)
         "guild remove", "buy petition", "petition offer", "petition offer nearby", "petition sign", "turn in petition",
         // mail (the mail id generator; COD and returns send mail)
         "sendmail", "check mail", "mail", "auto learn spell", "debug",
+        // mail through a module helper (one hop): the disenchant service mails results back (MailServiceStackBack), the
+        // gear swap mails a replaced item (ReleaseReplacedItem), the order take reads order mail (TakeOrderMail)
+        "guild disenchant service", "update gear", "guild order take mail",
         // auction house (mAitems)
         "ah", "ah bid", "ah cancel", "guild order buy",
         // quest reward (a reward that does not fit is mailed)

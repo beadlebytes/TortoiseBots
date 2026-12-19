@@ -6,9 +6,12 @@ ai/playerbot/strategy/SerialOnlyActions.h lists the actions a parallel phase def
 its constructor passes to the base) in the table. A new action that invites, mails, posts an auction, rewards a quest,
 binds a home or tames fails here until it is listed.
 
-Not seen by the scan, so listed by hand in the table: an action reaching a handler through another object (MailAction's
-processors). Not actions, so out of the table: the AI's own channel speech (PlayerbotAIChat) and values
-(ItemUsageValue's AH reads): those are T5_GUARD sites (T5.3).
+Reach: the class's own code and one hop into free helpers (a free function in ai/, runtime/, behavior/, host/ or
+commands/ whose body calls a listed handler, e.g. MailServiceStackBack). Not seen, so listed by hand in the table: two
+hops or more, and a handler reached through another object (MailAction's processors).
+Not actions, so out of the table: triggers, values and other strategy classes that reach the same handlers. They are
+pinned in NON_ACTION_SITES for T5.3 (T5_GUARD sites), with the AI's channel speech (PlayerbotAIChat) and the free
+helpers called from outside actions (PlayerbotFactory's ReleaseReplacedItem). A new one fails here until it is listed.
 Run: python -I tools/test_serial_only_actions.py
 """
 import collections
@@ -36,6 +39,9 @@ CORE = {
     "pet create": r"CreateTamedPet\w*|SummonPet\(|CreatePet\(|\btameSpell\b",
 }
 CORE_RE = re.compile("|".join("(?:%s)" % p for p in CORE.values()))
+NAMESPACES = {"ai", "TortoiseBots", "botdiag", "turnprof", "slowturn"}
+HELPER_DIRS = ("ai", "runtime", "behavior", "host", "commands")
+FREE_RE = re.compile(r"^(?:static\s+|inline\s+)*[\w:<>\*&]+[ \t\*&]+(?:(?:ai|TortoiseBots)::)*(\w+)[ \t]*\([^;{)]*\)[ \t]*(?:const)?\s*\{", re.M)
 CLASS_RE = re.compile(r"\bclass\s+(\w+)\s*(?:final\s*)?:\s*public\s+([\w:]+)")
 METHOD_RE = re.compile(r"^[\w:<>\*& \t]*?\b(\w+)::~?\w+[ \t]*\([^;{]*\)[^;{]*\{", re.M)
 # The name a constructor passes to its base: Cls(PlayerbotAI* ai ...) : Base(ai, "name"), or a "name" default argument.
@@ -63,9 +69,33 @@ def block(text, start):
     return text[brace:]
 
 
+def categories(body):
+    return {cat for cat, pat in CORE.items() if re.search(pat, body)} if CORE_RE.search(body) else set()
+
+
 @functools.lru_cache(maxsize=None)
-def scan(root=STRATEGY):
-    """{class: (names, core-call categories incl. its bases')} for the Action subclasses that reach a core handler."""
+def helpers():
+    """{free function name: its categories} for the module's free functions that call a listed handler."""
+    found = collections.defaultdict(set)
+    for top in HELPER_DIRS:
+        for path in sorted((ROOT / top).rglob("*")):
+            if path.suffix not in (".h", ".cpp"):
+                continue
+            text = path.read_text(encoding="utf-8", errors="replace")
+            if not CORE_RE.search(text):
+                continue
+            text = strip_comments(text)
+            for m in FREE_RE.finditer(text):
+                cats = categories(block(text, m.end() - 1))
+                if cats:
+                    found[m.group(1)] |= cats
+    return dict(found)
+
+
+@functools.lru_cache(maxsize=None)
+def scan_all(root=STRATEGY):
+    """{class: (names, categories incl. its bases' and one hop into helpers, is an Action)} for the strategy classes
+    that reach a core handler."""
     code = collections.defaultdict(str)
     bases = {}
     names = collections.defaultdict(set)
@@ -91,22 +121,32 @@ def scan(root=STRATEGY):
         return seen
 
     memo = {}
+    helper_map = helpers()
+    helper_re = re.compile(r"\b(%s)\s*\(" % "|".join(sorted(helper_map)))
 
     def own_cats(cls):
         if cls not in memo:
             body = code.get(cls, "")
-            memo[cls] = {cat for cat, pat in CORE.items() if re.search(pat, body)} if CORE_RE.search(body) else set()
+            cats = categories(body)
+            for name in set(helper_re.findall(body)):
+                cats |= {c + " via " + name for c in helper_map[name]}
+            memo[cls] = cats
         return memo[cls]
 
     found = {}
     for cls in code:
+        if cls in NAMESPACES:
+            continue  # ns::Function definitions: free helpers, seen by helpers()
         lineage = chain(cls)
-        if "Action" not in lineage:
-            continue
         cats = set().union(*(own_cats(c) for c in lineage))
-        if cats:
-            found[cls] = (names.get(cls, set()), cats)
+        if cats and (cls in bases or "Action" in lineage):  # a class defined here (not a Service:: call)
+            found[cls] = (names.get(cls, set()), cats, "Action" in lineage)
     return found
+
+
+def scan(root=STRATEGY):
+    """{class: (names, categories)} for the Action subclasses that reach a core handler."""
+    return {cls: (n, cats) for cls, (n, cats, is_action) in scan_all(root).items() if is_action}
 
 
 def table():
@@ -115,7 +155,36 @@ def table():
     return re.findall(r"\"([^\"]+)\"", body)
 
 
+# For T5.3 (T5_GUARD sites): what reaches the same handlers outside the table's actions. Strategy classes that are not
+# actions, and the module's free helpers (with their callers outside actions: PlayerbotFactory's gear swap mails the
+# replaced item; PlayerbotAIChat speaks in channels; commands/ run from queued chat commands, which force a serial
+# turn (b16c0113f); runtime/ services run on the world thread). A new one fails until it is listed here.
+NON_ACTION_CLASSES = {
+    "TellMailProcessor", "TakeMailProcessor", "DeleteMailProcessor", "ReadMailProcessor",  # "mail"
+}
+HELPER_SITES = {
+    "BindSystemParty", "DropCommanderFromParty", "HandleCommanderBind", "JoinBoundRaid", "JoinLeadGroup",
+    "ReleaseBinding", "HandleInvite", "HandleUninvite", "MakeRemove",                       # commands/
+    "DeleteEmptyRelistMail", "TakeRelistValue", "TakeOrderMail", "MailServiceStackBack", "RelistSurplus",  # actions
+    "MailGiverSurplus", "MailStacks", "RefundBidder", "SendBidderRefund", "TeleportMisplacedBot",          # runtime/
+    "ReleaseReplacedItem",                                                                   # PlayerbotFactory
+    "SayToNamedChannel",                                                                     # PlayerbotAIChat
+}
+
+
 class SerialOnlyActionsTest(unittest.TestCase):
+    def test_non_action_sites_are_listed_for_t5_3(self):
+        found = {cls for cls, (n, cats, is_action) in scan_all().items() if not is_action}
+        self.assertEqual(sorted(NON_ACTION_CLASSES), sorted(found), "strategy classes (not actions) that reach a "
+                         "listed handler changed: update NON_ACTION_CLASSES (T5.3's T5_GUARD list)")
+        self.assertEqual(sorted(HELPER_SITES), sorted(helpers()), "free helpers that reach a listed handler changed: "
+                         "update HELPER_SITES (T5.3's T5_GUARD list) and check their action callers are in the table")
+
+    def test_one_hop_reach(self):
+        found = scan()
+        self.assertIn("mail via MailServiceStackBack", found["GuildDisenchantServiceAction"][1])
+        self.assertIn("mail via ReleaseReplacedItem", found["UpdateGearAction"][1])
+
     def test_every_core_calling_action_is_serial_only(self):
         listed = set(table())
         missing = sorted("%s (%s): %s" % (cls, ", ".join(sorted(cats)), ", ".join(sorted(n)) or "no name found")
