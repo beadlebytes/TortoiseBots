@@ -50,7 +50,7 @@ using TortoiseBots::ProfessionSnapshotPolicy::AbilityRow;
 // check. Indexed by skill at startup (ability count, not skill x ability).
 std::unordered_map<uint32_t, std::vector<SkillLineAbilityEntry const*>> const& AbilityBySkill()
 {
-    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
+    // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
     static std::unordered_map<uint32_t, std::vector<SkillLineAbilityEntry const*>> index;
     static bool built = false;
     if (!built)
@@ -72,7 +72,7 @@ std::unordered_map<uint32_t, std::vector<SkillLineAbilityEntry const*>> const& A
 // recipe item lookup scans the whole item table.
 uint32_t KnownRecipeReqSkill(uint32_t spellId, uint32_t fallback)
 {
-    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
+    // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
     static std::unordered_map<uint32_t, uint32_t> cache;
     auto found = cache.find(spellId);
     if (found != cache.end())

@@ -147,6 +147,22 @@ class T4StaticRuleTest(unittest.TestCase):
         stale = sorted("%s: %s" % key for key in PENDING_T4_AUDIT if key not in seen)
         self.assertEqual([], stale, "PENDING_T4_AUDIT entries now marked or gone (remove them):\n" + "\n".join(stale))
 
+    def test_queued_chat_commands_force_a_serial_turn(self):
+        # The "T4: world-thread" markers in commands/ hold only while a bot with queued chat commands takes a serial
+        # turn (b16c0113f): HandleCommands reaches the command handlers through a dispatch table no call chain shows.
+        text = (ROOT / "runtime" / "BotManager.cpp").read_text(encoding="utf-8", errors="replace")
+        m = re.search(r"^uint64_t\s+T4BatchKey\s*\(", text, re.M)
+        self.assertIsNotNone(m, "T4BatchKey not found: re-pin")
+        body = body_after(text, m.end())
+        serial = re.search(r"if\s*\(\s*ai\s*&&\s*ai->QueuedChatCommandCount\(\)\s*\)\s*return\s+0\s*;", body)
+        self.assertIsNotNone(serial, "T4BatchKey no longer keeps a bot with queued chat commands serial (b16c0113f): "
+                             "the commands/ 'T4: world-thread' markers are not true any more")
+        key = body.find("<< 32")
+        self.assertTrue(0 <= serial.start() < key, "the queued-command check must come before the batch key is made")
+        markers = sum(path.read_text(encoding="utf-8", errors="replace").count("chat commands force a serial turn")
+                      for top in SCAN_DIRS if (ROOT / top).is_dir() for path in (ROOT / top).rglob("*.cpp"))
+        self.assertGreater(markers, 0)
+
     def test_no_once_body_takes_the_phase_lock(self):
         found = phase_lock_in_once(ROOT)
         self.assertEqual([], found, "a once or static initializer reaches the phase lock (T4 rule E2):\n" +

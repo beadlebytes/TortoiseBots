@@ -43,7 +43,7 @@ struct SelectedCopy
 // The groups the last RAIDS collection found (group id -> its instance copy). The sampler never walks the world itself.
 std::unordered_map<uint32_t, SelectedCopy>& RaidSet()
 {
-    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
+    // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
     static std::unordered_map<uint32_t, SelectedCopy> set;
     return set;
 }
@@ -51,7 +51,7 @@ std::unordered_map<uint32_t, SelectedCopy>& RaidSet()
 // The clock of each observed group that stopped qualifying or vanished, kept until the grace closes its open fight.
 std::unordered_map<uint32_t, BoundFight::LeadAway>& RaidAway()
 {
-    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
+    // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
     static std::unordered_map<uint32_t, BoundFight::LeadAway> away;
     return away;
 }
@@ -108,7 +108,7 @@ struct DetailCache
 };
 std::unordered_map<uint32_t, DetailCache>& DetailCaches()
 {
-    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
+    // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
     static std::unordered_map<uint32_t, DetailCache> caches;
     return caches;
 }

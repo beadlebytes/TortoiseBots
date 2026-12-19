@@ -62,7 +62,7 @@ std::mutex& SearchIndexLock()
 
 std::vector<SearchRow>& SearchIndex()
 {
-    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
+    // T4: world-thread (no bot-turn call chain; queued chat commands force a serial turn, b16c0113f)
     static std::vector<SearchRow> index;
     return index;
 }
