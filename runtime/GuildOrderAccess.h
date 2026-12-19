@@ -87,6 +87,11 @@ uint32_t GuildBankItemCount(uint32_t guildId, uint32_t itemId);
 // order; WarmBankCaches re-reads the tab count and stock of each whose entry is older than 20 s, and of each guild a
 // phase turn missed, at most 8 guilds a call. One "guild bank cache" line a minute while the phase reads it.
 bool BankCacheWarmDue(uint32_t diff);
+// Whether a decision on the guild's bank may be taken now: true off the parallel phase and for no guild; in the phase,
+// true only with the tab count and the stock cached. False asks a serial turn for the turn's bot (and marks the guild
+// for the warmer): the caller skips the decision this turn instead of reading a miss as "no bank" (wow, 2026-12-18:
+// a cold cache must change an order's timing, never its route).
+bool GuildBankKnown(uint32_t guildId);
 void WarmBankCaches(std::set<uint32_t> const& activeGuilds);
 
 } // namespace GuildOrders

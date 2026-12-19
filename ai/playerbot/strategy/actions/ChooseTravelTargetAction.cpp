@@ -2844,6 +2844,11 @@ bool RequestNamedTravelTargetAction::Execute(Event& event)
     // to a guild banker first, whatever the order type. After repeated
     // searches that offer no banker at all the bot walks to a mailbox and
     // mails the guild master instead.
+    // T4 rule E (DB): in the parallel phase with the bank not cached, "no bank tabs" would send the delivery to a
+    // mailbox: no request this turn (GuildBankKnown asked the serial turn that decides it).
+    else if (travelName == "guild order" && AI_VALUE(bool, "has guild order delivery") &&
+        !TortoiseBots::GuildOrders::GuildBankKnown(bot->GetGuildId()))
+        return false;
     else if (travelName == "guild order" && AI_VALUE(bool, "has guild order delivery"))
     {
         Team team = bot->GetTeam();

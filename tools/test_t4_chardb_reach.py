@@ -155,6 +155,24 @@ class CharDbReach(unittest.TestCase):
         names = {"%s:%s" % (rel, name) for rel, name, _ in scan()}
         self.assertEqual(sorted(k for k in OFF_TURN if k not in names), [], "OFF_TURN names a function that is gone")
 
+    def test_owner_row_writes_keep_the_cache(self):
+        # The owner cache answers IsBotOwnerOrGm in the phase (OwnerCache.h): a stale "owner" is a security bug, so every
+        # write to tortoise_bots_owned_character updates or erases the cached row within the next 25 lines (wow,
+        # 2026-12-18). Writers today: RegisterOwnedCharacter (REPLACE) and CharacterCleanup (DELETE).
+        write = re.compile(r"(?:REPLACE|INSERT|UPDATE|DELETE)[^\"]*`tortoise_bots_owned_character`", re.I)
+        found = 0
+        for d in SCAN_DIRS:
+            for p in sorted((ROOT / d).rglob("*.cpp")):
+                lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+                for i, line in enumerate(lines):
+                    if write.search(line) or (line.strip().startswith('"') and i and write.search(lines[i - 1] + line)):
+                        found += 1
+                        after = "\n".join(lines[i:i + 25])
+                        self.assertTrue("OwnerCache::Forget(" in after or "cache.rows[" in after,
+                                        "%s:%d writes tortoise_bots_owned_character without the owner cache"
+                                        % (p.relative_to(ROOT).as_posix(), i + 1))
+        self.assertGreaterEqual(found, 2, "the owner-row writers were not found: the scan broke")
+
     def test_guild_bank_reads_are_guarded(self):
         # The fix that started this test: the guild bank reads a supply planner turn makes never query in the phase.
         body = (ROOT / "runtime/GuildOrderAccess.cpp").read_text(encoding="utf-8")
@@ -163,6 +181,14 @@ class CharDbReach(unittest.TestCase):
             start = body.index(fn)
             end = body.index("\n}", start)
             self.assertIn("InParallelBotPhase()", body[start:end], fn)
+        # A miss in the phase defers the decision; it never reads as "no bank" (wow, 2026-12-18): the supply ladder
+        # and the delivery leg ask GuildBankKnown before they route on the bank.
+        values = (ROOT / "ai/playerbot/strategy/values/GuildValues.cpp").read_text(encoding="utf-8")
+        start = values.index("void RefreshGuildOrderSupply(PlayerbotAI* ai, Player* bot, OrderRecord const& order)")
+        self.assertIn("GuildBankKnown(", values[start:start + 900], "RefreshGuildOrderSupply")
+        travel = (ROOT / "ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp").read_text(encoding="utf-8")
+        start = travel.index("GuildBankTabCount(bot->GetGuildId())")
+        self.assertIn("GuildBankKnown(", travel[start - 2500:start], "the guild order delivery leg")
 
 
 if __name__ == "__main__":

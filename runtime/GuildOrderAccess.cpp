@@ -578,6 +578,20 @@ uint32_t GuildBankItemCount(uint32_t guildId, uint32_t itemId)
     return count;
 }
 
+bool GuildBankKnown(uint32_t guildId)
+{
+    if (!guildId || !T4::InParallelBotPhase())
+        return true;
+    {
+        BankCache& cache = Bank();
+        std::lock_guard<std::mutex> guard(cache.lock);
+        if (cache.tabs.count(guildId) && cache.stock.count(guildId))
+            return true;
+    }
+    NotePhaseMiss(guildId, "guild bank unknown");
+    return false;
+}
+
 bool BankCacheWarmDue(uint32_t diff)
 {
     BankCache& cache = Bank();
