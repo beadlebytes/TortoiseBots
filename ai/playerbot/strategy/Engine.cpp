@@ -323,6 +323,13 @@ bool SerialOnlyActionsOn()
     return on;
 }
 
+// T5-W W2: in a world turn of a parallel phase (only ParallelWorldTurns 2 runs one: the turn's tier is set) the table
+// always applies, whatever AiPlayerbot.SerialOnlyActions says; a dungeon turn of T4's phase follows the switch, as before.
+bool SerialOnlyInThisTurn()
+{
+    return SerialOnlyActionsOn() || TortoiseBots::T4::PhaseBot().tier != 0;
+}
+
 // W-b: the table's name when the action is serial-only and the turn is in a parallel phase; the bot's next turn is
 // then asked to be serial and the deferral counted. nullptr: run it here.
 char const* SerialOnlyDeferral(PlayerbotAI* ai, Action* action)
@@ -335,7 +342,7 @@ char const* SerialOnlyDeferral(PlayerbotAI* ai, Action* action)
             TortoiseBots::T4::NoteWouldAsk(name);
         return nullptr;
     }
-    if (!SerialOnlyActionsOn() || !TortoiseBots::T4::InParallelBotPhase() || !ai || !ai->GetBot())
+    if (!TortoiseBots::T4::InParallelBotPhase() || !SerialOnlyInThisTurn() || !ai || !ai->GetBot())
         return nullptr;
     char const* const name = ai::SerialOnly::Find(action->getName());
     if (!name || !ai::SerialOnly::DeferInPhase(ai->GetBot()->GetGUIDLow(), name))
@@ -348,7 +355,7 @@ bool ai::SerialOnly::DeferInPhase(std::uint32_t guidLow, char const* why)
 {
     if (guidLow && TortoiseBots::T4::ObservingPhase())
         TortoiseBots::T4::NoteWouldAsk(why); // T5-W W1: counted; done here as before
-    if (!guidLow || !SerialOnlyActionsOn() || !TortoiseBots::T4::InParallelBotPhase())
+    if (!guidLow || !TortoiseBots::T4::InParallelBotPhase() || !SerialOnlyInThisTurn())
         return false;
     TortoiseBots::T4::RequestSerialTurn(guidLow, why);
     NoteDeferred(why);

@@ -807,7 +807,8 @@ uint32_t ParallelWorldTurnsMode()
         if (m == 2)
             sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelWorldTurns: 2 (T5-W parallel, read at load: "
                 "world turns tiered P1/P2/P3 each pass at R %.0f yd (AiPlayerbot.ParallelWorldReach); P1 batches by "
-                "Map and zone, then P2 by Map, on %u runners; grids pre-loaded; BOTPERF t5 par=)",
+                "Map and zone, then P2 by Map, on %u runners; grids pre-loaded; serial-only actions deferred in world turns "
+                "whatever AiPlayerbot.SerialOnlyActions says; BOTPERF t5 par=)",
                 ParallelWorldReach(), ParallelInstanceThreads());
         else if (m == 1)
             sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelWorldTurns: 1 (T5-W W1 audit, read at load: "
