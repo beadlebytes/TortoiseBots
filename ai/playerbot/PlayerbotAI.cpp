@@ -428,11 +428,6 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         }
     } const c3Scope{this, c3On, c3Combat, c3Combat ? TortoiseBots::HostPerf::NowUs() : 0};
 
-    // Planner diag (the long-stuck wave): this turn in the bot's 15-minute window (UnstuckTrip row).
-    if (bot && bot->IsInWorld())
-        m_recentTurns.Note(static_cast<uint32_t>(time(nullptr) / 60), bot->GetMapId(), bot->GetPositionX(),
-            bot->GetPositionY());
-
     ai::turnprof::SectionSequence profUpdateAi;
     static uint16_t profUpdateAi1 = 0;
     profUpdateAi.Next(profUpdateAi1, "update ai start");
@@ -1214,6 +1209,11 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
         profUpdateAi.Stop();
         SC_PHASE("UpdateAI.UpdateAIInternal", bot ? bot->GetName() : "(null)");
+        // Planner diag (the long-stuck wave): a turn whose engine really runs (past the reaction and the AI delay
+        // gates, wow's review) in the bot's 15-minute window (UnstuckTrip row).
+        if (bot && bot->IsInWorld())
+            m_recentTurns.Note(static_cast<uint32_t>(time(nullptr) / 60), bot->GetMapId(), bot->GetPositionX(),
+                bot->GetPositionY());
         UpdateAIInternal(elapsed, minimal);
 
         bool min = minimal;
