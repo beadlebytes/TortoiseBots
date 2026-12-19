@@ -1,5 +1,6 @@
 #pragma once
 #include "playerbot/GroupMembers.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "playerbot/PlayerbotAI.h"
 
 #include "playerbot/strategy/Action.h"
@@ -1101,7 +1102,7 @@ namespace ai
             if (firing.valid)
             {
                 WorldPosition firingPosition(target->GetMapId(), firing.x, firing.y, puller.getZ());
-                firingPosition.setZ(firingPosition.GetHeight());
+                firingPosition.setZ(ai::InstanceReads::Height(firingPosition, bot));
 
                 // GetHeight starts its ray at the puller's Z, so a point over a
                 // chasm or a lower tier snaps to the floor below. Keep only a
