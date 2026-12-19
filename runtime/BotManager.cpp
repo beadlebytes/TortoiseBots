@@ -419,9 +419,16 @@ float PerfNearYd()
     return yd;
 }
 TortoiseBots::NearPerf::Window s_nearPerf;
-// M-near ring entry (world thread): bot guid low -> when it came within the ring of its player (NearPerf::NearLateMs);
-// erased when the scan finds it out of the ring.
-std::unordered_map<uint32_t, uint32_t> s_mnearSinceMs;
+// M-near ring entry (world thread): bot guid low -> when it came within the ring of its player (NearPerf::NearLateMs)
+// and the last pool scan that found it there; erased when a scan finds it out of the ring, and at the minute line
+// when the last scan did not find it (logged out, left the world).
+struct MnearRing
+{
+    uint32_t sinceMs = 0;
+    uint32_t scan = 0;
+};
+std::unordered_map<uint32_t, MnearRing> s_mnearSinceMs;
+uint32_t s_mnearScan = 0; // the pool scan count (world thread)
 // Director phase 0 (PopulationCensus.h), AiPlayerbot.LivingCensusLogMinutes (default 0 = off; read once): the census
 // lines every N minutes. Read-only.
 uint32_t LivingCensusLogMinutes()
@@ -4433,9 +4440,12 @@ void BotManager::UpdateBots(uint32_t diff)
             for (std::string const& line : s_nearPerf.Lines(windowMs, static_cast<uint32_t>(mnearYd)))
                 TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
             s_nearPerf.Reset();
+            for (auto ring = s_mnearSinceMs.begin(); ring != s_mnearSinceMs.end();)
+                ring = ring->second.scan != s_mnearScan ? s_mnearSinceMs.erase(ring) : std::next(ring);
             s_nearLineMs = turnNowMs ? turnNowMs : 1;
         }
     }
+    ++s_mnearScan; // M-near: this pass's scan; the minute line above kept only entries the previous scan saw
     if (nearSampleDue)
     {
         s_nearSampleMs = turnNowMs ? turnNowMs : 1;
@@ -4526,8 +4536,11 @@ void BotManager::UpdateBots(uint32_t diff)
         uint32_t const mnearPlayer = nearPerfOn ? NearPlayerOf(poolBot, mnearSq) : 0;
         if (mnearPlayer)
         {
-            if (s_mnearSinceMs.emplace(guidLow, turnNowMs).second)
+            auto const ring = s_mnearSinceMs.emplace(guidLow, MnearRing{turnNowMs, s_mnearScan});
+            if (ring.second)
                 s_nearPerf.RingEntry(mnearPlayer);
+            else
+                ring.first->second.scan = s_mnearScan;
         }
         else if (nearPerfOn)
             s_mnearSinceMs.erase(guidLow);
@@ -5133,7 +5146,7 @@ void BotManager::UpdateBots(uint32_t diff)
             auto const since = s_mnearSinceMs.find(turn.guidLow);
             bool carried = false;
             uint32_t const nearLateMs = since == s_mnearSinceMs.end() ? lateMs :
-                TortoiseBots::NearPerf::NearLateMs(turnNowMs, turn.dueMs, since->second, carried);
+                TortoiseBots::NearPerf::NearLateMs(turnNowMs, turn.dueMs, since->second.sinceMs, carried);
             s_nearPerf.AddTurn(turn.mnearPlayer, turnUs, nearLateMs, carried);
         }
         if (turn.lodBand < 3)
