@@ -84,8 +84,6 @@ inline uint32_t FloorMs(Tiers const& t, TurnKinds::Kind kind)
 // The band's name for event rows: near, mid, far; "na" for a bot with no band (not a pool bot, not scanned yet).
 inline char const* BandName(Band band)
 {
-    // BotManager's LOD ring wake matches "mid" and "far" from PlayerbotAI::CadenceBandName (the AI's last band);
-    // tools/test_cadence.cpp pins these strings. Rename one and both must follow.
     switch (band)
     {
         case BandNear: return "near";
