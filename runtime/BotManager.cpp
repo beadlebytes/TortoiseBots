@@ -162,6 +162,7 @@ static RunAwakePerf s_runAwake;
 // Per bot (registry key), the run of near acks on its own spot. World thread only (UpdateBots' bot visits).
 static std::unordered_map<uint32_t, TortoiseBots::NearTeleportLoop::State>& NearTeleportLoops()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint32_t, TortoiseBots::NearTeleportLoop::State> loops;
     return loops;
 }
@@ -397,6 +398,7 @@ bool T4TakeSerialAsk(uint32_t guidLow)
 std::mutex s_t4RemovalLock;
 std::unordered_map<std::string, T4::SiteLog>& T4Sites()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<std::string, T4::SiteLog> sites;
     return sites;
 }
@@ -848,6 +850,7 @@ ai::WorldPosition const* PickLevelFittingPoint(::Player* bot)
         bool enemyHomeForHorde = false;
     };
     static std::mutex cacheMutex;
+    // T4: locked (cacheMutex, held for the whole function)
     static std::vector<CachedPoint> cache;
     static size_t nextUnchecked = 0;
     static bool cacheBuilt = false;

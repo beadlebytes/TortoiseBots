@@ -448,6 +448,7 @@ std::unordered_map<uint64, uint64>& RunBackPassive()
 // pause, a stop, the end, the binding gone) or the bot is gone.
 std::unordered_map<uint64, uint64>& RunHealOnlyBots()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, uint64> bots;
     return bots;
 }
@@ -466,6 +467,7 @@ struct RunSpeedEntry
 
 std::unordered_map<uint64, RunSpeedEntry>& RunSpeedBots()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, RunSpeedEntry> bots;
     return bots;
 }
@@ -722,6 +724,7 @@ private:
             return false;
         // Per lead name; the world thread's command and run ticks are the only callers, the lock is for safety.
         static std::mutex lock;
+        // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
         static std::unordered_map<std::string, TortoiseBots::SystemRun::RunPushLog> pushes;
         std::lock_guard<std::mutex> guard(lock);
         return TortoiseBots::SystemRun::LogRunPush(pushes[m_lead], line, WorldTimer::getMSTime());
@@ -1010,6 +1013,7 @@ static std::vector<TortoiseBots::RunItemNeed::Member> RunItemNeedMembers(
 // world yet keeps its rows and is queued for the world tick. World thread only.
 static std::unordered_set<uint32>& PendingRunGivenCleanup()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_set<uint32> pending;
     return pending;
 }
@@ -1268,6 +1272,7 @@ void SweepCommanderAutonomy()
 {
     if (CommanderAutonomyBots().Empty())
         return;
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::vector<uint64> held;
     CommanderAutonomyBots().HeldBots(held);
     for (uint64 botRaw : held)
@@ -1807,9 +1812,12 @@ void AddViewHostile(RemoteCommander::View::Snapshot& snapshot, RemoteCommander::
 
 void CollectViewSnapshot(RemoteCommander::Binding const& binding, RemoteCommander::View::Snapshot& snapshot)
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::vector<Player*> bots;
     static RemoteCommander::View::HostileSet taken;
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::vector<ObjectGuid> nonBosses;
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::list<ObjectGuid> cached;
 
     snapshot.Clear();
@@ -4318,6 +4326,7 @@ static bool CommanderRevive(ChatHandler* handler, CommanderOrder const& order, P
 static constexpr uint32 kBotUnavailableLogMs = 10000;
 static void LogBotUnavailable(uint32 kind, Player* bot, Player* lead)
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, uint32> lastLog[3];
     char const* const what = kind == 0 ? "summon" : kind == 1 ? "walk to the lead" : "forced return";
     uint32 const now = WorldTimer::getMSTime();
@@ -8572,6 +8581,7 @@ struct PendingRejoin
 };
 std::unordered_map<uint64, PendingRejoin>& PendingRejoins()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, PendingRejoin> pending;
     return pending;
 }
@@ -8903,6 +8913,7 @@ struct KnownRunCcRead
 };
 std::map<uint64, KnownRunCcRead>& KnownRunCcReads()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::map<uint64, KnownRunCcRead> reads;
     return reads;
 }
@@ -8986,6 +8997,7 @@ bool RunHealerMob(Unit* unit)
     if (!listId)
         return false;
     static std::mutex lock;
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint32, bool> known;
     {
         std::lock_guard<std::mutex> guard(lock);
@@ -9543,6 +9555,7 @@ struct MemberParticipation
 
 std::unordered_map<uint64, MemberParticipation>& ParticipationClocks()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, MemberParticipation> clocks;
     return clocks;
 }
@@ -9628,6 +9641,7 @@ struct WedgeReachRead
 
 std::map<std::pair<uint64, uint64>, WedgeReachRead>& WedgeReachReads()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::map<std::pair<uint64, uint64>, WedgeReachRead> reads;
     return reads;
 }
@@ -10449,6 +10463,7 @@ void RetireLostCarrier(DungeonRunSlot& slot, Player* lead, std::vector<Player*> 
 std::vector<uint32> const& BossSpawnLowGuids(uint32 mapId, uint32 entry)
 {
     static std::mutex lock;
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, std::vector<uint32>> cache;
     std::lock_guard<std::mutex> guard(lock);
     uint64 const key = (static_cast<uint64>(mapId) << 32) | entry;
@@ -10498,6 +10513,7 @@ static int SegmentGoState(GOState state)
 static SegmentMapSpawns const& SegmentSpawnsOn(uint32 mapId)
 {
     static std::mutex lock;
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint32, SegmentMapSpawns> cache;
     std::lock_guard<std::mutex> guard(lock);
     auto it = cache.find(mapId);
@@ -12034,6 +12050,7 @@ void ReadPullStand(DungeonRunSlot const& slot, Player* lead, std::vector<Player*
 // the trigger store per map, then cached for the server's life.
 std::vector<TortoiseBots::DungeonRun::DoorFact> const& InstanceDoors(uint32 mapId)
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint32, std::vector<TortoiseBots::DungeonRun::DoorFact>> cache;
     auto found = cache.find(mapId);
     if (found != cache.end())
@@ -12468,6 +12485,7 @@ static void LogRunDeaths(DungeonRunSlot& slot, Player* lead, std::vector<Player*
 // or moved bots. World thread.
 static std::unordered_map<uint64, uint32>& RunTransitAt()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, uint32> at;
     return at;
 }
@@ -12507,6 +12525,7 @@ static bool RunConfSwitchOn(char const* key, uint32& readAt, bool& on)
     bool const next = !value.empty() && std::atoi(value.c_str()) != 0;
     // One line at the first read and at each change (R105: AutoResume was on and wrote nothing; whether the key was
     // read could not be told).
+    // T4: locked (T4_SERIAL at the top of RunConfSwitchOn)
     static std::set<std::string> logged;
     if (logged.insert(full).second || next != on)
         TB_LOG_BASIC("TortoiseBots: run switch %s: %s", full.c_str(), next ? "on" : "off");
@@ -16598,6 +16617,7 @@ void SyncRunSpeed()
     auto& listed = RunSpeedBots();
     if (listed.empty())
         return;
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::vector<Player*> members;
     std::unordered_set<uint64> fought;
     std::unordered_set<uint64> playerBlocked;
@@ -16810,6 +16830,7 @@ static void UpdateDungeonRuns(uint32 diff)
         // world thread only (after the T4 join), like every static here.
         std::unordered_map<uint64, uint32>& lastTickMs = RunSpreadLastTickMs();
         static uint32 clockMs = 0;
+        // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
         static std::vector<std::pair<uint64, uint32>> due;
         static uint32 syncMs = 0;
         clockMs += diff;
@@ -18601,6 +18622,7 @@ static void FillCommanderObjects(Player* lead, CommanderTelemetry::BindingRef& r
     if (!map)
         return;
     ref.objectsReported = true;
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::list<ObjectGuid> cached;
     std::vector<std::pair<float, CommanderTelemetry::ObjectInfo>> found;
     std::unordered_set<uint64_t> seen;
@@ -18649,6 +18671,7 @@ struct CommanderMobWatch
 
 static std::unordered_map<uint64, CommanderMobWatch>& s_mobWatch()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, CommanderMobWatch> watch;
     return watch;
 }
@@ -18672,6 +18695,7 @@ struct ReadyCacheEntry
 
 static std::unordered_map<uint64, ReadyCacheEntry>& s_readyCache()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, ReadyCacheEntry> cache;
     return cache;
 }
@@ -19194,6 +19218,7 @@ static void FillDungeonMob(Player* seer, Unit* unit, CommanderTelemetry::MobInfo
 // that binding to it; both are cleared with the binding.
 static std::unordered_map<uint64, uint32>& s_runFedAt()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, uint32> fed;
     return fed;
 }
@@ -19202,6 +19227,7 @@ static std::unordered_map<uint64, uint32>& s_runFedAt()
 // its binding stands (CollectCommanderTelemetry prunes it).
 static std::unordered_map<uint64, TortoiseBots::BoundFight::LeadAway>& s_leadAway()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_map<uint64, TortoiseBots::BoundFight::LeadAway> away;
     return away;
 }
@@ -19210,6 +19236,7 @@ static std::unordered_map<uint64, TortoiseBots::BoundFight::LeadAway>& s_leadAwa
 // here (the bind code is owned by parallel workers).
 static std::unordered_set<uint32_t>& s_combatGroups()
 {
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_set<uint32_t> groups;
     return groups;
 }
@@ -19612,7 +19639,9 @@ void CollectDungeonMobs(std::vector<DungeonMobTelemetry::RunRef>& runs)
     using namespace DungeonMobTelemetry;
     s_breathWindows.Prune(WorldTimer::getMSTime());
     // World thread only (the emitter's snapshot cycle, outside the map update): reused between runs and cycles.
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::unordered_set<uint64> tried;
+    // T4: world-thread (no bot-turn caller in the module call graph, 2026-12-18)
     static std::list<ObjectGuid> cached;
     for (RunRef& run : runs)
     {
