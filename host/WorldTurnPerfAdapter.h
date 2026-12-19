@@ -10,6 +10,7 @@
 #include "WorldSession.h"
 #include "../runtime/WorldTurnPerf.h"
 #include "../runtime/BotManager.h"
+#include "../runtime/T5Audit.h"
 
 #include <atomic>
 
@@ -105,5 +106,27 @@ public:
         }
     }
 };
+
+#ifdef TORTOISE_HOOK_TELEPORT_REQUEST
+// T5-W W2 (race-hunt 2): the core asks before a teleport or a taxi flight starts; in a world turn of a parallel phase the
+// turn's bot's far teleport, near teleport past R or into an unloaded grid, and taxi wait for its next (serial) turn
+// (T5::AllowTeleport). Off a world turn every request goes ahead.
+class WorldTurnTeleportGate final : public PlayerScript
+{
+public:
+    WorldTurnTeleportGate()
+        : PlayerScript("tortoisebots_world_turn_teleport_gate", { PLAYERHOOK_ON_TELEPORT_REQUEST, PLAYERHOOK_ON_TAXI_REQUEST }) {}
+
+    bool OnTeleportRequest(Player* player, uint32 mapId, float x, float y, float /*z*/) override
+    {
+        return T5::AllowTeleport(player, mapId, x, y);
+    }
+
+    bool OnTaxiRequest(Player* player) override
+    {
+        return T5::AllowTaxi(player);
+    }
+};
+#endif
 
 } // namespace TortoiseBots

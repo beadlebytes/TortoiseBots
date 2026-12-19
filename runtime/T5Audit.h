@@ -18,6 +18,8 @@
 #include <cstdint>
 #include <vector>
 
+class Player;
+
 namespace TortoiseBots
 {
 namespace T5
@@ -183,6 +185,14 @@ struct ReachHist
 // write beyond R (<kind>)"). Off a world turn, a no-op.
 std::uint32_t WorldTurnsMode();
 void NoteTurnWrite(char const* kind, std::uint32_t mapId, float x, float y);
+
+// W2 (race-hunt 2), the core's OnTeleportRequest / OnTaxiRequest (host/WorldTurnPerfAdapter.h): false refuses the
+// teleport or flight. In a world turn of a parallel phase, the turn's own bot's far teleport, near teleport past R (a P1
+// turn) or into an unloaded grid, and any taxi, ask the bot's next turn to be serial instead (T4::DeferToSerialTurn:
+// the action fails now and runs again there). In the audit they are counted (wouldAsk) and go ahead. Another player's
+// teleport from a world turn is reported, not refused. Off a world turn: true.
+bool AllowTeleport(::Player* player, std::uint32_t mapId, float x, float y);
+bool AllowTaxi(::Player* player);
 
 } // namespace T5
 } // namespace TortoiseBots

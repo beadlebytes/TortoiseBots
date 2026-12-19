@@ -1431,6 +1431,51 @@ void NoteTurnWrite(char const* kind, uint32_t mapId, float x, float y)
     if (beyond)
         T4::ReportUnsafe((std::string("write beyond R (") + (kind ? kind : "?") + ")").c_str());
 }
+
+namespace {
+// The world turn's bot (T5Audit.h AllowTeleport): null off a world turn, and for another player (reported).
+T4::BotInPhase const* WorldTurnBotOf(::Player* player, char const* otherSite)
+{
+    if (!player || !T4::ReportingPhase())
+        return nullptr;
+    T4::BotInPhase const& bot = T4::PhaseBot();
+    if (!bot.tier)
+        return nullptr; // a dungeon turn: T4's rules
+    if (bot.guidLow != player->GetGUIDLow())
+    {
+        T4::ReportUnsafe(otherSite);
+        return nullptr;
+    }
+    return &bot;
+}
+}
+
+bool AllowTeleport(::Player* player, uint32_t mapId, float x, float y)
+{
+    T4::BotInPhase const* const bot = WorldTurnBotOf(player, "teleport of another player in its turn");
+    if (!bot)
+        return true;
+    char const* why = nullptr;
+    if (mapId != player->GetMapId())
+        why = "teleport far";
+    else
+    {
+        float const dx = x - bot->x, dy = y - bot->y;
+        float const reach = ParallelWorldReach();
+        Map* const map = player->FindMap();
+        if (bot->tier == static_cast<uint8_t>(Tier::P1) && dx * dx + dy * dy > reach * reach)
+            why = "teleport near past R";
+        else if (!map || !MaNGOS::IsValidMapCoord(x, y) || !map->IsLoaded(x, y))
+            why = "teleport near to an unloaded grid";
+    }
+    return !why || !T4::DeferToSerialTurn(bot->guidLow, why);
+}
+
+bool AllowTaxi(::Player* player)
+{
+    T4::BotInPhase const* const bot = WorldTurnBotOf(player, "taxi of another player in its turn");
+    return !bot || !T4::DeferToSerialTurn(bot->guidLow, "taxi");
+}
 } // namespace T5
 
 namespace {

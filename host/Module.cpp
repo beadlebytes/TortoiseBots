@@ -75,6 +75,10 @@ void RegisterScripts()
     // T5.0's zone sample (AiPlayerbot.BotPerfWorld): kills, Map adds and teleports inside world bot turns.
     new WorldTurnKillAdapter();
     new WorldTurnCastAdapter();
+#ifdef TORTOISE_HOOK_TELEPORT_REQUEST
+    // T5-W W2: a world turn's teleport or taxi in a parallel phase waits for the bot's serial turn (core c93a9160c).
+    new WorldTurnTeleportGate();
+#endif
 }
 
 } // namespace TortoiseBots
