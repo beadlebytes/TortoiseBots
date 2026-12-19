@@ -31,6 +31,7 @@
 #include "NearPerf.h"
 #include "Cadence.h"
 #include "HostPerf.h"
+#include "CombatQueuePerf.h"
 #include "TurnKind.h"
 #include "../host/WorldTurnPerfAdapter.h"
 #include "GridDefines.h"
@@ -4714,6 +4715,7 @@ void BotManager::UpdateBots(uint32_t diff)
         if (TortoiseBots::HostPerf::On())
         {
             TB_LOG_BASIC("TortoiseBots: %s", s_turnKinds.Line(static_cast<uint32_t>(m_parked.size())).c_str());
+            TB_LOG_BASIC("TortoiseBots: BOTPERF %s", TortoiseBots::C3::TakeLine().c_str()); // C3-0
             s_turnKinds.Reset();
         }
         TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u targetMs=%u lodNearUs=%llu lodMidUs=%llu lodFarUs=%llu lodNearCombatUs=%llu lodMidCombatUs=%llu lodFarCombatUs=%llu lodNearRunUs=%llu lodMidRunUs=%llu lodFarRunUs=%llu",

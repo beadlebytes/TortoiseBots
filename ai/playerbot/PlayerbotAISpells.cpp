@@ -1424,6 +1424,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
         return false;
     }
     NoteSpellGlobalCooldown(pSpellInfo);
+    C3NoteCast(pSpellInfo, GetSpellCastDuration(spell)); // C3-0 (BOTPERF host on): the cast gap
 
     PlayAttackEmote(6);
 
@@ -1576,6 +1577,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
     if (spellSuccess != SPELL_CAST_OK)
         return false;
     NoteSpellGlobalCooldown(pSpellInfo);
+    C3NoteCast(pSpellInfo, GetSpellCastDuration(spell)); // C3-0 (BOTPERF host on): the cast gap
 
     PlayAttackEmote(6);
 

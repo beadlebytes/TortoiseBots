@@ -1258,6 +1258,12 @@ protected:
     // readings (health, attackers, target).
     uint32 m_cadCombatMs = 0, m_cadRunMs = 0, m_cadTravelMs = 0, m_cadIdleMs = 0, m_cadJitterPct = 0;
     uint32 m_cadMidMs = 0, m_cadFarMs = 0; // LOD
+    // C3-0 (runtime/CombatQueuePerf.h, BOTPERF host on): when the bot could act again after its last GCD or cast
+    // (0 = none, or out of combat), and whether this turn ran the engine.
+    uint32 m_c3ReadyAtMs = 0;
+    bool m_c3Thought = false;
+    void C3EndTurn(bool combatAtStart, uint64 startUs);
+    void C3NoteCast(SpellEntry const* spellInfo, uint32 castDurationMs);
     // LOD band (Cadence::Band), set by BotManager's pool pass on the world thread before the turns; 3 = unknown.
     uint8 m_cadBand = 3;
     uint32 m_cadTiersReadMs = 0;

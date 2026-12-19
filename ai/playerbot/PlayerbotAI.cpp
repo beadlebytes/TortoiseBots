@@ -38,6 +38,7 @@
 #include "RunTuningConfig.h"
 #include "runtime/Cadence.h"
 #include "runtime/HostPerf.h"
+#include "runtime/CombatQueuePerf.h"
 #include "runtime/RunReleaseHold.h"
 #include "../../runtime/WhyTrace.h"
 #include "../../runtime/BotActivityLease.h"
@@ -409,6 +410,22 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         static uint16_t profEmptySlot = 0;
         ai::turnprof::SectionScope profEmpty(profEmptySlot, "profile empty scope");
     }
+
+    // C3-0 (CombatQueuePerf.h, BOTPERF host on): this turn's combat time and whether it ran the engine.
+    bool const c3On = TortoiseBots::HostPerf::On() && bot;
+    bool const c3Combat = c3On && sServerFacade.IsInCombat(bot);
+    m_c3Thought = false;
+    struct C3TurnScope
+    {
+        PlayerbotAI* self;
+        bool on, combat;
+        uint64 startUs;
+        ~C3TurnScope()
+        {
+            if (on)
+                self->C3EndTurn(combat, startUs);
+        }
+    } const c3Scope{this, c3On, c3Combat, c3Combat ? TortoiseBots::HostPerf::NowUs() : 0};
 
     ai::turnprof::SectionSequence profUpdateAi;
     static uint16_t profUpdateAi1 = 0;
@@ -1265,6 +1282,35 @@ void PlayerbotAI::CadenceEvents(bool isCasting)
 
 // R-cad: the delay this turn leaves. C-0 averages it per cadence bucket (BOTPERF host on); C-1 raises it to the
 // state's floor (+ jitter) when the bot's tiers are on.
+// C3-0: a combat turn's time and whether it thought; out of combat the cast-gap clock stops.
+void PlayerbotAI::C3EndTurn(bool combatAtStart, uint64 startUs)
+{
+    if (!combatAtStart)
+    {
+        m_c3ReadyAtMs = 0;
+        return;
+    }
+    TortoiseBots::C3::NoteTurn(bot->getClass(), TortoiseBots::HostPerf::NowUs() - startUs, m_c3Thought);
+}
+
+// C3-0: a GCD or cast-time spell started in combat. The gap since the bot could act again is counted, and the next
+// ready time is the later of its GCD (the spell's StartRecoveryTime, NoteSpellGlobalCooldown) and its cast or channel.
+void PlayerbotAI::C3NoteCast(SpellEntry const* spellInfo, uint32 castDurationMs)
+{
+    if (!TortoiseBots::HostPerf::On() || !spellInfo || !sServerFacade.IsInCombat(bot))
+        return;
+    bool const onGcd = spellInfo->StartRecoveryCategory == SPELLCATEGORY_GLOBAL && spellInfo->StartRecoveryTime;
+    if (!onGcd && !castDurationMs)
+        return; // off the GCD and instant (a cooldown, a next-swing ability): not a rotation step
+    uint32 const nowMs = WorldTimer::getMSTime();
+    int64_t const gap = TortoiseBots::C3::GapMs(m_c3ReadyAtMs, nowMs);
+    if (gap >= 0)
+        TortoiseBots::C3::NoteGap(bot->getClass(), static_cast<uint32>(gap));
+    uint32 const gcdMs = onGcd ? spellGcdDurationMs_ : 0;
+    uint32 const busyMs = std::max(gcdMs, castDurationMs);
+    m_c3ReadyAtMs = (nowMs + busyMs) ? nowMs + busyMs : 1;
+}
+
 void PlayerbotAI::CadenceAfterTurn(bool minimal)
 {
     bool const tiers = CadenceOn();
@@ -2960,6 +3006,7 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
     }
 
     SC_PHASE("UpdateAIInternal.DoNextAction", bot ? bot->GetName() : "(null)");
+    m_c3Thought = true; // C3-0: this turn runs the engine (the trigger pass and the action walk)
 	DoNextAction(minimal);
     SC_PHASE("UpdateAIInternal.exit", bot ? bot->GetName() : "(null)");
 }
