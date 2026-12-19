@@ -4675,6 +4675,13 @@ AiPlayerbot.RandomBotsMaxLoginsPerInterval = 30
 # AiPlayerbot.LogoutsPerTick = 0
 # AiPlayerbot.PoolLoginsInFlight = 0
 # AiPlayerbot.PoolLoginTickCeilingMs = 0
+#
+# CellSleep 1 (K-2; needs core ca24969f4 or later): a pool bot asleep (passive sleep) in the LOD far band, not in
+# combat, not grouped, without a master, not hired, not held by a run and without an unfinished guild order keeps only
+# its own map cell updating instead of every cell within HeadlessGridActivationDistance. Combat, mind vision and mind
+# control keep the full reach in the core. 0 = off (default). Re-read every 10 s. Lines: "CellSleep own-cell bots"
+# once a minute; COREPROF "marked N" per map and "cell sleep ... own-cell passes".
+# AiPlayerbot.CellSleep = 0
 #AiPlayerbot.MaxRandomBotInWorldTime = 21600
 # A pool bot below level 60 that earns no XP for this many minutes is
 # relogged (a relog clears whatever left it idle). 0 = off.

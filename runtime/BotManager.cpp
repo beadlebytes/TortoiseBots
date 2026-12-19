@@ -10,6 +10,8 @@
 #include "PetSpawnPolicy.h"
 #include "ProfessionGrantPolicy.h"
 #include "HireLifecycle.h"
+#include "GuildOrderPoolPolicy.h"
+#include "GuildOrderStore.h"
 #include "LineageStore.h"
 #include "ClaimLifecycle.h"
 #include "AltBotService.h"
@@ -108,6 +110,9 @@ namespace ai
 {
 void WarmRealPlayerGuids(); // PlayerbotAI.cpp
 }
+
+// Core Map.cpp (K-2, core ca24969f4): this character keeps only its own cell updating while asleep far away.
+void SetPlayerCellSleep(uint32 guidLow, bool asleep);
 
 namespace TortoiseBots {
 // host/BotHostAdapter.cpp: the calling thread's name for a minidump (SetThreadDescription); its thread id.
@@ -3290,6 +3295,15 @@ uint32_t LioSwitch(char const* shortKey, char const* key, uint32_t& value, uint3
     return value;
 }
 
+// K-2 (planner 2026-12-19; core ca24969f4 Map.cpp): AiPlayerbot.CellSleep 1 lets a pool bot asleep far from every real
+// player keep only its own cell updating. Re-read every 10 s like the L-io switches; default 0.
+uint32_t CellSleepSwitch()
+{
+    static uint32_t value = 0, readAt = 0;
+    static bool logged = false;
+    return LioSwitch("CellSleep", "AiPlayerbot.CellSleep", value, readAt, logged);
+}
+
 uint32_t LogoutsPerTick()
 {
     static uint32_t value = 0, readAt = 0;
@@ -4233,6 +4247,16 @@ void BotManager::UpdateBots(uint32_t diff)
         s_zoneSampleMs = turnNowMs ? turnNowMs : 1;
     }
     m_dueTurns.clear();
+    // K-2 (AiPlayerbot.CellSleep): this pass's own-cell sleepers and why far sleeping bots stayed awake; the minute
+    // line reports the last full pass. Turned off at run time: one pass clears every pool bot's flag.
+    // T4: world-thread (the pool pass)
+    static uint32_t s_cellSleepLineMs = 0;
+    static bool s_cellSleepWasOn = false;
+    static uint32_t s_cellSleepLast[6] = {};
+    bool const cellSleepOn = CellSleepSwitch() != 0;
+    bool const cellSleepClear = !cellSleepOn && s_cellSleepWasOn;
+    s_cellSleepWasOn = cellSleepOn;
+    uint32_t cellSleep[6] = {}; // asleep, combat, grouped, master or hired, run, order
     uint32_t balanceEk = 0, balanceKal = 0; // world bots per continent (WorldBalance.h), this pass
     for (uint32_t guidLow : poolGuids)
     {
@@ -4287,6 +4311,32 @@ void BotManager::UpdateBots(uint32_t diff)
         }
         if (poolAi)
             poolAi->SetPoolSleepAllowed(entry.passiveAllowed);
+        // K-2: asleep (Passive), LOD far, not in combat, not grouped, no master and not hired, not held by a run, no
+        // unfinished guild order. Set every pass while on (a relog or map change clears the core's flag).
+        if (cellSleepOn && poolBot && poolBot->IsInWorld())
+        {
+            bool asleep = false;
+            if (situation == TurnSituation::Passive && lodBand == TortoiseBots::Cadence::BandFar)
+            {
+                int reason = 0;
+                if (poolBot->IsInCombat())
+                    reason = 1;
+                else if (poolBot->GetGroup())
+                    reason = 2;
+                else if ((poolAi && poolAi->GetMaster()) || HireLifecycle::Instance().IsHired(poolBot->GetObjectGuid()))
+                    reason = 3;
+                else if (RunReleaseHold::HeldByRun(poolBot))
+                    reason = 4;
+                else if (TortoiseBots::GuildOrders::IsAvailable() &&
+                    TortoiseBots::GuildOrders::KeepOrderBotOnline(TortoiseBots::GuildOrders::Find(guidLow)))
+                    reason = 5;
+                asleep = reason == 0;
+                ++cellSleep[reason];
+            }
+            SetPlayerCellSleep(guidLow, asleep);
+        }
+        else if (cellSleepClear)
+            SetPlayerCellSleep(guidLow, false);
         if (situation != entry.turnSituation || entry.turnDueMs == 0)
         {
             // Going passive only lengthens the wait; every other change
@@ -4457,6 +4507,19 @@ void BotManager::UpdateBots(uint32_t diff)
                     m_dueTurns.back().runBound || (!runFirst && RunReleaseHold::HeldByRun(poolBot)));
         }
     }
+    // K-2: the minute line, from this pass.
+    if (cellSleepOn)
+    {
+        std::copy(std::begin(cellSleep), std::end(cellSleep), std::begin(s_cellSleepLast));
+        if (!s_cellSleepLineMs || WorldTimer::getMSTimeDiff(s_cellSleepLineMs, turnNowMs) >= 60 * 1000)
+        {
+            s_cellSleepLineMs = turnNowMs ? turnNowMs : 1;
+            TB_LOG_BASIC("TortoiseBots: CellSleep own-cell bots %u | far asleep but awake for: combat %u, group %u, master or hire %u, run %u, guild order %u",
+                s_cellSleepLast[0], s_cellSleepLast[1], s_cellSleepLast[2], s_cellSleepLast[3], s_cellSleepLast[4], s_cellSleepLast[5]);
+        }
+    }
+    else
+        s_cellSleepLineMs = 0;
     // Continent balance: the counts for the picker, and with the switch on the minute's line (world thread).
     TortoiseBots::WorldBalance::SetCounts(balanceEk, balanceKal);
     if (WorldBalanceOn())
