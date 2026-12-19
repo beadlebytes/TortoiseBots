@@ -1,0 +1,44 @@
+// M-near (runtime/NearPerf.h): the MNEAR line's sums. Build: cl /std:c++17 /EHsc /I. tools/test_near_perf.cpp
+#include "runtime/NearPerf.h"
+
+#include <cstdio>
+#include <cstring>
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++failures; } } while (0)
+
+int main()
+{
+    using namespace TortoiseBots::NearPerf;
+    Window w;
+    // Two samples: 3 near bots (2 active), then 1 near bot (idle).
+    w.Seen(42, "Jeff", 0, 12);
+    w.SampleBot(42, true);
+    w.SampleBot(42, true);
+    w.SampleBot(42, false);
+    w.Seen(42, "Jeff", 0, 12);
+    w.SampleBot(42, false);
+    for (int i = 0; i < 120; ++i)
+        w.AddTurn(42, 500, i == 7 ? 90 : 10);
+    w.AddTurn(0, 99999, 9999); // not near: nothing
+    std::vector<std::string> lines = w.Lines(60000, 250);
+    CHECK(lines.size() == 1);
+    if (!lines.empty())
+    {
+        std::printf("%s\n", lines[0].c_str());
+        CHECK(lines[0] == "MNEAR player=Jeff map=0 zone=12 nearYd=250 bots=2.0 active=50% turnsPerS=2.0 "
+                          "usPerTurn=500 lateAvgMs=10 lateMaxMs=90");
+    }
+    // A player with turns but no sample says nothing.
+    Window x;
+    x.AddTurn(7, 1, 1);
+    CHECK(x.Lines(60000, 250).empty());
+    // No near bots: bots=0.0 active=0%.
+    Window y;
+    y.Seen(5, "Solo", 1, 14);
+    CHECK(y.Lines(60000, 250).size() == 1 && y.Lines(60000, 250)[0].find("bots=0.0 active=0% turnsPerS=0.0") != std::string::npos);
+    w.Reset();
+    CHECK(w.players.empty());
+    std::printf(failures ? "FAILED %d\n" : "ok\n", failures);
+    return failures ? 1 : 0;
+}

@@ -4308,6 +4308,14 @@ AiPlayerbot.TargetWorldTickMs = 100
 # minute: "worldBalance ek=<n> kal=<n> picks ek=<n> kal=<n> single=<n>".
 # AiPlayerbot.WorldBalance = 0
 
+# M-near (read at load; measurement only). 1: once a minute, one line per real player:
+# "MNEAR player= map= zone= nearYd= bots= active= turnsPerS= usPerTurn= lateAvgMs= lateMaxMs=", the pool
+# bots within PerfNearYd of that player and in its zone (bots= averaged over once-a-second samples,
+# active= the share not idle) and the turns they took.
+# AiPlayerbot.BotPerfNear = 0
+# The BOTPERF near/far split and MNEAR's radius, yards (was a fixed 80).
+# AiPlayerbot.PerfNearYd = 250
+
 # T5.0 baseline, the "BOTPERF world" line (read at load; measurement only, no behaviour change).
 # 1: with each BOTPERF line, one "BOTPERF world" line: world (non-instanced map) bots live,
 # their turns, usPerTurn, usMax, their share of the pass time, lateness, turns per map and

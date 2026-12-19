@@ -28,6 +28,7 @@
 #include "../ai/playerbot/TurnProfile.h"
 #include "WorldTurnPerf.h"
 #include "WorldBalance.h"
+#include "NearPerf.h"
 #include "HostPerf.h"
 #include "TurnKind.h"
 #include "../host/WorldTurnPerfAdapter.h"
@@ -310,6 +311,46 @@ uint32_t s_zoneSampleMs = 0;
 // "BOTPERF kinds" (on the BOTPERF host switch): each due turn's kind, set at the scan and read when it is served.
 TortoiseBots::TurnKinds::Window s_turnKinds;
 std::unordered_map<uint32_t, uint8_t> s_turnKindOf;
+
+// M-near (NearPerf.h), AiPlayerbot.BotPerfNear (default 0; read once, restart to change): the "MNEAR" line per real
+// player, once a minute. Measurement only.
+bool BotPerfNearOn()
+{
+    static bool const on = []()  // T4: read-only (magic static)
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("BotPerfNear"))
+            if (entry.first == "AiPlayerbot.BotPerfNear")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.BotPerfNear", "0");
+        bool const read = !value.empty() && std::atoi(value.c_str()) != 0;
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.BotPerfNear: %s (MNEAR line per real player)", read ? "on" : "off");
+        return read;
+    }();
+    return on;
+}
+// AiPlayerbot.PerfNearYd (default 250, was a fixed 80): the BOTPERF near/far split and M-near's radius. Read once.
+float PerfNearYd()
+{
+    static float const yd = []()  // T4: read-only (magic static)
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("PerfNearYd"))
+            if (entry.first == "AiPlayerbot.PerfNearYd")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.PerfNearYd", "250");
+        long const v = std::atol(value.c_str());
+        float const read = v > 0 ? static_cast<float>(v) : static_cast<float>(TortoiseBots::NearPerf::kDefaultNearYd);
+        TB_LOG_BASIC("TortoiseBots: AiPlayerbot.PerfNearYd: %.0f yd (BOTPERF near/far split, MNEAR)", read);
+        return read;
+    }();
+    return yd;
+}
+TortoiseBots::NearPerf::Window s_nearPerf;
+uint32_t s_nearSampleMs = 0; // the last once-a-second M-near sample
+uint32_t s_nearLineMs = 0;   // the window's start
 } // namespace
 
 // T4.0, the parallel-turns audit (T4ParallelAudit.h). AiPlayerbot.ParallelInstanceTurns (default 0) is read once, at
@@ -3605,13 +3646,14 @@ void BotManager::UpdateBots(uint32_t diff)
         uint32_t instanceId;
         float x;
         float y;
+        uint32_t guidLow; // M-near (NearPerf.h): who, and its zone
+        uint32_t zone;
     };
     float const nearYd = sPlayerbotAIConfig.poolNearPlayerYd;
-    // BOTPERF splits turn waits into near / far from a real player. With
-    // near-first off the split still uses a fixed radius, so the two settings
-    // can be compared; only the ordering flag depends on the setting.
-    constexpr float kPerfNearYd = 80.0f;
-    float const statYd = nearYd > 0.0f ? nearYd : kPerfNearYd;
+    // BOTPERF splits turn waits into near / far from a real player, by AiPlayerbot.PerfNearYd (default 250; M-near,
+    // planner 2026-12-19: it was a fixed 80, or PoolNearPlayerYd when near-first was on). Only the ordering flag
+    // depends on PoolNearPlayerYd.
+    float const statYd = PerfNearYd();
     float const nearSq = statYd * statYd;
     uint32_t realPlayers = 0;
     // Passive sleep: a real player within this range keeps a bot out of it,
@@ -3630,7 +3672,7 @@ void BotManager::UpdateBots(uint32_t diff)
             if (!observer || !observer->IsInWorld() || observer->IsBeingTeleported())
                 continue;
             NearPlayerSpot spot{observer->GetMapId(), observer->GetInstanceId(),
-                observer->GetPositionX(), observer->GetPositionY()};
+                observer->GetPositionX(), observer->GetPositionY(), observer->GetGUIDLow(), observer->GetCachedZoneId()};
             nearByMap[spot.mapId].push_back(spot);
             ++realPlayers;
         }
@@ -3656,9 +3698,59 @@ void BotManager::UpdateBots(uint32_t diff)
         }
         return false;
     };
+    // M-near: the first real player within nearSq of the bot and in its zone (its guid low), 0 = none.
+    auto NearPlayerOf = [&nearByMap](::Player* bot, float nearSq) -> uint32_t
+    {
+        if (!bot || !bot->IsInWorld())
+            return 0;
+        auto it = nearByMap.find(bot->GetMapId());
+        if (it == nearByMap.end())
+            return 0;
+        uint32_t const instance = bot->GetInstanceId();
+        uint32_t const zone = bot->GetCachedZoneId();
+        float const bx = bot->GetPositionX();
+        float const by = bot->GetPositionY();
+        for (NearPlayerSpot const& spot : it->second)
+        {
+            if (spot.instanceId != instance || spot.zone != zone)
+                continue;
+            float const dx = bx - spot.x;
+            float const dy = by - spot.y;
+            if (dx * dx + dy * dy < nearSq)
+                return spot.guidLow;
+        }
+        return 0;
+    };
 
 
     uint32_t const turnNowMs = WorldTimer::getMSTime();
+    bool const nearPerfOn = BotPerfNearOn();
+    // M-near: a bot-count sample once a second; the line once a minute.
+    bool const nearSampleDue = nearPerfOn &&
+        (!s_nearSampleMs || WorldTimer::getMSTimeDiff(s_nearSampleMs, turnNowMs) >= 1000);
+    if (nearPerfOn)
+    {
+        if (!s_nearLineMs)
+            s_nearLineMs = turnNowMs ? turnNowMs : 1;
+        uint32_t const windowMs = WorldTimer::getMSTimeDiff(s_nearLineMs, turnNowMs);
+        if (windowMs >= 60000)
+        {
+            for (std::string const& line : s_nearPerf.Lines(windowMs, static_cast<uint32_t>(statYd)))
+                TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
+            s_nearPerf.Reset();
+            s_nearLineMs = turnNowMs ? turnNowMs : 1;
+        }
+    }
+    if (nearSampleDue)
+    {
+        s_nearSampleMs = turnNowMs ? turnNowMs : 1;
+        for (auto const& mapSpots : nearByMap)
+            for (NearPlayerSpot const& spot : mapSpots.second)
+            {
+                ::Player* const observer = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, spot.guidLow));
+                s_nearPerf.Seen(spot.guidLow, observer ? observer->GetName() : "?", spot.mapId, spot.zone);
+            }
+    }
     bool const runFirst = PoolRunBotsFirstOn();
     bool const t4On = ParallelInstanceTurnsOn();
     uint32_t const t4Mode = ParallelInstanceTurnsMode();
@@ -3717,6 +3809,25 @@ void BotManager::UpdateBots(uint32_t diff)
             situation = TurnSituationOf(poolBot, poolAi, false);
             ++s_runAwake.kept;
             s_runAwake.lastName = poolBot->GetName();
+        }
+        // M-near: the real player this bot is near (in its zone), and the once-a-second count of near bots by kind.
+        uint32_t const mnearPlayer = nearPerfOn ? NearPlayerOf(poolBot, nearSq) : 0;
+        if (nearSampleDue && mnearPlayer)
+        {
+            namespace TK = TortoiseBots::TurnKinds;
+            TK::Facts facts;
+            facts.combat = situation == TurnSituation::Combat;
+            facts.passive = situation == TurnSituation::Passive;
+            facts.other = situation == TurnSituation::Dead || situation == TurnSituation::Teleport ||
+                situation == TurnSituation::Battleground;
+            if (!facts.other)
+            {
+                facts.heldByRun = RunReleaseHold::HeldByRun(poolBot);
+                facts.moving = poolBot->IsMoving();
+                facts.taxi = poolBot->IsTaxiFlying();
+                facts.hasMaster = poolAi && poolAi->GetMaster() != nullptr;
+            }
+            s_nearPerf.SampleBot(mnearPlayer, TK::StateOf(TK::KindOf(facts)) != TK::StateIdle);
         }
         if (poolAi)
             poolAi->SetPoolSleepAllowed(entry.passiveAllowed);
@@ -3835,6 +3946,7 @@ void BotManager::UpdateBots(uint32_t diff)
             m_dueTurns.push_back({guidLow, entry.turnDueMs, situation, nearYd > 0.0f && nearNow, nearNow, instanceKey});
             m_dueTurns.back().worldKey = worldKey;
             m_dueTurns.back().worldInstance = worldInstance;
+            m_dueTurns.back().mnearPlayer = mnearPlayer;
             if (TortoiseBots::HostPerf::On())
             {
                 namespace TK = TortoiseBots::TurnKinds;
@@ -4029,6 +4141,7 @@ void BotManager::UpdateBots(uint32_t diff)
         else if (turn.situation == TurnSituation::Passive)
             ++m_perfPassiveTurns;
         (turn.nearForStats ? m_perfWaitNear : m_perfWaitFar).Add(lateMs);
+        s_nearPerf.AddTurn(turn.mnearPlayer, turnUs, lateMs); // M-near: 0 (not near, or off) adds nothing
         if (runFirst)
         {
             if (turn.runBound)
@@ -4336,7 +4449,7 @@ void BotManager::UpdateBots(uint32_t diff)
             TB_LOG_BASIC("TortoiseBots: %s", s_turnKinds.Line(static_cast<uint32_t>(m_parked.size())).c_str());
             s_turnKinds.Reset();
         }
-        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u",
+        TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u targetMs=%u",
             static_cast<unsigned long long>(m_perfPassUsSum / m_perfPassCount),
             playerBots, ownedAccountBots, masterBots, poolBots, poolProcessed,
             static_cast<uint32_t>(m_dueTurns.size()), budgetHit ? 1u : 0u,
@@ -4357,7 +4470,8 @@ void BotManager::UpdateBots(uint32_t diff)
             static_cast<uint32_t>(m_perfUnservedSum / m_perfPassCount),
             static_cast<uint32_t>(m_perfNearUnservedSum / m_perfPassCount),
             m_perfUnservedLateMsMax,
-            passiveBots, m_perfPassiveTurns, m_perfWakeRequests, cruisingBots);
+            passiveBots, m_perfPassiveTurns, m_perfWakeRequests, cruisingBots,
+            static_cast<uint32_t>(sPlayerbotAIConfig.targetWorldTickMs));
         // T5.0 (AiPlayerbot.BotPerfWorld): the world turns of the window; passShare is their share of the pass time.
         if (BotPerfWorldOn())
         {

@@ -200,6 +200,9 @@ struct DueTurn
     // world map or the line off. BOTPERF only, never read by the ordering.
     uint32_t worldKey = 0;
     uint32_t worldInstance = 0; // ... and its Map object's instance id (the core's continent part)
+    // AiPlayerbot.BotPerfNear (M-near, NearPerf.h): the real player (guid low) the bot is near, in its zone; 0 = none
+    // or off. MNEAR only, never read by the ordering.
+    uint32_t mnearPlayer = 0;
 };
 
 // PoolRunBotsFirst's starvation guard: a bot not in a run that has waited this
