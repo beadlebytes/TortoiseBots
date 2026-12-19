@@ -187,7 +187,7 @@ struct ReachHist
         {
             seen += buckets[b];
             if (seen >= want && seen)
-                return b + 1;
+                return std::min(b + 1, kReachMaxYd + 1); // the overflow bucket reads kReachMaxYd + 1, not + 2
         }
         return kReachMaxYd + 1;
     }
