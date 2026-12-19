@@ -77,43 +77,10 @@ def phase_lock_in_once(root):
 # phase so runners only read, per-instance so one runner, or a fix), then a marker. "turn:" = a call chain from ai/
 # with no lock on it; "name:" = reached only through a common function name (Update, Execute...), check by hand.
 # A listed static that gets its marker must leave this list (stale entries fail); a new unmarked one fails at once.
-PENDING_T4_AUDIT = {
-    ("commands/Commander.cpp", "static std::unordered_map<uint64, ai::GuidPosition> saved;"): "name: SavedFollowTargets",
-    ("commands/Commander.cpp", "static std::unordered_map<uint64, CommanderView> views;"): "name: CommanderViews",
-    ("commands/Commander.cpp", "static std::unordered_map<uint64, DungeonRunSlot> runs;"):
-        "turn: RunSlotOf from AreaTriggerAction, WaitForAttackStrategy, StartFightStartHold, UpdateAI (insert/erase are "
-        "T4_GUARDed; readers are not)",
-    ("commands/Commander.cpp", "static std::unordered_map<uint64, uint64> bots;"):
-        "turn: RunBackPassive, RunWalkers via HandleCommand -> NoteHumanChatOrder -> PauseDungeonRunForPlayer",
-    ("commands/Commander.cpp", "static std::unordered_map<uint32, RaidLayoutApplied> layouts;"):
-        "turn: RaidTankHealerSeat from FindBossTankPost, PartyMemberToHeal; IsRaidFocusHealer from PlayerbotDbStore::Save",
-    ("commands/Commander.cpp", "static std::unordered_map<uint64, HeldAttack> held;"): "name: HeldAttacks",
-    ("commands/Commander.cpp", "static std::unordered_map<uint64, CommanderTask> tasks;"): "name: CommanderTasks",
-    ("commands/Commander.cpp", "static std::unordered_map<uint32, RitualGroup> groups;"): "name: RitualGroups",
-    ("commands/Commander.cpp", "static std::unordered_map<uint32, EnterOrderState> orders;"): "name: EnterOrders",
-    ("commands/Commander.cpp", "static std::vector<CommanderTask> pending;"): "name: PendingStanceRestores",
-    ("commands/Commander.cpp", "static std::vector<PendingRunIcon> pending;"): "name: PendingRunCcIcons",
-    ("commands/Commander.cpp", "static std::unordered_map<uint32, uint32> groups;"):
-        "turn: KeptRunGroups via LongStuckRescue -> KeepsRunGroup",
-    ("runtime/GuildOrderAccess.cpp",
-     "static std::unordered_map<uint32_t, std::pair<bool, std::chrono::steady_clock::time_point>> cache;"):
-        "turn: GuildHasBank from FindSupplyCandidate, ChooseSourceStep",
-    ("runtime/GuildOrderAccess.cpp",
-     "static std::unordered_map<uint32_t, std::pair<Stock, std::chrono::steady_clock::time_point>> cache;"):
-        "turn: GuildBankItemCount from FindSupplyCandidate",
-    ("runtime/GuildOrderStore.cpp", "static std::unordered_map<uint32_t, uint32_t> lastBeat;"): "name: Update",
-    ("runtime/LftBotFillService.cpp", "static std::set<std::string> loggedUnknown;"): "name: FindDungeonLevelRange",
-    ("runtime/RunTrace.cpp", "static std::vector<Player*> found;"): "turn: ResolveBots via DoNextAction -> Sample",
-    ("runtime/RunTrace.cpp", "static std::vector<Player*> bots;"): "turn: RunTraceService::Sample from DoNextAction",
-    ("runtime/RunTrace.cpp", "static std::vector<RunTrace::BotSample> botSamples;"): "turn: RunTraceService::Sample",
-    ("runtime/RunTrace.cpp", "static std::vector<RunTrace::MobSample> mobSamples;"): "turn: RunTraceService::Sample",
-    ("runtime/RunTrace.cpp", "static std::unordered_set<uint64_t> frameMobs;"): "turn: RunTraceService::Sample",
-    ("runtime/RunTrace.cpp", "static std::list<ObjectGuid> cached;"): "turn: RunTraceService::Sample",
-    ("runtime/RunTrace.cpp", "static std::vector<RunTrace::MemberState> members;"): "turn: RunTraceService::Sample",
-    ("runtime/RunTrace.cpp", "static std::vector<uint64_t> scopeList;"): "turn: RunTraceService::Sample",
-}
+PENDING_T4_AUDIT = {}  # ruled 2026-12-18 (wow fable): every entry now carries its marker
+
 # How many unmarked statics with that text each pending entry may cover (two "bots" maps share one text).
-PENDING_COUNT = {("commands/Commander.cpp", "static std::unordered_map<uint64, uint64> bots;"): 2}
+PENDING_COUNT = {}
 
 
 def unmarked_statics(root):
