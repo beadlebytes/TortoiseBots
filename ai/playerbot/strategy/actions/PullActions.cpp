@@ -382,7 +382,10 @@ Unit* PullRTITargetAction::GetTarget(Event& event)
 //   ai    Arcane Intellect R2 1460 (chain 1459), 310 of 310 mages (13326, unranked, level 20, is outside the chain
 //         and known by none)
 //   bless Blessing of Might R3 19835 (chain 19740) or Wisdom R1 19742 (chain 19742), 1519 of 1519 paladins
-//   Kings (20217, 0 of 1519) and Divine Spirit (level 30) are left out.
+//   Kings (20217, 0 of 1519) and Divine Spirit (level 30) are left out of "castable".
+//   On the tank, "bless" is any paladin blessing (wow's review): the chains 19740 Might, 19742 Wisdom, 1038
+//   Salvation, 19977 Light, 20217 Kings, 20911 Sanctuary, and 20204 (Sanctuary R1, outside the 20911 chain here);
+//   so a tank carrying Kings or Sanctuary does not read "-bless". The many other "Blessing of" spells are not paladins'.
 // A buff is listed when an aura of its chain is on the tank, "-" + name when a group member can cast it and it is
 // missing, left out when nobody can. Members on the tank's map are asked HasSpell; one not on it (a straggler, its
 // state another map thread's) counts by class, as every test-level bot of that class knows its buff.
@@ -409,12 +412,13 @@ static void NoteFirstPullBuffs(PlayerbotAI* ai)
         char const* name;
         uint32 spells[2]; // a rank the test bots know, per chain (0: none)
         uint8 classId;
+        uint32 alsoOnTank[7]; // more chains (or unchained spells) that count as present (0: none)
     };
     static Buff const kBuffs[] = {
-        { "fort", { 1244, 0 }, CLASS_PRIEST },
-        { "motw", { 6756, 0 }, CLASS_DRUID },
-        { "ai", { 1460, 0 }, CLASS_MAGE },
-        { "bless", { 19835, 19742 }, CLASS_PALADIN },
+        { "fort", { 1244, 0 }, CLASS_PRIEST, { 0 } },
+        { "motw", { 6756, 0 }, CLASS_DRUID, { 0 } },
+        { "ai", { 1460, 0 }, CLASS_MAGE, { 0 } },
+        { "bless", { 19835, 19742 }, CLASS_PALADIN, { 1038, 19977, 20217, 20911, 20204, 0 } },
     };
     std::set<uint32> onTank; // the first spell of each aura chain on the tank
     for (auto const& entry : bot->GetSpellAuraHolderMap())
@@ -454,6 +458,9 @@ static void NoteFirstPullBuffs(PlayerbotAI* ai)
                 if (!castable && (member->HasSpell(spell) || member->HasSpell(first)))
                     castable = true;
         }
+        for (uint32 spell : buff.alsoOnTank)
+            if (spell && onTank.count(sSpellMgr.GetFirstSpellInChain(spell)))
+                has = true;
         if (!has && !castable)
             continue;
         if (!buffs.empty())
