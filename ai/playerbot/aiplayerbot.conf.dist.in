@@ -4337,6 +4337,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.LivingZoneTarget = 60
 # AiPlayerbot.LivingNeighbourTarget = 25
 # AiPlayerbot.LivingMovesPerSecond = 1
+
+# Test anchor, for test rounds with no real player online (read at load): "<map> <x> <y> <z>" on a continent map
+# stands in for one real player there: the pool's near-player spots (near-first, passive wake, LOD band, MNEAR as
+# player=anchor), the bots' "player nearby" checks, the census (anchor@zone) and the director's player zones.
+# Logged: "test anchor on: map= zone= x= y= z=". Not counted in BOTPERF realPlayers=. Empty = off; never on a live
+# server. E.g. STV, The Cape of Stranglethorn travel node 1700: "0 -13567 134 42".
+# AiPlayerbot.TestAnchor = ""
 # Yards. 0 (unset): BOTPERF's near/far split stays as before (PoolNearPlayerYd, else 80) and MNEAR uses 250.
 # Set (e.g. 250 for the M-near round): both use it, and BOTPERF's nearYd= shows it.
 # AiPlayerbot.PerfNearYd = 0
