@@ -226,6 +226,7 @@ RemoteCommander::BindingTable& CommanderBindings()
 // it at the lead bot, put back on release.
 std::unordered_map<uint64, ai::GuidPosition>& SavedFollowTargets()
 {
+    // T4: world-thread (wow fable, 2026-12-18): PointFollowerAtLead, RestoreFollower, ClearRemoteCommanders only; no bot-turn caller
     static std::unordered_map<uint64, ai::GuidPosition> saved;
     return saved;
 }
@@ -262,6 +263,7 @@ struct CommanderView
 
 std::unordered_map<uint64, CommanderView>& CommanderViews()
 {
+    // T4: world-thread (2026-12-18): binding commands, ReleaseBinding, UpdateCommanderViews, the emitter's telemetry
     static std::unordered_map<uint64, CommanderView> views;
     return views;
 }
@@ -375,6 +377,7 @@ struct DungeonRunSlot
 };
 std::unordered_map<uint64, DungeonRunSlot>& DungeonRuns()
 {
+    // T4: read-only in the phase (2026-12-18): insert and erase are T4_GUARDed (R135, 4 runners, ~1000 groups: 0 T4 unsafe lines); turns only read (RunSlotOf, the fight-start hold)
     static std::unordered_map<uint64, DungeonRunSlot> runs;
     return runs;
 }
@@ -439,6 +442,7 @@ void RestoreRunLootMethod(uint64 leadRaw, TortoiseBots::DungeonRun::Run& run)
 // restores the listed bots before it runs (PauseDungeonRunForPlayer).
 std::unordered_map<uint64, uint64>& RunBackPassive()
 {
+    // T4: world-thread (2026-12-18): the run syncs, and NoteHumanChatOrder only for a non-headless sender (CMSG_MESSAGECHAT is PACKET_PROCESS_WORLD)
     static std::unordered_map<uint64, uint64> bots;
     return bots;
 }
@@ -520,6 +524,7 @@ void SyncRunSpeed();
 // player's order to the party drops the list without touching the bots (PauseDungeonRunForPlayer).
 std::unordered_map<uint64, uint64>& RunWalkers()
 {
+    // T4: world-thread (2026-12-18): the run syncs, and NoteHumanChatOrder only for a non-headless sender (CMSG_MESSAGECHAT is PACKET_PROCESS_WORLD)
     static std::unordered_map<uint64, uint64> bots;
     return bots;
 }
@@ -2281,6 +2286,7 @@ static bool HandleCommanderBind(ChatHandler* handler, Player* commander, std::st
 
 static std::unordered_map<uint32, RaidLayoutApplied>& RaidLayouts()
 {
+    // T4: read-only in the phase (2026-12-18): written by ApplyRaidLayout (a command), ClearRaidLayout and ClearRemoteCommanders; turns only read (RaidTankHealerSeat, IsRaidFocusHealer)
     static std::unordered_map<uint32, RaidLayoutApplied> layouts;
     return layouts;
 }
@@ -3249,6 +3255,7 @@ struct HeldAttack
 
 std::unordered_map<uint64, HeldAttack>& HeldAttacks()
 {
+    // T4: world-thread (2026-12-18): CommanderAttack (a command), UpdateHeldAttacks
     static std::unordered_map<uint64, HeldAttack> held;
     return held;
 }
@@ -4470,6 +4477,7 @@ struct CommanderTask
 
 std::unordered_map<uint64, CommanderTask>& CommanderTasks()
 {
+    // T4: world-thread (2026-12-18): the commander tasks (commands, UpdateCommanderTasks); no bot-turn caller
     static std::unordered_map<uint64, CommanderTask> tasks;
     return tasks;
 }
@@ -4490,6 +4498,7 @@ struct RitualGroup
 
 std::unordered_map<uint32, RitualGroup>& RitualGroups()
 {
+    // T4: world-thread (2026-12-18): CommanderRitual (a command), UpdateCommanderTasks
     static std::unordered_map<uint32, RitualGroup> groups;
     return groups;
 }
@@ -4513,6 +4522,7 @@ struct EnterOrderState
 
 std::unordered_map<uint32, EnterOrderState>& EnterOrders()
 {
+    // T4: world-thread (2026-12-18): CommanderEnter (a command), the enter task steps
     static std::unordered_map<uint32, EnterOrderState> orders;
     return orders;
 }
@@ -4989,6 +4999,7 @@ void EndTaskWalk(CommanderTask const& task, Player* bot, PlayerbotAI* ai)
 // bot stands in a world again; a bot that logged out is dropped.
 std::vector<CommanderTask>& PendingStanceRestores()
 {
+    // T4: world-thread (2026-12-18): task stance restores, UpdateCommanderTasks
     static std::vector<CommanderTask> pending;
     return pending;
 }
@@ -14715,6 +14726,7 @@ constexpr uint32 kRunIconRetryMs = 30u * 60u * 1000u; // 30 minutes
 
 std::vector<PendingRunIcon>& PendingRunCcIcons()
 {
+    // T4: world-thread (2026-12-18): TickDungeonRun, RetryRunCcIcons (UpdateRemoteCommanders)
     static std::vector<PendingRunIcon> pending;
     return pending;
 }
@@ -19859,6 +19871,7 @@ bool IsRunKillFirst(Player* bot, uint32_t entry)
 constexpr uint32 kKeptRunGroupMs = 15 * MINUTE * IN_MILLISECONDS;
 static std::unordered_map<uint32, uint32>& KeptRunGroups()
 {
+    // T4: read-only in the phase (2026-12-18): written by NoteReleasedRunGroup (ReleaseBinding, world thread); turns only read (KeepsRunGroup)
     static std::unordered_map<uint32, uint32> groups;
     return groups;
 }
