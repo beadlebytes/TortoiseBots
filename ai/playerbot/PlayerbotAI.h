@@ -26,6 +26,7 @@
 #include "playerbot/FollowTrailPolicy.h"
 #include "../../runtime/PublicNotePolicy.h"
 #include "../../runtime/BotManager.h"
+#include "../../runtime/RecentWindowPolicy.h"
 
 class Player;
 class Group;
@@ -1282,6 +1283,9 @@ protected:
     void C3NoteCast(SpellEntry const* spellInfo, uint32 castDurationMs);
     // LOD band (Cadence::Band), set by BotManager's pool pass on the world thread before the turns; 3 = unknown.
     uint8 m_cadBand = 3;
+    TortoiseBots::RecentWindow m_recentTurns;
+    Action* m_lastActions[3] = {};
+    uint8 m_lastActionAt = 0;
     uint32 m_cadTiersReadMs = 0;
     uint32 m_cadHealth = 0;
     uint32 m_cadAttackers = 0;
@@ -1294,6 +1298,17 @@ public:
     void SetCadenceBand(uint8 band);
     // LOD: "near", "mid", "far" or "na" (the last pool pass's band), for the death and stuck rows.
     char const* CadenceBandName() const;
+    // Planner diag, the long-stuck wave (UnstuckTrip row): the last 15 minutes' turns and positions (UpdateAI notes
+    // one a turn) and the last 3 actions the engines ran (Engine notes each before it runs). Written and read only in
+    // this bot's own turn.
+    TortoiseBots::RecentWindow const& RecentTurns() const { return m_recentTurns; }
+    void NoteActionRun(Action* action)
+    {
+        m_lastActions[m_lastActionAt] = action;
+        m_lastActionAt = static_cast<uint8>((m_lastActionAt + 1) % 3);
+    }
+    // "newest>older>oldest", "-" for none.
+    std::string LastActionNames() const;
 protected:
     void CadenceWake(uint8 reason);
     void CadenceEvents(bool isCasting);

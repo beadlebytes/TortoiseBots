@@ -1257,6 +1257,7 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
         {
             turnprof::ObjectScope profile(action, turnprof::KIND_ACTION);
             std::uint64_t const executeStartUs = slowturn::NowUs();
+            ai->NoteActionRun(action); // planner diag: the UnstuckTrip row's last 3 actions
             actionExecuted = action->Execute(event);
             std::uint64_t const executeUs = slowturn::NowUs() - executeStartUs;
             slowturn::TurnNote& slowNote = slowturn::Current();

@@ -329,8 +329,21 @@ bool UnstuckAction::Execute(Event& event)
 
     if (newEpisode || time(0) - lastLogged >= UNSTUCK_LOG_WINDOW)
     {
+        // Planner diag (the long-stuck wave, 14% of bots repop ~19 min after login): the 4th field is the bot's last 15
+        // minutes: its turns, the passive strategy, AllowActivity (asleep = 0), area and level now, how far it moved
+        // (path = the minute starts summed, net = straight; -1 = not on this map in the window) and the last 3
+        // actions (newest first; the newest is this unstuck run). Temp (telemetry register).
+        uint32 const nowMin = static_cast<uint32>(time(0) / 60);
+        float path15 = -1.0f, net15 = -1.0f;
+        ai->RecentTurns().Moved(nowMin, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), path15, net15);
+        char diag[160];
+        snprintf(diag, sizeof(diag), "turns15=%u passive=%d active=%d area=%u level=%u path15=%.0f net15=%.0f last=",
+            ai->RecentTurns().Turns(nowMin),
+            ai->HasStrategy("passive", BotState::BOT_STATE_NON_COMBAT) ? 1 : 0,
+            ai->AllowActivity(ALL_ACTIVITY) ? 1 : 0, bot->GetAreaId(), uint32(bot->GetLevel()), path15, net15);
         sPlayerbotAIConfig.logEvent(ai, "UnstuckTrip", source, std::to_string(repeats),
-            std::string("band=") + ai->CadenceBandName()); // LOD A/B: far stuck trips per bot-hour (planner)
+            std::string("band=") + ai->CadenceBandName(), // LOD A/B: far stuck trips per bot-hour (planner)
+            std::string(diag) + ai->LastActionNames());
         SET_AI_VALUE2(WorldPosition, "custom position", "unstuck trip anchor", WorldPosition(bot));
         SET_AI_VALUE2(time_t, "manual time", "unstuck trip logged at", time(0));
         repeats = 0;

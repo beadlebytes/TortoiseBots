@@ -428,6 +428,11 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         }
     } const c3Scope{this, c3On, c3Combat, c3Combat ? TortoiseBots::HostPerf::NowUs() : 0};
 
+    // Planner diag (the long-stuck wave): this turn in the bot's 15-minute window (UnstuckTrip row).
+    if (bot && bot->IsInWorld())
+        m_recentTurns.Note(static_cast<uint32_t>(time(nullptr) / 60), bot->GetMapId(), bot->GetPositionX(),
+            bot->GetPositionY());
+
     ai::turnprof::SectionSequence profUpdateAi;
     static uint16_t profUpdateAi1 = 0;
     profUpdateAi.Next(profUpdateAi1, "update ai start");
@@ -1360,6 +1365,15 @@ void PlayerbotAI::SetCadenceBand(uint8 band)
             ResetAIInternalUpdateDelay();
     }
     m_cadBand = band;
+}
+
+std::string PlayerbotAI::LastActionNames() const
+{
+    std::string out;
+    for (uint8 i = 0; i < 3; ++i)
+        if (Action* const action = m_lastActions[(m_lastActionAt + 2 - i) % 3])
+            out += (out.empty() ? "" : ">") + action->getName();
+    return out.empty() ? "-" : out;
 }
 
 char const* PlayerbotAI::CadenceBandName() const
