@@ -51,6 +51,12 @@ bool ai::PullFeralFormFaerieFireOn()
     return on;
 }
 
+bool ai::PullDruidCasterFaerieFireOn()
+{
+    static bool const on = PullSwitchOn("PullDruidCasterFaerieFire", "AiPlayerbot.PullDruidCasterFaerieFire");
+    return on;
+}
+
 bool ai::PullSpellRetryOn()
 {
     static bool const on = PullSwitchOn("PullSpellRetry", "AiPlayerbot.PullSpellRetry");
@@ -239,6 +245,10 @@ std::string PullStrategy::GetPullActionName() const
     {
         if (modPullActionName == "faerie fire")
         {
+            // P-dr, AiPlayerbot.PullDruidCasterFaerieFire: no feral one, so the plain one, cast out of form (the
+            // pull start shifts the druid out; PullSpellPolicy.h).
+            if (DruidCasterPull() == DruidCasterPullGate::Pass)
+                return "faerie fire";
             // AiPlayerbot.PullFeralFormFaerieFire: the druid's form decides first (PullSpellPolicy.h).
             FormPullSpell const inForm = DruidFormSwap();
             if (inForm == FormPullSpell::Feral)
@@ -265,10 +275,27 @@ std::string PullStrategy::GetPullActionName() const
     return modPullActionName;
 }
 
+DruidCasterPullGate PullStrategy::DruidCasterPull() const
+{
+    Player* const bot = ai->GetBot();
+    if (!bot || bot->GetClass() != CLASS_DRUID)
+        return DruidCasterPullGate::NotFaerieFire;
+    bool const on = PullDruidCasterFaerieFireOn();
+    if (!on)
+        return DruidCasterPullGate::Off;
+    // A body order walks in whatever the spell (GetPullActionName's first rule).
+    bool const faerieFirePull = pullActionName == "faerie fire" && !(commandActive && (commandBodyOrder || !commandWantsRanged));
+    return DruidCasterPullRung(on, faerieFirePull, faerieFirePull && ai->HasSpell("faerie fire (feral)"),
+        faerieFirePull && ai->HasSpell("faerie fire"));
+}
+
 FormPullSpell PullStrategy::DruidFormSwap() const
 {
     Player* const bot = ai->GetBot();
     if (!bot || bot->GetClass() != CLASS_DRUID || !PullFeralFormFaerieFireOn())
+        return FormPullSpell::Keep;
+    // P-dr owns a druid without the feral one: no "walking in" swap (PullSpellPolicy.h).
+    if (DruidCasterPull() == DruidCasterPullGate::Pass)
         return FormPullSpell::Keep;
     ShapeshiftForm const form = bot->GetShapeshiftForm();
     bool const bearOrCat = form == FORM_CAT || form == FORM_BEAR || form == FORM_DIREBEAR;
