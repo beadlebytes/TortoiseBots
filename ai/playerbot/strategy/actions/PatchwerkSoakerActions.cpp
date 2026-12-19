@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "playerbot/CastCancelLog.h"
 #include "PatchwerkSoakerActions.h"
 #include "PatchwerkSafety.h"
@@ -481,7 +482,7 @@ bool PatchwerkMeleeRetreatAction::Execute(Event& event)
     {
         float angle = away + offset;
         WorldPosition point = center + WorldPosition(0,radius*cos(angle),radius*sin(angle),0.0f);
-        point.setZ(point.GetHeight());
+        point.setZ(ai::InstanceReads::Height(point, bot));
         if (!std::isfinite(point.getZ()) || fabs(point.getZ()-start.getZ()) > 5.0f || IsHazardNearPosition(point) ||
             !bot->IsWithinLOS(point.getX(),point.getY(),point.getZ()+bot->GetCollisionHeight()) ||
             !start.canPathTo(point,bot))

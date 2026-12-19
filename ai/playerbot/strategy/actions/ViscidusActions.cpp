@@ -1,4 +1,5 @@
 #include "playerbot/playerbot.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "playerbot/CastCancelLog.h"
 #include "ViscidusActions.h"
 #include "playerbot/ViscidusPolicy.h"
@@ -195,7 +196,7 @@ bool ViscidusCombatAction::RingPoint(WorldPosition& point)
     // follows the shrinking boss's real combat reach, not its initial size.
     float radius = std::max(1.0f, std::min(12.0f, bot->GetCombatReach(boss, false, 0.0f) - 1.0f));
     point = WorldPosition(boss) + WorldPosition(0, radius * std::cos(angle), radius * std::sin(angle), 0);
-    point.setZ(point.GetHeight());
+    point.setZ(ai::InstanceReads::Height(point, bot));
     return std::isfinite(point.getZ()) && bot->CanReachWithMeleeAutoAttackAtPosition(boss,
         point.getX(), point.getY(), point.getZ());
 }
@@ -234,7 +235,7 @@ bool ViscidusCombatAction::RingFallback(WorldPosition& point)
     {
         float angle = ViscidusRingAngle(i, 24);
         WorldPosition candidate = WorldPosition(boss) + WorldPosition(0, radius * std::cos(angle), radius * std::sin(angle), 0);
-        candidate.setZ(candidate.GetHeight());
+        candidate.setZ(ai::InstanceReads::Height(candidate, bot));
         if (std::isfinite(candidate.getZ()) && bot->CanReachWithMeleeAutoAttackAtPosition(boss,
             candidate.getX(), candidate.getY(), candidate.getZ())) candidates.push_back(candidate);
     }
@@ -290,7 +291,7 @@ bool ViscidusCombatAction::Retreat()
     for (float offset : {0.0f, 0.52f, -0.52f, 1.04f, -1.04f})
     {
         WorldPosition point = WorldPosition(boss) + WorldPosition(0, radius * std::cos(angle + offset), radius * std::sin(angle + offset), 0);
-        point.setZ(point.GetHeight());
+        point.setZ(ai::InstanceReads::Height(point, bot));
         if (!CheckedRoute(point)) continue;
         ai::LogCastCancelNonMelee(ai, "viscidus_retreat", false);
         bot->InterruptNonMeleeSpells(false);

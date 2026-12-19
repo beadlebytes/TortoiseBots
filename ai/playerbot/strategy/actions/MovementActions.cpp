@@ -1,5 +1,6 @@
 
 #include "playerbot/GroupMembers.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/RunTuningConfig.h"
 #include "playerbot/TaxiRouteGuard.h"
@@ -1389,7 +1390,7 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
 
         if (bot->IsMounted())
         {
-            if (bot->IsFlying() && WorldPosition(bot).currentHeight() > 10.0f)
+            if (bot->IsFlying() && (bot->GetPositionZ() - ai::InstanceReads::Height(WorldPosition(bot), bot)) > 10.0f)
                 return false;
             ai->Unmount();
         }
@@ -1473,7 +1474,7 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
         if (currentSpell && currentSpell->m_spellInfo->Id == nextPoint.entry)
             return true;
 
-        bool canCastNow = !bot->IsFlying() || WorldPosition(bot).currentHeight() < 10.0f;
+        bool canCastNow = !bot->IsFlying() || (bot->GetPositionZ() - ai::InstanceReads::Height(WorldPosition(bot), bot)) < 10.0f;
 
         if (nextPoint.entry == 8690) // Hearthstone
         {
@@ -3292,7 +3293,7 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
             {
                 float bottom = terrain->GetHeightStatic(moveToPos.getX(), moveToPos.getY(), moveToPos.getZ());
                 float waterLevel = terrain->GetWaterOrGroundLevel(moveToPos.getX(), moveToPos.getY(), moveToPos.getZ(), &bottom, true);
-                bool canSwimToTarget = selfOnSurface && botPos.IsInLineOfSight(tarPos);
+                bool canSwimToTarget = selfOnSurface && ai::InstanceReads::Los(botPos, tarPos, bot);
                 moveToPos.setZ(waterLevel);
                 if (waterLevel > -200000.0f && waterLevel > bottom)
                 {
@@ -3607,7 +3608,7 @@ bool MovementAction::HoldChaseOutOfMagma(WorldObject* target, float distance, fl
     if (recheck)
     {
         WorldPosition goal(target->GetMapId(), goalPoint.x, goalPoint.y, target->GetPositionZ());
-        float const ground = goal.GetHeight();
+        float const ground = ai::InstanceReads::Height(goal, bot);
         if (ground > INVALID_HEIGHT)
             goal.setZ(ground);
         ai::MagmaMoveProbe goalMove;
@@ -3726,7 +3727,7 @@ bool MovementAction::HoldMeleeChaseOutOfMagma(WorldObject* target)
         {
             ai::MagmaPoint const samplePoint = ai::MeleeRingPoint(target->GetPositionX(), target->GetPositionY(), radius, i);
             WorldPosition sample(target->GetMapId(), samplePoint.x, samplePoint.y, target->GetPositionZ());
-            float const ground = sample.GetHeight();
+            float const ground = ai::InstanceReads::Height(sample, bot);
             if (ground > INVALID_HEIGHT)
                 sample.setZ(ground);
             ai::MagmaMoveProbe const move = ai::MagmaAtMoveZ(bot, sample.getX(), sample.getY(), sample.getZ());
@@ -3812,7 +3813,7 @@ bool MovementAction::HoldMeleeChaseOutOfMagma(WorldObject* target)
         ai::MagmaPoint const dry = ai::MeleeRingPoint(target->GetPositionX(), target->GetPositionY(), radius,
             plan.index);
         WorldPosition dryPoint(target->GetMapId(), dry.x, dry.y, target->GetPositionZ());
-        float const dryGround = dryPoint.GetHeight();
+        float const dryGround = ai::InstanceReads::Height(dryPoint, bot);
         if (dryGround > INVALID_HEIGHT)
             dryPoint.setZ(dryGround);
         return MoveTo(dryPoint.GetMapId(), dryPoint.getX(), dryPoint.getY(), dryPoint.getZ());
@@ -3953,7 +3954,7 @@ bool MovementAction::HoldOutsideKeepout(float gx, float gy, float ax, float ay, 
         if (step == CreatureAuraFollowStep::BackOff || step == CreatureAuraFollowStep::Approach)
         {
             WorldPosition point(bot->GetMapId(), hx, hy, bot->GetPositionZ());
-            point.setZ(point.GetHeight());
+            point.setZ(ai::InstanceReads::Height(point, bot));
             if (MoveTo(point.GetMapId(), point.getX(), point.getY(), point.getZ()))
                 return true;
         }
@@ -4098,7 +4099,7 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
     const Vector3 directionToTarget = (targetPoint - botPoint).directionOrZero();
     Vector3 endPoint = botPoint + (directionToTarget * std::min(distance, distanceToTarget));
     WorldPosition endPosition(obj->GetMapId(), endPoint.x, endPoint.y, endPoint.z);
-    endPosition.setZ(endPosition.GetHeight());
+    endPosition.setZ(ai::InstanceReads::Height(endPosition, bot));
     if (anchored)
     {
         float endX = endPosition.getX();
@@ -4754,7 +4755,7 @@ bool MovementAction::FleeStepAway(Unit* target, float distance)
             continue;
 
         WorldPosition cand = botPos + WorldPosition(0, distance * cos(heading), distance * sin(heading), 1.0f);
-        cand.setZ(cand.GetHeight());
+        cand.setZ(ai::InstanceReads::Height(cand, bot));
         if (cand.isInWater())
             continue;
 
@@ -4788,7 +4789,7 @@ bool MovementAction::IsValidPosition(const WorldPosition& position, const WorldP
     const WorldPosition botPosition(bot);
     return botPosition.canPathTo(position, bot) &&
            MaNGOS::IsValidMapCoord(position.getX(), position.getY(), position.getZ(), 0.0f) &&
-           position.IsInLineOfSight(visibleFromPosition, bot->GetCollisionHeight()) &&
+           ai::InstanceReads::Los(position, visibleFromPosition, bot, bot->GetCollisionHeight()) &&
            !IsHazardNearPosition(position);
 }
 
@@ -5580,7 +5581,7 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         bool const hazardAnchored = (i == count - 1) && count > 3;
         float const heading = hazardAnchored ? angleFromHazard : angleToTarget + offsets[i];
         WorldPosition cand = botPos + WorldPosition(0, stepYd * cos(heading), stepYd * sin(heading), 1.0f);
-        cand.setZ(cand.GetHeight());
+        cand.setZ(ai::InstanceReads::Height(cand, bot));
         return cand;
     };
     // An unpulled hostile within aggro range of a landing: the bot would bring it into the fight.
@@ -5709,7 +5710,7 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
         CreatureAuraStepAwayPoint(hazardCenter.getX(), hazardCenter.getY(), botPos.getX(), botPos.getY(),
             keepoutRow->keepoutRadius, angleFromHazard, px, py);
         WorldPosition away(bot->GetMapId(), px, py, botPos.getZ() + 1.0f, 0.0f);
-        away.setZ(away.GetHeight());
+        away.setZ(ai::InstanceReads::Height(away, bot));
         if (bot->IsWithinLOS(away.getX(), away.getY(), away.getZ() + bot->GetCollisionHeight()) &&
             botPos.canPathTo(away, bot) &&
             MoveTo(bot->GetMapId(), away.getX(), away.getY(), away.getZ(), false, IsReaction(), false, true))
@@ -5739,7 +5740,7 @@ bool AvoidAoeAction::StrafeToSafety(const WorldPosition& hazardCenter, float rad
             {
                 WorldPosition cand = botPos +
                     WorldPosition(0, stepYd * cos(headings[i]), stepYd * sin(headings[i]), 1.0f);
-                cand.setZ(cand.GetHeight());
+                cand.setZ(ai::InstanceReads::Height(cand, bot));
                 if (!bot->IsWithinLOS(cand.getX(), cand.getY(), cand.getZ() + bot->GetCollisionHeight()))
                     continue;
                 if (!botPos.canPathTo(cand, bot))

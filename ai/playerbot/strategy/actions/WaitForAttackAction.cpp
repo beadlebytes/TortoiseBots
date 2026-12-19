@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "WaitForAttackAction.h"
 #include "playerbot/strategy/generic/CombatStrategy.h"
 
@@ -59,7 +60,7 @@ const ai::WorldPosition WaitForAttackKeepSafeDistanceAction::GetBestPoint(Unit* 
 
             WorldPosition point = targetPosition + WorldPosition(0, distance * cos(pointAngle), distance * sin(pointAngle), 1.0f);
 
-            point.setZ(point.GetHeight());
+            point.setZ(ai::InstanceReads::Height(point, bot));
 
             if (ai->HasStrategy("debug move", BotState::BOT_STATE_COMBAT))
             {

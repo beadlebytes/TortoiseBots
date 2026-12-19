@@ -1,4 +1,5 @@
 #include "playerbot/GroupMembers.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "DungeonActions.h"
 #include "playerbot/HazardEscapePolicy.h"
 #include <vector>
@@ -71,7 +72,7 @@ bool MoveAwayFromHazard::Execute(Event& event)
             for (uint8 i = 0; i < attempts; i++)
             {
                 WorldPosition point = initialPosition + WorldPosition(0, distance * cos(angle), distance * sin(angle), 1.0f);
-                point.setZ(point.GetHeight());
+                point.setZ(ai::InstanceReads::Height(point, bot));
 
                 // Check if the point is not near other hazards
                 if (!IsHazardNearby(point, hazards))
@@ -202,9 +203,9 @@ bool MoveAwayFromCreature::Execute(Event& event)
 
         // Calculate a point to the left and right
         WorldPosition pointLeft = creaturePosition + WorldPosition(0, distance * cos(angleLeft), distance * sin(angleLeft), 1.0f);
-        pointLeft.setZ(pointLeft.GetHeight());
+        pointLeft.setZ(ai::InstanceReads::Height(pointLeft, bot));
         WorldPosition pointRight = creaturePosition + WorldPosition(0, distance * cos(angleRight), distance * sin(angleRight), 1.0f);
-        pointRight.setZ(pointRight.GetHeight());
+        pointRight.setZ(ai::InstanceReads::Height(pointRight, bot));
 
         if (IsValidPoint(pointLeft, creatures, hazards))
         {
@@ -290,7 +291,7 @@ Unit* RaidAnchor(PlayerbotAI* ai, Player* bot)
 bool FindStep(PlayerbotAI* ai, Player* bot, const WorldPosition& from, float angle, float distance, WorldPosition& out)
 {
     out = from + WorldPosition(0, distance * cos(angle), distance * sin(angle), 1.0f);
-    out.setZ(out.GetHeight());
+    out.setZ(ai::InstanceReads::Height(out, bot));
     if (!bot->IsWithinLOS(out.getX(), out.getY(), out.getZ() + bot->GetCollisionHeight()))
         return false;
     if (!from.canPathTo(out, bot))
@@ -492,7 +493,7 @@ bool FourHorsemenRotateAction::Execute(Event& event)
     float x = 0.0f, y = 0.0f;
     FourHorsemenCornerSpot(spots, nextIdx, offset, x, y);
     WorldPosition point(bot->GetMapId(), x, y, next->GetPositionZ());
-    point.setZ(point.GetHeight());
+    point.setZ(ai::InstanceReads::Height(point, bot));
     return MoveTo(bot->GetMapId(), point.getX(), point.getY(), point.getZ(), false, IsReaction(), false, true, "horsemen_rotate");
 }
 
@@ -520,7 +521,7 @@ bool DragonFlankAction::Execute(Event& event)
     int const chosen = PickDragonFlankPoint(points, [&](const DragonFlankPoint& point)
     {
         WorldPosition destination = bossPos + WorldPosition(0, dist * cos(point.angle), dist * sin(point.angle), 1.0f);
-        destination.setZ(destination.GetHeight());
+        destination.setZ(ai::InstanceReads::Height(destination, bot));
         return bot->IsWithinLOS(destination.getX(), destination.getY(),
                    destination.getZ() + bot->GetCollisionHeight()) &&
             bossPos.canPathTo(destination, bot) &&
@@ -771,7 +772,7 @@ bool DragonTankFaceAwayAction::Execute(Event& event)
     const WorldPosition bossPos(target);
     float pullDist = std::min(botPos.distance(bossPos) + 6.0f, 20.0f);
     WorldPosition point = botPos + WorldPosition(0, pullDist * cos(away), pullDist * sin(away), 1.0f);
-    point.setZ(point.GetHeight());
+    point.setZ(ai::InstanceReads::Height(point, bot));
     if (!bot->IsWithinLOS(point.getX(), point.getY(), point.getZ() + bot->GetCollisionHeight()))
         return false;
     if (!botPos.canPathTo(point, bot))
@@ -1014,7 +1015,7 @@ bool MoveAwayFromPlayerWithDebuff::Execute(Event& event)
         for (float dist = kDebuffSpreadStepYd; dist <= range + kDebuffSpreadOvershootYd; dist += kDebuffSpreadStepYd)
         {
             WorldPosition cand = botPos + WorldPosition(0, dist * cos(angle), dist * sin(angle), 1.0f);
-            cand.setZ(cand.GetHeight());
+            cand.setZ(ai::InstanceReads::Height(cand, bot));
             float minCarrier = FLT_MAX;
             for (Player* carrier : carriers)
                 minCarrier = std::min(minCarrier, sServerFacade.getDistance2d(carrier, cand.getX(), cand.getY()));
