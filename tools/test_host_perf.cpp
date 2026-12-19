@@ -86,18 +86,24 @@ static void TestTurnKinds()
     CHECKC(TK::KindOf(taxi) == TK::Travel);
 
     TK::Window w;
-    for (int i = 0; i < 6; ++i) w.Add(TK::Idle);
-    for (int i = 0; i < 3; ++i) w.Add(TK::Combat);
-    w.Add(TK::Run);
+    for (int i = 0; i < 6; ++i) w.Add(TK::Idle, 100);
+    for (int i = 0; i < 3; ++i) w.Add(TK::Combat, 900);
+    w.Add(TK::Run, 400);
     w.unclassed = 0;
     w.parkHolds = 40;
     std::string const line = w.Line(7);
     std::cout << line << std::endl;
     CHECKC(line == "BOTPERF kinds turns=10 idlePct=60 combat=3 passive=0 run=1 travel=0 ordered=0 idle=6 other=0 "
-        "unclassed=0 parkedBots=7 parkHolds=40");
+        "unclassed=0 parkedBots=7 parkHolds=40 turns c/r/i/b/o=3/1/6/0/0 turnUs c/r/i/b/o=900/400/100/0/0");
+    // The five states fold the kinds: passive into idle, travel to busy, ordered and unclassed into other.
+    w.Add(TK::Passive, 300);
+    w.Add(TK::Travel, 500);
+    w.Add(TK::Ordered, 200);
+    w.AddUnclassed(400);
+    CHECKC(w.StatesPart() == " turns c/r/i/b/o=3/1/7/1/2 turnUs c/r/i/b/o=900/400/128/500/300");
     w.Reset();
     CHECKC(w.Line(0) == "BOTPERF kinds turns=0 idlePct=0 combat=0 passive=0 run=0 travel=0 ordered=0 idle=0 other=0 "
-        "unclassed=0 parkedBots=0 parkHolds=0");
+        "unclassed=0 parkedBots=0 parkHolds=0 turns c/r/i/b/o=0/0/0/0/0 turnUs c/r/i/b/o=0/0/0/0/0");
 }
 
 static void TestLockWait()

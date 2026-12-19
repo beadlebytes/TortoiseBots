@@ -49,14 +49,68 @@ inline char const* KindName(Kind kind)
     return kind < Count ? names[kind] : "?";
 }
 
+// The turn cadence measure (planner, 2026-12-18): the kinds folded to five states, with the turns' cost, to decide
+// whether a slower cadence for bots with nothing to do is worth planning. c combat; r a run member out of combat;
+// i pool-idle (Idle, and Passive: the passive sleep's minimal turns); b pool-busy (Travel: moving or on a taxi, a
+// grinder's walks too; a grinder standing between pulls reads Idle); o everything else (Ordered, Other, unclassed).
+enum State : uint8_t { StateCombat, StateRun, StateIdle, StateBusy, StateOther, StateCount };
+
+inline State StateOf(Kind kind)
+{
+    switch (kind)
+    {
+        case Combat: return StateCombat;
+        case Run: return StateRun;
+        case Idle:
+        case Passive: return StateIdle;
+        case Travel: return StateBusy;
+        default: return StateOther;
+    }
+}
+
 struct Window
 {
     uint32_t turns[Count] = {};
+    uint64_t turnUs[Count] = {}; // the served turns' time by kind
     uint32_t unclassed = 0;   // served turns with no class (a bot scanned before the switch, none expected)
+    uint64_t unclassedUs = 0;
     uint32_t parkHolds = 0;   // bot-passes a park held (no turn)
 
-    void Add(Kind kind) { ++turns[kind < Count ? kind : Other]; }
+    void Add(Kind kind, uint32_t us = 0)
+    {
+        Kind const k = kind < Count ? kind : Other;
+        ++turns[k];
+        turnUs[k] += us;
+    }
+    void AddUnclassed(uint32_t us = 0)
+    {
+        ++unclassed;
+        unclassedUs += us;
+    }
     void Reset() { *this = Window(); }
+
+    // " turns c/r/i/b/o=<n>/.. turnUs c/r/i/b/o=<avg us a turn>/..": the five states (StateOf); the counts add up to
+    // turns=.
+    std::string StatesPart() const
+    {
+        uint32_t n[StateCount] = {};
+        uint64_t us[StateCount] = {};
+        for (int i = 0; i < Count; ++i)
+        {
+            State const s = StateOf(static_cast<Kind>(i));
+            n[s] += turns[i];
+            us[s] += turnUs[i];
+        }
+        n[StateOther] += unclassed;
+        us[StateOther] += unclassedUs;
+        std::string counts, avgs;
+        for (int s = 0; s < StateCount; ++s)
+        {
+            counts += (s ? "/" : "") + std::to_string(n[s]);
+            avgs += (s ? "/" : "") + std::to_string(n[s] ? us[s] / n[s] : 0u);
+        }
+        return " turns c/r/i/b/o=" + counts + " turnUs c/r/i/b/o=" + avgs;
+    }
 
     // "BOTPERF kinds turns= idlePct= combat= passive= run= travel= ordered= idle= other= unclassed= parkedBots= parkHolds="
     std::string Line(uint32_t parkedBots) const
@@ -70,7 +124,7 @@ struct Window
             line += std::string(" ") + KindName(static_cast<Kind>(i)) + "=" + std::to_string(turns[i]);
         line += " unclassed=" + std::to_string(unclassed) + " parkedBots=" + std::to_string(parkedBots) +
             " parkHolds=" + std::to_string(parkHolds);
-        return line;
+        return line + StatesPart();
     }
 };
 

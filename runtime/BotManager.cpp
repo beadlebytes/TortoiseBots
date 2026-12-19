@@ -3778,9 +3778,9 @@ void BotManager::UpdateBots(uint32_t diff)
         {
             auto const kind = s_turnKindOf.find(turn.guidLow);
             if (kind == s_turnKindOf.end())
-                ++s_turnKinds.unclassed;
+                s_turnKinds.AddUnclassed(turnUs);
             else
-                s_turnKinds.Add(static_cast<TortoiseBots::TurnKinds::Kind>(kind->second));
+                s_turnKinds.Add(static_cast<TortoiseBots::TurnKinds::Kind>(kind->second), turnUs);
         }
         m_perfLateMsSum += lateMs;
         m_perfLateMsMax = std::max(m_perfLateMsMax, lateMs);
