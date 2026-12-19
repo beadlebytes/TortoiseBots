@@ -4313,8 +4313,9 @@ AiPlayerbot.TargetWorldTickMs = 100
 # bots within PerfNearYd of that player and in its zone (bots= averaged over once-a-second samples,
 # active= the share not idle) and the turns they took.
 # AiPlayerbot.BotPerfNear = 0
-# The BOTPERF near/far split and MNEAR's radius, yards (was a fixed 80).
-# AiPlayerbot.PerfNearYd = 250
+# Yards. 0 (unset): BOTPERF's near/far split stays as before (PoolNearPlayerYd, else 80) and MNEAR uses 250.
+# Set (e.g. 250 for the M-near round): both use it, and BOTPERF's nearYd= shows it.
+# AiPlayerbot.PerfNearYd = 0
 
 # T5.0 baseline, the "BOTPERF world" line (read at load; measurement only, no behaviour change).
 # 1: with each BOTPERF line, one "BOTPERF world" line: world (non-instanced map) bots live,
