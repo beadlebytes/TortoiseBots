@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include <mutex>
 #include "PossibleRpgTargetsValue.h"
 
 #include "playerbot/ServerFacade.h"
@@ -17,23 +18,28 @@ std::vector<uint32> PossibleRpgTargetsValue::allowedNpcFlags;
 PossibleRpgTargetsValue::PossibleRpgTargetsValue(PlayerbotAI* ai, float range) :
         NearestUnitsValue(ai, "possible rpg targets", range, true)
 {
-    if (!allowedNpcFlags.size())
+    // T5 scan: a lazy fill of a static, now once for the process (two first users could fill it at the same time).
+    static std::once_flag s_npcFlagsOnce;
+    std::call_once(s_npcFlagsOnce, [&]()
     {
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_INNKEEPER);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_GOSSIP);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_QUESTGIVER);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_FLIGHTMASTER);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_BANKER);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_AUCTIONEER);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_STABLEMASTER);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_PETITIONER);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_TABARDDESIGNER);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_BATTLEMASTER);
+        if (!allowedNpcFlags.size())
+        {
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_INNKEEPER);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_GOSSIP);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_QUESTGIVER);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_FLIGHTMASTER);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_BANKER);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_AUCTIONEER);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_STABLEMASTER);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_PETITIONER);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_TABARDDESIGNER);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_BATTLEMASTER);
 
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_TRAINER);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_VENDOR);
-        allowedNpcFlags.push_back(UNIT_NPC_FLAG_REPAIR);
-    }
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_TRAINER);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_VENDOR);
+            allowedNpcFlags.push_back(UNIT_NPC_FLAG_REPAIR);
+        }
+    });
 }
 
 void PossibleRpgTargetsValue::FindUnits(std::list<Unit*> &targets)

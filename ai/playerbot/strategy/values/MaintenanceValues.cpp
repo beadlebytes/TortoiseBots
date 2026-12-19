@@ -2,6 +2,7 @@
 #include "MaintenanceValues.h"
 #include "runtime/T4ParallelAudit.h"
 #include <mutex>
+#include <atomic>
 #include <unordered_set>
 #include "playerbot/strategy/actions/SellAction.h"
 #include "runtime/policy/provision/NearbyServicePolicy.h"
@@ -151,9 +152,15 @@ bool ai::AhBuyerTripNeeded(PlayerbotAI* ai)
     T4_STATIC_INIT("static MaintenanceValues.cpp:150");
     static std::unordered_set<uint32> ahMaps;
     static std::once_flag ahMapsInitOnce;
-    std::call_once(ahMapsInitOnce, []() {
-        EntryGuidps const& guidps = GAI_VALUE_REF(EntryGuidps, "entry guidps");
-        EntryTravelPurposeMap const& purposeMap = GAI_VALUE_REF(EntryTravelPurposeMap, "entry travel purpose");
+    static std::atomic<bool> ahMapsReady{false};
+    // T5 scan: the shared values are read before the call_once, not in it. A first read misses and takes the phase
+    // lock (SharedValueContext); taken inside the once, a runner that holds the phase lock and reaches this once would
+    // wait on it while its owner waits on the phase lock (deadlock, MaxCoreStuckTime). After the fill: no reads.
+    if (!ahMapsReady.load(std::memory_order_acquire))
+    {
+    EntryGuidps const& guidps = GAI_VALUE_REF(EntryGuidps, "entry guidps");
+    EntryTravelPurposeMap const& purposeMap = GAI_VALUE_REF(EntryTravelPurposeMap, "entry travel purpose");
+    std::call_once(ahMapsInitOnce, [&guidps, &purposeMap]() {
         for (auto const& [entry, purpose] : purposeMap)
         {
             if (!(purpose & (uint32)TravelDestinationPurpose::AH))
@@ -166,7 +173,9 @@ bool ai::AhBuyerTripNeeded(PlayerbotAI* ai)
                 ahMaps.insert(guidp.getMapId());
             }
         }
+        ahMapsReady.store(true, std::memory_order_release);
     });
+    }
 
     bool sameMapHouse = (ahMaps.find(bot->GetMapId()) != ahMaps.end());
     if (!ai::BuyerTripSameContinent(bot->GetMapId(), sameMapHouse))

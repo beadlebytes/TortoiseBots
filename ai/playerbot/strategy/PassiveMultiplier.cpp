@@ -1,5 +1,6 @@
 
 #include "playerbot/playerbot.h"
+#include <mutex>
 #include "PassiveMultiplier.h"
 
 using namespace ai;
@@ -9,28 +10,38 @@ std::list<std::string> PassiveMultiplier::allowedParts;
 
 PassiveMultiplier::PassiveMultiplier(PlayerbotAI* ai) : Multiplier(ai, "passive")
 {
-    if (allowedActions.empty())
+    // T5 scan: a lazy fill of a static, now once for the process (two first users could fill it at the same time).
+    static std::once_flag s_actionsOnce;
+    std::call_once(s_actionsOnce, [&]()
     {
-        allowedActions.push_back("co");
-        allowedActions.push_back("nc");
-        allowedActions.push_back("load ai");
-        allowedActions.push_back("save ai");
-        allowedActions.push_back("list ai");
-        allowedActions.push_back("reset ai");
-        allowedActions.push_back("reset strats");
-        allowedActions.push_back("reset values");
-        allowedActions.push_back("check mount state");
-        allowedActions.push_back("accept invitation");
-        allowedActions.push_back("join");
-        allowedActions.push_back("lfg");
-    }
+        if (allowedActions.empty())
+        {
+            allowedActions.push_back("co");
+            allowedActions.push_back("nc");
+            allowedActions.push_back("load ai");
+            allowedActions.push_back("save ai");
+            allowedActions.push_back("list ai");
+            allowedActions.push_back("reset ai");
+            allowedActions.push_back("reset strats");
+            allowedActions.push_back("reset values");
+            allowedActions.push_back("check mount state");
+            allowedActions.push_back("accept invitation");
+            allowedActions.push_back("join");
+            allowedActions.push_back("lfg");
+        }
+    });
 
-    if (allowedParts.empty())
+    // T5 scan: a lazy fill of a static, now once for the process (two first users could fill it at the same time).
+    static std::once_flag s_partsOnce;
+    std::call_once(s_partsOnce, [&]()
     {
-        allowedParts.push_back("follow");
-        allowedParts.push_back("stay");
-        allowedParts.push_back("chat shortcut");
-    }
+        if (allowedParts.empty())
+        {
+            allowedParts.push_back("follow");
+            allowedParts.push_back("stay");
+            allowedParts.push_back("chat shortcut");
+        }
+    });
 }
 
 float PassiveMultiplier::GetValue(Action* action)
