@@ -52,8 +52,10 @@ struct ActivityLeaseInfo
 
 // Centralized in-memory arbitration of background-service intent (issue #89).
 //
-// World-thread only: console/chat/RA commands and all background service ticks
-// run on the single world thread, so no mutex is used. Authoritative host
+// Writers run on the world thread (console/chat/RA commands and the background service ticks), under the T4 phase
+// lock when a parallel turn writes; the map has its own reader-writer lock (BotActivityLease.cpp), so every bot
+// turn reads its lease without the phase lock. That lock is not recursive: a reader never calls another reader, and
+// no lease lock is held across EvictService (a service may call back in). Authoritative host
 // state (group, master, BG, LFT) remains the backstop inside each service;
 // the lease only arbitrates intent among background services for unowned bots.
 class BotActivityLeaseManager
