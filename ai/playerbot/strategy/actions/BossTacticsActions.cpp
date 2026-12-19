@@ -18,6 +18,7 @@
 #include <unordered_set>
 #include "BossTacticsActions.h"
 #include "playerbot/CastCancelLog.h"
+#include "../../../../runtime/MapNoAssert.h"
 #include "playerbot/BossTacticsMgr.h"
 #include "playerbot/CheckedMutex.h"
 #include "playerbot/BossEngagedPolicy.h"
@@ -304,7 +305,9 @@ struct CharmedAllyCache
     std::uint32_t tick = 0;
     bool valid = false;
     std::size_t count = 0;
-    Player* members[kCharmedAllyMax] = {};
+    // T4r: guids, not Player*: a command's DoNextAction between turns reuses the same tick's cache, and a member who
+    // logged out in between would be a freed pointer. Each read looks the member up again.
+    ObjectGuid members[kCharmedAllyMax] = {};
 };
 thread_local CharmedAllyCache t_charmedAllies;
 
@@ -332,7 +335,7 @@ const CharmedAllyCache& CharmedAllies(PlayerbotAI* ai, Player* bot)
         // own AI running beside the charmer's control.
         if (charmer.IsEmpty() || charmer.IsPlayer())
             continue;
-        t_charmedAllies.members[t_charmedAllies.count++] = member;
+        t_charmedAllies.members[t_charmedAllies.count++] = member->GetObjectGuid();
     }
     return t_charmedAllies;
 }
@@ -363,7 +366,7 @@ bool CharmedAllyVeto(PlayerbotAI* ai, Player* bot, Action* action)
             return false;
         for (std::size_t i = 0; i < charmed.count; ++i)
         {
-            if (charmed.members[i] == aimed)
+            if (charmed.members[i] == aimed->GetObjectGuid())
                 return true;
         }
         return false;
@@ -372,7 +375,9 @@ bool CharmedAllyVeto(PlayerbotAI* ai, Player* bot, Action* action)
     bool const selfCentred = !point || point == bot || action->GetTargetName() == "self target";
     for (std::size_t i = 0; i < charmed.count; ++i)
     {
-        Player* const member = charmed.members[i];
+        Player* const member = sObjectAccessor.FindPlayer(charmed.members[i]);
+        if (!member || !member->IsInWorld() || !SameMapNoAssert(member, bot))
+            continue;
         float const toPoint = selfCentred ? 0.0f : point->GetDistance(member);
         if (CharmedAllyInArea(toPoint, bot->GetDistance(member), selfCentred))
             return true;
