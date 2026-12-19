@@ -5840,9 +5840,12 @@ void BotManager::UpdateBots(uint32_t diff)
                 // W2b: split by the gate's own verdict (AllowTeleport): inside R into a loaded box stays in its batch
                 // (safe by design at mode 2); one it would refuse waits for the serial turn there.
                 if (after->IsBeingTeleportedNear() || dx * dx + dy * dy > 30.0f * 30.0f)
-                    report(T5::t_turnTeleport == 1 ? "near teleport inside R into a loaded grid (batch-safe)" :
+                    // The ack of a request made before the turn first (DeferTeleportAck also sets the verdict), so
+                    // it keeps its own name (coder 2's review of 8e6f47987).
+                    report(T5::t_turnTeleportAck ?
+                            (T5::t_turnTeleport == 2 ? "near teleport ack (would ask)" : "near teleport ack (batch-safe)") :
+                        T5::t_turnTeleport == 1 ? "near teleport inside R into a loaded grid (batch-safe)" :
                         T5::t_turnTeleport == 2 ? "near teleport (would ask)" :
-                        T5::t_turnTeleportAck ? "near teleport (ack of a request made before the turn)" :
                         "near teleport (no teleport hook: moved > 30 yd)", false);
                 if (!taxiBefore && after->IsTaxiFlying())
                     report("taxi", false);
