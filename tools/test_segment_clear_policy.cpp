@@ -121,13 +121,27 @@ static void TestStageAndDoneLine()
     c.y = 0.04f;
     c.z = 50.0f;
     CHECK(ClearDoneLine(3, c) == "clear: steps 1-3 done in 4200 ms: killed 16 (rows 12, route 3, sweep 1), absent 2; "
-                                 "objects 13965@26000=1; staged 5 bots at 100.0 0.0 50.0 (step 3)");
+                                 "objects 13965@26000=1; doors none; staged 5 bots at 100.0 0.0 50.0 (step 3)");
     c.stageRow = -1;
     c.objects.clear();
+    c.doors = " 16397@26185=1 17153@26183=0";
     c.left = {"object 17153@26185 not found"};
     CHECK(ClearDoneLine(3, c) == "clear: steps 1-3 done in 4200 ms: killed 16 (rows 12, route 3, sweep 1), absent 2; "
-                                 "objects none; staged 5 bots at 100.0 0.0 50.0 (where they stood); left: object "
-                                 "17153@26185 not found");
+                                 "objects none; doors 16397@26185=1 17153@26183=0; staged 5 bots at 100.0 0.0 50.0 "
+                                 "(where they stood); left: object 17153@26185 not found");
+}
+
+static void TestNearRouteAndMaps()
+{
+    std::vector<ai::PlanStep> const plan = Plan(); // legs (-50,0)-(0,0)-(100,0)-(100,40)-(100,60)-(100,80) at z 50
+    CHECK(NearRouteBefore(plan, 3, 50, 15, 50));   // 15 yd off the leg (0,0)-(100,0)
+    CHECK(!NearRouteBefore(plan, 3, 50, 25, 50));  // past 20 yd
+    CHECK(!NearRouteBefore(plan, 3, 50, 5, 70));   // 20 above
+    CHECK(!NearRouteBefore(plan, 3, 110, 30, 50)); // by the leg to the boss row, which starts at step 3: not before it
+    CHECK(NearRouteBefore(plan, 4, 110, 30, 50));
+    CHECK(!NearRouteBefore(plan, 0, -50, 0, 50));
+    CHECK(MapListed("36", 36) && MapListed("36, 349", 349) && MapListed(" 349 36 ", 36));
+    CHECK(!MapListed("36", 3) && !MapListed("136", 36) && !MapListed("", 36) && !MapListed("3 6", 36));
 }
 
 int main()
@@ -136,6 +150,7 @@ int main()
     TestObjectRows();
     TestAuditLine();
     TestStageAndDoneLine();
+    TestNearRouteAndMaps();
     std::cout << "test_segment_clear_policy: ok\n";
     return 0;
 }
