@@ -47,6 +47,8 @@ static void TestKey()
     CHECK(p1 != 0 && p2 != 0);
     CHECK(std::string(T5::RestName(T5::Rest::GroupMaps)) == "groupMaps");
     CHECK(std::string(T5::RestName(T5::Rest::Human)) == "human");
+    CHECK(std::string(T5::RestName(T5::Rest::Grids)) == "grids");
+    CHECK(T5::kPreloadYd * 2.0f < 533.3333f); // the 2 x 2 grid bound the 9 preload points rely on
     for (int i = 1; i < static_cast<int>(T5::Rest::Count); ++i)
         CHECK(std::string(T5::RestName(static_cast<T5::Rest>(i))) != "none"); // every why has a name
 }

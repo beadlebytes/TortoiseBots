@@ -4294,7 +4294,11 @@ AiPlayerbot.TargetWorldTickMs = 100
 # change in behaviour, but every guard they reach logs "T5 unsafe: <site> bot= map= zone= tier=" (once a site a
 # minute), the deferral sites and the serial-only actions count the serial turn they would ask, and the reach probe
 # measures how far a turn's damage and cast targets are. One "BOTPERF t5" line a minute (shares, batches, expected
-# factor, P3 by why, would-asks, reach p99/p99.9/max, would-preload grids). 2 (parallel, W3) is not built: it runs as 1.
+# factor, P3 by why, would-asks, reach p99/p99.9/max, would-preload grids).
+# 2 (T5-W W2, parallel): the same tiers; the P1 batches, then the P2 batches, each run as one parallel phase on the T4
+# pool (AiPlayerbot.ParallelInstanceThreads runners) after the dungeon phase, P3 serially after them. Before the phases
+# the grids within 250 yd of a P1/P2 bot are loaded (2 a pass; a bot still near an unloaded grid runs in P3). Needs
+# AiPlayerbot.SerialOnlyActions = 1. BOTPERF t5 adds par=[phases batches cut turns wallUs busyUs busyPerWall lockUs].
 # AiPlayerbot.ParallelWorldTurns = 0
 # The R of the P1 interior test, in yd (100-533; default 533, the core's clamp).
 # AiPlayerbot.ParallelWorldReach = 533

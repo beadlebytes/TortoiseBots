@@ -791,22 +791,28 @@ float ParallelWorldReach()
     return reach;
 }
 
-// T5-W W1: AiPlayerbot.ParallelWorldTurns (default 0), read once at the first pass (restart to change it). 1 = the
-// audit: every due world bot gets a tier each pass, and the P1 and P2 turns run as before (world thread, queue order)
-// under the observe-only flag, so the guards log "T5 unsafe:" lines and the deferral sites count the asks they would
-// make, with no change in behaviour. 2 is W3's parallel mode, not built yet: it runs as 1.
+// T5-W: AiPlayerbot.ParallelWorldTurns (default 0), read once at the first pass (restart to change it).
+// 1 = the audit (W1): every due world bot gets a tier each pass, and the P1 and P2 turns run as before (world thread,
+// queue order) under the observe-only flag, so the guards log "T5 unsafe:" lines and the deferral sites count the asks
+// they would make, with no change in behaviour.
+// 2 = parallel (W2, W3's run): the P1 batches, then the P2 batches, each tier one phase on the T4 pool
+// (AiPlayerbot.ParallelInstanceThreads runners), after T4's dungeon phase; P3 serially after them, as every turn ran
+// before. The grids within 250 yd of a P1/P2 bot are loaded before the phases (2 a pass).
 uint32_t ParallelWorldTurnsMode()
 {
     static uint32_t const mode = []
     {
         int const v = std::atoi(ReadT4Setting("ParallelWorldTurns", "AiPlayerbot.ParallelWorldTurns", "0").c_str());
-        uint32_t const asked = static_cast<uint32_t>(std::clamp(v, 0, 2));
-        uint32_t const m = std::min<uint32_t>(asked, 1);
-        if (m)
-            sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelWorldTurns: 1%s (T5-W W1 audit, read at load: "
+        uint32_t const m = static_cast<uint32_t>(std::clamp(v, 0, 2));
+        if (m == 2)
+            sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelWorldTurns: 2 (T5-W parallel, read at load: "
+                "world turns tiered P1/P2/P3 each pass at R %.0f yd (AiPlayerbot.ParallelWorldReach); P1 batches by "
+                "Map and zone, then P2 by Map, on %u runners; grids pre-loaded; BOTPERF t5 par=)",
+                ParallelWorldReach(), ParallelInstanceThreads());
+        else if (m == 1)
+            sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelWorldTurns: 1 (T5-W W1 audit, read at load: "
                 "world turns tiered P1/P2/P3 each pass at R %.0f yd (AiPlayerbot.ParallelWorldReach); P1 and P2 turns "
                 "run as before under the observe-only flag: \"T5 unsafe:\" lines, would-ask counts, BOTPERF t5)",
-                asked == 2 ? " (2 asked: the parallel mode is W3's, not built; running the audit)" : "",
                 ParallelWorldReach());
         else
             sLog.outString("TortoiseBots: run switch AiPlayerbot.ParallelWorldTurns: 0 (T5-W, read at load: off)");
@@ -1017,9 +1023,21 @@ struct T5Perf
     uint64_t reprobes = 0;          // interior probes run (cache misses) ...
     uint64_t probes = 0;            // ... the points they read ...
     uint64_t probeUs = 0;           // ... and their time
+    uint64_t preloads = 0;          // W2: grids pre-loaded before the phases (at 1: counted as if loaded) ...
+    uint64_t preloadUs = 0;         // ... and their time (0 at 1)
+    // W2, ParallelWorldTurns 2: the world phases (P1 and P2 each one a pass).
+    uint64_t parPhases = 0;
+    uint64_t parBatches = 0;        // batches run ...
+    uint64_t parCut = 0;            // ... and left by the budget (their turns stay due)
+    uint64_t parTurns = 0;
+    uint64_t parWallUs = 0;
+    uint64_t parBusyUs = 0;         // the runners' batch time summed: busy / wall = runners at work on average
+    uint64_t parLockUs = 0;         // the phase lock's wait inside the world phases
     uint32_t lineMs = 0;
 };
 T5Perf s_t5Perf;
+uint32_t s_t5PreloadLeft = 0;          // this pass's pre-loads left (T5::kPreloadGridsPerPass); world thread
+std::set<uint64_t> s_t5VirtualGrids;   // at 1, the grids counted as pre-loaded (they never load): kept, as at 2
 std::unordered_map<uint32_t, T5::Interior> s_t5Interior; // by guid low; world thread (the pool scan)
 std::set<uint64_t> s_t5WouldPreload; // the minute's unloaded grids within 250 yd of a probed bot (map << 32 | x << 16 | y)
 // Written from inside a turn under the flag (the would-ask counts, the reach probe): locked, a leaf lock.
@@ -1074,6 +1092,45 @@ uint32_t T5InteriorZone(::Player* bot, Map* map, uint32_t nowMs)
     ++s_t5Perf.reprobes;
     s_t5Perf.probeUs += TortoiseBots::HostPerf::NowUs() - startUs;
     return cached.zone;
+}
+
+// W2 (race-hunt 1): Map::EnsureGridLoaded takes no lock, and a grid's load also loads its terrain and navmesh tile
+// (Map::EnsureGridCreated -> LoadMapAndVMap -> MMapManager::loadMap: dtNavMesh::addTile, which races another runner's
+// path query). So before the phases every object grid within kPreloadYd of a P1/P2 bot is loaded here, on the world
+// thread, at most kPreloadGridsPerPass a pass; true when all are loaded. At 1 nothing loads: a grid is counted as if
+// it were (s_t5VirtualGrids, kept, as a real load is with GridUnload 0), so the P3 "grids" share matches 2's.
+// A load inside a turn is still reported ("grid load" / "navmesh tile load in its turn (diff)").
+bool T5EnsureGrids(::Player* bot, Map* map)
+{
+    bool const load = ParallelWorldTurnsMode() == 2;
+    float const x = bot->GetPositionX(), y = bot->GetPositionY();
+    static float const kCos[8] = {1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f, 0.0f, 0.70710678f};
+    static float const kSin[8] = {0.0f, 0.70710678f, 1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f};
+    for (int i = -1; i < 8; ++i)
+    {
+        float const px = i < 0 ? x : x + T5::kPreloadYd * kCos[i];
+        float const py = i < 0 ? y : y + T5::kPreloadYd * kSin[i];
+        if (!MaNGOS::IsValidMapCoord(px, py) || map->IsLoaded(px, py))
+            continue;
+        GridPair const grid = MaNGOS::ComputeGridPair(px, py);
+        uint64_t const key = (static_cast<uint64_t>(map->GetId()) << 32) |
+            (static_cast<uint64_t>(grid.x_coord & 0xFFFFu) << 16) | (grid.y_coord & 0xFFFFu);
+        if (!load && s_t5VirtualGrids.count(key))
+            continue;
+        if (!s_t5PreloadLeft)
+            return false;
+        --s_t5PreloadLeft;
+        ++s_t5Perf.preloads;
+        if (!load)
+        {
+            s_t5VirtualGrids.insert(key);
+            continue;
+        }
+        uint64_t const startUs = TortoiseBots::HostPerf::NowUs();
+        map->LoadGrid(Cell(MaNGOS::ComputeCellPair(px, py)));
+        s_t5Perf.preloadUs += TortoiseBots::HostPerf::NowUs() - startUs;
+    }
+    return true;
 }
 
 struct T5Turn
@@ -1144,6 +1201,8 @@ T5Turn T5Classify(::Player* bot, PlayerbotAI* ai, uint32_t nowMs)
                 if (tier == T5::Tier::P1 && T5InteriorZone(master, map, nowMs) != zone)
                     tier = T5::Tier::P2;
             }
+    if (!T5EnsureGrids(bot, map))
+        return rest(T5::Rest::Grids);
     if (T4TakeSerialAsk(bot->GetGUIDLow()))
         return rest(T5::Rest::SerialAsk);
     turn.tier = tier;
@@ -4814,7 +4873,10 @@ void BotManager::UpdateBots(uint32_t diff)
     bool const runFirst = PoolRunBotsFirstOn();
     bool const t4On = ParallelInstanceTurnsOn();
     uint32_t const t4Mode = ParallelInstanceTurnsMode();
-    bool const t5On = ParallelWorldTurnsMode() != 0; // T5-W W1 (T5Audit.h)
+    uint32_t const t5Mode = ParallelWorldTurnsMode(); // T5-W (T5Audit.h)
+    bool const t5On = t5Mode != 0;
+    bool const t5Par = t5Mode == 2;
+    s_t5PreloadLeft = T5::kPreloadGridsPerPass;
     // T4.2: the loop's real-player list built here, on the world thread, so the phase's turns only read it.
     if (t4On || t5On)
         ai::WarmRealPlayerGuids();
@@ -4837,7 +4899,7 @@ void BotManager::UpdateBots(uint32_t diff)
             s_zoneWindow.tpNearFar = events.tpNearFar;
             TB_LOG_BASIC("TortoiseBots: %s", s_zoneWindow.Line().c_str());
         }
-        WorldTurnEventCounts() = WorldTurnEvents();
+        WorldTurnEventCounts().Reset();
         if (!s_zoneSampleMs)
             WorldBotKillCount().store(0, std::memory_order_relaxed);
         s_zoneWindow.StartSample();
@@ -5488,7 +5550,9 @@ void BotManager::UpdateBots(uint32_t diff)
     // around it (a far teleport, a group write, a bot added or removed by the turn: "(diff)" sites).
     // T5-W W1: a P1 or P2 world turn runs the same way under the observe-only flag (its tier and zone on the lines),
     // with the world diffs (a near teleport, a taxi, a grid or navmesh tile load in the turn) named by its last action.
-    auto runTurn = [&](DueTurn const& turn)
+    // inPool (W2, ParallelWorldTurns 2): a P1/P2 turn run in a world phase, under the real flag; any other world turn
+    // (the audit, or one the phase left to the serial loop) runs under the observe-only flag.
+    auto runTurn = [&](DueTurn const& turn, bool inPool = false)
     {
         bool const t4Turn = t4On && turn.t4Key;
         T5::Tier const t5Tier = static_cast<T5::Tier>(turn.t5Tier);
@@ -5546,12 +5610,10 @@ void BotManager::UpdateBots(uint32_t diff)
                     mapBefore->IsLoaded(gridPx[i], gridPy[i]);
             }
         }
-        T4::PhaseScope phase(inPhase, t5Turn); // observe-only for a world turn (W1)
+        T4::PhaseScope phase(inPhase, t5Turn && !inPool); // observe-only for a world turn off the pool (W1)
         updateOneBot(turn.guidLow);
         if (t4Turn)
-            ++s_t4Perf.turns;
-        else
-            ++s_t5Perf.served;
+            ++s_t4Perf.turns; // an atomic; a world turn's count is noteTurn's (world thread)
         ::Player* const after = sObjectAccessor.FindPlayerNotInWorld(guid);
         if (t5Turn && after && mapBefore)
         {
@@ -5615,8 +5677,9 @@ void BotManager::UpdateBots(uint32_t diff)
         if (removalsAfter != removals)
             T4::ReportUnsafe("bot removal queued in its turn (diff)");
     };
-    std::vector<char> t4Served;
-    if (t4On)
+    std::vector<char> t4Served; // the turns served this pass, when a phase serves turns out of queue order
+    bool const servedTrack = t4On || t5Par;
+    if (servedTrack)
         t4Served.assign(m_dueTurns.size(), 0);
     // A served turn's stats (BOTPERF, BOTINST, run-first), on the world thread: right after the turn, or after the
     // parallel phase for the turns it ran (T4.2).
@@ -5624,7 +5687,10 @@ void BotManager::UpdateBots(uint32_t diff)
     auto noteTurn = [&](DueTurn const& turn, uint32_t turnUs)
     {
         if (t5On && turn.t5Key && !(t4On && turn.t4Key))
+        {
             t5BatchUs[turn.t5Key] += turnUs;
+            ++s_t5Perf.served;
+        }
         uint32_t const lateMs = static_cast<uint32_t>(turnNowMs - turn.dueMs);
         if (TortoiseBots::HostPerf::On())
         {
@@ -5835,9 +5901,118 @@ void BotManager::UpdateBots(uint32_t diff)
                 budgetHit = true;
         }
     }
+    // T5-W W2 (ParallelWorldTurns 2): the P1 world batches (one per Map and zone), then the P2 batches (one per Map),
+    // each tier one parallel phase on the pool and this thread, after T4's dungeon phase. A batch keeps its turns' order;
+    // two P1 batches are different zones, each bot's reach inside its own (T5Classify); the two P2 batches are the two
+    // continents (separate Map objects). As in T4, a batch starts only while the pass is under budget, a bot with a
+    // teleport to acknowledge is left to the serial loop, and the stats are noted on the world thread after the phase,
+    // T5.0's world accounting (serveTurn's) included.
+    if (t5Par)
+        for (T5::Tier const tier : {T5::Tier::P1, T5::Tier::P2})
+        {
+            if (budgetHit)
+                break;
+            std::vector<std::vector<std::size_t>> batches;
+            {
+                std::unordered_map<uint64_t, std::size_t> batchOf;
+                for (std::size_t i = 0; i < m_dueTurns.size(); ++i)
+                {
+                    DueTurn const& due = m_dueTurns[i];
+                    if (t4Served[i] || (t4On && due.t4Key) || !due.t5Key || static_cast<T5::Tier>(due.t5Tier) != tier)
+                        continue;
+                    auto const found = batchOf.emplace(due.t5Key, batches.size());
+                    if (found.second)
+                        batches.emplace_back();
+                    batches[found.first->second].push_back(i);
+                }
+            }
+            if (batches.empty())
+                continue;
+            struct WorldPhaseTurn
+            {
+                std::size_t index;
+                uint32_t turnUs;
+                bool taxiBefore;
+            };
+            // T5.0's flag for the turn's events (WorldTurnPerfAdapter.h), off again on any exit (a turn may throw).
+            struct WorldTurnFlag
+            {
+                explicit WorldTurnFlag(bool on) { TortoiseBots::WorldTurnPerf::InWorldTurn() = on; }
+                ~WorldTurnFlag() { TortoiseBots::WorldTurnPerf::InWorldTurn() = false; }
+            };
+            T4::WorkerPool& pool = T4Pool();
+            unsigned const runners = pool.Runners();
+            std::vector<std::vector<WorldPhaseTurn>> phaseTurns(runners); // one slot per runner, written by it only
+            std::vector<uint64_t> busyUs(runners, 0);
+            uint64_t const phaseStartUs = nowUs();
+            uint64_t const phaseLockStartUs = T4::PhaseLockWaitUs().load(std::memory_order_relaxed);
+            std::size_t const ran = pool.Run(batches.size(),
+                [&](unsigned slot, std::size_t batch)
+                {
+                    uint64_t const batchStartUs = nowUs();
+                    for (std::size_t const index : batches[batch])
+                    {
+                        DueTurn const& due = m_dueTurns[index];
+                        auto const found = m_bots.find(due.guidLow);
+                        ::Player* const player = found == m_bots.end() ? nullptr :
+                            sObjectAccessor.FindPlayerNotInWorld(found->second.record.characterGuid);
+                        if (!player || player->IsBeingTeleported())
+                            continue;
+                        bool const taxiBefore = player->IsTaxiFlying();
+                        uint64_t const turnStartUs = nowUs();
+                        try
+                        {
+                            WorldTurnFlag const flag(due.worldKey != 0);
+                            runTurn(due, true);
+                        }
+                        catch (std::exception const& e)
+                        {
+                            // The pool finishes the started batches, joins, and rethrows this on the world thread.
+                            sLog.outError("TortoiseBots: T5 world turn threw on runner %u: bot %s (guid %u): %s", slot,
+                                player->GetName(), due.guidLow, e.what());
+                            throw;
+                        }
+                        catch (...)
+                        {
+                            sLog.outError("TortoiseBots: T5 world turn threw on runner %u: bot %s (guid %u): not a "
+                                "std::exception", slot, player->GetName(), due.guidLow);
+                            throw;
+                        }
+                        phaseTurns[slot].push_back({index, static_cast<uint32_t>(nowUs() - turnStartUs), taxiBefore});
+                    }
+                    busyUs[slot] += nowUs() - batchStartUs;
+                },
+                [&] { return !budgetActive || nowUs() - turnsStartUs < budgetUs; });
+            s_t5Perf.parWallUs += nowUs() - phaseStartUs;
+            s_t5Perf.parLockUs += T4::PhaseLockWaitUs().load(std::memory_order_relaxed) - phaseLockStartUs;
+            for (std::vector<WorldPhaseTurn> const& runnerTurns : phaseTurns)
+                for (WorldPhaseTurn const& turn : runnerTurns)
+                {
+                    DueTurn const& due = m_dueTurns[turn.index];
+                    t4Served[turn.index] = 1;
+                    if (due.worldKey)
+                    {
+                        auto const found = m_bots.find(due.guidLow);
+                        ::Player* const after = found == m_bots.end() ? nullptr :
+                            sObjectAccessor.FindPlayerNotInWorld(found->second.record.characterGuid);
+                        if (!turn.taxiBefore && after && after->IsTaxiFlying())
+                            ++s_zoneWindow.taxi;
+                        s_zoneWindow.AddTurn(due.guidLow, TortoiseBots::WorldTurnPerf::KeyMap(due.worldKey));
+                    }
+                    noteTurn(due, turn.turnUs);
+                    ++s_t5Perf.parTurns;
+                }
+            ++s_t5Perf.parPhases;
+            s_t5Perf.parBatches += ran;
+            s_t5Perf.parCut += batches.size() - ran;
+            for (uint64_t const us : busyUs)
+                s_t5Perf.parBusyUs += us;
+            if (ran < batches.size())
+                budgetHit = true;
+        }
     for (std::size_t i = 0; i < m_dueTurns.size() && !budgetHit; ++i)
     {
-        if (t4On && t4Served[i])
+        if (servedTrack && t4Served[i])
             continue;
         if (budgetActive && nowUs() - turnsStartUs >= budgetUs)
         {
@@ -5845,9 +6020,10 @@ void BotManager::UpdateBots(uint32_t diff)
             break;
         }
         serveTurn(m_dueTurns[i]);
+        if (servedTrack)
+            t4Served[i] = 1;
         if (!t4On)
             continue;
-        t4Served[i] = 1;
         // T4.0: the rest of this instance's due turns go now, as one batch (each still under the budget).
         uint64_t const key = m_dueTurns[i].t4Key;
         if (!key)
@@ -5959,7 +6135,9 @@ void BotManager::UpdateBots(uint32_t diff)
                     "p1BatchesPerPass=%.1f p2BatchesPerPass=%.1f maxBatch=%llu maxBatchPct=%.1f factor=%.2f factorBal=%.2f "
                     "runners=%u served=%llu maxBatchUs=%llu maxBatchMap=%u maxBatchZone=%u p3=[%s] wouldAsk=[%s] "
                     "reachP99=%u reachP999=%u reachMax=%.0f writes=%llu beyondR=%llu wouldPreloadGrids=%u "
-                    "reprobes=%llu probes=%llu probeUs=%llu R=%.0f auditUs=%llu unsafeSites=%u unsafeHits=%llu",
+                    "reprobes=%llu probes=%llu probeUs=%llu R=%.0f auditUs=%llu unsafeSites=%u unsafeHits=%llu "
+                    "mode=%u preloads=%llu preloadUs=%llu par=[phases=%llu batches=%llu cut=%llu turns=%llu wallUs=%llu "
+                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu]",
                     static_cast<unsigned long long>(p.passes), static_cast<unsigned long long>(total),
                     pct(p.sum.p1), pct(p.sum.p2), pct(p.sum.p3),
                     p.passes ? static_cast<double>(p.sum.p1Batches) / p.passes : 0.0,
@@ -5975,7 +6153,13 @@ void BotManager::UpdateBots(uint32_t diff)
                     static_cast<uint32_t>(s_t5WouldPreload.size()), static_cast<unsigned long long>(p.reprobes),
                     static_cast<unsigned long long>(p.probes), static_cast<unsigned long long>(p.probeUs),
                     ParallelWorldReach(), static_cast<unsigned long long>(s_t5AuditUs), unsafeSites,
-                    static_cast<unsigned long long>(unsafeHits));
+                    static_cast<unsigned long long>(unsafeHits), t5Mode, static_cast<unsigned long long>(p.preloads),
+                    static_cast<unsigned long long>(p.preloadUs), static_cast<unsigned long long>(p.parPhases),
+                    static_cast<unsigned long long>(p.parBatches), static_cast<unsigned long long>(p.parCut),
+                    static_cast<unsigned long long>(p.parTurns), static_cast<unsigned long long>(p.parWallUs),
+                    static_cast<unsigned long long>(p.parBusyUs),
+                    p.parWallUs ? static_cast<double>(p.parBusyUs) / static_cast<double>(p.parWallUs) : 0.0,
+                    static_cast<unsigned long long>(p.parLockUs));
             }
             s_t5Perf = T5Perf{};
             s_t5Perf.lineMs = lineNowMs ? lineNowMs : 1;
@@ -5989,9 +6173,9 @@ void BotManager::UpdateBots(uint32_t diff)
     // not reach are its tail. Their wait never shows in the served-turn
     // lateness above, so the longest of them is kept on its own.
     m_perfDueSum += m_dueTurns.size();
-    for (std::size_t i = t4On ? 0 : poolProcessed; i < m_dueTurns.size(); ++i)
+    for (std::size_t i = servedTrack ? 0 : poolProcessed; i < m_dueTurns.size(); ++i)
     {
-        if (t4On && t4Served[i])
+        if (servedTrack && t4Served[i])
             continue;
         DueTurn const& waiting = m_dueTurns[i];
         ++m_perfUnservedSum;

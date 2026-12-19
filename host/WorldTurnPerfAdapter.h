@@ -15,13 +15,22 @@
 
 namespace TortoiseBots {
 
-// The window's event counts, written by the hooks on the world thread; BotManager reads and resets them with the line.
+// The window's event counts, written by the hooks inside world bot turns; BotManager reads and resets them with the
+// line (world thread, outside the phase). T5-W W2 (race-hunt 11): atomics, as the turns run on several runners at
+// ParallelWorldTurns 2.
 struct WorldTurnEvents
 {
-    uint32_t addCreature = 0;
-    uint32_t addObject = 0;
-    uint32_t tpFar = 0;
-    uint32_t tpNearFar = 0;
+    std::atomic<uint32_t> addCreature{0};
+    std::atomic<uint32_t> addObject{0};
+    std::atomic<uint32_t> tpFar{0};
+    std::atomic<uint32_t> tpNearFar{0};
+    void Reset()
+    {
+        addCreature.store(0, std::memory_order_relaxed);
+        addObject.store(0, std::memory_order_relaxed);
+        tpFar.store(0, std::memory_order_relaxed);
+        tpNearFar.store(0, std::memory_order_relaxed);
+    }
 };
 
 inline WorldTurnEvents& WorldTurnEventCounts()

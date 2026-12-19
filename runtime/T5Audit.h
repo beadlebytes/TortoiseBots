@@ -36,6 +36,7 @@ enum class Rest : std::uint8_t
     Human,         // a real player in its group, or its master (T4's rule: MasterChangePending's humanInGroup, and an
                    // ungrouped master; named apart so the share of world turns it keeps serial shows)
     MasterPending, // a master change due in the turn (T4.2)
+    Grids,         // W2: an unloaded grid within 250 yd and no pre-load left this pass (kPreloadGridsPerPass)
     SerialAsk,     // a serial turn asked by its last turn (T4s S-b)
     GroupMaps,     // a group member on another Map object, or teleporting
     MasterMap,     // the master on another Map object
@@ -50,6 +51,7 @@ inline char const* RestName(Rest r)
         case Rest::LifeState: return "lifeState";
         case Rest::Commands: return "commands";
         case Rest::MayLeave: return "mayLeave";
+        case Rest::Grids: return "grids";
         case Rest::Human: return "human";
         case Rest::MasterPending: return "masterPending";
         case Rest::SerialAsk: return "serialAsk";
@@ -79,6 +81,11 @@ inline std::uint32_t KeyZone(std::uint64_t key) { return static_cast<std::uint32
 constexpr float kProbeMarginYd = 30.0f;
 constexpr float kCacheMoveYd = 30.0f;
 constexpr std::uint32_t kCacheMs = 60000;
+// W2 (race-hunt 1): object grids within this reach of a due P1/P2 bot are loaded before the phase (Map::LoadGrid on the
+// world thread), at most kPreloadGridsPerPass a pass; a bot whose grids are not all loaded then runs in P3. 250 yd
+// spans at most 2 x 2 grids (533 yd), and the bot's spot plus 8 points on that circle find every one of them.
+constexpr float kPreloadYd = 250.0f;
+constexpr std::uint32_t kPreloadGridsPerPass = 2;
 
 struct Interior
 {
