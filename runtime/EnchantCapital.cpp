@@ -145,6 +145,20 @@ TeleportWait WaitReason(Player* bot)
         InGroupWithRealPlayer(bot), bot->IsAlive(), bot->IsTaxiFlying());
 }
 
+// The spawn table scan runs once per capital, not per teleport (W-d: at startup, PrewarmInns).
+CapitalInn const& CapitalInnFor(bool alliance)
+{
+    static CapitalInn const allianceInn = FindCapitalInn(true);  // T4: read-only (magic static, prewarmed)
+    static CapitalInn const hordeInn = FindCapitalInn(false);    // T4: read-only (magic static, prewarmed)
+    return alliance ? allianceInn : hordeInn;
+}
+
+void PrewarmInns()
+{
+    CapitalInnFor(true);
+    CapitalInnFor(false);
+}
+
 bool TeleportToCapitalInn(Player* bot)
 {
     if (!bot)
@@ -153,10 +167,7 @@ bool TeleportToCapitalInn(Player* bot)
         return false;
 
     bool const alliance = bot->GetTeam() == ALLIANCE;
-    // The spawn table scan runs once per capital, not per teleport.
-    static CapitalInn const allianceInn = FindCapitalInn(true);
-    static CapitalInn const hordeInn = FindCapitalInn(false);
-    CapitalInn inn = alliance ? allianceInn : hordeInn;
+    CapitalInn inn = CapitalInnFor(alliance);
     if (!inn.found)
         inn = FallbackInn(alliance);
 

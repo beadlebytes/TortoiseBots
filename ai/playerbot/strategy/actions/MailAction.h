@@ -43,6 +43,8 @@ namespace ai
 
     private:
         static std::map<std::string, MailProcessor*> processors;
+    public:
+        static void PrewarmProcessors();
     };
 
 }

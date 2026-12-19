@@ -5,6 +5,7 @@
 #include "strategy/values/ItemUsageValue.h"
 #include <numeric>
 #include <iomanip>
+#include <mutex>
 #include <regex>
 #include <string_view>
 
@@ -39,7 +40,32 @@ static bool substrContainsInMap(const std::string& searchTerm, const std::map<st
     return false;
 }
 
+namespace
+{
+// W-d: a lookup that never inserts (operator[] on a miss would write the shared map from a reader).
+template<class Map>
+typename Map::mapped_type FindOr(Map const& map, typename Map::key_type const& key)
+{
+    auto const it = map.find(key);
+    return it != map.end() ? it->second : typename Map::mapped_type();
+}
+}
+
+// W-d (T5): the name maps are static and shared by every bot. They were filled again by every ChatHelper constructor
+// (each bot's AI), which rewrote them while other bots' turns read them. Now filled once (std::call_once; at startup
+// by ChatHelper::PrewarmStatics, else by the first constructor) and only read after; readers do not insert.
 ChatHelper::ChatHelper(PlayerbotAI* ai) : PlayerbotAIAware(ai)
+{
+    PrewarmStatics();
+}
+
+void ChatHelper::PrewarmStatics()
+{
+    static std::once_flag s_once;  // T4: read-only (filled once under call_once, then only read)
+    std::call_once(s_once, &ChatHelper::FillStatics);
+}
+
+void ChatHelper::FillStatics()
 {
     itemQualities["poor"] = ITEM_QUALITY_POOR;
     itemQualities["gray"] = ITEM_QUALITY_POOR;
@@ -721,7 +747,7 @@ std::string ChatHelper::formatFaction(uint32 factionId, Player* player)
 ChatMsg ChatHelper::parseChat(const std::string& text)
 {
     if (chats.find(text) != chats.end())
-        return chats[text];
+        return FindOr(chats, text);
 
     return CHAT_MSG_SYSTEM;
 }
@@ -861,7 +887,7 @@ uint32 ChatHelper::parseItemQuality(const std::string& text)
     if (itemQualities.find(text) == itemQualities.end())
         return MAX_ITEM_QUALITY;
 
-    return itemQualities[text];
+    return FindOr(itemQualities, text);
 }
 
 bool ChatHelper::parseItemClass(const std::string& text, uint32* itemClass, uint32* itemSubClass)
@@ -876,28 +902,28 @@ bool ChatHelper::parseItemClass(const std::string& text, uint32* itemClass, uint
     if (consumableSubClasses.find(text) != consumableSubClasses.end())
     {
         *itemClass = ITEM_CLASS_CONSUMABLE;
-        *itemSubClass = consumableSubClasses[text];
+        *itemSubClass = FindOr(consumableSubClasses, text);
         return true;
     }
 
     if (tradeSubClasses.find(text) != tradeSubClasses.end())
     {
         *itemClass = ITEM_CLASS_TRADE_GOODS;
-        *itemSubClass = tradeSubClasses[text];
+        *itemSubClass = FindOr(tradeSubClasses, text);
         return true;
     }
 
     if (projectileSubClasses.find(text) != projectileSubClasses.end())
     {
         *itemClass = ITEM_CLASS_PROJECTILE;
-        *itemSubClass = projectileSubClasses[text];
+        *itemSubClass = FindOr(projectileSubClasses, text);
         return true;
     }
 
     if (itemClasses.find(text) != itemClasses.end())
     {
-        *itemClass = itemClasses[text].first;
-        *itemSubClass = itemClasses[text].second;
+        *itemClass = FindOr(itemClasses, text).first;
+        *itemSubClass = FindOr(itemClasses, text).second;
         return true;
     }
 
@@ -907,7 +933,7 @@ bool ChatHelper::parseItemClass(const std::string& text, uint32* itemClass, uint
 uint32 ChatHelper::parseSlot(const std::string& text)
 {
     if (slots.find(text) != slots.end())
-        return slots[text];
+        return FindOr(slots, text);
 
     return EQUIPMENT_SLOT_END;
 }
@@ -957,7 +983,8 @@ std::string ChatHelper::formatRole(BotRoles role)
 
 std::string ChatHelper::specName(const Player* player)
 {
-    return specs[player->GetClass()][AiFactory::GetPlayerSpecTab(player)];
+    auto const cls = specs.find(player->GetClass());
+    return cls != specs.end() ? FindOr(cls->second, uint8(AiFactory::GetPlayerSpecTab(player))) : std::string();
 }
 
 std::string ChatHelper::formatClass(const Player* player, int spec)
@@ -965,7 +992,8 @@ std::string ChatHelper::formatClass(const Player* player, int spec)
     uint8 cls = player->GetClass();
 
     std::ostringstream out;
-    out << specs[cls][spec] << " (";
+    auto const specsOf = specs.find(cls);
+    out << (specsOf != specs.end() ? FindOr(specsOf->second, uint8(spec)) : std::string()) << " (";
 
     std::map<uint32, int32> tabs = AiFactory::GetPlayerSpecTabs(player);
     int c0 = (int)tabs[0];
@@ -976,7 +1004,7 @@ std::string ChatHelper::formatClass(const Player* player, int spec)
     out << (c1 ? "|h|cff00ff00" : "") << c1 << "|h|cffffffff/";
     out << (c2 ? "|h|cff00ff00" : "") << c2 << "|h|cffffffff";
 
-    out << ")|r " << classes[cls];
+    out << ")|r " << FindOr(classes, cls);
     return out.str();
 }
 
@@ -1050,7 +1078,7 @@ uint32 ChatHelper::parseClass(const std::string& text)
 
 std::string ChatHelper::formatClass(uint8 cls)
 {
-    return classes[cls];
+    return FindOr(classes, cls);
 }
 
 uint32 ChatHelper::parseRace(const std::string& text)
@@ -1071,7 +1099,7 @@ uint32 ChatHelper::parseRace(const std::string& text)
 
 std::string ChatHelper::formatRace(uint8 race)
 {
-    return races[race];
+    return FindOr(races, race);
 }
 
 std::string ChatHelper::formatFactionName(uint32 factionId)
@@ -1094,7 +1122,7 @@ std::string ChatHelper::formatFactionName(uint32 factionId)
 uint32 ChatHelper::parseSkillName(const std::string& text)
 {
     if (skills.find(text) != skills.end())
-        return skills[text];
+        return FindOr(skills, text);
 
     return SKILL_NONE;
 }

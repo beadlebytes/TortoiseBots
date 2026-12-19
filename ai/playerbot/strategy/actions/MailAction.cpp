@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <mutex>
 
 using namespace ai;
 
@@ -89,6 +90,19 @@ TortoiseBots::GuildOrders::RelistMail MakeRelistMailView(Mail* mail, MasterPlaye
 }
 
 std::map<std::string, MailProcessor*> MailAction::processors;
+
+// W-d: the processor map is static: filled once (startup prewarm, else the first "mail"), then only read.
+void MailAction::PrewarmProcessors()
+{
+    static std::once_flag s_once;  // T4: read-only (filled once under call_once, then only read)
+    std::call_once(s_once, []()
+    {
+        processors["?"] = &TellMailProcessor::instance;
+        processors["take"] = &TakeMailProcessor::instance;
+        processors["delete"] = &DeleteMailProcessor::instance;
+        processors["read"] = &ReadMailProcessor::instance;
+    });
+}
 
 class TellMailProcessor : public MailProcessor
 {
@@ -608,13 +622,7 @@ bool MailAction::Execute(Event& event)
         return false;
     }
 
-    if (processors.empty())
-    {
-        processors["?"] = &TellMailProcessor::instance;
-        processors["take"] = &TakeMailProcessor::instance;
-        processors["delete"] = &DeleteMailProcessor::instance;
-        processors["read"] = &ReadMailProcessor::instance;
-    }
+    PrewarmProcessors();
 
     std::string text = event.GetParam();
     if (text.empty())
@@ -626,7 +634,8 @@ bool MailAction::Execute(Event& event)
     std::vector<std::string> ss = split(text, ' ');
     std::string action = ss[0];
     std::string filter = ss.size() > 1 ? ss[1] : "";
-    MailProcessor* processor = processors[action];
+    auto const found = processors.find(action);  // W-d: a miss no longer inserts into the shared map
+    MailProcessor* processor = found != processors.end() ? found->second : nullptr;
     if (!processor)
     {
         std::ostringstream out; out << action << ": I don't know how to do that";

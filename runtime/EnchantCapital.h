@@ -38,6 +38,9 @@ CapitalInn FallbackInn(bool alliance);
 bool BotInCapital(Player* bot);
 TeleportWait WaitReason(Player* bot);
 bool TeleportToCapitalInn(Player* bot);
+// W-d: the capital inns' spawn-table scan, done at startup so no bot turn runs it (TeleportToCapitalInn's first call).
+CapitalInn const& CapitalInnFor(bool alliance);
+void PrewarmInns();
 // True while the bot is tied up for a Meet visit: in a dungeon, raid or
 // battleground, or grouped with a real player. The meet command and the
 // lifecycle action share it so the refusals cannot drift.

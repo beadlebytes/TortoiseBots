@@ -9,6 +9,8 @@
 #include "playerbot/DungeonPlanMgr.h"
 #include "playerbot/CampMgr.h"
 #include "playerbot/strategy/values/MountValues.h"
+#include "playerbot/strategy/actions/MailAction.h"
+#include "../../runtime/EnchantCapital.h"
 #include "../../runtime/BotNames.h"
 #include "../../runtime/HireLevelPolicy.h"
 #include "../../runtime/HireFeePolicy.h"
@@ -1617,6 +1619,11 @@ bool PlayerbotAIConfig::Initialize()
     ItemUsageValue::PopulateProfessionReagentIds();
     ItemUsageValue::PopulateSoldByVendorItemIds();
     ItemUsageValue::PopulateReagentItemIdsForCraftableItemIds();
+    // W-d (T5): world-path statics filled here, on the world thread at load, not lazily by the first bot turn.
+    ChatHelper::PrewarmStatics();
+    MailAction::PrewarmProcessors();
+    TortoiseBots::EnchantCapital::PrewarmInns();
+    sLog.outString("TortoiseBots: W-d prewarm: ChatHelper name maps, mail processors, capital inns filled at load");
 
     sRandomItemMgr.Init();
     sPlayerbotTextMgr.LoadBotTexts();

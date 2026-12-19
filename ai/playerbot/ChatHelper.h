@@ -28,6 +28,8 @@ namespace ai
     {
     public:
         ChatHelper(PlayerbotAI* ai);
+        // W-d: fills the static name maps once (startup prewarm; the constructor calls it too).
+        static void PrewarmStatics();
 
     public:
         static std::string formatMoney(uint32 copper);
@@ -119,6 +121,7 @@ namespace ai
         static void replaceSubstring(std::string& str, const std::string& oldStr, const std::string& newStr);
 
     private:
+        static void FillStatics();
         static std::map<std::string, uint32> consumableSubClasses;
         static std::map<std::string, uint32> tradeSubClasses;
         static std::map<std::string, uint32> itemQualities;
