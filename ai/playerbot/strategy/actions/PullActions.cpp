@@ -456,6 +456,8 @@ static void NoteReachRefused(PlayerbotAI* ai, PullStrategy* strategy, Unit* targ
 {
     Player* const bot = ai->GetBot();
     AiObjectContext* const context = ai->GetAiObjectContext();
+    // T4: read-only rule E: not read-only but locked; every read and write of `logged` is under `lock` (a leaf
+    // lock, refusal path only; std::mutex has a constexpr constructor, so no init lock, rule E2).
     static std::mutex lock;
     static std::unordered_map<uint64, uint64> logged; // puller guid -> the target last logged
     uint64 const puller = bot->GetObjectGuid().GetRawValue();
