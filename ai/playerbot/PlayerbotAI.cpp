@@ -1290,7 +1290,7 @@ void PlayerbotAI::C3EndTurn(bool combatAtStart, uint64 startUs)
         m_c3ReadyAtMs = 0;
         return;
     }
-    TortoiseBots::C3::NoteTurn(bot->getClass(), TortoiseBots::HostPerf::NowUs() - startUs, m_c3Thought);
+    TortoiseBots::C3::NoteTurn(bot->GetClass(), TortoiseBots::HostPerf::NowUs() - startUs, m_c3Thought);
 }
 
 // C3-0: a GCD or cast-time spell started in combat. The gap since the bot could act again is counted, and the next
@@ -1305,7 +1305,7 @@ void PlayerbotAI::C3NoteCast(SpellEntry const* spellInfo, uint32 castDurationMs)
     uint32 const nowMs = WorldTimer::getMSTime();
     int64_t const gap = TortoiseBots::C3::GapMs(m_c3ReadyAtMs, nowMs);
     if (gap >= 0)
-        TortoiseBots::C3::NoteGap(bot->getClass(), static_cast<uint32>(gap));
+        TortoiseBots::C3::NoteGap(bot->GetClass(), static_cast<uint32>(gap));
     uint32 const gcdMs = onGcd ? spellGcdDurationMs_ : 0;
     uint32 const busyMs = std::max(gcdMs, castDurationMs);
     m_c3ReadyAtMs = (nowMs + busyMs) ? nowMs + busyMs : 1;
