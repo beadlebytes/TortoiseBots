@@ -230,7 +230,7 @@ namespace ai
         char lastOutcomeName[24] = {0};
         char lastOutcomeResult = '-';
         uint32 lastOutcomeCastFail = 0;
-        void NoteOutcome(Action* action, char result);
+        void NoteOutcome(Action* action, char result, bool zeroed = false);
         ActionExecutionListeners actionExecutionListeners;
         BotState state;
         Action* lastExecutedAction;

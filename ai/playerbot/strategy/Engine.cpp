@@ -186,11 +186,15 @@ void Engine::RecordFailure(Action* action, Event& event, ActionResult result)
     }
 }
 
-void Engine::NoteOutcome(Action* action, char result)
+void Engine::NoteOutcome(Action* action, char result, bool zeroed)
 {
     if (!action)
         return;
     std::string const& name = action->getName();
+    // H-mover diag (UnstuckTrip row): the watched movers' outcomes.
+    int const watched = TortoiseBots::WatchedAction(name);
+    if (watched >= 0)
+        ai->NoteMoverOutcome(static_cast<std::uint32_t>(watched), TortoiseBots::OutcomeOfLetter(result, zeroed));
     std::strncpy(lastOutcomeName, name.c_str(), sizeof(lastOutcomeName) - 1);
     lastOutcomeName[sizeof(lastOutcomeName) - 1] = '\0';
     lastOutcomeResult = result;
@@ -686,7 +690,7 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
                             }
                         }
                         LogAction("A:%s - IMPOSSIBLE src=%s base=%.3f eff=%.3f", action->getName().c_str(), event.getSource().c_str(), oldRelevance, relevance);
-                        NoteOutcome(action, 'I');
+                        NoteOutcome(action, 'I', isPossible);
                         // A possible action that got here had its relevance zeroed by a multiplier.
                         actionExecutionListeners.Outcome(action, isPossible ? ActionOutcome::Vetoed : ActionOutcome::Impossible, event, oldRelevance, relevance);
                         botdiag::CountAction(ai->GetBot() ? ai->GetBot()->GetClass() : 0, action->getName().c_str(), false);
@@ -754,6 +758,20 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
 
     if (!actionExecuted)
         LogAction("no actions executed");
+    else
+    {
+        // H-mover diag (UnstuckTrip row): a watched mover still queued lost this turn to the action that executed.
+        bool seen[TortoiseBots::kWatchedActions] = {};
+        queue.ForEachName([&seen](std::string const& name)
+        {
+            int const watched = TortoiseBots::WatchedAction(name);
+            if (watched >= 0)
+                seen[watched] = true;
+        });
+        for (std::uint32_t a = 0; a < TortoiseBots::kWatchedActions; ++a)
+            if (seen[a])
+                ai->NoteMoverOutcome(a, TortoiseBots::RO_PREEMPTED);
+    }
 
     queue.RemoveExpired();
 

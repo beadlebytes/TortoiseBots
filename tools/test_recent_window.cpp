@@ -80,6 +80,31 @@ int main()
         w.Moved(3, 0, 3.0f, 4.0f, path, net);
         CHECK(Near(net, 5.0f));
     }
+    {
+        // H-mover diag: the watched names, the engine letters, and the 15-minute outcome counts.
+        using namespace TortoiseBots;
+        CHECK(WatchedAction("move to travel target") == 0);
+        CHECK(WatchedAction("choose travel target") == 1);
+        CHECK(WatchedAction("attack anything") == 2);
+        CHECK(WatchedAction("add all loot") == -1 && WatchedAction("") == -1 && WatchedAction("move to loot") == -1);
+        CHECK(OutcomeOfLetter('O', false) == RO_EXECUTED && OutcomeOfLetter('F', false) == RO_FAILED);
+        CHECK(OutcomeOfLetter('I', false) == RO_IMPOSSIBLE && OutcomeOfLetter('I', true) == RO_VETOED);
+        CHECK(OutcomeOfLetter('V', false) == RO_VETOED && OutcomeOfLetter('U', false) == RO_USELESS);
+        CHECK(OutcomeOfLetter('P', false) == RO_PREREQ && OutcomeOfLetter('X', false) == RO_COUNT);
+        RecentOutcomes o;
+        o.Note(200, 0, RO_EXECUTED);
+        o.Note(200, 0, RO_PREEMPTED);
+        o.Note(205, 0, RO_PREEMPTED);
+        o.Note(205, 2, RO_IMPOSSIBLE);
+        o.Note(205, 3, RO_EXECUTED);  // not a watched action: ignored
+        o.Note(205, 1, RO_COUNT);     // not an outcome: ignored
+        CHECK(o.Sum(205, 0, RO_PREEMPTED) == 2 && o.Sum(205, 0, RO_EXECUTED) == 1);
+        CHECK(o.Sum(205, 2, RO_IMPOSSIBLE) == 1 && o.Sum(205, 1, RO_EXECUTED) == 0);
+        CHECK(o.Format(205) == "move=x1/f0/i0/v0/u0/p0/q2 choose=x0/f0/i0/v0/u0/p0/q0 attack=x0/f0/i1/v0/u0/p0/q0");
+        CHECK(o.Sum(215, 0, RO_PREEMPTED) == 1); // minute 200 has left the window
+        o.Note(215, 0, RO_FAILED);               // minute 215 reuses minute 200's slot, cleared first
+        CHECK(o.Sum(215, 0, RO_EXECUTED) == 0 && o.Sum(215, 0, RO_FAILED) == 1 && o.Sum(215, 0, RO_PREEMPTED) == 1);
+    }
     std::printf("test_recent_window: %d checks passed\n", checks);
     return 0;
 }

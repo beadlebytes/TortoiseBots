@@ -115,6 +115,13 @@ void Queue::RemoveExpired()
     }
 }
 
+void Queue::ForEachName(std::function<void(std::string const&)> const& f) const
+{
+    for (ActionBasket* basket : actions)
+        if (ActionNode* node = basket ? basket->getAction() : nullptr)
+            f(node->getName());
+}
+
 void Queue::Snapshot(std::vector<PendingAction>& out, size_t limit)
 {
     out.clear();

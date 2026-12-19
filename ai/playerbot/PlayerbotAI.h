@@ -1284,6 +1284,7 @@ protected:
     // LOD band (Cadence::Band), set by BotManager's pool pass on the world thread before the turns; 3 = unknown.
     uint8 m_cadBand = 3;
     TortoiseBots::RecentWindow m_recentTurns;
+    TortoiseBots::RecentOutcomes m_recentOutcomes; // H-mover diag: the watched movers' outcomes
     Action* m_lastActions[3] = {};
     uint8 m_lastActionAt = 0;
     uint32 m_cadTiersReadMs = 0;
@@ -1309,6 +1310,13 @@ public:
     }
     // "newest>older>oldest", "-" for none.
     std::string LastActionNames() const;
+    // H-mover diag (UnstuckTrip row): the outcomes of "move to travel target", "choose travel target" and "attack
+    // anything" over the last 15 minutes (Engine notes them; this bot's own turn only).
+    TortoiseBots::RecentOutcomes const& RecentMoverOutcomes() const { return m_recentOutcomes; }
+    void NoteMoverOutcome(std::uint32_t action, TortoiseBots::RecentOutcome outcome)
+    {
+        m_recentOutcomes.Note(static_cast<std::uint32_t>(time(0) / 60), action, outcome);
+    }
 protected:
     void CadenceWake(uint8 reason);
     void CadenceEvents(bool isCasting);

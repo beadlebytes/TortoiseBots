@@ -2,6 +2,7 @@
 #include "ActionBasket.h"
 
 #include <cstddef>
+#include <functional>
 #include <list>
 #include <string>
 #include <vector>
@@ -30,6 +31,8 @@ public:
     // The highest-relevance baskets left in the queue, at most `limit`, for the
     // why trace: these were triggered but a more relevant action ran first.
     void Snapshot(std::vector<PendingAction>& out, size_t limit);
+    // Each queued action's name, in queue order (read only; the H-mover diag).
+    void ForEachName(std::function<void(std::string const&)> const& f) const;
 private:
 	std::list<ActionBasket*> actions;
 };

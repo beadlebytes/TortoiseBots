@@ -8,6 +8,7 @@
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/policy/combat/CombatStuckPolicy.h"
 #include "playerbot/TravelMgr.h"
+#include "playerbot/LootObjectStack.h"
 #include "runtime/BotManager.h"
 #include "runtime/CommandedGroupQuery.h"
 
@@ -337,13 +338,46 @@ bool UnstuckAction::Execute(Event& event)
         float path15 = -1.0f, net15 = -1.0f;
         ai->RecentTurns().Moved(nowMin, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), path15, net15);
         char diag[160];
-        snprintf(diag, sizeof(diag), "turns15=%u passive=%d active=%d area=%u level=%u path15=%.0f net15=%.0f last=",
+        snprintf(diag, sizeof(diag), "turns15=%u passive=%d active=%d area=%u level=%u path15=%.0f net15=%.0f ",
             ai->RecentTurns().Turns(nowMin),
             ai->HasStrategy("passive", BotState::BOT_STATE_NON_COMBAT) ? 1 : 0,
             ai->AllowActivity(ALL_ACTIVITY) ? 1 : 0, bot->GetAreaId(), uint32(bot->GetLevel()), path15, net15);
+        // H-mover diag (R145 split): the travel target's state and distance, the loot that holds the travel mover
+        // (stack entries within lootDistance; hold = the nearest is lootable, the mover's stand-down), and the
+        // watched movers' 15-minute outcomes. Inserted before last= (its names hold spaces, so it stays last).
+        char const* travelState = "none";
+        float travelDist = -1.0f;
+        if (TravelTarget* const travel = AI_VALUE(TravelTarget*, "travel target"))
+        {
+            switch (travel->GetStatus())
+            {
+                case TravelStatus::TRAVEL_STATUS_NONE: travelState = "none"; break;
+                case TravelStatus::TRAVEL_STATUS_PREPARE: travelState = "prepare"; break;
+                case TravelStatus::TRAVEL_STATUS_READY: travelState = "ready"; break;
+                case TravelStatus::TRAVEL_STATUS_TRAVEL: travelState = "traveling"; break;
+                case TravelStatus::TRAVEL_STATUS_WORK: travelState = "work"; break;
+                case TravelStatus::TRAVEL_STATUS_COOLDOWN: travelState = "cooldown"; break;
+                case TravelStatus::TRAVEL_STATUS_EXPIRED: travelState = "expired"; break;
+                default: travelState = "?"; break;
+            }
+            if (travel->GetStatus() != TravelStatus::TRAVEL_STATUS_NONE && travel->getPosition() &&
+                travel->getPosition()->getMapId() == bot->GetMapId())
+                travelDist = travel->Distance(bot);
+        }
+        uint32 lootNear = 0;
+        bool lootHold = false;
+        if (LootObjectStack* const loot = AI_VALUE(LootObjectStack*, "available loot"))
+        {
+            std::vector<LootObject> nearLoot = loot->OrderByDistance(sPlayerbotAIConfig.lootDistance);
+            lootNear = static_cast<uint32>(nearLoot.size());
+            lootHold = !nearLoot.empty() && nearLoot.front().IsLootPossible(bot);
+        }
+        char mover[96];
+        snprintf(mover, sizeof(mover), "travel=%s:%.0f loot=%u hold=%d ", travelState, travelDist, lootNear, lootHold ? 1 : 0);
+        std::string const outcomes = ai->RecentMoverOutcomes().Format(nowMin);
         sPlayerbotAIConfig.logEvent(ai, "UnstuckTrip", source, std::to_string(repeats),
             std::string("band=") + ai->CadenceBandName(), // LOD A/B: far stuck trips per bot-hour (planner)
-            std::string(diag) + ai->LastActionNames());
+            std::string(diag) + mover + outcomes + " last=" + ai->LastActionNames());
         SET_AI_VALUE2(WorldPosition, "custom position", "unstuck trip anchor", WorldPosition(bot));
         SET_AI_VALUE2(time_t, "manual time", "unstuck trip logged at", time(0));
         repeats = 0;
