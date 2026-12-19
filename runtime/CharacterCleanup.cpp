@@ -1,6 +1,7 @@
 #include "BotGearService.h"
 #include "CharacterCleanup.h"
 #include "AhBotSellerAccount.h"
+#include "OwnerCache.h"
 
 #include "../host/ModuleLog.h"
 
@@ -245,6 +246,7 @@ void DeleteCharacterEverywhere(uint32 guidLow, uint32 accountId)
     CharacterDatabase.DirectPExecute("DELETE FROM `ai_playerbot_db_store` WHERE `guid` = '%u'", guidLow);
     CharacterDatabase.DirectPExecute("DELETE FROM `ai_playerbot_custom_strategy` WHERE `owner` = '%u'", guidLow);
     CharacterDatabase.DirectPExecute("DELETE FROM `tortoise_bots_owned_character` WHERE `character_guid` = '%u'", guidLow);
+    OwnerCache::Forget(guidLow);
     CharacterDatabase.DirectPExecute("DELETE FROM `tortoise_bots_armory_stats` WHERE `guid` = '%u'", guidLow);
     CharacterDatabase.DirectPExecute("DELETE FROM `tortoise_bots_hire` WHERE `character_guid` = '%u'", guidLow);
     CharacterDatabase.DirectPExecute("DELETE FROM `tortoise_bots_claimed` WHERE `bot_guid` = '%u'", guidLow);

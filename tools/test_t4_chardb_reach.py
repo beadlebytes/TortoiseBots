@@ -32,12 +32,7 @@ GENERIC = {"Load", "Update", "Execute", "Initialize", "Init", "Get", "Set", "Fin
            "isPossible", "Instance", "size", "empty", "find", "insert", "erase", "push_back", "c_str", "str"}
 
 # A sink a turn reaches, with its ruling. Key: "path:QualifiedName" of the sink.
-KNOWN_REACHED = {
-    # The bot's owner check reads tortoise_bots_owned_character when the BotRecord does not settle it: from a turn
-    # through the queued command's auth re-check (PlayerbotAI.cpp, S1) and trade/guild actions (IsBotOwnerOrGm).
-    # Open: needs a cache warmed off the phase or a serial-turn request (wow fable, 2026-12-18).
-    "runtime/BotManager.cpp:BotManager::GetOwnedCharacter": "open: owner check from a turn (IsBotOwnerOrGm)",
-}
+KNOWN_REACHED = {}  # BotManager::GetOwnedCharacter: answered from the owner cache in the phase (OwnerCache.h)
 
 # Functions under ai/ that never run in a bot turn (load time, a config reload): the walk goes on through them to
 # their own callers instead of counting them as a turn. Key: "path:QualifiedName", value: why.
