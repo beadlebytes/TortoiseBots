@@ -2,14 +2,15 @@
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
+#include "ItemCountValue.h"
 
 namespace ai
 {
-    class ItemForSpellValue : public CalculatedValue<Item*>, public Qualified
+    class ItemForSpellValue : public ItemCalculatedValue<Item*>, public Qualified
 	{
 	public:
-        ItemForSpellValue(PlayerbotAI* ai, std::string name = "item for spell") : CalculatedValue<Item*>(ai, name), Qualified() {}
-        virtual Item* Calculate() override;
+        ItemForSpellValue(PlayerbotAI* ai, std::string name = "item for spell") : ItemCalculatedValue<Item*>(ai, name), Qualified() {}
+        virtual Item* CalculateItems() override;
 
     private:
         Item* GetItemFitsToSpellRequirements(Item* itemForSpell, SpellEntry const* spellInfo);

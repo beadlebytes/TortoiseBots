@@ -3644,7 +3644,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
         bool const boundToHirer = !hirerGuid.IsEmpty() && masterGuid == hirerGuid &&
             record && record->masterGuid == hirerGuid;
         if (TortoiseBots::HireRestoresHirer(hired, boundToHirer, master != nullptr, hirer && hirer->IsInWorld()))
-            master = hirer;
+            SetMaster(hirer); // T4r: masterGuid with the pointer
     }
 
     //Remove bot masters not in our group.
@@ -3661,7 +3661,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
                 sLog.outError("TortoiseBots: durable master transition failed for %s; retaining the existing ownership state",
                     bot->GetName());
             else
-                master = replacementMaster;
+                SetMaster(replacementMaster); // T4r: masterGuid with the pointer
         }
         else
         {
@@ -3755,7 +3755,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
 
             if (masterChanged)
             {
-                master = newMaster;
+                SetMaster(newMaster); // T4r: masterGuid with the pointer
                 // Bot members were skipped above, so a changed master here is a
                 // real player taking ownership: halt autonomous loops now. Full
                 // reset purges travel/grind targets; StopMoving cancels the
