@@ -37,19 +37,40 @@
 #include "Maps/MoveMap.h"
 #include "strategy/values/HazardsValue.h"
 #include "Timer.h"
+#include "runtime/T5Audit.h"
+#include <chrono>
 
 namespace
 {
-// T5-W W2 (race-hunt 7): a route search (GetRoute and the paths it builds) writes the node graph's caches: buildPath's
-// paths[node], getPathTo's operator[], hasRouteTo's routes. Callers held m_nMapMtx shared only, which let two
-// runners of the parallel bot phase write them at once. In the phase a route search now holds the phase lock
-// (T4_SERIAL, outermost, taken before m_nMapMtx), so runners search one at a time; off the phase nothing changes.
-// The depth marks a buildPath reached from such a search, which needs no "T5 unsafe" line.
+// T5-W W2 (race-hunt 7): a route search (getRoute, getNodeRoute and the paths they build) writes the node graph's
+// caches: buildPath's paths[node], getPathTo's operator[], hasRouteTo's routes. Callers held m_nMapMtx shared at most
+// (the travel-target checks none), which let two runners of the parallel bot phase write them at once. In the phase
+// every route search entry point (the getRoute overloads, getNodeRoute, getFullPathPlan's blocks) and manageNodes hold
+// the phase lock (T4_SERIAL, outermost, taken before m_nMapMtx), so runners search one at a time; off the phase nothing
+// changes. The depth marks a buildPath reached from such a search, which needs no "T5 unsafe" line; the outermost
+// scope in a phase times the hold (T5::RouteHolds, BOTPERF t5).
 thread_local int t_routeSearch = 0;
+thread_local uint64_t t_routeSearchStartUs = 0;
+uint64_t RouteNowUs()
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 struct RouteSearchScope
 {
-    RouteSearchScope() { ++t_routeSearch; }
-    ~RouteSearchScope() { --t_routeSearch; }
+    RouteSearchScope()
+    {
+        if (!t_routeSearch++ && TortoiseBots::T4::InParallelBotPhase())
+            t_routeSearchStartUs = RouteNowUs();
+    }
+    ~RouteSearchScope()
+    {
+        if (!--t_routeSearch && t_routeSearchStartUs)
+        {
+            TortoiseBots::T5::RouteHolds().Add(RouteNowUs() - t_routeSearchStartUs);
+            t_routeSearchStartUs = 0;
+        }
+    }
     RouteSearchScope(RouteSearchScope const&) = delete;
     RouteSearchScope& operator=(RouteSearchScope const&) = delete;
 };
@@ -2011,6 +2032,8 @@ TravelNode* TravelNodeMap::getNode(WorldPosition pos, std::vector<WorldPosition>
 
 TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Unit* unit, std::unordered_set<TravelNode*>* reached)
 {
+    T4_SERIAL(); // T5-W W2: in the parallel phase, one route search at a time (RouteSearchScope)
+    RouteSearchScope routeSearch;
     static uint16_t profSlot = 0;
     ai::turnprof::SectionScope profSection(profSlot, "route node search");
     // Turn profile: how a node search ends (empty scopes, only the call counts mean anything).
@@ -2535,6 +2558,8 @@ bool StartWalkReaches(WorldPosition const& startPos, TravelNode* startNode, Unit
 TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit,
     bool checkStartWalk, StartWalkStats* startWalkStats, uint32 startWalkBudget)
 {
+    T4_SERIAL(); // T5-W W2: in the parallel phase, one route search at a time (RouteSearchScope)
+    RouteSearchScope routeSearch;
     if (m_nodes.empty())
         return TravelNodeRoute();
 
@@ -2688,6 +2713,8 @@ bool RouteEndInAirSkipOn()
 
 TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition endPos, std::vector<WorldPosition>& startPath, std::vector<WorldPosition>& endPath, Unit* unit)
 {
+    T4_SERIAL(); // T5-W W2: in the parallel phase, one route search at a time (RouteSearchScope)
+    RouteSearchScope routeSearch;
     if (m_nodes.empty())
         return TravelNodeRoute();
 
@@ -3451,6 +3478,11 @@ TravelNode* TravelNodeMap::addRandomExtNode(TravelNode* startNode)
 
 void TravelNodeMap::manageNodes(Unit* bot, bool mapFull)
 {
+    // T5-W W2 (coder 2's review): a graph mutator (crops, adds and deletes nodes under m_nMapMtx unique) reached from a
+    // turn (CheckValuesAction, the "map" strategies): the phase lock first, so the lock order stays phase -> m_nMapMtx
+    // and no runner reads a node it deletes.
+    T4_SERIAL();
+    RouteSearchScope routeSearch;
     bool rePrint = false;
 
     if (!bot->IsInWorld())

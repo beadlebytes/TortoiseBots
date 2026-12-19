@@ -2975,6 +2975,9 @@ bool RandomItemMgr::IsRaidQuest(Quest const* quest)
 
 TortoiseBots::QuestPredecessors const& RandomItemMgr::GetQuestPredecessors()
 {
+    // T5-W W2 (coder 2's review): a lazy index, its flag set before it is filled; reached only through IsRaidQuest /
+    // IsRaidQuestItem, which have no caller outside this file and none from a turn today. A turn caller needs
+    // T4_SERIAL() here (and in both callers) first.
     // Quest templates never change after load, so the chain links are indexed once.
     if (!questPredecessorsIndexed)
     {

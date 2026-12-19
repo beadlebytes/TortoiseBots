@@ -1202,19 +1202,21 @@ protected:
     BotState currentState;
     ChatHelper chatHelper;
     std::queue<ChatCommandHolder> chatCommands;
-    // T5-W W2 (race-hunt 3): a leaf lock on chatCommands, held only for one push, front or pop (never across a
-    // command's run), so another bot's turn on another runner may queue into it. Only this bot's turn pops.
+    // T5-W W2 (race-hunt 3): a leaf lock on chatCommands, held only for one push or take (never across a command's
+    // run), so another bot's turn on another runner may queue into it, or drop its movement orders. Only this bot's
+    // turn takes. A take is front and pop at once (coder 2's review: separate ones let a DropQueuedMovementOrders in
+    // between make the pop remove the next command).
     mutable std::mutex chatCommandsMtx;
     void PushChatCommand(ChatCommandHolder const& holder) { std::lock_guard<std::mutex> lock(chatCommandsMtx); chatCommands.push(holder); }
-    bool FrontChatCommand(ChatCommandHolder& out) const
+    bool TakeChatCommand(ChatCommandHolder& out)
     {
         std::lock_guard<std::mutex> lock(chatCommandsMtx);
         if (chatCommands.empty())
             return false;
         out = chatCommands.front();
+        chatCommands.pop();
         return true;
     }
-    void PopChatCommand() { std::lock_guard<std::mutex> lock(chatCommandsMtx); chatCommands.pop(); }
     PacketHandlingHelper botOutgoingPacketHandlers;
     PacketHandlingHelper masterIncomingPacketHandlers;
     PacketHandlingHelper masterOutgoingPacketHandlers;

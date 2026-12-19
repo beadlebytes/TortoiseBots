@@ -6187,7 +6187,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     "reachP99=%u reachP999=%u reachMax=%.0f writes=%llu beyondR=%llu wouldPreloadGrids=%u "
                     "reprobes=%llu probes=%llu probeUs=%llu R=%.0f auditUs=%llu unsafeSites=%u unsafeHits=%llu "
                     "mode=%u preloads=%llu preloadUs=%llu par=[phases=%llu batches=%llu cut=%llu turns=%llu wallUs=%llu "
-                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu]",
+                    "busyUs=%llu busyPerWall=%.2f lockUs=%llu] routeSearches=%llu routeHoldUs=%llu routeHoldMaxUs=%llu",
                     static_cast<unsigned long long>(p.passes), static_cast<unsigned long long>(total),
                     pct(p.sum.p1), pct(p.sum.p2), pct(p.sum.p3),
                     p.passes ? static_cast<double>(p.sum.p1Batches) / p.passes : 0.0,
@@ -6209,7 +6209,10 @@ void BotManager::UpdateBots(uint32_t diff)
                     static_cast<unsigned long long>(p.parTurns), static_cast<unsigned long long>(p.parWallUs),
                     static_cast<unsigned long long>(p.parBusyUs),
                     p.parWallUs ? static_cast<double>(p.parBusyUs) / static_cast<double>(p.parWallUs) : 0.0,
-                    static_cast<unsigned long long>(p.parLockUs));
+                    static_cast<unsigned long long>(p.parLockUs),
+                    static_cast<unsigned long long>(T5::RouteHolds().searches.exchange(0, std::memory_order_relaxed)),
+                    static_cast<unsigned long long>(T5::RouteHolds().us.exchange(0, std::memory_order_relaxed)),
+                    static_cast<unsigned long long>(T5::RouteHolds().maxUs.exchange(0, std::memory_order_relaxed)));
             }
             s_t5Perf = T5Perf{};
             s_t5Perf.lineMs = lineNowMs ? lineNowMs : 1;

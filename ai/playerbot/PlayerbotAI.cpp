@@ -2833,13 +2833,12 @@ void PlayerbotAI::HandleCommands()
     ExternalEventHelper helper(aiObjectContext);
     std::list<ChatCommandHolder> delayed;
     ChatCommandHolder holder("");
-    while (FrontChatCommand(holder))
+    while (TakeChatCommand(holder)) // taken off the queue here: every branch below drops or keeps it
     {
         time_t checkTime = holder.GetTime();
         if (checkTime && time(0) < checkTime)
         {
             delayed.push_back(holder);
-            PopChatCommand();
             continue;
         }
 
@@ -2849,7 +2848,6 @@ void PlayerbotAI::HandleCommands()
         {
             // Its sender logged out before it ran: dropped, never run with a dangling or missing requester.
             NoteSenderGone("chat command", command);
-            PopChatCommand();
             continue;
         }
         // S1: the command's own tier, checked again as it runs, for its sender looked up again (HandleCommand checked
@@ -2871,12 +2869,10 @@ void PlayerbotAI::HandleCommands()
                 {
                     holder.MarkOwnerDeferred();
                     delayed.push_back(holder);
-                    PopChatCommand();
                     continue;
                 }
                 sLog.outString("TortoiseBots: chat command refused: %s (%s: \"%s\" from %s) (owner unknown)",
                     QA::TierName(static_cast<uint8>(tier)), bot->GetName(), command.c_str(), owner->GetName());
-                PopChatCommand();
                 continue;
             }
             if (QA::NeedsAuth(facts))
@@ -2885,7 +2881,6 @@ void PlayerbotAI::HandleCommands()
             {
                 sLog.outString("TortoiseBots: chat command refused: %s (%s: \"%s\" from %s)",
                     QA::TierName(static_cast<uint8>(tier)), bot->GetName(), command.c_str(), owner->GetName());
-                PopChatCommand();
                 continue;
             }
         }
@@ -2896,7 +2891,6 @@ void PlayerbotAI::HandleCommands()
             //helper.ParseChatCommand("help");
         }
 
-        PopChatCommand();
     }
 
     for (std::list<ChatCommandHolder>::iterator i = delayed.begin(); i != delayed.end(); ++i)

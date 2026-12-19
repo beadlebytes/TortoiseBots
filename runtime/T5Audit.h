@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 // T5-W W1, the world turns' audit (planner, "Bot module - T5 parallel world bot turns", section T5-W). No change in
 // behaviour: with AiPlayerbot.ParallelWorldTurns = 1 every due world bot (a continent, not a dungeon) is put in a tier
 // each pass, and the turns of tiers P1 and P2 run as before, on the world thread, in queue order, under the phase flag
@@ -192,6 +194,30 @@ void NoteTurnWrite(char const* kind, std::uint32_t mapId, float x, float y);
 // the action fails now and runs again there). In the audit they are counted (wouldAsk) and go ahead. Another player's
 // teleport from a world turn is reported, not refused. Off a world turn: true.
 bool AllowTeleport(::Player* player, std::uint32_t mapId, float x, float y);
+
+// W2 (race-hunt 7, coder 2's review): a route search in a parallel phase holds the phase lock (TravelNode.cpp
+// RouteSearchScope); these sum how long, for BOTPERF t5 (routeSearches=, routeHoldUs=, routeHoldMaxUs=), so the analyst
+// sees whether route searches become the serialiser. Written by the runners, read and reset by the line.
+struct RouteHold
+{
+    std::atomic<std::uint64_t> searches{0};
+    std::atomic<std::uint64_t> us{0};
+    std::atomic<std::uint64_t> maxUs{0};
+    void Add(std::uint64_t held)
+    {
+        searches.fetch_add(1, std::memory_order_relaxed);
+        us.fetch_add(held, std::memory_order_relaxed);
+        std::uint64_t seen = maxUs.load(std::memory_order_relaxed);
+        while (held > seen && !maxUs.compare_exchange_weak(seen, held, std::memory_order_relaxed))
+        {
+        }
+    }
+};
+inline RouteHold& RouteHolds()
+{
+    static RouteHold holds;
+    return holds;
+}
 bool AllowTaxi(::Player* player);
 
 } // namespace T5
