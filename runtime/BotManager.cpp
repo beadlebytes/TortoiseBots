@@ -33,6 +33,7 @@
 #include "NearPerf.h"
 #include "PopulationCensus.h"
 #include "PopulationDirector.h"
+#include "TestAnchor.h"
 #include "../ai/playerbot/TravelNode.h"
 #include "Cadence.h"
 #include "HostPerf.h"
@@ -117,6 +118,24 @@ void SetPlayerCellSleep(uint32 guidLow, bool asleep);
 namespace TortoiseBots {
 // host/BotHostAdapter.cpp: the calling thread's name for a minidump (SetThreadDescription); its thread id.
 uint32_t NameThreadForDumps(const char* name);
+
+// TestAnchor.h: AiPlayerbot.TestAnchor, read once.
+TestAnchor::Spot const& TestAnchor::Get()
+{
+    static TestAnchor::Spot const spot = []()  // T4: read-only (magic static)
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TestAnchor"))
+            if (entry.first == "AiPlayerbot.TestAnchor")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.TestAnchor", "");
+        TestAnchor::Spot const read = TestAnchor::Parse(value);
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TestAnchor: %s", read.on ? value.c_str() : "off");
+        return read;
+    }();
+    return spot;
+}
 
 namespace {
 // AiPlayerbot.PoolRunBotsFirst (default 0): bots bound to an active dungeon run
@@ -379,6 +398,24 @@ uint32_t LivingCensusLogMinutes()
         return read;
     }();
     return minutes;
+}
+// The test anchor's zone (TestAnchor.h), read from its position on the first pass (world thread); 0 = not yet.
+uint32_t s_anchorZone = 0;
+uint32_t TestAnchorZone()
+{
+    TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get();
+    if (!anchor.on)
+        return 0;
+    if (!s_anchorZone)
+    {
+        AreaTableEntry const* const area = ai::WorldPosition(anchor.map, anchor.x, anchor.y, anchor.z).GetArea();
+        s_anchorZone = area ? (area->ZoneId ? area->ZoneId : area->Id) : 0;
+        TB_LOG_BASIC("TortoiseBots: test anchor on: map=%u zone=%u x=%.1f y=%.1f z=%.1f", anchor.map, s_anchorZone,
+            anchor.x, anchor.y, anchor.z);
+        if (!s_anchorZone)
+            s_anchorZone = 0xFFFFFFFFu; // no area there: logged once, no zone (no director demand)
+    }
+    return s_anchorZone == 0xFFFFFFFFu ? 0 : s_anchorZone;
 }
 uint32_t s_censusMs = 0; // the last census (world thread)
 bool s_censusLogOpen = false; // census.log opened (append) for this run (world thread)
@@ -4109,6 +4146,11 @@ void BotManager::UpdateBots(uint32_t diff)
             nearByMap[spot.mapId].push_back(spot);
             ++realPlayers;
         }
+        // The test anchor: one more player spot (not counted in realPlayers=).
+        TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get();
+        if (anchor.on)
+            nearByMap[anchor.map].push_back(NearPlayerSpot{anchor.map, 0, anchor.x, anchor.y,
+                TortoiseBots::TestAnchor::kGuidLow, TestAnchorZone()});
     }
     auto BotNearRealPlayer = [&nearByMap](::Player* bot, float nearSq) -> bool
     {
@@ -4212,7 +4254,8 @@ void BotManager::UpdateBots(uint32_t diff)
             for (NearPlayerSpot const& spot : mapSpots.second)
             {
                 ::Player* const observer = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, spot.guidLow));
-                s_nearPerf.Seen(spot.guidLow, observer ? observer->GetName() : "?", spot.mapId, spot.zone);
+                s_nearPerf.Seen(spot.guidLow, spot.guidLow == TortoiseBots::TestAnchor::kGuidLow ? "anchor" :
+                    observer ? observer->GetName() : "?", spot.mapId, spot.zone);
             }
     }
     bool const runFirst = PoolRunBotsFirstOn();
@@ -4558,6 +4601,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 if (player && player->IsInWorld())
                     census.AddPlayer(player->GetName(), player->GetCachedZoneId());
             }
+            if (uint32_t const anchorZone = TestAnchorZone())
+                census.AddPlayer("anchor", anchorZone);
             // The summary to the server log; every line (summary and zones, ~150 at 2000 bots) to census.log, so the
             // zone lines do not drown the lines the analyst greps there (wow). Each census.log line starts with the time.
             std::vector<std::string> const lines = census.Lines(CensusZoneName);
@@ -4600,6 +4645,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 if (map && !map->Instanceable() && player->GetCachedZoneId())
                     playerZones.push_back(player->GetCachedZoneId());
             }
+            if (uint32_t const anchorZone = TestAnchorZone())
+                playerZones.push_back(anchorZone); // the test anchor stands in for a player
             std::set<uint32_t> const playerSet(playerZones.begin(), playerZones.end());
             // The trips: arrived, let go, or no longer the director's.
             for (auto it = d.enRoute.begin(); it != d.enRoute.end();)

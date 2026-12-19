@@ -39,6 +39,7 @@
 #include "runtime/Cadence.h"
 #include "runtime/HostPerf.h"
 #include "runtime/CombatQueuePerf.h"
+#include "runtime/TestAnchor.h"
 #include "runtime/RunReleaseHold.h"
 #include "../../runtime/WhyTrace.h"
 #include "../../runtime/BotActivityLease.h"
@@ -5209,6 +5210,11 @@ bool PlayerbotAI::HasPlayerNearby(WorldPosition pos, float range)
 
     float sqRange = range * range;
     bool nearPlayer = false;
+    // The test anchor (AiPlayerbot.TestAnchor) stands in for a real player at its spot on its continent map.
+    TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get();
+    if (anchor.on && anchor.map == bot->GetMapId() &&
+        pos.sqDistance(WorldPosition(anchor.map, anchor.x, anchor.y, anchor.z)) < sqRange)
+        return true;
     for (ObjectGuid const& guid : RealPlayerGuids())
     {
         Player* player = sObjectAccessor.FindPlayer(guid);
