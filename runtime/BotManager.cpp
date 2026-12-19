@@ -439,8 +439,11 @@ struct DirectorEnRoute
 };
 struct DirectorState
 {
-    // Adjacency build, 100 nodes a pass (each node's zone reads the terrain, as the teleport point cache does).
+    // Adjacency build, up to 100 nodes and 2 ms a pass (each node's zone reads the terrain, as the teleport point
+    // cache does, and may load a vmap tile; wow).
     std::vector<ai::TravelNode*> nodes;
+    uint64_t buildMaxStepUs = 0;
+    uint32_t buildSteps = 0;
     std::unordered_map<ai::TravelNode*, uint32_t> zoneOf;
     size_t next = 0;
     bool started = false, built = false;
@@ -476,8 +479,13 @@ void DirectorBuildStep()
     }
     auto& travelMgr = MaNGOS::Singleton<ai::TravelMgr>::Instance();
     size_t const end = std::min(d.next + 100, nodes.size());
+    uint64_t const stepStartUs = TortoiseBots::HostPerf::NowUs();
+    size_t const first = d.next;
+    ++d.buildSteps;
     for (; d.next < end; ++d.next)
     {
+        if (d.next > first && TortoiseBots::HostPerf::NowUs() - stepStartUs >= 2000)
+            break; // 2 ms spent (at least one node a pass)
         ai::TravelNode* const node = nodes[d.next];
         ai::WorldPosition const& pos = *node->getPosition();
         AreaTableEntry const* const area = pos.GetArea();
@@ -500,6 +508,7 @@ void DirectorBuildStep()
         }
         z.points.push_back(pos);
     }
+    d.buildMaxStepUs = std::max(d.buildMaxStepUs, TortoiseBots::HostPerf::NowUs() - stepStartUs);
     if (d.next < nodes.size())
         return;
     uint32_t crossings = 0;
@@ -522,9 +531,9 @@ void DirectorBuildStep()
     d.built = true;
     d.zoneOf.clear();
     d.nodes.clear();
-    TB_LOG_BASIC("TortoiseBots: director adjacency zones=%u links=%u crossings=%u nodes=%u",
+    TB_LOG_BASIC("TortoiseBots: director adjacency zones=%u links=%u crossings=%u nodes=%u steps=%u maxStepUs=%llu",
         static_cast<uint32_t>(d.adjacency.size()), TortoiseBots::Director::PairCount(d.adjacency), crossings,
-        static_cast<uint32_t>(nodes.size()));
+        static_cast<uint32_t>(nodes.size()), d.buildSteps, static_cast<unsigned long long>(d.buildMaxStepUs));
 }
 
 bool DirectorFits(uint32_t zone, uint32_t level, bool horde)
