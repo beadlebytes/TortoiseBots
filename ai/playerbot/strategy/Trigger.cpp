@@ -25,10 +25,24 @@ TriggerNode::TriggerNode(std::string name, std::initializer_list<NextAction> han
 {
 }
 
+bool Trigger::LiveOwner(Player*& owner)
+{
+    owner = LivePlayer(ownerGuid);
+    if (owner || ownerGuid.IsEmpty())
+        return true;
+    ownerGuid = ObjectGuid();
+    triggered = false;
+    NoteSenderGone("trigger", getName());
+    return false;
+}
+
 Event Trigger::Check()
 {
 	if (triggered)
 	{
+		Player* owner = nullptr;
+		if (!LiveOwner(owner))
+			return Event();
 		if (owner)
 			return Event(getName(), param, owner);
 		else

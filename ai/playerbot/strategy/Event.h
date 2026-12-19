@@ -18,7 +18,7 @@ namespace ai
             : source(other.source)
             , param(other.param)
             , packet(other.packet)
-            , owner(other.owner)
+            , ownerGuid(other.ownerGuid)
         {}
         Event& operator=(Event const& other)
         {
@@ -26,14 +26,14 @@ namespace ai
             source = other.source;
             param = other.param;
             packet = WorldPacket(other.packet);  // copy-construct + move-assign
-            owner = other.owner;
+            ownerGuid = other.ownerGuid;
             return *this;
         }
         Event() {}
         Event(std::string source) : source(source) {}
-        Event(std::string source, std::string param, Player* owner = NULL) : source(source), param(param), owner(owner) {}
-        Event(std::string source, WorldPacket &packet, Player* owner = NULL) : source(source), packet(packet), owner(owner) {}
-        Event(std::string source, ObjectGuid object, Player* owner = NULL) : source(source), owner(owner) { packet << object; }
+        Event(std::string source, std::string param, Player* owner = NULL) : source(source), param(param), ownerGuid(GuidOf(owner)) {}
+        Event(std::string source, WorldPacket &packet, Player* owner = NULL) : source(source), packet(packet), ownerGuid(GuidOf(owner)) {}
+        Event(std::string source, ObjectGuid object, Player* owner = NULL) : source(source), ownerGuid(GuidOf(owner)) { packet << object; }
         virtual ~Event() {}
 
 	public:
@@ -41,7 +41,10 @@ namespace ai
         std::string getParam() { return param; }
         WorldPacket& getPacket() { return packet; }
         ObjectGuid getObject();
-        Player* getOwner() { return owner; }
+        // The sender, looked up again on each call: an event can wait in the engine's queue past the tick it came in
+        // (T4r/consolidation: raw pointers held across ticks). Null when there is none or the sender is gone.
+        Player* getOwner() const;
+        bool HasOwner() const { return !ownerGuid.IsEmpty(); }
         std::string GetParam() { return getParam(); }
         WorldPacket& GetPacket() { return getPacket(); }
         Player* GetOwner() { return getOwner(); }
@@ -51,8 +54,15 @@ namespace ai
         std::string source;
         std::string param;
         WorldPacket packet;
-        Player* owner = nullptr;
+        ObjectGuid ownerGuid;
+
+        static ObjectGuid GuidOf(Player const* player);
 	};
+
+    // A chat command, packet or event dropped because its sender logged out before it ran: counted, one line each.
+    void NoteSenderGone(char const* where, std::string const& what);
+    // Its live sender by guid (null when the guid is empty or the player is gone).
+    Player* LivePlayer(ObjectGuid guid);
 }
 
 using ai::Event;
