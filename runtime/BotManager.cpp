@@ -2132,7 +2132,8 @@ void BotManager::OnPlayerBeforeLogout(::Player* player)
 
     // A bot's held master pointer to this player, owner or not (DetachOwnedBots below covers owned bots only; a
     // group-set master is not one): cleared before the player is freed. GetLiveMaster re-checks most reads, but
-    // PlayerbotAI still dereferences `master` directly in places.
+    // PlayerbotAI still dereferences `master` directly in places. Logout runs from the session update, off the phase.
+    T4_GUARD("m_bots walk (BotManager::OnPlayerBeforeLogout)");
     for (auto& kv : m_bots)
         if (kv.second.aiAdapter)
             if (::PlayerbotAI* ai = kv.second.aiAdapter->GetAI())
