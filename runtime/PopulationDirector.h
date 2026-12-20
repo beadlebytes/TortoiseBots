@@ -12,6 +12,7 @@
 //   At most `budget` moves.
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -173,6 +174,141 @@ inline std::string Line(std::map<uint32_t, uint32_t> const& demand, std::map<uin
         std::to_string(expired) + " enRoute=" + std::to_string(enRoute) + " left=" + std::to_string(left) + " stayed=" +
         std::to_string(stayed);
     return line;
+}
+
+// N1, near density (living world near density plan; Jeff 2026-12-19: 10-15 bots within 200 yd of each real
+// player). Counted each director pass, 2D, same map, no grid queries. Near demand goes first in the budget.
+struct NearBand
+{
+    uint32_t min = 10;
+    uint32_t max = 15;
+};
+
+// Bots a player still wants pulled in: min - near - enRouteNear, and none at or above max (nothing is pushed away).
+inline uint32_t NearShort(uint32_t nearNow, uint32_t enRouteNear, NearBand band)
+{
+    if (nearNow >= band.max)
+        return 0;
+    uint32_t const have = nearNow + enRouteNear;
+    if (have >= band.min)
+        return 0;
+    // Never past max, whatever min says.
+    return std::min(band.min - have, band.max > have ? band.max - have : 0u);
+}
+
+struct NearPlayer
+{
+    uint32_t guid = 0; // guidLow (0: the test anchor)
+    uint32_t map = 0;
+    float x = 0, y = 0;
+    uint32_t zone = 0;
+    uint32_t shortBy = 0; // NearShort
+};
+
+struct NearBot
+{
+    uint32_t guid = 0;
+    uint32_t map = 0;
+    float x = 0, y = 0;
+    uint32_t level = 0;
+    bool horde = false;
+};
+
+struct NearMove
+{
+    uint32_t guid = 0;   // the bot
+    uint32_t player = 0; // NearPlayer::guid
+    size_t playerIndex = 0;
+    float fromYd = 0;
+};
+
+inline float Dist2D(float ax, float ay, float bx, float by)
+{
+    float const dx = ax - bx, dy = ay - by;
+    return std::sqrt(dx * dx + dy * dy);
+}
+
+// Players by shortfall (largest first, then list order); each takes free bots on its map, outside its radius, that
+// fit its zone, nearest first. A bot moves once a plan; at most `budget` moves.
+inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, std::vector<NearBot> const& free,
+    float radiusYd, std::function<bool(uint32_t, uint32_t, bool)> const& fits, uint32_t budget)
+{
+    std::vector<NearMove> moves;
+    std::vector<size_t> order;
+    for (size_t i = 0; i < players.size(); ++i)
+        if (players[i].shortBy)
+            order.push_back(i);
+    std::stable_sort(order.begin(), order.end(),
+        [&players](size_t a, size_t b) { return players[a].shortBy > players[b].shortBy; });
+    std::set<uint32_t> used;
+    for (size_t const pi : order)
+    {
+        NearPlayer const& p = players[pi];
+        std::vector<std::pair<float, size_t>> cands; // distance, index in free
+        for (size_t i = 0; i < free.size(); ++i)
+        {
+            NearBot const& b = free[i];
+            if (b.map != p.map || used.count(b.guid))
+                continue;
+            float const d = Dist2D(b.x, b.y, p.x, p.y);
+            if (d <= radiusYd || !fits(p.zone, b.level, b.horde))
+                continue;
+            cands.emplace_back(d, i);
+        }
+        std::sort(cands.begin(), cands.end(), [&free](auto const& a, auto const& b)
+            { return a.first != b.first ? a.first < b.first : free[a.second].guid < free[b.second].guid; });
+        uint32_t taken = 0;
+        for (auto const& c : cands)
+        {
+            if (taken >= p.shortBy || moves.size() >= budget)
+                break;
+            used.insert(free[c.second].guid);
+            moves.push_back({free[c.second].guid, p.guid, pi, c.first});
+            ++taken;
+        }
+        if (moves.size() >= budget)
+            break;
+    }
+    return moves;
+}
+
+// The destination for a steer to (px, py): up to 3 nodes within radiusYd, nearest first (the caller picks one at
+// random against ganging); none in reach: the single nearest node. xy: the nodes on the player's map. Indices.
+inline std::vector<size_t> NearNodes(std::vector<std::pair<float, float>> const& xy, float px, float py, float radiusYd)
+{
+    std::vector<std::pair<float, size_t>> byDist;
+    byDist.reserve(xy.size());
+    for (size_t i = 0; i < xy.size(); ++i)
+        byDist.emplace_back(Dist2D(xy[i].first, xy[i].second, px, py), i);
+    std::sort(byDist.begin(), byDist.end());
+    std::vector<size_t> pick;
+    for (auto const& e : byDist)
+    {
+        if (e.first > radiusYd || pick.size() >= 3)
+            break;
+        pick.push_back(e.second);
+    }
+    if (pick.empty() && !byDist.empty())
+        pick.push_back(byDist.front().second);
+    return pick;
+}
+
+// The minute line's near part: " near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n>".
+inline std::string NearPart(std::vector<std::pair<uint32_t, uint32_t>> const& counts, NearBand band, uint32_t steerNear,
+    uint32_t relocated)
+{
+    std::string s = " near=";
+    bool first = true;
+    for (auto const& kv : counts)
+    {
+        s += (first ? "" : ",") + std::to_string(kv.first) + ":" + std::to_string(kv.second) + "/" +
+            std::to_string(band.min) + "-" + std::to_string(band.max);
+        first = false;
+    }
+    if (first)
+        s += "-";
+    s += " steerNear=" + std::to_string(steerNear) + " relocated=" + std::to_string(relocated);
+    return s;
 }
 
 // Moves earned since the last plan: credit grows by perSecond each second, capped at capMoves; whole moves are taken.

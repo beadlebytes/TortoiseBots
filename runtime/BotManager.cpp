@@ -554,6 +554,14 @@ struct LivingDirectorConf
     uint32_t zoneTarget = 60;
     uint32_t neighbourTarget = 25;
     double movesPerSec = 1.0;
+    // N1 near density (living world near density plan): LivingNearMin (10), LivingNearMax (15), LivingNearRadiusYd
+    // (200). N2's LivingRelocate (0), LivingHiddenYd (300), LivingRelocateFromYd (1000), LivingRelocateAfterPasses (3)
+    // are read and logged only (no relocation in N1).
+    TortoiseBots::Director::NearBand nearBand;
+    float nearRadiusYd = 200.0f;
+    bool relocate = false;
+    float hiddenYd = 300.0f, relocateFromYd = 1000.0f;
+    uint32_t relocateAfterPasses = 3;
 };
 std::string ReadLivingSetting(char const* shortName, char const* fullName, char const* fallback)
 {
@@ -579,8 +587,26 @@ LivingDirectorConf const& LivingDirector()
         c.neighbourTarget = nt >= 0 && nt <= 1000 ? static_cast<uint32_t>(nt) : 25u;
         double const mps = std::atof(ReadLivingSetting("LivingMovesPerSecond", "AiPlayerbot.LivingMovesPerSecond", "1").c_str());
         c.movesPerSec = mps > 0.0 && mps <= 50.0 ? mps : 1.0;
+        auto readLong = [](char const* shortName, char const* fullName, char const* fallback, long lo, long hi, long dflt)
+        {
+            long const v = std::atol(ReadLivingSetting(shortName, fullName, fallback).c_str());
+            return v >= lo && v <= hi ? v : dflt;
+        };
+        c.nearBand.min = static_cast<uint32_t>(readLong("LivingNearMin", "AiPlayerbot.LivingNearMin", "10", 0, 200, 10));
+        c.nearBand.max = static_cast<uint32_t>(readLong("LivingNearMax", "AiPlayerbot.LivingNearMax", "15", 0, 200, 15));
+        if (c.nearBand.max < c.nearBand.min)
+            c.nearBand.max = c.nearBand.min;
+        c.nearRadiusYd = static_cast<float>(readLong("LivingNearRadiusYd", "AiPlayerbot.LivingNearRadiusYd", "200", 10, 2000, 200));
+        c.relocate = readLong("LivingRelocate", "AiPlayerbot.LivingRelocate", "0", 0, 1, 0) != 0;
+        c.hiddenYd = static_cast<float>(readLong("LivingHiddenYd", "AiPlayerbot.LivingHiddenYd", "300", 50, 5000, 300));
+        c.relocateFromYd = static_cast<float>(readLong("LivingRelocateFromYd", "AiPlayerbot.LivingRelocateFromYd", "1000", 100, 20000, 1000));
+        c.relocateAfterPasses = static_cast<uint32_t>(readLong("LivingRelocateAfterPasses", "AiPlayerbot.LivingRelocateAfterPasses", "3", 1, 1000, 3));
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingWorld: %u (director steering; sec=%u zoneTarget=%u "
             "neighbourTarget=%u movesPerSecond=%.2f)", c.on ? 1u : 0u, c.sec, c.zoneTarget, c.neighbourTarget, c.movesPerSec);
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearMin/Max/RadiusYd: %u-%u within %.0f yd (near "
+            "density); LivingRelocate: %u (hiddenYd=%.0f fromYd=%.0f afterPasses=%u; N2, not built: read only)",
+            c.nearBand.min, c.nearBand.max, c.nearRadiusYd, c.relocate ? 1u : 0u, c.hiddenYd, c.relocateFromYd,
+            c.relocateAfterPasses);
         return c;
     }();
     return conf;
@@ -588,6 +614,7 @@ LivingDirectorConf const& LivingDirector()
 struct DirectorZone
 {
     std::vector<ai::WorldPosition> points; // the zone's travel nodes (steering destinations)
+    std::vector<std::string> names;        // ... and their names (N1's steer-near line)
     int32 level = 0;
     bool levelKnown = false, capital = false, closed = false, enemyHomeA = false, enemyHomeH = false;
 };
@@ -596,6 +623,8 @@ struct DirectorEnRoute
     uint32_t to = 0;
     uint32_t sinceMs = 0;
     ai::WorldPosition point;
+    bool toPlayer = false;   // N1: a steer to a player; arrives within LivingNearRadiusYd of them
+    uint32_t player = 0; // ... that player's guidLow (0: the test anchor)
 };
 struct DirectorState
 {
@@ -615,6 +644,8 @@ struct DirectorState
     double credit = 0.0;
     uint32_t steered = 0, arrived = 0, expired = 0, left = 0, stayed = 0;
     std::map<uint32_t, uint32_t> lastDemand, lastHave;
+    uint32_t steerNear = 0, relocated = 0;                  // N1/N2, since the minute line
+    std::vector<std::pair<uint32_t, uint32_t>> lastNear;    // player guidLow -> bots within the radius (last pass)
 };
 DirectorState s_director; // world thread (the pool scan)
 constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the zone by then is let go
@@ -667,6 +698,7 @@ void DirectorBuildStep()
             z.enemyHomeH = pos.IsEnemyHomeZoneFor(HORDE);
         }
         z.points.push_back(pos);
+        z.names.push_back(node->getName());
     }
     d.buildMaxStepUs = std::max(d.buildMaxStepUs, TortoiseBots::HostPerf::NowUs() - stepStartUs);
     if (d.next < nodes.size())
@@ -5599,16 +5631,33 @@ void BotManager::UpdateBots(uint32_t diff)
             namespace D = TortoiseBots::Director;
             // The real players' open-world zones.
             std::vector<uint32_t> playerZones;
+            std::vector<D::NearPlayer> nearPlayers; // N1: the same players, with their positions
             for (auto const& sessionPair : sWorld.GetAllSessions())
             {
                 ::WorldSession* const session = sessionPair.second;
                 ::Player* const player = session && session->HasNetworkTransport() ? session->GetPlayer() : nullptr;
                 Map* const map = player && player->IsInWorld() ? player->FindMap() : nullptr;
                 if (map && !map->Instanceable() && player->GetCachedZoneId())
+                {
                     playerZones.push_back(player->GetCachedZoneId());
+                    nearPlayers.push_back({player->GetGUIDLow(), player->GetMapId(), player->GetPositionX(),
+                        player->GetPositionY(), player->GetCachedZoneId(), 0});
+                }
             }
             if (uint32_t const anchorZone = TestAnchorZone())
+            {
                 playerZones.push_back(anchorZone); // the test anchor stands in for a player
+                TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get();
+                nearPlayers.push_back({0, anchor.map, anchor.x, anchor.y, anchorZone, 0});
+            }
+            float const radiusYd = conf.nearRadiusYd;
+            auto nearPlayerOf = [&nearPlayers](uint32_t guid) -> D::NearPlayer const*
+            {
+                for (D::NearPlayer const& p : nearPlayers)
+                    if (p.guid == guid)
+                        return &p;
+                return nullptr;
+            };
             std::set<uint32_t> const playerSet(playerZones.begin(), playerZones.end());
             // The trips: arrived, let go, or no longer the director's.
             for (auto it = d.enRoute.begin(); it != d.enRoute.end();)
@@ -5616,9 +5665,15 @@ void BotManager::UpdateBots(uint32_t diff)
                 ::Player* const bot = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, it->first));
                 PlayerbotAI* const ai = bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
                 ai::TravelTarget* const target = DirectorTravelTarget(ai);
+                // N1: a steer to a player arrives within the radius of them; it is let go if they left (logged out,
+                // or another map).
+                D::NearPlayer const* const nearTo = it->second.toPlayer ? nearPlayerOf(it->second.player) : nullptr;
+                bool const nearLost = it->second.toPlayer && bot && (!nearTo || nearTo->map != bot->GetMapId());
+                bool const arrivedHere = !it->second.toPlayer ? bot && bot->GetCachedZoneId() == it->second.to :
+                    bot && !nearLost && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), nearTo->x, nearTo->y) <= radiusYd;
                 if (!bot || !bot->IsInWorld() || !ai)
                     it = d.enRoute.erase(it);
-                else if (bot->GetCachedZoneId() == it->second.to)
+                else if (arrivedHere)
                 {
                     ++d.arrived;
                     d.watched[it->first] = {it->second.to, turnNowMs ? turnNowMs : 1};
@@ -5626,7 +5681,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 }
                 else if (!DirectorTripIsOurs(target, it->second.point))
                     it = d.enRoute.erase(it);
-                else if (WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= kDirectorTripMs)
+                else if (nearLost || WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= kDirectorTripMs)
                 {
                     MaNGOS::Singleton<ai::TravelMgr>::Instance().SetNullTravelTarget(target);
                     ++d.expired;
@@ -5657,6 +5712,8 @@ void BotManager::UpdateBots(uint32_t diff)
             }
             // Bots per zone (every bot in the world; a bot on its way counts in the zone it goes to).
             std::map<uint32_t, uint32_t> have;
+            std::vector<uint32_t> nearCount(nearPlayers.size(), 0);
+            std::vector<bool> nearFull(nearPlayers.size(), false);
             for (auto const& botPair : m_bots)
             {
                 if (botPair.second.record.lifecycle != BotLifecycle::InWorld)
@@ -5666,16 +5723,38 @@ void BotManager::UpdateBots(uint32_t diff)
                     continue;
                 auto const trip = d.enRoute.find(botPair.first);
                 ++have[trip != d.enRoute.end() ? trip->second.to : bot->GetCachedZoneId()];
+                // N1: near count, 2D on the player's map (every bot in the world, as the zone count).
+                for (size_t i = 0; i < nearPlayers.size(); ++i)
+                    if (bot->GetMapId() == nearPlayers[i].map && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(),
+                        nearPlayers[i].x, nearPlayers[i].y) <= radiusYd)
+                        ++nearCount[i];
+            }
+            // Near demand: min - near - (steers on their way to that player); none at or above max.
+            d.lastNear.clear();
+            bool anyNearShort = false;
+            for (size_t i = 0; i < nearPlayers.size(); ++i)
+            {
+                uint32_t enRouteNear = 0;
+                for (auto const& trip : d.enRoute)
+                    if (trip.second.toPlayer && trip.second.player == nearPlayers[i].guid)
+                        ++enRouteNear;
+                nearPlayers[i].shortBy = D::NearShort(nearCount[i], enRouteNear, conf.nearBand);
+                anyNearShort = anyNearShort || nearPlayers[i].shortBy;
+                nearFull[i] = nearCount[i] + enRouteNear >= conf.nearBand.max;
+                d.lastNear.emplace_back(nearPlayers[i].guid, nearCount[i]);
             }
             std::map<uint32_t, uint32_t> const demand =
                 D::Demand(playerZones, d.adjacency, D::Targets{conf.zoneTarget, conf.neighbourTarget});
             uint32_t const budget = D::TakeBudget(d.credit, conf.movesPerSec, elapsedMs, conf.movesPerSec * conf.sec * 2.0);
-            if (!demand.empty() && budget)
+            if ((!demand.empty() || anyNearShort) && budget)
             {
                 // Free: a pool bot alive in the open world, out of combat, ungrouped, not hired, pinned, on a run,
                 // in a lease other than idle/grinding or in downtime, on its own travel (no forced or conditioned
                 // target: guild orders, errands and tests keep theirs), and not already on a trip.
+                // N1 widens the list to every map the players are on (bots in a player's zone too); the zone plan
+                // keeps phase 1's own (a neighbour zone of the adjacency, no player zone).
                 std::vector<D::FreeBot> free;
+                std::vector<D::NearBot> nearFree;
                 for (uint32_t guidLow : poolGuids)
                 {
                     auto const it = m_bots.find(guidLow);
@@ -5688,7 +5767,12 @@ void BotManager::UpdateBots(uint32_t diff)
                         continue;
                     Map* const map = bot->FindMap();
                     uint32_t const zone = bot->GetCachedZoneId();
-                    if (!map || map->Instanceable() || !zone || playerSet.count(zone) || !d.adjacency.count(zone))
+                    if (!map || map->Instanceable() || !zone)
+                        continue;
+                    bool const zoneDonor = !playerSet.count(zone) && d.adjacency.count(zone);
+                    bool const nearDonor = anyNearShort && std::any_of(nearPlayers.begin(), nearPlayers.end(),
+                        [bot](D::NearPlayer const& p) { return p.shortBy && p.map == bot->GetMapId(); });
+                    if (!zoneDonor && !nearDonor)
                         continue;
                     if (HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || sRandomBotFacade.IsPinnedBot(guidLow) ||
                         !BotActivityLeaseManager::Instance().IsAvailableForBackground(guidLow) ||
@@ -5699,9 +5783,76 @@ void BotManager::UpdateBots(uint32_t diff)
                     ai::TravelTarget* const target = DirectorTravelTarget(ai);
                     if (!target || target->IsForced() || !target->GetConditions().empty())
                         continue;
-                    free.push_back({guidLow, zone, bot->GetLevel(), bot->GetTeam() == HORDE});
+                    if (zoneDonor)
+                        free.push_back({guidLow, zone, bot->GetLevel(), bot->GetTeam() == HORDE});
+                    if (nearDonor)
+                        nearFree.push_back({guidLow, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
+                            bot->GetLevel(), bot->GetTeam() == HORDE});
                 }
-                std::vector<D::Move> const moves = D::Plan(demand, playerSet, have, free, d.adjacency, DirectorFits, budget);
+                // Hand a bot a forced trip to point (SetTarget owns a temporary destination from here).
+                auto steer = [&](uint32_t guid, ai::WorldPosition const& point, DirectorEnRoute const& trip) -> ::Player*
+                {
+                    auto const it = m_bots.find(guid);
+                    ::Player* const bot = it != m_bots.end() ? sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
+                    PlayerbotAI* const ai = it != m_bots.end() && it->second.aiAdapter ? it->second.aiAdapter->GetAI() : nullptr;
+                    ai::TravelTarget* const target = DirectorTravelTarget(ai);
+                    if (!bot || !target)
+                        return nullptr;
+                    auto* const destination = new ai::TemporaryTravelDestination(point);
+                    target->SetTarget(destination, destination->getPosition());
+                    target->SetForced(true); // a temporary destination is only kept while forced; the trip timer lets it go
+                    ai->GetAiObjectContext()->GetValue<bool>("travel target active")->Reset();
+                    ai->GetAiObjectContext()->GetValue<bool>("travel target traveling")->Reset();
+                    d.enRoute[guid] = trip;
+                    ++d.steered;
+                    return bot;
+                };
+                // N1 first in the budget: free bots on the player's map, nearest first, to one of the 3 travel nodes
+                // nearest the player within the radius (at random, against ganging; none: the nearest node).
+                std::set<uint32_t> nearUsed;
+                uint32_t nearSteered = 0;
+                if (anyNearShort)
+                {
+                    std::vector<D::NearMove> const nearMoves = D::PlanNear(nearPlayers, nearFree, radiusYd, DirectorFits, budget);
+                    std::map<size_t, std::vector<std::pair<ai::WorldPosition const*, std::string const*>>> nodesOf; // per player
+                    for (D::NearMove const& move : nearMoves)
+                    {
+                        D::NearPlayer const& p = nearPlayers[move.playerIndex];
+                        auto& nodes = nodesOf[move.playerIndex];
+                        if (nodes.empty())
+                            for (auto const& zoneKv : d.zones)
+                                for (size_t i = 0; i < zoneKv.second.points.size(); ++i)
+                                    if (zoneKv.second.points[i].getMapId() == p.map)
+                                        nodes.emplace_back(&zoneKv.second.points[i], &zoneKv.second.names[i]);
+                        std::vector<std::pair<float, float>> xy;
+                        xy.reserve(nodes.size());
+                        for (auto const& n : nodes)
+                            xy.emplace_back(n.first->getX(), n.first->getY());
+                        std::vector<size_t> const pick = D::NearNodes(xy, p.x, p.y, radiusYd);
+                        if (pick.empty())
+                            continue;
+                        auto const& node = nodes[pick[urand(0, static_cast<uint32>(pick.size() - 1))]];
+                        ai::WorldPosition const point = *node.first;
+                        DirectorEnRoute trip{p.zone, turnNowMs ? turnNowMs : 1, point};
+                        trip.toPlayer = true;
+                        trip.player = p.guid;
+                        ::Player* const bot = steer(move.guid, point, trip);
+                        if (!bot)
+                            continue;
+                        nearUsed.insert(move.guid);
+                        ++nearSteered;
+                        ++d.steerNear;
+                        TB_LOG_DETAIL("TortoiseBots: director steer-near bot=%s player=%u fromYd=%.0f toNode=%s map=%u "
+                            "nodeYd=%.0f (%.0f %.0f)", bot->GetName(), p.guid, move.fromYd, node.second->c_str(),
+                            point.getMapId(), D::Dist2D(point.getX(), point.getY(), p.x, p.y), point.getX(), point.getY());
+                    }
+                }
+                // Phase 1's zone plan with what is left: no bot twice, and no node in reach of a player at max.
+                if (!nearUsed.empty())
+                    free.erase(std::remove_if(free.begin(), free.end(),
+                        [&nearUsed](D::FreeBot const& b) { return nearUsed.count(b.guid) != 0; }), free.end());
+                std::vector<D::Move> const moves = demand.empty() || nearSteered >= budget ? std::vector<D::Move>() :
+                    D::Plan(demand, playerSet, have, free, d.adjacency, DirectorFits, budget - nearSteered);
                 for (D::Move const& move : moves)
                 {
                     auto const it = m_bots.find(move.guid);
@@ -5714,19 +5865,21 @@ void BotManager::UpdateBots(uint32_t diff)
                     // A travel node of the zone on the bot's map (walk links keep neighbours on one map).
                     std::vector<ai::WorldPosition const*> points;
                     for (ai::WorldPosition const& p : zoneIt->second.points)
-                        if (p.getMapId() == bot->GetMapId())
+                    {
+                        if (p.getMapId() != bot->GetMapId())
+                            continue;
+                        bool inFullReach = false; // N1: never pull a player over LivingNearMax
+                        for (size_t i = 0; i < nearPlayers.size() && !inFullReach; ++i)
+                            inFullReach = nearFull[i] && nearPlayers[i].map == p.getMapId() &&
+                                D::Dist2D(p.getX(), p.getY(), nearPlayers[i].x, nearPlayers[i].y) <= radiusYd;
+                        if (!inFullReach)
                             points.push_back(&p);
+                    }
                     if (points.empty())
                         continue;
                     ai::WorldPosition const point = *points[urand(0, static_cast<uint32>(points.size() - 1))];
-                    // Owned by the travel target from here: SetTarget deletes a temporary destination it replaces.
-                    auto* const destination = new ai::TemporaryTravelDestination(point);
-                    target->SetTarget(destination, destination->getPosition());
-                    target->SetForced(true); // a temporary destination is only kept while forced; the trip timer lets it go
-                    ai->GetAiObjectContext()->GetValue<bool>("travel target active")->Reset();
-                    ai->GetAiObjectContext()->GetValue<bool>("travel target traveling")->Reset();
-                    d.enRoute[move.guid] = DirectorEnRoute{move.to, turnNowMs ? turnNowMs : 1, point};
-                    ++d.steered;
+                    if (!steer(move.guid, point, DirectorEnRoute{move.to, turnNowMs ? turnNowMs : 1, point}))
+                        continue;
                     TB_LOG_DETAIL("TortoiseBots: director steer bot=%s level=%u from=%u to=%u map=%u (%.0f %.0f)",
                         bot->GetName(), bot->GetLevel(), move.from, move.to, point.getMapId(), point.getX(), point.getY());
                 }
@@ -5741,9 +5894,10 @@ void BotManager::UpdateBots(uint32_t diff)
             else if (WorldTimer::getMSTimeDiff(d.lineMs, turnNowMs) >= 60 * 1000)
             {
                 d.lineMs = turnNowMs ? turnNowMs : 1;
-                TB_LOG_BASIC("TortoiseBots: %s", TortoiseBots::Director::Line(d.lastDemand, d.lastHave, d.steered,
-                    d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size()), d.left, d.stayed).c_str());
-                d.steered = d.arrived = d.expired = d.left = d.stayed = 0;
+                TB_LOG_BASIC("TortoiseBots: %s%s", TortoiseBots::Director::Line(d.lastDemand, d.lastHave, d.steered,
+                    d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size()), d.left, d.stayed).c_str(),
+                    TortoiseBots::Director::NearPart(d.lastNear, conf.nearBand, d.steerNear, d.relocated).c_str());
+                d.steered = d.arrived = d.expired = d.left = d.stayed = d.steerNear = d.relocated = 0;
             }
         }
     }

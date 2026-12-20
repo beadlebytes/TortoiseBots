@@ -151,3 +151,18 @@ AiPlayerbot.ObservabilityRealtime.IdleMs = 2000
 # when no heal more urgent than light-heal is needed, keeping Seal of Wisdom,
 # auto-attacking, and casting Holy Strike on cooldown.
 AiPlayerbot.HolyPaladinMeleeWeave = 1
+
+# Near density (N1, read at load; needs LivingWorld 1): each director pass counts the bots within LivingNearRadiusYd
+# (2D, same map) of each real player (and the test anchor, player=0). Below LivingNearMin, free pool bots on that map,
+# nearest first, get a travel target to one of the 3 travel nodes nearest the player within the radius; first in the
+# LivingMovesPerSecond budget. Never pulls past LivingNearMax (zone steers skip nodes in reach of a full player).
+# Per minute the director line adds " near=<guidLow>:<n>/<min>-<max> steerNear= relocated="; each steer logs
+# "director steer-near bot= player= fromYd= toNode= map=". LivingRelocate and the three after it are N2's (relocation
+# of hidden bots): read and logged only, not built yet.
+# AiPlayerbot.LivingNearMin = 10
+# AiPlayerbot.LivingNearMax = 15
+# AiPlayerbot.LivingNearRadiusYd = 200
+# AiPlayerbot.LivingRelocate = 0
+# AiPlayerbot.LivingHiddenYd = 300
+# AiPlayerbot.LivingRelocateFromYd = 1000
+# AiPlayerbot.LivingRelocateAfterPasses = 3

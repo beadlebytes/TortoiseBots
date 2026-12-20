@@ -82,6 +82,56 @@ int main()
     std::printf("%s\n", line.c_str());
     CHECKD(line == "director demand=10:2/0,33:4/3 steered=3 arrived=1 expired=0 enRoute=2 left=0 stayed=0");
     CHECKD(D::Line({}, {}, 0, 0, 0, 0, 2, 5) == "director demand=- steered=0 arrived=0 expired=0 enRoute=0 left=2 stayed=5");
+    // N1 near density: demand = min - near - enRoute, none at or above max.
+    D::NearBand const band; // 10-15
+    CHECKD(D::NearShort(0, 0, band) == 10);
+    CHECKD(D::NearShort(4, 3, band) == 3);
+    CHECKD(D::NearShort(10, 0, band) == 0);
+    CHECKD(D::NearShort(9, 1, band) == 0);
+    CHECKD(D::NearShort(16, 0, band) == 0);   // over max: nothing pulled (and nothing pushed)
+    CHECKD(D::NearShort(15, 0, band) == 0);
+    CHECKD(D::NearShort(2, 0, D::NearBand{12, 12}) == 10);
+    CHECKD(D::NearShort(0, 0, D::NearBand{20, 15}) == 15); // a min above max never pulls past max
+
+    // PlanNear: nearest first, by guid on ties; skips bots within the radius, on other maps, or that do not fit.
+    auto fitsAll = [](uint32_t, uint32_t level, bool) -> bool { return level != 99; };
+    std::vector<D::NearPlayer> np = {{7, 0, 0, 0, 33, 2}};
+    std::vector<D::NearBot> nb = {
+        {101, 0, 900, 0, 40, false},   // 900 yd
+        {102, 0, 300, 0, 40, false},   // 300 yd: nearest outside
+        {103, 0, 150, 0, 40, false},   // within 200: already near
+        {104, 1, 250, 0, 40, false},   // other map
+        {105, 0, 0, 400, 40, false},   // 400 yd
+        {106, 0, 260, 0, 99, false},   // does not fit
+        {107, 0, 0, 300, 40, false}};  // 300 yd, ties 102 by distance: guid order
+    std::vector<D::NearMove> nm = D::PlanNear(np, nb, 200.0f, fitsAll, 10);
+    CHECKD(nm.size() == 2 && nm[0].guid == 102 && nm[1].guid == 107 && nm[0].player == 7 && nm[0].playerIndex == 0);
+    CHECKD(nm.size() == 2 && nm[0].fromYd > 299.0f && nm[0].fromYd < 301.0f);
+    np[0].shortBy = 10;
+    nm = D::PlanNear(np, nb, 200.0f, fitsAll, 10);
+    CHECKD(nm.size() == 4 && nm[2].guid == 105 && nm[3].guid == 101);
+    CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 1).size() == 1);
+    CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 0).empty());
+    np[0].shortBy = 0;
+    CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 10).empty()); // at min (or max): nothing
+    // Two players: the bigger shortfall goes first; a bot moves once.
+    std::vector<D::NearPlayer> np2 = {{1, 0, 0, 0, 33, 1}, {2, 0, 1000, 0, 33, 3}};
+    std::vector<D::NearBot> nb2 = {{201, 0, 500, 0, 40, false}, {202, 0, 520, 0, 40, false}};
+    nm = D::PlanNear(np2, nb2, 200.0f, fitsAll, 10);
+    CHECKD(nm.size() == 2 && nm[0].player == 2 && nm[0].guid == 202 && nm[1].player == 2 && nm[1].guid == 201);
+
+    // NearNodes: up to 3 within the radius, nearest first; none in reach: the single nearest.
+    std::vector<std::pair<float, float>> const nodes = {{500, 0}, {50, 0}, {0, 120}, {10, 10}, {190, 0}, {300, 0}};
+    std::vector<size_t> pick = D::NearNodes(nodes, 0, 0, 200.0f);
+    CHECKD(pick.size() == 3 && pick[0] == 3 && pick[1] == 1 && pick[2] == 2);
+    pick = D::NearNodes(nodes, 1000, 0, 200.0f);
+    CHECKD(pick.size() == 1 && pick[0] == 0);
+    CHECKD(D::NearNodes({}, 0, 0, 200.0f).empty());
+
+    std::string const nearLine = D::NearPart({{7, 12}, {0, 3}}, band, 4, 0);
+    std::printf("%s\n", nearLine.c_str());
+    CHECKD(nearLine == " near=7:12/10-15,0:3/10-15 steerNear=4 relocated=0");
+    CHECKD(D::NearPart({}, band, 0, 0) == " near=- steerNear=0 relocated=0");
     std::printf(g_fail ? "test_population_director: FAILED %d\n" : "test_population_director: passed\n", g_fail);
     return g_fail ? 1 : 0;
 }
