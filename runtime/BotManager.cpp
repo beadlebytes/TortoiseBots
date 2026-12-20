@@ -5857,7 +5857,8 @@ void BotManager::UpdateBots(uint32_t diff)
                     // R153 (no steered bot ever arrived in 42 min): a pool bot away from players is "alone" and
                     // only botActiveAlone percent of them run their AI (activity priorities), so most steered bots
                     // never walked. "travel once" makes a bot IS_ALWAYS_ACTIVE while it travels, as GoAction and
-                    // DowntimeService do; TravelTarget::CheckStatus takes it off when the bot reaches the node.
+                    // DowntimeService do. The director takes it back when the trip arrives, expires or is lost
+                    // (CheckStatus never sees a temporary destination arrive).
                     DirectorEnRoute entry = trip;
                     entry.startMap = bot->GetMapId();
                     entry.startX = bot->GetPositionX();
