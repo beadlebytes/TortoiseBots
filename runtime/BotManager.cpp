@@ -5814,21 +5814,27 @@ void BotManager::UpdateBots(uint32_t diff)
                 if (anyNearShort)
                 {
                     std::vector<D::NearMove> const nearMoves = D::PlanNear(nearPlayers, nearFree, radiusYd, DirectorFits, budget);
-                    std::map<size_t, std::vector<std::pair<ai::WorldPosition const*, std::string const*>>> nodesOf; // per player
+                    // Per player: the nodes on its map and the pick near it, built once (the pick is the same p).
+                    std::map<size_t, std::vector<std::pair<ai::WorldPosition const*, std::string const*>>> nodesOf;
+                    std::map<size_t, std::vector<size_t>> pickOf;
                     for (D::NearMove const& move : nearMoves)
                     {
                         D::NearPlayer const& p = nearPlayers[move.playerIndex];
                         auto& nodes = nodesOf[move.playerIndex];
-                        if (nodes.empty())
+                        bool const firstForPlayer = !pickOf.count(move.playerIndex);
+                        std::vector<size_t>& pick = pickOf[move.playerIndex];
+                        if (firstForPlayer)
+                        {
                             for (auto const& zoneKv : d.zones)
                                 for (size_t i = 0; i < zoneKv.second.points.size(); ++i)
                                     if (zoneKv.second.points[i].getMapId() == p.map)
                                         nodes.emplace_back(&zoneKv.second.points[i], &zoneKv.second.names[i]);
-                        std::vector<std::pair<float, float>> xy;
-                        xy.reserve(nodes.size());
-                        for (auto const& n : nodes)
-                            xy.emplace_back(n.first->getX(), n.first->getY());
-                        std::vector<size_t> const pick = D::NearNodes(xy, p.x, p.y, radiusYd);
+                            std::vector<std::pair<float, float>> xy;
+                            xy.reserve(nodes.size());
+                            for (auto const& n : nodes)
+                                xy.emplace_back(n.first->getX(), n.first->getY());
+                            pick = D::NearNodes(xy, p.x, p.y, radiusYd);
+                        }
                         if (pick.empty())
                             continue;
                         auto const& node = nodes[pick[urand(0, static_cast<uint32>(pick.size() - 1))]];

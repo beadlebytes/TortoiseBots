@@ -119,6 +119,11 @@ int main()
     std::vector<D::NearBot> nb2 = {{201, 0, 500, 0, 40, false}, {202, 0, 520, 0, 40, false}};
     nm = D::PlanNear(np2, nb2, 200.0f, fitsAll, 10);
     CHECKD(nm.size() == 2 && nm[0].player == 2 && nm[0].guid == 202 && nm[1].player == 2 && nm[1].guid == 201);
+    // Two players 300 yd apart: a bot inside A's band is never taken for B.
+    std::vector<D::NearPlayer> np3 = {{1, 0, 0, 0, 33, 0}, {2, 0, 300, 0, 33, 5}};
+    std::vector<D::NearBot> nb3 = {{301, 0, 50, 0, 40, false}, {302, 0, 900, 0, 40, false}};
+    nm = D::PlanNear(np3, nb3, 200.0f, fitsAll, 10);
+    CHECKD(nm.size() == 1 && nm[0].guid == 302 && nm[0].player == 2);
 
     // NearNodes: up to 3 within the radius, nearest first; none in reach: the single nearest.
     std::vector<std::pair<float, float>> const nodes = {{500, 0}, {50, 0}, {0, 120}, {10, 10}, {190, 0}, {300, 0}};

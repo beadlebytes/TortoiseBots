@@ -229,7 +229,7 @@ inline float Dist2D(float ax, float ay, float bx, float by)
 }
 
 // Players by shortfall (largest first, then list order); each takes free bots on its map, outside its radius, that
-// fit its zone, nearest first. A bot moves once a plan; at most `budget` moves.
+// fit its zone, nearest first; never a bot inside any player's radius (no tug of war). A bot moves once a plan; at most `budget` moves.
 inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, std::vector<NearBot> const& free,
     float radiusYd, std::function<bool(uint32_t, uint32_t, bool)> const& fits, uint32_t budget)
 {
@@ -250,9 +250,17 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
             NearBot const& b = free[i];
             if (b.map != p.map || used.count(b.guid))
                 continue;
-            float const d = Dist2D(b.x, b.y, p.x, p.y);
-            if (d <= radiusYd || !fits(p.zone, b.level, b.horde))
+            // Not from any player's band (else two players on one map pull bots back and forth).
+            bool inBand = false;
+            for (NearPlayer const& q : players)
+                if (q.map == b.map && Dist2D(b.x, b.y, q.x, q.y) <= radiusYd)
+                {
+                    inBand = true;
+                    break;
+                }
+            if (inBand || !fits(p.zone, b.level, b.horde))
                 continue;
+            float const d = Dist2D(b.x, b.y, p.x, p.y);
             cands.emplace_back(d, i);
         }
         std::sort(cands.begin(), cands.end(), [&free](auto const& a, auto const& b)
@@ -280,7 +288,8 @@ inline std::vector<size_t> NearNodes(std::vector<std::pair<float, float>> const&
     byDist.reserve(xy.size());
     for (size_t i = 0; i < xy.size(); ++i)
         byDist.emplace_back(Dist2D(xy[i].first, xy[i].second, px, py), i);
-    std::sort(byDist.begin(), byDist.end());
+    size_t const top = byDist.size() < 3 ? byDist.size() : 3;
+    std::partial_sort(byDist.begin(), byDist.begin() + top, byDist.end());
     std::vector<size_t> pick;
     for (auto const& e : byDist)
     {
