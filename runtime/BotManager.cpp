@@ -625,6 +625,7 @@ struct DirectorEnRoute
     ai::WorldPosition point;
     bool toPlayer = false;   // N1: a steer to a player; arrives within LivingNearRadiusYd of them
     uint32_t player = 0; // ... that player's guidLow (0: the test anchor)
+    bool travelOnce = false; // the steer added "travel once" (the director takes it back if it lets the trip go)
 };
 struct DirectorState
 {
@@ -5680,12 +5681,23 @@ void BotManager::UpdateBots(uint32_t diff)
                     it = d.enRoute.erase(it);
                 }
                 else if (!DirectorTripIsOurs(target, it->second.point))
+                {
+                    // Someone else's target now; with none left, take back the "travel once" the steer added.
+                    if (it->second.travelOnce && target && !target->IsActive() &&
+                        ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+                        ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
                     it = d.enRoute.erase(it);
+                }
                 else if (nearLost || WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= kDirectorTripMs)
                 {
                     MaNGOS::Singleton<ai::TravelMgr>::Instance().SetNullTravelTarget(target);
+                    if (it->second.travelOnce && ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+                        ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
                     ++d.expired;
-                    TB_LOG_DETAIL("TortoiseBots: director trip expired bot=%s to=%u", bot->GetName(), it->second.to);
+                    // leftYd: how far from the node it still was (a trip that never moved reads its steer distance).
+                    TB_LOG_DETAIL("TortoiseBots: director trip expired bot=%s to=%u leftYd=%.0f lost=%d", bot->GetName(),
+                        it->second.to, D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), it->second.point.getX(),
+                        it->second.point.getY()), nearLost ? 1 : 0);
                     it = d.enRoute.erase(it);
                 }
                 else
@@ -5803,7 +5815,17 @@ void BotManager::UpdateBots(uint32_t diff)
                     target->SetForced(true); // a temporary destination is only kept while forced; the trip timer lets it go
                     ai->GetAiObjectContext()->GetValue<bool>("travel target active")->Reset();
                     ai->GetAiObjectContext()->GetValue<bool>("travel target traveling")->Reset();
-                    d.enRoute[guid] = trip;
+                    // R153 (no steered bot ever arrived in 42 min): a pool bot away from players is "alone" and
+                    // only botActiveAlone percent of them run their AI (activity priorities), so most steered bots
+                    // never walked. "travel once" makes a bot IS_ALWAYS_ACTIVE while it travels, as GoAction and
+                    // DowntimeService do; TravelTarget::CheckStatus takes it off when the bot reaches the node.
+                    DirectorEnRoute entry = trip;
+                    if (!ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+                    {
+                        ai->ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT);
+                        entry.travelOnce = true;
+                    }
+                    d.enRoute[guid] = entry;
                     ++d.steered;
                     return bot;
                 };
