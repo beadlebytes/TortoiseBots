@@ -26,7 +26,7 @@ import os
 import re
 import statistics
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 
 LINE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}).*?BOTPERF (.*)$")
 FIELD = re.compile(r"(\w+)=(\d+)")
@@ -59,6 +59,39 @@ def read_windows(path):
     return windows
 
 
+WORLD = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) COREPROF world: (\d+) ticks in [\d.]+ s \(([\d.]+) ms wall per tick\).*?"
+                   r"update avg ([\d.]+) ms.*?mapsys ([\d.]+).*?scripts ([\d.]+)")
+INTERVAL_FLOOR_MS = 50.0
+
+
+def read_busy(perf_path, start, end):
+    """Engine busy time from perf.log COREPROF world lines between two stamps:
+    the World::Update time without the sleep that fills the tick to 50 ms.
+    Returns {busy_ms, mapsys_ms, scripts_ms, lines} weighted by ticks, or None."""
+    if not perf_path or not os.path.exists(perf_path):
+        return None
+    sums = [0.0, 0.0, 0.0]
+    ticks = lines = 0
+    with open(perf_path, "r", encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            if "COREPROF world:" not in line:
+                continue
+            match = WORLD.match(line)
+            if not match:
+                continue
+            stamp = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S")
+            if not (start < stamp <= end):
+                continue
+            n = int(match.group(2))
+            ticks += n
+            lines += 1
+            for i, group in enumerate((4, 5, 6)):
+                sums[i] += float(match.group(group)) * n
+    if not ticks:
+        return None
+    return {"busy_ms": sums[0] / ticks, "mapsys_ms": sums[1] / ticks, "scripts_ms": sums[2] / ticks, "busy_lines": lines}
+
+
 def weighted(windows, value, weight):
     """Mean of `value` weighted by `weight`; None when no window has both."""
     total = 0
@@ -87,7 +120,7 @@ def worst(windows, key):
     return max(values) if values else None
 
 
-def summarise(path, from_min, to_min):
+def summarise(path, from_min, to_min, perf=None):
     all_windows = read_windows(path)
     chosen = [(gap, fields, stamp) for seconds, gap, fields, stamp in all_windows
               if seconds >= from_min * 60 and (to_min is None or seconds <= to_min * 60)]
@@ -138,10 +171,31 @@ def summarise(path, from_min, to_min):
     later_ticks = sum(f.get("ticks", 0) for f in picked[1:])
     row["check_wall_ms"] = (span * 1000 / later_ticks) if span > 0 and later_ticks else None
     row["check_sum_ms"] = (row["core_ms"] + row["bot_pass_ms"]) if row["core_ms"] is not None and row["bot_pass_ms"] is not None else None
+    # Engine busy time (no sleep) from perf.log, over the same wall window.
+    start = chosen[0][2] - timedelta(seconds=chosen[0][0])
+    busy = read_busy(perf if perf else os.path.join(os.path.dirname(os.path.abspath(path)), "perf.log"), start, chosen[-1][2])
+    row["busy_ms"] = busy["busy_ms"] if busy else None
+    row["mapsys_ms"] = busy["mapsys_ms"] if busy else None
+    row["scripts_ms"] = busy["scripts_ms"] if busy else None
     # Served share: turns run against turns wanted (dueAvg per tick x ticks).
     wanted = sum(f.get("dueAvg", 0) * f.get("ticks", 0) for f in picked)
     row["served_pct"] = min(100.0, 100.0 * turns / wanted) if wanted else (100.0 if "dueAvg" in picked[0] else None)
     return row
+
+
+def floor_notes(row):
+    """Notes (not failures) when the tick sits near the 50 ms MapUpdateInterval
+    floor: then "core" is mostly sleep and says little about engine work."""
+    tick, core, busy = row.get("tick_ms"), row.get("core_ms"), row.get("busy_ms")
+    notes = []
+    if tick and tick < INTERVAL_FLOOR_MS * 1.15:
+        notes.append("tick %.0f ms is within 15%% of the %.0f ms interval floor: core %.0f ms includes the sleep%s"
+                     % (tick, INTERVAL_FLOOR_MS, core or 0,
+                        "; engine busy is %.1f ms" % busy if busy is not None else "; add perf.log for the busy time"))
+    elif busy is not None and core and core - busy > 0.25 * core:
+        notes.append("core %.0f ms but engine busy %.1f ms: %.0f ms of core is sleep or loop overhead"
+                     % (core, busy, core - busy))
+    return notes
 
 
 def sanity(row, limit=0.05):
@@ -167,6 +221,9 @@ LABELS = [
     ("tick_ms", "World tick (ms)", "{:.0f}"),
     ("core_ms", "  of which core (ms)", "{:.0f}"),
     ("bot_pass_ms", "  of which bot pass (ms)", "{:.1f}"),
+    ("busy_ms", "Engine busy per tick, no sleep (ms, perf.log)", "{:.1f}"),
+    ("mapsys_ms", "  of which map update (ms)", "{:.1f}"),
+    ("scripts_ms", "  of which scripts and bot pass (ms)", "{:.1f}"),
     ("budget_hit_pct", "Windows ending on a budget cut (%)", "{:.0f}"),
     ("turns_per_s", "Bot turns served per second", "{:.0f}"),
     ("us_per_turn", "Cost per turn (us)", "{:.0f}"),
@@ -206,15 +263,16 @@ def main():
     parser.add_argument("--to-min", type=float, default=None,
                         help="window end, minutes after the first BOTPERF line (default: end of log)")
     parser.add_argument("--baseline", help="second log to compare against, same window")
+    parser.add_argument("--perf", help="perf.log with COREPROF world lines (default: perf.log next to the log)")
     parser.add_argument("--label", default="", help="name of this run, written to the CSV row")
     parser.add_argument("--csv", help="append the summary as one row to this CSV file")
     args = parser.parse_args()
 
-    row = summarise(args.log, args.from_min, args.to_min)
+    row = summarise(args.log, args.from_min, args.to_min, args.perf)
     if row is None:
         print("No BOTPERF lines in that window of %s" % args.log, file=sys.stderr)
         return 1
-    base = summarise(args.baseline, args.from_min, args.to_min) if args.baseline else None
+    base = summarise(args.baseline, args.from_min, args.to_min, args.perf) if args.baseline else None
     if args.baseline and base is None:
         print("No BOTPERF lines in that window of %s" % args.baseline, file=sys.stderr)
         return 1
@@ -236,6 +294,8 @@ def main():
     problems = sanity(row) + (["baseline: " + m for m in sanity(base)] if base else [])
     for message in problems:
         print("WARNING: " + message)
+    for message in floor_notes(row) + (["baseline: " + m for m in floor_notes(base)] if base else []):
+        print("NOTE: " + message)
 
     if args.csv:
         is_new = not os.path.exists(args.csv)
