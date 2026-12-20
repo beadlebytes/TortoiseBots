@@ -33,21 +33,29 @@ FIELD = re.compile(r"(\w+)=(\d+)")
 
 
 def read_windows(path):
-    """All BOTPERF lines of a log as (seconds since the first one, fields)."""
+    """The BOTPERF passUs lines of a log as (seconds since the first one, wall
+    seconds since the previous one, fields).
+
+    Only passUs lines are pass telemetry. The other BOTPERF kinds (host, t4,
+    t5, world, kinds, c3, split) share field names such as turns and ticks and
+    must not be counted as windows."""
     windows = []
     first = None
+    previous = None
     with open(path, "r", encoding="utf-8", errors="replace") as handle:
         for line in handle:
             if "BOTPERF" not in line:
                 continue
             match = LINE.match(line.strip())
-            if not match:
+            if not match or not match.group(2).startswith("passUs="):
                 continue
             stamp = datetime.strptime(match.group(1), "%Y-%m-%d %H:%M:%S")
             if first is None:
                 first = stamp
             fields = {key: int(value) for key, value in FIELD.findall(match.group(2))}
-            windows.append(((stamp - first).total_seconds(), fields))
+            gap = (stamp - previous).total_seconds() if previous else 30.0
+            previous = stamp
+            windows.append(((stamp - first).total_seconds(), gap, fields))
     return windows
 
 
@@ -81,14 +89,15 @@ def worst(windows, key):
 
 def summarise(path, from_min, to_min):
     all_windows = read_windows(path)
-    picked = [fields for seconds, fields in all_windows
+    chosen = [(gap, fields) for seconds, gap, fields in all_windows
               if seconds >= from_min * 60 and (to_min is None or seconds <= to_min * 60)]
-    if not picked:
+    if not chosen:
         return None
+    picked = [fields for _, fields in chosen]
     ticks = total(picked, "ticks") or 0
-    # A BOTPERF line closes after ~30 s of tick time, so the lines of a window
-    # cover about 30 s each whatever the tick length was.
-    seconds = 30.0 * len(picked)
+    # Each passUs line covers the wall time since the previous one (30 s for the
+    # first line of a log), so tick time is wall time over ticks.
+    seconds = sum(gap for gap, _ in chosen)
     turns = total(picked, "turns") or 0
     pass_us = weighted(picked, "passUs", "ticks")
     core_ms = weighted(picked, "coreMs", "ticks")
@@ -123,9 +132,9 @@ def summarise(path, from_min, to_min):
         "passive_turns_per_s": (total(picked, "passiveTurns") / seconds) if total(picked, "passiveTurns") is not None else None,
         "wake_requests": total(picked, "wakeRequests"),
     }
-    due = row["due_per_tick"]
-    unserved = row["unserved_per_tick"]
-    row["served_pct"] = (100.0 * (due - unserved) / due) if due else (100.0 if due == 0 else None)
+    # Served share: turns run against turns wanted (dueAvg per tick x ticks).
+    wanted = sum(f.get("dueAvg", 0) * f.get("ticks", 0) for f in picked)
+    row["served_pct"] = min(100.0, 100.0 * turns / wanted) if wanted else (100.0 if "dueAvg" in picked[0] else None)
     return row
 
 
