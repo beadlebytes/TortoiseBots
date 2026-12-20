@@ -124,6 +124,12 @@ int main()
     std::vector<D::NearBot> nb3 = {{301, 0, 50, 0, 40, false}, {302, 0, 900, 0, 40, false}};
     nm = D::PlanNear(np3, nb3, 200.0f, fitsAll, 10);
     CHECKD(nm.size() == 1 && nm[0].guid == 302 && nm[0].player == 2);
+    // The pull cap (LivingNearPullMaxYd): a bot past it is never a near donor.
+    np[0].shortBy = 10;
+    nm = D::PlanNear(np, nb, 200.0f, fitsAll, 10, 500.0f);
+    CHECKD(nm.size() == 3 && nm[0].guid == 102 && nm[1].guid == 107 && nm[2].guid == 105); // 101 at 900 yd is out
+    CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 10, 250.0f).empty());
+    np[0].shortBy = 0;
 
     // NearNodes: up to 3 within the radius, nearest first; none in reach: the single nearest.
     std::vector<std::pair<float, float>> const nodes = {{500, 0}, {50, 0}, {0, 120}, {10, 10}, {190, 0}, {300, 0}};

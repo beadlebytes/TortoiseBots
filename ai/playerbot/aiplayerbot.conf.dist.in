@@ -4364,6 +4364,9 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.LivingNearMin = 10
 # AiPlayerbot.LivingNearMax = 15
 # AiPlayerbot.LivingNearRadiusYd = 200
+# Near donors: never a bot farther than this from the player (it would walk too long, always active while it
+# travels); N2 relocates those.
+# AiPlayerbot.LivingNearPullMaxYd = 1500
 # AiPlayerbot.LivingRelocate = 0
 # AiPlayerbot.LivingHiddenYd = 300
 # AiPlayerbot.LivingRelocateFromYd = 1000

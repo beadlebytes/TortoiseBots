@@ -230,8 +230,10 @@ inline float Dist2D(float ax, float ay, float bx, float by)
 
 // Players by shortfall (largest first, then list order); each takes free bots on its map, outside its radius, that
 // fit its zone, nearest first; never a bot inside any player's radius (no tug of war). A bot moves once a plan; at most `budget` moves.
+// pullMaxYd (LivingNearPullMaxYd, planner 2026-12-19): a bot farther than this from the player is never its donor
+// (N2's relocation is for those); it also bounds how long a steered bot stays always-active ("travel once").
 inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, std::vector<NearBot> const& free,
-    float radiusYd, std::function<bool(uint32_t, uint32_t, bool)> const& fits, uint32_t budget)
+    float radiusYd, std::function<bool(uint32_t, uint32_t, bool)> const& fits, uint32_t budget, float pullMaxYd = 1e9f)
 {
     std::vector<NearMove> moves;
     std::vector<size_t> order;
@@ -261,6 +263,8 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
             if (inBand || !fits(p.zone, b.level, b.horde))
                 continue;
             float const d = Dist2D(b.x, b.y, p.x, p.y);
+            if (d > pullMaxYd)
+                continue;
             cands.emplace_back(d, i);
         }
         std::sort(cands.begin(), cands.end(), [&free](auto const& a, auto const& b)
