@@ -100,6 +100,7 @@
 #include "AnubrekhanDungeonActions.h"
 #include "RuinsOfAhnqirajDungeonActions.h"
 #include "ViscidusActions.h"
+#include "TravelJump.h"
 
 namespace ai
 {
@@ -121,6 +122,7 @@ namespace ai
             creators["mark rti"] = [](PlayerbotAI* ai) { return new MarkRtiAction(ai); };
             creators["set return position"] = [](PlayerbotAI* ai) { return new SetReturnPositionAction(ai); };
             creators["rpg"] = [](PlayerbotAI* ai) { return new RpgAction(ai); };
+            creators["travel jump"] = [](PlayerbotAI* ai) { return new TravelJumpAction(ai); };
             creators["rpg camp"] = [](PlayerbotAI* ai) { return new RpgCampAction(ai); };
             creators["crpg"] = [](PlayerbotAI* ai) { return new CRpgAction(ai); };
             creators["choose rpg target"] = [](PlayerbotAI* ai) { return new ChooseRpgTargetAction(ai); };

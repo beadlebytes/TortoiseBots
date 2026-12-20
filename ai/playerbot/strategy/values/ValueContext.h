@@ -113,6 +113,7 @@
 #include "StuckValues.h"
 #include "FishValues.h"
 #include "WorldBuffTravelValues.h"
+#include "playerbot/strategy/actions/TravelJump.h"
 
 namespace ai
 {
@@ -230,6 +231,7 @@ namespace ai
             creators["seen need rolls"] = [](PlayerbotAI* ai) { return new SeenNeedRolls(ai); };
             creators["pending won loot"] = [](PlayerbotAI* ai) { return new PendingWonLoot(ai); };
             creators["last movement"] = [](PlayerbotAI* ai) { return new LastMovementValue(ai); };
+            creators["travel jump state"] = [](PlayerbotAI* ai) { return new TravelJumpStateValue(ai); };
             creators["stay time"] = [](PlayerbotAI* ai) { return new StayTimeValue(ai); };
             creators["last taxi"] = [](PlayerbotAI* ai) { return new LastMovementValue(ai); };
             creators["last area trigger"] = [](PlayerbotAI* ai) { return new LastMovementValue(ai); };

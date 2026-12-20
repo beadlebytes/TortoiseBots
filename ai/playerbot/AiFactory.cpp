@@ -43,6 +43,7 @@
 #include "../../runtime/policy/pvp/WorldPvpSeekPolicy.h"
 #include "playerbot/strategy/values/WorldPvpSeekLog.h"
 #include "Battlegrounds/BattleGroundMgr.h"
+#include "../../runtime/policy/movement/TravelJumpPolicy.h"
 
 // The class context of a bot; the augmenters of other modules are applied on top in
 // createAiObjectContext below (AiContextAugment.h).
@@ -1505,7 +1506,9 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
         (player->InBattleGround() && sPlayerbotAIConfig.jumpInBg) ||
         (!player->InBattleGround() && !facade->HasRealPlayerMaster()))
     {
-        if (frand(0.0f, 1.0f) < sPlayerbotAIConfig.jumpNoCombatChance)
+        // R7: with TravelJump on every such engine carries the travel-jump trigger
+        // (read when the engine is built; a live switch-on reaches new engines).
+        if (ai::TravelJumpPolicy::Cfg().on.load(std::memory_order_relaxed) || frand(0.0f, 1.0f) < sPlayerbotAIConfig.jumpNoCombatChance)
         {
             nonCombatEngine->addStrategy("rpg jump");
         }

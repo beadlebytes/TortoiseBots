@@ -4800,6 +4800,25 @@ AiPlayerbot.TeleportLandingFall = 0
 AiPlayerbot.JumpWithPlayer = 0
 # Add rpg jump strategy in BG
 AiPlayerbot.JumpInBg = 0
+# R7 travel jumps: out of combat a "jumpy" bot (a share of bots, by guid) jumps
+# only in bursts while it travels near a player, straight along its path, and
+# resumes the same path on landing. Random out-of-combat jumps stop meanwhile;
+# combat jumps are unchanged. Every non-combat engine built while on gets
+# rpg jump. Live on `.reload config`. Minute line: "TRAVELJUMP bursts ...".
+#AiPlayerbot.TravelJump = 0
+# Mounted bots jump again on the landing itself (off: they run a gap first)
+#AiPlayerbot.TravelJumpMountedChain = 0
+# Share of bots that are jumpy (0-1)
+#AiPlayerbot.TravelJumpJumpyShare = 0.25
+# A burst comes after this much running with the gate open (seconds, picked per burst)
+#AiPlayerbot.TravelJumpBurstEveryMinSec = 60
+#AiPlayerbot.TravelJumpBurstEveryMaxSec = 120
+# Burst length (ms)
+#AiPlayerbot.TravelJumpBurstMinMs = 3000
+#AiPlayerbot.TravelJumpBurstMaxMs = 5000
+# Run gap between jumps in a burst (ms)
+#AiPlayerbot.TravelJumpGapMinMs = 100
+#AiPlayerbot.TravelJumpGapMaxMs = 500
 # Hold the ready-check confirm until buffs settle (grace) or a 30 s cap fires,
 # instead of answering ready and buffing through the pull. Off by default;
 # the readiness text report is immediate either way.

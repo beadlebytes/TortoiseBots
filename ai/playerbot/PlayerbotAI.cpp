@@ -192,6 +192,7 @@ uint64_t TakeAmmoThrownSkips() { return s_ammoThrownSkips.exchange(0, std::memor
 #endif
 #include "strategy/values/GuildValues.h"
 #include "PlayerbotAIPackets.h"
+#include "strategy/actions/TravelJump.h"
 
 using namespace ai;
 
@@ -793,6 +794,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
 
     // land after knockback/jump
     uint32 curTime = WorldTimer::getMSTime();
+    uint32 const travelJumpLandAt = jumpTime; // R7: the landed jump's time, for the resume/chain gap
+    bool travelJumpLanded = false;
     if (jumpTime && (jumpTime < curTime || (jumpTime + 10000 < curTime)))
     {
         // might be not needed
@@ -835,6 +838,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             ResetJumpDestination();
 
             bot->StopMoving();
+            travelJumpLanded = true;
         }
         // falling after hitting something
         else
@@ -872,6 +876,14 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             jumpDestination = WorldPosition(bot->GetMapId(), bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, landingHeight);
             sLog.outDetail("%s: Jump: Falling simulated, height: %f, timeToLand %u", bot->GetName(), landingHeight, jumpTime);
         }
+    }
+
+    // R7 travel-jump bursts: resume or chain on the landing, gaps, gate ends.
+    if (ai::TravelJumpPolicy::Cfg().on.load(std::memory_order_relaxed))
+    {
+        int32 const travelJumpDelay = ai::TravelJumpDrive(this, travelJumpLanded, travelJumpLandAt);
+        if (travelJumpDelay >= 0)
+            SetAIInternalUpdateDelay(static_cast<uint32>(travelJumpDelay));
     }
 
     // cheat options

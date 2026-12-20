@@ -40,6 +40,7 @@
 #include "../runtime/UpdateCheck.h"
 #include "../ai/playerbot/PlayerbotAIConfig.h"
 #include "../ai/playerbot/BotActionLog.h"
+#include "../ai/playerbot/strategy/actions/TravelJump.h"
 #include "Config/Config.h"
 #include "ObjectMgr.h"
 #include "Group.h"
@@ -110,6 +111,8 @@ BotHostAdapter::BotHostAdapter()
 static std::atomic<bool> s_dungeonRunKeysDue{false};
 // The same for the dashboard's live stream keys: read on the world thread.
 static std::atomic<bool> s_realtimeKeysDue{false};
+// R7 travel jumps (AiPlayerbot.TravelJump*): read on the first tick and on `.reload config`.
+static std::atomic<bool> s_travelJumpKeysDue{true};
 
 void BotHostAdapter::OnAfterConfigLoad(bool reload)
 {
@@ -118,6 +121,7 @@ void BotHostAdapter::OnAfterConfigLoad(bool reload)
     {
         s_dungeonRunKeysDue.store(true);
         s_realtimeKeysDue.store(true);
+        s_travelJumpKeysDue.store(true);
     }
 }
 
@@ -258,6 +262,22 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     // The dashboard's live stream keys: read on this thread, live on `.reload config`.
     if (s_realtimeKeysDue.exchange(false))
         ObservabilityEmitter::Instance().ReloadRealtimeKeys();
+    // R7 travel jumps: the keys, live; and the "TRAVELJUMP bursts" minute line while on.
+    if (s_travelJumpKeysDue.exchange(false))
+        ai::TravelJumpReloadConfig();
+    if (ai::TravelJumpPolicy::Cfg().on.load(std::memory_order_relaxed))
+    {
+        static uint32 s_travelJumpLineMs = 0;
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (!s_travelJumpLineMs)
+            s_travelJumpLineMs = nowMs ? nowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(s_travelJumpLineMs, nowMs) >= 60000)
+        {
+            s_travelJumpLineMs = nowMs ? nowMs : 1;
+            std::string const line = ai::TravelJumpPolicy::TakeLine(ai::TravelJumpPolicy::Counters());
+            TB_LOG_BASIC("%s", line.c_str());
+        }
+    }
 
     // Initialization stops before service configuration when AI is disabled.
     // Do not tick those services against an uninitialized registry/config.

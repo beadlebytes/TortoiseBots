@@ -1,0 +1,304 @@
+// R7 J1 travel-jump bursts. See TravelJump.h and runtime/policy/movement/TravelJumpPolicy.h.
+#include "playerbot/playerbot.h"
+#include "TravelJump.h"
+#include "playerbot/PlayerbotAIConfig.h"
+#include "playerbot/ServerFacade.h"
+#include "playerbot/JumpPolicy.h"
+#include "Config/Config.h"
+#include "Movement/MotionMaster.h"
+#include "Movement/spline/MoveSplineInit.h"
+#include "Movement/spline/MoveSpline.h"
+
+using namespace ai;
+namespace TJ = ai::TravelJumpPolicy;
+
+namespace
+{
+    // Fall acceleration the jump code uses (JumpAction::CalculateJumpParameters).
+    constexpr float kGravity = 19.29f;
+
+    TJ::BurstState& State(PlayerbotAI* ai)
+    {
+        return ai->GetAiObjectContext()->GetValue<TJ::BurstState&>("travel jump state")->Get();
+    }
+
+    TJ::GateFacts Facts(PlayerbotAI* ai, Player* bot)
+    {
+        TJ::GateFacts f;
+        f.alive = bot->IsAlive() && bot->IsInWorld();
+        f.jumpy = TJ::IsJumpy(bot->GetObjectGuid().GetRawValue(), TJ::Cfg().sharePer10k.load(std::memory_order_relaxed));
+        f.mapAllowed = ai::JumpAllowedOnMap(bot->FindMap() && bot->GetMap()->IsDungeon(), false);
+        f.walking = bot->IsWalking();
+        f.combat = bot->IsInCombat();
+        f.water = bot->IsInWater() || bot->IsUnderwater() || bot->IsSwimming();
+        f.transport = bot->GetTransport() != nullptr || bot->IsTaxiFlying();
+        f.playerNear = ai->HasPlayerNearby();
+        f.moving = sServerFacade.isMoving(bot) &&
+            bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE;
+        return f;
+    }
+
+    // The travel spline still ahead of the bot (its remaining points), or empty.
+    std::vector<TJ::Point> LiveRoute(Player* bot)
+    {
+        std::vector<TJ::Point> out;
+        if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() != POINT_MOTION_TYPE)
+            return out;
+        Movement::MoveSpline const* ms = bot->movespline;
+        if (!ms || ms->Finalized() || ms->isCyclic())
+            return out;
+        int32 const last = static_cast<int32>(ms->CountSplinePoints());
+        for (int32 i = ms->_currentSplineIdx() + 1; i <= last; ++i)
+        {
+            G3D::Vector3 const p = ms->GetPoint(static_cast<uint32>(i));
+            out.push_back({p.x, p.y, p.z});
+        }
+        return out;
+    }
+
+    // Drops the route points the bot has already passed (nearer than the next one
+    // and behind it), so a resumed path never walks back.
+    void TrimPassed(Player* bot, std::vector<TJ::Point>& pts)
+    {
+        float const bx = bot->GetPositionX(), by = bot->GetPositionY();
+        while (pts.size() > 1)
+        {
+            float const ax = pts[0].x - bx, ay = pts[0].y - by;
+            float const nx = pts[1].x - pts[0].x, ny = pts[1].y - pts[0].y;
+            // past pts[0] when the bot lies beyond it along the next leg
+            if (ax * nx + ay * ny < 0.0f)
+                pts.erase(pts.begin());
+            else
+                break;
+        }
+    }
+
+    float JumpLengthYd(Player* bot)
+    {
+        return bot->GetSpeed(MOVE_RUN) * 2.0f * sPlayerbotAIConfig.jumpVSpeed / kGravity;
+    }
+
+    // One straight-ahead check and jump. True when the bot jumped.
+    bool TryJump(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, uint32 now)
+    {
+        TJ::Config& c = TJ::Cfg();
+        std::vector<TJ::Point> pts = LiveRoute(bot);
+        if (pts.empty() && s.pathSaved)
+            pts = s.points;
+        TrimPassed(bot, pts);
+        if (pts.empty())
+            return false;
+
+        float const minAhead = TJ::MinAheadYd(s.mounted, JumpLengthYd(bot));
+        float const bx = bot->GetPositionX(), by = bot->GetPositionY();
+        bool straight = false;
+        for (TJ::Point const& p : pts)
+        {
+            float const dx = p.x - bx, dy = p.y - by;
+            if (dx * dx + dy * dy < minAhead * minAhead)
+                continue; // a near point: look at the first one far enough ahead
+            straight = TJ::StraightAhead(bot->GetOrientation(), dx, dy, minAhead);
+            break;
+        }
+        if (!straight)
+        {
+            TJ::Count(TJ::Counters().cornerSkips);
+            s.nextJumpAtMs = now + TJ::Pick(c.gapMinMs.load(std::memory_order_relaxed),
+                c.gapMaxMs.load(std::memory_order_relaxed), urand(0, 0x7fffffff));
+            return false;
+        }
+
+        Action* jump = ai->GetAiObjectContext()->GetAction("jump");
+        if (!jump)
+            return false;
+        // DoJump stops the bot (clears the spline), so the route is kept first.
+        uint32 const mapId = bot->GetMapId();
+        Event e("travel jump", "travel");
+        if (!jump->Execute(e))
+        {
+            s.nextJumpAtMs = now + TJ::Pick(c.gapMinMs.load(std::memory_order_relaxed),
+                c.gapMaxMs.load(std::memory_order_relaxed), urand(0, 0x7fffffff));
+            return false;
+        }
+        s.pathSaved = true;
+        s.mapId = mapId;
+        s.points.swap(pts);
+        ++s.jumps;
+        TJ::Count(TJ::Counters().jumps);
+        return true;
+    }
+
+    // Re-launches the kept route from where the bot landed: no pathfinding.
+    bool Resume(Player* bot, TJ::BurstState& s)
+    {
+        if (!s.pathSaved || s.points.empty() || s.mapId != bot->GetMapId())
+            return false;
+        TrimPassed(bot, s.points);
+        Movement::PointsArray path;
+        path.reserve(s.points.size() + 1);
+        path.push_back(G3D::Vector3(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()));
+        for (TJ::Point const& p : s.points)
+            path.push_back(G3D::Vector3(p.x, p.y, p.z));
+        if (path.size() < 2)
+            return false;
+        TJ::Point const& end = s.points.back();
+        // Same pair the travel dispatch makes: a point generator (so "is a walk
+        // in flight" still reads POINT_MOTION_TYPE) under the spline that moves.
+        bot->GetMotionMaster()->MovePoint(s.mapId, end.x, end.y, end.z, MOVE_RUN_MODE);
+        Movement::MoveSplineInit init(*bot, "TravelJumpResume");
+        init.MovebyPath(path);
+        init.SetWalk(false);
+        init.Launch();
+        return true;
+    }
+
+    uint32 TravelJumpRoll()
+    {
+        return urand(0, 0x7fffffff);
+    }
+}
+
+bool TravelJumpTrigger::IsActive()
+{
+    TJ::Config& c = TJ::Cfg();
+    if (!c.on.load(std::memory_order_relaxed))
+        return false;
+    if (!TJ::IsJumpy(bot->GetObjectGuid().GetRawValue(), c.sharePer10k.load(std::memory_order_relaxed)))
+        return false;
+    TJ::BurstState& s = State(ai);
+    if (s.inBurst || ai->IsJumping())
+        return false;
+    uint32 const now = WorldTimer::getMSTime();
+    if (!s.dueAfterMs)
+        s.dueAfterMs = TJ::Pick(c.everyMinMs.load(std::memory_order_relaxed), c.everyMaxMs.load(std::memory_order_relaxed), TravelJumpRoll());
+    return TJ::AdvanceClock(s, now, TJ::GateStop(Facts(ai, bot)) < 0);
+}
+
+bool RandomJumpUnlessTravelTrigger::IsActive()
+{
+    if (TJ::Cfg().on.load(std::memory_order_relaxed))
+        return false;
+    return bot->IsInWorld() && ai->HasPlayerNearby() && !ai->IsJumping() && frand(0.0f, 1.0f) < sPlayerbotAIConfig.jumpRandomChance;
+}
+
+bool TravelJumpAction::Execute(Event& event)
+{
+    TJ::Config& c = TJ::Cfg();
+    if (!c.on.load(std::memory_order_relaxed))
+        return false;
+    TJ::BurstState& s = State(ai);
+    if (s.inBurst)
+        return false;
+    uint32 const now = WorldTimer::getMSTime();
+    bool const mounted = bot->IsMounted();
+    TJ::StartBurst(s, now, mounted, TJ::Pick(c.burstMinMs.load(std::memory_order_relaxed), c.burstMaxMs.load(std::memory_order_relaxed), TravelJumpRoll()));
+    TJ::Count(mounted ? TJ::Counters().burstsMounted : TJ::Counters().burstsFoot);
+    TryJump(ai, bot, s, now);
+    SetDuration(100);
+    return true;
+}
+
+namespace
+{
+    // One drive step of a running burst. False when the burst ended.
+    bool DriveStep(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, bool landedNow, uint32 landAtMs, uint32 now)
+    {
+        TJ::Config& c = TJ::Cfg();
+        if (ai->IsJumping())
+            return true; // airborne: the landing step lands it
+
+        if (landedNow)
+        {
+            if (bot->IsInCombat())
+            {
+                TJ::Count(TJ::Counters().stops[TJ::StopCombat]);
+                TJ::EndBurst(s, now);
+                return false;
+            }
+            bool const timeLeft = !TJ::Reached(now, s.burstEndMs);
+            // Mounted chain: jump again on the landing itself, from the kept route.
+            if (s.mounted && timeLeft && c.mountedChain.load(std::memory_order_relaxed) && TryJump(ai, bot, s, now))
+            {
+                TJ::Counters().landToNext.Add(now - landAtMs);
+                return true;
+            }
+            if (Resume(bot, s))
+                TJ::Counters().resumeGap.Add(now - landAtMs);
+            if (!timeLeft)
+            {
+                TJ::EndBurst(s, now);
+                return false;
+            }
+            s.nextJumpAtMs = now + TJ::Pick(c.gapMinMs.load(std::memory_order_relaxed), c.gapMaxMs.load(std::memory_order_relaxed), TravelJumpRoll());
+            return true;
+        }
+
+        int const stop = TJ::GateStop(Facts(ai, bot));
+        if (stop >= 0)
+        {
+            TJ::Count(TJ::Counters().stops[stop]);
+            TJ::EndBurst(s, now);
+            return false;
+        }
+        if (TJ::Reached(now, s.burstEndMs))
+        {
+            TJ::EndBurst(s, now);
+            return false;
+        }
+        if (TJ::Reached(now, s.nextJumpAtMs))
+            TryJump(ai, bot, s, now);
+        return true;
+    }
+}
+
+int32 ai::TravelJumpDrive(PlayerbotAI* ai, bool landedNow, uint32 landAtMs)
+{
+    Player* bot = ai->GetBot();
+    if (!bot)
+        return -1;
+    TJ::BurstState& s = State(ai);
+    if (!s.inBurst)
+        return -1;
+    uint32 const now = WorldTimer::getMSTime();
+    if (!DriveStep(ai, bot, s, landedNow, landAtMs, now))
+        return 0; // ended: the engine thinks again at once
+    // The burst drives the bot each UpdateAI; the engine waits it out (so the
+    // travel action does not re-dispatch mid-burst). Never past the burst's end.
+    return static_cast<int32>(std::max<uint32>(TJ::Until(now, s.burstEndMs), 100u));
+}
+
+void ai::TravelJumpReloadConfig()
+{
+    static char const* const kSuffixes[] = {"", "MountedChain", "JumpyShare", "BurstEveryMinSec", "BurstEveryMaxSec",
+        "BurstMinMs", "BurstMaxMs", "GapMinMs", "GapMaxMs"};
+    static char const* const kDefaults[] = {"0", "0", "0.25", "60", "120", "3000", "5000", "100", "500"};
+    auto const entries = sPlayerbotAIConfig.FindConfigEntries("TravelJump");
+    for (size_t i = 0; i < sizeof(kSuffixes) / sizeof(kSuffixes[0]); ++i)
+    {
+        std::string const full = std::string("AiPlayerbot.TravelJump") + kSuffixes[i];
+        std::string value;
+        for (auto const& e : entries)
+            if (e.first == full)
+                value = e.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault(full.c_str(), kDefaults[i]);
+        if (value.empty())
+            value = kDefaults[i];
+        TJ::ApplyKey(TJ::Cfg(), kSuffixes[i], value);
+    }
+}
+
+void TravelJumpNoteRepath(PlayerbotAI* ai)
+{
+    if (!ai || !TJ::Cfg().on.load(std::memory_order_relaxed))
+        return;
+    TJ::BurstState& s = State(ai);
+    if (s.recentUntilMs && !TJ::Reached(WorldTimer::getMSTime(), s.recentUntilMs))
+        TJ::Count(TJ::Counters().repaths);
+}
+
+void TravelJumpNoteIdleJump()
+{
+    if (TJ::Cfg().on.load(std::memory_order_relaxed))
+        TJ::Count(TJ::Counters().idleJumps);
+}

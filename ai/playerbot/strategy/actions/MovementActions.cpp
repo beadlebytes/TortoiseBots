@@ -61,6 +61,7 @@
 #include "Database/DBCStores.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "../../../../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
+#include "TravelJump.h" // R7 travel-jump counters (repaths, idle jumps)
 
 #include <atomic>
 
@@ -1331,7 +1332,10 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
     if (replayedStub)
         routeReuseCount.fetch_add(1, std::memory_order_relaxed);
     else
+    {
         routeRebuildCount.fetch_add(1, std::memory_order_relaxed);
+        TravelJumpNoteRepath(ai); // counted only during and just after a travel-jump burst
+    }
 
     if (!lastMove.lastPath.empty() && !outMovePath.empty() && lastMove.lastPath.GetBack().distance(endPosition) <= outMovePath.GetBack().distance(endPosition))
         outMovePath = lastMove.lastPath;
@@ -6337,7 +6341,9 @@ bool JumpAction::Execute(ai::Event &event)
         jumpBackward = true;
         jumpInPlace = false;
     }
-    if (options == "f" || options == "forward")
+    // R7 travel jump: forward at full run speed, along the travel path (TravelJump.cpp)
+    bool const travelJump = options == "travel";
+    if (options == "f" || options == "forward" || travelJump)
     {
         jumpInPlace = false;
         jumpBackward = false;
@@ -6528,11 +6534,14 @@ bool JumpAction::Execute(ai::Event &event)
     if (jumpLanding)
     {
         // not jump randomly in the water
-        if ((options == "r" || options == "random") && !event.GetOwner() && (jumpLanding.isInWater() || jumpLanding.isUnderWater()))
+        if ((options == "r" || options == "random" || travelJump) && !event.GetOwner() && (jumpLanding.isInWater() || jumpLanding.isUnderWater()))
         {
             sLog.outDetail("%s: Jump random fail: landing in water!", bot->GetName());
             return false;
         }
+        // a travel jump never falls off a ledge mid-route
+        if (travelJump && !goodLanding)
+            return false;
 
         // only show landing
         if (showLanding || ai->HasStrategy("debug move", BotState::BOT_STATE_NON_COMBAT))
@@ -6558,6 +6567,10 @@ bool JumpAction::Execute(ai::Event &event)
             if (point.getZ() > highestPoint.getZ())
                 highestPoint = point;
         }
+
+        // R7: with TravelJump on, a bot jumps out of combat only while it travels.
+        if (!travelJump && !event.GetOwner() && !showLanding && !bot->IsInCombat() && !sServerFacade.isMoving(bot))
+            TravelJumpNoteIdleJump();
 
         return DoJump(jumpLanding, highestPoint, angle, sPlayerbotAIConfig.jumpVSpeed, jumpSpeed, timeToLand, distToLand, maxHeight, goodLanding, jumpInPlace, jumpBackward, showLanding);
     }

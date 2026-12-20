@@ -234,17 +234,27 @@ void RpgCraftStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
 
 void RpgJumpStrategy::InitNonCombatTriggers(std::list<TriggerNode*>& triggers)
 {
+    // R7: out of combat a bot jumps in travel bursts while AiPlayerbot.TravelJump
+    // is on; "random jump unless travel" is the old random jump, quiet meanwhile.
     triggers.push_back(new TriggerNode(
-        "random jump",
+        "travel jump",
+        NextAction::array(0, new NextAction("travel jump", ACTION_PASSTROUGH), NULL)));
+
+    triggers.push_back(new TriggerNode(
+        "random jump unless travel",
         NextAction::array(0, new NextAction("jump::random", ACTION_PASSTROUGH), NULL)));
 }
 
 void RpgJumpStrategy::InitCombatTriggers(std::list<TriggerNode *> &triggers)
 {
-    InitNonCombatTriggers(triggers);
+    triggers.push_back(new TriggerNode(
+        "random jump",
+        NextAction::array(0, new NextAction("jump::random", ACTION_PASSTROUGH), NULL)));
 }
 
 void RpgJumpStrategy::InitReactionTriggers(std::list<TriggerNode *> &triggers)
 {
-    InitNonCombatTriggers(triggers);
+    triggers.push_back(new TriggerNode(
+        "random jump",
+        NextAction::array(0, new NextAction("jump::random", ACTION_PASSTROUGH), NULL)));
 }

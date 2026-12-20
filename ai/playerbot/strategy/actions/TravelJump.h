@@ -1,0 +1,68 @@
+#pragma once
+// R7 J1 travel-jump bursts (AiPlayerbot.TravelJump, default 0).
+//
+//   trigger "travel jump"  - a jumpy bot that has run 60-120 s near a player with
+//                            the gate open starts a burst (RpgJumpStrategy, non-combat)
+//   action  "travel jump"  - starts the burst and makes its first jump
+//   TravelJumpDrive        - PlayerbotAI::UpdateAI, right after the landing step:
+//                            resumes the travel path on landing (no new pathfind),
+//                            jumps again after a 100-500 ms run gap (or on the landing
+//                            itself when mounted under TravelJumpMountedChain), ends
+//                            the burst on time or when the gate closes
+//
+// The pure rules and the TRAVELJUMP minute counters: runtime/policy/movement/TravelJumpPolicy.h.
+#include "playerbot/strategy/Action.h"
+#include "playerbot/strategy/Trigger.h"
+#include "playerbot/strategy/Value.h"
+#include "../../../../runtime/policy/movement/TravelJumpPolicy.h"
+
+class PlayerbotAI;
+
+namespace ai
+{
+    // The bot's own burst state (never shared: mode 2 runs turns on several threads).
+    class TravelJumpStateValue : public ManualSetValue<TravelJumpPolicy::BurstState&>
+    {
+    public:
+        TravelJumpStateValue(PlayerbotAI* ai) : ManualSetValue<TravelJumpPolicy::BurstState&>(ai, data, "travel jump state") {}
+    private:
+        TravelJumpPolicy::BurstState data;
+    };
+
+    class TravelJumpTrigger : public Trigger
+    {
+    public:
+        TravelJumpTrigger(PlayerbotAI* ai) : Trigger(ai, "travel jump", 1) {}
+        bool IsActive() override;
+    };
+
+    // "random jump" for the non-combat engine: quiet while TravelJump is on, so a
+    // bot jumps out of combat only while it travels. Combat and reaction keep the
+    // plain "random jump".
+    class RandomJumpUnlessTravelTrigger : public Trigger
+    {
+    public:
+        RandomJumpUnlessTravelTrigger(PlayerbotAI* ai) : Trigger(ai, "random jump unless travel", 2) {}
+        bool IsActive() override;
+    };
+
+    class TravelJumpAction : public Action
+    {
+    public:
+        TravelJumpAction(PlayerbotAI* ai) : Action(ai, "travel jump") {}
+        bool Execute(Event& event) override;
+    };
+
+    // UpdateAI hook (TravelJump on only), run every UpdateAI call. landedNow: the
+    // landing step just landed a normal jump; landAtMs: the jump time it landed.
+    // Returns the engine delay to set: the burst's time left while one runs (the
+    // engine waits it out), 0 when it just ended, -1 when none runs (leave it).
+    int32 TravelJumpDrive(PlayerbotAI* ai, bool landedNow, uint32 landAtMs);
+
+    // Re-reads AiPlayerbot.TravelJump* (startup and `.reload config`).
+    void TravelJumpReloadConfig();
+}
+
+// Counters fed from MovementActions.cpp (cheap no-ops while the switch is off).
+void TravelJumpNoteRepath(PlayerbotAI* ai);
+void TravelJumpNoteIdleJump();

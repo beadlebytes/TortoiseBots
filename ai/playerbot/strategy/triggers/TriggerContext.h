@@ -38,6 +38,7 @@
 #include "AnubrekhanDungeonTriggers.h"
 #include "RuinsOfAhnqirajDungeonTriggers.h"
 #include "WorldBuffTravelTriggers.h"
+#include "playerbot/strategy/actions/TravelJump.h"
 
 namespace ai
 {
@@ -325,6 +326,8 @@ namespace ai
             creators["rpg gossip talk"] = [](PlayerbotAI* ai) { return new RpgGossipTalkTrigger(ai); };
 
             creators["random jump"] = [](PlayerbotAI* ai) { return new RandomJumpTrigger(ai); };
+            creators["random jump unless travel"] = [](PlayerbotAI* ai) { return new RandomJumpUnlessTravelTrigger(ai); };
+            creators["travel jump"] = [](PlayerbotAI* ai) { return new TravelJumpTrigger(ai); };
 
 
             // racials
