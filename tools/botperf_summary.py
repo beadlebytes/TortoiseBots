@@ -55,7 +55,7 @@ def read_windows(path):
             fields = {key: int(value) for key, value in FIELD.findall(match.group(2))}
             gap = (stamp - previous).total_seconds() if previous else 30.0
             previous = stamp
-            windows.append(((stamp - first).total_seconds(), gap, fields))
+            windows.append(((stamp - first).total_seconds(), gap, fields, stamp))
     return windows
 
 
@@ -89,15 +89,15 @@ def worst(windows, key):
 
 def summarise(path, from_min, to_min):
     all_windows = read_windows(path)
-    chosen = [(gap, fields) for seconds, gap, fields in all_windows
+    chosen = [(gap, fields, stamp) for seconds, gap, fields, stamp in all_windows
               if seconds >= from_min * 60 and (to_min is None or seconds <= to_min * 60)]
     if not chosen:
         return None
-    picked = [fields for _, fields in chosen]
+    picked = [fields for _, fields, _ in chosen]
     ticks = total(picked, "ticks") or 0
     # Each passUs line covers the wall time since the previous one (30 s for the
     # first line of a log), so tick time is wall time over ticks.
-    seconds = sum(gap for gap, _ in chosen)
+    seconds = sum(gap for gap, _, _ in chosen)
     turns = total(picked, "turns") or 0
     pass_us = weighted(picked, "passUs", "ticks")
     core_ms = weighted(picked, "coreMs", "ticks")
@@ -132,10 +132,32 @@ def summarise(path, from_min, to_min):
         "passive_turns_per_s": (total(picked, "passiveTurns") / seconds) if total(picked, "passiveTurns") is not None else None,
         "wake_requests": total(picked, "wakeRequests"),
     }
+    # Independent checks for sanity(): wall span first-to-last stamp over the
+    # ticks of every line but the first, and core + pass.
+    span = (chosen[-1][2] - chosen[0][2]).total_seconds()
+    later_ticks = sum(f.get("ticks", 0) for f in picked[1:])
+    row["check_wall_ms"] = (span * 1000 / later_ticks) if span > 0 and later_ticks else None
+    row["check_sum_ms"] = (row["core_ms"] + row["bot_pass_ms"]) if row["core_ms"] is not None and row["bot_pass_ms"] is not None else None
     # Served share: turns run against turns wanted (dueAvg per tick x ticks).
     wanted = sum(f.get("dueAvg", 0) * f.get("ticks", 0) for f in picked)
     row["served_pct"] = min(100.0, 100.0 * turns / wanted) if wanted else (100.0 if "dueAvg" in picked[0] else None)
     return row
+
+
+def sanity(row, limit=0.05):
+    """Warnings when the tick time disagrees with an independent estimate by
+    more than `limit`: wall span over ticks, and core + pass (core is defined
+    as tick minus pass, so the two must add back up)."""
+    problems = []
+    tick = row.get("tick_ms")
+    if not tick:
+        return ["no tick time in window"]
+    for key, name in (("check_wall_ms", "wall seconds / ticks"), ("check_sum_ms", "core + pass")):
+        other = row.get(key)
+        if other and abs(tick - other) / tick > limit:
+            problems.append("tick %.1f ms differs from %s %.1f ms by %.0f%% (limit %.0f%%)"
+                            % (tick, name, other, 100 * abs(tick - other) / tick, 100 * limit))
+    return problems
 
 
 LABELS = [
@@ -211,6 +233,10 @@ def main():
         for key, label, pattern in LABELS:
             print("| %s | %s |" % (label.strip(), show(row[key], pattern)))
 
+    problems = sanity(row) + (["baseline: " + m for m in sanity(base)] if base else [])
+    for message in problems:
+        print("WARNING: " + message)
+
     if args.csv:
         is_new = not os.path.exists(args.csv)
         with open(args.csv, "a", newline="", encoding="utf-8") as handle:
@@ -220,7 +246,7 @@ def main():
             writer.writerow([args.label, os.path.basename(args.log), args.from_min,
                              "" if args.to_min is None else args.to_min] +
                             ["" if row[key] is None else round(row[key], 2) for key, _, _ in LABELS])
-    return 0
+    return 2 if problems else 0
 
 
 if __name__ == "__main__":
