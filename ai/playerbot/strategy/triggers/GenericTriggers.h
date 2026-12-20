@@ -543,6 +543,13 @@ namespace ai
         DangerousEliteNearTrigger(PlayerbotAI* ai) : Trigger(ai, "dangerous elite near") {}
         virtual bool IsActive() override;
     };
+    // The same in a fight, while that elite is not on the bot yet (AiPlayerbot.EliteAvoidEarly; at 0 it only logs).
+    class EliteNearInCombatTrigger : public Trigger
+    {
+    public:
+        EliteNearInCombatTrigger(PlayerbotAI* ai) : Trigger(ai, "elite near in combat") {}
+        virtual bool IsActive() override;
+    };
     class MasterTargetActiveTrigger : public Trigger
     {
     public:
