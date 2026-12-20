@@ -18,11 +18,64 @@
 #include "playerbot/strategy/actions/LootRollAction.h"
 #include "../../policy/loot/LootWindowPolicy.h"
 #include "../../policy/loot/BlockedTellPolicy.h"
+#include "../../policy/loot/BlockerSightPolicy.h"
+#include "playerbot/RunTuningConfig.h"
+
+#include <atomic>
 
 using namespace ai;
 using namespace MaNGOS;
 
 using namespace ai;
+
+namespace
+{
+    // AiPlayerbot.LootBlockerNeedsSight (default 0): read once (RunTuningConfFlag), not a PlayerbotAIConfig member.
+    // 1: a hostile near a corpse or node only blocks a non-leader's loot or gather when it can see the object
+    // (BlockerSightPolicy.h); 0: every hostile in range blocks, as before.
+    bool LootBlockerNeedsSightOn()
+    {
+        static bool const on = []()  // T4: read-only (magic static)
+        {
+            bool const read = TortoiseBots::RunTuningConfFlag("LootBlockerNeedsSight") != 0;
+            sLog.outString("TortoiseBots: run switch AiPlayerbot.LootBlockerNeedsSight: %s (a hostile near a corpse or "
+                "node blocks loot and gather only when it can see it)", read ? "on" : "off");
+            return read;
+        }();
+        return on;
+    }
+
+    // Every hostile skipped because it cannot see the object, all bots together (the log line's n=).
+    std::atomic<uint64_t> s_hiddenBlockersSkipped{0};
+
+    // With the switch on, drops from hostiles each one that cannot see wo, logging "[BOT LOOT] ... out of its sight,
+    // skipped (n=)" (BlockerSkipLogged decides which). what: "loot" or "gather", the path that asked.
+    void DropHiddenBlockers(Player* bot, WorldObject* wo, std::list<Unit*>& hostiles, char const* what)
+    {
+        if (hostiles.empty() || !LootBlockerNeedsSightOn())
+            return;
+
+        float const x = wo->GetPositionX();
+        float const y = wo->GetPositionY();
+        float const z = wo->GetPositionZ();
+        for (std::list<Unit*>::iterator it = hostiles.begin(); it != hostiles.end();)
+        {
+            Unit* hostile = *it;
+            if (hostile->IsWithinLOS(x, y, z, true, kBlockerSightHeight))
+            {
+                ++it;
+                continue;
+            }
+
+            uint64_t const n = ++s_hiddenBlockersSkipped;
+            if (BlockerSkipLogged(n))
+                sLog.outString("[BOT LOOT] %s: %s blocker '%s' (entry %u, level %u, %.1fy from %s) out of its sight, "
+                    "skipped (n=%llu)", bot->GetName(), what, hostile->GetName(), hostile->GetEntry(),
+                    hostile->GetLevel(), hostile->GetDistance(wo), wo->GetName(), (unsigned long long)n);
+            it = hostiles.erase(it);
+        }
+    }
+}
 
 bool AddLootAction::Execute(Event& event)
 {
@@ -224,6 +277,7 @@ bool AddAllLootAction::AddLoot(Player* requester, ObjectGuid guid)
     {
         float MOB_AGGRO_DISTANCE = 10.0f;
         std::list<Unit*> hostiles = ai->GetAllHostileNPCNonPetUnitsAroundWO(wo, MOB_AGGRO_DISTANCE);
+        DropHiddenBlockers(bot, wo, hostiles, "loot");
 
         if (hostiles.size() > 0)
         {
@@ -351,6 +405,7 @@ bool AddGatheringLootAction::AddLoot(Player* requester, ObjectGuid guid)
 
     float MOB_AGGRO_DISTANCE = 30.0f;
     std::list<Unit*> hostiles = ai->GetAllHostileNPCNonPetUnitsAroundWO(wo, MOB_AGGRO_DISTANCE);
+    DropHiddenBlockers(bot, wo, hostiles, "gather");
     std::list<Unit*> strongHostiles;
     for (auto hostile : hostiles)
     {

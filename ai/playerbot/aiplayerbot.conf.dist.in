@@ -4394,6 +4394,15 @@ AiPlayerbot.TargetWorldTickMs = 100
 # at 30 yd, out of combat only).
 # AiPlayerbot.EliteAvoidEarly = 0
 
+# Loot and gather blockers (read at load). A grouped bot that is not the leader will not loot a corpse with a hostile
+# within 10 yd of it, or gather a node with a hostile within 30 yd (it whispers "X is blocking Y", once per object per
+# 10 minutes). 1: a hostile only blocks when it can see the corpse or node (a ray from its eyes to 2 yd above the
+# object); one behind a wall or in a mine shaft is skipped and logged "[BOT LOOT] <bot>: loot|gather blocker '<mob>'
+# ... out of its sight, skipped (n=)" (the first 50 skips, then every 100th; n counts all bots). The leader and solo
+# bots keep their level rule (more than one hostile within 7 levels of the bot blocks), on the seen hostiles. 0 = off
+# (every hostile in range blocks).
+# AiPlayerbot.LootBlockerNeedsSight = 0
+
 # Test anchor, for test rounds with no real player online (read at load): "<map> <x> <y> <z>" on a continent map
 # stands in for one real player there: the pool's near-player spots (near-first, passive wake, LOD band, MNEAR as
 # player=anchor), the bots' "player nearby" checks, the census (anchor@zone) and the director's player zones.
