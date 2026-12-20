@@ -40,6 +40,17 @@ namespace ai::TravelJumpPolicy
         return (Mix(guid) % 10000u) < sharePer10k;
     }
 
+    // The old non-combat random-jump roll (JumpNoCombatChance) as a stable per-bot
+    // trait: salted so it is independent of IsJumpy, checked live by the trigger.
+    inline bool InRandomJumpShare(std::uint64_t guid, float chance)
+    {
+        if (chance >= 1.0f)
+            return true;
+        if (chance <= 0.0f)
+            return false;
+        return (Mix(guid ^ 0x52414E444A554D50ull) % 10000u) < static_cast<std::uint32_t>(chance * 10000.0f);
+    }
+
     // lo..hi inclusive from a random roll; hi < lo gives lo.
     inline std::uint32_t Pick(std::uint32_t lo, std::uint32_t hi, std::uint32_t roll)
     {

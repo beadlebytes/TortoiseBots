@@ -30,6 +30,21 @@ static void TestJumpyShare()
     CHECK(IsJumpy(12345, 2500) == IsJumpy(12345, 2500));
     CHECK(!IsJumpy(7, 0));
     CHECK(IsJumpy(7, 10000));
+
+    unsigned share = 0, both = 0;
+    for (std::uint64_t g = 1; g <= 20000; ++g)
+    {
+        bool in = InRandomJumpShare(g, 0.5f);
+        if (in)
+            ++share;
+        if (in && IsJumpy(g, 2500))
+            ++both;
+    }
+    CHECK(share > 9500 && share < 10500); // ~50%
+    CHECK(both > 2200 && both < 2800);    // independent of IsJumpy (~12.5%)
+    CHECK(InRandomJumpShare(99, 0.5f) == InRandomJumpShare(99, 0.5f));
+    CHECK(!InRandomJumpShare(7, 0.0f));
+    CHECK(InRandomJumpShare(7, 1.0f));
 }
 
 static void TestPickAndTime()

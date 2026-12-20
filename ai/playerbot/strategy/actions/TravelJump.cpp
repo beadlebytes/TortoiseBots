@@ -178,6 +178,10 @@ bool RandomJumpUnlessTravelTrigger::IsActive()
 {
     if (TJ::Cfg().on.load(std::memory_order_relaxed))
         return false;
+    // Every eligible engine carries "rpg jump" now; the old 50% engine roll is this
+    // stable per-bot share, so switch-off matches today's jump rate.
+    if (!TJ::InRandomJumpShare(bot->GetObjectGuid().GetRawValue(), sPlayerbotAIConfig.jumpNoCombatChance))
+        return false;
     return bot->IsInWorld() && ai->HasPlayerNearby() && !ai->IsJumping() && frand(0.0f, 1.0f) < sPlayerbotAIConfig.jumpRandomChance;
 }
 
