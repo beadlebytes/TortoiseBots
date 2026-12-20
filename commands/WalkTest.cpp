@@ -473,8 +473,9 @@ namespace
         if (!target)
             return;
         if (::Player* const bot = ai->GetBot())
-            Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(), Overrides::Owner::WalkTest,
-                "walk-test", WorldTimer::getMSTime(), 0);
+            if (Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(), Overrides::Owner::WalkTest,
+                "walk-test", WorldTimer::getMSTime(), 0, false, true))
+                ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT); // StateGuard: the former owner's
         // Owned by the travel target from here: SetTarget deletes a temporary destination it replaces.
         ai::TemporaryTravelDestination* destination = new ai::TemporaryTravelDestination(WorldPosition(pair.mapId, pair.bx, pair.by, pair.bz));
         target->SetTarget(destination, destination->getPosition());

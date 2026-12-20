@@ -695,9 +695,10 @@ bool WorldBuffTravelSetTargetAction::Execute(Event& event)
     if (!point)
         return false;
 
-    TortoiseBots::Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(),
+    if (TortoiseBots::Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(),
         TortoiseBots::Overrides::Owner::Routine, "world-buff", WorldTimer::getMSTime(),
-        TortoiseBots::Overrides::kRoutineMaxMs);
+        TortoiseBots::Overrides::kRoutineMaxMs))
+        ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT); // StateGuard: the former owner's
     travelTarget->SetTarget(dest, point);
     travelTarget->SetForced(true);
     travelTarget->SetExpireIn(HOUR * IN_MILLISECONDS);

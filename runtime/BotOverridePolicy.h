@@ -6,6 +6,8 @@
 // target, the "travel once" strategy) is an override and has an owner that answers for giving it back. One record
 // per bot: who, why, since when and for how long at most.
 
+#include "RecentWindowPolicy.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -76,6 +78,7 @@ struct Record
     std::uint32_t sinceMs = 0;
     std::uint32_t maxMs = 0; // 0: no limit
     std::string bot;         // the name, for the release line of a bot that logged out
+    bool travelOnce = false; // this owner added "travel once" (StateGuard takes back only what the owner added)
 };
 
 // A bot's turn registers with its own clock read, which can be later than the pass's: never a 49-day age.
@@ -117,6 +120,7 @@ public:
         }
         if (it->second.owner == record.owner && !ifFree)
         {
+            record.travelOnce = record.travelOnce || it->second.travelOnce;
             it->second = std::move(record);
             return Took::Yes;
         }
@@ -183,6 +187,88 @@ inline bool OrphanForced(Held const& held, Record const* record)
 inline bool ForcedLeftover(Held const& held)
 {
     return held.forced && !held.active;
+}
+
+// O2, AiPlayerbot.StateGuard: what to take back from a bot. Only the owner's own change, never a strategy reset.
+struct Undo
+{
+    bool travelOnce = false; // "-travel once"
+    bool target = false;     // let the forced target go
+    bool flags = false;      // clear the forced flag and the conditions
+    bool Any() const { return travelOnce || target || flags; }
+};
+
+// record null: an orphan, nobody else will let it go. An exit leaves an active target alone (the next one's, or the
+// orphan rule's); a timeout ends it. A target being prepared keeps its flags: the request may have set them.
+inline Undo UndoOf(Held const& held, bool preparing, Record const* record, How how)
+{
+    bool const whole = !record || how == How::Timeout;
+    Undo undo;
+    undo.travelOnce = held.travelOnce && (!record || record->travelOnce || !MayOwnTravelOnce(record->owner));
+    undo.target = held.forced && held.active && whole;
+    undo.flags = held.forced && !preparing && (whole || !held.active);
+    return undo;
+}
+
+// May an owner take back the "travel once" it added, with current on record now? Not when a later owner added its own.
+inline bool MayTakeBackTravelOnce(Owner self, Record const* current)
+{
+    return !current || current->owner == self || !current->travelOnce;
+}
+
+// S2: a bot with no goal that has not tried to move gets its travel search opened again, before "move stuck" (300 s
+// on one spot) counts it.
+constexpr std::uint32_t kIdleRetargetSec = 240;
+constexpr std::uint32_t kRetargetWindowMs = 30 * 60 * 1000;
+constexpr std::uint32_t kRetargetMax = 3; // per window; then unstuck may have it (the search keeps coming back empty)
+
+struct Retarget
+{
+    std::uint32_t firstMs = 0;
+    std::uint32_t count = 0;
+};
+
+inline bool RetargetWindowOver(Retarget const& retarget, std::uint32_t nowMs)
+{
+    return AgeMs(retarget.firstMs, nowMs) >= kRetargetWindowMs;
+}
+
+inline bool TakeRetarget(Retarget& retarget, std::uint32_t nowMs)
+{
+    if (!retarget.count || RetargetWindowOver(retarget, nowMs))
+        retarget = Retarget{nowMs, 0};
+    if (retarget.count >= kRetargetMax)
+        return false;
+    ++retarget.count;
+    return true;
+}
+
+// "move to travel target" (watched action 0) run or failed in this minute or the three before it: all of them lie
+// inside the last kIdleRetargetSec.
+inline bool TriedToMove(RecentOutcomes const& outcomes, std::uint32_t nowMin)
+{
+    for (std::uint32_t i = 0; i < RecentOutcomes::kMinutes; ++i)
+        if (outcomes.minute[i] && outcomes.minute[i] <= nowMin + 1 &&
+            nowMin + 1 - outcomes.minute[i] < kIdleRetargetSec / 60 &&
+            (outcomes.counts[i][0][RO_EXECUTED] || outcomes.counts[i][0][RO_FAILED]))
+            return true;
+    return false;
+}
+
+// The minute line's StateGuard part, printed only when the switch is on. held: over or orphaned now, waiting for the
+// bot to be free (group, fight, flight, instance). idleLeft: idle now with their re-targets used up.
+struct GuardCounts
+{
+    std::uint32_t restored = 0, orphans = 0, retargeted = 0; // since the last line
+    std::uint32_t held = 0, idleLeft = 0;                    // the last pass
+};
+
+inline std::string GuardPart(GuardCounts const& counts)
+{
+    char line[160];
+    std::snprintf(line, sizeof(line), " guard=restored:%u,orphans:%u,retargeted:%u,held:%u,idleLeft:%u", counts.restored,
+        counts.orphans, counts.retargeted, counts.held, counts.idleLeft);
+    return line;
 }
 
 // The minute line's part (after travelOnceOut=).

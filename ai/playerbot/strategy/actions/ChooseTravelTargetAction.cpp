@@ -945,10 +945,11 @@ void ChooseTravelTargetAction::setNewTarget(Player* requester, TravelTarget* new
     }
 
     //Actually apply the new target to the travel target used by the bot.
-    if (newTarget->IsForced()) // a guild order or errand: the routine's own, not an orphan
+    if (newTarget->IsForced() && // a guild order or errand: the routine's own, not an orphan
         TortoiseBots::Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(),
             TortoiseBots::Overrides::Owner::Routine, "choose", WorldTimer::getMSTime(),
-            TortoiseBots::Overrides::kRoutineMaxMs);
+            TortoiseBots::Overrides::kRoutineMaxMs))
+        ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT); // StateGuard: the former owner's
 
     oldTarget->CopyTarget(newTarget);
 

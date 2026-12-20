@@ -619,8 +619,10 @@ bool GoAction::TravelTo(TravelDestination* dest, Player* requester) const
         if (!point)
             return false;
 
-        TortoiseBots::Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(),
-            TortoiseBots::Overrides::Owner::Go, "go", WorldTimer::getMSTime(), TortoiseBots::Overrides::kGoMaxMs);
+        if (TortoiseBots::Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(),
+            TortoiseBots::Overrides::Owner::Go, "go", WorldTimer::getMSTime(), TortoiseBots::Overrides::kGoMaxMs, false,
+            !ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT)))
+            ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT); // StateGuard: the former owner's
         target->SetTarget(dest, point);
         target->SetForced(true);
         target->SetConditions({ "not::manual bool::is travel refresh"});

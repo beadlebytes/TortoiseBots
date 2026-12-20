@@ -4372,6 +4372,15 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.LivingRelocateFromYd = 1000
 # AiPlayerbot.LivingRelocateAfterPasses = 3
 
+# State guard (O2, read at load; needs LivingWorld 1, it runs on the director pass). Every forced trip and every
+# "travel once" has an owner on record (the "overrides=" counts on the director's minute line). 1: each pass takes back
+# what an owner left on a pool bot when it is over or past its longest time, and what no owner answers for, once the
+# bot is free (ungrouped, out of combat, open world); and a bot standing 4 minutes with no travel goal that never tried
+# to move gets its travel searches opened again (at most 3 times in 30 minutes) before it counts as stuck. Each one
+# logs "state guard bot= what=restore|orphan|retarget ..."; the minute line adds
+# " guard=restored:,orphans:,retargeted:,held:,idleLeft:". 0 = off (the counts alone).
+# AiPlayerbot.StateGuard = 0
+
 # Test anchor, for test rounds with no real player online (read at load): "<map> <x> <y> <z>" on a continent map
 # stands in for one real player there: the pool's near-player spots (near-first, passive wake, LOD band, MNEAR as
 # player=anchor), the bots' "player nearby" checks, the census (anchor@zone) and the director's player zones.
