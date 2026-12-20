@@ -10,6 +10,7 @@
 #include "playerbot/TravelMgr.h"
 #include "playerbot/LootObjectStack.h"
 #include "runtime/BotManager.h"
+#include "runtime/BotOverrides.h"
 #include "runtime/CommandedGroupQuery.h"
 
 using namespace ai;
@@ -504,6 +505,10 @@ bool UnstuckAction::Execute(Event& event)
         travelTarget->SetStatus(status);
         travelTarget->SetConditions(conditions);
         travelTarget->SetForced(forced);
+        if (forced) // put back, not set: only a forced target nobody answers for gets a record here
+            TortoiseBots::Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(),
+                TortoiseBots::Overrides::Owner::Unstuck, "put-back", WorldTimer::getMSTime(),
+                TortoiseBots::Overrides::kUnstuckMaxMs, true);
         travelTarget->SetRetry(true, moveRetry);
         travelTarget->SetRetry(false, extendRetry);
         travelTarget->SetRelevance(relevance);
@@ -595,6 +600,10 @@ bool UnstuckAction::Execute(Event& event)
         combatTarget->SetStatus(combatStatus);
         combatTarget->SetConditions(combatConditions);
         combatTarget->SetForced(combatForced);
+        if (combatForced) // put back, not set: only a forced target nobody answers for gets a record here
+            TortoiseBots::Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(),
+                TortoiseBots::Overrides::Owner::Unstuck, "put-back", WorldTimer::getMSTime(),
+                TortoiseBots::Overrides::kUnstuckMaxMs, true);
         combatTarget->SetRetry(true, combatMoveRetry);
         combatTarget->SetRetry(false, combatExtendRetry);
         combatTarget->SetRelevance(combatRelevance);

@@ -1,5 +1,6 @@
 ﻿#include "playerbot/playerbot.h"
 #include "playerbot/TaxiRouteGuard.h"
+#include "runtime/BotOverrides.h"
 #include "runtime/T4ParallelAudit.h"
 #include "WorldBuffTravelActions.h"
 #include "ChooseTravelTargetAction.h"
@@ -694,6 +695,9 @@ bool WorldBuffTravelSetTargetAction::Execute(Event& event)
     if (!point)
         return false;
 
+    TortoiseBots::Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(),
+        TortoiseBots::Overrides::Owner::Routine, "world-buff", WorldTimer::getMSTime(),
+        TortoiseBots::Overrides::kRoutineMaxMs);
     travelTarget->SetTarget(dest, point);
     travelTarget->SetForced(true);
     travelTarget->SetExpireIn(HOUR * IN_MILLISECONDS);

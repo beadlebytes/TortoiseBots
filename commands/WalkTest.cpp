@@ -35,6 +35,7 @@
 #include "CommandShared.h"
 #include "../runtime/BotManager.h"
 #include "../runtime/BotActivityLease.h"
+#include "../runtime/BotOverrides.h"
 #include "../runtime/PlayerbotAIStorage.h"
 #include "../runtime/DungeonRunPolicy.h"
 #include "../ai/playerbot/UnreachablePointPolicy.h"
@@ -471,6 +472,9 @@ namespace
         ai::TravelTarget* target = TravelTargetOf(ai);
         if (!target)
             return;
+        if (::Player* const bot = ai->GetBot())
+            Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(), Overrides::Owner::WalkTest,
+                "walk-test", WorldTimer::getMSTime(), 0);
         // Owned by the travel target from here: SetTarget deletes a temporary destination it replaces.
         ai::TemporaryTravelDestination* destination = new ai::TemporaryTravelDestination(WorldPosition(pair.mapId, pair.bx, pair.by, pair.bz));
         target->SetTarget(destination, destination->getPosition());
@@ -503,6 +507,8 @@ namespace
         }
         else
             sLog.outString("TRAVELWALKTEST given back test=%u bot=%s: not found, hold released; ms=%u", test.id, test.botName.c_str(), WorldTimer::getMSTime());
+        Overrides::Service::Instance().Release(test.bot.GetCounter(), Overrides::Owner::WalkTest, Overrides::How::Exit,
+            WorldTimer::getMSTime());
         BotActivityLeaseManager::Instance().Release(test.bot.GetCounter(), BotActivity::Dungeon);
     }
 

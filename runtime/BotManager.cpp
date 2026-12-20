@@ -4,6 +4,7 @@
 #include "../ai/playerbot/policy/rpg/GroupHygienePolicy.h"
 #include "AbandonedInstancePolicy.h"
 #include "BotActivityLease.h"
+#include "BotOverrides.h"
 #include "BotGuidKey.h"
 #include "PlayerBotClassification.h"
 #include "HunterPetPolicy.h"
@@ -759,6 +760,40 @@ bool DirectorTripIsOurs(ai::TravelTarget* target, ai::WorldPosition const& point
         return false;
     ai::WorldPosition const* const p = temp->getPosition();
     return p->getMapId() == point.getMapId() && p->getX() == point.getX() && p->getY() == point.getY();
+}
+
+// What a bot holds of the things an override sets (BotOverridePolicy.h).
+Overrides::Held OverrideHeld(PlayerbotAI* ai)
+{
+    Overrides::Held held;
+    held.travelOnce = ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT);
+    if (ai::TravelTarget* const target = DirectorTravelTarget(ai))
+    {
+        held.forced = target->IsForced();
+        held.active = target->IsActive();
+    }
+    return held;
+}
+
+// Is what the record's owner set over? (The owner itself lets go first where it can.)
+bool OverrideIsOver(Overrides::Record const& record, ::Player* bot, PlayerbotAI* ai, bool enRoute)
+{
+    switch (record.owner)
+    {
+        case Overrides::Owner::Director:
+            return !enRoute;
+        case Overrides::Owner::WalkTest:
+            return BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) != BotActivity::Dungeon;
+        case Overrides::Owner::Cmd:
+            return !RunReleaseHold::HeldByRun(bot) && !BotCommands::KeepsRunGroup(bot);
+        case Overrides::Owner::Downtime:
+            return !DowntimeService::IsDowntimeActive(ai);
+        default:
+        {
+            Overrides::Held const held = OverrideHeld(ai);
+            return !held.forced || !held.active;
+        }
+    }
 }
 uint32_t s_nearSampleMs = 0; // the last once-a-second M-near sample
 uint32_t s_nearLineMs = 0;   // the window's start
@@ -5634,6 +5669,9 @@ void BotManager::UpdateBots(uint32_t diff)
             uint32_t const elapsedMs = WorldTimer::getMSTimeDiff(d.lastMs, turnNowMs);
             d.lastMs = turnNowMs ? turnNowMs : 1;
             namespace D = TortoiseBots::Director;
+            namespace O = Overrides;
+            O::Service& overrides = O::Service::Instance();
+            overrides.Enable(); // from here a pass ends what the owners leave behind
             // The real players' open-world zones.
             std::vector<uint32_t> playerZones;
             std::vector<D::NearPlayer> nearPlayers; // N1: the same players, with their positions
@@ -5700,6 +5738,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 {
                     TB_LOG_DETAIL("TortoiseBots: director trip lost bot=%u why=offline near=%d", it->first,
                         it->second.toPlayer ? 1 : 0);
+                    overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
                     it = d.enRoute.erase(it);
                 }
                 else if (arrivedHere)
@@ -5709,6 +5748,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         bot->GetName(), it->second.to, it->second.toPlayer ? 1 : 0,
                         WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) / 1000, movedYd());
                     release(); // review (coder 2): arrived bots stayed forced and always-active for good
+                    overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
                     ++d.arrived;
                     d.watched[it->first] = {it->second.to, turnNowMs ? turnNowMs : 1};
                     it = d.enRoute.erase(it);
@@ -5725,6 +5765,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     if (it->second.travelOnce && target && !target->IsActive() &&
                         ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
                         ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
+                    overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
                     it = d.enRoute.erase(it);
                 }
                 else if (nearLost || WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= kDirectorTripMs)
@@ -5736,11 +5777,31 @@ void BotManager::UpdateBots(uint32_t diff)
                         "lastAction=%s", bot->GetName(), it->second.to, leftYd(), movedYd(), nearLost ? 1 : 0,
                         lastAction.empty() ? "-" : lastAction.c_str());
                     release();
+                    overrides.Release(it->first, O::Owner::Director, nearLost ? O::How::Exit : O::How::Timeout, turnNowMs);
                     ++d.expired;
                     it = d.enRoute.erase(it);
                 }
                 else
                     ++it;
+            }
+            // The override records that are over or too old (the director's own trips ended above). Telemetry: the
+            // bot keeps what it holds, and then shows as an orphan on the minute line.
+            for (auto const& entry : overrides.All())
+            {
+                auto const it = m_bots.find(entry.first);
+                if (it == m_bots.end() || it->second.record.lifecycle != BotLifecycle::InWorld)
+                {
+                    overrides.Release(entry.first, entry.second.owner, O::How::Exit, turnNowMs);
+                    continue;
+                }
+                ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid);
+                PlayerbotAI* const ai = it->second.aiAdapter ? it->second.aiAdapter->GetAI() : nullptr;
+                if (!bot || !ai || !bot->IsInWorld())
+                    continue; // between two maps: asked again next pass
+                if (OverrideIsOver(entry.second, bot, ai, d.enRoute.count(entry.first) != 0))
+                    overrides.Release(entry.first, entry.second.owner, O::How::Exit, turnNowMs);
+                else if (O::TimedOut(entry.second, turnNowMs))
+                    overrides.Release(entry.first, entry.second.owner, O::How::Timeout, turnNowMs);
             }
             // Arrivals watched for kWatchMs: left the zone (or the world) before, or stayed (phase 1b gate).
             for (auto it = d.watched.begin(); it != d.watched.end();)
@@ -5774,6 +5835,11 @@ void BotManager::UpdateBots(uint32_t diff)
                     continue;
                 auto const trip = d.enRoute.find(botPair.first);
                 ++have[trip != d.enRoute.end() ? trip->second.to : bot->GetCachedZoneId()];
+                // A commanded group (dungeon runner, hired party) is an override with the run's own hold as its end.
+                O::Record record;
+                if ((BotCommands::KeepsRunGroup(bot) || RunReleaseHold::HeldByRun(bot)) &&
+                    (!overrides.Find(botPair.first, record) || !O::IsHold(record.owner)))
+                    overrides.Register(botPair.first, bot->GetName(), O::Owner::Cmd, "run", turnNowMs, 0);
                 // N1: near count, 2D on the player's map (every bot in the world, as the zone count).
                 for (size_t i = 0; i < nearPlayers.size(); ++i)
                     if (bot->GetMapId() == nearPlayers[i].map && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(),
@@ -5869,6 +5935,8 @@ void BotManager::UpdateBots(uint32_t diff)
                         entry.travelOnce = true;
                     }
                     d.enRoute[guid] = entry;
+                    overrides.Register(guid, bot->GetName(), O::Owner::Director, entry.toPlayer ? "steer-near" : "steer",
+                        entry.sinceMs, kDirectorTripMs);
                     ++d.steered;
                     return bot;
                 };
@@ -5970,21 +6038,42 @@ void BotManager::UpdateBots(uint32_t diff)
                 // travelOnceOut=: bots in the world holding "travel once" outside a director trip (go commands,
                 // downtime errands, and any the director failed to take back: a leak grows here).
                 uint32_t travelOnceNow = 0, travelOnceOut = 0;
+                uint32_t orphanTravelOnce = 0, orphanForced = 0, forcedLeftover = 0;
+                Overrides::Service& overrides = Overrides::Service::Instance();
                 for (auto const& trip : d.enRoute)
                     travelOnceNow += trip.second.travelOnce ? 1u : 0u;
                 for (auto const& botPair : m_bots)
                 {
-                    if (botPair.second.record.lifecycle != BotLifecycle::InWorld || !botPair.second.aiAdapter ||
-                        d.enRoute.count(botPair.first))
+                    if (botPair.second.record.lifecycle != BotLifecycle::InWorld || !botPair.second.aiAdapter)
                         continue;
                     PlayerbotAI* const botAi = botPair.second.aiAdapter->GetAI();
-                    if (botAi && botAi->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+                    if (!botAi)
+                        continue;
+                    Overrides::Held const held = OverrideHeld(botAi);
+                    if (held.travelOnce && !d.enRoute.count(botPair.first))
                         ++travelOnceOut;
+                    if (!held.travelOnce && !held.forced)
+                        continue;
+                    // Orphans: holding what an override sets, with no owner on record.
+                    Overrides::Record record;
+                    bool owned = overrides.Find(botPair.first, record);
+                    ::Player* const bot = owned ? nullptr : sObjectAccessor.FindPlayerNotInWorld(botPair.second.record.characterGuid);
+                    if (bot && DowntimeService::IsDowntimeActive(botAi))
+                    {
+                        // Its errands set both, and it ends them itself (IsDowntimeActive).
+                        overrides.Register(botPair.first, bot->GetName(), Overrides::Owner::Downtime, "errand", turnNowMs, 0);
+                        owned = overrides.Find(botPair.first, record);
+                    }
+                    Overrides::Record const* const holder = owned ? &record : nullptr;
+                    orphanTravelOnce += Overrides::OrphanTravelOnce(held, holder) ? 1u : 0u;
+                    orphanForced += Overrides::OrphanForced(held, holder) ? 1u : 0u;
+                    forcedLeftover += Overrides::ForcedLeftover(held) ? 1u : 0u;
                 }
-                TB_LOG_BASIC("TortoiseBots: %s%s travelOnce=%u travelOnceOut=%u", TortoiseBots::Director::Line(
+                TB_LOG_BASIC("TortoiseBots: %s%s travelOnce=%u travelOnceOut=%u%s", TortoiseBots::Director::Line(
                     d.lastDemand, d.lastHave, d.steered, d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size()),
                     d.left, d.stayed).c_str(), TortoiseBots::Director::NearPart(d.lastNear, conf.nearBand, d.steerNear,
-                    d.relocated).c_str(), travelOnceNow, travelOnceOut);
+                    d.relocated).c_str(), travelOnceNow, travelOnceOut, Overrides::LinePart(overrides.Count(),
+                    orphanTravelOnce, orphanForced, forcedLeftover).c_str());
                 d.steered = d.arrived = d.expired = d.left = d.stayed = d.steerNear = d.relocated = 0;
             }
         }

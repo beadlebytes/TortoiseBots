@@ -1,4 +1,5 @@
 #include "host/ModuleLog.h"
+#include "runtime/BotOverrides.h"
 #include "runtime/T4ParallelAudit.h"
 #include "runtime/T5Audit.h"
 #include "playerbot/GroupMembers.h"
@@ -944,6 +945,11 @@ void ChooseTravelTargetAction::setNewTarget(Player* requester, TravelTarget* new
     }
 
     //Actually apply the new target to the travel target used by the bot.
+    if (newTarget->IsForced()) // a guild order or errand: the routine's own, not an orphan
+        TortoiseBots::Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(),
+            TortoiseBots::Overrides::Owner::Routine, "choose", WorldTimer::getMSTime(),
+            TortoiseBots::Overrides::kRoutineMaxMs);
+
     oldTarget->CopyTarget(newTarget);
 
     // Decide-once flight plan (#426 item 5): evaluate fly-or-walk for the

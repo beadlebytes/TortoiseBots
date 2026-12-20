@@ -1,6 +1,7 @@
 
 #include "playerbot/playerbot.h"
 #include "../../runtime/PlayerbotAIStorage.h" // Headless storage shim
+#include "runtime/BotOverrides.h"
 #include "GoAction.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
@@ -618,6 +619,8 @@ bool GoAction::TravelTo(TravelDestination* dest, Player* requester) const
         if (!point)
             return false;
 
+        TortoiseBots::Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(),
+            TortoiseBots::Overrides::Owner::Go, "go", WorldTimer::getMSTime(), TortoiseBots::Overrides::kGoMaxMs);
         target->SetTarget(dest, point);
         target->SetForced(true);
         target->SetConditions({ "not::manual bool::is travel refresh"});
@@ -634,6 +637,8 @@ bool GoAction::TravelTo(TravelDestination* dest, Player* requester) const
     {
         sTravelMgr.SetNullTravelTarget(target);
         target->SetForced(false);
+        TortoiseBots::Overrides::Service::Instance().Release(bot->GetGUIDLow(), TortoiseBots::Overrides::Owner::Go,
+            TortoiseBots::Overrides::How::Exit, WorldTimer::getMSTime());
         return false;
     }
 }
