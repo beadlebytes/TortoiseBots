@@ -3289,8 +3289,11 @@ bool TravelMgr::IsLocationLevelValid(const WorldPosition& position, const Player
         // Groups and real-player-mastered bots keep today's behaviour.
         if (ai::EliteCampDangerApplies(info.IsMasterlessRandom(), info.HasRealPlayerMaster(), info.IsInGroup() || info.IsInRaid(), info.GetLevel()))
         {
+            if (ai::EliteAvoidEarlyOn())
+                return !position.EliteCampBars(ai::POINT_DANGER_RADIUS_YD, botTeam, info.GetLevel());
+
             uint32 const highestEliteNear = position.GetHighestHostileEliteLevelNear(ai::POINT_DANGER_RADIUS_YD, botTeam);
-            if (highestEliteNear != 0 && ai::EliteCampDangerous(true, (int)highestEliteNear, info.GetLevel(), ai::EliteAvoidEarlyOn()))
+            if (highestEliteNear != 0 && ai::EliteCampDangerous(true, (int)highestEliteNear, info.GetLevel()))
                 return false;
         }
     }

@@ -478,13 +478,14 @@ namespace ai
         // threatens a bot at the query position iff the bot is hostile to it
         // by static template reaction and its level_max sits past the bot's
         // grind cap (PointDangerPolicy.h); the caller passes that cap down.
-        // Per map, per 32 yd cell: spawn x/y, hostile-side flags, faction
+        // Per map, per 32 yd cell: spawn x/y/z, hostile-side flags, faction
         // template id and level_max. Built once from static spawn data next
         // to the hostile-town index; immutable after the build, lock-free.
         struct PointDangerSpawn
         {
             float x = 0.0f;
             float y = 0.0f;
+            float z = 0.0f;
             bool hostileToAlliance = false;
             bool hostileToHorde = false;
             uint32 levelMax = 0;
@@ -523,6 +524,10 @@ namespace ai
         // without rewalking the spawn table per query.
         uint32 getHighestHostileEliteLevelNear(float radius, Team botTeam) const;
         uint32 GetHighestHostileEliteLevelNear(float radius, Team botTeam) const { return getHighestHostileEliteLevelNear(radius, botTeam); }
+        // AiPlayerbot.EliteAvoidEarly at 1: whether such an elite spawn within radius, dangerous at this level, has a
+        // clear static line to this position (EliteCampRays). No map access, so any thread may ask. hiddenLevel: the
+        // highest of those behind a wall, 0 = none; only of use when nothing bars.
+        bool EliteCampBars(float radius, Team botTeam, uint32 botLevel, uint32* hiddenLevel = nullptr) const;
     private:
         static constexpr float PointDangerCellSize() { return 32.0f; }
         static int32 PointDangerCellCoord(float c) { return (int32)floorf(c / PointDangerCellSize()); }

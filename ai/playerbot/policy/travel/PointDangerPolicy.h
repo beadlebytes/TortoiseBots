@@ -90,6 +90,37 @@ namespace ai
         return eliteSpawnNear && (everyLevel || eliteLevelMax > (int)botLevel - ELITE_SAFE_LEVELS_BELOW);
     }
 
+    // AiPlayerbot.EliteAvoidEarly: an elite spawn bars a point only when a static ray from the spawn (its eyes) reaches
+    // the point (a mob's chest). One per query: Bars() for each elite spawn in range that counts at the bot's level.
+    constexpr int ELITE_CAMP_MAX_RAYS = 8;
+    constexpr float ELITE_CAMP_RAY_FROM_Z = 2.0f;
+    constexpr float ELITE_CAMP_RAY_TO_Z = 1.0f;
+
+    class EliteCampRays
+    {
+    public:
+        // rayClear() casts the ray. True: the point is barred, ask no more (past the last ray it always is).
+        template <class RayClear>
+        bool Bars(std::uint32_t spawnLevel, RayClear rayClear)
+        {
+            if (cast >= ELITE_CAMP_MAX_RAYS)
+                return true;
+            ++cast;
+            if (rayClear())
+                return true;
+            if (spawnLevel > hiddenLevel)
+                hiddenLevel = spawnLevel;
+            return false;
+        }
+
+        // Highest level of the spawns behind a wall; 0 = none.
+        std::uint32_t HiddenLevel() const { return hiddenLevel; }
+
+    private:
+        int cast = 0;
+        std::uint32_t hiddenLevel = 0;
+    };
+
     // AiPlayerbot.EliteAvoidEarly: the step away starts this far outside the elite's own aggro radius (never under
     // ROAMING_ELITE_AVOID_YD) and ends this far past the start.
     constexpr float ELITE_AVOID_AGGRO_MARGIN_YD = 10.0f;

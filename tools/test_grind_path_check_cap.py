@@ -47,7 +47,7 @@ class GrindPathCheckCapTest(unittest.TestCase):
     def test_fallback_off_keeps_old_order(self):
         loop = FALLBACK[FALLBACK.index("for (Unit* unit : units)"):FALLBACK.index("if (capped)\n    {")]
         best = loop.index("if (best && !(dist < bestDist))")
-        danger = loop.index("if (dangerous(unit))")
+        danger = loop.index("if (dangerous(unit, free))")
         path = loop.index("GrindCanPathTo(bot, unit, false)")
         self.assertLess(loop.index("nearestFirst.emplace_back(dist, unit);"), best)
         self.assertLess(best, danger)
@@ -57,23 +57,41 @@ class GrindPathCheckCapTest(unittest.TestCase):
         tail = FALLBACK[FALLBACK.index("if (capped)\n    {"):]
         self.assertIn("std::stable_sort(nearestFirst.begin(), nearestFirst.end(),", tail)
         self.assertIn("return a.first < b.first;", tail)
-        danger = tail.index("if (dangerous(candidate.second))")
+        danger = tail.index("if (dangerous(candidate.second, free))")
         cap = tail.index("if (pathChecks >= kGrindFallbackPathChecks)")
         path = tail.index("GrindCanPathTo(bot, candidate.second, true)")
         self.assertLess(danger, cap)
         self.assertLess(cap, path)
-        self.assertIn("best = candidate.second;\n                break;", tail)
+        self.assertIn("best = candidate.second;\n                bestFree = free;\n                break;", tail)
         self.assertIn('"count grind fallback path checks capped"', tail)
         self.assertIn('"grind fallback path check"', FALLBACK)
 
     def test_danger_gates_unchanged(self):
-        gates = body(CODE, "auto const dangerous = [&](Unit* unit)", "\n    };\n")
+        gates = body(CODE, "auto const dangerous = [&](Unit* unit, PickBehindWall& free)", "\n    };\n")
         for line in ("ai->IsDeathSpotAvoided(mobPos.GetMapId(), mobPos.getX(), mobPos.getY(), nowMs)",
                      "ai::PointDangerous((int)highestNear, bot->GetLevel())",
-                     "ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel(), ai::EliteAvoidEarlyOn())",
-                     "unit->IsWithinDist(elite, ai::ROAMING_ELITE_AVOID_YD)",
-                     "if (ai::EliteAvoidEarlyOn() && EliteBarsPick(ai, bot, unit))"):
+                     "if (EliteCampBarsPick(bot, mobPos, free))"):
             self.assertIn(line, gates, line)
+
+    def test_elite_gates_by_switch(self):
+        # EliteAvoidEarly 1: what an elite sees. 0: the closest dangerous elite and the camp rule by distance alone.
+        camp = body(CODE, "bool EliteCampBarsPick(", "\n    }\n")
+        on = camp.index("if (ai::EliteAvoidEarlyOn())\n            return mobPos.EliteCampBars(")
+        off = camp.index("mobPos.GetHighestHostileEliteLevelNear(")
+        self.assertLess(on, off)
+        self.assertIn("ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel())", camp[off:])
+
+        gates = body(CODE, "auto const dangerous = [&](Unit* unit, PickBehindWall& free)", "\n    };\n")
+        on = gates.index("if (ai::EliteAvoidEarlyOn())\n            return EliteBarsPick(ai, bot, unit, free);")
+        self.assertLess(on, gates.index('AI_VALUE(Unit*, "dangerous elite")'))
+        self.assertIn('else if (Unit* elite = AI_VALUE(Unit*, "dangerous elite"))', PICK)
+        for old in (gates, PICK):
+            self.assertIn("elite != unit && unit->IsWithinDist(elite, ai::ROAMING_ELITE_AVOID_YD)", old)
+
+        # A closest elite behind a wall must not hide a second one: the list, and distance before the ray.
+        bars = body(CODE, "bool EliteBarsPick(", "\n    }\n")
+        self.assertIn('"hostile elites"', bars)
+        self.assertLess(bars.index("unit->IsWithinDist(elite, range)"), bars.index("elite->IsWithinLOSInMap(unit)"))
 
     def test_switch_read_at_use_site_default_off(self):
         reader = body(CODE, "bool GrindPathCheckCapped()")

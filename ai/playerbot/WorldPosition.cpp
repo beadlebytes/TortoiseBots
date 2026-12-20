@@ -9,6 +9,8 @@
 #include "playerbot/SwimPathPolicy.h"
 #include "../../runtime/PlayerbotAIStorage.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
+#include "playerbot/policy/travel/PointDangerPolicy.h"
+#include "playerbot/EliteAvoidEarly.h"
 #include "../../runtime/TravelHostileTown.h"
 #include "playerbot/MmapGate.h"
 #include "playerbot/PlayerbotAIConfig.h"
@@ -860,7 +862,7 @@ void WorldPosition::EnsurePointDangerIndex()
                     PointDangerCellCoord(dataPair.second.position.x),
                     PointDangerCellCoord(dataPair.second.position.y) };
                 (*cells)[key].push_back(PointDangerSpawn{ dataPair.second.position.x,
-                    dataPair.second.position.y, toAlly, toHorde, info->level_max,
+                    dataPair.second.position.y, dataPair.second.position.z, toAlly, toHorde, info->level_max,
                     info->rank > CREATURE_ELITE_NORMAL });
                 return false;
             }
@@ -944,6 +946,52 @@ uint32 WorldPosition::getHighestHostileEliteLevelNear(float radius, Team botTeam
             }
         }
     return highest;
+}
+
+bool WorldPosition::EliteCampBars(float radius, Team botTeam, uint32 botLevel, uint32* hiddenLevel) const
+{
+    if (hiddenLevel)
+        *hiddenLevel = 0;
+    if (botTeam != ALLIANCE && botTeam != HORDE)
+        return false;
+    EnsurePointDangerIndex();
+    bool const isHorde = botTeam == HORDE;
+    int32 const minCX = PointDangerCellCoord(x - radius);
+    int32 const maxCX = PointDangerCellCoord(x + radius);
+    int32 const minCY = PointDangerCellCoord(y - radius);
+    int32 const maxCY = PointDangerCellCoord(y + radius);
+    float const radiusSq = radius * radius;
+    bool const everyLevel = ai::EliteAvoidEarlyOn();
+    ai::EliteCampRays rays;
+    for (int32 cx = minCX; cx <= maxCX; ++cx)
+        for (int32 cy = minCY; cy <= maxCY; ++cy)
+        {
+            auto it = s_pointDangerCells.find(PointDangerCellKey{ mapId, cx, cy });
+            if (it == s_pointDangerCells.end())
+                continue;
+            for (auto const& spawn : it->second)
+            {
+                if (!spawn.elite || !(isHorde ? spawn.hostileToHorde : spawn.hostileToAlliance))
+                    continue;
+                float const dx = spawn.x - x;
+                float const dy = spawn.y - y;
+                if (dx * dx + dy * dy > radiusSq)
+                    continue;
+                if (!ai::EliteCampDangerous(true, (int)spawn.levelMax, botLevel, everyLevel))
+                    continue;
+                // The VMap manager itself, not Map: the travel search runs off the map thread. An unloaded tile reads
+                // clear (barred), so the answer must not be kept.
+                if (rays.Bars(spawn.levelMax, [&]
+                    {
+                        return VMAP::VMapFactory::createOrGetVMapManager()->isInLineOfSight(mapId, spawn.x, spawn.y,
+                            spawn.z + ai::ELITE_CAMP_RAY_FROM_Z, x, y, z + ai::ELITE_CAMP_RAY_TO_Z);
+                    }))
+                    return true;
+            }
+        }
+    if (hiddenLevel)
+        *hiddenLevel = rays.HiddenLevel();
+    return false;
 }
 // Diagnostics only: 0 until the one-time build completes (callers must check
 // IsHostileTownIndexBuilt() first). After the build the maps are immutable, so

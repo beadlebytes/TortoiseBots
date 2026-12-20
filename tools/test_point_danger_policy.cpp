@@ -3,6 +3,7 @@
 
 #include <cstdlib>
 #include <iostream>
+#include <string>
 
 #define CHECK(x) do { \
     if (!(x)) { \
@@ -121,15 +122,80 @@ int main()
         ai::EliteMeetings wrap;
         CHECK(wrap.Note(7, Row::Seen, 0xFFFFFF00u));
         CHECK(!wrap.Note(7, Row::Seen, 0x100u));
-        // A fifth elite drops the one seen longest ago.
+        // A ninth elite drops the one seen longest ago.
         ai::EliteMeetings full;
-        for (std::uint64_t e = 1; e <= 4; ++e)
+        for (std::uint64_t e = 1; e <= 8; ++e)
             CHECK(full.Note(e, Row::Seen, 100 * static_cast<std::uint32_t>(e)));
-        CHECK(!full.Note(1, Row::Seen, 500));
-        CHECK(full.Note(5, Row::Seen, 600));
-        CHECK(!full.Note(1, Row::Seen, 700));
-        CHECK(full.Note(2, Row::Seen, 800));
+        CHECK(!full.Note(1, Row::Seen, 900));
+        CHECK(full.Note(9, Row::Seen, 1000));
+        CHECK(!full.Note(1, Row::Seen, 1100));
+        CHECK(full.Note(2, Row::Seen, 1200));
+        // The line of sight rows are kinds of their own.
+        ai::EliteMeetings los;
+        for (Row row : { Row::Seen, Row::Moved, Row::Failed, Row::OnBot, Row::Hidden, Row::PickFree })
+        {
+            CHECK(los.Note(7, row, 1000));
+            CHECK(!los.Note(7, row, 1000));
+        }
+        CHECK(std::string(ai::EliteMeetingRowName(Row::Hidden)) == "hidden");
+        CHECK(std::string(ai::EliteMeetingRowName(Row::PickFree)) == "pickfree");
         std::cout << "  [PASS] EliteAvoid rows: one of a kind per meeting\n";
+    }
+
+    // "campfree": one a minute, the first at any clock value, across the clock wrap.
+    {
+        ai::EliteMeetings m;
+        CHECK(m.NoteCampFree(5));
+        CHECK(!m.NoteCampFree(60004));
+        CHECK(m.NoteCampFree(60005));
+        ai::EliteMeetings wrap;
+        CHECK(wrap.NoteCampFree(0xFFFFFF00u));
+        CHECK(!wrap.NoteCampFree(0x100u));
+        CHECK(wrap.NoteCampFree(60000u));
+        std::cout << "  [PASS] campfree rows: one a minute\n";
+    }
+
+    // Sight hold: an elite that saw the bot still does for 3 s after the line breaks; one that never did does not.
+    {
+        ai::EliteSightHold h;
+        CHECK(!h.Sees(7, false, 1000));
+        CHECK(h.Sees(7, true, 2000));
+        CHECK(h.Sees(7, false, 5000));
+        CHECK(!h.Sees(7, false, 5001)); // the held answers did not extend it
+        CHECK(!h.Sees(8, false, 2000));
+        CHECK(h.Sees(7, true, 6000));
+        CHECK(h.Sees(7, false, 6500));
+        ai::EliteSightHold wrap;
+        CHECK(wrap.Sees(7, true, 0xFFFFFF00u));
+        CHECK(wrap.Sees(7, false, 0x100u));
+        // A ninth elite drops the one that saw the bot longest ago.
+        ai::EliteSightHold full;
+        for (std::uint64_t e = 1; e <= 9; ++e)
+            CHECK(full.Sees(e, true, 100 * static_cast<std::uint32_t>(e)));
+        CHECK(!full.Sees(1, false, 1000));
+        CHECK(full.Sees(2, false, 1000));
+        CHECK(full.Sees(9, false, 1000));
+        std::cout << "  [PASS] sight hold: 3 s after the line breaks\n";
+    }
+
+    // Camp rays: the first clear one bars; at most 8 are cast, and past that the point is barred.
+    {
+        int cast = 0;
+        auto const blocked = [&] { ++cast; return false; };
+        ai::EliteCampRays clear;
+        CHECK(!clear.Bars(20, blocked));
+        CHECK(clear.Bars(30, [&] { ++cast; return true; }));
+        CHECK(cast == 2);
+        cast = 0;
+        ai::EliteCampRays walls;
+        CHECK(walls.HiddenLevel() == 0);
+        for (std::uint32_t level : { 20u, 35u, 25u, 20u, 20u, 20u, 20u, 20u })
+            CHECK(!walls.Bars(level, blocked));
+        CHECK(cast == 8 && cast == ai::ELITE_CAMP_MAX_RAYS);
+        CHECK(walls.HiddenLevel() == 35);
+        CHECK(walls.Bars(20, blocked));
+        CHECK(cast == 8);
+        std::cout << "  [PASS] camp rays: a clear one bars, 8 at most\n";
     }
 
     std::cout << "All point-danger gate checks PASSED!\n";

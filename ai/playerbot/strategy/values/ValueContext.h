@@ -190,6 +190,7 @@ namespace ai
             creators["grind target"] = [](PlayerbotAI* ai) { return new GrindTargetValue(ai); };
             creators["dangerous elite"] = [](PlayerbotAI* ai) { return new DangerousEliteValue(ai); };
             creators["roaming elite"] = [](PlayerbotAI* ai) { return new RoamingEliteValue(ai); };
+            creators["hostile elites"] = [](PlayerbotAI* ai) { return new HostileElitesValue(ai); };
             creators["elite meetings"] = [](PlayerbotAI* ai) { return new EliteMeetingsValue(ai); };
             creators["rti target"] = [](PlayerbotAI* ai) { return new RtiTargetValue(ai); };
             creators["rti cc target"] = [](PlayerbotAI* ai) { return new RtiCcTargetValue(ai); };

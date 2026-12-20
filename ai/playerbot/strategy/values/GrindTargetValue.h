@@ -48,6 +48,15 @@ namespace ai
         Unit* Calculate() override;
     };
 
+    // EliteAvoidEarly: every live hostile elite around a solo pool bot, standing or walking, of any level. Same lists as
+    // "roaming elite", so no scan; no line of sight test, since that depends on who is looked at.
+    class HostileElitesValue : public ObjectGuidListCalculatedValue
+    {
+    public:
+        HostileElitesValue(PlayerbotAI* ai, std::string name = "hostile elites") : ObjectGuidListCalculatedValue(ai, name, 1) {}
+        std::list<ObjectGuid> Calculate() override;
+    };
+
     class EliteMeetingsValue : public ManualSetValue<EliteMeetings&>
     {
     public:

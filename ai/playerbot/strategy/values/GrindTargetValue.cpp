@@ -70,17 +70,76 @@ namespace
         return closest;
     }
 
-    // EliteAvoidEarly: a solo pool bot picks no elite of any level, and no mob inside the range it would step away from
-    // (it would walk back into it).
-    bool EliteBarsPick(PlayerbotAI* ai, Player* bot, Unit* unit)
+    bool IsRoaming(Creature const* creature)
+    {
+        return creature->GetDefaultMovementType() != IDLE_MOTION_TYPE;
+    }
+
+    // The units around the bot that its grind or its fight already keeps a list of. validated: they passed
+    // PossibleTargetsValue::IsValid; the fight's list did not, so its reader asks that.
+    std::list<ObjectGuid> KeptUnitsNear(PlayerbotAI* ai, bool& validated)
+    {
+        validated = !ai->IsStateActive(BotState::BOT_STATE_COMBAT);
+        if (validated)
+            return ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets")->Get();
+
+        // Nothing refreshes the plain list for a solo bot in a fight, so reading it would add a scan. AttackersValue keeps
+        // this one (same qualifier as its AddTargetsOf) unvalidated.
+        std::string const qualifier = Qualified::MultiQualify(
+            { std::to_string((int32)sPlayerbotAIConfig.sightDistance), std::to_string(true) }, ":");
+        return ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets", qualifier)->LazyGet();
+    }
+
+    // What a grind candidate was let through for (EliteAvoidEarly), for the rows of the mob that is picked in the end.
+    struct PickBehindWall
+    {
+        Creature* elite = nullptr; // in range of the mob, and does not see it
+        uint32 campLevel = 0;      // highest elite spawn in the camp range, none of which sees the mob
+    };
+
+    void NotePickBehindWall(PlayerbotAI* ai, Unit* mob, PickBehindWall const& free)
+    {
+        if (free.elite)
+            ai::NoteEliteMeeting(ai, free.elite, ai::EliteMeetingRow::PickFree, mob);
+        if (free.campLevel)
+            ai::NoteCampFree(ai, mob, free.campLevel);
+    }
+
+    // EliteAvoidEarly: a solo pool bot picks no elite of any level, and no mob that an elite near it can see: inside the
+    // range the bot would step away from (it would walk back into it), or 30 yd for one that stands.
+    bool EliteBarsPick(PlayerbotAI* ai, Player* bot, Unit* unit, PickBehindWall& free)
     {
         if (!EliteDangerApplies(ai, bot))
             return false;
         Creature* creature = dynamic_cast<Creature*>(unit);
         if (creature && IsEliteRank(creature))
             return true;
-        Creature* roaming = dynamic_cast<Creature*>(ai->GetAiObjectContext()->GetValue<Unit*>("roaming elite")->Get());
-        return roaming && unit->IsWithinDist(roaming, ai::EliteAvoidStartYd(roaming->GetAttackDistance(bot)));
+        for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("hostile elites")->Get())
+        {
+            Creature* elite = dynamic_cast<Creature*>(ai->GetUnit(guid));
+            if (!elite || !elite->IsAlive())
+                continue;
+            float const range = IsRoaming(elite) ? ai::EliteAvoidStartYd(elite->GetAttackDistance(bot))
+                : ai::ROAMING_ELITE_AVOID_YD;
+            if (!unit->IsWithinDist(elite, range))
+                continue;
+            if (elite->IsWithinLOSInMap(unit))
+                return true;
+            if (!free.elite)
+                free.elite = elite;
+        }
+        return false;
+    }
+
+    // The elite camp rule of both grind picks, for a bot EliteCampDangerApplies to.
+    bool EliteCampBarsPick(Player* bot, WorldPosition const& mobPos, PickBehindWall& free)
+    {
+        if (ai::EliteAvoidEarlyOn())
+            return mobPos.EliteCampBars(ai::POINT_DANGER_RADIUS_YD, bot->GetTeam(), bot->GetLevel(), &free.campLevel);
+
+        uint32 const highestEliteNear = mobPos.GetHighestHostileEliteLevelNear(
+            ai::POINT_DANGER_RADIUS_YD, bot->GetTeam());
+        return highestEliteNear != 0 && ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel());
     }
 }
 
@@ -320,6 +379,7 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
     }
 
     std::unordered_map<uint32, bool> needForQuestCache;
+    PickBehindWall resultFree;
 
     for (std::list<ObjectGuid>::iterator tIter = targets.begin(); tIter != targets.end(); tIter++)
     {
@@ -484,32 +544,35 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         // the index query); groups and real-player-mastered bots keep
         // today's behaviour. Self-defence (the attackers loop above) still
         // answers anything already fighting the bot.
-        if ((!result || newdistance < distance) &&
+        PickBehindWall free;
+        bool const nearerThanBest = !result || newdistance < distance;
+        if (nearerThanBest &&
             ai::EliteCampDangerApplies(sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster(),
                 ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr, bot->GetLevel()))
         {
-            WorldPosition mobPos(unit);
-            uint32 const highestEliteNear = mobPos.GetHighestHostileEliteLevelNear(
-                ai::POINT_DANGER_RADIUS_YD, bot->GetTeam());
-            if (highestEliteNear != 0 && ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel(), ai::EliteAvoidEarlyOn()))
+            if (EliteCampBarsPick(bot, WorldPosition(unit), free))
             {
                 logGrind(unit, "ignored (elite camp).");
                 continue;
             }
         }
 
-        if (Unit* elite = AI_VALUE(Unit*, "dangerous elite"))
+        if (ai::EliteAvoidEarlyOn())
+        {
+            // Its rays are for a mob that can still win: a solo bot never picks one that is not nearer.
+            if (nearerThanBest && EliteBarsPick(ai, bot, unit, free))
+            {
+                logGrind(unit, "ignored (an elite, or an elite near sees it).");
+                continue;
+            }
+        }
+        else if (Unit* elite = AI_VALUE(Unit*, "dangerous elite"))
         {
             if (elite != unit && unit->IsWithinDist(elite, ai::ROAMING_ELITE_AVOID_YD))
             {
                 logGrind(unit, "ignored (roaming elite near).");
                 continue;
             }
-        }
-        if (ai::EliteAvoidEarlyOn() && EliteBarsPick(ai, bot, unit))
-        {
-            logGrind(unit, "ignored (an elite, or in a roaming elite's step-away range).");
-            continue;
         }
 
         if (group)
@@ -526,6 +589,7 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
                 {
                     distance = newdistance;
                     result = unit;
+                    resultFree = free;
                 }
             }
         }
@@ -535,6 +599,7 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
             {
                 distance = newdistance;
                 result = unit;
+                resultFree = free;
             }
         }
     }
@@ -560,6 +625,7 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
     if (result)
     {
         logGrind(result, "selected.");
+        NotePickBehindWall(ai, result, resultFree);
     }
     else if (sPlayerbotAIConfig.hasLog("grind_target.csv"))
     {
@@ -618,7 +684,8 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
     // hold hostiles past the grind cap (PointDangerPolicy.h, #418).
     // Both are data-only reads (avoidance list, static spawn index),
     // run only for a candidate nearer than the current best.
-    auto const dangerous = [&](Unit* unit)
+    PickBehindWall bestFree;
+    auto const dangerous = [&](Unit* unit, PickBehindWall& free)
     {
         WorldPosition mobPos(unit);
         if (ai->IsDeathSpotAvoided(mobPos.GetMapId(), mobPos.getX(), mobPos.getY(), nowMs))
@@ -633,18 +700,16 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
         if (ai::EliteCampDangerApplies(sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster(),
             ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr, bot->GetLevel()))
         {
-            uint32 const highestEliteNear = mobPos.GetHighestHostileEliteLevelNear(
-                ai::POINT_DANGER_RADIUS_YD, bot->GetTeam());
-            if (highestEliteNear != 0 && ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel(), ai::EliteAvoidEarlyOn()))
+            if (EliteCampBarsPick(bot, mobPos, free))
                 return true;
         }
+        if (ai::EliteAvoidEarlyOn())
+            return EliteBarsPick(ai, bot, unit, free);
         if (Unit* elite = AI_VALUE(Unit*, "dangerous elite"))
         {
             if (elite != unit && unit->IsWithinDist(elite, ai::ROAMING_ELITE_AVOID_YD))
                 return true;
         }
-        if (ai::EliteAvoidEarlyOn() && EliteBarsPick(ai, bot, unit))
-            return true;
         return false;
     };
     static uint16_t profPathSlot = 0;
@@ -691,7 +756,8 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
         if (best && !(dist < bestDist))
             continue;
 
-        if (dangerous(unit))
+        PickBehindWall free;
+        if (dangerous(unit, free))
             continue;
 
         bool reachable;
@@ -704,6 +770,7 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
 
         best = unit;
         bestDist = dist;
+        bestFree = free;
     }
 
     if (capped)
@@ -716,7 +783,8 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
         uint32 pathChecks = 0;
         for (auto const& candidate : nearestFirst)
         {
-            if (dangerous(candidate.second))
+            PickBehindWall free;
+            if (dangerous(candidate.second, free))
                 continue;
             if (pathChecks >= kGrindFallbackPathChecks)
             {
@@ -733,11 +801,14 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
             if (reachable)
             {
                 best = candidate.second;
+                bestFree = free;
                 break;
             }
         }
     }
 
+    if (best)
+        NotePickBehindWall(ai, best, bestFree);
     return best;
 }
 
@@ -778,20 +849,29 @@ Unit* RoamingEliteValue::Calculate()
     if (!EliteDangerApplies(ai, bot))
         return nullptr;
 
-    if (!ai->IsStateActive(BotState::BOT_STATE_COMBAT))
-        return ClosestHostileElite(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets"), true,
-            [](Creature* creature) { return creature->GetDefaultMovementType() != IDLE_MOTION_TYPE; });
-
-    // Nothing refreshes the plain list for a solo bot in a fight, so reading it would add a scan. AttackersValue keeps
-    // this one (same qualifier as its AddTargetsOf) unvalidated: an elite gets the plain list's checks here.
-    std::string const qualifier = Qualified::MultiQualify(
-        { std::to_string((int32)sPlayerbotAIConfig.sightDistance), std::to_string(true) }, ":");
-    std::list<ObjectGuid> const units =
-        ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("possible targets", qualifier)->LazyGet();
-    return ClosestHostileElite(ai, bot, units, true, [this](Creature* creature)
+    bool validated = false;
+    std::list<ObjectGuid> const units = KeptUnitsNear(ai, validated);
+    return ClosestHostileElite(ai, bot, units, true, [&](Creature* creature)
     {
-        return creature->GetDefaultMovementType() != IDLE_MOTION_TYPE && PossibleTargetsValue::IsValid(creature, bot);
+        return IsRoaming(creature) && (validated || PossibleTargetsValue::IsValid(creature, bot));
     });
+}
+
+std::list<ObjectGuid> HostileElitesValue::Calculate()
+{
+    std::list<ObjectGuid> elites;
+    if (!EliteDangerApplies(ai, bot))
+        return elites;
+
+    bool validated = false;
+    for (ObjectGuid const& guid : KeptUnitsNear(ai, validated))
+    {
+        Creature* creature = dynamic_cast<Creature*>(ai->GetUnit(guid));
+        if (creature && creature->IsAlive() && IsEliteRank(creature) &&
+            (validated || PossibleTargetsValue::IsValid(creature, bot)) && sServerFacade.IsHostileTo(creature, bot))
+            elites.push_back(guid);
+    }
+    return elites;
 }
 
 ai::EliteAvoidPick ai::PickRoamingElite(PlayerbotAI* ai)
@@ -801,29 +881,67 @@ ai::EliteAvoidPick ai::PickRoamingElite(PlayerbotAI* ai)
         return pick;
 
     Player* bot = ai->GetBot();
-    Creature* elite = dynamic_cast<Creature*>(ai->GetAiObjectContext()->GetValue<Unit*>("roaming elite")->Get());
-    if (!elite || !elite->IsAlive())
-        return pick;
-
-    float const startYd = EliteAvoidStartYd(elite->GetAttackDistance(bot));
-    if (!bot->IsWithinDist(elite, startYd))
-        return pick;
-
-    NoteEliteMeeting(ai, elite, EliteMeetingRow::Seen);
-    Unit* victim = elite->GetVictim();
-    if (victim && (victim == bot || victim->GetCharmerOrOwnerGuid() == bot->GetObjectGuid()))
+    bool const early = EliteAvoidEarlyOn();
+    std::vector<std::pair<float, Creature*>> nearestFirst;
+    auto const add = [&](Creature* elite)
     {
-        NoteEliteMeeting(ai, elite, EliteMeetingRow::OnBot);
+        if (elite && elite->IsAlive() && bot->IsWithinDist(elite, EliteAvoidStartYd(elite->GetAttackDistance(bot))))
+            nearestFirst.emplace_back(bot->GetDistance(elite), elite);
+    };
+    if (!early)
+        add(dynamic_cast<Creature*>(ai->GetAiObjectContext()->GetValue<Unit*>("roaming elite")->Get()));
+    else
+        for (ObjectGuid const& guid : ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid>>("hostile elites")->Get())
+        {
+            Creature* elite = dynamic_cast<Creature*>(ai->GetUnit(guid));
+            if (elite && IsRoaming(elite))
+                add(elite);
+        }
+    std::stable_sort(nearestFirst.begin(), nearestFirst.end(),
+        [](std::pair<float, Creature*> const& a, std::pair<float, Creature*> const& b) { return a.first < b.first; });
+
+    for (auto const& entry : nearestFirst)
+    {
+        Creature* elite = entry.second;
+        NoteEliteMeeting(ai, elite, EliteMeetingRow::Seen);
+        Unit* victim = elite->GetVictim();
+        if (victim && (victim == bot || victim->GetCharmerOrOwnerGuid() == bot->GetObjectGuid()))
+        {
+            NoteEliteMeeting(ai, elite, EliteMeetingRow::OnBot);
+            return pick;
+        }
+
+        if (early && !ai->GetAiObjectContext()->GetValue<EliteMeetings&>("elite meetings")->Get().sight.Sees(
+            elite->GetObjectGuid().GetRawValue(), elite->IsWithinLOSInMap(bot), WorldTimer::getMSTime()))
+        {
+            NoteEliteMeeting(ai, elite, EliteMeetingRow::Hidden);
+            continue;
+        }
+
+        pick.elite = elite;
+        pick.startYd = EliteAvoidStartYd(elite->GetAttackDistance(bot));
+        pick.stepYd = EliteAvoidStepYd(pick.startYd);
         return pick;
     }
-
-    pick.elite = elite;
-    pick.startYd = startYd;
-    pick.stepYd = EliteAvoidStepYd(startYd);
     return pick;
 }
 
-void ai::NoteEliteMeeting(PlayerbotAI* ai, Creature* elite, EliteMeetingRow row)
+void ai::NoteCampFree(PlayerbotAI* ai, Unit* mob, uint32 campLevel)
+{
+    if (!mob || !sPlayerbotAIConfig.hasLog("bot_events.csv"))
+        return;
+    if (!ai->GetAiObjectContext()->GetValue<EliteMeetings&>("elite meetings")->Get().NoteCampFree(WorldTimer::getMSTime()))
+        return;
+
+    Player* bot = ai->GetBot();
+    std::ostringstream out;
+    out << std::fixed << std::setprecision(1) << "mob=" << mob->GetEntry() << " mobguid=" << mob->GetGUIDLow()
+        << " mobdist=" << bot->GetDistance(mob) << " camplevel=" << campLevel << " botlevel=" << bot->GetLevel()
+        << " switch=" << (EliteAvoidEarlyOn() ? 1 : 0) << " los=0";
+    sPlayerbotAIConfig.logEvent(ai, "EliteAvoid", "campfree", out.str());
+}
+
+void ai::NoteEliteMeeting(PlayerbotAI* ai, Creature* elite, EliteMeetingRow row, Unit* mob)
 {
     if (!elite || !sPlayerbotAIConfig.hasLog("bot_events.csv"))
         return;
@@ -838,6 +956,8 @@ void ai::NoteEliteMeeting(PlayerbotAI* ai, Creature* elite, EliteMeetingRow row)
         << " botlevel=" << bot->GetLevel() << " elitelevel=" << elite->GetLevel()
         << " gap=" << (int)elite->GetLevel() - (int)bot->GetLevel()
         << " combat=" << (ai->IsStateActive(BotState::BOT_STATE_COMBAT) ? 1 : 0)
-        << " switch=" << (EliteAvoidEarlyOn() ? 1 : 0);
+        << " switch=" << (EliteAvoidEarlyOn() ? 1 : 0) << " los=" << (elite->IsWithinLOSInMap(bot) ? 1 : 0);
+    if (mob)
+        out << " mob=" << mob->GetEntry() << " mobguid=" << mob->GetGUIDLow() << " mobdist=" << bot->GetDistance(mob);
     sPlayerbotAIConfig.logEvent(ai, "EliteAvoid", EliteMeetingRowName(row), out.str());
 }
