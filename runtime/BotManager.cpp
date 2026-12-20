@@ -5702,6 +5702,13 @@ void BotManager::UpdateBots(uint32_t diff)
                 else if (arrivedHere)
                 {
                     tripEnd("arrived", "here");
+                    // Release (review, coder 2): a TemporaryTravelDestination adds no points, so IsIn never holds and
+                    // TravelTarget::CheckStatus never ends the trip; the arrived bot kept the forced target and
+                    // "travel once" (always-active, out of the free pool) for good.
+                    if (DirectorTripIsOurs(target, it->second.point))
+                        MaNGOS::Singleton<ai::TravelMgr>::Instance().SetNullTravelTarget(target);
+                    if (it->second.travelOnce && ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+                        ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
                     ++d.arrived;
                     d.watched[it->first] = {it->second.to, turnNowMs ? turnNowMs : 1};
                     it = d.enRoute.erase(it);
@@ -5843,7 +5850,8 @@ void BotManager::UpdateBots(uint32_t diff)
                     // R153 (no steered bot ever arrived in 42 min): a pool bot away from players is "alone" and
                     // only botActiveAlone percent of them run their AI (activity priorities), so most steered bots
                     // never walked. "travel once" makes a bot IS_ALWAYS_ACTIVE while it travels, as GoAction and
-                    // DowntimeService do; TravelTarget::CheckStatus takes it off when the bot reaches the node.
+                    // DowntimeService do. The director takes it back when the trip arrives, expires or is lost
+                    // (CheckStatus never sees a temporary destination arrive).
                     DirectorEnRoute entry = trip;
                     entry.fromMap = bot->GetMapId();
                     entry.fromX = bot->GetPositionX();
