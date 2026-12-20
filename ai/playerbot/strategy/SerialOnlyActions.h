@@ -76,6 +76,17 @@ inline char const* FindWorldTurn(std::string const& name)
     return nullptr;
 }
 
+// T5-W W2c (mode-2 UnstuckTrip drop, 97% at ParallelWorldTurns 2): "unstuck" asked its serial turn from inside Execute
+// (T4::DeferToSerialTurn) and returned false. The engine took that for a failure: the action left the queue, and the
+// 5 s stuck triggers seldom fire again in the serial turn that follows, so most rescues never ran. Listed here, the
+// engine defers the whole action in any parallel phase (a dungeon or a world turn, whatever the switch): it stays
+// queued and the serial turn runs it. Execute's own deferral stays for direct runs (DoSpecificAction).
+inline char const* FindAnyPhase(std::string const& name)
+{
+    static char const* const unstuck = "unstuck";
+    return name == unstuck ? unstuck : nullptr;
+}
+
 // The table's own pointer for a listed name (static storage: safe to keep), or nullptr.
 inline char const* Find(std::string const& name)
 {

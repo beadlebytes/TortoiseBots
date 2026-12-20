@@ -354,7 +354,16 @@ char const* SerialOnlyDeferral(PlayerbotAI* ai, Action* action)
             TortoiseBots::T4::NoteWouldAsk(name);
         return nullptr;
     }
-    if (!TortoiseBots::T4::InParallelBotPhase() || !SerialOnlyInThisTurn() || !ai || !ai->GetBot())
+    if (!TortoiseBots::T4::InParallelBotPhase() || !ai || !ai->GetBot())
+        return nullptr;
+    // W2c: deferred in any parallel phase, as its Execute already was, but kept queued (SerialOnlyActions.h).
+    if (char const* const name = ai::SerialOnly::FindAnyPhase(action->getName()))
+    {
+        TortoiseBots::T4::RequestSerialTurn(ai->GetBot()->GetGUIDLow(), name);
+        ai::SerialOnly::NoteDeferred(name);
+        return name;
+    }
+    if (!SerialOnlyInThisTurn())
         return nullptr;
     char const* const name = SerialOnlyName(action);
     if (!name || !ai::SerialOnly::DeferInPhase(ai->GetBot()->GetGUIDLow(), name))
