@@ -337,11 +337,14 @@ bool UnstuckAction::Execute(Event& event)
         uint32 const nowMin = static_cast<uint32>(time(0) / 60);
         float path15 = -1.0f, net15 = -1.0f;
         ai->RecentTurns().Moved(nowMin, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), path15, net15);
-        char diag[160];
-        snprintf(diag, sizeof(diag), "turns15=%u passive=%d active=%d area=%u level=%u path15=%.0f net15=%.0f ",
-            ai->RecentTurns().Turns(nowMin),
+        // S1-lite (Jeff 2026-12-19): map= zone= area= so stuck spots rank by zone and sub-area (the row's POINT
+        // column carries no map). Zone: the cached id (the director's); area: a fresh lookup (rare rows).
+        char diag[192];
+        snprintf(diag, sizeof(diag), "turns15=%u passive=%d active=%d map=%u zone=%u area=%u level=%u path15=%.0f "
+            "net15=%.0f ", ai->RecentTurns().Turns(nowMin),
             ai->HasStrategy("passive", BotState::BOT_STATE_NON_COMBAT) ? 1 : 0,
-            ai->AllowActivity(ALL_ACTIVITY) ? 1 : 0, bot->GetAreaId(), uint32(bot->GetLevel()), path15, net15);
+            ai->AllowActivity(ALL_ACTIVITY) ? 1 : 0, bot->GetMapId(), bot->GetCachedZoneId(), bot->GetAreaId(),
+            uint32(bot->GetLevel()), path15, net15);
         // H-mover diag (R145 split): the travel target's state and distance, the loot that holds the travel mover
         // (stack entries within lootDistance; hold = the nearest is lootable, the mover's stand-down), and the
         // watched movers' 15-minute outcomes. Inserted before last= (its names hold spaces, so it stays last).
