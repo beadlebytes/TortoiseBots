@@ -514,10 +514,10 @@ namespace ai
         // Highest hostile-to-the-bot level_max among indexed spawns within
         // radius of this position: spawns the bot is not hostile to never
         // count, so vendor/quest camps and neutral wildlife do not bar the
-        // point. 0 when nothing hostile is near.
+        // point. 0 when nothing hostile is near. countElites: LevelRuleCountsElites (PointDangerPolicy.h).
     public:
-        uint32 getHighestHostileLevelNear(float radius, Team botTeam) const;
-        uint32 GetHighestHostileLevelNear(float radius, Team botTeam) const { return getHighestHostileLevelNear(radius, botTeam); }
+        uint32 getHighestHostileLevelNear(float radius, Team botTeam, bool countElites) const;
+        uint32 GetHighestHostileLevelNear(float radius, Team botTeam, bool countElites) const { return getHighestHostileLevelNear(radius, botTeam, countElites); }
         // Highest level_max among indexed rank-1+ elite spawns hostile to the
         // bot within radius (same hostility filter as above). 0 when no
         // elite camp is near. Lets the elite-camp gate bar points by rank

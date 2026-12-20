@@ -142,6 +142,31 @@ int main()
         std::cout << "  [PASS] EliteAvoid rows: one of a kind per meeting\n";
     }
 
+    // An elite past the grind cap (level 40 near a level 20 bot): the level rule counts it, unless the camp rule judges
+    // it with EliteAvoidEarly; then a clear ray bars and a wall does not.
+    {
+        auto const levelRuleBars = [](bool early, bool solo, std::uint32_t bot)
+        {
+            bool const camp = ai::EliteCampDangerApplies(true, false, !solo, bot);
+            return PointDangerous(ai::LevelRuleCountsElites(early, camp) ? 40 : 0, bot);
+        };
+        auto const campRuleBars = [](bool clear)
+        {
+            ai::EliteCampRays rays;
+            return EliteCampDangerous(true, 40, 20, true) && rays.Bars(40, [&] { return clear; });
+        };
+        CHECK(!levelRuleBars(true, true, 20));
+        CHECK(campRuleBars(true));
+        CHECK(!campRuleBars(false));
+        CHECK(levelRuleBars(false, true, 20));
+        CHECK(levelRuleBars(true, false, 20));
+        CHECK(levelRuleBars(true, true, 3));
+        CHECK(!levelRuleBars(true, true, 4));
+        CHECK(!ai::LevelRuleCountsElites(true, ai::EliteCampDangerApplies(true, false, false, 4)));
+        CHECK(ai::LevelRuleCountsElites(true, ai::EliteCampDangerApplies(true, true, false, 20)));
+        std::cout << "  [PASS] level rule leaves elites to the camp rule, at 1 and for solo bots only\n";
+    }
+
     // "campfree": one a minute, the first at any clock value, across the clock wrap.
     {
         ai::EliteMeetings m;

@@ -873,7 +873,7 @@ void WorldPosition::EnsurePointDangerIndex()
     });
 }
 
-uint32 WorldPosition::getHighestHostileLevelNear(float radius, Team botTeam) const
+uint32 WorldPosition::getHighestHostileLevelNear(float radius, Team botTeam, bool countElites) const
 {
     // O(1)-ish lock-free cell lookup after the one-time build: the query cell
     // + neighbours within radius, exact 2D distance per spawn. Static template
@@ -899,6 +899,8 @@ uint32 WorldPosition::getHighestHostileLevelNear(float radius, Team botTeam) con
             for (auto const& spawn : it->second)
             {
                 if (!(isHorde ? spawn.hostileToHorde : spawn.hostileToAlliance))
+                    continue;
+                if (spawn.elite && !countElites)
                     continue;
                 float dx = spawn.x - x;
                 float dy = spawn.y - y;

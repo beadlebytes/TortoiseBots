@@ -90,6 +90,14 @@ namespace ai
         return eliteSpawnNear && (everyLevel || eliteLevelMax > (int)botLevel - ELITE_SAFE_LEVELS_BELOW);
     }
 
+    // Whether the level rule above (PointDangerous) counts elite spawns too. It goes by distance alone, so with
+    // EliteAvoidEarly it leaves them to the elite camp rule, where that one applies: same spawns, same range, every
+    // level, but they must see the point.
+    inline bool LevelRuleCountsElites(bool eliteAvoidEarly, bool eliteCampDangerApplies)
+    {
+        return !(eliteAvoidEarly && eliteCampDangerApplies);
+    }
+
     // AiPlayerbot.EliteAvoidEarly: an elite spawn bars a point only when a static ray from the spawn (its eyes) reaches
     // the point (a mob's chest). One per query: Bars() for each elite spawn in range that counts at the bot's level.
     constexpr int ELITE_CAMP_MAX_RAYS = 8;

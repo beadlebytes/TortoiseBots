@@ -3280,14 +3280,16 @@ bool TravelMgr::IsLocationLevelValid(const WorldPosition& position, const Player
             (uint32)TravelDestinationPurpose::GatherMining | (uint32)TravelDestinationPurpose::GatherHerbalism)))
     {
         Team const botTeam = info.GetTeam();
-        uint32 const highestNear = position.GetHighestHostileLevelNear(ai::POINT_DANGER_RADIUS_YD, botTeam);
+        bool const eliteCampRule = ai::EliteCampDangerApplies(info.IsMasterlessRandom(), info.HasRealPlayerMaster(), info.IsInGroup() || info.IsInRaid(), info.GetLevel());
+        uint32 const highestNear = position.GetHighestHostileLevelNear(ai::POINT_DANGER_RADIUS_YD, botTeam,
+            ai::LevelRuleCountsElites(ai::EliteAvoidEarlyOn(), eliteCampRule));
         if (highestNear != 0 && ai::PointDangerous((int)highestNear, info.GetLevel()))
             return false;
         // Elite camps: a near-level rank-1 spawn within the radius
         // bars the point for a solo masterless pool bot (fair-fight losses:
         // 31% of fair deaths by rank-1 killers at 2.5-4x vanilla DPS).
         // Groups and real-player-mastered bots keep today's behaviour.
-        if (ai::EliteCampDangerApplies(info.IsMasterlessRandom(), info.HasRealPlayerMaster(), info.IsInGroup() || info.IsInRaid(), info.GetLevel()))
+        if (eliteCampRule)
         {
             if (ai::EliteAvoidEarlyOn())
                 return !position.EliteCampBars(ai::POINT_DANGER_RADIUS_YD, botTeam, info.GetLevel());

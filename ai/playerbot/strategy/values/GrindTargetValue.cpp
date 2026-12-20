@@ -123,6 +123,8 @@ namespace
                 : ai::ROAMING_ELITE_AVOID_YD;
             if (!unit->IsWithinDist(elite, range))
                 continue;
+            static uint16_t profRaySlot = 0;
+            ai::turnprof::SectionScope profRay(profRaySlot, "elite pick rays");
             if (elite->IsWithinLOSInMap(unit))
                 return true;
             if (!free.elite)
@@ -135,7 +137,11 @@ namespace
     bool EliteCampBarsPick(Player* bot, WorldPosition const& mobPos, PickBehindWall& free)
     {
         if (ai::EliteAvoidEarlyOn())
+        {
+            static uint16_t profCampSlot = 0;
+            ai::turnprof::SectionScope profCamp(profCampSlot, "elite camp rays");
             return mobPos.EliteCampBars(ai::POINT_DANGER_RADIUS_YD, bot->GetTeam(), bot->GetLevel(), &free.campLevel);
+        }
 
         uint32 const highestEliteNear = mobPos.GetHighestHostileEliteLevelNear(
             ai::POINT_DANGER_RADIUS_YD, bot->GetTeam());
@@ -690,15 +696,16 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
         WorldPosition mobPos(unit);
         if (ai->IsDeathSpotAvoided(mobPos.GetMapId(), mobPos.getX(), mobPos.getY(), nowMs))
             return true;
-        uint32 const highestNear = mobPos.GetHighestHostileLevelNear(
-            ai::POINT_DANGER_RADIUS_YD, bot->GetTeam());
+        bool const eliteCampRule = ai::EliteCampDangerApplies(sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster(),
+            ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr, bot->GetLevel());
+        uint32 const highestNear = mobPos.GetHighestHostileLevelNear(ai::POINT_DANGER_RADIUS_YD, bot->GetTeam(),
+            ai::LevelRuleCountsElites(ai::EliteAvoidEarlyOn(), eliteCampRule));
         if (highestNear != 0 && ai::PointDangerous((int)highestNear, bot->GetLevel()))
             return true;
         // Elite camps: skip a mob camped next to a near-level
         // rank-1 elite for a solo masterless pool bot (fair-fight losses).
         // Groups and real-player-mastered bots keep today's behaviour.
-        if (ai::EliteCampDangerApplies(sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster(),
-            ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr, bot->GetLevel()))
+        if (eliteCampRule)
         {
             if (EliteCampBarsPick(bot, mobPos, free))
                 return true;
@@ -911,11 +918,20 @@ ai::EliteAvoidPick ai::PickRoamingElite(PlayerbotAI* ai)
             return pick;
         }
 
-        if (early && !ai->GetAiObjectContext()->GetValue<EliteMeetings&>("elite meetings")->Get().sight.Sees(
-            elite->GetObjectGuid().GetRawValue(), elite->IsWithinLOSInMap(bot), WorldTimer::getMSTime()))
+        if (early)
         {
-            NoteEliteMeeting(ai, elite, EliteMeetingRow::Hidden);
-            continue;
+            bool los = false;
+            {
+                static uint16_t profRaySlot = 0;
+                turnprof::SectionScope profRay(profRaySlot, "elite step-away rays");
+                los = elite->IsWithinLOSInMap(bot);
+            }
+            if (!ai->GetAiObjectContext()->GetValue<EliteMeetings&>("elite meetings")->Get().sight.Sees(
+                elite->GetObjectGuid().GetRawValue(), los, WorldTimer::getMSTime()))
+            {
+                NoteEliteMeeting(ai, elite, EliteMeetingRow::Hidden);
+                continue;
+            }
         }
 
         pick.elite = elite;

@@ -76,7 +76,8 @@ class GrindPathCheckCapTest(unittest.TestCase):
     def test_elite_gates_by_switch(self):
         # EliteAvoidEarly 1: what an elite sees. 0: the closest dangerous elite and the camp rule by distance alone.
         camp = body(CODE, "bool EliteCampBarsPick(", "\n    }\n")
-        on = camp.index("if (ai::EliteAvoidEarlyOn())\n            return mobPos.EliteCampBars(")
+        on = camp.index("return mobPos.EliteCampBars(")
+        self.assertLess(camp.index("if (ai::EliteAvoidEarlyOn())"), on)
         off = camp.index("mobPos.GetHighestHostileEliteLevelNear(")
         self.assertLess(on, off)
         self.assertIn("ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel())", camp[off:])
@@ -87,6 +88,15 @@ class GrindPathCheckCapTest(unittest.TestCase):
         self.assertIn('else if (Unit* elite = AI_VALUE(Unit*, "dangerous elite"))', PICK)
         for old in (gates, PICK):
             self.assertIn("elite != unit && unit->IsWithinDist(elite, ai::ROAMING_ELITE_AVOID_YD)", old)
+
+        # The level rule skips elite spawns only where the camp rule judges them, in both places that ask it.
+        travel = (ROOT / "ai/playerbot/TravelMgr.cpp").read_text(encoding="utf-8")
+        for text in (gates, travel):
+            self.assertIn("ai::LevelRuleCountsElites(ai::EliteAvoidEarlyOn(), eliteCampRule)", text)
+            self.assertIn("if (eliteCampRule)", text)
+        position = (ROOT / "ai/playerbot/WorldPosition.cpp").read_text(encoding="utf-8")
+        level = body(position, "uint32 WorldPosition::getHighestHostileLevelNear(")
+        self.assertIn("if (spawn.elite && !countElites)", level)
 
         # A closest elite behind a wall must not hide a second one: the list, and distance before the ray.
         bars = body(CODE, "bool EliteBarsPick(", "\n    }\n")
