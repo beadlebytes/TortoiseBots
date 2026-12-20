@@ -14,6 +14,23 @@
 
 using namespace ai;
 
+// R152 crash (2026-12-19 21:57, bad_alloc from a freed destination's vtable): a TemporaryTravelDestination is owned
+// by the target that holds it, and Reset(true) (SetNullTravelTarget -> SetTarget) deletes it. The stuck-keep paths
+// below save the destination, reset and put it back, so a steered bot (the director's forced trips) kept a freed
+// pointer. Hold a copy instead: position only, as the director builds them; pos follows the copy when it pointed
+// inside the old one.
+static void DetachTemporaryDestination(TravelDestination*& dest, WorldPosition*& pos)
+{
+    auto* const temp = dynamic_cast<TemporaryTravelDestination*>(dest);
+    if (!temp)
+        return;
+    bool const posInside = pos == temp->getPosition();
+    auto* const copy = new TemporaryTravelDestination(*temp->getPosition());
+    if (posInside)
+        pos = copy->getPosition();
+    dest = copy;
+}
+
 // A random bot's homebind is usually still its racial starting inn: hearthing a level 40
 // bot "unstuck" parked it in Elwynn for good (2042 hearths in 4.7 h on a live realm).
 // Hearth only while home is somewhere the bot has a reason to go: an area it has not
@@ -479,6 +496,7 @@ bool UnstuckAction::Execute(Event& event)
         uint32 const relevance = travelTarget->GetRelevance();
         GuidPosition groupCopy = travelTarget->GetGroupmember();
         std::string const keptPurpose = AI_VALUE2(std::string, "manual string", "future travel purpose");
+        DetachTemporaryDestination(dest, pos); // the reset deletes a temporary one
 
         bool const reset = ai->DoSpecificAction("reset", event, true);
 
@@ -566,6 +584,7 @@ bool UnstuckAction::Execute(Event& event)
         uint32 const combatRelevance = combatTarget->GetRelevance();
         GuidPosition combatGroupCopy = combatTarget->GetGroupmember();
         std::string const combatKeptPurpose = AI_VALUE2(std::string, "manual string", "future travel purpose");
+        DetachTemporaryDestination(combatDest, combatPos); // the reset deletes a temporary one
         bool const combatReset = ai->DoSpecificAction("reset", event, true);
         // Reset(true) clears "future travel purpose" while this path keeps the
         // travel target: without the restore the drop would park "" while
