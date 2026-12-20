@@ -162,6 +162,10 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingNearMin = 10
 # AiPlayerbot.LivingNearMax = 15
 # AiPlayerbot.LivingNearRadiusYd = 200
+# N1b: a near steer never pulls a bot from farther than LivingNearPullMaxYd (2D) from the player (0: no cap). Each
+# trip end logs "director trip-end bot= result=arrived|expired|lost why= near= movedYd= leftYd= forced= travelState=
+# lastAction= min=" (movedYd: from where it was steered; leftYd: to the node; -1: another map).
+# AiPlayerbot.LivingNearPullMaxYd = 1500
 # AiPlayerbot.LivingRelocate = 0
 # AiPlayerbot.LivingHiddenYd = 300
 # AiPlayerbot.LivingRelocateFromYd = 1000

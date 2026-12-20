@@ -112,6 +112,12 @@ int main()
     CHECKD(nm.size() == 4 && nm[2].guid == 105 && nm[3].guid == 101);
     CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 1).size() == 1);
     CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 0).empty());
+    // N1b: the pull cap drops bots farther than maxPullYd (101 at 900 yd); exactly at the cap stays; 0 = no cap.
+    nm = D::PlanNear(np, nb, 200.0f, fitsAll, 10, 500.0f);
+    CHECKD(nm.size() == 3 && nm[2].guid == 105);
+    CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 10, 400.0f).size() == 3);
+    CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 10, 0.0f).size() == 4);
+    CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 10, 250.0f).empty());
     np[0].shortBy = 0;
     CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 10).empty()); // at min (or max): nothing
     // Two players: the bigger shortfall goes first; a bot moves once.

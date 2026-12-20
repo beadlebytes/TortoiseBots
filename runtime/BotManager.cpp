@@ -559,6 +559,7 @@ struct LivingDirectorConf
     // are read and logged only (no relocation in N1).
     TortoiseBots::Director::NearBand nearBand;
     float nearRadiusYd = 200.0f;
+    float nearPullMaxYd = 1500.0f; // N1b: no near steer from farther (0: no cap)
     bool relocate = false;
     float hiddenYd = 300.0f, relocateFromYd = 1000.0f;
     uint32_t relocateAfterPasses = 3;
@@ -597,6 +598,7 @@ LivingDirectorConf const& LivingDirector()
         if (c.nearBand.max < c.nearBand.min)
             c.nearBand.max = c.nearBand.min;
         c.nearRadiusYd = static_cast<float>(readLong("LivingNearRadiusYd", "AiPlayerbot.LivingNearRadiusYd", "200", 10, 2000, 200));
+        c.nearPullMaxYd = static_cast<float>(readLong("LivingNearPullMaxYd", "AiPlayerbot.LivingNearPullMaxYd", "1500", 0, 20000, 1500));
         c.relocate = readLong("LivingRelocate", "AiPlayerbot.LivingRelocate", "0", 0, 1, 0) != 0;
         c.hiddenYd = static_cast<float>(readLong("LivingHiddenYd", "AiPlayerbot.LivingHiddenYd", "300", 50, 5000, 300));
         c.relocateFromYd = static_cast<float>(readLong("LivingRelocateFromYd", "AiPlayerbot.LivingRelocateFromYd", "1000", 100, 20000, 1000));
@@ -604,8 +606,8 @@ LivingDirectorConf const& LivingDirector()
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingWorld: %u (director steering; sec=%u zoneTarget=%u "
             "neighbourTarget=%u movesPerSecond=%.2f)", c.on ? 1u : 0u, c.sec, c.zoneTarget, c.neighbourTarget, c.movesPerSec);
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearMin/Max/RadiusYd: %u-%u within %.0f yd (near "
-            "density); LivingRelocate: %u (hiddenYd=%.0f fromYd=%.0f afterPasses=%u; N2, not built: read only)",
-            c.nearBand.min, c.nearBand.max, c.nearRadiusYd, c.relocate ? 1u : 0u, c.hiddenYd, c.relocateFromYd,
+            "density, pullMaxYd=%.0f); LivingRelocate: %u (hiddenYd=%.0f fromYd=%.0f afterPasses=%u; N2, not built: read only)",
+            c.nearBand.min, c.nearBand.max, c.nearRadiusYd, c.nearPullMaxYd, c.relocate ? 1u : 0u, c.hiddenYd, c.relocateFromYd,
             c.relocateAfterPasses);
         return c;
     }();
@@ -625,6 +627,8 @@ struct DirectorEnRoute
     ai::WorldPosition point;
     bool toPlayer = false;   // N1: a steer to a player; arrives within LivingNearRadiusYd of them
     uint32_t player = 0; // ... that player's guidLow (0: the test anchor)
+    uint32_t fromMap = 0;    // N1b: where the bot was at the steer (the trip-end line's movedYd)
+    float fromX = 0, fromY = 0;
 };
 struct DirectorState
 {
@@ -5671,18 +5675,44 @@ void BotManager::UpdateBots(uint32_t diff)
                 bool const nearLost = it->second.toPlayer && bot && (!nearTo || nearTo->map != bot->GetMapId());
                 bool const arrivedHere = !it->second.toPlayer ? bot && bot->GetCachedZoneId() == it->second.to :
                     bot && !nearLost && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), nearTo->x, nearTo->y) <= radiusYd;
+                // N1b: one line per trip end (read before the expiry clears the target).
+                auto tripEnd = [&](char const* result, char const* why)
+                {
+                    DirectorEnRoute const& t = it->second;
+                    float movedYd = -1.0f, leftYd = -1.0f;
+                    if (bot && bot->GetMapId() == t.fromMap)
+                        movedYd = D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), t.fromX, t.fromY);
+                    if (bot && bot->GetMapId() == t.point.getMapId())
+                        leftYd = D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), t.point.getX(), t.point.getY());
+                    // The director runs on the world thread between the bot turns (no turn in flight).
+                    std::string const lastAction = ai ? ai->LastActionNames() : std::string();
+                    TB_LOG_DETAIL("TortoiseBots: director trip-end bot=%s result=%s why=%s near=%u movedYd=%.0f "
+                        "leftYd=%.0f forced=%u travelState=%d lastAction=%s min=%u", bot ? bot->GetName() : "?", result,
+                        why, t.toPlayer ? 1u : 0u, movedYd, leftYd, target && target->IsForced() ? 1u : 0u,
+                        target ? static_cast<int>(target->GetStatus()) : -1, lastAction.empty() ? "-" : lastAction.c_str(),
+                        WorldTimer::getMSTimeDiff(t.sinceMs, turnNowMs) / 60000u);
+                };
                 if (!bot || !bot->IsInWorld() || !ai)
+                {
+                    TB_LOG_DETAIL("TortoiseBots: director trip-end bot=%u result=lost why=offline near=%u",
+                        it->first, it->second.toPlayer ? 1u : 0u);
                     it = d.enRoute.erase(it);
+                }
                 else if (arrivedHere)
                 {
+                    tripEnd("arrived", "here");
                     ++d.arrived;
                     d.watched[it->first] = {it->second.to, turnNowMs ? turnNowMs : 1};
                     it = d.enRoute.erase(it);
                 }
                 else if (!DirectorTripIsOurs(target, it->second.point))
+                {
+                    tripEnd("lost", "notOurs");
                     it = d.enRoute.erase(it);
+                }
                 else if (nearLost || WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= kDirectorTripMs)
                 {
+                    tripEnd("expired", nearLost ? "playerGone" : "timer");
                     MaNGOS::Singleton<ai::TravelMgr>::Instance().SetNullTravelTarget(target);
                     ++d.expired;
                     TB_LOG_DETAIL("TortoiseBots: director trip expired bot=%s to=%u", bot->GetName(), it->second.to);
@@ -5803,7 +5833,11 @@ void BotManager::UpdateBots(uint32_t diff)
                     target->SetForced(true); // a temporary destination is only kept while forced; the trip timer lets it go
                     ai->GetAiObjectContext()->GetValue<bool>("travel target active")->Reset();
                     ai->GetAiObjectContext()->GetValue<bool>("travel target traveling")->Reset();
-                    d.enRoute[guid] = trip;
+                    DirectorEnRoute& started = d.enRoute[guid];
+                    started = trip;
+                    started.fromMap = bot->GetMapId();
+                    started.fromX = bot->GetPositionX();
+                    started.fromY = bot->GetPositionY();
                     ++d.steered;
                     return bot;
                 };
@@ -5813,7 +5847,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 uint32_t nearSteered = 0;
                 if (anyNearShort)
                 {
-                    std::vector<D::NearMove> const nearMoves = D::PlanNear(nearPlayers, nearFree, radiusYd, DirectorFits, budget);
+                    std::vector<D::NearMove> const nearMoves = D::PlanNear(nearPlayers, nearFree, radiusYd, DirectorFits, budget,
+                        conf.nearPullMaxYd);
                     // Per player: the nodes on its map and the pick near it, built once (the pick is the same p).
                     std::map<size_t, std::vector<std::pair<ai::WorldPosition const*, std::string const*>>> nodesOf;
                     std::map<size_t, std::vector<size_t>> pickOf;
