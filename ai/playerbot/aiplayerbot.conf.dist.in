@@ -4376,9 +4376,11 @@ AiPlayerbot.TargetWorldTickMs = 100
 # "travel once" has an owner on record (the "overrides=" counts on the director's minute line). 1: each pass takes back
 # what an owner left on a pool bot when it is over or past its longest time, and what no owner answers for, once the
 # bot is free (ungrouped, out of combat, open world); and a bot standing 4 minutes with no travel goal that never tried
-# to move gets its travel searches opened again (at most 3 times in 30 minutes) before it counts as stuck. Each one
-# logs "state guard bot= what=restore|orphan|retarget ..."; the minute line adds
-# " guard=restored:,orphans:,retargeted:,held:,idleLeft:". 0 = off (the counts alone).
+# to move gets its travel searches opened again (at most 3 times in 30 minutes, at least 4 minutes apart), except those
+# unstuck parked on purpose. Only a move of its own stops its stuck clock. Each one logs
+# "state guard bot= what=restore|orphan|leftover|retarget|retargetOk ..."; the minute line adds " guard=restored:,
+# orphans:,leftovers:,retargeted:,retargetOk:,held:,idleLeft:,sweepAvgUs:,sweepMaxUs:" (retargetOk: had a goal or moved
+# within a minute; idleLeft: idle with nothing left to try). 0 = off (the counts alone).
 # AiPlayerbot.StateGuard = 0
 
 # Test anchor, for test rounds with no real player online (read at load): "<map> <x> <y> <z>" on a continent map

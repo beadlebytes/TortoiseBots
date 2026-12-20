@@ -45,6 +45,15 @@ namespace ai
         return futurePurpose.empty() ? "quest" : futurePurpose;
     }
 
+    // "manual time" key that marks a park as Unstuck's own: it holds the
+    // same end time as the park it was set with ("no travel purpose
+    // until::<key>", given in full). StateGuard opens the other parks of an
+    // idle bot and leaves these.
+    inline std::string UnstuckParkMarkKey(const std::string& fullParkKey)
+    {
+        return "unstuck " + fullParkKey;
+    }
+
     // A dropped or retired trainer trip parks the trainer need as a plain
     // park. A leftover "needs money" mark from an earlier fruitless visit
     // would otherwise lift that park as soon as the purse covers a rank,

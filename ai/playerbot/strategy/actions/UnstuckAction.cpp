@@ -480,7 +480,10 @@ bool UnstuckAction::Execute(Event& event)
             sTravelMgr.SetNullTravelTarget(travelTarget);
             RESET_AI_VALUE(bool, "travel target active");
             SET_AI_VALUE2(bool, "no active travel destinations", parkKey, true);
-            SET_AI_VALUE2(time_t, "manual time", "no travel purpose until::" + parkKey, time(0) + 5 * MINUTE);
+            std::string const fullParkKey = "no travel purpose until::" + parkKey;
+            time_t const parkUntil = time(0) + 5 * MINUTE;
+            SET_AI_VALUE2(time_t, "manual time", fullParkKey, parkUntil);
+            SET_AI_VALUE2(time_t, "manual time", UnstuckParkMarkKey(fullParkKey), parkUntil); // StateGuard leaves it shut
             if (DropParkClearsTrainerMoneyPark(parkKey))
                 SET_AI_VALUE2(bool, "manual bool", "trainer park needs money", false);
             SET_AI_VALUE2(int32, "manual int", "stuck keep count", 0);
@@ -574,7 +577,10 @@ bool UnstuckAction::Execute(Event& event)
             sTravelMgr.SetNullTravelTarget(combatTarget);
             RESET_AI_VALUE(bool, "travel target active");
             SET_AI_VALUE2(bool, "no active travel destinations", combatParkKey, true);
-            SET_AI_VALUE2(time_t, "manual time", "no travel purpose until::" + combatParkKey, time(0) + 5 * MINUTE);
+            std::string const fullCombatParkKey = "no travel purpose until::" + combatParkKey;
+            time_t const combatParkUntil = time(0) + 5 * MINUTE;
+            SET_AI_VALUE2(time_t, "manual time", fullCombatParkKey, combatParkUntil);
+            SET_AI_VALUE2(time_t, "manual time", UnstuckParkMarkKey(fullCombatParkKey), combatParkUntil); // as above
             SET_AI_VALUE2(int32, "manual int", "stuck keep count", 0);
             ai->TellDebug(master, "Unstuck: retiring travel target after 3 stuck keeps without progress.", "debug unstuck");
             return ai->DoSpecificAction("reset", event, true);

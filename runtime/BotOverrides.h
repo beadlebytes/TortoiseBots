@@ -8,7 +8,8 @@
 //
 // Threads: GoAction, UnstuckAction and the travel choice register from inside bot turns (parallel at BotThreadMode
 // 2), the rest from the world thread. Own mutex, held for the map access only: never across a log line or a call out.
-// Off until the director runs (AiPlayerbot.LivingWorld), so nothing piles up with no pass to end it.
+// On from the config load when AiPlayerbot.LivingWorld is 1 (ReadSwitches), so the first bot turns register too; off
+// without it, so nothing piles up with no pass to end it.
 
 #include "BotOverridePolicy.h"
 #include "../host/ModuleLog.h"
@@ -31,6 +32,10 @@ bool Restore(PlayerbotAI* ai, Undo const& undo);
 // What record's owner left on the bot (null: an orphan).
 Undo UndoNow(PlayerbotAI* ai, Record const* record, How how);
 
+// Reads the switches and turns the registry on (defined in BotManager.cpp). Once, right after the module's config is
+// loaded and before any bot logs in.
+void ReadSwitches();
+
 class Service
 {
 public:
@@ -43,7 +48,7 @@ public:
     void Enable() { m_on.store(true, std::memory_order_relaxed); }
     bool On() const { return m_on.load(std::memory_order_relaxed); }
 
-    // AiPlayerbot.StateGuard, set by the director pass.
+    // AiPlayerbot.StateGuard (ReadSwitches).
     void SetGuard(bool on) { m_guard.store(on, std::memory_order_relaxed); }
 
     // travelOnce: the owner adds "travel once" itself. True (StateGuard only): it replaced an owner that had added

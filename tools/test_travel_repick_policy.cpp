@@ -206,6 +206,8 @@ int main()
     CHECK(TravelStarvedParkKeys().size() == 12);
     CHECK(TravelStarvedParkKeys().front() == "no travel purpose until::quest");
     CHECK(TravelStarvedParkKeys()[1] == "no travel purpose until::4096");
+    // The mark of a park Unstuck set is never read as a park itself.
+    CHECK(ai::UnstuckParkMarkKey(TravelStarvedParkKeys().front()) == "unstuck no travel purpose until::quest");
     {
         bool trainerCounted = false;
         for (std::string const& key : TravelStarvedParkKeys())

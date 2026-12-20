@@ -221,11 +221,19 @@ inline bool MayTakeBackTravelOnce(Owner self, Record const* current)
 constexpr std::uint32_t kIdleRetargetSec = 240;
 constexpr std::uint32_t kRetargetWindowMs = 30 * 60 * 1000;
 constexpr std::uint32_t kRetargetMax = 3; // per window; then unstuck may have it (the search keeps coming back empty)
+constexpr std::uint32_t kRetargetGapMs = 4 * 60 * 1000; // between two of one bot: the stuck clock runs on, so the bot
+                                                        // still counts as idle on the next passes
+constexpr std::uint32_t kRetargetOkMs = 60 * 1000;      // it worked: a goal or a move within this time
+constexpr float kRetargetMovedYd = 5.0f;
 
 struct Retarget
 {
-    std::uint32_t firstMs = 0;
-    std::uint32_t count = 0;
+    std::uint32_t firstMs = 0; // the window's start
+    std::uint32_t lastMs = 0;
+    std::uint32_t count = 0;   // in the window; 0: never re-targeted
+    bool pending = false;      // the last one's result is not known yet
+    std::uint32_t map = 0;     // where the bot stood at the last one
+    float x = 0, y = 0;
 };
 
 inline bool RetargetWindowOver(Retarget const& retarget, std::uint32_t nowMs)
@@ -233,14 +241,60 @@ inline bool RetargetWindowOver(Retarget const& retarget, std::uint32_t nowMs)
     return AgeMs(retarget.firstMs, nowMs) >= kRetargetWindowMs;
 }
 
-inline bool TakeRetarget(Retarget& retarget, std::uint32_t nowMs)
+inline bool RetargetTooSoon(Retarget const& retarget, std::uint32_t nowMs)
+{
+    return retarget.count && AgeMs(retarget.lastMs, nowMs) < kRetargetGapMs;
+}
+
+inline bool RetargetsUsedUp(Retarget const& retarget, std::uint32_t nowMs)
+{
+    return retarget.count >= kRetargetMax && !RetargetWindowOver(retarget, nowMs);
+}
+
+// Only a try that opened a park is one.
+inline void CountRetarget(Retarget& retarget, std::uint32_t nowMs, std::uint32_t map, float x, float y)
 {
     if (!retarget.count || RetargetWindowOver(retarget, nowMs))
-        retarget = Retarget{nowMs, 0};
-    if (retarget.count >= kRetargetMax)
-        return false;
+    {
+        retarget.firstMs = nowMs;
+        retarget.count = 0;
+    }
     ++retarget.count;
+    retarget.lastMs = nowMs;
+    retarget.pending = true;
+    retarget.map = map;
+    retarget.x = x;
+    retarget.y = y;
+}
+
+// A later pass asks whether the last one worked; true at most once per re-target. A pass that comes after
+// kRetargetOkMs settles it as not: it cannot tell when the bot set off. Another map is no move of its own (a rescue).
+inline bool RetargetWorked(Retarget& retarget, std::uint32_t nowMs, bool active, std::uint32_t map, float x, float y)
+{
+    if (!retarget.pending)
+        return false;
+    if (AgeMs(retarget.lastMs, nowMs) > kRetargetOkMs)
+    {
+        retarget.pending = false;
+        return false;
+    }
+    float const dx = x - retarget.x, dy = y - retarget.y;
+    if (!active && (map != retarget.map || dx * dx + dy * dy < kRetargetMovedYd * kRetargetMovedYd))
+        return false;
+    retarget.pending = false;
     return true;
+}
+
+inline bool RetargetForgettable(Retarget const& retarget, std::uint32_t nowMs)
+{
+    return RetargetWindowOver(retarget, nowMs) && !RetargetTooSoon(retarget, nowMs);
+}
+
+// Unstuck parks the search it retired on purpose: that park's end is also its mark, and a later park of the same
+// search has another end.
+inline bool IsUnstuckPark(std::int64_t parkUntil, std::int64_t unstuckMark)
+{
+    return parkUntil != 0 && parkUntil == unstuckMark;
 }
 
 // "move to travel target" (watched action 0) run or failed in this minute or the three before it: all of them lie
@@ -255,31 +309,67 @@ inline bool TriedToMove(RecentOutcomes const& outcomes, std::uint32_t nowMin)
     return false;
 }
 
-// The minute line's StateGuard part, printed only when the switch is on. held: over or orphaned now, waiting for the
-// bot to be free (group, fight, flight, instance). idleLeft: idle now with their re-targets used up.
+// The minute line's StateGuard part, printed only when the switch is on. orphans: "travel once" or a live forced
+// target with no owner; leftovers: only the forced flag, on a target already let go. held: over or orphaned now,
+// waiting for the bot to be free (group, fight, flight, instance). idleLeft: idle now with nothing left to try (the
+// re-targets used up, or no park to open). retargetOk can belong to a re-target of the line before.
 struct GuardCounts
 {
-    std::uint32_t restored = 0, orphans = 0, retargeted = 0; // since the last line
-    std::uint32_t held = 0, idleLeft = 0;                    // the last pass
+    std::uint32_t restored = 0, orphans = 0, leftovers = 0, retargeted = 0, retargetOk = 0; // since the last line
+    std::uint32_t passes = 0, sweepMaxUs = 0;                                               // since the last line
+    std::uint64_t sweepUs = 0;                                                              // ... their sum
+    std::uint32_t held = 0, idleLeft = 0;                                                   // the last pass
+
+    void Swept(std::uint64_t us)
+    {
+        ++passes;
+        sweepUs += us;
+        if (us > sweepMaxUs)
+            sweepMaxUs = static_cast<std::uint32_t>(us);
+    }
+    void NextLine()
+    {
+        GuardCounts next;
+        next.held = held;
+        next.idleLeft = idleLeft;
+        *this = next;
+    }
 };
 
 inline std::string GuardPart(GuardCounts const& counts)
 {
-    char line[160];
-    std::snprintf(line, sizeof(line), " guard=restored:%u,orphans:%u,retargeted:%u,held:%u,idleLeft:%u", counts.restored,
-        counts.orphans, counts.retargeted, counts.held, counts.idleLeft);
+    char line[320];
+    std::snprintf(line, sizeof(line), " guard=restored:%u,orphans:%u,leftovers:%u,retargeted:%u,retargetOk:%u,held:%u,"
+        "idleLeft:%u,sweepAvgUs:%u,sweepMaxUs:%u", counts.restored, counts.orphans, counts.leftovers, counts.retargeted,
+        counts.retargetOk, counts.held, counts.idleLeft,
+        counts.passes ? static_cast<std::uint32_t>(counts.sweepUs / counts.passes) : 0u, counts.sweepMaxUs);
     return line;
 }
 
-// The minute line's part (after travelOnceOut=).
-inline std::string LinePart(Counts const& counts, std::uint32_t orphanTravelOnce, std::uint32_t orphanForced,
-    std::uint32_t forcedLeftover)
+// The minute line's orphans, split: on a pool bot free for the sweep (StateGuard takes those back, so they read 0 by
+// construction) and on every other bot (busy, hired, pinned, owned: nothing sweeps those now).
+struct OrphanCounts
 {
-    char line[320];
+    std::uint32_t travelOnce[2] = {}, forced[2] = {}; // [0] free pool bots, [1] others
+
+    void Add(bool orphanTravelOnce, bool orphanForced, bool freePool)
+    {
+        travelOnce[freePool ? 0 : 1] += orphanTravelOnce ? 1u : 0u;
+        forced[freePool ? 0 : 1] += orphanForced ? 1u : 0u;
+    }
+};
+
+// The minute line's part (after travelOnceOut=). orphanTravelOnce= and orphanForced= are the sums of the split.
+inline std::string LinePart(Counts const& counts, OrphanCounts const& orphans, std::uint32_t forcedLeftover)
+{
+    char line[448];
     std::snprintf(line, sizeof(line), " overrides=director:%u,go:%u,unstuck:%u,walktest:%u,cmd:%u orphanTravelOnce=%u "
-        "orphanForced=%u overridesOther=downtime:%u,routine:%u forcedLeftover=%u", counts.Of(Owner::Director),
-        counts.Of(Owner::Go), counts.Of(Owner::Unstuck), counts.Of(Owner::WalkTest), counts.Of(Owner::Cmd),
-        orphanTravelOnce, orphanForced, counts.Of(Owner::Downtime), counts.Of(Owner::Routine), forcedLeftover);
+        "orphanForced=%u overridesOther=downtime:%u,routine:%u forcedLeftover=%u orphansFreePool=travelOnce:%u,forced:%u "
+        "orphansOther=travelOnce:%u,forced:%u", counts.Of(Owner::Director), counts.Of(Owner::Go),
+        counts.Of(Owner::Unstuck), counts.Of(Owner::WalkTest), counts.Of(Owner::Cmd),
+        orphans.travelOnce[0] + orphans.travelOnce[1], orphans.forced[0] + orphans.forced[1], counts.Of(Owner::Downtime),
+        counts.Of(Owner::Routine), forcedLeftover, orphans.travelOnce[0], orphans.forced[0], orphans.travelOnce[1],
+        orphans.forced[1]);
     return line;
 }
 

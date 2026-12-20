@@ -66,8 +66,15 @@ int main()
     CHECKD(!OrphanForced(held, nullptr) && ForcedLeftover(held));
 
     // The lines the acceptance greps for.
-    CHECKD(LinePart(counts, 3, 4, 5) == " overrides=director:0,go:0,unstuck:1,walktest:1,cmd:0 orphanTravelOnce=3 "
-        "orphanForced=4 overridesOther=downtime:0,routine:0 forcedLeftover=5");
+    OrphanCounts orphans;
+    orphans.Add(true, true, true);
+    orphans.Add(true, true, false);
+    orphans.Add(true, false, false);
+    orphans.Add(false, true, false);
+    orphans.Add(false, true, false);
+    CHECKD(LinePart(counts, orphans, 5) == " overrides=director:0,go:0,unstuck:1,walktest:1,cmd:0 orphanTravelOnce=3 "
+        "orphanForced=4 overridesOther=downtime:0,routine:0 forcedLeftover=5 orphansFreePool=travelOnce:1,forced:1 "
+        "orphansOther=travelOnce:2,forced:3");
     CHECKD(ReleaseLine(Make(Owner::Go, 1000, 0, "go"), How::Timeout, 62000) ==
         "override release bot=Bob owner=go reason=go ageSec=61 how=timeout");
 
@@ -103,11 +110,40 @@ int main()
         again.Register(7, go, false, out);
         CHECKD(again.Find(7, out) && out.travelOnce);
 
-        // S2: three re-targets a window, then none until it is over.
+        // S2: at least 4 minutes between two re-targets, three a window, then none until it is over.
         Retarget retarget;
-        CHECKD(TakeRetarget(retarget, 1000) && TakeRetarget(retarget, 2000) && TakeRetarget(retarget, 3000));
-        CHECKD(!TakeRetarget(retarget, 4000) && !TakeRetarget(retarget, 1000 + kRetargetWindowMs - 1));
-        CHECKD(TakeRetarget(retarget, 1000 + kRetargetWindowMs) && retarget.count == 1);
+        CHECKD(!RetargetTooSoon(retarget, 1000) && !RetargetsUsedUp(retarget, 1000)); // never re-targeted
+        CountRetarget(retarget, 1000, 0, 10.0f, 10.0f);
+        CHECKD(retarget.count == 1 && retarget.firstMs == 1000);
+        CHECKD(RetargetTooSoon(retarget, 11000) && RetargetTooSoon(retarget, 1000 + kRetargetGapMs - 1));
+        CHECKD(!RetargetTooSoon(retarget, 1000 + kRetargetGapMs) && !RetargetsUsedUp(retarget, 1000 + kRetargetGapMs));
+        CountRetarget(retarget, 1000 + kRetargetGapMs, 0, 10.0f, 10.0f);
+        CHECKD(!RetargetsUsedUp(retarget, 1000 + 2 * kRetargetGapMs));
+        std::uint32_t const third = kRetargetWindowMs;
+        CountRetarget(retarget, third, 0, 10.0f, 10.0f);
+        CHECKD(retarget.count == 3 && retarget.firstMs == 1000 && RetargetsUsedUp(retarget, third));
+        // The window over: not used up, but the gap still holds, so it is not forgotten yet.
+        std::uint32_t const over = 1000 + kRetargetWindowMs;
+        CHECKD(!RetargetsUsedUp(retarget, over) && RetargetTooSoon(retarget, over));
+        CHECKD(!RetargetForgettable(retarget, over) && RetargetForgettable(retarget, third + kRetargetGapMs));
+        CountRetarget(retarget, third + kRetargetGapMs, 0, 10.0f, 10.0f);
+        CHECKD(retarget.count == 1 && retarget.firstMs == third + kRetargetGapMs);
+
+        // Did it work: a goal or a move within a minute, once per re-target.
+        Retarget asked;
+        CHECKD(!RetargetWorked(asked, 1000, true, 0, 0, 0)); // nothing pending
+        CountRetarget(asked, 1000, 0, 10.0f, 10.0f);
+        CHECKD(!RetargetWorked(asked, 11000, false, 0, 12.0f, 10.0f) && asked.pending);  // a step aside
+        CHECKD(!RetargetWorked(asked, 11000, false, 1, 500.0f, 10.0f) && asked.pending); // taken to another map
+        CHECKD(RetargetWorked(asked, 21000, false, 0, 16.0f, 10.0f) && !asked.pending);
+        CHECKD(!RetargetWorked(asked, 31000, true, 0, 90.0f, 10.0f)); // counted once
+        CountRetarget(asked, 1000 + kRetargetGapMs, 0, 10.0f, 10.0f);
+        CHECKD(RetargetWorked(asked, 1000 + kRetargetGapMs + kRetargetOkMs, true, 0, 10.0f, 10.0f));
+        CountRetarget(asked, 600000, 0, 10.0f, 10.0f);
+        CHECKD(!RetargetWorked(asked, 600001 + kRetargetOkMs, true, 0, 90.0f, 10.0f) && !asked.pending); // too late
+
+        // Unstuck's own park stays shut; a later park of the same search does not.
+        CHECKD(IsUnstuckPark(5000, 5000) && !IsUnstuckPark(5001, 5000) && !IsUnstuckPark(5000, 0) && !IsUnstuckPark(0, 0));
 
         TortoiseBots::RecentOutcomes outcomes;
         CHECKD(!TriedToMove(outcomes, 100));
@@ -118,8 +154,15 @@ int main()
         CHECKD(TriedToMove(outcomes, 100) && TriedToMove(outcomes, 103) && !TriedToMove(outcomes, 104));
 
         GuardCounts guard;
-        guard.restored = 1; guard.orphans = 2; guard.retargeted = 3; guard.held = 4; guard.idleLeft = 5;
-        CHECKD(GuardPart(guard) == " guard=restored:1,orphans:2,retargeted:3,held:4,idleLeft:5");
+        guard.restored = 1; guard.orphans = 2; guard.leftovers = 6; guard.retargeted = 3; guard.retargetOk = 7;
+        guard.held = 4; guard.idleLeft = 5;
+        guard.Swept(300);
+        guard.Swept(100);
+        CHECKD(GuardPart(guard) == " guard=restored:1,orphans:2,leftovers:6,retargeted:3,retargetOk:7,held:4,idleLeft:5,"
+            "sweepAvgUs:200,sweepMaxUs:300");
+        guard.NextLine();
+        CHECKD(GuardPart(guard) == " guard=restored:0,orphans:0,leftovers:0,retargeted:0,retargetOk:0,held:4,idleLeft:5,"
+            "sweepAvgUs:0,sweepMaxUs:0");
     }
 
     std::printf(g_fail ? "%d FAILED\n" : "all passed\n", g_fail);

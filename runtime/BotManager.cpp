@@ -818,14 +818,18 @@ bool FreeForRestore(::Player* bot, PlayerbotAI* ai)
         !RunReleaseHold::HeldByRun(bot) && !BotCommands::KeepsRunGroup(bot) && !DowntimeService::IsDowntimeActive(ai);
 }
 
-// S2: a bot on its own travel with no goal and no move tried, about to be counted stuck. Idle seconds, 0: not one.
-uint32_t IdleWithNoGoal(PlayerbotAI* ai)
+// S2: a bot on its own travel with no goal. Cheap, so the sweep asks this first.
+bool HasNoGoal(PlayerbotAI* ai)
 {
     ai::TravelTarget* const target = DirectorTravelTarget(ai);
-    if (!target || !ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT) ||
-        (target->GetStatus() != ai::TravelStatus::TRAVEL_STATUS_NONE &&
-        target->GetStatus() != ai::TravelStatus::TRAVEL_STATUS_EXPIRED))
-        return 0;
+    return target && (target->GetStatus() == ai::TravelStatus::TRAVEL_STATUS_NONE ||
+        target->GetStatus() == ai::TravelStatus::TRAVEL_STATUS_EXPIRED) &&
+        ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT);
+}
+
+// ... and no move tried, about to be counted stuck (asked of a bot with no goal). Idle seconds, 0: not one.
+uint32_t IdleSeconds(PlayerbotAI* ai)
+{
     // "move stuck"'s own clock.
     uint32_t const idleSec = ai->GetAiObjectContext()->GetUntypedValue("current position")->LastChangeDelay();
     if (idleSec < Overrides::kIdleRetargetSec ||
@@ -836,7 +840,7 @@ uint32_t IdleWithNoGoal(PlayerbotAI* ai)
 }
 
 // The bot asks for a travel target every turn; it stands because the searches that came back empty are parked. Opens
-// them, and starts the stuck clock over so the next turns can walk. Returns the parks opened.
+// them, except those Unstuck parked on purpose. The stuck clock runs on: only a move stops it. Returns the parks opened.
 uint32_t OpenTravelSearches(PlayerbotAI* ai)
 {
     ai::AiObjectContext* const context = ai->GetAiObjectContext();
@@ -845,12 +849,12 @@ uint32_t OpenTravelSearches(PlayerbotAI* ai)
     for (std::string const& key : ai::TravelStarvedParkKeys())
     {
         auto* const park = context->GetValue<time_t>("manual time", key);
-        if (park->Get() <= now)
+        if (park->Get() <= now || Overrides::IsUnstuckPark(park->Get(),
+            context->GetValue<time_t>("manual time", ai::UnstuckParkMarkKey(key))->Get()))
             continue;
         park->Set(now);
         ++opened;
     }
-    context->GetUntypedValue("current position")->Reset();
     return opened;
 }
 
@@ -862,8 +866,17 @@ uint64_t s_lodCombatUs[3] = {};
 uint64_t s_lodRunUs[3] = {}; // ... and its dungeon-run part out of combat (never floored; wow)
 } // namespace
 
-// The override registry's restore (BotOverrides.h), reusable per bot.
+// The override registry's switches and its restore (BotOverrides.h), the latter reusable per bot.
 namespace Overrides {
+void ReadSwitches()
+{
+    LivingDirectorConf const& conf = LivingDirector();
+    if (!conf.on)
+        return; // no director pass to end what is registered
+    Service::Instance().SetGuard(conf.stateGuard);
+    Service::Instance().Enable();
+}
+
 Undo UndoNow(PlayerbotAI* ai, Record const* record, How how)
 {
     ai::TravelTarget* const target = DirectorTravelTarget(ai);
@@ -5760,8 +5773,6 @@ void BotManager::UpdateBots(uint32_t diff)
             namespace D = TortoiseBots::Director;
             namespace O = Overrides;
             O::Service& overrides = O::Service::Instance();
-            overrides.Enable(); // from here a pass ends what the owners leave behind
-            overrides.SetGuard(conf.stateGuard);
             // The real players' open-world zones.
             std::vector<uint32_t> playerZones;
             std::vector<D::NearPlayer> nearPlayers; // N1: the same players, with their positions
@@ -5835,10 +5846,15 @@ void BotManager::UpdateBots(uint32_t diff)
                     if (it->second.travelOnce && ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT) && mayTakeBack())
                         ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
                 };
-                if (!bot || !bot->IsInWorld() || !ai)
+                // Between two maps (a boat, a portal): not offline. The trip waits for the bot, up to its longest time.
+                bool const betweenMaps = !bot &&
+                    sObjectAccessor.FindPlayerNotInWorld(ObjectGuid(HIGHGUID_PLAYER, it->first)) != nullptr;
+                if (betweenMaps && WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) < kDirectorTripMs)
+                    ++it;
+                else if (!bot || !bot->IsInWorld() || !ai)
                 {
-                    TB_LOG_DETAIL("TortoiseBots: director trip lost bot=%u why=offline near=%d", it->first,
-                        it->second.toPlayer ? 1 : 0);
+                    TB_LOG_DETAIL("TortoiseBots: director trip lost bot=%u why=%s near=%d", it->first,
+                        betweenMaps ? "betweenMaps" : "offline", it->second.toPlayer ? 1 : 0);
                     overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
                     it = d.enRoute.erase(it);
                 }
@@ -5890,6 +5906,7 @@ void BotManager::UpdateBots(uint32_t diff)
             // bot keeps what it holds, and then shows as an orphan on the minute line.
             // StateGuard: a pool bot gives back what the owner set first; one that is not free yet keeps its record and
             // is asked again next pass.
+            uint64_t const sweepStartUs = conf.stateGuard ? TortoiseBots::HostPerf::NowUs() : 0;
             std::unordered_set<uint32_t> pool;
             if (conf.stateGuard)
             {
@@ -5940,17 +5957,41 @@ void BotManager::UpdateBots(uint32_t diff)
                     restoreFirst(entry.first, entry.second, O::How::Timeout, bot, ai))
                     overrides.Release(entry.first, entry.second.owner, O::How::Timeout, turnNowMs);
             }
-            // StateGuard: what no owner answers for, and (S2) the bots with no override, no goal and no move tried.
+            // StateGuard: did the last re-targets work (a goal or a move within a minute)? Whoever owns the bot by now.
+            if (conf.stateGuard)
+                for (auto& entry : d.retargets)
+                {
+                    if (!entry.second.pending)
+                        continue;
+                    ::Player* const bot = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, entry.first));
+                    ai::TravelTarget* const target = bot ?
+                        DirectorTravelTarget(PlayerbotAIStorage::Instance().GetAI(bot)) : nullptr;
+                    // Off the world: the place it left, so only the time settles it.
+                    if (O::RetargetWorked(entry.second, turnNowMs, target && target->IsActive(),
+                        bot ? bot->GetMapId() : entry.second.map, bot ? bot->GetPositionX() : entry.second.x,
+                        bot ? bot->GetPositionY() : entry.second.y))
+                    {
+                        ++d.guard.retargetOk;
+                        TB_LOG_DETAIL("TortoiseBots: state guard bot=%u what=retargetOk target=%d try=%u", entry.first,
+                            target && target->IsActive() ? 1 : 0, entry.second.count);
+                    }
+                }
+            // ... what no owner answers for, and (S2) the bots with no override, no goal and no move tried. The cheap
+            // tests come first: most bots hold nothing and have a goal.
             for (uint32_t guidLow : pool)
             {
                 auto const it = m_bots.find(guidLow);
                 if (it == m_bots.end() || it->second.record.lifecycle != BotLifecycle::InWorld || !it->second.aiAdapter)
                     continue;
                 PlayerbotAI* const ai = it->second.aiAdapter->GetAI();
-                ::Player* const bot = ai ? sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
-                if (!bot || !bot->IsInWorld())
+                if (!ai)
                     continue;
                 O::Held const held = OverrideHeld(ai);
+                if (!held.travelOnce && !held.forced && (held.active || !HasNoGoal(ai)))
+                    continue;
+                ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid);
+                if (!bot || !bot->IsInWorld())
+                    continue;
                 O::Record record;
                 bool const owned = overrides.Find(guidLow, record);
                 if (held.travelOnce || held.forced)
@@ -5968,28 +6009,37 @@ void BotManager::UpdateBots(uint32_t diff)
                         continue;
                     }
                     O::Restore(ai, undo);
-                    ++d.guard.orphans;
-                    TB_LOG_DETAIL("TortoiseBots: state guard bot=%s what=orphan owner=%s travelOnce=%d target=%d flags=%d",
-                        bot->GetName(), owned ? O::Name(record.owner) : "none", undo.travelOnce ? 1 : 0,
-                        undo.target ? 1 : 0, undo.flags ? 1 : 0);
+                    bool const leftover = !undo.travelOnce && !undo.target; // only the flag, on a target already let go
+                    ++(leftover ? d.guard.leftovers : d.guard.orphans);
+                    TB_LOG_DETAIL("TortoiseBots: state guard bot=%s what=%s owner=%s travelOnce=%d target=%d flags=%d",
+                        bot->GetName(), leftover ? "leftover" : "orphan", owned ? O::Name(record.owner) : "none",
+                        undo.travelOnce ? 1 : 0, undo.target ? 1 : 0, undo.flags ? 1 : 0);
                     continue;
                 }
                 if (owned || m_parked.count(guidLow))
                     continue;
-                uint32_t const idleSec = FreeForRestore(bot, ai) ? IdleWithNoGoal(ai) : 0;
-                if (!idleSec)
+                uint32_t const idleSec = IdleSeconds(ai);
+                if (!idleSec || !FreeForRestore(bot, ai))
                     continue;
-                O::Retarget& retarget = d.retargets[guidLow];
-                if (!O::TakeRetarget(retarget, turnNowMs))
+                auto const former = d.retargets.find(guidLow);
+                if (former != d.retargets.end() && O::RetargetTooSoon(former->second, turnNowMs))
+                    continue;
+                // Searched again and again for nothing, or nothing to open: "move stuck" may have it.
+                uint32_t const opened = former != d.retargets.end() && O::RetargetsUsedUp(former->second, turnNowMs) ?
+                    0 : OpenTravelSearches(ai);
+                if (!opened)
                 {
-                    ++d.guard.idleLeft; // searched again and again for nothing: "move stuck" may have it
+                    ++d.guard.idleLeft;
                     continue;
                 }
-                uint32_t const opened = OpenTravelSearches(ai);
+                O::Retarget& retarget = d.retargets[guidLow];
+                O::CountRetarget(retarget, turnNowMs, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY());
                 ++d.guard.retargeted;
                 TB_LOG_DETAIL("TortoiseBots: state guard bot=%s what=retarget idleSec=%u parksOpened=%u try=%u", bot->GetName(),
                     idleSec, opened, retarget.count);
             }
+            if (conf.stateGuard)
+                d.guard.Swept(TortoiseBots::HostPerf::NowUs() - sweepStartUs);
             // Arrivals watched for kWatchMs: left the zone (or the world) before, or stayed (phase 1b gate).
             for (auto it = d.watched.begin(); it != d.watched.end();)
             {
@@ -6230,7 +6280,9 @@ void BotManager::UpdateBots(uint32_t diff)
                 // travelOnceOut=: bots in the world holding "travel once" outside a director trip (go commands,
                 // downtime errands, and any the director failed to take back: a leak grows here).
                 uint32_t travelOnceNow = 0, travelOnceOut = 0;
-                uint32_t orphanTravelOnce = 0, orphanForced = 0, forcedLeftover = 0;
+                uint32_t forcedLeftover = 0;
+                Overrides::OrphanCounts orphans;
+                std::unordered_set<uint32_t> const pool(poolGuids.begin(), poolGuids.end());
                 Overrides::Service& overrides = Overrides::Service::Instance();
                 for (auto const& trip : d.enRoute)
                     travelOnceNow += trip.second.travelOnce ? 1u : 0u;
@@ -6257,19 +6309,26 @@ void BotManager::UpdateBots(uint32_t diff)
                         owned = overrides.Find(botPair.first, record);
                     }
                     Overrides::Record const* const holder = owned ? &record : nullptr;
-                    orphanTravelOnce += Overrides::OrphanTravelOnce(held, holder) ? 1u : 0u;
-                    orphanForced += Overrides::OrphanForced(held, holder) ? 1u : 0u;
+                    bool const orphanTravelOnce = Overrides::OrphanTravelOnce(held, holder);
+                    bool const orphanForced = Overrides::OrphanForced(held, holder);
+                    if (orphanTravelOnce || orphanForced)
+                    {
+                        ::Player* const holderBot =
+                            sObjectAccessor.FindPlayerNotInWorld(botPair.second.record.characterGuid);
+                        orphans.Add(orphanTravelOnce, orphanForced, pool.count(botPair.first) && holderBot &&
+                            holderBot->IsInWorld() && FreeForRestore(holderBot, botAi));
+                    }
                     forcedLeftover += Overrides::ForcedLeftover(held) ? 1u : 0u;
                 }
                 TB_LOG_BASIC("TortoiseBots: %s%s travelOnce=%u travelOnceOut=%u%s%s", TortoiseBots::Director::Line(
                     d.lastDemand, d.lastHave, d.steered, d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size()),
                     d.left, d.stayed).c_str(), TortoiseBots::Director::NearPart(d.lastNear, conf.nearBand, d.steerNear,
                     d.relocated).c_str(), travelOnceNow, travelOnceOut, Overrides::LinePart(overrides.Count(),
-                    orphanTravelOnce, orphanForced, forcedLeftover).c_str(),
+                    orphans, forcedLeftover).c_str(),
                     conf.stateGuard ? Overrides::GuardPart(d.guard).c_str() : "");
-                d.guard.restored = d.guard.orphans = d.guard.retargeted = 0;
+                d.guard.NextLine();
                 for (auto it = d.retargets.begin(); it != d.retargets.end();)
-                    it = Overrides::RetargetWindowOver(it->second, turnNowMs) ? d.retargets.erase(it) : std::next(it);
+                    it = Overrides::RetargetForgettable(it->second, turnNowMs) ? d.retargets.erase(it) : std::next(it);
                 d.steered = d.arrived = d.expired = d.left = d.stayed = d.steerNear = d.relocated = 0;
             }
         }

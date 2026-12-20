@@ -3,6 +3,7 @@
 #include "../behavior/PlayerConvenience.h"
 #include "../runtime/BotActivityLease.h"
 #include "../runtime/BotManager.h"
+#include "../runtime/BotOverrides.h"
 #include "../runtime/HireLifecycle.h"
 #include "../runtime/ClaimLifecycle.h"
 #include "../runtime/GuildOrderAccess.h"
@@ -133,6 +134,7 @@ void BotHostAdapter::OnStartup()
     ModuleLog::Instance().ApplyConfig();
 
     bool configured = sPlayerbotAIConfig.Initialize();
+    Overrides::ReadSwitches(); // the override registry is on before the first bot turn (LivingWorld 1)
     // The dashboard's boss list: one pass over the creature spawns, here at start (the plans were just sealed), never in a 2 s snapshot.
     // Only for the dungeon features that read it; everyone else skips the scan and the readers fall back.
     if (sPlayerbotAIConfig.dungeonTactics || sPlayerbotAIConfig.dungeonSelfClear)
