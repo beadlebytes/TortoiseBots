@@ -4383,6 +4383,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # within a minute; idleLeft: idle with nothing left to try). 0 = off (the counts alone).
 # AiPlayerbot.StateGuard = 0
 
+# Solo pool bots and elites (read at load). 1: an ungrouped pool bot (level 4 and up) steps away from a roaming elite at
+# the larger of 30 yd and the elite's aggro radius + 10 yd, to 15 yd past that, also in a fight while the elite is not
+# on it yet; and elites of every level count, for the step away and for grind and travel points (0: not those 10 or
+# more levels below the bot). Both settings write EliteAvoid rows to bot_events.csv, once each per elite met: seen,
+# moved, failed, onbot (the elite got to the bot). 0 = off (step away at 30 yd, out of combat only).
+# AiPlayerbot.EliteAvoidEarly = 0
+
 # Test anchor, for test rounds with no real player online (read at load): "<map> <x> <y> <z>" on a continent map
 # stands in for one real player there: the pool's near-player spots (near-first, passive wake, LOD band, MNEAR as
 # player=anchor), the bots' "player nearby" checks, the census (anchor@zone) and the director's player zones.

@@ -70,8 +70,9 @@ class GrindPathCheckCapTest(unittest.TestCase):
         gates = body(CODE, "auto const dangerous = [&](Unit* unit)", "\n    };\n")
         for line in ("ai->IsDeathSpotAvoided(mobPos.GetMapId(), mobPos.getX(), mobPos.getY(), nowMs)",
                      "ai::PointDangerous((int)highestNear, bot->GetLevel())",
-                     "ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel())",
-                     "unit->IsWithinDist(elite, ai::ROAMING_ELITE_AVOID_YD)"):
+                     "ai::EliteCampDangerous(true, (int)highestEliteNear, bot->GetLevel(), ai::EliteAvoidEarlyOn())",
+                     "unit->IsWithinDist(elite, ai::ROAMING_ELITE_AVOID_YD)",
+                     "if (ai::EliteAvoidEarlyOn() && EliteBarsPick(ai, bot, unit))"):
             self.assertIn(line, gates, line)
 
     def test_switch_read_at_use_site_default_off(self):

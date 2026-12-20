@@ -84,8 +84,25 @@ namespace ai
     // Burning Steppes Terror Wing Path.
     constexpr int ELITE_SAFE_LEVELS_BELOW = 10;
 
-    inline bool EliteCampDangerous(bool eliteSpawnNear, int eliteLevelMax, std::uint32_t botLevel)
+    // everyLevel (AiPlayerbot.EliteAvoidEarly): a solo pool bot avoids every elite, however far below it.
+    inline bool EliteCampDangerous(bool eliteSpawnNear, int eliteLevelMax, std::uint32_t botLevel, bool everyLevel = false)
     {
-        return eliteSpawnNear && eliteLevelMax > (int)botLevel - ELITE_SAFE_LEVELS_BELOW;
+        return eliteSpawnNear && (everyLevel || eliteLevelMax > (int)botLevel - ELITE_SAFE_LEVELS_BELOW);
+    }
+
+    // AiPlayerbot.EliteAvoidEarly: the step away starts this far outside the elite's own aggro radius (never under
+    // ROAMING_ELITE_AVOID_YD) and ends this far past the start.
+    constexpr float ELITE_AVOID_AGGRO_MARGIN_YD = 10.0f;
+    constexpr float ELITE_AVOID_STEP_PAST_YD = 15.0f;
+
+    inline float EliteAvoidStartYd(float aggroYd)
+    {
+        float const start = aggroYd + ELITE_AVOID_AGGRO_MARGIN_YD;
+        return start > ROAMING_ELITE_AVOID_YD ? start : ROAMING_ELITE_AVOID_YD;
+    }
+
+    inline float EliteAvoidStepYd(float startYd)
+    {
+        return startYd + ELITE_AVOID_STEP_PAST_YD;
     }
 }

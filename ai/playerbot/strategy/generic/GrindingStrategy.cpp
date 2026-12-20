@@ -4,6 +4,15 @@
 
 using namespace ai;
 
+// Above attacks and heals, below "avoid aoe" (95) and "flee" (99). The bot's own mob follows it.
+void AvoidEliteInCombatStrategy::InitCombatTriggers(std::list<TriggerNode*> &triggers)
+{
+    triggers.push_back(new TriggerNode(
+        "elite near in combat",
+        NextAction::array(0,
+        new NextAction("avoid elite", ACTION_EMERGENCY), NULL)));
+}
+
 void GrindingStrategy::InitNonCombatTriggers(std::list<TriggerNode*> &triggers)
 {
     triggers.push_back(new TriggerNode(

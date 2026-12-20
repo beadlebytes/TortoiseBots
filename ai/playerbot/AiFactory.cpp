@@ -38,6 +38,7 @@
 #include "playerbot/policy/gear/KitSpecPolicy.h"
 #include "playerbot/policy/dungeon/InstanceGuardPolicy.h"
 #include "playerbot/SurvivePolicy.h"
+#include "playerbot/EliteAvoidEarly.h"
 #include "../../runtime/CommandedGroupQuery.h"
 #include "../../runtime/RemoteCommanderPolicy.h"
 #include "../../runtime/policy/pvp/WorldPvpSeekPolicy.h"
@@ -921,6 +922,11 @@ void AiFactory::AddDefaultCombatStrategies(Player* player, PlayerbotAI* const fa
     if (facade->IsRealPlayer() || sRandomBotFacade.IsFreeBot(player))
 	{
         combatEngine->addStrategy("roll");
+
+        // At 0 it only writes the EliteAvoid rows. Reading the switch here puts its start line in the log and has it
+        // read before any travel search thread asks.
+        ai::EliteAvoidEarlyOn();
+        combatEngine->addStrategy("avoid elite in combat");
 
         // The pool-only "critical health -> flee" node lives in the flee
         // strategy, so grouped pool bots need it too: free bots group with

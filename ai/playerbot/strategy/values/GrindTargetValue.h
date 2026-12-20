@@ -3,6 +3,7 @@
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
 #include "TargetValue.h"
+#include "playerbot/policy/travel/EliteMeetingPolicy.h"
 
 namespace ai
 {
@@ -36,5 +37,23 @@ namespace ai
     public:
         DangerousEliteValue(PlayerbotAI* ai, std::string name = "dangerous elite") : UnitCalculatedValue(ai, name, 1) {}
         Unit* Calculate() override;
+    };
+
+    // The nearest live hostile elite that walks around, of any level (solo pool bots only). Reads a target list the
+    // bot's fight or grind already keeps, so it adds no scan.
+    class RoamingEliteValue : public UnitCalculatedValue
+    {
+    public:
+        RoamingEliteValue(PlayerbotAI* ai, std::string name = "roaming elite") : UnitCalculatedValue(ai, name, 1) {}
+        Unit* Calculate() override;
+    };
+
+    class EliteMeetingsValue : public ManualSetValue<EliteMeetings&>
+    {
+    public:
+        EliteMeetingsValue(PlayerbotAI* ai) : ManualSetValue<EliteMeetings&>(ai, data) {}
+
+    private:
+        EliteMeetings data;
     };
 }

@@ -16,6 +16,7 @@
 #include "playerbot/policy/combat/LoseAggroPolicy.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
+#include "playerbot/EliteAvoidEarly.h"
 #include "playerbot/ReadyRebuffPolicy.h"
 #include "playerbot/SurvivePolicy.h"
 #include "playerbot/ForceRebuffPolicy.h"
@@ -2181,8 +2182,18 @@ bool PetAttackTrigger::IsActive()
     return true;
 }
 
+bool EliteNearInCombatTrigger::IsActive()
+{
+    bool const eliteNear = ai::PickRoamingElite(ai).elite != nullptr; // writes the rows at either setting
+    return eliteNear && ai::EliteAvoidEarlyOn();
+}
+
 bool DangerousEliteNearTrigger::IsActive()
 {
+    bool const eliteNear = ai::PickRoamingElite(ai).elite != nullptr; // writes the rows at either setting
+    if (ai::EliteAvoidEarlyOn())
+        return eliteNear;
+
     // Standing elites are already kept out of grind and travel picks by their
     // spawn point; only one that walks around comes to the bot.
     Creature* elite = dynamic_cast<Creature*>(AI_VALUE(Unit*, "dangerous elite"));

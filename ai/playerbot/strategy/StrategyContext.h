@@ -170,6 +170,7 @@ namespace ai
             creators["group"] = [](PlayerbotAI* ai) { return new GroupStrategy(ai); };
             creators["guild"] = [](PlayerbotAI* ai) { return new GuildStrategy(ai); };
             creators["grind"] = [](PlayerbotAI* ai) { return new GrindingStrategy(ai); };
+            creators["avoid elite in combat"] = [](PlayerbotAI* ai) { return new AvoidEliteInCombatStrategy(ai); };
             creators["avoid aoe"] = [](PlayerbotAI* ai) { return new AvoidAoeStrategy(ai); };
             creators["wait for attack"] = [](PlayerbotAI* ai) { return new WaitForAttackStrategy(ai); };
             creators["pull back"] = [](PlayerbotAI* ai) { return new PullBackStrategy(ai); };

@@ -6,6 +6,7 @@
 #include "playerbot/GrindSpotPolicy.h"
 #include "playerbot/policy/pull/PullRegenPolicy.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
+#include "playerbot/EliteAvoidEarly.h"
 // Zone migration exclusion for the leave-outgrown-zone grind errand.
 // Pure travel re-pick decisions (cooldown park, kind give-up, trap streak).
 #include "playerbot/policy/rpg/ZoneMigratePolicy.h"
@@ -3289,7 +3290,7 @@ bool TravelMgr::IsLocationLevelValid(const WorldPosition& position, const Player
         if (ai::EliteCampDangerApplies(info.IsMasterlessRandom(), info.HasRealPlayerMaster(), info.IsInGroup() || info.IsInRaid(), info.GetLevel()))
         {
             uint32 const highestEliteNear = position.GetHighestHostileEliteLevelNear(ai::POINT_DANGER_RADIUS_YD, botTeam);
-            if (highestEliteNear != 0 && ai::EliteCampDangerous(true, (int)highestEliteNear, info.GetLevel()))
+            if (highestEliteNear != 0 && ai::EliteCampDangerous(true, (int)highestEliteNear, info.GetLevel(), ai::EliteAvoidEarlyOn()))
                 return false;
         }
     }

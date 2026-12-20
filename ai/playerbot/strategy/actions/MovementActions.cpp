@@ -60,6 +60,7 @@
 #include "playerbot/BotActionLog.h"
 #include "Database/DBCStores.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
+#include "playerbot/EliteAvoidEarly.h"
 #include "../../../../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include "TravelJump.h" // R7 travel-jump counters (repaths, idle jumps)
 
@@ -7265,21 +7266,27 @@ WorldPosition JumpAction::GetPossibleJumpStartForInRange(const WorldPosition& sr
 
 bool AvoidEliteAction::Execute(Event& event)
 {
-    Unit* elite = AI_VALUE(Unit*, "dangerous elite");
+    bool const early = ai::EliteAvoidEarlyOn();
+    ai::EliteAvoidPick const pick = early ? ai::PickRoamingElite(ai) : ai::EliteAvoidPick();
+    Unit* elite = early ? pick.elite : AI_VALUE(Unit*, "dangerous elite");
     if (!elite)
         return false;
 
     // Straight away from the elite first, then fanning out to the sides.
     WorldPosition const from(elite);
     float const away = from.getAngleTo(WorldPosition(bot));
-    float const stepYd = ai::ROAMING_ELITE_AVOID_YD + 15.0f;
+    float const stepYd = early ? pick.stepYd : ai::ROAMING_ELITE_AVOID_YD + 15.0f;
     for (float turn : { 0.0f, 0.6f, -0.6f, 1.2f, -1.2f })
     {
         float const x = from.getX() + stepYd * cos(away + turn);
         float const y = from.getY() + stepYd * sin(away + turn);
         float const z = bot->GetMap()->GetHeight(x, y, bot->GetPositionZ() + 5.0f);
         if (MoveTo(bot->GetMapId(), x, y, z, false, false, false, true))
+        {
+            ai::NoteEliteMeeting(ai, dynamic_cast<Creature*>(elite), ai::EliteMeetingRow::Moved);
             return true;
+        }
     }
+    ai::NoteEliteMeeting(ai, dynamic_cast<Creature*>(elite), ai::EliteMeetingRow::Failed);
     return false;
 }

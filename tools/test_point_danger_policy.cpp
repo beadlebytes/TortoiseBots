@@ -1,4 +1,5 @@
 #include "../ai/playerbot/policy/travel/PointDangerPolicy.h"
+#include "../ai/playerbot/policy/travel/EliteMeetingPolicy.h"
 
 #include <cstdlib>
 #include <iostream>
@@ -89,6 +90,46 @@ int main()
         CHECK(!EliteCampDangerous(true, 50, 60));
         CHECK(!EliteCampDangerous(false, 33, 31));
         std::cout << "  [PASS] elites under 10 levels below bar solo pool bots only\n";
+    }
+
+    // EliteAvoidEarly: every level counts, and the step-away range follows the elite's aggro radius.
+    {
+        CHECK(EliteCampDangerous(true, 21, 31, true));
+        CHECK(EliteCampDangerous(true, 1, 60, true));
+        CHECK(!EliteCampDangerous(false, 60, 60, true));
+        CHECK(!EliteCampDangerous(true, 21, 31, false));
+        CHECK(ai::EliteAvoidStartYd(0.0f) == 30.0f);
+        CHECK(ai::EliteAvoidStartYd(5.0f) == 30.0f);
+        CHECK(ai::EliteAvoidStartYd(20.0f) == 30.0f);
+        CHECK(ai::EliteAvoidStartYd(45.0f) == 55.0f);
+        CHECK(ai::EliteAvoidStepYd(55.0f) == 70.0f);
+        std::cout << "  [PASS] early step-away: every level, 10 yd outside the aggro radius\n";
+    }
+
+    // EliteAvoid rows: one of a kind per meeting; a new meeting after 10 s out of range; clock wrap is no new meeting.
+    {
+        using Row = ai::EliteMeetingRow;
+        ai::EliteMeetings m;
+        CHECK(m.Note(7, Row::Seen, 1000));
+        CHECK(!m.Note(7, Row::Seen, 2000));
+        CHECK(m.Note(7, Row::Moved, 2000));
+        CHECK(!m.Note(7, Row::Moved, 11000));
+        CHECK(m.Note(8, Row::Seen, 11000));
+        CHECK(!m.Note(7, Row::Seen, 21000));
+        CHECK(m.Note(7, Row::Seen, 31001));
+        CHECK(m.Note(7, Row::Moved, 31002));
+        ai::EliteMeetings wrap;
+        CHECK(wrap.Note(7, Row::Seen, 0xFFFFFF00u));
+        CHECK(!wrap.Note(7, Row::Seen, 0x100u));
+        // A fifth elite drops the one seen longest ago.
+        ai::EliteMeetings full;
+        for (std::uint64_t e = 1; e <= 4; ++e)
+            CHECK(full.Note(e, Row::Seen, 100 * static_cast<std::uint32_t>(e)));
+        CHECK(!full.Note(1, Row::Seen, 500));
+        CHECK(full.Note(5, Row::Seen, 600));
+        CHECK(!full.Note(1, Row::Seen, 700));
+        CHECK(full.Note(2, Row::Seen, 800));
+        std::cout << "  [PASS] EliteAvoid rows: one of a kind per meeting\n";
     }
 
     std::cout << "All point-danger gate checks PASSED!\n";
