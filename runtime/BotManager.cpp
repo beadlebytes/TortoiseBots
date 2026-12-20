@@ -628,7 +628,8 @@ struct DirectorEnRoute
     bool toPlayer = false;   // N1: a steer to a player; arrives within LivingNearRadiusYd of them
     uint32_t player = 0; // ... that player's guidLow (0: the test anchor)
     bool travelOnce = false; // the steer added "travel once" (the director takes it back if it lets the trip go)
-    float startX = 0, startY = 0; // where the bot stood at the steer (movedYd= on the expiry line)
+    uint32_t startMap = 0;        // where the bot stood at the steer (movedYd=; -1 on another map, e.g. a hearth)
+    float startX = 0, startY = 0;
 };
 struct DirectorState
 {
@@ -5675,22 +5676,52 @@ void BotManager::UpdateBots(uint32_t diff)
                 bool const nearLost = it->second.toPlayer && bot && (!nearTo || nearTo->map != bot->GetMapId());
                 bool const arrivedHere = !it->second.toPlayer ? bot && bot->GetCachedZoneId() == it->second.to :
                     bot && !nearLost && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), nearTo->x, nearTo->y) <= radiusYd;
+                // movedYd/leftYd: -1 when the bot is on another map than the steer start / the node.
+                auto movedYd = [&]() -> float
+                {
+                    return bot->GetMapId() == it->second.startMap ? D::Dist2D(bot->GetPositionX(), bot->GetPositionY(),
+                        it->second.startX, it->second.startY) : -1.0f;
+                };
+                auto leftYd = [&]() -> float
+                {
+                    return bot->GetMapId() == it->second.point.getMapId() ? D::Dist2D(bot->GetPositionX(),
+                        bot->GetPositionY(), it->second.point.getX(), it->second.point.getY()) : -1.0f;
+                };
+                // The director lets its own trip go: no forced target left behind, and the "travel once" it added
+                // taken back (a TemporaryTravelDestination never reads IsIn, so CheckStatus never ends the trip).
+                auto release = [&]()
+                {
+                    if (DirectorTripIsOurs(target, it->second.point))
+                        MaNGOS::Singleton<ai::TravelMgr>::Instance().SetNullTravelTarget(target);
+                    if (it->second.travelOnce && ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+                        ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
+                };
                 if (!bot || !bot->IsInWorld() || !ai)
+                {
+                    TB_LOG_DETAIL("TortoiseBots: director trip lost bot=%u why=offline near=%d", it->first,
+                        it->second.toPlayer ? 1 : 0);
                     it = d.enRoute.erase(it);
+                }
                 else if (arrivedHere)
                 {
-                    ++d.arrived;
                     // Per trip, so the near acceptance (share arrived within 10 min) reads off the log.
                     TB_LOG_DETAIL("TortoiseBots: director trip arrived bot=%s to=%u near=%d sec=%u movedYd=%.0f",
                         bot->GetName(), it->second.to, it->second.toPlayer ? 1 : 0,
-                        WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) / 1000, D::Dist2D(bot->GetPositionX(),
-                        bot->GetPositionY(), it->second.startX, it->second.startY));
+                        WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) / 1000, movedYd());
+                    release(); // review (coder 2): arrived bots stayed forced and always-active for good
+                    ++d.arrived;
                     d.watched[it->first] = {it->second.to, turnNowMs ? turnNowMs : 1};
                     it = d.enRoute.erase(it);
                 }
                 else if (!DirectorTripIsOurs(target, it->second.point))
                 {
-                    // Someone else's target now; with none left, take back the "travel once" the steer added.
+                    // Someone else's target now (read before anything changes it).
+                    std::string const lastAction = ai->LastActionNames();
+                    TB_LOG_DETAIL("TortoiseBots: director trip lost bot=%s why=notOurs near=%d forced=%d travelState=%d "
+                        "movedYd=%.0f lastAction=%s", bot->GetName(), it->second.toPlayer ? 1 : 0,
+                        target && target->IsForced() ? 1 : 0, target ? static_cast<int>(target->GetStatus()) : -1,
+                        movedYd(), lastAction.empty() ? "-" : lastAction.c_str());
+                    // With nothing else active, take back the "travel once" the steer added.
                     if (it->second.travelOnce && target && !target->IsActive() &&
                         ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
                         ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
@@ -5698,16 +5729,14 @@ void BotManager::UpdateBots(uint32_t diff)
                 }
                 else if (nearLost || WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= kDirectorTripMs)
                 {
-                    MaNGOS::Singleton<ai::TravelMgr>::Instance().SetNullTravelTarget(target);
-                    if (it->second.travelOnce && ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
-                        ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
+                    // leftYd: how far from the node it still was; movedYd: from where the steer started (0: it never
+                    // walked). Both read before the release.
+                    std::string const lastAction = ai->LastActionNames();
+                    TB_LOG_DETAIL("TortoiseBots: director trip expired bot=%s to=%u leftYd=%.0f movedYd=%.0f lost=%d "
+                        "lastAction=%s", bot->GetName(), it->second.to, leftYd(), movedYd(), nearLost ? 1 : 0,
+                        lastAction.empty() ? "-" : lastAction.c_str());
+                    release();
                     ++d.expired;
-                    // leftYd: how far from the node it still was (a trip that never moved reads its steer distance).
-                    // movedYd: from where the steer started (0: it never walked).
-                    TB_LOG_DETAIL("TortoiseBots: director trip expired bot=%s to=%u leftYd=%.0f movedYd=%.0f lost=%d",
-                        bot->GetName(), it->second.to, D::Dist2D(bot->GetPositionX(), bot->GetPositionY(),
-                        it->second.point.getX(), it->second.point.getY()), D::Dist2D(bot->GetPositionX(),
-                        bot->GetPositionY(), it->second.startX, it->second.startY), nearLost ? 1 : 0);
                     it = d.enRoute.erase(it);
                 }
                 else
@@ -5830,6 +5859,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     // never walked. "travel once" makes a bot IS_ALWAYS_ACTIVE while it travels, as GoAction and
                     // DowntimeService do; TravelTarget::CheckStatus takes it off when the bot reaches the node.
                     DirectorEnRoute entry = trip;
+                    entry.startMap = bot->GetMapId();
                     entry.startX = bot->GetPositionX();
                     entry.startY = bot->GetPositionY();
                     if (!ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
@@ -5936,13 +5966,24 @@ void BotManager::UpdateBots(uint32_t diff)
             {
                 d.lineMs = turnNowMs ? turnNowMs : 1;
                 // travelOnce=: trips on which the steer added "travel once" (always-active bots), now.
-                uint32_t travelOnceNow = 0;
+                // travelOnceOut=: bots in the world holding "travel once" outside a director trip (go commands,
+                // downtime errands, and any the director failed to take back: a leak grows here).
+                uint32_t travelOnceNow = 0, travelOnceOut = 0;
                 for (auto const& trip : d.enRoute)
                     travelOnceNow += trip.second.travelOnce ? 1u : 0u;
-                TB_LOG_BASIC("TortoiseBots: %s%s travelOnce=%u", TortoiseBots::Director::Line(d.lastDemand, d.lastHave,
-                    d.steered, d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size()), d.left, d.stayed).c_str(),
-                    TortoiseBots::Director::NearPart(d.lastNear, conf.nearBand, d.steerNear, d.relocated).c_str(),
-                    travelOnceNow);
+                for (auto const& botPair : m_bots)
+                {
+                    if (botPair.second.record.lifecycle != BotLifecycle::InWorld || !botPair.second.aiAdapter ||
+                        d.enRoute.count(botPair.first))
+                        continue;
+                    PlayerbotAI* const botAi = botPair.second.aiAdapter->GetAI();
+                    if (botAi && botAi->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+                        ++travelOnceOut;
+                }
+                TB_LOG_BASIC("TortoiseBots: %s%s travelOnce=%u travelOnceOut=%u", TortoiseBots::Director::Line(
+                    d.lastDemand, d.lastHave, d.steered, d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size()),
+                    d.left, d.stayed).c_str(), TortoiseBots::Director::NearPart(d.lastNear, conf.nearBand, d.steerNear,
+                    d.relocated).c_str(), travelOnceNow, travelOnceOut);
                 d.steered = d.arrived = d.expired = d.left = d.stayed = d.steerNear = d.relocated = 0;
             }
         }
