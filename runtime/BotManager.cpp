@@ -7384,10 +7384,12 @@ void BotManager::UpdateBots(uint32_t diff)
                 unsigned long long const gcHoldWaitMaxUs = take(gc.holdWaitMaxUs);
                 unsigned long long const gcHoldWaitSlow = take(gc.holdWaitSlow);
                 unsigned long long const gcUnheldReads = take(gc.unheldReads);
-                TB_LOG_BASIC("TortoiseBots: BOTPROF graphcache writes=%llu contended=%llu waitUs=%llu waitMaxUs=%llu poolRefused=%llu scratchPaths=%llu holds=%llu holdMaxUs=%llu breathes=%llu routeFills=%llu routeContended=%llu routeWaitMaxUs=%llu waitSlow=%llu holdWaitMaxUs=%llu holdWaitSlow=%llu unheldReads=%llu",
+                unsigned long long const gcManageCalls = take(gc.manageCalls);
+                unsigned long long const gcManageMisses = take(gc.manageMisses);
+                TB_LOG_BASIC("TortoiseBots: BOTPROF graphcache writes=%llu contended=%llu waitUs=%llu waitMaxUs=%llu poolRefused=%llu scratchPaths=%llu holds=%llu holdMaxUs=%llu breathes=%llu routeFills=%llu routeContended=%llu routeWaitMaxUs=%llu waitSlow=%llu holdWaitMaxUs=%llu holdWaitSlow=%llu unheldReads=%llu manageCalls=%llu manageMisses=%llu",
                     gcWrites, gcContended, gcWaitUs, gcWaitMaxUs, gcPoolRefused, gcScratchPaths, gcHolds, gcHoldMaxUs,
                     gcBreathes, gcRouteFills, gcRouteContended, gcRouteWaitMaxUs, gcWaitSlow, gcHoldWaitMaxUs,
-                    gcHoldWaitSlow, gcUnheldReads);
+                    gcHoldWaitSlow, gcUnheldReads, gcManageCalls, gcManageMisses);
             }
             // BOTINST: one line per dungeon copy with pool bots in it. What its
             // bots' turns cost in the window, and per pass (usPerPass: the

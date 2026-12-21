@@ -709,8 +709,12 @@ With the profile on, one `BOTPROF graphcache` line per window shows the travel-g
 - `holds`, `holdMaxUs`: read holds taken and the longest one.
 - `breathes`: times a hold made way because a write was waiting.
 - `routeFills`, `routeContended`, `routeWaitMaxUs`: node route lists filled, fills or reads that waited, and the longest wait.
+- `waitSlow`: writes that waited over 1 ms. Should stay 0.
+- `holdWaitMaxUs`, `holdWaitSlow`: the longest wait to take a pool hold (a new hold waits while a write waits), and holds that waited over 1 ms.
+- `unheldReads`: pool reads of the shared cache made without a hold. Must stay 0; anything else is a bug.
+- `manageCalls`, `manageMisses`: graph upkeep calls from bot turns, and the ones skipped because the graph was busy (a pool plan holds it). With `AsyncMovePlan` `1`, misses should stay under half of the calls.
 
-While `AiPlayerbot.AsyncMovePlan` is `0` no plan runs on the pool, so `poolRefused`, `scratchPaths`, `holds`, `holdMaxUs` and `breathes` stay 0 and `contended` should too.
+While `AiPlayerbot.AsyncMovePlan` is `0` no plan runs on the pool, so `poolRefused`, `scratchPaths`, `holds`, `holdMaxUs`, `breathes`, `holdWaitMaxUs`, `holdWaitSlow` and `unheldReads` stay 0 and `contended` should too.
 
 **Tuning Guidance:**
 - To compare two runs over the same minutes after start, summarise their logs with `python tools/botperf_summary.py <log> --baseline <other log> --from-min 10 --to-min 15`.

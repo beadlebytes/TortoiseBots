@@ -55,6 +55,7 @@ static void ResetStats()
     s.scratchPaths = 0; s.holds = 0; s.holdMaxUs = 0; s.breathes = 0;
     s.routeFills = 0; s.routeContended = 0; s.routeWaitMaxUs = 0;
     s.waitSlow = 0; s.holdWaitMaxUs = 0; s.holdWaitSlow = 0; s.unheldReads = 0;
+    s.manageCalls = 0; s.manageMisses = 0;
 }
 
 static void TestOffPool()

@@ -47,6 +47,8 @@ struct Stats
     std::atomic<std::uint64_t> holdWaitMaxUs{0}; // the longest wait to take a pool hold (it yields to writers)
     std::atomic<std::uint64_t> holdWaitSlow{0}; // pool holds that waited over 1 ms
     std::atomic<std::uint64_t> unheldReads{0};  // pool reads of the shared caches with no ReadHold (must stay 0)
+    std::atomic<std::uint64_t> manageCalls{0};  // TravelNodeMap::manageNodes calls (graph upkeep from a bot turn)
+    std::atomic<std::uint64_t> manageMisses{0}; // of those, skipped: m_nMapMtx busy (try_lock failed)
     std::atomic<std::uint64_t> breathes{0};     // holds dropped for a waiting writer
     std::atomic<std::uint64_t> routeFills{0};   // routes sets filled
     std::atomic<std::uint64_t> routeContended{0}; // RoutesLocks that had to wait

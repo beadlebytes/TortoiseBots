@@ -3793,7 +3793,15 @@ void TravelNodeMap::manageNodes(Unit* bot, bool mapFull)
     if (!bot->IsInWorld())
         return;
 
-    if (m_nMapMtx.try_lock())
+    // Move plan step 4 (A/B): how often graph upkeep skips a turn because the graph is busy (a pool plan holds
+    // m_nMapMtx shared). Accept: misses under half of the calls with AsyncMovePlan 1.
+    TortoiseBots::GraphCache::Stats& gcStats = TortoiseBots::GraphCache::GetStats();
+    gcStats.manageCalls.fetch_add(1, std::memory_order_relaxed);
+    bool const gotGraph = m_nMapMtx.try_lock();
+    if (!gotGraph)
+        gcStats.manageMisses.fetch_add(1, std::memory_order_relaxed);
+
+    if (gotGraph)
     {
 
         TravelNode* startNode;
