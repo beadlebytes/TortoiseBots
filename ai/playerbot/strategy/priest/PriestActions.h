@@ -36,6 +36,11 @@ namespace ai
                 return false;
             return CastBuffSpellAction::isUseful();
         }
+        // AiPlayerbot.PriestShieldSoloLog (default 0): one "priest shield solo:" line per shield a solo priest
+        // casts in combat (SoloShieldLinePolicy.h). Log only.
+        bool Execute(Event& event) override;
+    private:
+        uint32 soloLineMs = 0; // this bot's last solo shield line (the action is per bot)
     };
     class CastPowerWordShieldOnPartyAction : public HealPartyMemberAction
     {

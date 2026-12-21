@@ -3315,6 +3315,13 @@ AiPlayerbot.ActionCountsLog = 0
 # per healer per 10 seconds; does not change AI decisions or enable action logs.
 AiPlayerbot.HealerDiagnostics = 0
 
+# Solo priest shield line (diag, log only): each Power Word: Shield a priest with no
+# group casts in combat writes one "priest shield solo: bot= lvl= hp= mana= (abs)
+# attackers= att=<name>/<entry|player> att_lvl= att_d= target= moving= shieldup=
+# since=<s since its last line>|first actions=<newest>older>oldest>" line.
+# Read every 10 s, so a .reload config takes. 0 - off (Default)  1 - on
+# AiPlayerbot.PriestShieldSoloLog = 0
+
 # Redirect all bot subsystem log output to a dedicated file so the main
 # server.log stays clean. Path is relative to the server's LogsDir setting.
 #

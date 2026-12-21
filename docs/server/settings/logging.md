@@ -31,6 +31,7 @@ The native module has its own independent logging system. This allows administra
 | [`AiPlayerbot.ActionLogMaxFileMB`](#aiplayerbotactionlogmaxfilemb) | `100` | Maximum size in megabytes of a single bot log file before rotating. |
 | [`AiPlayerbot.ActionCountsLog`](#aiplayerbotactioncountslog) | `0` | Records cumulative action execution counts and failure rates to CSV. |
 | [`AiPlayerbot.HealerDiagnostics`](#aiplayerbothealerdiagnostics) | `0` | Writes grouped-healer snapshots and failed heal checks to `bot_events.csv`. |
+| [`AiPlayerbot.PriestShieldSoloLog`](#aiplayerbotpriestshieldsololog) | `0` | One server-log line per Power Word: Shield a solo priest casts in combat (mana, attacker, target, last actions). |
 | [`AiPlayerbot.Observability`](#aiplayerbotobservability) | `1` | Enables non-blocking UDP telemetry stream to the observability daemon. |
 | [`AiPlayerbot.ObservabilityAutoStart`](#aiplayerbotobservabilityautostart) | `1` | Automatically starts the dashboard binary alongside `mangosd` when telemetry is on. |
 | [`AiPlayerbot.ObservabilityBin`](#aiplayerbotobservabilitybin) | `""` | Optional path to the dashboard binary (empty = look next to `mangosd`). |
@@ -229,6 +230,21 @@ Only acts when `bot_events.csv` is allowed, and only for a grouped healer:
 - at most every 10 s, one `HealState` row (injured members, heal range, mana, movement, casting, lowest health, distance, line of sight, motion, destination, last action)
 - at most every 10 s, one `HealSkip` row (why no heal: range, line of sight, mana, moving, bad target)
 - reads the group roster only, never the world; changes no decision
+
+</details>
+
+### `AiPlayerbot.PriestShieldSoloLog`
+Writes one server-log line per Power Word: Shield a priest with no group casts in combat.
+**Default:** `0` · **Values:** `0` disabled, `1` enabled · **Restart:** not needed (read every 10 s, so `.reload config` takes)
+
+<details>
+<summary>How it works in detail</summary>
+
+For the solo priest that stands by a mob re-shielding until it dies (2026-12-20). Only after a shield cast that went out:
+- `TortoiseBots: priest shield solo: bot= lvl= hp= mana=<pct> (<mana>) attackers=<n> att=<name>/<entry or player> att_lvl= att_d= target=<its own target> moving=0|1 shieldup=0|1 since=<s>s|first actions=<newest>older>oldest>`
+- `att` is the nearest unit attacking the priest; `since` is the time since this priest's last line (`first` for the first, or after 10 min)
+- `actions` lists the last three actions run, newest first (the newest is the shield)
+- changes no decision
 
 </details>
 
