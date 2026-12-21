@@ -44,6 +44,7 @@
 #include "../ai/playerbot/strategy/actions/TravelJump.h"
 #include "Config/Config.h"
 #include "ObjectMgr.h"
+#include "World.h"
 #include "Group.h"
 #include "Log.h"
 #include "ModuleLog.h"
@@ -114,6 +115,29 @@ static std::atomic<bool> s_dungeonRunKeysDue{false};
 static std::atomic<bool> s_realtimeKeysDue{false};
 // R7 travel jumps (AiPlayerbot.TravelJump*): read on the first tick and on `.reload config`.
 static std::atomic<bool> s_travelJumpKeysDue{true};
+// Bot turn caps (AiPlayerbot.BotPerfSlowMs and the turn deadline keys): read on the first tick and on `.reload config`.
+static std::atomic<bool> s_turnCapKeysDue{true};
+
+// One aiplayerbot.conf key, read live: the module's conf first, then the core's (sConfig) as the fallback.
+static uint32 ReadLiveConfUint(char const* shortName, char const* fullName)
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortName))
+        if (entry.first == fullName)
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(fullName, "0");
+    long const number = std::atol(value.c_str());
+    return number > 0 ? static_cast<uint32>(number) : 0;
+}
+
+static void ReloadTurnCapKeys()
+{
+    uint32 const slowMs = ReadLiveConfUint("BotPerfSlowMs", "AiPlayerbot.BotPerfSlowMs");
+    if (slowMs != HostPerf::SlowMs().exchange(slowMs))
+        TB_LOG_BASIC("TortoiseBots: BOTPERF slow line (AiPlayerbot.BotPerfSlowMs): %u ms%s", slowMs,
+            slowMs && !HostPerf::On() ? " (needs AiPlayerbot.BotPerfHost 1)" : "");
+}
 
 void BotHostAdapter::OnAfterConfigLoad(bool reload)
 {
@@ -123,6 +147,7 @@ void BotHostAdapter::OnAfterConfigLoad(bool reload)
         s_dungeonRunKeysDue.store(true);
         s_realtimeKeysDue.store(true);
         s_travelJumpKeysDue.store(true);
+        s_turnCapKeysDue.store(true);
     }
 }
 
@@ -267,6 +292,31 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     // R7 travel jumps: the keys, live; and the "TRAVELJUMP bursts" minute line while on.
     if (s_travelJumpKeysDue.exchange(false))
         ai::TravelJumpReloadConfig();
+    if (s_turnCapKeysDue.exchange(false))
+        ReloadTurnCapKeys();
+    // C0a "BOTPERF slow": diff is the last world tick's length, so the kept parts of that tick are printed now, under
+    // its number.
+    if (HostPerf::SlowOn())
+    {
+        HostPerf::SlowLine& last = HostPerf::LastSlow();
+        if (last.tick && diff >= HostPerf::SlowMs().load(std::memory_order_relaxed))
+        {
+            char target[48] = "-";
+            if (last.worstTargetEntry || last.worstTargetYd >= 0.0f)
+                snprintf(target, sizeof(target), "%d@%.0f", last.worstTargetEntry, last.worstTargetYd);
+            TB_LOG_BASIC("TortoiseBots: BOTPERF slow tick=%u worldMs=%u hostUs=%llu top3Items=%s passUs=%llu "
+                "prePassUs=%llu turnsUs=%llu removalsUs=%llu reportUs=%llu turns=%u budgetUs=%llu budgetHit=%u "
+                "worst=%u/%u/%u/%u/%u:%llu topCalls=%s target=%s",
+                last.tick, diff, static_cast<unsigned long long>(last.hostUs), HostPerf::TopItems(last.itemUs).c_str(),
+                static_cast<unsigned long long>(last.itemUs[HostPerf::Pass]),
+                static_cast<unsigned long long>(last.prePassUs), static_cast<unsigned long long>(last.turnsUs),
+                static_cast<unsigned long long>(last.removalsUs), static_cast<unsigned long long>(last.reportUs),
+                last.turns, static_cast<unsigned long long>(last.budgetUs), last.budgetHit ? 1u : 0u,
+                last.worstGuid, last.worstClass, last.worstLevel, last.worstMap, last.worstZone,
+                static_cast<unsigned long long>(last.worstUs), last.worstTopCalls.c_str(), target);
+        }
+        last.tick = 0;
+    }
     if (ai::TravelJumpPolicy::Cfg().on.load(std::memory_order_relaxed))
     {
         static uint32 s_travelJumpLineMs = 0;
@@ -355,7 +405,18 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     if (hostStartUs)
     {
         HostPerf::Window& window = HostPerf::Current();
-        window.EndTick(HostPerf::NowUs() - hostStartUs);
+        uint64_t const hostUs = HostPerf::NowUs() - hostStartUs;
+        // C0a: keep this tick's parts; the next tick prints them if this one turns out slow.
+        if (HostPerf::SlowOn())
+        {
+            HostPerf::SlowLine& last = HostPerf::LastSlow();
+            last.tick = World::m_worldLoopCounter ? World::m_worldLoopCounter : 1;
+            last.hostUs = hostUs;
+            for (int i = 0; i < HostPerf::Count; ++i)
+                last.itemUs[i] = window.tickUs[i];
+            HostPerf::Slow().TakeInto(last);
+        }
+        window.EndTick(hostUs);
         static uint32 s_hostLineMs = 0;
         uint32 const nowMs = WorldTimer::getMSTime();
         if (!s_hostLineMs)

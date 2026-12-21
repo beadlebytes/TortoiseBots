@@ -83,6 +83,14 @@ struct State
     static constexpr int kMaxDepth = 64;
     Frame stack[kMaxDepth];
     int depth = 0;
+    // C0a ("BOTPERF slow"): the three longest calls made straight from the outermost frame (the "turn" section),
+    // by inclusive time, since that frame was entered. Kept for the slow tick's worst turn.
+    struct TopCall
+    {
+        uint16_t slot = 0;
+        uint64_t ns = 0;
+    };
+    TopCall turnTop[3];
 };
 
 inline State& GetState()
@@ -142,6 +150,9 @@ inline bool Enter(uint16_t slot)
     State& state = GetState();
     if (!slot || state.depth >= State::kMaxDepth)
         return false;
+    if (state.depth == 0)
+        for (State::TopCall& top : state.turnTop)
+            top = State::TopCall();
     Frame& frame = state.stack[state.depth++];
     frame.slot = slot;
     frame.childNs = 0;
@@ -166,6 +177,31 @@ inline void Leave()
         slot.maxNs = static_cast<uint64_t>(elapsed);
     if (state.depth > 0)
         state.stack[state.depth - 1].childNs += elapsed;
+    if (state.depth == 1)
+    {
+        // A call made straight from the outermost frame: keep the three longest (C0a).
+        State::TopCall call{frame.slot, static_cast<uint64_t>(elapsed)};
+        for (State::TopCall& top : state.turnTop)
+            if (call.ns > top.ns)
+                std::swap(call, top);
+    }
+}
+
+// C0a: "name:us,name:us,name:us" for the three longest calls of the last outermost frame (the last turn), or "-"
+// (turn profile off, or no timed call). World thread only, right after the turn.
+inline std::string TurnTopCalls()
+{
+    State const& state = GetState();
+    std::string text;
+    for (State::TopCall const& top : state.turnTop)
+    {
+        if (!top.slot || !top.ns || top.slot >= state.slots.size())
+            continue;
+        if (!text.empty())
+            text += ",";
+        text += state.slots[top.slot].name + ":" + std::to_string(top.ns / 1000);
+    }
+    return text.empty() ? std::string("-") : text;
 }
 
 inline bool Active()

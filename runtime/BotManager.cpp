@@ -4911,11 +4911,15 @@ void BotManager::UpdateBots(uint32_t diff)
     // Per-bot action log retention (AiPlayerbot.ActionLogMaxAgeDays/MaxTotalMB):
     // one clock compare per world update; the folder is listed at startup, then
     // hourly. Runs before the pass timer so BOTPERF stays the pass's own cost.
+    bool const slowOn = TortoiseBots::HostPerf::SlowOn(); // C0a "BOTPERF slow": AiPlayerbot.BotPerfSlowMs
+    uint64_t const prePassStartUs = slowOn ? TortoiseBots::HostPerf::NowUs() : 0;
     ai::botdiag::BotActionLog::Maintain();
 
     // Think pool (AiPlayerbot.ThinkThreads): started once, before any turn can
     // ask it for work.
     StartThinkPoolOnce();
+    if (slowOn)
+        TortoiseBots::HostPerf::Slow().prePassUs = TortoiseBots::HostPerf::NowUs() - prePassStartUs;
 
     // Module-side pass cost. Left in permanently: with a large pool the
     // periodic BOTPERF line is the only direct measure of how much of the
@@ -4985,7 +4989,7 @@ void BotManager::UpdateBots(uint32_t diff)
             poolGuids.push_back(kv.first);
     }
 
-    auto updateOneBot = [this, diff](uint32_t guidLow)
+    auto updateOneBot = [this, diff, slowOn](uint32_t guidLow)
     {
         auto it = m_bots.find(guidLow);
         if (it == m_bots.end())
@@ -5079,11 +5083,13 @@ void BotManager::UpdateBots(uint32_t diff)
             ++entry.aiVisits;
             TravelTurnSpot const travelBefore = entry.aiAdapter->GetAI()
                 ? TravelTurnStatus(entry.aiAdapter->GetAI()) : TravelTurnSpot{};
+            uint64_t const turnStartUs = slowOn ? TortoiseBots::HostPerf::NowUs() : 0;
             {
                 static uint16_t turnSlot = 0;
                 ai::turnprof::SectionScope profile(turnSlot, "turn");
                 entry.aiAdapter->Update(elapsed);
             }
+            uint64_t const turnUs = slowOn ? TortoiseBots::HostPerf::NowUs() - turnStartUs : 0;
             // Issue #1043: a pet the AI turn just brought back (the resummon
             // after a teleport ack) is checked before the maps update, so its
             // own first update cannot unsummon it for being out of range. An
@@ -5114,6 +5120,39 @@ void BotManager::UpdateBots(uint32_t diff)
                     aiDelayMs = 0;
                 entry.turnSituation = TurnSituationOf(sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid), stepAi, entry.passiveAllowed);
                 entry.turnDueMs = TurnNextDueMs(WorldTimer::getMSTime(), aiDelayMs, entry.turnSituation);
+            }
+
+            // C0a: count the turn; the tick's longest one is named on the "BOTPERF slow" line. Runner threads may
+            // get here too: the count is atomic and a new worst turn takes the lock (rare). topCalls needs
+            // AiPlayerbot.TurnProfile (world thread only), else "-".
+            if (slowOn)
+            {
+                TortoiseBots::HostPerf::SlowTick& slow = TortoiseBots::HostPerf::Slow();
+                slow.turns.fetch_add(1, std::memory_order_relaxed);
+                if (turnUs > slow.worstUs.load(std::memory_order_relaxed))
+                {
+                    std::lock_guard<std::mutex> guard(slow.worstLock);
+                    if (turnUs > slow.worstUs.load(std::memory_order_relaxed))
+                    {
+                        slow.worstUs.store(turnUs, std::memory_order_relaxed);
+                        slow.worstGuid = guidLow;
+                        ::Player* worst = sObjectAccessor.FindPlayer(entry.record.characterGuid);
+                        slow.worstClass = worst ? worst->GetClass() : 0;
+                        slow.worstLevel = worst ? worst->GetLevel() : 0;
+                        slow.worstMap = worst ? worst->GetMapId() : 0;
+                        slow.worstZone = worst ? worst->GetCachedZoneId() : 0;
+                        slow.worstTopCalls = ai::turnprof::Active() ? ai::turnprof::TurnTopCalls() : std::string("-");
+                        slow.worstTargetEntry = 0;
+                        slow.worstTargetYd = -1.0f;
+                        PlayerbotAI* worstAi = worst && entry.aiAdapter ? entry.aiAdapter->GetAI() : nullptr;
+                        if (ai::TravelTarget const* target = worstAi ? TravelTurnStatus(worstAi).target : nullptr)
+                        {
+                            slow.worstTargetEntry = target->GetEntry();
+                            if (target->getPosition())
+                                slow.worstTargetYd = target->Distance(worst);
+                        }
+                    }
+                }
             }
 
             // One bot's update is never cut by the budget, so a single slow
@@ -7122,9 +7161,17 @@ void BotManager::UpdateBots(uint32_t diff)
     ai::turnprof::End();
     // The cuttable share of this tick, fed to the controller next pass.
     m_lastPoolTurnsMs = static_cast<uint32_t>((nowUs() - turnsStartUs) / 1000);
+    if (slowOn)
+    {
+        TortoiseBots::HostPerf::SlowTick& slow = TortoiseBots::HostPerf::Slow();
+        slow.turnsUs = nowUs() - turnsStartUs;
+        slow.budgetUs = budgetActive ? budgetUs : 0;
+        slow.budgetHit = budgetHit;
+    }
 
     m_inBotUpdate = false;
 
+    uint64_t const removalsStartUs = slowOn ? TortoiseBots::HostPerf::NowUs() : 0;
     if (!m_pendingBotRemovals.empty())
     {
         std::vector<PendingBotRemoval> pending;
@@ -7143,6 +7190,8 @@ void BotManager::UpdateBots(uint32_t diff)
         if (stop < pending.size())
             m_pendingBotRemovals.insert(m_pendingBotRemovals.begin(), pending.begin() + stop, pending.end());
     }
+    if (slowOn)
+        TortoiseBots::HostPerf::Slow().removalsUs = TortoiseBots::HostPerf::NowUs() - removalsStartUs;
 
     // BOTPERF: module pass cost per world tick, one line per ~30 s of tick
     // time. passUs is the average pass in the window, maxUs the worst;
@@ -7155,6 +7204,7 @@ void BotManager::UpdateBots(uint32_t diff)
     m_perfPassUsMax = std::max(m_perfPassUsMax, passUs);
     ++m_perfPassCount;
     m_perfElapsedMs += diff;
+    uint64_t const reportStartUs = slowOn ? TortoiseBots::HostPerf::NowUs() : 0;
     if (m_perfElapsedMs >= 30000)
     {
         // coreMs: average world tick minus the average bot pass, i.e. what the
@@ -7296,6 +7346,8 @@ void BotManager::UpdateBots(uint32_t diff)
         m_perfPassiveTurns = 0;
         m_perfWakeRequests = 0;
     }
+    if (slowOn)
+        TortoiseBots::HostPerf::Slow().reportUs = TortoiseBots::HostPerf::NowUs() - reportStartUs;
 
     // Cumulative action-count snapshot every 5 minutes of tick time. The dump
     // itself gates on AiPlayerbot.ActionCountsLog, so the off path is one

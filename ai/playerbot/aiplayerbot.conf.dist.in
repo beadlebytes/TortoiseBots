@@ -4470,6 +4470,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # valuesWaitUs= storageWaits= storageWaitUs=) and the core group map (groups= groupsEmpty= groupsSolo=). Also "BOTPERF kinds" after each BOTPERF: the served turns by kind
 # (combat, passive, run, travel, ordered, idle, other), idlePct, parkedBots and parkHolds. 0 - off (Default)
 # AiPlayerbot.BotPerfHost = 0
+
+# "BOTPERF slow" (needs BotPerfHost 1; read at startup and on .reload config; measurement only). N > 0: for each world
+# tick at least N ms long, one line "BOTPERF slow tick=<n> worldMs= hostUs= top3Items=<item>:<us>,.. passUs= prePassUs=
+# turnsUs= removalsUs= reportUs= turns= budgetUs= budgetHit= worst=<guid>/<class>/<level>/<map>/<zone>:<us>
+# topCalls=<name>:<us>,.. target=<entry>@<yd>", printed at the start of the next tick under the slow tick's number (the
+# same number as the core's "COREPROF slow" line). topCalls needs AiPlayerbot.TurnProfile 1 (else "-"). 0 - off (Default)
+# AiPlayerbot.BotPerfSlowMs = 0
 # AiPlayerbot.ParallelInstanceThreads = 4
 
 # Crash dumps (T4.2's stop rule: a crash must be readable). 1: at startup the server gets a crash handler that writes
