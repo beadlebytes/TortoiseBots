@@ -65,7 +65,7 @@ class SwimPathWiringTest(unittest.TestCase):
         self.assertIn("for (size_t i = 1; i < path.size(); ++i)", self.fits)
 
     def test_fits_refuses_transport_and_other_map(self):
-        self.assertIn("if (!bot || bot->GetTransport() || path.size() < 2)\n            return false;", self.fits)
+        self.assertIn("if (!bot || MoverOnTransport(bot) || path.size() < 2)\n            return false;", self.fits)
         self.assertIn("a.GetMapId() != map->GetId() || b.GetMapId() != map->GetId()", self.fits)
 
     def test_bits_are_asserted_against_the_core(self):

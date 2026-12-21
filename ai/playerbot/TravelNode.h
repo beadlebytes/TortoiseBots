@@ -68,8 +68,8 @@ namespace ai
     // (TravelNodeMap::getFullPath and the route searches under it) reads about the bot, taken
     // once on the bot's map thread at the start of the plan. While a plan holds one (Scope), the
     // cost context, the node searches and getRoute read it instead of the live Player, so the plan
-    // reads no live bot state except what still goes to the navmesh (getPathStepFrom/PathFinder
-    // take the Unit; that part is step 2's). Only taken for a grounded player bot, not on a
+    // reads no live bot state: the navmesh calls (getPathStepFrom, PathFinder) read pathSource,
+    // inWater and position (step 2). Only taken for a grounded player bot, not on a
     // transport, on map 0 or 1 (instance maps release terrain; they stay as they are).
     struct TravelPlanSnapshot
     {
@@ -131,6 +131,12 @@ namespace ai
         // getRoute(WorldPosition...)
         bool hearthUseful = false;       // "action useful" hearthstone alone
         bool ignorePathfinding = false;  // UNIT_STAT_IGNORE_PATHFINDING (walk memo gate)
+
+        // The navmesh calls (move plan step 2): getPathStepFrom, getPathFromPath, their swim checks
+        // and the PathFinder they make read these, not the Unit. No transport and grounded (Wanted).
+        PathSource pathSource;           // map, terrain, ids, position, size and movement flags
+        bool inWater = false;            // IsInWater (the swimmer's sea floor lift and sea leg)
+        WorldPosition position;          // WorldPosition(bot): the swimmer's own spot
     };
 
     struct TravelCostContext

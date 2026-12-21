@@ -61,15 +61,67 @@ static_assert(ai::kSteepPathNoPath == PATHFIND_NOPATH,
 
 namespace
 {
+    // Move plan step 2 (grid-free navmesh calls): what getPathStepFrom, getPathFromPath and the swim checks
+    // read about the mover. With the plan's TravelPlanSnapshot in scope for `bot` (getFullPath,
+    // AiPlayerbot.TravelPlanSnapshot 1 or 2) they read the snapshot, taken on the bot's own thread, and the
+    // PathFinder is made from its PathSource; otherwise the live Unit, the same calls as before. A snapshot is
+    // only taken for a grounded bot off transports (TravelPlanSnapshot::Wanted), so it has no transport.
+    // `bot` is non-null in every caller.
+    TravelPlanSnapshot const* MoverSnapshot(const Unit* bot)
+    {
+        TravelPlanSnapshot const* const snap = TravelPlanSnapshot::For(bot);
+        return snap && snap->pathSource.map ? snap : nullptr;
+    }
+    std::unique_ptr<PathFinder> MakePathFinder(const Unit* bot)
+    {
+        if (TravelPlanSnapshot const* const snap = bot ? MoverSnapshot(bot) : nullptr)
+            return std::make_unique<PathFinder>(snap->pathSource);
+        return std::make_unique<PathFinder>(bot);
+    }
+    uint32 MoverMapId(const Unit* bot)
+    {
+        TravelPlanSnapshot const* const snap = MoverSnapshot(bot);
+        return snap ? snap->pathSource.mapId : bot->GetMapId();
+    }
+    uint32 MoverInstanceId(const Unit* bot)
+    {
+        TravelPlanSnapshot const* const snap = MoverSnapshot(bot);
+        return snap ? snap->instanceId : bot->GetInstanceId();
+    }
+    bool MoverOnTransport(const Unit* bot)
+    {
+        return !MoverSnapshot(bot) && bot->GetTransport();
+    }
+    Map const* MoverMap(const Unit* bot)
+    {
+        TravelPlanSnapshot const* const snap = MoverSnapshot(bot);
+        return snap ? snap->pathSource.map : bot->FindMap();
+    }
+    TerrainInfo const* MoverTerrain(const Unit* bot)
+    {
+        TravelPlanSnapshot const* const snap = MoverSnapshot(bot);
+        return snap ? snap->pathSource.terrain : bot->GetTerrain();
+    }
+    bool MoverInWater(const Unit* bot)
+    {
+        TravelPlanSnapshot const* const snap = MoverSnapshot(bot);
+        return snap ? snap->inWater : bot->IsInWater();
+    }
+    WorldPosition MoverPosition(const Unit* bot)
+    {
+        TravelPlanSnapshot const* const snap = MoverSnapshot(bot);
+        return snap ? snap->position : WorldPosition(bot);
+    }
+
     // The core's straight swim answer (SwimPathPolicy.h) for `bot`: every leg of
     // the path in water or ocean (no magma, no slime) at every sample, and in the
     // bot's sight (vmaps and dynamic objects, half a yard up). False for a bot on
     // a transport, out of the world, or on another map than the path.
     bool SwimPathFits(const std::vector<WorldPosition>& path, const Unit* bot)
     {
-        if (!bot || bot->GetTransport() || path.size() < 2)
+        if (!bot || MoverOnTransport(bot) || path.size() < 2)
             return false;
-        Map* const map = bot->FindMap();
+        Map const* const map = MoverMap(bot);
         TerrainInfo const* const terrain = map ? map->GetTerrain() : nullptr;
         if (!terrain)
             return false;
@@ -114,7 +166,7 @@ namespace
         WorldPosition const end = path.back();
         if (dive && std::sqrt(path.front().sqDistance2d(end)) > kSwimDiveMaxPlaneYd)
             return false;
-        if (TerrainInfo const* const terrain = bot->GetTerrain())
+        if (TerrainInfo const* const terrain = MoverTerrain(bot))
         {
             float const ground = terrain->GetHeightStatic(end.getX(), end.getY(), end.getZ(), true, DEFAULT_WATER_SEARCH);
             if (ground > INVALID_HEIGHT && end.getZ() <= ground - 2.0f)
@@ -169,7 +221,7 @@ namespace
             {
                 float const a = heading + turnDeg * static_cast<float>(M_PI) / 180.0f;
                 WorldPosition leg(start.GetMapId(), start.getX() + reach * std::cos(a), start.getY() + reach * std::sin(a), start.getZ());
-                TerrainInfo const* const terrain = bot->GetTerrain();
+                TerrainInfo const* const terrain = MoverTerrain(bot);
                 float ground = INVALID_HEIGHT;
                 float const level = terrain ? terrain->GetWaterLevel(leg.getX(), leg.getY(), leg.getZ(), &ground) : INVALID_HEIGHT;
                 if (level <= INVALID_HEIGHT || level < start.getZ() - 5.0f || level > start.getZ() + 5.0f)
@@ -191,8 +243,8 @@ namespace
     constexpr float kSwimLiftRouteYd = 120.0f;
     void LiftSeaFloorRoute(std::vector<WorldPosition>& route, WorldPosition const& end, const Unit* bot)
     {
-        TerrainInfo const* const terrain = bot->GetTerrain();
-        Map* const map = bot->FindMap();
+        TerrainInfo const* const terrain = MoverTerrain(bot);
+        Map const* const map = MoverMap(bot);
         if (!terrain || !map)
             return;
         std::vector<WorldPosition> lifted = route;
@@ -1844,10 +1896,10 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     uint32 instanceId;
     if (sTravelNodeMap.gethasToGen())
         instanceId = 0;
-    else if (!bot || bot->GetMapId() != startPos.GetMapId())
+    else if (!bot || MoverMapId(bot) != startPos.GetMapId())
         instanceId = hasher(std::this_thread::get_id());
     else
-        instanceId = bot->GetInstanceId();
+        instanceId = MoverInstanceId(bot);
     //Load mmaps and vmaps between the two points.
 
     loadMapAndVMaps(startPos, instanceId);
@@ -1857,13 +1909,15 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
 
     WorldPosition start = startPos, end = *this;
 
-    if (bot && bot->GetTransport())
+    // A snapshot is only taken for a grounded bot off transports (TravelPlanSnapshot::Wanted).
+    TravelPlanSnapshot const* const snap = bot ? MoverSnapshot(bot) : nullptr;
+    if (bot && !snap && bot->GetTransport())
     {
         start.CalculatePassengerOffset(bot->GetTransport());
         end.CalculatePassengerOffset(bot->GetTransport());
     }
 
-    bool const grounded = !bot || (!bot->IsFlying() && !bot->IsTaxiFlying() && !bot->GetTransport());
+    bool const grounded = !bot || snap || (!bot->IsFlying() && !bot->IsTaxiFlying() && !bot->GetTransport());
     if (grounded)
     {
         ExcludeSteepSlopes(*pathfinder);
@@ -1889,7 +1943,7 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
         // A fresh finder (wow review): a second calculate on the same one reuses the costed corridor (BuildPolyPath's
         // startPolyFound && !endPolyFound branch keeps its first 80%, the very land flood), so it would not be the
         // cost-1 search from the bot. Kept, it becomes the caller's finder, whose corridor the next step reuses.
-        std::unique_ptr<PathFinder> plainFinder = std::make_unique<PathFinder>(bot);
+        std::unique_ptr<PathFinder> plainFinder = MakePathFinder(bot);
         ExcludeSteepSlopes(*plainFinder); // strict as before; the area cost stays at its default 1
         plainFinder->calculate(start.getVector3(), end.getVector3(), false);
         PathType const plainType = plainFinder->getPathType();
@@ -1915,14 +1969,14 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     bool permissiveKept = false;
     if (fellBack)
     {
-        pathfinder = std::make_unique<PathFinder>(bot);
+        pathfinder = MakePathFinder(bot);
         pathfinder->calculate(start.getVector3(), end.getVector3(), false);
         permissiveKept = PermissivePathWalkable(pathfinder->getPath());
     }
 
     points = permissiveKept ? pathfinder->getPath() : strictPoints;
 
-    if (bot && bot->GetTransport())
+    if (bot && !snap && bot->GetTransport())
     {
         for (auto& p : points)
             bot->GetTransport()->CalculatePassengerPosition(p.x, p.y, p.z);
@@ -1939,8 +1993,8 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     // over deep water (kSwimSeaLegMinDepthYd) and further than kSwimDiveMaxPlaneYd from the end is lifted to
     // 1 yd under the surface, the same x,y; the shallows (a landing) and the dive near the end stay on the mesh.
     // Kept only when the lifted run is a swim line (SwimRouteFits); otherwise the route stands as it was.
-    if ((type == PATHFIND_NORMAL || type == PATHFIND_INCOMPLETE) && grounded && bot && bot->IsInWater() &&
-        retvec.size() >= 2 && startPos.distance(WorldPosition(bot)) < 5.0f)
+    if ((type == PATHFIND_NORMAL || type == PATHFIND_INCOMPLETE) && grounded && bot && MoverInWater(bot) &&
+        retvec.size() >= 2 && startPos.distance(MoverPosition(bot)) < 5.0f)
         LiftSeaFloorRoute(retvec, end, bot);
 
     // A partial path that stops in the water short of a point in the water swims
@@ -1998,14 +2052,14 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     // "core line: model on the line", own route 1 point, left 547 yd). Path to the surface above the end
     // instead, then dive to it when that last line is a swim line. The inner call's end at level - 0.5
     // cannot retry again; when it finds nothing, today's answer below stands.
-    if (bot && !bot->GetTransport() && (static_cast<uint32>(type) & (PATHFIND_NOT_USING_PATH | PATHFIND_UNDERWATER)) &&
+    if (bot && !MoverOnTransport(bot) && (static_cast<uint32>(type) & (PATHFIND_NOT_USING_PATH | PATHFIND_UNDERWATER)) &&
         !SwimRouteFits(retvec, bot, false) && !SwimRouteFits(retvec, bot, true))
     {
         float const level = end.getWaterLevel();
         if (level > end.getZ() + 3.0f && level < end.getZ() + 200.0f)
         {
             WorldPosition const surfaceEnd(end.GetMapId(), end.getX(), end.getY(), level - 0.5f);
-            std::unique_ptr<PathFinder> surfaceFinder = std::make_unique<PathFinder>(bot);
+            std::unique_ptr<PathFinder> surfaceFinder = MakePathFinder(bot);
             std::vector<WorldPosition> surfacePath = surfaceEnd.getPathStepFrom(startPos, surfaceFinder, bot, forceNormalPath);
             if (surfacePath.size() >= 2 && surfacePath.back().distance(surfaceEnd) < 5.0f)
             {
@@ -2034,8 +2088,8 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
         return retvec;
 
     // Only from the swimmer's own spot (a later step of a route starts where the last one ended).
-    if (verdict == PathStepVerdict::KeepIfSwimLine && bot && !bot->GetTransport() && bot->IsInWater() &&
-        startPos.distance(WorldPosition(bot)) < 5.0f)
+    if (verdict == PathStepVerdict::KeepIfSwimLine && bot && !MoverOnTransport(bot) && MoverInWater(bot) &&
+        startPos.distance(MoverPosition(bot)) < 5.0f)
     {
         std::vector<WorldPosition> seaLeg = SwimSeaLeg(startPos, *this, bot);
         if (!seaLeg.empty())
@@ -2052,7 +2106,7 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
 
 std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& startPos, const Unit* bot, bool forceNormalPath) const
 {
-    std::unique_ptr<PathFinder> pathfinder = std::make_unique<PathFinder>(bot);
+    std::unique_ptr<PathFinder> pathfinder = MakePathFinder(bot);
     return getPathStepFrom(startPos, pathfinder, bot, forceNormalPath);
 }
 
@@ -2173,21 +2227,21 @@ std::vector<WorldPosition> WorldPosition::getPathFromPath(const std::vector<Worl
     uint32 instanceId;
     if (sTravelNodeMap.gethasToGen())
         instanceId = 0;
-    else if (!bot || bot->GetMapId() != currentPos.GetMapId())
+    else if (!bot || MoverMapId(bot) != currentPos.GetMapId())
         instanceId = hasher(std::this_thread::get_id());
     else
-        instanceId = bot->GetInstanceId();
+        instanceId = MoverInstanceId(bot);
     //Load mmaps and vmaps between the two points.
 
     std::unique_ptr<PathFinder> pathfinder = nullptr;
 
-    if (bot && instanceId == bot->GetInstanceId())
-        pathfinder = std::make_unique<PathFinder>(bot);
+    if (bot && instanceId == MoverInstanceId(bot))
+        pathfinder = MakePathFinder(bot);
     else
     {
         if (!bot)
             return {};
-        pathfinder = std::make_unique<PathFinder>(bot);
+        pathfinder = MakePathFinder(bot);
     }
 
     //Limit the pathfinding attempts

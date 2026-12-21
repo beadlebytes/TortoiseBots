@@ -388,6 +388,11 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
         s.teleSpells.push_back(spellId);
     }
 
+    // The navmesh calls (step 2).
+    s.pathSource = PathSource::From(bot);
+    s.inWater = bot->IsInWater();
+    s.position = WorldPosition(bot);
+
     return s;
 }
 
@@ -422,6 +427,16 @@ std::string TravelPlanSnapshot::Differ(TravelPlanSnapshot const& a, TravelPlanSn
     field("teleSpells", a.teleSpells == b.teleSpells);
     field("hearthUseful", a.hearthUseful == b.hearthUseful);
     field("ignorePathfinding", a.ignorePathfinding == b.ignorePathfinding);
+    PathSource const& pa = a.pathSource;
+    PathSource const& pb = b.pathSource;
+    field("pathMap", pa.map == pb.map && pa.terrain == pb.terrain && pa.mapId == pb.mapId);
+    field("pathZoneArea", pa.zoneId == pb.zoneId && pa.areaId == pb.areaId);
+    field("pathPosition", pa.x == pb.x && pa.y == pb.y && pa.z == pb.z);
+    field("pathRadius", pa.boundingRadius == pb.boundingRadius);
+    field("pathMoveFlags", pa.canWalk == pb.canWalk && pa.canSwim == pb.canSwim && pa.canFly == pb.canFly &&
+        pa.isPlayer == pb.isPlayer && pa.isFlyingCreature == pb.isFlyingCreature && pa.ignorePathfinding == pb.ignorePathfinding);
+    field("inWater", a.inWater == b.inWater);
+    field("position", a.position == b.position);
     return out;
 }
 

@@ -377,13 +377,13 @@ A long move plan asks the travel-node map for a route. It searches up to 25 pair
 - the gold it and its group can spend;
 - its hearthstone and home bind, and its teleport spells.
 
-With `1` all of that is read once, on the bot's own map thread, when the plan starts. The plan then reads only that snapshot: the same values, so the same route. This is step 1 of moving the plan off the map thread (step 2 will run it on the think pool, see `AiPlayerbot.ThinkThreads`). It applies only to a grounded bot that is not on a transport, on Eastern Kingdoms or Kalimdor. Other plans read the live bot as before. The navmesh walks of the plan still get the bot itself; that is step 2's part.
+With `1` all of that is read once, on the bot's own map thread, when the plan starts. The plan then reads only that snapshot: the same values, so the same route. This is step 1 of moving the plan off the map thread (step 2 will run it on the think pool, see `AiPlayerbot.ThinkThreads`). It applies only to a grounded bot that is not on a transport, on Eastern Kingdoms or Kalimdor. Other plans read the live bot as before. The plan's navmesh walks read the snapshot too: the path finder gets the bot's map, place, size and movement flags from it (with the core's `PathSource`), and the swim checks get its map, terrain and whether it is in water. This needs the core with `PathSource` (PathFinder.h).
 
 With `2` the plan works as with `1`, and one plan in 20 is also made the old way twice, only to compare. Two old-way plans can differ on their own, because walk memos fill in between. The old-way plans run after the snapshot plan and read the memos it just wrote, as the second reads the first's. So `differ` = 0 shows the snapshot reads match; it does not show that the memos played no part. Whenever the snapshot plan and the first old-way plan differ, a `PLANSNAP differ` line gives:
 - the bot, map and both places;
 - the point count of each path;
 - each route-fail reason;
-- the snapshot fields that changed since the plan started (`fields`, empty when none did).
+- the snapshot fields that changed since the plan started (`fields`, empty when none did); the navmesh fields are `pathMap`, `pathZoneArea`, `pathPosition`, `pathRadius`, `pathMoveFlags`, `inWater` and `position`.
 
 Every 25 samples a `PLANSNAP summary` line gives `plans`, `sampled`, `differ` and `oldSelfDiffer`; `differ` close to `oldSelfDiffer` means the snapshot changes nothing. `BOTPROF` shows taking the snapshot as `route plan snapshot`. In mode 2 the extra plans count in "route by travel nodes", so read timing from a mode 1 run.
 

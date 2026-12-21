@@ -107,6 +107,7 @@ TortoiseBots.LogLevel = 2
 # A long move plan (travel-node route) reads the bot's level, speed, gold, group, taxi
 # nodes, area trigger refusals, hearthstone and teleport spells. 1 takes all of that once
 # at the start of the plan instead of on every node search; the plan comes out the same.
+# Its navmesh walks read the snapshot too (map, place, movement flags, in water).
 # Step 1 of planning routes off the map thread. Only for grounded bots on Eastern Kingdoms
 # and Kalimdor. Read once; restart to change. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.TravelPlanSnapshot = 0
