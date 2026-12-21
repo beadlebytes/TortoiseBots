@@ -257,6 +257,7 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
 {
     TravelPlanSnapshot s;
     s.unit = bot;
+    s.name = bot->GetName();
 
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
 
@@ -809,7 +810,10 @@ TravelNodePath* TravelNode::insertPathTo(TravelNode* node)
 {
     // The old getPathTo inserted an empty path (paths[node]). A pool job inserts into its scratch instead.
     if (TortoiseBots::GraphCache::InPool())
+    {
+        TortoiseBots::GraphCache::NoteRead(); // getPathTo read paths just before
         return &Scratch().paths[{ this, node }];
+    }
     TortoiseBots::GraphCache::WriteLock cacheWrite;
     return &paths[node];
 }
@@ -951,6 +955,7 @@ TravelNodePath* TravelNode::buildPath(TravelNode* endNode, Unit* bot, bool postP
 TravelNodePath* TravelNode::buildPathScratch(TravelNode* endNode, Unit* bot)
 {
     // The shared path when it is done: the common case, a read.
+    TortoiseBots::GraphCache::NoteRead();
     auto shared = paths.find(endNode);
     if (shared != paths.end() && shared->second.getComplete())
         return &shared->second;
@@ -988,10 +993,13 @@ TravelNodePath* TravelNode::buildPathScratch(TravelNode* endNode, Unit* bot)
 
     // No link and no cost: both are shared writes, left to the owner threads' searches.
     TortoiseBots::GraphCache::GetStats().scratchPaths.fetch_add(1, std::memory_order_relaxed);
+    ++TortoiseBots::GraphCache::Tls().scratchBuilt;
     return mine;
 }
 
 //Generic routine to remove references to nodes.
+// No WriteLock here: every caller holds m_nMapMtx unique or runs at load, so no pool job (it holds m_nMapMtx shared
+// for its whole plan) can be reading these maps.
 void TravelNode::removeLinkTo(TravelNode* node, bool removePaths) {
 
     if (node) //Unlink this specific node
@@ -2990,8 +2998,8 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                         snprintf(floorText, sizeof(floorText), "over no floor");
                     sLog.outString("TortoiseBots: route end in air: %s map %u: target %.1f %.1f %.1f is %s, not in water; "
                         "route refused before the end walks (%u since the last line)",
-                        unit ? unit->GetName() : "-", endPos.getMapId(), endPos.getX(), endPos.getY(), endPos.getZ(),
-                        floorText, since);
+                        snap ? snap->name.c_str() : unit ? unit->GetName() : "-", endPos.getMapId(), endPos.getX(),
+                        endPos.getY(), endPos.getZ(), floorText, since);
                 }
                 return TravelNodeRoute();
             }
@@ -3234,7 +3242,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                         if (walkUs >= ai::slowturn::kSlowEndWalkUs && ai::slowturn::LineDue(lastSlowWalkUs, nowUs))
                             sLog.outString("TortoiseBots: slow end walk: %s map %u: %u ms from node %s (%.1f %.1f %.1f) "
                                 "to %.1f %.1f %.1f, %.0f yd straight, path %u points, %s, memo %s",
-                                unit ? unit->GetName() : "-", endPos.getMapId(), uint32(walkUs / 1000),
+                                snap ? snap->name.c_str() : unit ? unit->GetName() : "-", endPos.getMapId(), uint32(walkUs / 1000),
                                 endNode->getName().c_str(), endNodePosition.getX(), endNodePosition.getY(),
                                 endNodePosition.getZ(), endPos.getX(), endPos.getY(), endPos.getZ(),
                                 std::sqrt(endNodePosition.sqDistance(endPos)), uint32(endPath.size()),
@@ -3383,7 +3391,9 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
         }
     }
 
-    Player* bot = dynamic_cast<Player*>(unit);
+    // A snapshot plan's unit is a Player (Wanted) and may run on a pool thread (AsyncMovePlan): no dynamic_cast
+    // through it, only the pointer for identity.
+    Player* bot = snap ? static_cast<Player*>(unit) : dynamic_cast<Player*>(unit);
     if (bot)
     {
         // A snapshot plan reads the hearthstone answer it took at the start (Take).

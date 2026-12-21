@@ -304,7 +304,7 @@ namespace
     thread_local bool tWaterCostFallbackLogged = false;
     void WaterCostFallbackUsed(const Unit* bot, WorldPosition const& from, WorldPosition const& to, uint32 type)
     {
-        if (tWaterCostFallbackLogged || !bot || !bot->IsPlayer())
+        if (tWaterCostFallbackLogged || !bot || TortoiseBots::GraphCache::InPool() || !bot->IsPlayer())
             return;
         tWaterCostFallbackLogged = true;
         PlayerbotAI* const botAi = PlayerbotAIStorage::Instance().GetAI(const_cast<Player*>(static_cast<Player const*>(bot)));

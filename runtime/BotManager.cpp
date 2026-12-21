@@ -32,6 +32,7 @@
 #include "WorldTurnPerf.h"
 #include "T5Audit.h"
 #include "GraphCacheLock.h"
+#include "AsyncMovePlanPolicy.h"
 #include "Maps/MoveMap.h"
 #include "WorldBalance.h"
 #include "NearPerf.h"
@@ -7379,9 +7380,14 @@ void BotManager::UpdateBots(uint32_t diff)
                 unsigned long long const gcRouteFills = take(gc.routeFills);
                 unsigned long long const gcRouteContended = take(gc.routeContended);
                 unsigned long long const gcRouteWaitMaxUs = take(gc.routeWaitMaxUs);
-                TB_LOG_BASIC("TortoiseBots: BOTPROF graphcache writes=%llu contended=%llu waitUs=%llu waitMaxUs=%llu poolRefused=%llu scratchPaths=%llu holds=%llu holdMaxUs=%llu breathes=%llu routeFills=%llu routeContended=%llu routeWaitMaxUs=%llu",
+                unsigned long long const gcWaitSlow = take(gc.waitSlow);
+                unsigned long long const gcHoldWaitMaxUs = take(gc.holdWaitMaxUs);
+                unsigned long long const gcHoldWaitSlow = take(gc.holdWaitSlow);
+                unsigned long long const gcUnheldReads = take(gc.unheldReads);
+                TB_LOG_BASIC("TortoiseBots: BOTPROF graphcache writes=%llu contended=%llu waitUs=%llu waitMaxUs=%llu poolRefused=%llu scratchPaths=%llu holds=%llu holdMaxUs=%llu breathes=%llu routeFills=%llu routeContended=%llu routeWaitMaxUs=%llu waitSlow=%llu holdWaitMaxUs=%llu holdWaitSlow=%llu unheldReads=%llu",
                     gcWrites, gcContended, gcWaitUs, gcWaitMaxUs, gcPoolRefused, gcScratchPaths, gcHolds, gcHoldMaxUs,
-                    gcBreathes, gcRouteFills, gcRouteContended, gcRouteWaitMaxUs);
+                    gcBreathes, gcRouteFills, gcRouteContended, gcRouteWaitMaxUs, gcWaitSlow, gcHoldWaitMaxUs,
+                    gcHoldWaitSlow, gcUnheldReads);
             }
             // BOTINST: one line per dungeon copy with pool bots in it. What its
             // bots' turns cost in the window, and per pass (usPerPass: the
@@ -7418,6 +7424,15 @@ void BotManager::UpdateBots(uint32_t diff)
                 static_cast<unsigned long long>(think.waitUsMax),
                 static_cast<unsigned long long>(think.ran ? think.runUsSum / think.ran : 0),
                 static_cast<unsigned long long>(think.runUsMax));
+            // AiPlayerbot.AsyncMovePlan: travel move plans made on the pool (all 0 with it off).
+            ai::asyncplan::StatsTaken const plan = ai::asyncplan::TakeStats();
+            TB_LOG_BASIC("TortoiseBots: BOTTHINK movePlan launched=%llu installed=%llu pendingTurns=%llu stale=%llu refused=%llu timeout=%llu broken=%llu waitTurnsMax=%llu runMaxUs=%llu scratchPaths=%llu scratchMax=%llu",
+                static_cast<unsigned long long>(plan.launched), static_cast<unsigned long long>(plan.installed),
+                static_cast<unsigned long long>(plan.pendingTurns), static_cast<unsigned long long>(plan.stale),
+                static_cast<unsigned long long>(plan.refused), static_cast<unsigned long long>(plan.timeout),
+                static_cast<unsigned long long>(plan.broken), static_cast<unsigned long long>(plan.waitTurnsMax),
+                static_cast<unsigned long long>(plan.runUsMax), static_cast<unsigned long long>(plan.scratchPaths),
+                static_cast<unsigned long long>(plan.scratchMax));
         }
         if (runFirst)
             TB_LOG_BASIC("TortoiseBots: BOTPERF runFirst runTurns=%u runLateAvgMs=%u runLateMaxMs=%u runUnserved=%u "

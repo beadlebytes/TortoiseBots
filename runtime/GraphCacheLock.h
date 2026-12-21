@@ -13,6 +13,10 @@
 //  - routes (the "any route at all" set) is filled once per node by whoever asks first, pool or owner, under its own
 //    leaf lock (RoutesLock): nothing else is taken while it is held, and a fill is inserts only (the node map is
 //    walked before it).
+//  - paths and links are unordered_maps: an owner's insert can rehash and void a reader's iterators. So no Breathe or
+//    Pause inside a GetLinks()/GetPaths() loop, also not through a call made from one (hasRouteTo, getNodeMap).
+//  - A pool job reads the shared caches only inside a ReadHold (getFullPathPlan takes it). A pool read found
+//    without one counts in unheldReads (BOTPROF graphcache): it must stay 0.
 // With AiPlayerbot.AsyncMovePlan 0 no thread is ever in a PoolScope: ReadHold, Pause and Breathe do nothing, and a
 // write takes an uncontended try_lock.
 //
@@ -35,10 +39,14 @@ struct Stats
     std::atomic<std::uint64_t> contended{0};    // of those, the ones that had to wait
     std::atomic<std::uint64_t> waitUs{0};       // their total wait
     std::atomic<std::uint64_t> waitMaxUs{0};    // their longest wait
+    std::atomic<std::uint64_t> waitSlow{0};     // of those, the ones over 1 ms
     std::atomic<std::uint64_t> poolRefused{0};  // cache writes a pool job asked for and did not get
     std::atomic<std::uint64_t> scratchPaths{0}; // paths a pool job built into its scratch
     std::atomic<std::uint64_t> holds{0};        // pool read holds (each stretch between Pause/Breathe counts)
     std::atomic<std::uint64_t> holdMaxUs{0};    // the longest of them
+    std::atomic<std::uint64_t> holdWaitMaxUs{0}; // the longest wait to take a pool hold (it yields to writers)
+    std::atomic<std::uint64_t> holdWaitSlow{0}; // pool holds that waited over 1 ms
+    std::atomic<std::uint64_t> unheldReads{0};  // pool reads of the shared caches with no ReadHold (must stay 0)
     std::atomic<std::uint64_t> breathes{0};     // holds dropped for a waiting writer
     std::atomic<std::uint64_t> routeFills{0};   // routes sets filled
     std::atomic<std::uint64_t> routeContended{0}; // RoutesLocks that had to wait
@@ -86,6 +94,7 @@ struct ThreadState
     std::uint64_t holdStartUs = 0;
     std::uint32_t generation = 0;    // bumped by each outermost PoolScope and ReadHold: an older scratch is stale
     std::uint32_t breatheTick = 0;
+    std::uint32_t scratchBuilt = 0; // paths this thread built into a pool scratch (AsyncMovePlan counts them per plan)
 };
 inline ThreadState& Tls()
 {
@@ -101,6 +110,7 @@ inline std::uint64_t NowUs()
 
 inline bool InPool() { return Tls().pool > 0; }
 inline bool ReadHeld() { return Tls().held; }
+constexpr std::uint64_t kSlowWaitUs = 1000;
 inline std::uint32_t PoolGeneration() { return Tls().generation; }
 
 namespace detail
@@ -108,11 +118,17 @@ namespace detail
 inline void AcquireShared()
 {
     ThreadState& tls = Tls();
+    std::uint64_t const start = NowUs();
     while (WritersWaiting().load(std::memory_order_acquire) > 0)
         std::this_thread::yield();
     Mutex().lock_shared();
     tls.held = true;
     tls.holdStartUs = NowUs();
+    std::uint64_t const waited = tls.holdStartUs - start;
+    Stats& stats = GetStats();
+    Stats::Max(stats.holdWaitMaxUs, waited);
+    if (waited > kSlowWaitUs)
+        stats.holdWaitSlow.fetch_add(1, std::memory_order_relaxed);
 }
 inline void ReleaseShared()
 {
@@ -124,6 +140,14 @@ inline void ReleaseShared()
     stats.holds.fetch_add(1, std::memory_order_relaxed);
     Stats::Max(stats.holdMaxUs, held);
 }
+}
+
+// A pool read of a shared cache (paths, links): counts it when the job holds no ReadHold.
+inline void NoteRead()
+{
+    ThreadState const& tls = Tls();
+    if (tls.pool > 0 && !tls.held)
+        GetStats().unheldReads.fetch_add(1, std::memory_order_relaxed);
 }
 
 // A pool job (step 3) runs inside one. Leaving the outermost one makes the job's scratch stale.
@@ -240,6 +264,8 @@ public:
             std::uint64_t const waited = NowUs() - start;
             stats.waitUs.fetch_add(waited, std::memory_order_relaxed);
             Stats::Max(stats.waitMaxUs, waited);
+            if (waited > kSlowWaitUs)
+                stats.waitSlow.fetch_add(1, std::memory_order_relaxed);
         }
         m_locked = true;
     }

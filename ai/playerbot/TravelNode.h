@@ -99,6 +99,7 @@ namespace ai
         };
 
         Unit const* unit = nullptr;      // identity only, never dereferenced through the snapshot
+        std::string name;                // the bot's name for log lines (a pool plan), not compared by Differ
 
         // TravelCostContext
         uint32 mapId = 0;

@@ -154,6 +154,9 @@ namespace turndeadline
         bool m_on;
     };
 
+    // True inside a YieldScope on this thread (a travel move: AsyncMovePlan launches only there).
+    inline bool InYieldScope() { return Local().yieldDepth != 0; }
+
     // One bot turn: Begin on construction when it has a deadline (deadlineUs != 0), End on
     // destruction if Finish() was not called (an exception leaves no deadline armed on the thread).
     class TurnScope

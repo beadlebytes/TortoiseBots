@@ -67,8 +67,15 @@
 #include "../../../../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include "TravelJump.h" // R7 travel-jump counters (repaths, idle jumps)
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
+#include "playerbot/SlowTurnNote.h"
+#include "../../../../runtime/ThinkPool.h"
+#include "../../../../runtime/GraphCacheLock.h"
+#include "../../../../runtime/AsyncMovePlanPolicy.h"
 
 #include <atomic>
+#include <chrono>
+#include <future>
+#include <memory>
 
 using namespace ai;
 
@@ -883,6 +890,152 @@ static float DungeonSafeDropYd()
     return yd;
 }
 
+// AiPlayerbot.AsyncMovePlan (move plan step 3, default 0 = off): 1 makes a travel move's long plan on the think
+// pool (AiPlayerbot.ThinkThreads > 0, terrain preloaded) from a snapshot of the bot; the bot waits in place until it
+// is done. Maps 0/1 and grounded bots only (TravelPlanSnapshot::Wanted). Read once at the first use
+// (FindConfigEntries, then mangosd.conf), not a PlayerbotAIConfig member.
+static int ReadAsyncMovePlanMode()
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("AsyncMovePlan"))
+        if (entry.first == "AiPlayerbot.AsyncMovePlan")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.AsyncMovePlan", "0");
+    int mode = value.empty() ? 0 : std::atoi(value.c_str());
+    if (mode < 0 || mode > 1)
+        mode = 0;
+    sLog.outString("TortoiseBots: run switch AiPlayerbot.AsyncMovePlan: %d (%s)", mode,
+        mode ? "travel move plans on the think pool" : "off");
+    return mode;
+}
+
+static int AsyncMovePlanMode()
+{
+    // T4: read-only (magic static)
+    static int const mode = ReadAsyncMovePlanMode();
+    return mode;
+}
+
+namespace
+{
+    enum class AsyncPlanStep
+    {
+        Sync,      // plan in this turn, as before
+        Pending,   // a pool plan is out: the bot waits in place this turn
+        Installed, // a finished pool plan is in out
+    };
+
+    // AiPlayerbot.AsyncMovePlan. With a plan out: drop it if the bot or the move changed, or it ran past
+    // kMaxWaitUs, or the pool dropped it (each falls back to a plan in this turn); wait while it runs; use it when
+    // done. With none out: launch one for a travel move (YieldScope) of the bot itself on maps 0/1.
+    AsyncPlanStep AsyncMovePlanStep(Player* bot, bool moverIsBot, WorldPosition const& start, WorldPosition const& end,
+        float maxDistChange, LastMovement& lastMove, TravelPath& out)
+    {
+        namespace ap = ai::asyncplan;
+        if (!AsyncMovePlanMode() || !bot)
+            return AsyncPlanStep::Sync;
+        ap::Stats& stats = ap::TheStats();
+
+        if (lastMove.asyncPlan)
+        {
+            AsyncMovePlanSlot& slot = *lastMove.asyncPlan;
+            ap::InstallVerdict const verdict = ap::CheckInstall(
+                slot.start.GetMapId(), slot.start.getX(), slot.start.getY(), slot.start.getZ(),
+                slot.end.GetMapId(), slot.end.getX(), slot.end.getY(), slot.end.getZ(),
+                start.GetMapId(), start.getX(), start.getY(), start.getZ(),
+                end.GetMapId(), end.getX(), end.getY(), end.getZ(), maxDistChange);
+            if (verdict != ap::InstallVerdict::Install)
+            {
+                stats.stale.fetch_add(1, std::memory_order_relaxed);
+                lastMove.asyncPlan.reset(); // a job still running finishes on its own; nobody reads it
+                return AsyncPlanStep::Sync;
+            }
+
+            bool const ready = slot.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+            ap::PollVerdict const poll = ap::Poll(ready, slot.launchedUs, TortoiseBots::GraphCache::NowUs());
+            if (poll == ap::PollVerdict::TimedOut)
+            {
+                stats.timeout.fetch_add(1, std::memory_order_relaxed);
+                lastMove.asyncPlan.reset();
+                return AsyncPlanStep::Sync;
+            }
+            if (poll == ap::PollVerdict::Pending)
+            {
+                ++slot.waitTurns;
+                stats.pendingTurns.fetch_add(1, std::memory_order_relaxed);
+                return AsyncPlanStep::Pending;
+            }
+
+            AsyncMovePlanResult result;
+            try
+            {
+                result = slot.future.get();
+            }
+            catch (std::exception const&) // broken_promise: the pool stopped before the job ran
+            {
+                stats.broken.fetch_add(1, std::memory_order_relaxed);
+                lastMove.asyncPlan.reset();
+                return AsyncPlanStep::Sync;
+            }
+            uint32 const waitTurns = slot.waitTurns;
+            lastMove.asyncPlan.reset();
+
+            out = std::move(result.path);
+            TravelNodeMap::LastRouteFail() = result.routeFail;
+            WorldPosition::LastPathStepType() = result.pathStepType;
+            stats.installed.fetch_add(1, std::memory_order_relaxed);
+            ap::RaiseMax(stats.waitTurnsMax, waitTurns);
+            stats.scratchPaths.fetch_add(result.scratchPaths, std::memory_order_relaxed);
+            ap::RaiseMax(stats.scratchMax, result.scratchPaths);
+            ap::RaiseMax(stats.runUsMax, result.runUs);
+            return AsyncPlanStep::Installed;
+        }
+
+        TortoiseBots::ThinkPool& pool = TortoiseBots::ThinkPool::Instance();
+        if (!ap::ShouldLaunch(AsyncMovePlanMode(), ai::turndeadline::InYieldScope(), moverIsBot,
+                TravelPlanSnapshot::Wanted(bot), pool.TerrainSafe(), start.GetMapId(), end.GetMapId()))
+            return AsyncPlanStep::Sync;
+
+        // Turn profile: what the launch costs the bot's turn (the snapshot walks every teleport trigger).
+        static uint16_t profLaunchSlot = 0;
+        ai::turnprof::SectionScope profLaunch(profLaunchSlot, "route plan pool launch");
+        TravelPlanSnapshot const snap = TravelPlanSnapshot::Take(bot);
+        auto job = [snap, s = start, e = end]() -> AsyncMovePlanResult
+        {
+            TortoiseBots::GraphCache::PoolScope poolScope;
+            ai::slowturn::Current() = ai::slowturn::TurnNote(); // the worker has no slow turn line to feed
+            AsyncMovePlanResult r;
+            uint32 const scratchBefore = TortoiseBots::GraphCache::Tls().scratchBuilt;
+            std::uint64_t const startUs = TortoiseBots::GraphCache::NowUs();
+            {
+                TravelPlanSnapshot::Scope scope(&snap);
+                WorldPosition::LastPathStepType() = 0;
+                r.path = TravelNodeMap::getFullPathPlan(s, e, const_cast<Unit*>(snap.unit));
+                r.routeFail = TravelNodeMap::LastRouteFail();
+                r.pathStepType = WorldPosition::LastPathStepType();
+            }
+            r.scratchPaths = TortoiseBots::GraphCache::Tls().scratchBuilt - scratchBefore;
+            r.runUs = TortoiseBots::GraphCache::NowUs() - startUs;
+            return r;
+        };
+        std::future<AsyncMovePlanResult> future = pool.TryLaunch(job);
+        if (!future.valid())
+        {
+            stats.refused.fetch_add(1, std::memory_order_relaxed);
+            return AsyncPlanStep::Sync;
+        }
+        auto slot = std::make_shared<AsyncMovePlanSlot>();
+        slot->future = std::move(future);
+        slot->start = start;
+        slot->end = end;
+        slot->launchedUs = TortoiseBots::GraphCache::NowUs();
+        lastMove.asyncPlan = std::move(slot);
+        stats.launched.fetch_add(1, std::memory_order_relaxed);
+        return AsyncPlanStep::Pending;
+    }
+}
+
 // Failed safe-drop probes, all bots: the log keeps the first 50, then every 100th (SafeDropFailLogged).
 static std::atomic<uint64_t> sSafeDropFailLines{ 0 };
 
@@ -1338,9 +1491,21 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
 
         if (!replayedStub)
         {
-        static uint16_t profSlot = 0;
-        ai::turnprof::SectionScope profSection(profSlot, "route by travel nodes");
-        outMovePath = sTravelNodeMap.GetFullPath(startPosition, endPosition, bot); //Pathfind using nodes.
+        // AiPlayerbot.AsyncMovePlan: the plan is out on the think pool (the bot waits in place, the caller ends
+        // the move like a deadline abort), or a finished one is used here; otherwise it is planned here as before.
+        AsyncPlanStep const asyncStep = AsyncMovePlanStep(bot, mover == bot, startPosition, endPosition, maxDistChange,
+            lastMove, outMovePath);
+        if (asyncStep == AsyncPlanStep::Pending)
+        {
+            TravelNodeMap::LastRouteFail() = "pending";
+            return TravelPath();
+        }
+        bool const poolPlan = asyncStep == AsyncPlanStep::Installed;
+        static uint16_t profSlot = 0, profPoolSlot = 0;
+        ai::turnprof::SectionScope profSection(poolPlan ? profPoolSlot : profSlot,
+            poolPlan ? "route plan installed from pool" : "route by travel nodes");
+        if (!poolPlan)
+            outMovePath = sTravelNodeMap.GetFullPath(startPosition, endPosition, bot); //Pathfind using nodes.
         // C1: the turn deadline cut the plan short: nothing to stamp in the route cache.
         if (outMovePath.empty() && TravelNodeMap::LastRouteFail() == "deadline" && ai::turndeadline::Over())
             return outMovePath;
@@ -2563,6 +2728,13 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     {
         ai::turndeadline::SetMoveAbort();
         ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Move);
+        return false;
+    }
+    // AiPlayerbot.AsyncMovePlan: the plan is still on the think pool. Not a failed move either: the bot stands
+    // and the action ends as done (no unstick), so the next turn polls the plan. No NoteAbort: not a deadline.
+    if (movePath.empty() && TravelNodeMap::LastRouteFail() == "pending")
+    {
+        ai::turndeadline::SetMoveAbort();
         return false;
     }
     profMove.Next(profShapeSlot, "move shape path");

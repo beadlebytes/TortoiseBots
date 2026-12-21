@@ -179,10 +179,17 @@ class SwitchTest(unittest.TestCase):
         self.assertIn("read > 2 ? 2 : read", reader)
         self.assertNotIn("TravelPlanSnapshot", CONFIG_H)
 
-    def test_movement_actions_untouched(self):
-        # Step 1 lives in TravelNode.cpp/.h; the coder's files are not edited.
+    def test_movement_actions_snapshot_only_in_async_plan(self):
+        # Move plan step 3 (AiPlayerbot.AsyncMovePlan) is the one MovementActions user: Take and Scope live in
+        # AsyncMovePlanStep, nowhere else in the file (outside comments).
         moves = (PB / "strategy" / "actions" / "MovementActions.cpp").read_text(encoding="utf-8")
-        self.assertNotIn("TravelPlanSnapshot", moves)
+        body = moves.index("AsyncPlanStep AsyncMovePlanStep(")
+        end = moves.index("\n    }\n", body)
+        for i, line in enumerate(moves.splitlines()):
+            if "TravelPlanSnapshot" not in line or line.lstrip().startswith("//"):
+                continue
+            offset = sum(len(l) + 1 for l in moves.splitlines()[:i])
+            self.assertTrue(body < offset < end, "line %d: %s" % (i + 1, line.strip()))
 
     def test_documented(self):
         self.assertIn("# " + KEY + " = 0", CONF)

@@ -37,6 +37,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.TravelRouteCheckNodesOnly`](#aiplayerbottravelroutechecknodesonly) | `0` | The travel pick's route-safety check plans only the node route, without navmesh walks. |
 | [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick builds its rpg trigger list once per pick, not once per candidate. |
 | [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
+| [`AiPlayerbot.AsyncMovePlan`](#aiplayerbotasyncmoveplan) | `0` | A travel move's long plan runs on the think pool; the bot waits in place for it. |
 | [`AiPlayerbot.GenerateItemCaches`](#aiplayerbotgenerateitemcaches) | `1` | Builds equipment and item candidate database tables on first boot. |
 | [`AiPlayerbot.GenerateTravelNodes`](#aiplayerbotgeneratetravelnodes) | `1` | Builds the bot travel graph once on startup when the travel tables are empty. |
 | [`AiPlayerbot.LogInGroupOnly`](#aiplayerbotlogingrouponly) | `1` | Restricts detailed per-action logging output to bots currently in groups. |
@@ -386,6 +387,29 @@ With `2` the plan works as with `1`, and one plan in 20 is also made the old way
 - the snapshot fields that changed since the plan started (`fields`, empty when none did); the navmesh fields are `pathMap`, `pathZoneArea`, `pathPosition`, `pathRadius`, `pathMoveFlags`, `inWater` and `position`.
 
 Every 25 samples a `PLANSNAP summary` line gives `plans`, `sampled`, `differ` and `oldSelfDiffer`; `differ` close to `oldSelfDiffer` means the snapshot changes nothing. `BOTPROF` shows taking the snapshot as `route plan snapshot`. In mode 2 the extra plans count in "route by travel nodes", so read timing from a mode 1 run.
+
+</details>
+
+### `AiPlayerbot.AsyncMovePlan`
+Makes a travel move's long plan (the travel-node route) on a think pool worker instead of in the bot's turn. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+Step 3 of moving the move plan off the map thread. With `1`, when a travel move needs a new long plan, the bot's turn takes a snapshot of the bot (as `AiPlayerbot.TravelPlanSnapshot` does, whatever that setting says) and hands the plan to a think pool worker. The bot stands in place while the plan runs; each turn it checks the plan again. When the plan is done the move uses it at once.
+
+It needs `AiPlayerbot.ThinkThreads` > 0 and the terrain preloaded (the pool's `terrainSafe`). Without them, and for anything else, the plan is made in the turn as before. Only these plans go to the pool:
+- a travel move (one that may stop at the turn deadline);
+- of the bot itself, grounded and not on a transport;
+- starting and ending on Eastern Kingdoms or Kalimdor.
+
+A finished plan is dropped, and the move plans in the turn the old way, when:
+- the bot changed map or is more than 10 yd from where the plan started;
+- the move now goes to another map, or its end moved more than 10% of the move (at least 5 yd);
+- the plan took over 10 s (`timeout`), or the pool stopped before it ran (`broken`).
+
+The pool's travel graph reads and writes go through the graph cache lock (paths a worker makes go to its own scratch). Every BOTTHINK window a `BOTTHINK movePlan` line gives `launched`, `installed`, `pendingTurns` (turns a bot stood waiting), `stale`, `refused` (pool queue full), `timeout`, `broken`, `waitTurnsMax`, `runMaxUs`, `scratchPaths` and `scratchMax`. `BOTPROF` shows the launch as `route plan pool launch` and a used plan as `route plan installed from pool`.
 
 </details>
 

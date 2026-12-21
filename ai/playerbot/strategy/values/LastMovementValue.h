@@ -9,6 +9,9 @@
 #include "playerbot/PlaceUnstickPolicy.h"
 #include "../../../../runtime/StayArrivalPolicy.h"
 
+#include <future>
+#include <memory>
+
 namespace ai
 {
     // Which return-false site fired on the last failed MoveTo/MoveTo2/
@@ -58,6 +61,24 @@ namespace ai
             default: return "none";
         }
     }
+
+    // AiPlayerbot.AsyncMovePlan: a long plan made on the think pool (MovementActions.cpp AsyncMovePlanStep).
+    struct AsyncMovePlanResult
+    {
+        TravelPath path;
+        std::string routeFail;  // TravelNodeMap::LastRouteFail on the worker
+        uint32 pathStepType = 0; // WorldPosition::LastPathStepType on the worker
+        uint32 scratchPaths = 0; // paths the plan built into its pool scratch
+        uint64 runUs = 0;
+    };
+
+    struct AsyncMovePlanSlot
+    {
+        std::future<AsyncMovePlanResult> future;
+        WorldPosition start, end; // the plan's ends, checked against the move before it is used
+        uint64 launchedUs = 0;
+        uint32 waitTurns = 0;
+    };
 
     class LastMovement
     {
@@ -236,6 +257,9 @@ namespace ai
         uint64_t teleportGenSeen = 0;
         WorldPosition lastHopTo;
         bool lastHopSet = false;
+        // AiPlayerbot.AsyncMovePlan: the plan on the think pool, if one is out. The copy and clear() leave it
+        // alone; AsyncMovePlanStep drops it when the bot or the move no longer matches (ai::asyncplan::CheckInstall).
+        std::shared_ptr<AsyncMovePlanSlot> asyncPlan;
         Event moveEvent;
     };
 

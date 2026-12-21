@@ -112,6 +112,15 @@ TortoiseBots.LogLevel = 2
 # and Kalimdor. Read once; restart to change. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.TravelPlanSnapshot = 0
 
+# Move plan step 3: 1 makes a travel move's long plan (travel-node route) on the think pool
+# from a snapshot of the bot, off the map thread. Needs AiPlayerbot.ThinkThreads > 0 and
+# terrain preloaded (else it plans as before). Eastern Kingdoms and Kalimdor, grounded bots,
+# travel moves only. The bot waits in place until the plan is done; a plan the bot moved
+# away from (10 yd), whose move changed, or that took over 10 s is dropped and planned the
+# old way. A BOTTHINK movePlan line counts launched, installed, pendingTurns, stale, refused,
+# timeout and broken. Read once; restart to change. aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.AsyncMovePlan = 0
+
 # Observability telemetry UDP emitter (non-blocking emission to tortoise-observability daemon).
 # Default 1 (on). Set to 0 to stop sending dashboard data.
 # Host defaults to loopback. In Docker, point it at the observability service

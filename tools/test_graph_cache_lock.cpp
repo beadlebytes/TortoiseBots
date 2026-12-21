@@ -54,6 +54,7 @@ static void ResetStats()
     s.writes = 0; s.contended = 0; s.waitUs = 0; s.waitMaxUs = 0; s.poolRefused = 0;
     s.scratchPaths = 0; s.holds = 0; s.holdMaxUs = 0; s.breathes = 0;
     s.routeFills = 0; s.routeContended = 0; s.routeWaitMaxUs = 0;
+    s.waitSlow = 0; s.holdWaitMaxUs = 0; s.holdWaitSlow = 0; s.unheldReads = 0;
 }
 
 static void TestOffPool()
@@ -230,6 +231,29 @@ static void TestNewHoldWaitsForWriter()
     writer.join();
     second.join();
     CHECK(secondSawWriterDone);
+    // The writer waited out the first hold (about 20 ms), and the second hold waited out both.
+    CHECK(GetStats().waitSlow >= 1);
+    CHECK(GetStats().holdWaitSlow >= 1);
+    CHECK(GetStats().holdWaitMaxUs > kSlowWaitUs);
+}
+
+// NoteRead: counts a pool read with no ReadHold, and nothing else.
+static void TestNoteRead()
+{
+    ResetStats();
+    NoteRead(); // off the pool
+    CHECK(GetStats().unheldReads == 0);
+    {
+        PoolScope pool;
+        {
+            ReadHold hold;
+            NoteRead();
+            CHECK(GetStats().unheldReads == 0);
+        }
+        NoteRead(); // in the pool, between holds
+        CHECK(GetStats().unheldReads == 1);
+    }
+    CHECK(GetStats().holdWaitSlow == 0); // an uncontended hold
 }
 
 // RoutesLock: shared lets another shared in and keeps an exclusive out; exclusive keeps both out; a wait is counted.
@@ -340,6 +364,7 @@ int main()
     TestWriterWaitsForHold();
     TestBreatheLetsWriterIn();
     TestNewHoldWaitsForWriter();
+    TestNoteRead();
     TestRoutesLock();
     TestStress();
     std::printf("test_graph_cache_lock: %d checks passed\n", checks);
