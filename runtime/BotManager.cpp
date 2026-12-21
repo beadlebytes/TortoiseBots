@@ -44,6 +44,7 @@
 #include <cstring>
 #include "HostPerf.h"
 #include "CombatQueuePerf.h"
+#include "BandWaitProof.h"
 #include "TurnKind.h"
 #include "../host/WorldTurnPerfAdapter.h"
 #include "GridDefines.h"
@@ -425,6 +426,9 @@ uint32_t s_zoneSampleMs = 0;
 // "BOTPERF kinds" (on the BOTPERF host switch): each due turn's kind, set at the scan and read when it is served.
 TortoiseBots::TurnKinds::Window s_turnKinds;
 std::unordered_map<uint32_t, uint8_t> s_turnKindOf;
+// C3 "BOTPERF bandWait" (on the BOTPERF host switch): per band (near / run / far), the latest served turn as a multiple
+// of its situation cap, and the bots still due at pass end. World thread only (noteTurn and the pass end).
+TortoiseBots::BandWait::Proof s_bandWait;
 
 // M-near (NearPerf.h), AiPlayerbot.BotPerfNear (default 0; read once, restart to change): the "MNEAR" line per real
 // player, once a minute. Measurement only.
@@ -6718,6 +6722,9 @@ void BotManager::UpdateBots(uint32_t diff)
         else if (turn.situation == TurnSituation::Passive)
             ++m_perfPassiveTurns;
         (turn.nearForStats ? m_perfWaitNear : m_perfWaitFar).Add(lateMs);
+        if (TortoiseBots::HostPerf::On()) // C3: band near (either near flag), run (lodRun or runBound), else far
+            s_bandWait.Served(TortoiseBots::BandWait::BandOf(turn.nearPlayer || turn.nearForStats,
+                turn.lodRun || turn.runBound), lateMs, TurnMaxWaitMs(turn.situation));
         if (turn.mnearPlayer) // M-near: 0 (not near, or off) adds nothing; the wait counts from the ring entry
         {
             auto const since = s_mnearSinceMs.find(turn.guidLow);
@@ -7218,7 +7225,13 @@ void BotManager::UpdateBots(uint32_t diff)
         if (runFirst && waiting.runBound)
             ++s_runFirstPerf.unserved;
         m_perfUnservedLateMsMax = std::max(m_perfUnservedLateMsMax, static_cast<uint32_t>(turnNowMs - waiting.dueMs));
+        if (TortoiseBots::HostPerf::On()) // C3: the bots this pass left due, by band
+            s_bandWait.Left(TortoiseBots::BandWait::BandOf(waiting.nearPlayer || waiting.nearForStats,
+                waiting.lodRun || waiting.runBound), static_cast<uint32_t>(turnNowMs - waiting.dueMs),
+                TurnMaxWaitMs(waiting.situation));
     }
+    if (TortoiseBots::HostPerf::On())
+        s_bandWait.EndPass();
     ai::turnprof::End();
     // The cuttable share of this tick, fed to the controller next pass.
     m_lastPoolTurnsMs = static_cast<uint32_t>((nowUs() - turnsStartUs) / 1000);
@@ -7284,6 +7297,9 @@ void BotManager::UpdateBots(uint32_t diff)
         {
             TB_LOG_BASIC("TortoiseBots: %s", s_turnKinds.Line(static_cast<uint32_t>(m_parked.size())).c_str());
             TB_LOG_BASIC("TortoiseBots: BOTPERF %s", TortoiseBots::C3::TakeLine().c_str()); // C3-0
+            // C3 (bot turn caps): the starvation proof. Acceptance: farMaxX <= 3.0 in runs A and B.
+            TB_LOG_BASIC("TortoiseBots: BOTPERF %s", s_bandWait.Line().c_str());
+            s_bandWait.Reset();
             // C1/C2 (AiPlayerbot.BotTurnDeadlineMs): capped, aborted (route/pick/move), grace and overrun turns.
             if (uint32_t const deadlineMs = ai::turndeadline::DeadlineMs().load(std::memory_order_relaxed))
                 TB_LOG_BASIC("TortoiseBots: BOTPERF %s", ai::turndeadline::TakeLine(deadlineMs).c_str());
