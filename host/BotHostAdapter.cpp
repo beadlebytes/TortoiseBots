@@ -119,15 +119,19 @@ static std::atomic<bool> s_travelJumpKeysDue{true};
 // Bot turn caps (AiPlayerbot.BotPerfSlowMs and the turn deadline keys): read on the first tick and on `.reload config`.
 static std::atomic<bool> s_turnCapKeysDue{true};
 
-// One aiplayerbot.conf key, read live: the module's conf first, then the core's (sConfig) as the fallback.
-static uint32 ReadLiveConfUint(char const* shortName, char const* fullName)
+// One aiplayerbot.conf key, read live: the module's conf first, then the core's (sConfig) as the fallback, then
+// defaultValue when neither sets it. A key set to 0 stays 0 (off).
+static uint32 ReadLiveConfUint(char const* shortName, char const* fullName, uint32 defaultValue = 0)
 {
     std::string value;
     for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortName))
         if (entry.first == fullName)
             value = entry.second;
     if (value.empty())
-        value = sConfig.GetStringDefault(fullName, "0");
+    {
+        std::string const fallback = std::to_string(defaultValue);
+        value = sConfig.GetStringDefault(fullName, fallback.c_str());
+    }
     long const number = std::atol(value.c_str());
     return number > 0 ? static_cast<uint32>(number) : 0;
 }
@@ -138,7 +142,8 @@ static void ReloadTurnCapKeys()
     if (slowMs != HostPerf::SlowMs().exchange(slowMs))
         TB_LOG_BASIC("TortoiseBots: BOTPERF slow line (AiPlayerbot.BotPerfSlowMs): %u ms%s", slowMs,
             slowMs && !HostPerf::On() ? " (needs AiPlayerbot.BotPerfHost 1)" : "");
-    uint32 const deadlineMs = ReadLiveConfUint("BotTurnDeadlineMs", "AiPlayerbot.BotTurnDeadlineMs");
+    // Default 20 ms (R158 A-B: world ticks >=200 ms 12 -> 1, no deadline reason in any failure); 0 = off.
+    uint32 const deadlineMs = ReadLiveConfUint("BotTurnDeadlineMs", "AiPlayerbot.BotTurnDeadlineMs", 20);
     if (deadlineMs != ai::turndeadline::DeadlineMs().exchange(deadlineMs))
         TB_LOG_BASIC("TortoiseBots: pool bot turn deadline (AiPlayerbot.BotTurnDeadlineMs): %u ms%s", deadlineMs,
             deadlineMs && !HostPerf::On() ? " (its BOTPERF turnDeadline line needs AiPlayerbot.BotPerfHost 1)" : "");

@@ -94,7 +94,8 @@ namespace turndeadline
     inline uint32_t RouteAbortsSoFar() { return Local().routeAborts; }
 
     // The live switch (AiPlayerbot.BotTurnDeadlineMs), set by the host adapter at
-    // start and on .reload config. 0 = off.
+    // start and on .reload config. 0 = off. The key's default (20) lives in the
+    // host adapter's read; this holds 0 until the first world tick reads it.
     inline std::atomic<uint32_t>& DeadlineMs()
     {
         static std::atomic<uint32_t> ms{ 0 }; // T4: locked (an atomic)

@@ -4483,8 +4483,9 @@ AiPlayerbot.TargetWorldTickMs = 100
 # next turn. Not a failure (no unstuck, park, no-path mark or fail count). After 3 stopped turns in a row the next runs
 # without a deadline. A turn that stopped or ran past N ms gets no follow-up step that tick. With BotPerfHost 1 the 30 s
 # report adds "BOTPERF turnDeadline ms= cappedTurns= abortedTurns= deadlineAborts=<route>/<pick>/<move>
-# deadlineGraceTurns= overrunTurns= overrunNoFollowUp=". 0 - off (Default)
-# AiPlayerbot.BotTurnDeadlineMs = 0
+# deadlineGraceTurns= overrunTurns= overrunNoFollowUp=". Default 20 (R158: world ticks of 200 ms or more 12 -> 1).
+# 0 - off
+# AiPlayerbot.BotTurnDeadlineMs = 20
 # AiPlayerbot.ParallelInstanceThreads = 4
 
 # Crash dumps (T4.2's stop rule: a crash must be readable). 1: at startup the server gets a crash handler that writes

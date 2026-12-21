@@ -129,7 +129,7 @@ static void TestMoveAbortFlag()
     SetMoveAbort();
     CHECK(TakeMoveAbort());
     CHECK(!TakeMoveAbort()); // cleared on take
-    CHECK(DeadlineMs().load() == 0); // off by default
+    CHECK(DeadlineMs().load() == 0); // off until the host reads the key (default 20)
     DeadlineMs().store(20);
     CHECK(DeadlineMs().load() == 20);
     DeadlineMs().store(0);

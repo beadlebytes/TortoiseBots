@@ -31,6 +31,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.TargetWorldTickMs`](#aiplayerbottargetworldtickms) | `100` | Target world tick duration used by the self-tuning budget controller. |
 | [`AiPlayerbot.ValueRefreshAtInterval`](#aiplayerbotvaluerefreshatinterval) | `0` | Refreshes cached AI sensory values at full intervals to reduce CPU usage. |
 | [`AiPlayerbot.TravelPickBudgetUs`](#aiplayerbottravelpickbudgetus) | `4000` | Microsecond budget limit per bot visit for travel destination calculations. |
+| [`AiPlayerbot.BotTurnDeadlineMs`](#aiplayerbotbotturndeadlinems) | `20` | Milliseconds a pool bot's turn may spend on travel picks, routes and moves before it stops and goes on next turn. |
 | [`AiPlayerbot.AsyncTravelPartitions`](#aiplayerbotasynctravelpartitions) | `0` | Enables asynchronous partitioning of world travel destination lookups. |
 | [`AiPlayerbot.ThinkThreads`](#aiplayerbotthinkthreads) | `0` | Worker threads for bot think work off the world tick (travel destination searches first). |
 | [`AiPlayerbot.TravelRouteCheckNodesOnly`](#aiplayerbottravelroutechecknodesonly) | `0` | The travel pick's route-safety check plans only the node route, without navmesh walks. |
@@ -238,6 +239,23 @@ Microsecond budget ceiling per bot visit for calculating long-distance travel de
 Bounds the CPU time spent evaluating candidate travel destinations for a single bot during an AI pass. If candidate evaluation exceeds 4,000 microseconds (4 ms), the calculation pauses and resumes on the bot's next update pass.
 
 This bounds worst-case single-bot latency, preventing expensive path evaluations from creating tick latency spikes. Setting this to `0` runs the entire destination search in a single pass.
+
+</details>
+
+### `AiPlayerbot.BotTurnDeadlineMs`
+Milliseconds one pool bot's turn may spend on its travel pick, route search, travel move, rpg move or corpse run before it stops and goes on next turn.
+**Default:** `20` · **Values:** milliseconds, `0` off · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+Applies to random-pool bots only, not a party bot under a real player. When a turn passes the deadline inside one of those steps, the step stops and the bot picks it up on its next turn. A stop is not a failure: no unstuck, no park, no no-path mark and no fail count.
+
+After 3 stopped turns in a row, the next turn runs without a deadline, so a bot with a long route still gets through. A turn that stopped or ran past the deadline gets no follow-up step that tick.
+
+With `AiPlayerbot.BotPerfHost = 1`, the 30 s report adds a `BOTPERF turnDeadline` line (`cappedTurns=`, `abortedTurns=`, `deadlineAborts=<route>/<pick>/<move>`, `deadlineGraceTurns=`, `overrunTurns=`, `overrunNoFollowUp=`).
+
+The 20 ms default comes from the R158 A-B test: world ticks of 200 ms or more fell from 12 to 1 and the worst went from 286 to 201 ms, with no deadline reason in any failure.
 
 </details>
 
