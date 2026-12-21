@@ -20,6 +20,7 @@
 #include "playerbot/policy/travel/TravelInstancePolicy.h"
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
+#include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/rpg/WorkIdlePolicy.h"
 #include "playerbot/policy/rpg/RpgMixerPolicy.h"
 #include "../../policy/gear/VendorTripPolicy.h"
@@ -702,8 +703,12 @@ bool ChooseTravelTargetAction::Execute(Event& event)
         newTarget.SetRelevance(targetRelevance);
     }
 
-    ai::TravelPickOutcome const pickOutcome =
-        SetBestTargetSliced(requester, &newTarget, scanList, true, scan, pickBudgetUs, visitStart);
+    // C1: a capped pool turn's pick yields at the turn deadline as at the visit budget (Yielded below).
+    ai::TravelPickOutcome const pickOutcome = [&]()
+    {
+        ai::turndeadline::YieldScope deadlineScope;
+        return SetBestTargetSliced(requester, &newTarget, scanList, true, scan, pickBudgetUs, visitStart);
+    }();
 
     if (pickOutcome == ai::TravelPickOutcome::Yielded)
     {
@@ -1545,16 +1550,30 @@ static bool RouteIsSurvivableUncached(Player* bot, WorldPosition const& start, W
     std::string& blocker, bool avoidTowns)
 {
     int const mode = TravelRouteCheckMode();
+    // C1: a search the turn deadline stopped (route aborts went up) is no verdict: blocker "deadline".
+    uint32 const routeAbortsBefore = ai::turndeadline::RouteAbortsSoFar();
     if (mode == 0)
     {
         std::vector<WorldPosition> beginPath, endPath;
         TravelNodeRoute route = sTravelNodeMap.getRoute(start, *position, beginPath, endPath, bot);
+        if (ai::turndeadline::RouteAbortsSoFar() != routeAbortsBefore)
+        {
+            route.cleanTempNodes();
+            blocker = "deadline";
+            return false;
+        }
         return RouteVerdict(bot, start, position, route, blocker, avoidTowns);
     }
 
     TravelNodeMap::StartWalkStats walkStats;
     TravelNodeRoute route = sTravelNodeMap.getNodeRoute(start, *position, bot, TravelRouteCheckStartWalk(), &walkStats,
         TravelRouteCheckStartWalkBudget());
+    if (ai::turndeadline::RouteAbortsSoFar() != routeAbortsBefore)
+    {
+        route.cleanTempNodes();
+        blocker = "deadline";
+        return false;
+    }
     bool const nodesEmpty = route.isEmpty();
     float tailYd = -1.0f;
     if (!nodesEmpty && !route.getNodes().empty() && route.getNodes().back())
@@ -1731,7 +1750,11 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
         }
     }
 
+    uint32 const routeAbortsBefore = ai::turndeadline::RouteAbortsSoFar();
     bool const ok = RouteIsSurvivableUncached(bot, start, position, blocker, avoidTowns);
+    // C1: a check the turn deadline cut short says nothing about the route: not kept.
+    if (ai::turndeadline::RouteAbortsSoFar() != routeAbortsBefore)
+        return ok;
     // W2b (coder 2's review): a turn that went without a navmesh tile judged on short paths; not kept for 300 s.
     if (TortoiseBots::T5::TurnSkippedTile())
         return ok;
@@ -1802,6 +1825,12 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
 
             if (slicing && ai::TravelPickOverBudget(visitStart, budgetUs))
             {
+                yielded = true;
+                break;
+            }
+            if (ai::turndeadline::Over())
+            {
+                ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Pick);
                 yielded = true;
                 break;
             }
@@ -2012,8 +2041,17 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                     // bypass that a below-level-10 hand-in used to dodge is gone):
                     // waypoints and the legs between them, one travel-node A* plus
                     // one leg scan, cached five minutes per candidate.
+                    uint32 const routeAbortsBefore = ai::turndeadline::RouteAbortsSoFar();
                     if (!ai::SharedRouteIsSurvivable(bot, position, blocker))
                     {
+                        // C1: the route check stopped at the turn deadline: no reject, resume this
+                        // candidate next visit (the cursor points at it).
+                        if (ai::turndeadline::RouteAbortsSoFar() != routeAbortsBefore)
+                        {
+                            ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Pick);
+                            yielded = true;
+                            break;
+                        }
                         ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - route crosses " + blocker, "debug travel");
                         if (sPlayerbotAIConfig.hasLog("travel_route_gate.csv"))
                         {

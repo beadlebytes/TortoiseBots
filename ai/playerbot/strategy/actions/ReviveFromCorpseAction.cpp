@@ -13,6 +13,7 @@
 #include "runtime/BotManager.h"
 #include "playerbot/policy/dungeon/GhostStallPolicy.h"
 #include "playerbot/policy/travel/GraveyardTeleportPolicy.h"
+#include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/CorpseEntrancePolicy.h"
 
 using namespace ai;
@@ -696,8 +697,15 @@ bool FindCorpseAction::Execute(Event& event)
             WorldPosition ghostBefore(bot);
             float ghostDistBefore = ghostBefore.distance(moveToPos);
             int32 movegenBefore = bot->GetMotionMaster() ? (int32)bot->GetMotionMaster()->GetCurrentMovementGeneratorType() : -1;
-            moved = MoveTo(moveToPos.GetMapId(), moveToPos.getX(), moveToPos.getY(), moveToPos.getZ(),
-                false, false, false, false, "move_revive");
+            {
+                // C1: a capped pool turn's route search may stop at the turn deadline here.
+                ai::turndeadline::YieldScope deadlineScope;
+                moved = MoveTo(moveToPos.GetMapId(), moveToPos.getX(), moveToPos.getY(), moveToPos.getZ(),
+                    false, false, false, false, "move_revive");
+            }
+            // C1: stopped at the deadline, not failed (no ghost-stall tally): plan again next turn.
+            if (!moved && ai::turndeadline::TakeMoveAbort())
+                return true;
             int32 movegenAfter = bot->GetMotionMaster() ? (int32)bot->GetMotionMaster()->GetCurrentMovementGeneratorType() : -1;
             bool started = bot->IsMoving() || (bot->GetMotionMaster() && !bot->GetMotionMaster()->empty() && movegenAfter != (int32)IDLE_MOTION_TYPE);
             float ghostDistAfter = WorldPosition(bot).distance(moveToPos);

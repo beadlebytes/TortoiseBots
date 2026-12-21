@@ -9,6 +9,7 @@
 #include "playerbot/strategy/values/FreeMoveValues.h"
 #include "playerbot/strategy/values/FishValues.h"
 #include "playerbot/TravelMgr.h"
+#include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 
 using namespace ai;
 
@@ -196,7 +197,15 @@ bool MoveToRpgTargetAction::Execute(Event& event)
         // The pinned core does not expose waypoint pause state; leave the
         // creature's native movement generator untouched.
     }
+    {
+        // C1: a capped pool turn's route search may stop at the turn deadline here.
+        ai::turndeadline::YieldScope deadlineScope;
         couldMove = MoveTo(mapId, x, y, z, false, false);
+    }
+
+    // C1: stopped at the deadline, not failed: keep the rpg target, plan again next turn.
+    if (!couldMove && ai::turndeadline::TakeMoveAbort())
+        return true;
 
     if (!couldMove && movePos.distance(bot) > INTERACTION_DISTANCE)
     {

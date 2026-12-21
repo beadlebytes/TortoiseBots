@@ -66,6 +66,7 @@
 #include "playerbot/EliteAvoidEarly.h"
 #include "../../../../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include "TravelJump.h" // R7 travel-jump counters (repaths, idle jumps)
+#include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 
 #include <atomic>
 
@@ -1340,6 +1341,9 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
         static uint16_t profSlot = 0;
         ai::turnprof::SectionScope profSection(profSlot, "route by travel nodes");
         outMovePath = sTravelNodeMap.GetFullPath(startPosition, endPosition, bot); //Pathfind using nodes.
+        // C1: the turn deadline cut the plan short: nothing to stamp in the route cache.
+        if (outMovePath.empty() && TravelNodeMap::LastRouteFail() == "deadline" && ai::turndeadline::Over())
+            return outMovePath;
         if (!outMovePath.empty())
         {
             WorldPosition const planBack = outMovePath.GetBack();
@@ -2552,6 +2556,15 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     WorldPosition::LastPathStepType() = 0;
     TravelPath movePath = ResolveMovePath(startPos, endPos, mover, lastMove);
     lastMove.movePathType = WorldPosition::LastPathStepType();
+    // C1 (BotTurnDeadlineMs): the plan stopped at the turn deadline. Not a failed move: moveFailReason
+    // stays NONE, nothing is dispatched (no unstick), and the caller takes the flag and reports the
+    // action as done, so the bot plans again next turn.
+    if (movePath.empty() && TravelNodeMap::LastRouteFail() == "deadline" && ai::turndeadline::Over())
+    {
+        ai::turndeadline::SetMoveAbort();
+        ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Move);
+        return false;
+    }
     profMove.Next(profShapeSlot, "move shape path");
 
     // The move's own route lifted off the sea floor for a swimmer (rerun_liftfloor 2026-12-16): the route a move

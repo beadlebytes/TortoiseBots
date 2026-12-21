@@ -18,6 +18,7 @@
 #include "playerbot/policy/travel/FlightErrandPolicy.h"
 #include "playerbot/policy/travel/OrderFocusPolicy.h"
 #include "playerbot/policy/travel/MesaLiftPolicy.h"
+#include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/strategy/values/BudgetValues.h"
 #include "playerbot/strategy/values/FreeMoveValues.h"
 #include "GuildOrderBuyAction.h"
@@ -1302,7 +1303,15 @@ bool MoveToTravelTargetAction::Execute(Event& event)
 
     profTravel.Next(profStepSlot, "travel move step");
     TravelNodeMap::LastRouteFail().clear();
-    bool canMove = MoveTo(mapId, x, y, z, false, false, false, false, "move_travel");
+    bool canMove;
+    {
+        // C1: a capped pool turn's route search may stop at the turn deadline here.
+        ai::turndeadline::YieldScope deadlineScope;
+        canMove = MoveTo(mapId, x, y, z, false, false, false, false, "move_travel");
+    }
+    // C1: stopped at the deadline, not failed: no fail budget, no rescue; plan again next turn.
+    if (!canMove && ai::turndeadline::TakeMoveAbort())
+        return true;
 
     // A move that reports success while the bot does not displace (a spline
     // launched into geometry, a collapsed shortcut) fills the failure budget

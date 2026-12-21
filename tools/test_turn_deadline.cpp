@@ -1,0 +1,185 @@
+// Standalone test for the pool-bot turn deadline
+// (ai/playerbot/policy/travel/TurnDeadlinePolicy.h, AiPlayerbot.BotTurnDeadlineMs).
+// Covers: Over() is false with no deadline, outside a YieldScope, and before
+// the deadline; true once passed inside a scope; aborts count once per site per
+// turn; the grace turn comes after 3 back-to-back aborts and any clean turn
+// resets the streak; no follow-up after an abort or an overrun; TurnScope ends
+// the turn on Finish or on scope exit.
+//
+// Build and run:
+//   cl /std:c++17 /W4 /EHsc tools/test_turn_deadline.cpp   (or g++ -std=c++17 -Wall -Wextra)
+//   test_turn_deadline
+
+#include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
+
+#include <cstdio>
+#include <cstdlib>
+
+using namespace ai::turndeadline;
+
+static int checks = 0;
+#define CHECK(cond) do { \
+    ++checks; \
+    if (!(cond)) { \
+        std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); \
+        std::exit(1); \
+    } \
+} while (0)
+
+static void TestOffWhenUnset()
+{
+    // Switch 0: no Begin, or Begin(0): never over, in or out of a scope.
+    CHECK(!Over());
+    {
+        YieldScope scope;
+        CHECK(!Over());
+    }
+    Begin(0);
+    {
+        YieldScope scope;
+        CHECK(!Over());
+    }
+    CHECK(!End().aborted);
+}
+
+static void TestOverOnlyInScope()
+{
+    Begin(1); // long passed
+    CHECK(!Over()); // no scope: group picks, GM commands, tools
+    {
+        YieldScope off(false);
+        CHECK(!Over());
+        YieldScope on;
+        CHECK(Over());
+    }
+    CHECK(!Over());
+    End();
+    CHECK(!Over());
+
+    Begin(NowUs() + 60ull * 1000 * 1000); // a minute ahead
+    {
+        YieldScope scope;
+        CHECK(!Over());
+    }
+    End();
+}
+
+static void TestAbortCountsOncePerSite()
+{
+    Stats& s = TheStats();
+    s.aborts[0] = 0; s.aborts[1] = 0; s.aborts[2] = 0;
+    uint32_t const routeBefore = RouteAbortsSoFar();
+    Begin(1);
+    NoteAbort(AbortSite::Route);
+    NoteAbort(AbortSite::Route);
+    NoteAbort(AbortSite::Move);
+    CHECK(RouteAbortsSoFar() == routeBefore + 2);
+    CHECK(s.aborts[0].load() == 1);
+    CHECK(s.aborts[1].load() == 0);
+    CHECK(s.aborts[2].load() == 1);
+    CHECK(End().aborted);
+    // The next turn starts clean.
+    Begin(1);
+    CHECK(!End().aborted);
+}
+
+static void TestGraceAfterThree()
+{
+    uint8_t streak = 0;
+    for (int i = 0; i < 3; ++i)
+    {
+        CHECK(!GraceTurn(streak));
+        streak = NextStreak(streak, true, true);
+    }
+    CHECK(streak == 3);
+    CHECK(GraceTurn(streak));
+    // The grace turn runs uncapped and resets the streak.
+    streak = NextStreak(streak, false, false);
+    CHECK(streak == 0);
+    CHECK(!GraceTurn(streak));
+    // A clean capped turn resets too.
+    streak = NextStreak(NextStreak(0, true, true), true, false);
+    CHECK(streak == 0);
+    // Saturates.
+    CHECK(NextStreak(255, true, true) == 255);
+}
+
+static void TestFollowUps()
+{
+    CHECK(FollowUpAllowed(false, false));
+    CHECK(!FollowUpAllowed(true, false));
+    CHECK(!FollowUpAllowed(false, true));
+    CHECK(!Overran(0, 999999999));
+    CHECK(!Overran(20, 19999));
+    CHECK(Overran(20, 20000));
+}
+
+static void TestTakeLineResets()
+{
+    TheStats().overrunNoFollowUp = 7;
+    std::string const line = TakeLine(20);
+    CHECK(line.find("overrunNoFollowUp=7") != std::string::npos);
+    CHECK(line.find("ms=20") != std::string::npos);
+    CHECK(TheStats().overrunNoFollowUp.load() == 0);
+}
+
+static void TestMoveAbortFlag()
+{
+    CHECK(!TakeMoveAbort());
+    SetMoveAbort();
+    CHECK(TakeMoveAbort());
+    CHECK(!TakeMoveAbort()); // cleared on take
+    CHECK(DeadlineMs().load() == 0); // off by default
+    DeadlineMs().store(20);
+    CHECK(DeadlineMs().load() == 20);
+    DeadlineMs().store(0);
+}
+
+static void TestTurnScope()
+{
+    // No deadline: nothing armed, Finish says not aborted.
+    {
+        TurnScope turn(0);
+        YieldScope scope;
+        CHECK(!Over());
+        CHECK(!turn.Finish().aborted);
+    }
+    // Deadline passed: an abort shows in Finish, and the thread is clear after.
+    {
+        TurnScope turn(1);
+        {
+            YieldScope scope;
+            CHECK(Over());
+            NoteAbort(AbortSite::Route);
+        }
+        CHECK(turn.Finish().aborted);
+        CHECK(!turn.Finish().aborted); // second Finish: disarmed
+    }
+    {
+        YieldScope scope;
+        CHECK(!Over());
+    }
+    // Left without Finish (an exception path): the destructor ends the turn.
+    {
+        TurnScope turn(1);
+    }
+    {
+        YieldScope scope;
+        CHECK(!Over());
+    }
+    TakeLine(1);
+}
+
+int main()
+{
+    TestTurnScope();
+    TestMoveAbortFlag();
+    TestOffWhenUnset();
+    TestOverOnlyInScope();
+    TestAbortCountsOncePerSite();
+    TestGraceAfterThree();
+    TestFollowUps();
+    TestTakeLineResets();
+    std::printf("turn deadline: %d checks passed\n", checks);
+    return 0;
+}

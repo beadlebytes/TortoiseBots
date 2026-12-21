@@ -268,8 +268,13 @@ class SwitchTest(unittest.TestCase):
         on = self.CHECK[self.CHECK.index("sTravelNodeMap.getNodeRoute("):]
         self.assertIn("ok = RouteVerdict(bot, start, position, route, blocker, avoidTowns);", on)
         self.assertIn("if (mode < 2)\n        return ok;", on)
-        # Every return after the nodes-only verdict hands back that verdict.
-        self.assertEqual(set(re.findall(r"return ([^;]+);", on)), {"ok"})
+        # Every return after the nodes-only verdict hands back that verdict, but C1's: a search the turn
+        # deadline stopped is no verdict (blocker "deadline", not kept by SharedRouteIsSurvivable).
+        stop = ("    if (ai::turndeadline::RouteAbortsSoFar() != routeAbortsBefore)\n    {\n"
+                "        route.cleanTempNodes();\n        blocker = \"deadline\";\n        return false;\n    }\n")
+        self.assertEqual(on.count(stop), 1)
+        self.assertLess(on.index(stop), on.index("bool const nodesEmpty = route.isEmpty();"))
+        self.assertEqual(set(re.findall(r"return ([^;]+);", on.replace(stop, ""))), {"ok"})
 
     def test_shadow_samples_one_in_twenty_and_logs(self):
         on = self.CHECK[self.CHECK.index("if (mode < 2)"):]

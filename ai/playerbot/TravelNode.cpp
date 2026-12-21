@@ -17,6 +17,7 @@
 #include "TravelLinkCostPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
+#include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
@@ -2613,6 +2614,17 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
                     continue;
             }
 
+            // C1 (BotTurnDeadlineMs): the pool bot's turn deadline passed inside a yield scope. Not a route
+            // failure: the caller sees an empty route with LastRouteFail() "deadline" and tries next turn.
+            if (ai::turndeadline::Over())
+            {
+                if (haveFirstJoined)
+                    firstJoined.cleanTempNodes();
+                LastRouteFail() = "deadline";
+                ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Route);
+                return TravelNodeRoute();
+            }
+
             // Budget spent: a start node not walked yet would need one more walk if it joined, so stop
             // before its node search (the costly part). startWalkOk holds one entry per walk asked, all
             // failed (a pass returns), and a walk is asked only after a joined route, so firstJoined is
@@ -2849,6 +2861,9 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
 
     profStretch.Next(profWalkSlot, "route start walk");
 
+    // C1: the turn deadline passed between two node searches (see the return after the loop).
+    bool deadlineHit = false;
+
     //Cycle over the combinations of these 5 nodes.
     for (auto& endNode : endNodes)
     {
@@ -2876,6 +2891,12 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                     ++noRouteCombos;
                     continue;
                 }
+            }
+
+            if (ai::turndeadline::Over())
+            {
+                deadlineHit = true;
+                break;
             }
 
             std::unordered_set<TravelNode*> reachedNodes;
@@ -3110,8 +3131,17 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
 
             badStartNodes.push_back(startNode);
         }
+        if (deadlineHit)
+            break;
     }
 
+    // C1: no verdict and no hearthstone fallback for a search the deadline cut short (not a failure).
+    if (deadlineHit)
+    {
+        LastRouteFail() = "deadline";
+        ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Route);
+        return TravelNodeRoute();
+    }
 
     profStretch.Next(profFallbackSlot, "route fallback");
 
@@ -3143,11 +3173,24 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
         if (hearthUseful)
         {
             startPath.clear();
+            if (ai::turndeadline::Over())
+            {
+                LastRouteFail() = "deadline";
+                ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Route);
+                return TravelNodeRoute();
+            }
             TravelNode* botNode = new TravelNode(startPos, "Bot Pos", false);
             botNode->setPoint(startPos);
 
             for (auto& endNode : endNodes)
             {
+                if (ai::turndeadline::Over())
+                {
+                    delete botNode;
+                    LastRouteFail() = "deadline";
+                    ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Route);
+                    return TravelNodeRoute();
+                }
                 TravelNodeRoute route = getRoute(botNode, endNode, bot);
                 route.addTempNodes({botNode});
 
@@ -3222,7 +3265,9 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
     // uid can make two old-way plans differ on their own; oldSelfDiffer counts that, and differ
     // (snapshot vs old) should match it. The bot always gets the snapshot plan.
     static std::atomic<uint32> plans{ 0 }, sampled{ 0 }, differ{ 0 }, oldSelfDiffer{ 0 };
-    if (mode == 2 && (plans.fetch_add(1, std::memory_order_relaxed) + 1) % kPlanSnapShadowEvery == 0)
+    // Not after a deadline abort (C1): the shadow plans would run the cut-short search twice more.
+    if (mode == 2 && routeFail != "deadline" && !ai::turndeadline::Over() &&
+        (plans.fetch_add(1, std::memory_order_relaxed) + 1) % kPlanSnapShadowEvery == 0)
     {
         uint32 const sample = sampled.fetch_add(1, std::memory_order_relaxed) + 1;
 
@@ -3261,6 +3306,15 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
     std::vector<WorldPosition> beginPath, endPath;
     LastRouteFail().clear();
 
+    // C1: the turn deadline already passed (a yield scope of a capped pool turn): no plan this turn,
+    // an empty path with LastRouteFail() "deadline", which the move reads as "go on next turn".
+    if (ai::turndeadline::Over())
+    {
+        LastRouteFail() = "deadline";
+        ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Route);
+        return TravelPath();
+    }
+
     // Turn profile: the direct try by how far the target is, and how often it gets there. It asks
     // the navmesh for up to 40 legs towards the target before any node is looked at (2.7 ms a
     // call in the run of 2026-12-14 06:29, worst 78 ms). The time lines and the "reached" counts
@@ -3296,6 +3350,11 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
         {
             ai::turnprof::SectionScope profFar(profFarSlots[route.isEmpty() ? 0 : 1],
                 route.isEmpty() ? "count far route not found, direct try" : "count far route found without direct try");
+        }
+        if (route.isEmpty() && LastRouteFail() == "deadline")
+        {
+            route.cleanTempNodes();
+            return TravelPath();
         }
         // A route that starts with the hearthstone (it begins at the temporary "Bot Pos" node) is
         // what getRoute falls back to when no node can be walked to. The old order walked to a
@@ -3384,6 +3443,8 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
     if (route.isEmpty())
     {
         route.cleanTempNodes();
+        if (LastRouteFail() == "deadline")
+            return TravelPath(); // C1: not a failed route; no fallback walk this turn
         return TravelPath(directPath);
     }
 

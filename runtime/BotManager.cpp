@@ -109,6 +109,7 @@
 #include "MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include "DeathRecapGlue.h"
 #include "BotParkPolicy.h"
+#include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -1847,6 +1848,11 @@ constexpr uint32_t kSlowBotUpdateMs = 50;
 // Travel-pipeline follow-ups: a pool bot gets at most this many immediate
 // turns in a row (due again next tick) while a travel step waits on it.
 constexpr uint8_t kMaxFollowUps = 4;
+
+// C1 (AiPlayerbot.BotTurnDeadlineMs): per pool bot, its deadline-aborted turns in a row. Touched only while the
+// switch is on; an entry is erased when its streak goes back to 0. updateOneBot runs on runner threads too.
+std::mutex s_deadlineStreakLock;
+std::unordered_map<uint32_t, uint8_t> s_deadlineStreak; // T4: locked (s_deadlineStreakLock)
 
 // A travel target waiting on the bot's next decision: a search to pick up
 // (PREPARE) or a chosen destination to start walking to (READY). Each step used
@@ -4989,7 +4995,7 @@ void BotManager::UpdateBots(uint32_t diff)
             poolGuids.push_back(kv.first);
     }
 
-    auto updateOneBot = [this, diff, slowOn](uint32_t guidLow)
+    auto updateOneBot = [this, diff, slowOn](uint32_t guidLow, bool pool = false)
     {
         auto it = m_bots.find(guidLow);
         if (it == m_bots.end())
@@ -5083,13 +5089,53 @@ void BotManager::UpdateBots(uint32_t diff)
             ++entry.aiVisits;
             TravelTurnSpot const travelBefore = entry.aiAdapter->GetAI()
                 ? TravelTurnStatus(entry.aiAdapter->GetAI()) : TravelTurnSpot{};
-            uint64_t const turnStartUs = slowOn ? TortoiseBots::HostPerf::NowUs() : 0;
+            // C1 (AiPlayerbot.BotTurnDeadlineMs): a pool bot's turn gets a deadline. Work in a yield scope (the
+            // travel pick, the travel moves) stops when it passes and goes on next turn; nothing else does. After
+            // kGraceAfter aborted turns in a row the next turn runs without one, so a long search still ends.
+            uint32_t const deadlineMs = pool ? ai::turndeadline::DeadlineMs().load(std::memory_order_relaxed) : 0;
+            uint8_t deadlineStreak = 0;
+            bool deadlineCapped = false;
+            if (deadlineMs)
             {
+                {
+                    std::lock_guard<std::mutex> guard(s_deadlineStreakLock);
+                    auto const streakIt = s_deadlineStreak.find(guidLow);
+                    if (streakIt != s_deadlineStreak.end())
+                        deadlineStreak = streakIt->second;
+                }
+                deadlineCapped = !ai::turndeadline::GraceTurn(deadlineStreak);
+                ai::turndeadline::Stats& deadlineStats = ai::turndeadline::TheStats();
+                (deadlineCapped ? deadlineStats.cappedTurns : deadlineStats.graceTurns).fetch_add(1, std::memory_order_relaxed);
+            }
+            bool const timeTurn = slowOn || deadlineMs;
+            uint64_t const turnStartUs = timeTurn ? TortoiseBots::HostPerf::NowUs() : 0;
+            bool deadlineAborted = false;
+            {
+                ai::turndeadline::TurnScope deadlineTurn(deadlineCapped ? turnStartUs + uint64_t(deadlineMs) * 1000 : 0);
                 static uint16_t turnSlot = 0;
                 ai::turnprof::SectionScope profile(turnSlot, "turn");
                 entry.aiAdapter->Update(elapsed);
+                deadlineAborted = deadlineTurn.Finish().aborted;
             }
-            uint64_t const turnUs = slowOn ? TortoiseBots::HostPerf::NowUs() - turnStartUs : 0;
+            uint64_t const turnUs = timeTurn ? TortoiseBots::HostPerf::NowUs() - turnStartUs : 0;
+            bool const deadlineOverrun = ai::turndeadline::Overran(deadlineMs, turnUs);
+            if (deadlineMs)
+            {
+                ai::turndeadline::Stats& deadlineStats = ai::turndeadline::TheStats();
+                if (deadlineAborted)
+                    deadlineStats.abortedTurns.fetch_add(1, std::memory_order_relaxed);
+                if (deadlineOverrun)
+                    deadlineStats.overrunTurns.fetch_add(1, std::memory_order_relaxed);
+                uint8_t const nextStreak = ai::turndeadline::NextStreak(deadlineStreak, deadlineCapped, deadlineAborted);
+                if (nextStreak != deadlineStreak)
+                {
+                    std::lock_guard<std::mutex> guard(s_deadlineStreakLock);
+                    if (nextStreak)
+                        s_deadlineStreak[guidLow] = nextStreak;
+                    else
+                        s_deadlineStreak.erase(guidLow);
+                }
+            }
             // Issue #1043: a pet the AI turn just brought back (the resummon
             // after a teleport ack) is checked before the maps update, so its
             // own first update cannot unsummon it for being out of range. An
@@ -5104,12 +5150,20 @@ void BotManager::UpdateBots(uint32_t diff)
             if (PlayerbotAI* stepAi = entry.aiAdapter->GetAI())
             {
                 uint32_t aiDelayMs = stepAi->GetAIInternalUpdateDelay();
+                // C2: a pool turn that stopped at the deadline or overran it gets no step this same tick.
+                bool const followUpOk = !deadlineMs || ai::turndeadline::FollowUpAllowed(deadlineAborted, deadlineOverrun);
+                bool followUpRefused = false;
                 if (!AwaitsTravelStep(stepAi))
                     entry.followUps = 0;
                 else if (entry.followUps < kMaxFollowUps)
                 {
-                    ++entry.followUps;
-                    aiDelayMs = 0;
+                    if (followUpOk)
+                    {
+                        ++entry.followUps;
+                        aiDelayMs = 0;
+                    }
+                    else
+                        followUpRefused = true;
                 }
                 TravelTurnSpot const travelAfter = TravelTurnStatus(stepAi);
                 if (TravelArrivalMakesDueAtOnce(travelBefore.edge == TravelTurnEdge::EnRoute,
@@ -5117,7 +5171,14 @@ void BotManager::UpdateBots(uint32_t diff)
                     TravelCompletionMakesDueAtOnce(travelBefore.edge == TravelTurnEdge::Working &&
                         travelBefore.target == travelAfter.target,
                         travelAfter.edge == TravelTurnEdge::Expired))
-                    aiDelayMs = 0;
+                {
+                    if (followUpOk)
+                        aiDelayMs = 0;
+                    else
+                        followUpRefused = true;
+                }
+                if (followUpRefused)
+                    ai::turndeadline::TheStats().overrunNoFollowUp.fetch_add(1, std::memory_order_relaxed);
                 entry.turnSituation = TurnSituationOf(sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid), stepAi, entry.passiveAllowed);
                 entry.turnDueMs = TurnNextDueMs(WorldTimer::getMSTime(), aiDelayMs, entry.turnSituation);
             }
@@ -6472,7 +6533,7 @@ void BotManager::UpdateBots(uint32_t diff)
         bool const t5Turn = !t4Turn && t5On && (t5Tier == T5::Tier::P1 || t5Tier == T5::Tier::P2);
         if (!t4Turn && !t5Turn)
         {
-            updateOneBot(turn.guidLow);
+            updateOneBot(turn.guidLow, true);
             return;
         }
         auto const found = m_bots.find(turn.guidLow);
@@ -6480,7 +6541,7 @@ void BotManager::UpdateBots(uint32_t diff)
             sObjectAccessor.FindPlayerNotInWorld(found->second.record.characterGuid);
         if (!before)
         {
-            updateOneBot(turn.guidLow);
+            updateOneBot(turn.guidLow, true);
             return;
         }
         ::ObjectGuid const guid = before->GetObjectGuid();
@@ -6532,7 +6593,7 @@ void BotManager::UpdateBots(uint32_t diff)
         T5::TurnTileState() = 0;
         t_turnKey = t5Turn ? turn.t5Key : 0;
         t_turnAi = t5Turn ? PlayerbotAIStorage::Instance().GetAI(before) : nullptr;
-        updateOneBot(turn.guidLow);
+        updateOneBot(turn.guidLow, true);
         T5::TurnTileState() = 0; // the runner's next work (or the world thread's serial rest) starts clean
         t_turnKey = 0;
         t_turnAi = nullptr;
@@ -7223,6 +7284,9 @@ void BotManager::UpdateBots(uint32_t diff)
         {
             TB_LOG_BASIC("TortoiseBots: %s", s_turnKinds.Line(static_cast<uint32_t>(m_parked.size())).c_str());
             TB_LOG_BASIC("TortoiseBots: BOTPERF %s", TortoiseBots::C3::TakeLine().c_str()); // C3-0
+            // C1/C2 (AiPlayerbot.BotTurnDeadlineMs): capped, aborted (route/pick/move), grace and overrun turns.
+            if (uint32_t const deadlineMs = ai::turndeadline::DeadlineMs().load(std::memory_order_relaxed))
+                TB_LOG_BASIC("TortoiseBots: BOTPERF %s", ai::turndeadline::TakeLine(deadlineMs).c_str());
             s_turnKinds.Reset();
         }
         TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u targetMs=%u lodNearUs=%llu lodMidUs=%llu lodFarUs=%llu lodNearCombatUs=%llu lodMidCombatUs=%llu lodFarCombatUs=%llu lodNearRunUs=%llu lodMidRunUs=%llu lodFarRunUs=%llu",

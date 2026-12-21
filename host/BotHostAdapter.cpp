@@ -23,6 +23,7 @@
 #include "../runtime/WhyTrace.h"
 #include "../runtime/DecisionCapture.h"
 #include "../runtime/HostPerf.h"
+#include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "../runtime/LockWaitStats.h"
 #include "../runtime/SafeSpotStats.h"
 #include "../runtime/SpellEpochStats.h"
@@ -137,6 +138,10 @@ static void ReloadTurnCapKeys()
     if (slowMs != HostPerf::SlowMs().exchange(slowMs))
         TB_LOG_BASIC("TortoiseBots: BOTPERF slow line (AiPlayerbot.BotPerfSlowMs): %u ms%s", slowMs,
             slowMs && !HostPerf::On() ? " (needs AiPlayerbot.BotPerfHost 1)" : "");
+    uint32 const deadlineMs = ReadLiveConfUint("BotTurnDeadlineMs", "AiPlayerbot.BotTurnDeadlineMs");
+    if (deadlineMs != ai::turndeadline::DeadlineMs().exchange(deadlineMs))
+        TB_LOG_BASIC("TortoiseBots: pool bot turn deadline (AiPlayerbot.BotTurnDeadlineMs): %u ms%s", deadlineMs,
+            deadlineMs && !HostPerf::On() ? " (its BOTPERF turnDeadline line needs AiPlayerbot.BotPerfHost 1)" : "");
 }
 
 void BotHostAdapter::OnAfterConfigLoad(bool reload)
