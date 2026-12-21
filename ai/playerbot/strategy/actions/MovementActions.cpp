@@ -890,11 +890,15 @@ static std::atomic<uint64_t> sSafeDropFailLines{ 0 };
 class SafeDropLandingMobCheck
 {
 public:
-    SafeDropLandingMobCheck(Player* bot, float x, float y, float z) : bot(bot), x(x), y(y), z(z) {}
+    // goal: the unit the bot is heading for (a pull target is alive, hostile
+    // and out of combat by design); never counted.
+    SafeDropLandingMobCheck(Player* bot, ObjectGuid goal, float x, float y, float z)
+        : bot(bot), goal(goal), x(x), y(y), z(z) {}
 
     bool operator()(Creature* unit)
     {
-        if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || unit->IsInCombat())
+        if (!unit || !unit->IsInWorld() || unit->GetObjectGuid() == goal || !sServerFacade.IsAlive(unit) ||
+            unit->IsInCombat())
             return false;
         if (unit->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE) || !unit->IsHostileTo(bot))
             return false;
@@ -906,6 +910,7 @@ public:
 
 private:
     Player* bot;
+    ObjectGuid goal;
     float x, y, z;
 };
 static std::atomic<uint32> sOwnSpotStepsSkipped{ 0 };
@@ -4979,6 +4984,9 @@ bool MovementAction::StepDownOffLedge(Unit* target, char const* goalName, bool s
         return false;
     }
 
+    // Times the whole probe: the walk pathfind plus up to 28 landing pathfinds.
+    static uint16_t profSlot = 0;
+    ai::turnprof::SectionScope profSection(profSlot, "safe drop probe");
     PathFinder path(bot);
     WorldPosition::ExcludeSteepSlopes(path);
     path.calculate(goal.x, goal.y, goal.z, false);
@@ -5077,10 +5085,11 @@ bool MovementAction::StepDownOffLedge(Unit* target, char const* goalName, bool s
     };
     // Unpulled hostiles whose aggro reaches the landing: one bounded grid
     // visit, only for a candidate that passed every other check.
-    auto const landingMobs = [this, map](LedgePoint const& point)
+    ObjectGuid const goalGuid = target->GetObjectGuid();
+    auto const landingMobs = [this, map, goalGuid](LedgePoint const& point)
     {
         std::list<Creature*> found;
-        SafeDropLandingMobCheck check(bot, point.x, point.y, point.z);
+        SafeDropLandingMobCheck check(bot, goalGuid, point.x, point.y, point.z);
         MaNGOS::CreatureListSearcher<SafeDropLandingMobCheck> searcher(found, check);
         Cell::VisitAllObjects(point.x, point.y, map, searcher, kSafeDropLandingSearchYd, true);
         return static_cast<uint32>(found.size());
