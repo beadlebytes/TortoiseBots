@@ -244,7 +244,7 @@ bool FollowAction::RescueStalledDungeonFollow(Unit* followTarget, bool& moved)
         return true;
 
     // Own clock and throttle (LedgeStepDownPolicy.h): only fires on an island edge.
-    if (StepDownOffLedge(followTarget))
+    if (StepDownOffLedge(followTarget, "leader"))
     {
         moved = true;
         return true;

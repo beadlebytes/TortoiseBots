@@ -45,6 +45,9 @@
 #include "UseMeetingStoneAction.h"
 #include "Maps/PathFinder.h"
 #include "Maps/MoveMap.h" // the navmesh-island unstick's isolation query
+#include "Maps/GridNotifiers.h" // the safe drop's landing search (H6)
+#include "Maps/GridNotifiersImpl.h"
+#include "Maps/CellImpl.h"
 #include "Pet.h"
 #include "playerbot/TravelLegChainPolicy.h"
 // The stored route only says where to go: the dispatch replays the leg over
@@ -851,6 +854,60 @@ static bool MinimalMoveHopCutOn()
         sLog.outString("TortoiseBots: run switch AiPlayerbot.MinimalMoveHopCut: %s", next ? "on" : "off");
     return next;
 }
+
+// AiPlayerbot.DungeonSafeDropYd (H6, default 0 = off; LedgeStepDownPolicy.h): the safe drop's height limit in
+// yards (0-40). Read once at the first use (FindConfigEntries, then mangosd.conf), not a PlayerbotAIConfig member.
+static float ReadDungeonSafeDropYd()
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("DungeonSafeDropYd"))
+        if (entry.first == "AiPlayerbot.DungeonSafeDropYd")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.DungeonSafeDropYd", "0");
+    float yd = value.empty() ? 0.0f : static_cast<float>(std::atof(value.c_str()));
+    if (!(yd > 0.0f))
+        yd = 0.0f;
+    if (yd > kSafeDropMaxSettingYd)
+        yd = kSafeDropMaxSettingYd;
+    sLog.outString("TortoiseBots: run switch AiPlayerbot.DungeonSafeDropYd: %.1f (%s)", yd,
+        yd > 0.0f ? "safe drop on" : "off, 8 yd ledge step-down");
+    return yd;
+}
+
+static float DungeonSafeDropYd()
+{
+    // T4: read-only (magic static)
+    static float const yd = ReadDungeonSafeDropYd();
+    return yd;
+}
+
+// Failed safe-drop probes, all bots: the log keeps the first 50, then every 100th (SafeDropFailLogged).
+static std::atomic<uint64_t> sSafeDropFailLines{ 0 };
+
+// The safe drop's landing check (H6): an unpulled hostile counts when it is alive, selectable, hostile to the
+// bot, not in combat, and the landing lies within its own aggro radius (Creature::GetAttackDistance) + 5 yd.
+class SafeDropLandingMobCheck
+{
+public:
+    SafeDropLandingMobCheck(Player* bot, float x, float y, float z) : bot(bot), x(x), y(y), z(z) {}
+
+    bool operator()(Creature* unit)
+    {
+        if (!unit || !unit->IsInWorld() || !sServerFacade.IsAlive(unit) || unit->IsInCombat())
+            return false;
+        if (unit->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_NOT_SELECTABLE) || !unit->IsHostileTo(bot))
+            return false;
+        float const dx = unit->GetPositionX() - x;
+        float const dy = unit->GetPositionY() - y;
+        float const dz = unit->GetPositionZ() - z;
+        return SafeDropLandingMobCounts(std::sqrt(dx * dx + dy * dy + dz * dz), unit->GetAttackDistance(bot));
+    }
+
+private:
+    Player* bot;
+    float x, y, z;
+};
 static std::atomic<uint32> sOwnSpotStepsSkipped{ 0 };
 static uint32 sOwnSpotLineMs = 0;
 
@@ -3370,6 +3427,15 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
     if (HoldFollowOutOfMagma(target, distance, angle))
         return true;
 
+    // H6 safe drop (AiPlayerbot.DungeonSafeDropYd): a follower on a deck or a
+    // ledge above its leader has a complete but long path down, and the core
+    // follow keeps walking it, so this shortcut probe runs before the
+    // follow-generator guard below. It is paced to once per 3 s per action
+    // (SafeDropClock) and replaces the follow only when a drop is launched.
+    NoteSafeDropLanding();
+    if (tDist > distance + 3.0f && DungeonSafeDropYd() > 0.0f && StepDownOffLedge(target, "leader", true))
+        return true;
+
     if (bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == FOLLOW_MOTION_TYPE)
     {
         Unit* currentTarget = sServerFacade.GetChaseTarget(bot);
@@ -3385,7 +3451,7 @@ bool MovementAction::Follow(Unit* target, float distance, float angle)
     // cannot leave) steps down off the edge; see StepDownOffLedge. After the
     // follow-generator guard above: an active follow move is still closing the
     // gap and must not be cleared for a new spline every tick.
-    if (tDist > distance + 3.0f && StepDownOffLedge(target))
+    if (tDist > distance + 3.0f && StepDownOffLedge(target, "leader"))
         return true;
 
     // Find jump shortcut
@@ -4826,7 +4892,22 @@ bool MovementAction::IsHazardNearPosition(const WorldPosition& position, HazardP
     return false;
 }
 
-bool MovementAction::StepDownOffLedge(Unit* target)
+void MovementAction::NoteSafeDropLanding()
+{
+    // The "landed" line of a launched safe drop (H6): the HP after the fall
+    // shows whether a bot's server-side spline takes fall damage at all.
+    if (!safeDropLanding.pending)
+        return;
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (!safeDropLanding.Due(nowMs))
+        return;
+    safeDropLanding.pending = false;
+    sLog.outString("safedrop: %s landed drop %.1f hp %.0f->%.0f at %.1f,%.1f,%.1f alive %d map %u",
+        bot->GetName(), safeDropLanding.dropYd, safeDropLanding.hpBeforePct, bot->GetHealthPercent(),
+        bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->IsAlive() ? 1 : 0, bot->GetMapId());
+}
+
+bool MovementAction::StepDownOffLedge(Unit* target, char const* goalName, bool shortcutOnly)
 {
     // Dungeon navmeshes have islands: raised daises and ledges the mesh does
     // not link to the floor (Uldaman's Hall of the Keepers has 17, about 4 yd
@@ -4838,6 +4919,15 @@ bool MovementAction::StepDownOffLedge(Unit* target)
     // bot steps down off the ledge like a player does. Nothing here runs
     // outside instances, and the probe is paced by ledgeStepDown so no bot
     // searches on every tick.
+    //
+    // H6 safe drop (Jeff 2026-12-20, AiPlayerbot.DungeonSafeDropYd, 0 = off):
+    // the drop may be up to the setting (an HP gate past the core's 14.57 yd
+    // no-damage height, no unpulled hostile at the landing), and besides the
+    // island case a shortcut: the goal more than 4 yd lower and the complete
+    // walk a detour (paced by safeDrop). shortcutOnly runs only the shortcut
+    // (the follow's call before its generator guard).
+    NoteSafeDropLanding();
+
     if (!target || !target->IsInWorld() || target->GetMapId() != bot->GetMapId())
         return false;
 
@@ -4862,8 +4952,15 @@ bool MovementAction::StepDownOffLedge(Unit* target)
     if (beingHit)
         return false;
 
+    LedgeStepDownLimits const limits = LedgeLimitsFor(DungeonSafeDropYd());
+    if (shortcutOnly && !limits.safeDrop)
+        return false;
+
     uint32 const nowMs = WorldTimer::getMSTime();
-    if (!ledgeStepDown.Due(nowMs, bot->GetPositionX(), bot->GetPositionY(), target->GetObjectGuid().GetRawValue()))
+    uint64 const targetKey = target->GetObjectGuid().GetRawValue();
+    bool const islandDue = !shortcutOnly && ledgeStepDown.Due(nowMs, bot->GetPositionX(), bot->GetPositionY(), targetKey);
+    bool const shortcutDue = limits.safeDrop && safeDrop.Due(nowMs, targetKey);
+    if (!islandDue && !shortcutDue)
         return false;
 
     LedgePoint from;
@@ -4875,11 +4972,19 @@ bool MovementAction::StepDownOffLedge(Unit* target)
     goal.y = target->GetPositionY();
     goal.z = target->GetPositionZ();
 
+    // The shortcut needs the goal more than 4 yd lower: no path search otherwise.
+    if (!islandDue && from.z - goal.z <= kSafeDropGoalBelowYd)
+    {
+        safeDrop.NotNeeded(nowMs);
+        return false;
+    }
+
     PathFinder path(bot);
     WorldPosition::ExcludeSteepSlopes(path);
     path.calculate(goal.x, goal.y, goal.z, false);
     bool const incomplete = (path.getPathType() & PATHFIND_INCOMPLETE) != 0;
     float partialEndDistance = 0.0f;
+    float pathYd = 0.0f;
     Movement::PointsArray const& points = path.getPath();
     if (!points.empty())
     {
@@ -4889,20 +4994,42 @@ bool MovementAction::StepDownOffLedge(Unit* target)
         float const dx = points.back().x - from.x;
         float const dy = points.back().y - from.y;
         partialEndDistance = std::sqrt(dx * dx + dy * dy);
+        for (size_t i = 1; i < points.size(); ++i)
+            pathYd += (points[i] - points[i - 1]).length();
     }
 
-    bool const stuck = UseLedgeStepDown(true, incomplete, partialEndDistance, beingHit);
-    if (!stuck)
+    bool island = false;
+    if (islandDue)
     {
-        ledgeStepDown.Probed(nowMs, LedgeProbeResult::NotStuck);
-        return false;
+        island = UseLedgeStepDown(true, incomplete, partialEndDistance, beingHit);
+        if (!island)
+            ledgeStepDown.Probed(nowMs, LedgeProbeResult::NotStuck);
     }
+    bool shortcut = false;
+    if (shortcutDue)
+    {
+        if (island)
+            safeDrop.NotNeeded(nowMs); // the island step-down runs this time
+        else
+        {
+            float const sx = goal.x - from.x;
+            float const sy = goal.y - from.y;
+            float const sz = goal.z - from.z;
+            float const straightYd = std::sqrt(sx * sx + sy * sy + sz * sz);
+            shortcut = UseSafeDropShortcut(true, beingHit, from.z, goal.z, path.getPathType() == PATHFIND_NORMAL,
+                pathYd, straightYd);
+            if (!shortcut)
+                safeDrop.NotNeeded(nowMs);
+        }
+    }
+    if (!island && !shortcut)
+        return false;
 
-    auto const groundAt = [map](float x, float y, float z, float& outZ)
+    auto const groundAt = [map, &limits](float x, float y, float z, float& outZ)
     {
         if (!MaNGOS::IsValidMapCoord(x, y, z))
             return false;
-        float const height = map->GetHeight(x, y, z + 0.5f, true, kLedgeStepMaxDrop + 2.0f);
+        float const height = map->GetHeight(x, y, z + 0.5f, true, limits.maxDrop + 2.0f);
         if (height <= INVALID_HEIGHT)
             return false;
         outZ = height;
@@ -4920,11 +5047,13 @@ bool MovementAction::StepDownOffLedge(Unit* target)
         return !IsHazardNearPosition(WorldPosition(bot->GetMapId(), point.x, point.y, point.z));
     };
     // Each leg is checked low (half a yard up, so a railing or a low wall
-    // blocks it) and at eye height (so a wall or an overhang does).
+    // blocks it; with the safe drop on, chest height, so a rail a player hops
+    // over does not) and at eye height (so a wall or an overhang does).
     float const eyeHeight = bot->GetCollisionHeight();
-    auto const clearLine = [map, eyeHeight](LedgePoint const& a, LedgePoint const& b)
+    float const lowRay = limits.safeDrop ? kSafeDropChestRayYd : 0.5f;
+    auto const clearLine = [map, eyeHeight, lowRay](LedgePoint const& a, LedgePoint const& b)
     {
-        return map->isInLineOfSight(a.x, a.y, a.z + 0.5f, b.x, b.y, b.z + 0.5f, true) &&
+        return map->isInLineOfSight(a.x, a.y, a.z + lowRay, b.x, b.y, b.z + lowRay, true) &&
             map->isInLineOfSight(a.x, a.y, a.z + eyeHeight, b.x, b.y, b.z + eyeHeight, true);
     };
     auto const pathFromLanding = [this, &goal](LedgePoint const& point)
@@ -4941,12 +5070,48 @@ bool MovementAction::StepDownOffLedge(Unit* target)
             result.start.x = steps.front().x;
             result.start.y = steps.front().y;
             result.start.z = steps.front().z;
+            for (size_t i = 1; i < steps.size(); ++i)
+                result.length += (steps[i] - steps[i - 1]).length();
         }
         return result;
     };
+    // Unpulled hostiles whose aggro reaches the landing: one bounded grid
+    // visit, only for a candidate that passed every other check.
+    auto const landingMobs = [this, map](LedgePoint const& point)
+    {
+        std::list<Creature*> found;
+        SafeDropLandingMobCheck check(bot, point.x, point.y, point.z);
+        MaNGOS::CreatureListSearcher<SafeDropLandingMobCheck> searcher(found, check);
+        Cell::VisitAllObjects(point.x, point.y, map, searcher, kSafeDropLandingSearchYd, true);
+        return static_cast<uint32>(found.size());
+    };
 
-    LedgeStepDownChoice const choice = SelectLedgeStepDownPoint(from, goal, groundAt, landingSafe, clearLine, pathFromLanding);
-    ledgeStepDown.Probed(nowMs, choice.valid ? LedgeProbeResult::Stepped : LedgeProbeResult::NoFloor);
+    float const hpBeforePct = bot->GetHealthPercent();
+    LedgeDropInputs inputs;
+    inputs.limits = limits;
+    inputs.hpPct = hpBeforePct / 100.0f;
+    inputs.pathBeforeYd = shortcut ? pathYd : 0.0f;
+    LedgeStepDownChoice const choice = SelectLedgeDrop(from, goal, inputs, groundAt, landingSafe, clearLine,
+        pathFromLanding, landingMobs);
+    if (island)
+        ledgeStepDown.Probed(nowMs, choice.valid ? LedgeProbeResult::Stepped : LedgeProbeResult::NoFloor);
+    else
+        safeDrop.Probed(nowMs, choice.valid);
+
+    // The safedrop line (H6; only with the switch on): every drop, and the
+    // first 50 failed probes, then every 100th (all bots). A probe with no
+    // floor 2 yd or more below in reach (result none) is not logged.
+    if (limits.safeDrop && choice.result != SafeDropResult::None &&
+        (choice.valid || SafeDropFailLogged(++sSafeDropFailLines)))
+    {
+        sLog.outString("safedrop: %s goal %s from %.1f,%.1f,%.1f edge %.1f,%.1f,%.1f land %.1f,%.1f,%.1f drop %.1f "
+            "los %d path %.1f -> %.1f hp %.0f->%.0f landing_mobs %u result %s mode %s map %u",
+            bot->GetName(), goalName ? goalName : "target", from.x, from.y, from.z, choice.edge.x, choice.edge.y,
+            choice.edge.z, choice.point.x, choice.point.y, choice.point.z, choice.dropYd, choice.los ? 1 : 0, pathYd,
+            choice.pathAfterYd, hpBeforePct, choice.hpAfterPct * 100.0f, choice.landingMobs,
+            SafeDropResultName(choice.result), island ? "island" : "shortcut", bot->GetMapId());
+    }
+
     if (!choice.valid)
     {
         ai->TellDebug(GetMaster(), "Stuck on a ledge above " + std::string(target->GetName()) + " - no floor to step down to", "debug move");
@@ -4986,6 +5151,16 @@ bool MovementAction::StepDownOffLedge(Unit* target)
     init.Launch();
 
     WaitForReach(std::sqrt(ex * ex + ey * ey) + std::sqrt(lx * lx + ly * ly + lz * lz));
+
+    if (limits.safeDrop)
+    {
+        safeDropLanding.pending = true;
+        safeDropLanding.launchMs = nowMs;
+        int32 const durationMs = bot->movespline ? bot->movespline->Duration() : 0;
+        safeDropLanding.durationMs = durationMs > 0 ? static_cast<uint32>(durationMs) : 0;
+        safeDropLanding.hpBeforePct = hpBeforePct;
+        safeDropLanding.dropYd = choice.dropYd;
+    }
 
     ai->TellDebug(GetMaster(), "Stepping down off a ledge towards " + std::string(target->GetName()), "debug move");
     sPlayerbotAIConfig.logEvent(ai, "LedgeStepDown", target->GetName(),

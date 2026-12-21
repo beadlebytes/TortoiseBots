@@ -4269,6 +4269,16 @@ AiPlayerbot.TargetWorldTickMs = 100
 # ("minimal move: ... skipped" line) and cuts the walked steps by position. 0: as before.
 # AiPlayerbot.MinimalMoveHopCut = 0
 
+# H6, the dungeon safe drop (read once at the first use). Yards, 0 = off (the ledge step-down keeps its 2-8 yd island
+# drop). N (up to 40): in dungeons only, a bot drops off a ledge or deck up to N yd towards its leader or target, the way
+# a player hops down: when it is stuck on a navmesh island, or when the goal is more than 4 yd lower and the full path
+# is a detour (over 2x the straight line or 40 yd longer). Only downward, never while being hit; the landing must be
+# navmesh with a complete and shorter path, clear at chest and eye height, free of lava, slime and hazards and of
+# unpulled hostiles within their aggro radius + 5 yd; the projected fall damage (none below 14.57 yd) must leave the bot
+# at 50% HP or more. Each drop and the first 50 refused probes (then every 100th) log a "safedrop:" line; a "safedrop:
+# ... landed" line gives the HP after the fall. Startup line: "run switch AiPlayerbot.DungeonSafeDropYd".
+# AiPlayerbot.DungeonSafeDropYd = 0
+
 # T4.0, the parallel-turns audit (no change in behaviour; read once at startup). 1: the pool's eligible dungeon turns
 # (in a dungeon copy, not teleporting, every group member in the same copy) run serially, batched by instance, with the
 # parallel-phase flag on; each guarded site their code reaches logs "T4 unsafe: <site> bot=<name> map=<id>" once a

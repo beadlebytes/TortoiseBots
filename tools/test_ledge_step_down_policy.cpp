@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <iostream>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -352,6 +353,197 @@ int main()
         CHECK(!wrap.Due(late, 0, 0, 1));
         CHECK(wrap.Due(late + 2500u, 0, 0, 1));
         std::cout << "  [PASS] pacing: stand still, interval, failed-look and step caps, reset\n";
+    }
+
+    // ---- H6 safe drop (AiPlayerbot.DungeonSafeDropYd) ----
+    {
+        using namespace ai;
+        LedgeStepDownLimits const off = LedgeLimitsFor(0.0f);
+        CHECK(!off.safeDrop && off.maxDrop == kLedgeStepMaxDrop);
+        CHECK(!LedgeLimitsFor(-5.0f).safeDrop);
+        LedgeStepDownLimits const on = LedgeLimitsFor(25.0f);
+        CHECK(on.safeDrop && on.maxDrop == 25.0f);
+        CHECK(LedgeLimitsFor(3.0f).safeDrop && LedgeLimitsFor(3.0f).maxDrop == kLedgeStepMaxDrop);
+        CHECK(LedgeLimitsFor(60.0f).maxDrop == kSafeDropMaxSettingYd);
+
+        CHECK(LedgeStepDownCandidates(P(0, 0), P(40, 0)).size() == 14);
+        CHECK(LedgeStepDownCandidates(P(0, 0), P(40, 0), off).size() == 14);
+        std::vector<LedgePoint> const wide = LedgeStepDownCandidates(P(0, 0), P(40, 0), on);
+        CHECK(wide.size() == 28);
+        CHECK(Near(wide[0], P(16, 0)));
+        CHECK(Near(wide[27], P(0, -5)) || std::fabs(wide[27].x) < 0.01f);
+        CHECK(IsLedgeStepDownPoint(P(0, 0, 25), P(16, 0, 0), on));
+        CHECK(!IsLedgeStepDownPoint(P(0, 0, 25), P(16, 0, 0)));
+        CHECK(!IsLedgeStepDownPoint(P(0, 0, 25), P(16, 0, -1), on)); // 26 yd: over the limit
+        std::cout << "  [PASS] safe drop limits: off = 8 yd / 14 candidates, on = setting (8-40) / 28 candidates\n";
+    }
+    {
+        using namespace ai;
+        CHECK(ProjectedFallDamagePct(14.0f) == 0.0f);
+        CHECK(ProjectedFallDamagePct(8.0f) == 0.0f);
+        CHECK(std::fabs(ProjectedFallDamagePct(25.0f) - 0.2074f) < 0.001f);
+        CHECK(ProjectedFallDamagePct(14.6f) > 0.0f && ProjectedFallDamagePct(14.6f) < 0.03f);
+        CHECK(ProjectedFallDamagePct(80.0f) == 1.0f);
+        CHECK(!SafeDropHpOk(0.70f, 25.0f));
+        CHECK(SafeDropHpOk(0.72f, 25.0f));
+        CHECK(SafeDropHpOk(0.10f, 14.0f)); // no damage below 14.57 yd: any HP
+        CHECK(!SafeDropHpOk(0.40f, 20.0f));
+        std::cout << "  [PASS] fall damage (core HandleFall) and the 50% HP gate\n";
+    }
+    {
+        using namespace ai;
+        CHECK(UseSafeDropShortcut(true, false, 25.0f, 0.0f, true, 100.0f, 40.0f));  // over 2x
+        CHECK(!UseSafeDropShortcut(true, false, 25.0f, 0.0f, true, 79.0f, 40.0f)); // under 2x and under +40
+        CHECK(UseSafeDropShortcut(true, false, 25.0f, 0.0f, true, 81.0f, 40.0f));  // 2x
+        CHECK(UseSafeDropShortcut(true, false, 25.0f, 0.0f, true, 101.0f, 60.0f)); // +40
+        CHECK(!UseSafeDropShortcut(true, false, 4.0f, 0.0f, true, 100.0f, 10.0f)); // goal only 4 yd lower
+        CHECK(!UseSafeDropShortcut(true, false, 0.0f, 25.0f, true, 100.0f, 30.0f)); // goal above: never up
+        CHECK(!UseSafeDropShortcut(true, true, 25.0f, 0.0f, true, 100.0f, 30.0f));  // being hit
+        CHECK(!UseSafeDropShortcut(true, false, 25.0f, 0.0f, false, 100.0f, 30.0f)); // incomplete: island case
+        CHECK(!UseSafeDropShortcut(false, false, 25.0f, 0.0f, true, 100.0f, 30.0f)); // outside dungeons
+        CHECK(SafeDropLandingMobCounts(19.9f, 15.0f));
+        CHECK(!SafeDropLandingMobCounts(20.1f, 15.0f));
+        CHECK(!SafeDropFailLogged(0));
+        CHECK(SafeDropFailLogged(1) && SafeDropFailLogged(50));
+        CHECK(!SafeDropFailLogged(51) && !SafeDropFailLogged(99));
+        CHECK(SafeDropFailLogged(100) && !SafeDropFailLogged(150) && SafeDropFailLogged(200));
+        CHECK(std::string(SafeDropResultName(SafeDropResult::Done)) == "done");
+        CHECK(std::string(SafeDropResultName(SafeDropResult::TooHigh)) == "toohigh");
+        std::cout << "  [PASS] shortcut trigger, landing-mob radius, log throttle\n";
+    }
+    {
+        // A ship's deck: 6 x 6 yd around the bot at z 25, the floor at 0.
+        using namespace ai;
+        auto const deck = [](float x, float y, float, float& outZ)
+        {
+            outZ = (std::fabs(x) <= 6.0f && std::fabs(y) <= 6.0f) ? 25.0f : 0.0f;
+            return true;
+        };
+        auto const safe = [](LedgePoint const&) { return true; };
+        auto const clear = [](LedgePoint const&, LedgePoint const&) { return true; };
+        auto const path = [](LedgePoint const& point)
+        {
+            LedgePathProbe probe;
+            probe.normal = true;
+            probe.hasStart = true;
+            probe.start = point;
+            probe.length = 10.0f;
+            return probe;
+        };
+        int mobCalls = 0;
+        auto const noMobs = [&mobCalls](LedgePoint const&) { ++mobCalls; return 0u; };
+        LedgePoint const deckBot = P(0, 0, 25);
+        LedgePoint const goal = P(40, 0, 0);
+
+        LedgeDropInputs inputs;
+        inputs.limits = LedgeLimitsFor(25.0f);
+        LedgeStepDownChoice choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, clear, path, noMobs);
+        CHECK(choice.valid && choice.result == SafeDropResult::Done);
+        CHECK(Near(choice.point, P(16, 0, 0)));
+        CHECK(std::fabs(choice.dropYd - 25.0f) < 0.01f);
+        CHECK(choice.edge.z == 25.0f && choice.edge.x > 6.0f && choice.edge.x <= 7.0f);
+        CHECK(choice.los && choice.landingMobs == 0 && mobCalls == 1);
+        CHECK(std::fabs(choice.hpAfterPct - (1.0f - 0.2074f)) < 0.001f);
+
+        // Off: today's 8 yd cap refuses the 25 yd deck, and no mob search runs.
+        mobCalls = 0;
+        LedgeDropInputs offInputs;
+        choice = SelectLedgeDrop(deckBot, goal, offInputs, deck, safe, clear, path, noMobs);
+        CHECK(!choice.valid && choice.result == SafeDropResult::TooHigh && mobCalls == 0);
+        CHECK(!SelectLedgeStepDownPoint(deckBot, goal, deck, safe, clear, path).valid);
+
+        // A 20 yd setting: too high.
+        inputs.limits = LedgeLimitsFor(20.0f);
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, clear, path, noMobs);
+        CHECK(!choice.valid && choice.result == SafeDropResult::TooHigh);
+        inputs.limits = LedgeLimitsFor(25.0f);
+
+        // HP gate: 70% would land under 50%, 72% would not.
+        inputs.hpPct = 0.70f;
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, clear, path, noMobs);
+        CHECK(!choice.valid && choice.result == SafeDropResult::LowHp);
+        CHECK(choice.hpAfterPct < 0.5f);
+        inputs.hpPct = 0.72f;
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, clear, path, noMobs);
+        CHECK(choice.valid && choice.hpAfterPct >= 0.5f);
+        inputs.hpPct = 1.0f;
+
+        // Unpulled mobs at every landing: refused, the count is kept.
+        auto const mobs = [](LedgePoint const&) { return 2u; };
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, clear, path, mobs);
+        CHECK(!choice.valid && choice.result == SafeDropResult::Mobs && choice.landingMobs == 2);
+        // Mobs only straight ahead: the next angle is taken.
+        auto const mobsAhead = [](LedgePoint const& point) { return std::fabs(point.y) < 0.01f ? 1u : 0u; };
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, clear, path, mobsAhead);
+        CHECK(choice.valid && std::fabs(choice.point.y) > 1.0f && std::fabs(choice.point.x) > 1.0f);
+
+        // A blocked line (a wall at chest height): wall.
+        auto const blocked = [](LedgePoint const&, LedgePoint const&) { return false; };
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, blocked, path, noMobs);
+        CHECK(!choice.valid && choice.result == SafeDropResult::Wall && !choice.los);
+
+        // Hazard everywhere: hazard. No path: nopath.
+        auto const lava = [](LedgePoint const&) { return false; };
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, lava, clear, path, noMobs);
+        CHECK(!choice.valid && choice.result == SafeDropResult::Hazard);
+        auto const noPath = [](LedgePoint const&) { return LedgePathProbe(); };
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, clear, noPath, noMobs);
+        CHECK(!choice.valid && choice.result == SafeDropResult::NoPath);
+
+        // Shortcut mode: the drop must beat the walk. Legs about 33 yd + 10.
+        inputs.pathBeforeYd = 30.0f;
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, clear, path, noMobs);
+        CHECK(!choice.valid && choice.result == SafeDropResult::Longer && choice.pathAfterYd >= 30.0f);
+        inputs.pathBeforeYd = 120.0f;
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, clear, path, noMobs);
+        CHECK(choice.valid && choice.pathAfterYd < 120.0f && choice.pathAfterYd > 40.0f);
+
+        // Ranking: the furthest stage any candidate reached is reported (the
+        // straight candidate has mobs, the rest a blocked line).
+        auto const clearAhead = [](LedgePoint const& a, LedgePoint const& b)
+        {
+            return std::fabs(a.y) < 0.01f && std::fabs(b.y) < 0.01f;
+        };
+        inputs.pathBeforeYd = 0.0f;
+        choice = SelectLedgeDrop(deckBot, goal, inputs, deck, safe, clearAhead, path, mobs);
+        CHECK(!choice.valid && choice.result == SafeDropResult::Mobs && Near(choice.point, P(16, 0, 0)));
+        std::cout << "  [PASS] safe drop selection: 25 yd deck, too high, HP gate, mobs, wall, hazard, path, shorter\n";
+    }
+    {
+        using namespace ai;
+        SafeDropClock clock;
+        CHECK(!clock.Due(1000, 7));      // a new goal: wait one interval
+        CHECK(!clock.Due(3999, 7));
+        CHECK(clock.Due(4000, 7));
+        clock.Probed(4000, false);
+        CHECK(!clock.Due(6000, 7));
+        CHECK(clock.Due(7000, 7));
+        clock.Probed(7000, false);
+        clock.NotNeeded(10000);          // no detour this time: the fail run restarts
+        CHECK(clock.Due(13000, 7));
+        clock.Probed(13000, false);
+        clock.Probed(16000, false);
+        CHECK(clock.Due(19000, 7));      // only two in a row
+        clock.Probed(19000, false);      // three: give up 30 s
+        CHECK(!clock.Due(22000, 7));
+        CHECK(!clock.Due(48999, 7));
+        CHECK(clock.Due(49000, 7));
+        clock.Probed(49000, true);
+        clock.Probed(52000, true);
+        CHECK(clock.Due(55000, 7));
+        clock.Probed(55000, true);       // three drops: something puts it back up
+        CHECK(!clock.Due(58000, 7));
+        CHECK(!clock.Due(60000, 8));     // another goal: fresh clock, wait one interval
+        CHECK(clock.Due(63000, 8));
+
+        SafeDropLanding landing;
+        CHECK(!landing.Due(5000));
+        landing.pending = true;
+        landing.launchMs = 1000;
+        landing.durationMs = 2000;
+        CHECK(!landing.Due(3499));
+        CHECK(landing.Due(3500));
+        std::cout << "  [PASS] safe drop pacing (3 s, 3 fails / 3 drops then 30 s) and the landed line\n";
     }
 
     std::cout << "Ledge step-down policy tests: OK\n";

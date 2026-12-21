@@ -188,7 +188,16 @@ namespace ai
         // lower, clear of lava, slime and hazards, with a complete path to the
         // target. Paced per action (LedgeStepDownClock); true only when that
         // move was launched. See LedgeStepDownPolicy.h.
-        bool StepDownOffLedge(Unit* target);
+        // With AiPlayerbot.DungeonSafeDropYd > 0 (H6 safe drop) the drop may
+        // reach that setting (HP gate, no unpulled mob at the landing), and a
+        // second trigger fires: the goal more than 4 yd lower and the full
+        // path a detour (paced by SafeDropClock). `goalName` goes into the
+        // safedrop log line; `shortcutOnly` skips the island probe (the
+        // follow's call before its generator guard).
+        bool StepDownOffLedge(Unit* target, char const* goalName = "target", bool shortcutOnly = false);
+        // Logs the "safedrop: ... landed" line once a launched drop's spline
+        // has run out (H6): the HP after the fall.
+        void NoteSafeDropLanding();
         void ClearIdleState();
         void UpdateMovementState();
 
@@ -216,6 +225,8 @@ namespace ai
             MovementGeneratorType nativeType, Unit* first = nullptr, bool tankChase = false);
 
         LedgeStepDownClock ledgeStepDown;
+        SafeDropClock safeDrop;
+        SafeDropLanding safeDropLanding;
         // The keep-out creature the last follow decision held, approached or
         // backed off from (empty when it followed normally): goal hysteresis.
         ObjectGuid keepoutFollowEngaged;
