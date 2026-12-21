@@ -407,7 +407,7 @@ It needs `AiPlayerbot.ThinkThreads` > 0 and the terrain preloaded (the pool's `t
 A finished plan is dropped, and the move plans in the turn the old way, when:
 - the bot changed map or is more than 10 yd from where the plan started;
 - the move now goes to another map, or its end moved more than 10% of the move (at least 5 yd);
-- the plan took over 10 s (`timeout`), or the pool stopped before it ran (`broken`).
+- the plan is over 3 s old, finished or not (`timeout`; a finished plan the bot comes back to later was made from an old snapshot), or the pool stopped before it ran (`broken`).
 
 The pool's travel graph reads and writes go through the graph cache lock (paths a worker makes go to its own scratch). Every BOTTHINK window a `BOTTHINK movePlan` line gives `launched`, `installed`, `pendingTurns` (turns a bot stood waiting), `stale`, `refused` (pool queue full), `timeout`, `broken`, `waitTurnsMax`, `runMaxUs`, `scratchPaths` and `scratchMax`. `BOTPROF` shows the launch as `route plan pool launch` and a used plan as `route plan installed from pool`.
 
@@ -712,7 +712,7 @@ With the profile on, one `BOTPROF graphcache` line per window shows the travel-g
 - `waitSlow`: writes that waited over 1 ms. Should stay 0.
 - `holdWaitMaxUs`, `holdWaitSlow`: the longest wait to take a pool hold (a new hold waits while a write waits), and holds that waited over 1 ms.
 - `unheldReads`: pool reads of the shared cache made without a hold. Must stay 0; anything else is a bug.
-- `manageCalls`, `manageMisses`: graph upkeep calls from bot turns, and the ones skipped because the graph was busy (a pool plan holds it). With `AsyncMovePlan` `1`, misses should stay under half of the calls.
+- `manageCalls`, `manageMisses`: graph upkeep calls from bot turns, and the ones skipped because the graph was busy (a pool plan, or an ordinary route search in a bot turn, holds it). Misses are not 0 with `AsyncMovePlan` `0`: record that run as the baseline and judge `1` against it; misses should also stay under half of the calls.
 
 While `AiPlayerbot.AsyncMovePlan` is `0` no plan runs on the pool, so `poolRefused`, `scratchPaths`, `holds`, `holdMaxUs`, `breathes`, `holdWaitMaxUs`, `holdWaitSlow` and `unheldReads` stay 0 and `contended` should too.
 

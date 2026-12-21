@@ -926,8 +926,8 @@ namespace
         Installed, // a finished pool plan is in out
     };
 
-    // AiPlayerbot.AsyncMovePlan. With a plan out: drop it if the bot or the move changed, or it ran past
-    // kMaxWaitUs, or the pool dropped it (each falls back to a plan in this turn); wait while it runs; use it when
+    // AiPlayerbot.AsyncMovePlan. With a plan out: drop it if the bot or the move changed, or it is older than
+    // kMaxWaitUs even when done (an old snapshot), or the pool dropped it (each falls back to a plan in this turn); wait while it runs; use it when
     // done. With none out: launch one for a travel move (YieldScope) of the bot itself on maps 0/1.
     AsyncPlanStep AsyncMovePlanStep(Player* bot, bool moverIsBot, WorldPosition const& start, WorldPosition const& end,
         float maxDistChange, LastMovement& lastMove, TravelPath& out)

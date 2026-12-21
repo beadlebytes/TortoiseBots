@@ -12,8 +12,9 @@
 //   deadline does), and asks again next turn.
 // - A finished plan is used only if the bot is still within kStartToleranceYd of where it was planned from, on the
 //   same map, and the move still goes to within max(kEndMinToleranceYd, 10% of the move) of the planned end.
-//   Otherwise it is dropped and planned in the turn as before (stale). So is a plan that is not done after
-//   kMaxWaitUs (timeout) and one the pool dropped at shutdown (broken).
+//   Otherwise it is dropped and planned in the turn as before (stale). So is a plan older than kMaxWaitUs,
+//   finished or not (timeout: a finished plan the bot comes back to later was made from an old snapshot, e.g. a
+//   hearthstone now on cooldown), and one the pool dropped at shutdown (broken).
 
 #include <atomic>
 #include <cmath>
@@ -25,7 +26,7 @@ namespace asyncplan
 {
     constexpr float kStartToleranceYd = 10.0f;
     constexpr float kEndMinToleranceYd = 5.0f;
-    constexpr uint64_t kMaxWaitUs = 10000000; // 10 s
+    constexpr uint64_t kMaxWaitUs = 3000000; // 3 s: a plan runs in milliseconds; past this it only waited in the queue
 
     inline bool MapEligible(uint32_t mapId)
     {
@@ -77,12 +78,13 @@ namespace asyncplan
         TimedOut,
     };
 
+    // Age first: a plan older than kMaxWaitUs is dropped even when it is done (its snapshot is old).
     inline PollVerdict Poll(bool ready, uint64_t launchedUs, uint64_t nowUs)
     {
-        if (ready)
-            return PollVerdict::Ready;
         if (nowUs > launchedUs && nowUs - launchedUs > kMaxWaitUs)
             return PollVerdict::TimedOut;
+        if (ready)
+            return PollVerdict::Ready;
         return PollVerdict::Pending;
     }
 
@@ -94,7 +96,7 @@ namespace asyncplan
         std::atomic<uint64_t> pendingTurns{0}; // turns a bot stood waiting for its plan
         std::atomic<uint64_t> stale{0};        // finished plans dropped (bot moved, or the move changed)
         std::atomic<uint64_t> refused{0};      // the pool refused the job (queue full): planned in the turn
-        std::atomic<uint64_t> timeout{0};      // not done after kMaxWaitUs: dropped, planned in the turn
+        std::atomic<uint64_t> timeout{0};      // older than kMaxWaitUs (done or not): dropped, planned in the turn
         std::atomic<uint64_t> broken{0};       // the pool dropped the job (shutdown): planned in the turn
         std::atomic<uint64_t> waitTurnsMax{0}; // most turns one installed plan was waited for
         std::atomic<uint64_t> runUsMax{0};     // longest plan on a worker, microseconds

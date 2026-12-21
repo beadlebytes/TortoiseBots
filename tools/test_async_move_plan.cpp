@@ -62,9 +62,12 @@ int main()
     Check(CheckInstall(0, 0, 0, 0, 0, 1000, 0, 0, 0, 20, 0, 0, 0, 2000, 0, 0, 100.0f) == InstallVerdict::StaleStart,
         "start is checked before the end");
 
-    // Poll: ready wins; pending until the wait limit; then timed out.
+    // Poll: age first (a done plan past the limit is old); pending until the wait limit; then timed out.
     Check(Poll(true, 1000, 1000) == PollVerdict::Ready, "poll: ready");
-    Check(Poll(true, 0, kMaxWaitUs * 5) == PollVerdict::Ready, "poll: ready even after the limit");
+    Check(Poll(true, 1000, 1000 + kMaxWaitUs) == PollVerdict::Ready, "poll: ready at the limit");
+    Check(Poll(true, 0, kMaxWaitUs * 5) == PollVerdict::TimedOut, "poll: ready but old is timed out");
+    Check(Poll(true, 1000, 1001 + kMaxWaitUs) == PollVerdict::TimedOut, "poll: ready just past the limit is timed out");
+    Check(Poll(true, 5000, 1000) == PollVerdict::Ready, "poll: clock behind the launch, ready");
     Check(Poll(false, 1000, 1000 + kMaxWaitUs) == PollVerdict::Pending, "poll: pending at the limit");
     Check(Poll(false, 1000, 1001 + kMaxWaitUs) == PollVerdict::TimedOut, "poll: timed out past the limit");
     Check(Poll(false, 5000, 1000) == PollVerdict::Pending, "poll: clock behind the launch is pending");

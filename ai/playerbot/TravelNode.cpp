@@ -2227,6 +2227,7 @@ std::vector<TravelNode*> TravelNodeMap::getNodes(WorldPosition pos, float range,
     return retVec;
 }
 
+// Not from a pool job (AsyncMovePlan): reads the live bot (IsInWorld) with no snapshot check.
 TravelNode* TravelNodeMap::getNode(WorldPosition pos, std::vector<WorldPosition>& ppath, Unit* bot, float range)
 {
     if (bot && !bot->IsInWorld())
@@ -2775,6 +2776,7 @@ bool StartWalkReaches(WorldPosition const& startPos, TravelNode* startNode, Unit
 // whose n walks failed stops before the node search of a start node it has not walked to, and
 // returns the first joined route, the answer it gives when every walk fails. passedAt shows how
 // many passes a budget would have cut.
+// Not from a pool job (AsyncMovePlan): reads the live unit (GetTransport) with no snapshot check.
 TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPosition endPos, Unit* unit,
     bool checkStartWalk, StartWalkStats* startWalkStats, uint32 startWalkBudget)
 {
@@ -3794,7 +3796,8 @@ void TravelNodeMap::manageNodes(Unit* bot, bool mapFull)
         return;
 
     // Move plan step 4 (A/B): how often graph upkeep skips a turn because the graph is busy (a pool plan holds
-    // m_nMapMtx shared). Accept: misses under half of the calls with AsyncMovePlan 1.
+    // m_nMapMtx shared; so does a route search in a bot turn, so misses are not 0 with AsyncMovePlan 0).
+    // Accept: AsyncMovePlan 1 near its AsyncMovePlan 0 baseline, and misses under half of the calls.
     TortoiseBots::GraphCache::Stats& gcStats = TortoiseBots::GraphCache::GetStats();
     gcStats.manageCalls.fetch_add(1, std::memory_order_relaxed);
     bool const gotGraph = m_nMapMtx.try_lock();

@@ -132,7 +132,7 @@ class SnapshotReplacesLiveReadsTest(unittest.TestCase):
 
     def test_route_reads(self):
         self.assertIn("if (!snap && unit && unit->GetTransport())", ROUTE)
-        self.assertEqual(ROUTE.count("snap ? snap->mapId =="), 2)
+        self.assertEqual(ROUTE.count("snap ? snap->mapId =="), 3)  # getRoute x2, StartWalkReaches
         self.assertIn("hearthUseful = snap->hearthUseful;", ROUTE)
 
     def test_cost_accessors(self):
