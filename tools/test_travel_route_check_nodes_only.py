@@ -152,7 +152,7 @@ class StartWalkBudgetTest(unittest.TestCase):
         self.assertEqual(NODE_ROUTE.count("startWalkOk.size() >= startWalkBudget"), 1)
         stop = NODE_ROUTE.index(gate)
         self.assertGreater(stop, NODE_ROUTE.index("auto const known = knownReach.find(startNode);"))
-        self.assertLess(stop, NODE_ROUTE.index("TravelNodeRoute route = getRoute(startNode, endNode"))
+        self.assertLess(stop, NODE_ROUTE.index("route = getRoute(startNode, endNode"))
         branch = NODE_ROUTE[stop:NODE_ROUTE.index("std::unordered_set<TravelNode*> reachedNodes;")]
         for line in ("++startWalkStats->budgetStops;", "budgetStop = true;", "break;"):
             self.assertIn(line, branch, line)

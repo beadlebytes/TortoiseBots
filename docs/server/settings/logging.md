@@ -503,6 +503,10 @@ Size cap of one run trace file in megabytes.
 
 </details>
 
+### Slow turn line (no setting)
+
+`TortoiseBots: slow turn: <bot> map <m> instance <i>: <n> ms, ...` is written for a bot turn of 50 ms or more, at most one a second, and for **every** turn of 150 ms or more. Besides the slowest action and the route end walks it gives `grace=0/1` (1: the turn ran without its deadline after three aborted turns, see `BotTurnDeadlineMs`) and splits the turn's route plans into the direct try, the start walks, the node searches and the end walks. Route plan time beyond those four went to picking nodes and building the path.
+
 ## Log Rotation & Previous-Run Logs
 
 ### Previous-Run Log Retention (packed archives)

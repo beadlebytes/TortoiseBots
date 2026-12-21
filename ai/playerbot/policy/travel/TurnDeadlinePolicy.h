@@ -46,6 +46,7 @@ namespace turndeadline
         uint32_t yieldDepth = 0;   // >0 inside a YieldScope
         uint32_t routeAborts = 0;  // route aborts so far on this thread (never reset; compare before/after)
         uint8_t abortedSites = 0;  // bit per AbortSite this turn
+        bool grace = false;        // this turn is a grace turn (GraceScope; read by the slow turn line)
     };
 
     inline TurnState& Local()
@@ -172,6 +173,21 @@ namespace turndeadline
     private:
         bool m_armed;
     };
+
+    // Marks the thread's current turn as a grace turn while it lives (the slow turn line
+    // says grace=1 for it). Restores the old value, so a nested scope is harmless.
+    class GraceScope
+    {
+    public:
+        explicit GraceScope(bool grace) : m_was(Local().grace) { Local().grace = grace; }
+        ~GraceScope() { Local().grace = m_was; }
+        GraceScope(GraceScope const&) = delete;
+        GraceScope& operator=(GraceScope const&) = delete;
+    private:
+        bool m_was;
+    };
+
+    inline bool GraceNow() { return Local().grace; }
 
     // Pure: a turn after kGraceAfter back-to-back aborts runs without a deadline.
     inline bool GraceTurn(uint8_t abortStreak) { return abortStreak >= kGraceAfter; }

@@ -5116,6 +5116,7 @@ void BotManager::UpdateBots(uint32_t diff)
             bool deadlineAborted = false;
             {
                 ai::turndeadline::TurnScope deadlineTurn(deadlineCapped ? turnStartUs + uint64_t(deadlineMs) * 1000 : 0);
+                ai::turndeadline::GraceScope graceTurn(deadlineMs != 0 && !deadlineCapped); // "grace=1" on a slow turn line
                 static uint16_t turnSlot = 0;
                 ai::turnprof::SectionScope profile(turnSlot, "turn");
                 entry.aiAdapter->Update(elapsed);

@@ -2641,7 +2641,12 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
             }
 
             std::unordered_set<TravelNode*> reachedNodes;
-            TravelNodeRoute route = getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes);
+            TravelNodeRoute route;
+            {
+                ai::slowturn::TurnNote& slowNote = ai::slowturn::Current(); // the slow turn line's split
+                ai::slowturn::PartTimer searchTimer(slowNote.nodeSearches, slowNote.nodeSearchUs);
+                route = getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes);
+            }
 
             // On a transport getRoute returns its first answer whatever the walks say; so does this.
             if (transportEntry)
@@ -2900,7 +2905,12 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
             }
 
             std::unordered_set<TravelNode*> reachedNodes;
-            TravelNodeRoute route = getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes);
+            TravelNodeRoute route;
+            {
+                ai::slowturn::TurnNote& slowNote = ai::slowturn::Current(); // the slow turn line's split
+                ai::slowturn::PartTimer searchTimer(slowNote.nodeSearches, slowNote.nodeSearchUs);
+                route = getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes);
+            }
 
             if (transportEntry)
                 return route;
@@ -3032,6 +3042,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
             }
 
             //Check if the bot can actually walk to this start position.
+            std::uint64_t const startWalkStartUs = ai::slowturn::NowUs(); // the slow turn line's split
             newStartPath = startPath;
 
             bool hasPath = (startNodePosition.cropPathTo(newStartPath, maxStartDistance));
@@ -3108,6 +3119,11 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                     newStartPath = surfaceStart.GetPathTo(surfaceNode, unit);
                     hasPath = surfaceNode.isPathTo(newStartPath, maxStartDistance);
                 }
+            }
+            {
+                ai::slowturn::TurnNote& slowNote = ai::slowturn::Current();
+                ++slowNote.startWalks;
+                slowNote.startWalkUs += ai::slowturn::NowUs() - startWalkStartUs;
             }
 
             if (hasPath)
@@ -3302,6 +3318,7 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
 
 TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition endPos, Unit* unit)
 {
+    ai::slowturn::RoutePlanTimer planTimer; // the slow turn line's "route plans"
     TravelPath movePath;
     std::vector<WorldPosition> beginPath, endPath;
     LastRouteFail().clear();
@@ -3384,6 +3401,8 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
         std::vector<WorldPosition> directPath;
         {
             ai::turnprof::SectionScope profSection(profTrySlots[profBand], profTryNames[profBand]);
+            ai::slowturn::TurnNote& slowNote = ai::slowturn::Current();
+            ai::slowturn::PartTimer directTimer(slowNote.directTries, slowNote.directUs);
             directPath = endPos.GetPathFromPath({ startPos }, unit, 8);
         }
         if (endPos.isPathTo(directPath, sPlayerbotAIConfig.spellDistance))
@@ -3416,6 +3435,8 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
         // this path: the stretch that leads to the first node of a route, and somewhere to walk
         // to when no route is found.
         uint8 const directLegs = profBand == 3 ? 8 : 40;
+        ai::slowturn::TurnNote& slowNote = ai::slowturn::Current();
+        ai::slowturn::PartTimer directTimer(slowNote.directTries, slowNote.directUs);
         beginPath = endPos.GetPathFromPath({ startPos }, unit, directLegs);
     }
 

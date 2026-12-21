@@ -2,6 +2,7 @@
 #include "playerbot/playerbot.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/SlowTurnNote.h"
+#include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include <stdarg.h>
 #include <cstring>
 #include <iomanip>
@@ -297,17 +298,23 @@ struct SlowTurnGuard
         std::uint64_t const us = nowUs - startUs;
         if (us < slowturn::kSlowTurnUs)
             return;
+        // Under kSlowTurnAlwaysUs one line a second at most; at or over it, every turn (move plan step 1).
         static std::atomic<std::uint64_t> lastLineUs{0};
-        if (!slowturn::LineDue(lastLineUs, nowUs))
+        bool const lineDue = us < slowturn::kSlowTurnAlwaysUs && slowturn::LineDue(lastLineUs, nowUs);
+        if (!slowturn::TurnLineWanted(us, lineDue))
             return;
         slowturn::TurnNote const& note = slowturn::Current();
         Player* const bot = ai ? ai->GetBot() : nullptr;
         std::string const action = note.slowAction.empty() ? std::string("none") : note.slowAction;
         sLog.outString("TortoiseBots: slow turn: %s map %u instance %u: %u ms, slowest action %s %u ms, "
-            "end walks %u (%u ms, longest %u ms)",
+            "end walks %u (%u ms, longest %u ms), grace=%u, route plans %u (%u ms): direct %u (%u ms), "
+            "start walks %u (%u ms), node searches %u (%u ms)",
             bot ? bot->GetName() : "-", bot ? bot->GetMapId() : 0u, bot ? bot->GetInstanceId() : 0u,
             uint32(us / 1000), action.c_str(), uint32(note.slowActionUs / 1000), note.endWalks,
-            uint32(note.endWalkUs / 1000), uint32(note.endWalkMaxUs / 1000));
+            uint32(note.endWalkUs / 1000), uint32(note.endWalkMaxUs / 1000),
+            ai::turndeadline::GraceNow() ? 1u : 0u, note.routePlans, uint32(note.routeUs / 1000),
+            note.directTries, uint32(note.directUs / 1000), note.startWalks, uint32(note.startWalkUs / 1000),
+            note.nodeSearches, uint32(note.nodeSearchUs / 1000));
     }
 };
 }

@@ -4,7 +4,7 @@
 // the deadline; true once passed inside a scope; aborts count once per site per
 // turn; the grace turn comes after 3 back-to-back aborts and any clean turn
 // resets the streak; no follow-up after an abort or an overrun; TurnScope ends
-// the turn on Finish or on scope exit.
+// the turn on Finish or on scope exit; GraceScope sets and restores the grace flag.
 //
 // Build and run:
 //   cl /std:c++17 /W4 /EHsc tools/test_turn_deadline.cpp   (or g++ -std=c++17 -Wall -Wextra)
@@ -170,8 +170,30 @@ static void TestTurnScope()
     TakeLine(1);
 }
 
+static void TestGraceScope()
+{
+    // The slow turn line's grace flag: set for the scope, restored after it (nested too).
+    CHECK(!GraceNow());
+    {
+        GraceScope grace(true);
+        CHECK(GraceNow());
+        {
+            GraceScope inner(false);
+            CHECK(!GraceNow());
+        }
+        CHECK(GraceNow());
+    }
+    CHECK(!GraceNow());
+    {
+        GraceScope off(false);
+        CHECK(!GraceNow());
+    }
+    CHECK(!GraceNow());
+}
+
 int main()
 {
+    TestGraceScope();
     TestTurnScope();
     TestMoveAbortFlag();
     TestOffWhenUnset();
