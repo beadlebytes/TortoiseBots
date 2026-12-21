@@ -282,6 +282,8 @@ namespace ai
         TravelNode() {};
         TravelNode(WorldPosition point1, std::string nodeName1 = "Travel Node", bool important1 = false) { nodeName = nodeName1; point = point1; important = important1; }
         TravelNode(TravelNode* baseNode) { nodeName = baseNode->nodeName; point = baseNode->point; important = baseNode->important; }
+        // Drops a pool job's scratch paths from or to this node (a temporary node's address can come back).
+        ~TravelNode();
 
         //Setters
         void setLinked(bool linked1) { linked = linked1; }
@@ -328,24 +330,18 @@ namespace ai
         float fDist(WorldPosition pos) { return point.fDist(pos); }
         float fDist(TravelNode* node) { return point.fDist(*node->getPosition()); }
 
-        TravelNodePath* setPathTo(TravelNode* node, TravelNodePath path = TravelNodePath(), bool isLink = true) { if (this != node) { paths[node] = path; if (isLink) links[node] = &paths[node]; return  &paths[node]; } else return nullptr; }
+        // The cache writers below take GraphCache::WriteLock on an owner thread; a pool job writes its scratch
+        // instead (runtime/GraphCacheLock.h, TravelNode.cpp).
+        TravelNodePath* setPathTo(TravelNode* node, TravelNodePath path = TravelNodePath(), bool isLink = true);
         bool hasPathTo(TravelNode* node) { return paths.find(node) != paths.end(); }
         bool HasPathTo(TravelNode* node) { return hasPathTo(node); }
-        TravelNodePath* getPathTo(TravelNode* node) { return &paths[node]; }
+        TravelNodePath* getPathTo(TravelNode* node) { auto found = paths.find(node); return found != paths.end() ? &found->second : insertPathTo(node); }
         TravelNodePath* GetPathTo(TravelNode* node) { return getPathTo(node); }
         bool hasCompletePathTo(TravelNode* node) { return hasPathTo(node) && getPathTo(node)->getComplete(); }
         bool HasCompletePathTo(TravelNode* node) { return hasCompletePathTo(node); }
         TravelNodePath* buildPath(TravelNode* endNode, Unit* bot, bool postProcess = false);
 
-        void setLinkTo(TravelNode* node, float distance = 0.1f) {
-            if (this != node)
-            {
-                if (!hasPathTo(node))
-                    setPathTo(node, TravelNodePath(distance));
-                else
-                    links[node] = &paths[node];
-            }
-        }
+        void setLinkTo(TravelNode* node, float distance = 0.1f);
 
         bool hasLinkTo(TravelNode* node) { return links.find(node) != links.end(); }
         bool HasLinkTo(TravelNode* node) { return hasLinkTo(node); }
@@ -367,13 +363,20 @@ namespace ai
         std::vector<TravelNode*> GetNodeMap(bool importantOnly = false, std::vector<TravelNode*> ignoreNodes = {}, bool mapOnly = false) { return getNodeMap(importantOnly, ignoreNodes, mapOnly); }
 
         //Checks if it is even possible to route to this node.
-        bool hasRouteTo(TravelNode* node, bool mapOnly = false) { if (routes.empty()) for (auto mNode : getNodeMap(false, {}, mapOnly)) routes[mNode] = true; return routes.find(node) != routes.end(); };
-        uint32 getRouteSize(bool mapOnly = false) { if (routes.empty()) for (auto mNode : getNodeMap(false, {}, mapOnly)) routes[mNode] = true; return routes.size(); }
+        bool hasRouteTo(TravelNode* node, bool mapOnly = false);
+        uint32 getRouteSize(bool mapOnly = false);
         uint32 GetRouteSize(bool mapOnly = false) { return getRouteSize(mapOnly); }
-        void clearRoutes() { routes.clear(); }
+        void clearRoutes();
 
         void print(bool printFailed = true);
     protected:
+        // The unlocked store (setPathTo before the cache lock): a node's own setup (PortalNode) and the locked writers.
+        TravelNodePath* setPathToRaw(TravelNode* node, TravelNodePath const& path, bool isLink = true) { if (this != node) { paths[node] = path; if (isLink) links[node] = &paths[node]; return  &paths[node]; } else return nullptr; }
+        // getPathTo with no path yet: the inserted entry (owner, locked) or the pool job's scratch one.
+        TravelNodePath* insertPathTo(TravelNode* node);
+        // buildPath in a pool job: the shared path if complete, else one built into the job's scratch.
+        TravelNodePath* buildPathScratch(TravelNode* endNode, Unit* bot);
+        void fillRoutes(bool mapOnly);
         //Logical name of the node
         std::string nodeName;
         //WorldPosition of the node.
@@ -411,7 +414,7 @@ namespace ai
             paths.clear();
             links.clear();
             TravelNodePath path(0.1f, 0.1f, (uint8)TravelNodePathType::teleportSpell, portalSpell, true);
-            setPathTo(endNode, path);
+            setPathToRaw(endNode, path); // a route search's own node (getRoute): no other thread sees it
         };
     };
 

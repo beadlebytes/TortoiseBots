@@ -676,6 +676,18 @@ It times the whole turn of a bot, so the sum over copies compares with `turnLoop
 
 Summarise a log with `python tools/botprof_summary.py <log> --from-min 10 --to-min 15`. The profile costs about 1% of a turn while on and one branch per call while off.
 
+With the profile on, one `BOTPROF graphcache` line per window shows the travel-graph cache lock (the walks between travel nodes, their links and the node routes, shared by all map threads). A walk or link is written on a map thread under a short lock. A move plan that runs on the think pool never writes them: it reads under a hold and keeps its own walks in a scratch that only it sees, which is emptied for the next plan. All counts are for the window:
+
+- `writes`: walks and links written to the shared cache.
+- `contended`, `waitUs`, `waitMaxUs`: writes that had to wait for a hold or another write, their total and longest wait. The longest wait should stay under 1,000 µs; a pool hold makes way at least every 64 node steps and around each navmesh walk.
+- `poolRefused`: shared writes a pool plan asked for and kept in its scratch instead.
+- `scratchPaths`: walks a pool plan built into its scratch.
+- `holds`, `holdMaxUs`: read holds taken and the longest one.
+- `breathes`: times a hold made way because a write was waiting.
+- `routeFills`, `routeContended`, `routeWaitMaxUs`: node route lists filled, fills or reads that waited, and the longest wait.
+
+While `AiPlayerbot.AsyncMovePlan` is `0` no plan runs on the pool, so `poolRefused`, `scratchPaths`, `holds`, `holdMaxUs` and `breathes` stay 0 and `contended` should too.
+
 **Tuning Guidance:**
 - To compare two runs over the same minutes after start, summarise their logs with `python tools/botperf_summary.py <log> --baseline <other log> --from-min 10 --to-min 15`.
 - `budgetHit = 1` with a low `passUs` indicates the budget throttle is operating normally.

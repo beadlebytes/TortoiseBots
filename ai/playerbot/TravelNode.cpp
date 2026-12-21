@@ -40,6 +40,7 @@
 #include "strategy/values/HazardsValue.h"
 #include "Timer.h"
 #include "runtime/T5Audit.h"
+#include "runtime/GraphCacheLock.h"
 #include <chrono>
 
 namespace
@@ -684,27 +685,36 @@ bool TravelNode::isAreaTriggerTarget(uint32 areaTriggerId)
     return false;
 }
 
-//Creates or appends the path from one node to another. Returns if the path.
-TravelNodePath* TravelNode::buildPath(TravelNode* endNode, Unit* bot, bool postProcess)
+namespace
 {
-    if (getMapId() != endNode->GetMapId())
-        return nullptr;
+// Move plan on the think pool (runtime/GraphCacheLock.h): the paths a pool job builds, keyed (from, to). Cleared when
+// the thread's generation moves on (a new job or a new read hold); a freed node's entries go in ~TravelNode.
+struct ScratchStore
+{
+    uint32_t generation = 0;
+    std::map<std::pair<TravelNode*, TravelNode*>, TravelNodePath> paths; // std::map: element pointers stay put
+};
+ScratchStore& Scratch()
+{
+    thread_local ScratchStore store; // T4: thread-local
+    if (store.generation != TortoiseBots::GraphCache::PoolGeneration())
+    {
+        store.paths.clear();
+        store.generation = TortoiseBots::GraphCache::PoolGeneration();
+    }
+    return store;
+}
+TravelNodePath* ScratchFind(TravelNode* from, TravelNode* to)
+{
+    ScratchStore& store = Scratch();
+    auto found = store.paths.find({ from, to });
+    return found != store.paths.end() ? &found->second : nullptr;
+}
 
-    TravelNodePath* returnNodePath;
-
-    returnNodePath = getPathTo(endNode);
-
-    if (returnNodePath->getComplete())
-        return returnNodePath;
-
-    // T5-W W1 (W0 row 11): from here the path is written, and getPathTo above may have inserted it (paths[] is a map).
-    // W2: a route search holds the phase lock in the phase (RouteSearchScope); any other caller is reported.
-    if (!t_routeSearch)
-        T5_GUARD("TravelNode::buildPath write");
-
-    std::vector<WorldPosition> path = returnNodePath->GetPath();
-
-    WorldPosition startPos = *getPosition();
+// buildPath's forward leg (unchanged from the old body): extends path towards endNode and says if it gets there.
+bool BuildForwardPath(TravelNode* from, TravelNode* endNode, Unit* bot, std::vector<WorldPosition>& path)
+{
+    WorldPosition startPos = *from->getPosition();
     WorldPosition endPos = *endNode->getPosition();
 
     if (path.empty())
@@ -714,7 +724,7 @@ TravelNodePath* TravelNode::buildPath(TravelNode* endNode, Unit* bot, bool postP
     bool canPath = endPos.isPathTo(path);
 
     //Cheat a little for walk -> portal/transport.
-    if (!canPath && !isTransport() && !getAreaTriggerId() && (endNode->GetAreaTriggerId() || endNode->IsTransport()))
+    if (!canPath && !from->isTransport() && !from->getAreaTriggerId() && (endNode->GetAreaTriggerId() || endNode->IsTransport()))
     {
         if (endPos.isPathTo(path, 20.0f))
         {
@@ -725,7 +735,7 @@ TravelNodePath* TravelNode::buildPath(TravelNode* endNode, Unit* bot, bool postP
         }
     }
 
-    if (canPath && path.size() == 2 && this->getDistance(endNode) > 5.0f) //Very small path probably bad pathfinder or flying. Stop using it.
+    if (canPath && path.size() == 2 && from->getDistance(endNode) > 5.0f) //Very small path probably bad pathfinder or flying. Stop using it.
         canPath = false;
 
     if (canPath && path.size() > 2) //Do not allow the path to slope too much at the end (pathfinder cheating)
@@ -751,8 +761,161 @@ TravelNodePath* TravelNode::buildPath(TravelNode* endNode, Unit* bot, bool postP
         }
     }
 
-    returnNodePath->setPath(path);
-    returnNodePath->setComplete(canPath);
+    return canPath;
+}
+
+// buildPath's fallback when the forward leg fails (unchanged): the reverse path, whole or nearly touching.
+bool MergeBackPath(std::vector<WorldPosition>& path, TravelNodePath* backNodePath)
+{
+    std::vector<WorldPosition> backPath = backNodePath->GetPath();
+
+    if (backPath.empty())
+        return false;
+
+    if (backNodePath->getComplete()) //Reverse works so use that.
+    {
+        std::reverse(backPath.begin(), backPath.end());
+        path = backPath;
+        return true;
+    }
+
+    if (path.back().distance(backPath.back()) < 5.0f) //Both paths are nearly touching. Make a jump.
+    {
+        std::reverse(backPath.begin(), backPath.end());
+        path.insert(path.end(), backPath.begin(), backPath.end());
+        return true;
+    }
+
+    return false;
+}
+}
+
+TravelNode::~TravelNode()
+{
+    // A temporary node (getRoute's "Bot Pos", a portal node) dies inside the job's hold; its address can come back.
+    if (!TortoiseBots::GraphCache::InPool())
+        return;
+    auto& scratch = Scratch().paths;
+    for (auto it = scratch.begin(); it != scratch.end();)
+    {
+        if (it->first.first == this || it->first.second == this)
+            it = scratch.erase(it);
+        else
+            ++it;
+    }
+}
+
+TravelNodePath* TravelNode::insertPathTo(TravelNode* node)
+{
+    // The old getPathTo inserted an empty path (paths[node]). A pool job inserts into its scratch instead.
+    if (TortoiseBots::GraphCache::InPool())
+        return &Scratch().paths[{ this, node }];
+    TortoiseBots::GraphCache::WriteLock cacheWrite;
+    return &paths[node];
+}
+
+TravelNodePath* TravelNode::setPathTo(TravelNode* node, TravelNodePath path, bool isLink)
+{
+    if (this == node)
+        return nullptr;
+    if (TortoiseBots::GraphCache::InPool())
+    {
+        // Not a shared write: the job keeps it (no link: links are shared only).
+        TortoiseBots::GraphCache::GetStats().poolRefused.fetch_add(1, std::memory_order_relaxed);
+        TravelNodePath& mine = Scratch().paths[{ this, node }];
+        mine = path;
+        return &mine;
+    }
+    TortoiseBots::GraphCache::WriteLock cacheWrite;
+    return setPathToRaw(node, path, isLink);
+}
+
+void TravelNode::setLinkTo(TravelNode* node, float distance)
+{
+    if (this == node)
+        return;
+    if (TortoiseBots::GraphCache::InPool())
+    {
+        TortoiseBots::GraphCache::GetStats().poolRefused.fetch_add(1, std::memory_order_relaxed);
+        return;
+    }
+    TortoiseBots::GraphCache::WriteLock cacheWrite;
+    auto found = paths.find(node);
+    if (found == paths.end())
+        setPathToRaw(node, TravelNodePath(distance));
+    else
+        links[node] = &found->second;
+}
+
+void TravelNode::fillRoutes(bool mapOnly)
+{
+    {
+        TortoiseBots::GraphCache::RoutesLock routesRead(false);
+        if (!routes.empty())
+            return;
+    }
+    // The walk first (it reads links, and may breathe), then the inserts under the leaf lock.
+    std::vector<TravelNode*> nodeMap = getNodeMap(false, {}, mapOnly);
+    TortoiseBots::GraphCache::RoutesLock routesWrite(true);
+    if (!routes.empty())
+        return; // another thread filled it meanwhile
+    for (auto mNode : nodeMap)
+        routes[mNode] = true;
+    TortoiseBots::GraphCache::GetStats().routeFills.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool TravelNode::hasRouteTo(TravelNode* node, bool mapOnly)
+{
+    fillRoutes(mapOnly);
+    TortoiseBots::GraphCache::RoutesLock routesRead(false);
+    return routes.find(node) != routes.end();
+}
+
+uint32 TravelNode::getRouteSize(bool mapOnly)
+{
+    fillRoutes(mapOnly);
+    TortoiseBots::GraphCache::RoutesLock routesRead(false);
+    return routes.size();
+}
+
+void TravelNode::clearRoutes()
+{
+    TortoiseBots::GraphCache::RoutesLock routesWrite(true);
+    routes.clear();
+}
+
+//Creates or appends the path from one node to another. Returns if the path.
+TravelNodePath* TravelNode::buildPath(TravelNode* endNode, Unit* bot, bool postProcess)
+{
+    if (getMapId() != endNode->GetMapId())
+        return nullptr;
+
+    // A pool job never writes the shared paths (runtime/GraphCacheLock.h).
+    if (TortoiseBots::GraphCache::InPool())
+        return buildPathScratch(endNode, bot);
+
+    TravelNodePath* returnNodePath;
+
+    returnNodePath = getPathTo(endNode);
+
+    if (returnNodePath->getComplete())
+        return returnNodePath;
+
+    // T5-W W1 (W0 row 11): from here the path is written, and getPathTo above may have inserted it (paths[] is a map).
+    // W2: a route search holds the phase lock in the phase (RouteSearchScope); any other caller is reported.
+    if (!t_routeSearch)
+        T5_GUARD("TravelNode::buildPath write");
+
+    // The navmesh calls run unlocked; each store takes the cache lock for the store only. The entry's address is
+    // stable (unordered_map elements do not move), and only owner threads write it.
+    std::vector<WorldPosition> path = returnNodePath->GetPath();
+    bool canPath = BuildForwardPath(this, endNode, bot, path);
+
+    {
+        TortoiseBots::GraphCache::WriteLock cacheWrite;
+        returnNodePath->setPath(path);
+        returnNodePath->setComplete(canPath);
+    }
 
     TravelNodePath* backNodePath; //Get/Build the reverse path.
 
@@ -762,41 +925,71 @@ TravelNodePath* TravelNode::buildPath(TravelNode* endNode, Unit* bot, bool postP
         backNodePath = endNode->GetPathTo(this);
 
     if (!canPath)
+        canPath = MergeBackPath(path, backNodePath);
+
     {
-        std::vector<WorldPosition> backPath = backNodePath->GetPath();
-
-        if (backPath.size())
-        {
-            if (backNodePath->getComplete()) //Reverse works so use that.
-            {
-                //MANGOS_ASSERT(startPos.isPathTo(backPath));
-                std::reverse(backPath.begin(), backPath.end());
-                path = backPath;
-                canPath = backNodePath->getComplete();
-            }
-            else  if (path.back().distance(backPath.back()) < 5.0f) //Both paths are nearly touching. Make a jump.
-            {
-                std::reverse(backPath.begin(), backPath.end());
-                path.insert(path.end(), backPath.begin(), backPath.end());
-                canPath = true;
-            }
-        }
+        TortoiseBots::GraphCache::WriteLock cacheWrite;
+        returnNodePath->setPath(path);
+        returnNodePath->setComplete(canPath);
     }
-
-    returnNodePath->setPath(path);
-    returnNodePath->setComplete(canPath);
 
     if (canPath && !hasLinkTo(endNode))
         setLinkTo(endNode);
 
     if (!returnNodePath->GetCalculated())
     {
-        returnNodePath->calculateCost(!postProcess);
+        // The cost walk reads only the path itself: run it on a copy, store the result.
+        TravelNodePath costed = *returnNodePath;
+        costed.calculateCost(!postProcess);
+        TortoiseBots::GraphCache::WriteLock cacheWrite;
+        *returnNodePath = costed;
     }
 
     return returnNodePath;
 }
 
+TravelNodePath* TravelNode::buildPathScratch(TravelNode* endNode, Unit* bot)
+{
+    // The shared path when it is done: the common case, a read.
+    auto shared = paths.find(endNode);
+    if (shared != paths.end() && shared->second.getComplete())
+        return &shared->second;
+
+    TravelNodePath* mine = ScratchFind(this, endNode);
+    if (mine && mine->getComplete())
+        return mine;
+    if (!mine)
+    {
+        // Made before any navmesh call (a Pause lets writers in): the reverse leg below finds it and stops there.
+        mine = &Scratch().paths[{ this, endNode }];
+        if (shared != paths.end())
+            *mine = shared->second; // copied now: the shared entry may change during a pause
+    }
+
+    std::vector<WorldPosition> path = mine->GetPath();
+    bool canPath = BuildForwardPath(this, endNode, bot, path);
+    mine->setPath(path);
+    mine->setComplete(canPath);
+
+    TravelNodePath* backNodePath = ScratchFind(endNode, this);
+    if (!backNodePath)
+    {
+        auto back = endNode->paths.find(this);
+        if (back == endNode->paths.end())
+            backNodePath = endNode->buildPath(this, bot);
+        else
+            backNodePath = &back->second;
+    }
+
+    if (!canPath)
+        canPath = MergeBackPath(path, backNodePath);
+    mine->setPath(path);
+    mine->setComplete(canPath);
+
+    // No link and no cost: both are shared writes, left to the owner threads' searches.
+    TortoiseBots::GraphCache::GetStats().scratchPaths.fetch_add(1, std::memory_order_relaxed);
+    return mine;
+}
 
 //Generic routine to remove references to nodes.
 void TravelNode::removeLinkTo(TravelNode* node, bool removePaths) {
@@ -833,6 +1026,7 @@ std::vector<TravelNode*> TravelNode::getNodeMap(bool importantOnly, std::vector<
 
     while (i < openList.size())
     {
+        TortoiseBots::GraphCache::Breathe(); // no graph iterator is live here
         TravelNode* currentNode = openList[i];
 
         i++;
@@ -2265,6 +2459,7 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
 
     while (!open.empty())
     {
+        TortoiseBots::GraphCache::Breathe(); // no graph iterator is live here (runtime/GraphCacheLock.h)
         std::pop_heap(open.begin(), open.end(), openLess); // pop the entry with minimal f
         float const poppedF = open.back().first;
         currentNode = open.back().second;
@@ -3377,6 +3572,7 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
         T4_SERIAL(); // T5-W W2: in the parallel phase, one route search at a time (RouteSearchScope)
         RouteSearchScope routeSearch;
         std::shared_lock<std::shared_timed_mutex> lock(sTravelNodeMap.m_nMapMtx);
+        TortoiseBots::GraphCache::ReadHold cacheHold; // a pool job reads the caches under it (off the pool: nothing)
         TravelNodeRoute route = sTravelNodeMap.GetRoute(startPos, endPos, beginPath, endPath, unit);
         static uint16_t profFarSlots[2] = { 0, 0 };
         {
@@ -3467,6 +3663,7 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
     T4_SERIAL(); // T5-W W2: in the parallel phase, one route search at a time (RouteSearchScope)
     RouteSearchScope routeSearch;
     std::shared_lock<std::shared_timed_mutex> lock(sTravelNodeMap.m_nMapMtx);
+    TortoiseBots::GraphCache::ReadHold cacheHold; // a pool job reads the caches under it (off the pool: nothing)
 
     // GetRoute reuses beginPath for the leg to the first node; keep the direct navmesh
     // path so a failed route falls back to it instead of an empty path.

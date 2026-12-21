@@ -31,6 +31,7 @@
 #include "../ai/playerbot/TurnProfile.h"
 #include "WorldTurnPerf.h"
 #include "T5Audit.h"
+#include "GraphCacheLock.h"
 #include "Maps/MoveMap.h"
 #include "WorldBalance.h"
 #include "NearPerf.h"
@@ -7361,6 +7362,27 @@ void BotManager::UpdateBots(uint32_t diff)
                     line.kind, static_cast<unsigned long long>(line.calls),
                     static_cast<unsigned long long>(line.selfUs), static_cast<unsigned long long>(line.inclusiveUs),
                     static_cast<unsigned long long>(line.maxUs), line.name.c_str());
+            // The travel graph's cache lock (runtime/GraphCacheLock.h): owner writes and their waits, pool holds.
+            {
+                GraphCache::Stats& gc = GraphCache::GetStats();
+                auto take = [](std::atomic<std::uint64_t>& slot)
+                { return static_cast<unsigned long long>(slot.exchange(0, std::memory_order_relaxed)); };
+                unsigned long long const gcWrites = take(gc.writes);
+                unsigned long long const gcContended = take(gc.contended);
+                unsigned long long const gcWaitUs = take(gc.waitUs);
+                unsigned long long const gcWaitMaxUs = take(gc.waitMaxUs);
+                unsigned long long const gcPoolRefused = take(gc.poolRefused);
+                unsigned long long const gcScratchPaths = take(gc.scratchPaths);
+                unsigned long long const gcHolds = take(gc.holds);
+                unsigned long long const gcHoldMaxUs = take(gc.holdMaxUs);
+                unsigned long long const gcBreathes = take(gc.breathes);
+                unsigned long long const gcRouteFills = take(gc.routeFills);
+                unsigned long long const gcRouteContended = take(gc.routeContended);
+                unsigned long long const gcRouteWaitMaxUs = take(gc.routeWaitMaxUs);
+                TB_LOG_BASIC("TortoiseBots: BOTPROF graphcache writes=%llu contended=%llu waitUs=%llu waitMaxUs=%llu poolRefused=%llu scratchPaths=%llu holds=%llu holdMaxUs=%llu breathes=%llu routeFills=%llu routeContended=%llu routeWaitMaxUs=%llu",
+                    gcWrites, gcContended, gcWaitUs, gcWaitMaxUs, gcPoolRefused, gcScratchPaths, gcHolds, gcHoldMaxUs,
+                    gcBreathes, gcRouteFills, gcRouteContended, gcRouteWaitMaxUs);
+            }
             // BOTINST: one line per dungeon copy with pool bots in it. What its
             // bots' turns cost in the window, and per pass (usPerPass: the
             // share of one world tick this group's AI takes).

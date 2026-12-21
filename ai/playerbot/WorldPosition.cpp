@@ -1,6 +1,7 @@
 #include "WorldPosition.h"
 #include "runtime/T4ParallelAudit.h"
 #include "runtime/T5Audit.h"
+#include "runtime/GraphCacheLock.h"
 #include "GuidPosition.h"
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/TravelMgr.h"
@@ -1892,6 +1893,8 @@ void WorldPosition::ExcludeSteepSlopes(PathFinder& pathfinder) { pathfinder.Excl
 
 std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& startPos, std::unique_ptr<PathFinder>& pathfinder, const Unit* bot, bool forceNormalPath) const
 {
+    // A pool job's graph read hold is dropped around the navmesh (runtime/GraphCacheLock.h); off the pool: nothing.
+    TortoiseBots::GraphCache::Pause cachePause;
     std::hash<std::thread::id> hasher;
     uint32 instanceId;
     if (sTravelNodeMap.gethasToGen())
@@ -2213,6 +2216,7 @@ void WorldPosition::LiftSeaFloorRouteFor(std::vector<WorldPosition>& route, Worl
 
 std::vector<WorldPosition> WorldPosition::getPathFromPath(const std::vector<WorldPosition>& startPath, const Unit* bot, uint8 maxAttempt) const
 {
+    TortoiseBots::GraphCache::Pause cachePause; // the whole leg walk (the steps inside nest: nothing)
     tWaterCostFallbackLogged = false; // one WaterCostFallback row per route
     //We start at the end of the last path.
     WorldPosition currentPos = startPath.back();
