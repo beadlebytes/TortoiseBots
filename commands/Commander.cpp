@@ -74,6 +74,7 @@
 #include "../runtime/BossWindowSignal.h"
 #include "../runtime/ReadyCheckPolicy.h"
 #include "../runtime/DungeonRunPolicy.h"
+#include "../runtime/DungeonChasePolicy.h"
 #include "../runtime/RegroupForceReturnPolicy.h"
 #include "../runtime/LosPullOutcome.h"
 #include "../runtime/MemberParticipationPolicy.h"
@@ -597,6 +598,9 @@ static uint64 RemoteCostNowUs()
 }
 
 bool s_runIssuing = false;    // the run leader is sending an order now (it does not pause itself)
+// H5 (NoteDungeonChase): the same, per thread, for the chase line's reason. The bot's attack runs inside
+// IssueRunOrder on this thread; a bot turn on another thread never sees it set.
+static thread_local bool t_chaseRunOrder = false;
 // The run leader's line-of-sight corner for the order being sent (DungeonRun::LosAnchorFor): the pull of that unit
 // returns to it (CommanderContext). Set only around IssueRunOrder of the run's own order.
 struct RunLosAnchor
@@ -7464,9 +7468,11 @@ bool IssueRunOrder(Player* commander, std::string const& text, std::string& answ
     s_runOrderCapture = RunOrderCapture();
     s_runOrderCapture.active = true;
     s_runIssuing = true;
+    t_chaseRunOrder = true;
     s_runGather = gather;
     HandleCommanderOrder(handler.get(), text.c_str());
     s_runIssuing = false;
+    t_chaseRunOrder = false;
     s_runGather = false;
     RunOrderCapture const got = s_runOrderCapture;
     s_runOrderCapture = RunOrderCapture();
@@ -19903,6 +19909,122 @@ bool IsRunKillFirst(Player* bot, uint32_t entry)
 {
     TortoiseBots::DungeonRun::Run const* run = RunningRunOf(bot);
     return run && run->plan && run->plan->KillFirstRank(entry) >= 0;
+}
+
+// AiPlayerbot.DungeonChaseLog (default 0; H5, log only): the "chase:" line (runtime/DungeonChasePolicy.h).
+static bool DungeonChaseLogOn()
+{
+    static uint32 readAt = 0;
+    static bool on = false;
+    return RunConfSwitchOn("DungeonChaseLog", readAt, on);
+}
+
+// The bots' targets already told (once per bot per target): bot raw guid -> target raw guids, a bot's set dropped
+// when it passes kChaseKeep.
+constexpr std::size_t kChaseKeep = 64;
+static std::mutex s_chaseMutex;
+static std::unordered_map<uint64, std::unordered_set<uint64>>& ChaseTold()
+{
+    // T4: locked (s_chaseMutex): bot turns of the parallel phase write it
+    static std::unordered_map<uint64, std::unordered_set<uint64>> told;
+    return told;
+}
+
+void NoteDungeonChase(Player* bot, Unit* target, char const* action)
+{
+    if (!bot || !target || !DungeonChaseLogOn())
+        return;
+    Map* map = bot->FindMap();
+    if (!map || !map->IsDungeon() || !SameMapNoAssert(bot, target))
+        return;
+    namespace DC = TortoiseBots::DungeonChase;
+    Group* group = bot->GetGroup();
+    Unit* victim = target->GetVictim();
+    Player* victimPlayer = victim ? victim->GetCharmerOrOwnerPlayerOrPlayerItself() : nullptr;
+    bool const victimIsBot = victim == bot;
+    bool const victimInGroup = victimPlayer && (victimPlayer == bot ||
+        (group && group->IsMember(victimPlayer->GetObjectGuid())));
+
+    // The leader: the run's (its lead bot; the player in a player-led run), else the group's.
+    DungeonRunSlot const* slot = RunSlotOf(bot, true);
+    Player* leader = nullptr;
+    std::string led = "plain";
+    if (slot && group)
+    {
+        led = slot->playerLed.on ? "player" : "run";
+        uint64 const commanderRaw = TortoiseBots::DungeonRun::RunOfGroup(RunGroups(), group->GetId());
+        RemoteCommander::Binding const* binding = CommanderBindings().FindByCommander(commanderRaw);
+        leader = slot->playerLed.on ? FindCharacter(commanderRaw) : (binding ? FindCharacter(binding->leadGuid) : nullptr);
+    }
+    else if (group)
+    {
+        leader = FindCharacter(group->GetLeaderGuid().GetRawValue());
+        for (Group::MemberSlot const& member : group->GetMemberSlots())
+            if (!BotManager::Instance().IsBot(member.guid))
+                led = "player";
+    }
+    if (leader && !SameMapNoAssert(leader, bot))
+        leader = nullptr;
+    Unit const* from = leader ? static_cast<Unit const*>(leader) : bot;
+
+    float const tx = target->GetPositionX(), ty = target->GetPositionY(), tz = target->GetPositionZ();
+    auto yd = [&](float x, float y, float z)
+    { return std::sqrt((tx - x) * (tx - x) + (ty - y) * (ty - y) + (tz - z) * (tz - z)); };
+    DC::Line line;
+    line.leaderYd = yd(from->GetPositionX(), from->GetPositionY(), from->GetPositionZ());
+    line.dz = tz - from->GetPositionZ();
+    TortoiseBots::DungeonRun::Run const* run = slot ? &slot->run : nullptr;
+    if (run && run->anchorKnown)
+        line.anchorYd = yd(run->anchorX, run->anchorY, run->anchorZ);
+    if (!DC::ShouldFire(line.leaderYd, line.anchorYd, line.dz, victimIsBot || victimInGroup))
+        return;
+    {
+        std::lock_guard<std::mutex> lock(s_chaseMutex);
+        std::unordered_set<uint64>& told = ChaseTold()[bot->GetObjectGuid().GetRawValue()];
+        if (told.size() >= kChaseKeep)
+            told.clear();
+        if (!told.insert(target->GetObjectGuid().GetRawValue()).second)
+            return;
+    }
+
+    if (run && run->plan)
+    {
+        std::vector<DC::Step> steps;
+        steps.reserve(run->plan->steps.size());
+        for (std::size_t i = 0; i < run->plan->steps.size(); ++i)
+        {
+            ai::PlanStep const& p = run->plan->steps[i];
+            DC::Step s;
+            s.fight = p.kind == ai::PlanStepKind::Pull || p.kind == ai::PlanStepKind::Boss;
+            s.x = p.x;
+            s.y = p.y;
+            s.z = p.z;
+            s.radius = p.radius;
+            s.cleared = slot->playerLed.on ? slot->playerLed.done.count(i) > 0 : i < run->step;
+            steps.push_back(s);
+        }
+        line.packCleared = DC::PackCleared(steps, tx, ty, tz);
+    }
+    PathFinder path(bot);
+    path.calculate(tx, ty, tz, false);
+    if (!(path.getPathType() & PATHFIND_NOPATH))
+        line.pathYd = path.Length();
+
+    std::string const actionName = action ? action : "";
+    bool const forwardStep = run && run->forwardPulledStep == run->step;
+    line.reason = DC::Classify(actionName, t_chaseRunOrder, forwardStep, victimIsBot, victimInGroup);
+    line.action = actionName;
+    line.bot = bot->GetName();
+    line.role = PlayerbotAI::IsTank(bot) ? "tank" : PlayerbotAI::IsHeal(bot) ? "heal" : "dps";
+    line.hire = HireLifecycle::Instance().IsHired(bot->GetObjectGuid());
+    line.led = led;
+    line.entry = target->GetEntry();
+    line.guidLow = target->GetObjectGuid().GetCounter();
+    if (victim)
+        line.tgtCombat = victim->GetName();
+    else if (target->IsInCombat())
+        line.tgtCombat = "combat";
+    TB_LOG_BASIC("TortoiseBots: %s", DC::Format(line).c_str());
 }
 
 // The groups server-owned runs released (RunGroupKeep): group id -> release time (WorldTimer ms).

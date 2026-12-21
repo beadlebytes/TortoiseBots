@@ -16,6 +16,7 @@
 
 class Player;
 class PlayerbotAI;
+class Unit;
 
 namespace TortoiseBots {
 namespace BotCommands {
@@ -36,6 +37,10 @@ bool KeepsRunGroup(Player* bot);
 bool IsInRunningDungeonRun(Player* bot);
 // The running run of the bot's party lists this creature entry kill_first.
 bool IsRunKillFirst(Player* bot, uint32_t entry);
+// H5 (AiPlayerbot.DungeonChaseLog, default 0, log only): AttackAction::Attack calls it when the bot's current target
+// changes; in a dungeon, a far, other-floor or new-aggro target gets one "chase:" line per bot and target
+// (runtime/DungeonChasePolicy.h). action: the calling action's name. Reads the bot's run as RunSlotOf does.
+void NoteDungeonChase(Player* bot, Unit* target, char const* action);
 // The area triggers the bot's running or paused run has armed (null = none): a
 // move / move_direct step's `entry` the run has reached, until it fired once for
 // the run. They fire for the bot like listed ones (BotAreaTriggers.cpp). One

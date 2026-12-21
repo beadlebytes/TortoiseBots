@@ -2986,6 +2986,16 @@ AiPlayerbot.DungeonRunLosPull = 0
 # top 3 sources. Read at load. 0 - off (Default)
 # AiPlayerbot.DeathRecap = 0
 
+# Dungeon chase line (H5, log only): when a bot inside a dungeon picks a new attack
+# target that is far from its leader or the run's anchor (more than 25 yd, or 8 yd up
+# or down) or while the group is not fighting, one "chase: bot=.. role=.. hire=0/1
+# led=player|run|plain target=entry/guid packcleared=1|0|none d_leader= d_anchor= dz=
+# path= tgtcombat= reason=.." line. Reasons: skull/RTI, plan pull, fight forward,
+# master's target, own attacker, group-assist, other (with the action name). At most
+# one line per bot and target. Changes no decision. Read every 10 s, so a
+# .reload config takes. 0 - off (Default)  1 - on
+# AiPlayerbot.DungeonChaseLog = 0
+
 # The run leader's pull plan in party chat. Before each pullback the run sends,
 # the bot that pulls says the plan in one line: who pulls and how, whether the
 # party waits round a line-of-sight corner, the crowd control already marked on

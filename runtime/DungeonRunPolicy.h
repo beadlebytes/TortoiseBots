@@ -3216,6 +3216,9 @@ struct Run
     // pull went out): the next tick may pull the next pack from where the tank stands (FightForwardTick).
     bool fightForwardDue = false;
     std::size_t fightForwardWanted = static_cast<std::size_t>(-1); // the pull step whose way the glue reads next tick
+    // The step the last fight-forward pull jumped to (FightForwardTick): read only by the H5 chase line
+    // (AiPlayerbot.DungeonChaseLog) to tell "fight forward" from "plan pull". No rule reads it.
+    std::size_t forwardPulledStep = static_cast<std::size_t>(-1);
     std::size_t shortcutWanted = static_cast<std::size_t>(-1);     // the replay point whose path the glue reads next tick
     std::size_t shortcutFrom = static_cast<std::size_t>(-1);       // ... and the point reached before it
     bool bigPackDue = false;  // a big pack seen with the estimate off: rested to the full lines first (BigPackRest)
@@ -23644,6 +23647,7 @@ inline bool FightForwardTick(Run& r, const Facts& f)
     r.anchorX = f.leadX;
     r.anchorY = f.leadY;
     r.anchorZ = f.leadZ;
+    r.forwardPulledStep = target;
     r.note = "fight forward: the pack of step " + std::to_string(target + 1) + " is " + Num(yd) +
         " yd from the tank: pulled from here (" +
         (target - first == 1 ? "step " + std::to_string(first + 1) : "steps " + std::to_string(first + 1) + "-" +

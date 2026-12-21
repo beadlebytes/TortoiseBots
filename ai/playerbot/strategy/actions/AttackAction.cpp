@@ -20,6 +20,7 @@
 #include "GenericActions.h"
 #include "../../../../runtime/AttackOrderPolicy.h"
 #include "../../../../runtime/PetEngagePolicy.h"
+#include "../../../../runtime/CommandedGroupQuery.h" // NoteDungeonChase (H5)
 
 using namespace ai;
 
@@ -318,6 +319,8 @@ bool AttackAction::Attack(Player* requester, Unit* target, float maxDistance, bo
         }
 
         SET_AI_VALUE(Unit*, "current target", target);
+        if (oldTarget != target)
+            TortoiseBots::BotCommands::NoteDungeonChase(bot, target, getName().c_str());
         AI_VALUE(LootObjectStack*, "available loot")->Add(guid);
 
         Pet* pet = bot->GetPet();

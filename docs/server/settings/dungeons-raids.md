@@ -47,6 +47,7 @@ These settings configure boss encounter mechanics, environmental hazard evasion,
 | [`AiPlayerbot.DungeonRunCharmYield`](#aiplayerbotdungeonruncharmyield) | `0` | `1`: a bot a creature charms yields its AI, no action (area or targeted) lands on a charmed group member, and pets stand down while one is up (needs no rows or tactics). |
 | [`AiPlayerbot.DungeonRunImmuneBossVictimEscape`](#aiplayerbotdungeonrunimmunebossvictimescape) | `0` | `1` (recommended on): a boss that cannot be taunted and turns on a damage dealer or healer makes that member escape with its own ability, or a nearby paladin protect it (needs no rows or tactics). |
 | [`AiPlayerbot.DungeonRunFightForward`](#aiplayerbotdungeonrunfightforward) | `1` | After a won fight the next pack within 30 yd is pulled from where the tank stands when the way there is direct and clear. |
+| [`AiPlayerbot.DungeonChaseLog`](#aiplayerbotdungeonchaselog) | `0` | `1`: one `chase:` log line when a dungeon bot picks a far target (over 25 yd from its leader or the anchor, 8 yd up or down) or one while the group is not fighting, with the reason it chose it. Log only. |
 | [`AiPlayerbot.DungeonRunGiveItems`](#aiplayerbotdungeonrungiveitems) | `1` | A bot-only run gives the bots the keys and items its dungeon needs and takes them back when the run ends; `0` gives nothing. |
 | [`AiPlayerbot.DungeonRunKillFirstGrid`](#aiplayerbotdungeonrunkillfirstgrid) | `0` | `1`: the boss tactics find a kill-first unit (a ward on the boss, a Shade) by a grid search when no bot's attacker list shows it. |
 | [`AiPlayerbot.DungeonRunLightRest`](#aiplayerbotdungeonrunlightrest) | `1` | Before a small pull the party rests to light lines (60/35/25 to 75/60/45); before a boss, an event or a big pull the full ones. |
@@ -433,6 +434,26 @@ Whether the run leader pulls the next pack close by from where the tank stands a
 - after a cleared `pull` or `boss` step, with at most 4 plain `move` rows of the same leg to the team's next `pull`
 - within 30 yd of the tank (8 yd up or down), not an ambush, not uncleared, nothing deferred, no live plan pack on the line
 - then the run pulls the next pack from where the tank stands, when the way is direct and clear
+
+</details>
+
+### `AiPlayerbot.DungeonChaseLog`
+Whether a dungeon bot that picks a far target writes one line saying why it went.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** not needed (read every 10 s, so `.reload config` takes)
+
+<details>
+<summary>How it works in detail</summary>
+
+Written from the attack action when a bot inside a dungeon changes its target, on the same map, and only when:
+- the target is more than 25 yd from the leader (the player for a player-led run, the run's lead bot, or the group leader) or from the run's anchor, or more than 8 yd up or down, or the group is not fighting
+- at most once per bot and target (the last 64 pairs are kept)
+
+The line: `TortoiseBots: chase: bot= role=tank|heal|dps hire=0|1 led=player|run|plain target=<entry>/<guid> packcleared=1|0|none d_leader= d_anchor= dz= path=<yd> tgtcombat=<victim>|combat|none reason=<why>`.
+- `packcleared`: the nearest plan fight step within its radius (at least 15 yd) of the target is already cleared (`1`), not yet (`0`), or none matches
+- `reason`: `skull/RTI`, `plan pull`, `fight forward`, `master's target`, `own attacker` (the target hits a bot), `group-assist`, or `other (<action>)`
+- pulls the run sends through the pull strategy do not pass the attack action and write no line
+
+Changes no decision.
 
 </details>
 
