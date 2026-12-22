@@ -171,7 +171,8 @@ int main()
         CHECKF(!F::IsOrderCondition("should travel named::order") && !F::IsOrderCondition("") &&
             !F::IsOrderCondition("not has guild travel order"));
         // Set from the last to the first, each one hides those after it.
-        std::pair<bool F::AwakeFacts::*, A> const flags[] = {{&F::AwakeFacts::forced, A::Forced}, {&F::AwakeFacts::hold, A::Hold},
+        std::pair<bool F::AwakeFacts::*, A> const flags[] = {{&F::AwakeFacts::forced, A::Forced},
+            {&F::AwakeFacts::busy, A::Busy}, {&F::AwakeFacts::hold, A::Hold},
             {&F::AwakeFacts::lease, A::Lease}, {&F::AwakeFacts::owned, A::Owned}, {&F::AwakeFacts::bg, A::Bg},
             {&F::AwakeFacts::group, A::Group}, {&F::AwakeFacts::combat, A::Combat}, {&F::AwakeFacts::dead, A::Dead},
             {&F::AwakeFacts::enRoute, A::EnRoute}, {&F::AwakeFacts::viewerNear, A::Near}};
@@ -211,7 +212,7 @@ int main()
     std::printf("%s\n", line.c_str());
     CHECKF(line == "flash lit=180 parked=320 parks=3 wakes=2 wakeMs=2.0 wakeMaxMs=1.5 heldMaxSec=95 noSpot=0 noGoal=0 "
         "donors=0 noPaper=0 refused=0 orphans=0 dropped=0 scanned=5 passParks=1 awake=near:2,enRoute:0,dead:0,combat:0,"
-        "group:0,bg:0,owned:0,lease:0,hold:0,forced:0,order:0,routine:1,stale:0,other:1 woken=7 "
+        "group:0,bg:0,owned:0,lease:0,hold:0,busy:0,forced:0,order:0,routine:1,stale:0,other:1 woken=7 "
         "wokenHeld=director:1,go:2,enRoute:3");
     // Nothing is cut off, however big the numbers.
     F::Counts big;

@@ -542,7 +542,7 @@ Free pool bots with no player within 600 yd leave the world and stand on paper a
 
 Once a minute, after the director's lines:
 
-`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> scanned=<n> passParks=<n> awake=near:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>`
+`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> scanned=<n> passParks=<n> awake=near:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,busy:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>`
 
 | Count | Meaning |
 |---|---|
@@ -572,10 +572,11 @@ The `awake` reasons, in the order they are tried. `near` is first, so all the ot
 | `owned` | has a master, belongs to a player or is hired |
 | `lease` | is pinned, leased to another activity or kept by a dungeon run |
 | `hold` | has a director, `go`, walk test, command or downtime record |
+| `busy` | cannot be parked now, whatever its travel target says: on a flight, a boat or a teleport, in downtime without a record, no travel strategy, or asked to go home as a lowbie |
 | `forced` | has a forced travel target and no record |
 | `order` | travels for a guild order or a guild meeting |
 | `routine`, `stale` | has any other travel condition, on an active target; on one that is no longer active |
-| `other` | anything else: no travel target or travel strategy, on a flight, a boat or a teleport, no paper spot, park refused |
+| `other` | anything else: no travel target, no paper spot, park refused |
 
 Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near|claim|off landYd=<n> map=<n> node=<name> heldSec=<n> us=<n>`. `landYd` is the distance from the spot to the nearest player and must not be under `LivingHiddenYd`; 99999 means no player on that map. `how=off` is the switch going back to 0.
 

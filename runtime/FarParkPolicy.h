@@ -331,11 +331,12 @@ struct Counts
 
 // Why a bot the park scan looked at stays awake (FL-b2 phase 1, log only: nothing acts on it). In the order they are
 // tried: Near comes first, so every other reason is a far bot.
-enum class Awake { Near, EnRoute, Dead, Combat, Group, Bg, Owned, Lease, Hold, Forced, Order, Routine, Stale, Other, Count };
+enum class Awake { Near, EnRoute, Dead, Combat, Group, Bg, Owned, Lease, Hold, Busy, Forced, Order, Routine, Stale, Other,
+    Count };
 inline char const* AwakeName(Awake reason)
 {
     static char const* const names[] = {"near", "enRoute", "dead", "combat", "group", "bg", "owned", "lease", "hold",
-        "forced", "order", "routine", "stale", "other"};
+        "busy", "forced", "order", "routine", "stale", "other"};
     static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Awake::Count), "a name per reason");
     return names[static_cast<size_t>(reason)];
 }
@@ -355,6 +356,7 @@ struct AwakeFacts
     bool owned = false;        // a master, player-owned or hired
     bool lease = false;        // pinned, leased or kept by a run
     bool hold = false;         // a Director, Go, WalkTest, Cmd or Downtime record
+    bool busy = false;         // cannot be parked now, whatever its target says: a flight, a boat, downtime...
     bool forced = false;       // a forced target without a record
     bool targetActive = false; // the travel target the conditions belong to
 };
@@ -369,6 +371,7 @@ inline Awake AwakeReason(AwakeFacts const& f, std::vector<std::string> const& co
     if (f.owned) return Awake::Owned;
     if (f.lease) return Awake::Lease;
     if (f.hold) return Awake::Hold;
+    if (f.busy) return Awake::Busy;
     if (f.forced) return Awake::Forced;
     if (std::any_of(conditions.begin(), conditions.end(), IsOrderCondition)) return Awake::Order;
     if (!conditions.empty()) return f.targetActive ? Awake::Routine : Awake::Stale;

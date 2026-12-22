@@ -5220,6 +5220,13 @@ FarPark::Awake BotManager::FarAwakeReason(uint32_t guidLow, std::vector<FarPark:
     bool const owned = Overrides::Service::Instance().Find(guidLow, record);
     facts.hold = owned && (record.owner == Overrides::Owner::Director || record.owner == Overrides::Owner::Go ||
         Overrides::IsHold(record.owner));
+    facts.busy = bot->IsTaxiFlying() || bot->GetTransport() || bot->IsBeingTeleported() || !map ||
+        DowntimeService::IsDowntimeActive(ai) || !ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT);
+    if (!facts.busy)
+    {
+        std::lock_guard<std::mutex> guard(s_lowbieHomeLock);
+        facts.busy = s_lowbieHomeAsked.count(guidLow) != 0;
+    }
     ai::TravelTarget* const target = DirectorTravelTarget(ai);
     facts.forced = !owned && target && target->IsForced();
     facts.targetActive = target && target->IsActive();
