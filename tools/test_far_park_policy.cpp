@@ -192,6 +192,21 @@ int main()
     // The always-awake class: empty unless something names the bot.
     CHECKF(F::AlwaysAwake({}) == F::Always::None && F::AlwaysAwake({false, false, true}) == F::Always::Order);
     CHECKF(F::AlwaysAwake({false, true, true}) == F::Always::Friend && F::AlwaysAwake({true, true, true}) == F::Always::Guild);
+    {
+        // Guild bots (LivingFarGuildAwake): only with the switch, never without a guild, and guild beats order.
+        std::unordered_set<uint32_t> const guilds = {0, 7};
+        CHECKF(F::GuildAwake(true, 7, guilds) && !F::GuildAwake(true, 8, guilds) && !F::GuildAwake(true, 7, {}));
+        CHECKF(!F::GuildAwake(true, 0, guilds) && !F::GuildAwake(false, 7, guilds));
+        for (bool const order : {false, true})
+        {
+            F::AlwaysFacts facts;
+            facts.order = order;
+            facts.guild = F::GuildAwake(false, 7, guilds);
+            CHECKF(F::AlwaysAwake(facts) == (order ? F::Always::Order : F::Always::None)); // 0: as before
+            facts.guild = F::GuildAwake(true, 7, guilds);
+            CHECKF(F::AlwaysAwake(facts) == F::Always::Guild);
+        }
+    }
 
     // What the travel target may say about a park, for both values of LivingFarRepark.
     {

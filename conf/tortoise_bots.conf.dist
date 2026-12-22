@@ -207,6 +207,11 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # a guild meeting) or a forced one does, so a bot that was woken once hardly ever goes back on paper. 1: its travel target
 # is dropped and it is parked. Still awake with 1: bots with an unfinished guild order, on a director trip, in a walk test,
 # under a command, grouped, hired or owned by a player. A farm or buy order given to a parked bot wakes it; a craft or
-# enchant order is refused, as for an offline bot, and a parked bot is not picked for sub-orders. Read again about every
-# 10 s. Log: "awake=", "always=" and "bounce=" on the "flash lit=" line.
+# enchant order is refused, as for an offline bot, and a parked bot is not picked for sub-orders (see LivingFarGuildAwake).
+# Read again about every 10 s. Log: "awake=", "always=" and "bounce=" on the "flash lit=" line.
 # AiPlayerbot.LivingFarRepark = 0
+# Guild bots stay awake (default 0; needs LivingFarLod 1, with LivingFarRepark 0 or 1). 1: a bot is not parked, and a
+# parked one is woken, while a real player of its guild is online or its guild has an unfinished guild order, so guild
+# orders reach every member. After a login the parked members wake at most one a tick: an order in the first seconds can
+# still be refused. Costs one awake bot per far guild member. Read again about every 10 s. Log: "always=guild:<n>".
+# AiPlayerbot.LivingFarGuildAwake = 0

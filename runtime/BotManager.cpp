@@ -681,8 +681,10 @@ struct DirectorState
     TortoiseBots::FarPark::PassTally flashPass;       // why the bots the park scan looks at stay awake (log only)
     std::unordered_map<uint32_t, uint32_t> flashWoken; // brought back by a wake and not parked since -> when (log only)
     bool farRepark = false;                           // AiPlayerbot.LivingFarRepark, as FarParkTick last read it
+    bool farGuildAwake = false;                       // AiPlayerbot.LivingFarGuildAwake, likewise
     std::unordered_set<uint32_t> orderBots;           // with an unfinished guild order; empty unless farRepark
-    uint32_t orderBotsMs = 0;                         // when they were listed, 0: not yet
+    std::unordered_set<uint32_t> awakeGuilds;         // a real player online or an unfinished order; empty unless farGuildAwake
+    uint32_t orderBotsMs = 0;                         // when both were listed, 0: not yet
 };
 DirectorState s_director; // world thread (the pool scan)
 constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the zone by then is let go
@@ -932,6 +934,37 @@ bool FarReparkOn(uint32_t nowMs)
         s_farReparkAsked = asked;
     }
     return s_farReparkAsked == 1;
+}
+
+// AiPlayerbot.LivingFarGuildAwake (default 0; needs LivingFarLod 1, not LivingFarRepark), read again every 10 s.
+bool FarGuildAwakeOn(uint32_t nowMs)
+{
+    static uint32_t s_farGuildReadMs = 0; // T4: world thread
+    static int s_farGuildAsked = -1;      // T4: world thread
+    if (s_farGuildAsked < 0 || WorldTimer::getMSTimeDiff(s_farGuildReadMs, nowMs) >= 10 * 1000)
+    {
+        s_farGuildReadMs = nowMs;
+        int const asked =
+            std::atoi(ReadLivingSetting("LivingFarGuildAwake", "AiPlayerbot.LivingFarGuildAwake", "0").c_str()) != 0 ? 1 : 0;
+        if (asked != s_farGuildAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingFarGuildAwake: %d (a real player online or an open guild "
+                "order %s its guild's bots awake%s)", asked, asked ? "keeps" : "does not keep",
+                asked && !FarLodOn(nowMs) ? "; LivingFarLod is off, so it does nothing" : "");
+        s_farGuildAsked = asked;
+    }
+    return s_farGuildAsked == 1;
+}
+
+// The guilds of the real players online, one between maps too. The test anchor has none.
+void AddPlayerGuilds(std::unordered_set<uint32_t>& guilds)
+{
+    for (auto const& sessionPair : sWorld.GetAllSessions())
+    {
+        ::WorldSession* const session = sessionPair.second;
+        ::Player* const player = session && session->HasNetworkTransport() ? session->GetPlayer() : nullptr;
+        if (player && player->GetGuildId())
+            guilds.insert(player->GetGuildId());
+    }
 }
 
 ai::TravelTarget* DirectorTravelTarget(PlayerbotAI* ai)
@@ -5228,6 +5261,13 @@ bool BotManager::TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const
 FarPark::Always BotManager::FarAlwaysAwake(uint32_t guidLow) const
 {
     FarPark::AlwaysFacts facts;
+    if (!s_director.awakeGuilds.empty())
+    {
+        auto const it = m_bots.find(guidLow);
+        // Not only in the world: the claim wake asks about parked bots.
+        ::Player* const bot = it != m_bots.end() ? sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
+        facts.guild = bot && FarPark::GuildAwake(s_director.farGuildAwake, bot->GetGuildId(), s_director.awakeGuilds);
+    }
     facts.order = s_director.orderBots.count(guidLow) != 0;
     return FarPark::AlwaysAwake(facts);
 }
@@ -5432,25 +5472,37 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
 {
     DirectorState& d = s_director;
     bool const on = FarLodOn(nowMs);
-    d.farRepark = FarReparkOn(nowMs) && on;
+    bool const repark = FarReparkOn(nowMs) && on;
+    bool const guildAwake = FarGuildAwakeOn(nowMs) && on;
     if (!on)
         d.flashPass.Stop();
-    if (!d.farRepark)
+    if (repark != d.farRepark || guildAwake != d.farGuildAwake)
     {
+        d.farRepark = repark;
+        d.farGuildAwake = guildAwake;
         d.orderBots.clear();
-        d.orderBotsMs = 0;
+        d.awakeGuilds.clear();
+        d.orderBotsMs = 0; // listed again below, before anything asks
     }
     if ((!on && m_farParked.empty()) || !d.built)
         return;
-    // One list for the park scan and the claim wake (orders are few, parked bots are not).
-    if (d.farRepark && (!d.orderBotsMs || WorldTimer::getMSTimeDiff(d.orderBotsMs, nowMs) >= FarPark::kOrderSetMs))
+    // One list for the park scan and the claim wake (orders and players are few, parked bots are not).
+    if ((repark || guildAwake) && (!d.orderBotsMs || WorldTimer::getMSTimeDiff(d.orderBotsMs, nowMs) >= FarPark::kOrderSetMs))
     {
         d.orderBotsMs = nowMs ? nowMs : 1;
         d.orderBots.clear();
+        d.awakeGuilds.clear();
+        if (guildAwake)
+            AddPlayerGuilds(d.awakeGuilds);
         if (GuildOrders::IsAvailable())
             for (GuildOrders::OrderRecord const& order : GuildOrders::All())
                 if (GuildOrders::KeepOrderBotOnline(order))
-                    d.orderBots.insert(order.botGuidLow);
+                {
+                    if (repark)
+                        d.orderBots.insert(order.botGuidLow);
+                    if (guildAwake && order.guildId) // the helper search goes on after the player logs off
+                        d.awakeGuilds.insert(order.guildId);
+                }
     }
     // The marks: gone, brought back by something else, or claimed.
     if (m_farSweep.empty())

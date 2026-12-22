@@ -17,6 +17,7 @@
 #include <queue>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -39,7 +40,7 @@ constexpr uint32_t kParkScanPerTick = 40; // pool bots looked at for a park
 constexpr uint32_t kSweepPerTick = 100;   // parked bots looked at for a claim, or a mark left behind
 constexpr uint32_t kSettleMs = 30 * 1000; // a parked bot still in the world after this was brought back by someone else
 constexpr size_t kSpotChoices = 4;        // the wake picks one of the shortest this many walks (against ganging)
-constexpr uint32_t kOrderSetMs = 1000;    // the bots with an unfinished guild order are listed again this often
+constexpr uint32_t kOrderSetMs = 1000;    // the order bots and the guilds to keep awake are listed again this often
 constexpr uint32_t kBounceMs = 5 * 60 * 1000; // parked again this soon after its wake: a bounce
 constexpr float kNoViewerYd = 99999.0f;
 
@@ -347,9 +348,16 @@ inline char const* AlwaysName(Always kind)
 }
 struct AlwaysFacts
 {
-    bool guild = false, isFriend = false; // of a real player: nothing sets them yet
-    bool order = false;                   // an unfinished guild order on record (AiPlayerbot.LivingFarRepark 1)
+    bool guild = false;    // its guild is one GuildAwake keeps (AiPlayerbot.LivingFarGuildAwake 1)
+    bool isFriend = false; // of a real player: nothing sets it yet
+    bool order = false;    // an unfinished guild order on record (AiPlayerbot.LivingFarRepark 1)
 };
+// guilds: those with a real player online or an unfinished order. Order commands and the helper search only take a member
+// that is in the world.
+inline bool GuildAwake(bool on, uint32_t guildId, std::unordered_set<uint32_t> const& guilds)
+{
+    return on && guildId && guilds.count(guildId) != 0;
+}
 inline Always AlwaysAwake(AlwaysFacts const& f)
 {
     return f.guild ? Always::Guild : f.isFriend ? Always::Friend : f.order ? Always::Order : Always::None;
