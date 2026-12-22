@@ -207,6 +207,25 @@ int main()
             CHECKF(F::AlwaysAwake(facts) == F::Always::Guild);
         }
     }
+    // The grace after a guild's last player leaves; the second start is just before the timer wraps.
+    for (uint32_t const start : {uint32_t(1000), uint32_t(0) - 60000})
+    {
+        std::unordered_map<uint32_t, uint32_t> seen;
+        auto keptAt = [&](uint32_t sinceMs, std::unordered_set<uint32_t> const& online)
+        {
+            std::unordered_set<uint32_t> guilds = {9}; // one with an open order: left alone, and no grace of its own
+            F::KeepSeenGuilds(seen, online, start + sinceMs, guilds);
+            CHECKF(guilds.count(9) == 1 && seen.count(9) == 0);
+            return guilds.count(7) != 0;
+        };
+        uint32_t const second = 1000, minute = 60 * second;
+        CHECKF(!keptAt(0, {}));
+        CHECKF(keptAt(0, {7}) && keptAt(4 * minute + 59 * second, {}));
+        CHECKF(keptAt(4 * minute + 59 * second, {7}));      // a relog: the clock starts again
+        CHECKF(keptAt(9 * minute + 58 * second, {8}));      // another guild's player changes nothing for this one
+        CHECKF(!keptAt(9 * minute + 59 * second, {}) && seen.count(7) == 0 && seen.count(8) == 1);
+        CHECKF(!keptAt(20 * minute, {}) && seen.empty());
+    }
 
     // What the travel target may say about a park, for both values of LivingFarRepark.
     {

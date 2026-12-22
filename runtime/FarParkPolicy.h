@@ -41,6 +41,7 @@ constexpr uint32_t kSweepPerTick = 100;   // parked bots looked at for a claim, 
 constexpr uint32_t kSettleMs = 30 * 1000; // a parked bot still in the world after this was brought back by someone else
 constexpr size_t kSpotChoices = 4;        // the wake picks one of the shortest this many walks (against ganging)
 constexpr uint32_t kOrderSetMs = 1000;    // the order bots and the guilds to keep awake are listed again this often
+constexpr uint32_t kGuildGraceMs = 5 * 60 * 1000; // a guild stays awake this long after its last real player left
 constexpr uint32_t kBounceMs = 5 * 60 * 1000; // parked again this soon after its wake: a bounce
 constexpr float kNoViewerYd = 99999.0f;
 
@@ -352,11 +353,29 @@ struct AlwaysFacts
     bool isFriend = false; // of a real player: nothing sets it yet
     bool order = false;    // an unfinished guild order on record (AiPlayerbot.LivingFarRepark 1)
 };
-// guilds: those with a real player online or an unfinished order. Order commands and the helper search only take a member
-// that is in the world.
+// guilds: those with a real player online (or gone for less than kGuildGraceMs) or an unfinished order. Order commands and
+// the helper search only take a member that is in the world.
 inline bool GuildAwake(bool on, uint32_t guildId, std::unordered_set<uint32_t> const& guilds)
 {
     return on && guildId && guilds.count(guildId) != 0;
+}
+// Adds the guilds seen with a real player in the last kGuildGraceMs, so a relog or character swap does not park the
+// members and wake them again. seen: guild to the last time a player of it was online; the older ones are dropped here.
+inline void KeepSeenGuilds(std::unordered_map<uint32_t, uint32_t>& seen, std::unordered_set<uint32_t> const& online,
+    uint32_t nowMs, std::unordered_set<uint32_t>& guilds)
+{
+    for (uint32_t const guildId : online)
+        seen[guildId] = nowMs;
+    for (auto it = seen.begin(); it != seen.end();)
+    {
+        if (nowMs - it->second >= kGuildGraceMs) // unsigned: right across the timer's wrap too
+        {
+            it = seen.erase(it);
+            continue;
+        }
+        guilds.insert(it->first);
+        ++it;
+    }
 }
 inline Always AlwaysAwake(AlwaysFacts const& f)
 {

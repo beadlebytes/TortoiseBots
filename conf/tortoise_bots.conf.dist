@@ -211,7 +211,8 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # Read again about every 10 s. Log: "awake=", "always=" and "bounce=" on the "flash lit=" line.
 # AiPlayerbot.LivingFarRepark = 0
 # Guild bots stay awake (default 0; needs LivingFarLod 1, with LivingFarRepark 0 or 1). 1: a bot is not parked, and a
-# parked one is woken, while a real player of its guild is online or its guild has an unfinished guild order, so guild
-# orders reach every member. After a login the parked members wake at most one a tick: an order in the first seconds can
-# still be refused. Costs one awake bot per far guild member. Read again about every 10 s. Log: "always=guild:<n>".
+# parked one is woken, while a real player of its guild is online (and for 5 minutes after the last one leaves) or its
+# guild has an unfinished guild order, so guild orders reach every member. After a login the parked members wake at most
+# one a tick: an order in the first seconds can still be refused. Costs one awake bot per far guild member. Read again
+# about every 10 s. Log: "always=guild:<n>".
 # AiPlayerbot.LivingFarGuildAwake = 0

@@ -542,7 +542,7 @@ Free pool bots with no player within 600 yd leave the world and stand on paper a
 
 `LivingFarRepark = 1` (default 0) stops a travel target from keeping a far bot awake: it is dropped when the bot is parked. Only the owner of an override (`hold`), a target search still running and the `always` class can keep it then. A farm or buy guild order given to a parked bot wakes it. A craft or enchant order is refused, as for an offline bot, and a parked bot is not picked for sub-orders (also with `LivingFarRepark = 0`).
 
-`LivingFarGuildAwake = 1` (default 0, works with `LivingFarRepark` 0 or 1) keeps the bots of a guild awake, and wakes the parked ones, while a real player of that guild is online or the guild has an unfinished guild order. Orders and sub-orders then reach every member. The members wake at most one a tick, so an order in the first seconds after a login can still be refused.
+`LivingFarGuildAwake = 1` (default 0, works with `LivingFarRepark` 0 or 1) keeps the bots of a guild awake, and wakes the parked ones, while a real player of that guild is online or the guild has an unfinished guild order. The guild also stays awake for 5 minutes after its last player leaves, so a relog does not park the members and wake them again; a server restart clears that. Orders and sub-orders then reach every member. The members wake at most one a tick, so an order in the first seconds after a login can still be refused.
 
 Once a minute, after the director's lines:
 
@@ -562,7 +562,7 @@ Once a minute, after the director's lines:
 | `bounce` | bots parked this minute that a wake had brought back less than 5 minutes before |
 | `scanned`, `passParks` | the last complete pass of the park scan over the pool (not a sum over the minute; 0 until one is complete): bots it looked at that were not on paper, and how many of them it parked |
 | `awake` | why the rest of that pass stayed awake, one reason a bot, so `passParks` and the reasons add up to `scanned` |
-| `always` | the pass's `awake=always` bots by kind, and only the far ones: such a bot with a player within 600 yd counts as `near`. `order` has an unfinished guild order on record (only with `LivingFarRepark = 1`). `guild` is in a guild with a real player online or an unfinished guild order (only with `LivingFarGuildAwake = 1`), and comes before `order`. `friend` is not in use yet and stays 0 |
+| `always` | the pass's `awake=always` bots by kind, and only the far ones: such a bot with a player within 600 yd counts as `near`. `order` has an unfinished guild order on record (only with `LivingFarRepark = 1`). `guild` is in a guild with a real player online (or gone for less than 5 minutes) or an unfinished guild order (only with `LivingFarGuildAwake = 1`), and comes before `order`. `friend` is not in use yet and stays 0 |
 | `woken` | bots awake right now that a wake brought back (any `how`) and that have not parked since |
 | `wokenHeld` | how many of those still have a director record, a `go` record, or a director trip under way |
 

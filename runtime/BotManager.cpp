@@ -683,7 +683,8 @@ struct DirectorState
     bool farRepark = false;                           // AiPlayerbot.LivingFarRepark, as FarParkTick last read it
     bool farGuildAwake = false;                       // AiPlayerbot.LivingFarGuildAwake, likewise
     std::unordered_set<uint32_t> orderBots;           // with an unfinished guild order; empty unless farRepark
-    std::unordered_set<uint32_t> awakeGuilds;         // a real player online or an unfinished order; empty unless farGuildAwake
+    std::unordered_set<uint32_t> awakeGuilds;         // a real player online or just gone, or an unfinished order; empty unless farGuildAwake
+    std::unordered_map<uint32_t, uint32_t> guildSeen; // guild to when a real player of it was last online (KeepSeenGuilds)
     uint32_t orderBotsMs = 0;                         // when both were listed, 0: not yet
 };
 DirectorState s_director; // world thread (the pool scan)
@@ -5482,6 +5483,8 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
         d.farGuildAwake = guildAwake;
         d.orderBots.clear();
         d.awakeGuilds.clear();
+        if (!guildAwake)
+            d.guildSeen.clear();
         d.orderBotsMs = 0; // listed again below, before anything asks
     }
     if ((!on && m_farParked.empty()) || !d.built)
@@ -5493,7 +5496,11 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
         d.orderBots.clear();
         d.awakeGuilds.clear();
         if (guildAwake)
-            AddPlayerGuilds(d.awakeGuilds);
+        {
+            std::unordered_set<uint32_t> online;
+            AddPlayerGuilds(online);
+            FarPark::KeepSeenGuilds(d.guildSeen, online, nowMs, d.awakeGuilds);
+        }
         if (GuildOrders::IsAvailable())
             for (GuildOrders::OrderRecord const& order : GuildOrders::All())
                 if (GuildOrders::KeepOrderBotOnline(order))
