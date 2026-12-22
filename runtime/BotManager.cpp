@@ -6403,6 +6403,10 @@ void BotManager::UpdateBots(uint32_t diff)
                 // or another map).
                 D::NearPlayer const* const nearTo = it->second.toPlayer ? nearPlayerOf(it->second.player) : nullptr;
                 bool const nearLost = it->second.toPlayer && bot && (!nearTo || nearTo->map != bot->GetMapId());
+                // LivingFarLod: or if they moved on along the same map, which frees the bot and its place in the count.
+                bool const playerMoved = nearTo && !nearLost && FarPark::PlayerMoved(farLod,
+                    {it->second.point.getMapId(), it->second.point.getX(), it->second.point.getY()},
+                    {nearTo->map, nearTo->x, nearTo->y}, radiusYd);
                 bool const arrivedHere = !it->second.toPlayer ? bot && bot->GetCachedZoneId() == it->second.to :
                     bot && !nearLost && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), nearTo->x, nearTo->y) <= radiusYd;
                 // movedYd/leftYd: -1 when the bot is on another map than the steer start / the node.
@@ -6430,8 +6434,8 @@ void BotManager::UpdateBots(uint32_t diff)
                     if (DirectorTripIsOurs(target, it->second.point))
                     {
                         MaNGOS::Singleton<ai::TravelMgr>::Instance().SetNullTravelTarget(target);
-                        if (conf.stateGuard)
-                            target->SetForced(false); // else the bot stays off the director's free list
+                        if (conf.stateGuard || farLod)
+                            target->SetForced(false); // else the bot stays off the director's free list, and never parks
                     }
                     if (it->second.travelOnce && ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT) && mayTakeBack())
                         ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
@@ -6476,16 +6480,19 @@ void BotManager::UpdateBots(uint32_t diff)
                     overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
                     it = d.enRoute.erase(it);
                 }
-                else if (nearLost || WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= kDirectorTripMs)
+                else if (nearLost || playerMoved ||
+                    WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= kDirectorTripMs)
                 {
                     // leftYd: how far from the node it still was; movedYd: from where the steer started (0: it never
                     // walked). Both read before the release.
                     std::string const lastAction = ai->LastActionNames();
                     TB_LOG_DETAIL("TortoiseBots: director trip expired bot=%s to=%u leftYd=%.0f movedYd=%.0f lost=%d "
-                        "lastAction=%s", bot->GetName(), it->second.to, leftYd(), movedYd(), nearLost ? 1 : 0,
+                        "%slastAction=%s", bot->GetName(), it->second.to, leftYd(), movedYd(), nearLost ? 1 : 0,
+                        playerMoved ? "why=playerMoved " : "",
                         lastAction.empty() ? "-" : lastAction.c_str());
                     release();
-                    overrides.Release(it->first, O::Owner::Director, nearLost ? O::How::Exit : O::How::Timeout, turnNowMs);
+                    overrides.Release(it->first, O::Owner::Director, nearLost || playerMoved ? O::How::Exit : O::How::Timeout,
+                        turnNowMs);
                     ++d.expired;
                     it = d.enRoute.erase(it);
                 }

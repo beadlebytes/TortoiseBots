@@ -26,6 +26,7 @@ constexpr float kParkFromYd = 600.0f;     // no viewer this near: a free bot may
 constexpr float kMaxSpotYd = 600.0f;      // a hidden spot is no farther than this from the player it is for
 constexpr float kMaxRouteYd = 1000.0f;    // ... and its walk in no longer than this
 constexpr float kSearchYd = 900.0f;       // the route search stays this near the player
+constexpr float kGoalMovedYd = 400.0f;    // a walk to a node farther than this from its player is let go (they moved on)
 constexpr uint32_t kParksPerTick = 2;
 constexpr uint32_t kWakesPerTick = 1;
 constexpr uint32_t kParkScanPerTick = 40; // pool bots looked at for a park
@@ -169,6 +170,14 @@ inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector
         }
     }
     return spots; // popped in route order
+}
+
+// Has the player moved on from the node a bot is walking to? The trip then no longer counts as on its way to them, so the
+// place they are at now can get bots. Never nearer than twice the ring: a goal may lie anywhere inside it.
+inline bool PlayerMoved(bool on, Viewer const& goal, Viewer const& player, float ringYd)
+{
+    return on && (goal.map != player.map ||
+        Director::Dist2D(goal.x, goal.y, player.x, player.y) > std::max(kGoalMovedYd, 2.0f * ringYd));
 }
 
 // The spot for one bot: at random (roll) among the shortest walks whose zone takes it; null: none.

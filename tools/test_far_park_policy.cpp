@@ -74,6 +74,14 @@ int main()
     CHECKF(F::NearestViewerYd({}, 0, 0, 0) == F::kNoViewerYd);
     CHECKF(F::NearestViewerYd({{0, 30, 40}, {1, 0, 0}}, 0, 0, 0) == 50.0f);
 
+    // A walk is let go once its goal is more than 400 yd from the player; never with the switch off.
+    CHECKF(!F::PlayerMoved(true, {0, 399, 0}, {0, 0, 0}, 200.0f) && !F::PlayerMoved(true, {0, 400, 0}, {0, 0, 0}, 200.0f));
+    CHECKF(F::PlayerMoved(true, {0, 401, 0}, {0, 0, 0}, 200.0f));
+    CHECKF(!F::PlayerMoved(false, {0, 401, 0}, {0, 0, 0}, 200.0f) && !F::PlayerMoved(false, {0, 10, 0}, {1, 0, 0}, 200.0f));
+    CHECKF(F::PlayerMoved(true, {0, 10, 0}, {1, 0, 0}, 200.0f));
+    // A wide ring takes goals farther out, a narrow one changes nothing.
+    CHECKF(!F::PlayerMoved(true, {0, 900, 0}, {0, 0, 0}, 500.0f) && F::PlayerMoved(true, {0, 401, 0}, {0, 0, 0}, 50.0f));
+
     // The pick takes only spots whose zone fits, and spreads over them.
     nodes[1].zone = 40;
     F::Spot const* pick = F::PickSpot(spots, nodes, [](uint32_t zone) { return zone == 12; }, 7);
