@@ -540,7 +540,7 @@ Every pool bot counts once per pass, at the first check it fails, so the counts 
 
 Free pool bots with no player within 600 yd leave the world and stand on paper at an inn, a flight master or a graveyard. They keep their session and are woken when a player is short of bots nearby or something claims them. The test anchor counts as a player here.
 
-`LivingFarRepark = 1` (default 0) stops a travel target from keeping a far bot awake: it is dropped when the bot is parked. Only the owner of an override (`hold`), a target search still running and the `always` class can keep it then.
+`LivingFarRepark = 1` (default 0) stops a travel target from keeping a far bot awake: it is dropped when the bot is parked. Only the owner of an override (`hold`), a target search still running and the `always` class can keep it then. A farm or buy guild order given to a parked bot wakes it. A craft or enchant order is refused, as for an offline bot, and a parked bot is not picked for sub-orders (also with `LivingFarRepark = 0`).
 
 Once a minute, after the director's lines:
 
