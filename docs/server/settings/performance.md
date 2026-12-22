@@ -360,7 +360,7 @@ Spreads a bot's search for a place to flee to over several turns. Read from `aip
 A bot that has no real player as master steps away from its attackers: it asks up to nine headings, straight back first, and takes the first landing it can see, can walk to and gets a move for. The walk check chains up to 40 pathfinder steps, each of which can search the navmesh three times, and a landing the bot cannot reach is the dearest answer. On broken ground one bot could ask all nine in one turn, and again a few seconds later.
 
 With `1`:
-- No further walk check starts once the flee has taken 8 ms of the turn. The first one always runs, so each turn gets at least one heading further. The bot fights for the rest of that turn, as it does after a search that found nothing, and the next turn goes on with the heading that was not asked (same attacker, within 10 s).
+- No further walk check starts once the flee has taken 8 ms of the turn. The first one always runs, so each turn gets at least one heading further. The bot fights for the rest of that turn, as it does after a search that found nothing, and the next turn goes on with the heading that was not asked. That holds for 10 s, for the same attacker, while the bot has moved less than 1.5 yd and the direction away from its attackers has turned less than 22.5 degrees; otherwise the search starts over at straight back.
 - A walk check takes at most two pathfinder steps. A landing is 8 to 16 yd away; one that only a long detour reaches is refused.
 - A landing the bot could not walk to is not asked again for 10 s from the same place (1.5 yd).
 - The run to a group member, which comes first, tries no further side of the member once it has taken 8 ms. If it found no way by then, the step away is used alone for 2 s.

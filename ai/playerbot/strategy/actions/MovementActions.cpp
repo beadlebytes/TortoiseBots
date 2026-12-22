@@ -5149,8 +5149,8 @@ bool MovementAction::FleeStepAway(Unit* target, float distance, uint64 fleeStart
 
     // FleeStepCap: go on where the last turn stopped (PoolFleePolicy.h).
     bool const capped = FleeStepCapOn();
-    uint64 const targetGuid = target->GetObjectGuid().GetRawValue();
-    int const first = capped ? lm.fleeResume.Begin(targetGuid, nowMs) : 0;
+    FleeSearchFrom const from{ target->GetObjectGuid().GetRawValue(), bot->GetMapId(), botPos.getX(), botPos.getY(), botPos.getZ(), away };
+    int const first = capped ? lm.fleeResume.Begin(from, nowMs) : 0;
     uint32 skipped = 0;
     int checks = 0;
 
@@ -5194,7 +5194,7 @@ bool MovementAction::FleeStepAway(Unit* target, float distance, uint64 fleeStart
         // The turn's time is spent: fight this turn, ask this heading first in the next one.
         if (capped && !PoolFleeMayCheckPath(checks, ai::slowturn::NowUs() - fleeStartUs))
         {
-            lm.fleeResume.Stop(i, targetGuid, nowMs);
+            lm.fleeResume.Stop(i, from, nowMs);
             note.fleeResult = "capped";
             CountFleeSearch(FleeSearchEnd::Capped, first > 0, skipped, ai::slowturn::NowUs() - searchStartUs);
             return false;

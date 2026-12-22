@@ -35,7 +35,7 @@ KEY = "AiPlayerbot.FleeStepCap"
 class FleeStepCapTest(unittest.TestCase):
     def test_off_asks_every_heading_the_old_way(self):
         self.assertIn(": botPos.canPathTo(cand, bot);", STEP)
-        self.assertIn("int const first = capped ? lm.fleeResume.Begin(targetGuid, nowMs) : 0;", STEP)
+        self.assertIn("int const first = capped ? lm.fleeResume.Begin(from, nowMs) : 0;", STEP)
         self.assertIn("if (capped && lm.fleeBlocked.IsBlocked(", STEP)
         self.assertIn("if (capped && !PoolFleeMayCheckPath(", STEP)
         self.assertIn("if (capped)\n                lm.fleeBlocked.Remember(", STEP)
@@ -51,11 +51,15 @@ class FleeStepCapTest(unittest.TestCase):
 
     def test_a_stopped_search_is_not_a_failed_one(self):
         stop = STEP[STEP.index("PoolFleeMayCheckPath("):STEP.index("++checks;")]
-        self.assertIn("lm.fleeResume.Stop(i, targetGuid, nowMs);", stop)
+        self.assertIn("lm.fleeResume.Stop(i, from, nowMs);", stop)
         self.assertIn("return false;", stop)
         self.assertNotIn("fleeNoSpotMs", stop)
         # Both real ends start the next search at the first heading.
         self.assertEqual(STEP.count("lm.fleeResume.Done();"), 2)
+
+    def test_resume_knows_where_the_search_was_asked(self):
+        self.assertIn("FleeSearchFrom const from{ target->GetObjectGuid().GetRawValue(), bot->GetMapId(), "
+                      "botPos.getX(), botPos.getY(), botPos.getZ(), away };", STEP)
 
     def test_only_bots_without_a_real_player(self):
         self.assertIn("bool const stepAway = !ai->HasRealPlayerMaster() && !ai->IsRealPlayer(target);", FLEE)

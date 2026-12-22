@@ -9,6 +9,7 @@
 // The step below is a checked point move instead (mod-playerbots @ 79bd4281
 // MovementAction::MoveAway shape): straight away from the target first, then
 // fanned out to either side in 22.5 degree steps up to 90 degrees.
+#include <cmath>
 #include <cstdint>
 
 namespace ai
@@ -59,26 +60,50 @@ namespace ai
         return checksThisTurn == 0 || spentUs < kPoolFleeTurnUs;
     }
 
-    // Where the search of one bot stopped. Heading offsets are relative to "away", so the remaining ones
-    // stay right when the mob has moved a little.
+    // Two spots closer than this are the same place for a flee search.
+    constexpr float kFleeSamePlaceYd = 1.5f;
+    // "Away" may turn by less than one heading step (22.5 degrees) before a stopped search is out of date.
+    constexpr float kFleeSameAwayRad = 0.3926990817f; // PI/8
+
+    // What a flee search is asked from: the attacker, where the bot stands and the "away" direction.
+    struct FleeSearchFrom
+    {
+        std::uint64_t target = 0;
+        std::uint32_t mapId = 0;
+        float x = 0.0f, y = 0.0f, z = 0.0f;
+        float away = 0.0f; // radians, any range
+
+        bool Same(FleeSearchFrom const& other) const
+        {
+            float const dx = x - other.x, dy = y - other.y;
+            return target == other.target && mapId == other.mapId &&
+                dx * dx + dy * dy < kFleeSamePlaceYd * kFleeSamePlaceYd && std::fabs(z - other.z) <= kFleeSamePlaceYd &&
+                std::fabs(std::remainder(away - other.away, 6.283185307f)) < kFleeSameAwayRad;
+        }
+    };
+
+    // Where the search of one bot stopped. The headings already asked say nothing about another place or
+    // another "away", so a bot that moved, or whose attackers did, starts over at "straight away".
     struct FleeSearchResume
     {
         int next = 0; // first heading not asked yet; 0 = no stopped search
-        std::uint64_t target = 0;
+        FleeSearchFrom from;
         std::uint32_t atMs = 0;
 
         // The heading index this turn starts with.
-        int Begin(std::uint64_t targetGuid, std::uint32_t nowMs) const
+        int Begin(FleeSearchFrom const& now, std::uint32_t nowMs) const
         {
-            if (next <= 0 || next >= kPoolFleeHeadingCount || target != targetGuid ||
+            if (next <= 0 || next >= kPoolFleeHeadingCount || !from.Same(now) ||
                 std::uint32_t(nowMs - atMs) >= kPoolFleeResumeMs)
                 return 0;
             return next;
         }
-        void Stop(int nextHeading, std::uint64_t targetGuid, std::uint32_t nowMs)
+        // A search stopped again keeps the place it began at, so small steps cannot add up unseen.
+        void Stop(int nextHeading, FleeSearchFrom const& now, std::uint32_t nowMs)
         {
+            if (Begin(now, nowMs) == 0)
+                from = now;
             next = nextHeading;
-            target = targetGuid;
             atMs = nowMs;
         }
         void Done() { next = 0; }
@@ -86,10 +111,9 @@ namespace ai
 
     // Landings the bot could not walk to, so a flee a few seconds later from the same place does not pay
     // for the same answer again. Ground does not move: a match needs the same start and the same landing
-    // within kFleeBlockedNearYd, and the entry lasts kFleeBlockedMs.
+    // within kFleeSamePlaceYd, and the entry lasts kFleeBlockedMs.
     constexpr int kFleeBlockedSpots = 16;
     constexpr std::uint32_t kFleeBlockedMs = 10000;
-    constexpr float kFleeBlockedNearYd = 1.5f;
 
     struct FleeBlockedMemory
     {
@@ -123,7 +147,7 @@ namespace ai
                 if (!spot.used || spot.mapId != mapId || std::uint32_t(nowMs - spot.atMs) >= kFleeBlockedMs)
                     continue;
                 float const dz = fromZ - spot.fromZ;
-                if (dz > kFleeBlockedNearYd || dz < -kFleeBlockedNearYd)
+                if (dz > kFleeSamePlaceYd || dz < -kFleeSamePlaceYd)
                     continue;
                 if (Near(fromX - spot.fromX, fromY - spot.fromY) && Near(toX - spot.toX, toY - spot.toY))
                     return true;
@@ -131,7 +155,7 @@ namespace ai
             return false;
         }
     private:
-        static bool Near(float dx, float dy) { return dx * dx + dy * dy < kFleeBlockedNearYd * kFleeBlockedNearYd; }
+        static bool Near(float dx, float dy) { return dx * dx + dy * dy < kFleeSamePlaceYd * kFleeSamePlaceYd; }
     };
 
     // Extra yards kept from an unpulled mob's aggro radius.

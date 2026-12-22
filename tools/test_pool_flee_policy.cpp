@@ -115,19 +115,52 @@ int main()
     std::cout << "  [PASS] walk checks per turn\n";
 
     // The search goes on at the heading that was not asked, for the same attacker, for a while.
+    ai::FleeSearchFrom const here{ 7, 1, 100.0f, 200.0f, 10.0f, 0.0f };
+    {
+        ai::FleeSearchFrom other = here;
+        other.target = 8;
+        ai::FleeSearchResume resume;
+        CHECK(resume.Begin(here, 1000) == 0);
+        resume.Stop(3, here, 1000);
+        CHECK(resume.Begin(here, 1100) == 3);
+        CHECK(resume.Begin(other, 1100) == 0);
+        CHECK(resume.Begin(here, 1000 + ai::kPoolFleeResumeMs - 1) == 3);
+        CHECK(resume.Begin(here, 1000 + ai::kPoolFleeResumeMs) == 0);
+        resume.Stop(4, here, 0xFFFFFF00u); // the ms clock wraps
+        CHECK(resume.Begin(here, 0x100u) == 4);
+        resume.Done();
+        CHECK(resume.Begin(here, 0x100u) == 0);
+        std::cout << "  [PASS] a stopped search goes on\n";
+    }
+
+    // From another place, or with "away" turned, it starts over at "straight away".
     {
         ai::FleeSearchResume resume;
-        CHECK(resume.Begin(7, 1000) == 0);
-        resume.Stop(3, 7, 1000);
-        CHECK(resume.Begin(7, 1100) == 3);
-        CHECK(resume.Begin(8, 1100) == 0);
-        CHECK(resume.Begin(7, 1000 + ai::kPoolFleeResumeMs - 1) == 3);
-        CHECK(resume.Begin(7, 1000 + ai::kPoolFleeResumeMs) == 0);
-        resume.Stop(4, 7, 0xFFFFFF00u); // the ms clock wraps
-        CHECK(resume.Begin(7, 0x100u) == 4);
-        resume.Done();
-        CHECK(resume.Begin(7, 0x100u) == 0);
-        std::cout << "  [PASS] a stopped search goes on\n";
+        resume.Stop(4, here, 1000);
+        auto from = [&](std::uint32_t mapId, float dx, float dz, float away) {
+            ai::FleeSearchFrom f = here;
+            f.mapId = mapId;
+            f.x += dx;
+            f.z += dz;
+            f.away = away;
+            return f;
+        };
+        CHECK(resume.Begin(from(1, 1.0f, 1.0f, 0.3f), 1100) == 4);
+        CHECK(resume.Begin(from(1, 2.0f, 0.0f, 0.0f), 1100) == 0); // moved
+        CHECK(resume.Begin(from(1, 0.0f, 2.0f, 0.0f), 1100) == 0); // other floor
+        CHECK(resume.Begin(from(0, 0.0f, 0.0f, 0.0f), 1100) == 0); // other map
+        CHECK(resume.Begin(from(1, 0.0f, 0.0f, 0.5f), 1100) == 0); // the mob went round it
+        CHECK(resume.Begin(from(1, 0.0f, 0.0f, 3.1f), 1100) == 0);
+        CHECK(resume.Begin(from(1, 0.0f, 0.0f, 6.2f), 1100) == 4); // same direction, other side of 2 PI
+        // Steps under the limit add up: the place stays the one the search began at.
+        resume.Stop(5, from(1, 1.0f, 0.0f, 0.0f), 1200);
+        CHECK(resume.Begin(from(1, 1.0f, 0.0f, 0.0f), 1300) == 5);
+        CHECK(resume.Begin(from(1, 2.0f, 0.0f, 0.0f), 1300) == 0);
+        // Stopped anew from the other place, it goes on from there.
+        resume.Stop(1, from(1, 2.0f, 0.0f, 0.0f), 1400);
+        CHECK(resume.Begin(from(1, 2.0f, 0.0f, 0.0f), 1500) == 1);
+        CHECK(resume.Begin(here, 1500) == 0);
+        std::cout << "  [PASS] a stopped search does not follow the bot elsewhere\n";
     }
 
     // The worst ground: every check takes longer than the turn's time. Each heading is still asked once, in
@@ -144,11 +177,11 @@ int main()
             std::uint64_t spentUs = 500;
             int checks = 0;
             bool stopped = false;
-            for (int i = resume.Begin(7, nowMs); i < kPoolFleeHeadingCount; ++i)
+            for (int i = resume.Begin(here, nowMs); i < kPoolFleeHeadingCount; ++i)
             {
                 if (!ai::PoolFleeMayCheckPath(checks, spentUs))
                 {
-                    resume.Stop(i, 7, nowMs);
+                    resume.Stop(i, here, nowMs);
                     stopped = true;
                     break;
                 }
