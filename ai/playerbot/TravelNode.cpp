@@ -20,6 +20,8 @@
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
+#include "playerbot/policy/travel/MesaLiftPolicy.h"
+#include "playerbot/UndercityLiftTops.h"
 #include "playerbot/DungeonFollowHoldPolicy.h"
 
 #include <iomanip>
@@ -6881,6 +6883,67 @@ uint32 LogTravelBridgeDryRun(std::vector<TravelNode*> const& allNodes, bool save
     sLog.outString("TRAVELBRIDGE straight lines left as two points for want of edge points: %u", TravelStraightWithoutEdgePoints().load());
     return madeLinks; // links now in the graph, saved or not: the caller works the reach out again
 }
+
+// AiPlayerbot.UndercityLiftTops: the ruins over Undercity have no travel node at the lift doors, in
+// the hall or in the courtyard, so the nodes nearest a bot that came up are all underground and its
+// route never starts. One node at each door, linked both ways to the front gate's node, for this run
+// alone: no DB row. The lift itself gets no link: TryMesaLift stages those trips before any route is
+// made, and a walk link would send a bot through the air. Runs once at startup, before the coverage
+// pass and before any plan reads the graph.
+void AddUndercityLiftTopNodes(TravelNodeMap& graph, bool storeWillBeSaved)
+{
+    if (!ai::UndercityLiftTopsOn())
+        return;
+    uint32 const bridge = sPlayerbotAIConfig.travelGraphBridge;
+    if (storeWillBeSaved || bridge == 2 || bridge == 3 || bridge == 5)
+    {
+        sLog.outError("UCLIFTTOP no door nodes: this start may write the travel store (TravelGraphBridge = %u, store to save %u) and they are for memory only.",
+            bridge, uint32(storeWillBeSaved));
+        return;
+    }
+    // "Tirisfal Glades Ruins of Lordaeron" (node 1951 in the store of 2026-12-21).
+    TravelNode* const gate = graph.getNode(WorldPosition(0, 1864.67f, 339.81f, 61.63f), nullptr, 5.0f);
+    if (!gate)
+    {
+        sLog.outError("UCLIFTTOP no door nodes: no travel node at the front gate of the Ruins of Lordaeron.");
+        return;
+    }
+    uint32 nodes = 0, links = 0;
+    for (ai::LiftTopDoor const& door : ai::kUndercityTopDoors)
+    {
+        WorldPosition const doorPos(0, door.x, door.y, door.z);
+        std::vector<WorldPosition> out, in;
+        bool const canOut = ProbeTravelWalkLink(doorPos, *gate->getPosition(), out);
+        bool const canIn = ProbeTravelWalkLink(*gate->getPosition(), doorPos, in);
+        if (!canOut || !canIn)
+        {
+            sLog.outError("UCLIFTTOP %s: no node, the walk to the gate %s and the walk back %s.", door.name,
+                canOut ? "is there" : "failed", canIn ? "is there" : "failed");
+            continue;
+        }
+        TravelNode* const node = graph.addNode(doorPos, door.name, false, true);
+        ++nodes;
+        float yards[2] = { 0.0f, 0.0f };
+        for (int direction = 0; direction < 2; ++direction)
+        {
+            TravelNode* const from = direction ? gate : node;
+            TravelNode* const to = direction ? node : gate;
+            if (from->hasLinkTo(to))
+                continue;
+            TravelNodePath* const path = from->setPathTo(to, TravelNodePath(), true);
+            path->setPath(direction ? in : out);
+            path->calculateCost(false);
+            path->setCalculated(true);
+            path->setComplete(true);
+            sTravelInMemoryLinksMade = true;
+            from->setLinked(true);
+            yards[direction] = path->getDistance();
+            ++links;
+        }
+        sLog.outString("UCLIFTTOP %s: to the gate %.0f yd, back %.0f yd.", door.name, yards[0], yards[1]);
+    }
+    sLog.outString("UCLIFTTOP done: %u door nodes, %u links, in memory only.", nodes, links);
+}
 } // namespace
 
 void TravelNodeMap::generateWalkPathMapSync(uint32 mapId, uint32& donePairs, uint32& linkedPairs, uint32 logEvery, uint32& sinceLog, uint32 totalPairs, uint32 startMs)
@@ -7533,6 +7596,8 @@ void TravelNodeMap::generateAll()
     sLog.outString("-Generating taxi paths");
     generateTaxiPaths();
 
+    AddUndercityLiftTopNodes(*this, hasToSave);
+
     sLog.outString("-Calculating coverage"); // This prevents crashes when bots from multiple maps try to calculate this on the fly.
     for (auto& node : GetNodes())
         node->hasRouteTo(node);
@@ -7761,7 +7826,7 @@ void TravelNodeMap::saveNodeStore(bool force)
         return;
     if (sTravelInMemoryLinksMade)
     {
-        sLog.outError("TRAVELSHORTCUT node store NOT saved: this run has links made in memory only (TravelGraphBridge = 4). Restart with 0 first.");
+        sLog.outError("TRAVELSHORTCUT node store NOT saved: this run has links made in memory only (TravelGraphBridge = 4 or UndercityLiftTops = 1). Restart with 0 first.");
         return;
     }
     if (sTravelLinksFloored)

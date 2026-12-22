@@ -2300,11 +2300,16 @@ bool WorldPosition::ClosestCorrectPoint(float maxRange, float maxHeight, uint32 
 
     dtStatus dtResult = query->findNearestPoly(curPoint, extend, &filter, &polyRef, newPoint);
 
+    // With no polygon in the box Detour still answers success and leaves newPoint as it was,
+    // which is uninitialised here: the position stays untouched then.
+    if (!dtStatusSucceed(dtResult) || polyRef == INVALID_POLYREF)
+        return false;
+
     y = newPoint[0];
     z = newPoint[1];
     x = newPoint[2];
 
-    return dtStatusSucceed(dtResult) && polyRef != INVALID_POLYREF;
+    return true;
 }
 
 bool WorldPosition::GetReachableRandomPointOnGround(const Player* bot, const float radius, const bool randomRange)

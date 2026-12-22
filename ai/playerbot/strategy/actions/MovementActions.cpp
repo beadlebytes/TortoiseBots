@@ -42,6 +42,7 @@
 #include "playerbot/SwimPathPolicy.h"
 #include "playerbot/MoveFailNotePolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
+#include "playerbot/UndercityLiftTops.h"
 #include "UseMeetingStoneAction.h"
 #include "Maps/PathFinder.h"
 #include "Maps/MoveMap.h" // the navmesh-island unstick's isolation query
@@ -504,6 +505,20 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
     init.MovebyPath(WorldPosition().toPointsArray(path));
     init.SetWalk(walk);
     init.Launch();
+    return true;
+}
+
+bool ai::LaunchLiftCrossing(Player* bot, float x, float y, float z)
+{
+    PlayerbotAI* const botAi = PlayerbotAIStorage::Instance().GetAI(bot);
+    if (!botAi || !botAi->GetAiObjectContext() || !botAi->CanMove() || !bot->IsAlive() || bot->IsFlying() ||
+        bot->IsTaxiFlying() || bot->GetTransport())
+        return false;
+    LastMovement& lastMove = botAi->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+    if (!DispatchPointMagmaChecked(bot, lastMove, x, y, z, "lift crossing"))
+        return false;
+    // No MOVE_PATHFINDING: one straight line, the car and the door stand at the same height.
+    bot->GetMotionMaster()->MovePoint(bot->GetMapId(), x, y, z, MOVE_RUN_MODE);
     return true;
 }
 

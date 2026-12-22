@@ -122,6 +122,14 @@ TortoiseBots.LogLevel = 2
 # broken, expired and changed, and gives the launch-to-look age. Read once; restart to change. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.AsyncMovePlan = 0
 
+# Undercity lift tops: 1 lets bots ride the three Undercity lifts down, and leave the stations at
+# the top. The shaft has no floor up there, so a bot runs straight between a fixed point at the
+# door and the parked car. At startup three travel nodes, one at each door, are linked to the
+# front gate of the Ruins of Lordaeron in memory (UCLIFTTOP lines; no DB row, and the travel store
+# is not saved in such a run; not made with TravelGraphBridge 2, 3 or 5). 0 = as before.
+# Read once; restart to change. aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.UndercityLiftTops = 0
+
 # Observability telemetry UDP emitter (non-blocking emission to tortoise-observability daemon).
 # Default 1 (on). Set to 0 to stop sending dashboard data.
 # Host defaults to loopback. In Docker, point it at the observability service

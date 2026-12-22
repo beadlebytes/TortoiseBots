@@ -18,6 +18,7 @@
 #include "playerbot/policy/travel/FlightErrandPolicy.h"
 #include "playerbot/policy/travel/OrderFocusPolicy.h"
 #include "playerbot/policy/travel/MesaLiftPolicy.h"
+#include "playerbot/UndercityLiftTops.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/strategy/values/BudgetValues.h"
 #include "playerbot/strategy/values/FreeMoveValues.h"
@@ -876,6 +877,39 @@ static std::string LiftLogPos(WorldPosition const& pos)
     return std::to_string((int32)pos.getX()) + " " + std::to_string((int32)pos.getY()) + " " + std::to_string((int32)pos.getZ());
 }
 
+static uint32 LiftWalkMs(Player* bot, float x, float y)
+{
+    float const step = std::hypot(bot->GetPositionX() - x, bot->GetPositionY() - y);
+    return uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + 300;
+}
+
+bool MoveToTravelTargetAction::RegainLiftTopDoor(ai::LiftCar const* boarding)
+{
+    if (!ai::UndercityLiftTopsOn() || bot->GetMapId() != 0 || !MayRideLift(ai, bot))
+        return false;
+    for (ai::MesaLift const& lift : ai::kUndercityLifts)
+    {
+        ai::LiftCar const& car = lift.cars[0];
+        ai::LiftTopDoor const* const door = ai::LiftTopDoorFor(car.entry);
+        if (&car == boarding || !door || !ai::OverLiftTopShaft(car, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
+            continue;
+        noProgressArmed = false;
+        // Still on its way over the shaft (a step-off): let it finish.
+        if (!bot->movespline->Finalized())
+        {
+            SetDuration(500);
+            return true;
+        }
+        std::string const from = LiftLogPos(WorldPosition(bot));
+        bool const launched = ai::LaunchLiftCrossing(bot, door->x, door->y, door->z);
+        sPlayerbotAIConfig.logEvent(ai, "MesaLift", lift.name, "regain-door:" + from + ">" +
+            LiftLogPos(WorldPosition(0, door->x, door->y, door->z)) + (launched ? " step=walked" : " step=refused"));
+        SetDuration(launched ? LiftWalkMs(bot, door->x, door->y) : 1000);
+        return true;
+    }
+    return false;
+}
+
 // Mesa lifts (MesaLiftPolicy.h): a trip between a mesa top and the ground
 // walks to the shaft of the next car at the bot's level, waits for it, rides
 // it and steps off at the other level. The core moves no passenger on a lift,
@@ -894,7 +928,7 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     ai::MesaLiftPick const pick = ai::MesaLiftFor(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), botZone,
         location.GetMapId(), location.getX(), location.getY(), location.getZ(), goalZone);
     if (pick.dir == ai::MesaLiftDir::None || !MayRideLift(ai, bot))
-        return false;
+        return RegainLiftTopDoor(nullptr);
 
     bool const fromTop = pick.dir == ai::MesaLiftDir::Down;
     uint32 const now = WorldTimer::getMSTime();
@@ -908,13 +942,22 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     }
     int const carIndex = waitCar;
     ai::LiftCar const& car = pick.lift->cars[carIndex];
+    // The top of an Undercity lift: board from the fixed point at the door, over the open shaft.
+    ai::LiftTopDoor const* const door = fromTop && ai::UndercityLiftTopsOn() ? ai::LiftTopDoorFor(car.entry) : nullptr;
+    if (RegainLiftTopDoor(door ? &car : nullptr))
+        return true;
     WorldPosition stop(bot->GetMapId(), car.x, car.y, ai::LiftLevelZ(car, fromTop));
-    if (ai::MmapLoadedAt(stop, bot->GetInstanceId(), ai::MmapGateSite::MesaLift))
+    if (door)
+        stop = WorldPosition(bot->GetMapId(), door->x, door->y, door->z);
+    else if (ai::MmapLoadedAt(stop, bot->GetInstanceId(), ai::MmapGateSite::MesaLift))
         stop.ClosestCorrectPoint(8.0f, 6.0f, bot->GetInstanceId());
 
     staged = true;
     WorldPosition const botPos(bot);
-    if (botPos.sqDistance2d(stop) > 4.0f * 4.0f || fabs(botPos.getZ() - stop.getZ()) > 6.0f)
+    ai::LiftTopPlace const place = door ?
+        ai::LiftTopPlaceOf(car, *door, botPos.getX(), botPos.getY(), botPos.getZ()) : ai::LiftTopPlace::Elsewhere;
+    if (door ? place == ai::LiftTopPlace::Elsewhere :
+        botPos.sqDistance2d(stop) > 4.0f * 4.0f || fabs(botPos.getZ() - stop.getZ()) > 6.0f)
     {
         x = stop.getX();
         y = stop.getY();
@@ -927,7 +970,7 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     noProgressArmed = false;
     // The server keeps a car at its spawn, up to 130 yd above or below.
     GameObject* carObject = bot->FindNearestGameObject(car.entry, 150.0f);
-    if (!carObject)
+    if (!carObject && (!door || place == ai::LiftTopPlace::AtDoor))
     {
         SetDuration(2000);
         return true;
@@ -938,13 +981,36 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     uint32 const parkedLeft = ai::LiftParkedLeft(car, now, fromTop);
     float const step = std::hypot(bot->GetPositionX() - car.x, bot->GetPositionY() - car.y);
     uint32 const walkMs = step > 1.5f ? uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + 300 : 0;
-    if (parkedLeft < walkMs + 1000)
+    if (door)
+    {
+        // A missing car counts as gone: nobody waits over the shaft.
+        uint32 const untilParked = ai::LiftUntilParked(car, now, true);
+        ai::LiftTopStep const next = carObject ? ai::NextLiftTopStep(place, parkedLeft, untilParked, walkMs) :
+            ai::LiftTopStep::BackToDoor;
+        if (next == ai::LiftTopStep::Wait)
+        {
+            SetDuration(std::min<uint32>((parkedLeft ? parkedLeft : untilParked) + 100, 2000));
+            return true;
+        }
+        if (next != ai::LiftTopStep::Board)
+        {
+            bool const cross = next == ai::LiftTopStep::Cross;
+            WorldPosition const to = cross ? WorldPosition(bot->GetMapId(), car.x, car.y, ai::LiftLevelZ(car, true)) : stop;
+            // A refused walk tries again: the ordinary route has no way over the shaft.
+            bool const launched = ai::LaunchLiftCrossing(bot, to.getX(), to.getY(), to.getZ());
+            sPlayerbotAIConfig.logEvent(ai, "MesaLift", pick.lift->name, std::string(cross ? "cross-down:" : "back-to-door:") +
+                LiftLogPos(botPos) + ">" + LiftLogPos(to) + (launched ? " step=walked" : " step=refused"));
+            SetDuration(launched ? LiftWalkMs(bot, to.getX(), to.getY()) : 1000);
+            return true;
+        }
+    }
+    else if (parkedLeft < walkMs + 1000)
     {
         uint32 const wait = parkedLeft ? parkedLeft : ai::LiftUntilParked(car, now, fromTop);
         SetDuration(std::min<uint32>(wait + 100, 2000));
         return true;
     }
-    if (walkMs)
+    if (walkMs && !door)
     {
         // A few yards onto the parked car; checked, so a mesh hole under the
         // shaft refuses instead of walking the core's straight line.
@@ -1002,6 +1068,9 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
         bot->m_movementInfo.RemoveMovementFlag(MOVEFLAG_ONTRANSPORT);
     }
     bool const atCar = ai::LiftRideEndPlacesOnCar(placeable, bot->GetPositionX(), bot->GetPositionY(), car.x, car.y);
+    // Every ride ends here, stepped off or not: a ride left open put the bot back at the car on
+    // each tick, for good (Undercity east, 374 boarded and 3 arrived, 2026-12-21).
+    ai::LiftStepOff stepOff = ai::LiftStepOff::NotAtCar;
     if (atCar)
     {
         // Off the car where it stands, then walk onto the station floor.
@@ -1009,17 +1078,30 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
         bot->GetMap()->PlayerRelocation(bot, car.x, car.y, levelZ, bot->GetOrientation());
         bot->SendHeartBeat();
         WorldPosition off(bot->GetMapId(), car.x, car.y, levelZ);
-        if (ai::MmapLoadedAt(off, bot->GetInstanceId(), ai::MmapGateSite::MesaLiftRide) && off.ClosestCorrectPoint(8.0f, 6.0f, bot->GetInstanceId()))
+        ai::LiftTopDoor const* const door = top && ai::UndercityLiftTopsOn() ? ai::LiftTopDoorFor(car.entry) : nullptr;
+        if (door)
+        {
+            // Over the open shaft to the door, the way a bot boards here.
+            stepOff = ai::LaunchLiftCrossing(bot, door->x, door->y, door->z) ? ai::LiftStepOff::Walked : ai::LiftStepOff::Refused;
+            if (stepOff == ai::LiftStepOff::Walked)
+                SetDuration(LiftWalkMs(bot, door->x, door->y));
+        }
+        else if (!ai::MmapLoadedAt(off, bot->GetInstanceId(), ai::MmapGateSite::MesaLiftRide) ||
+            !off.ClosestCorrectPoint(8.0f, 6.0f, bot->GetInstanceId()))
+            stepOff = ai::LiftStepOff::NoFloor;
+        else if (WorldPosition(bot).distance(off) < sPlayerbotAIConfig.targetPosRecalcDistance)
+            stepOff = ai::LiftStepOff::OnFloor; // nothing to walk
+        else if (WalkChecked(off))
         {
             // Off the car onto the station floor; checked like the boarding.
-            if (!WalkChecked(off))
-                return true;
-            float const step = std::hypot(off.getX() - car.x, off.getY() - car.y);
-            SetDuration(uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + 300);
+            stepOff = ai::LiftStepOff::Walked;
+            SetDuration(LiftWalkMs(bot, off.getX(), off.getY()));
         }
+        else
+            stepOff = ai::LiftStepOff::Refused;
     }
-    sPlayerbotAIConfig.logEvent(ai, "MesaLift", rideLift->name, std::string(arrived ? (top ? "arrived-up:" : "arrived-down:") : atCar || !placeable ? "aborted:" : "aborted-away-from-car:") +
-        LiftLogPos(WorldPosition(bot)) + ">" + LiftLogPos(rideGoal));
+    sPlayerbotAIConfig.logEvent(ai, "MesaLift", rideLift->name, std::string(ai::LiftRideEndName(arrived, top, atCar, placeable)) +
+        LiftLogPos(WorldPosition(bot)) + ">" + LiftLogPos(rideGoal) + " step=" + ai::LiftStepOffName(stepOff));
     rideLift = nullptr;
     return true;
 }
@@ -1126,7 +1208,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
     }
 
     bool liftStaged = false;
-    if (!hasFlightPlan && TryMesaLift(location, x, y, z, liftStaged))
+    if (hasFlightPlan ? RegainLiftTopDoor(nullptr) : TryMesaLift(location, x, y, z, liftStaged))
         return true;
 
     profTravel.Next(profGroupSlot, "travel move group wait");

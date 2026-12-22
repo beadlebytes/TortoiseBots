@@ -84,6 +84,9 @@ namespace ai
         bool TravelLegChainDue(PlayerbotAI* ai, Player* bot);
         bool TryStepTowardTarget(WorldPosition const& location);
         bool ContinueMesaLiftRide();
+        // Walks a bot that stands over the shaft at the top of an Undercity lift back to the
+        // door, unless it is there for `boarding` (AiPlayerbot.UndercityLiftTops). True when it acted.
+        bool RegainLiftTopDoor(ai::LiftCar const* boarding);
 
         float noProgressX = 0.0f;
         float noProgressY = 0.0f;

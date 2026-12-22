@@ -9,6 +9,8 @@
 
 #include "../ai/playerbot/policy/travel/MesaLiftPolicy.h"
 
+#include <string>
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <iostream>
@@ -167,6 +169,67 @@ int main()
     CHECK(!ai::LiftRideEndPlacesOnCar(true, 4519.7f, 410.5f, -5399.19f, -2504.62f));
     CHECK(!ai::LiftRideEndPlacesOnCar(true, -5420.0f, -2504.62f, -5399.19f, -2504.62f));
     CHECK(!ai::LiftRideEndPlacesOnCar(false, -5399.19f, -2504.62f, -5399.19f, -2504.62f));
+
+    // Undercity lift tops: one door per station, straight in front of its car, none for other lifts.
+    for (ai::MesaLift const& lift : ai::kUndercityLifts)
+    {
+        ai::LiftCar const& car = lift.cars[0];
+        ai::LiftTopDoor const* const door = ai::LiftTopDoorFor(car.entry);
+        CHECK(door != nullptr);
+        if (!door)
+            continue;
+        float const topZ = ai::LiftLevelZ(car, true);
+        float const gap = std::hypot(door->x - car.x, door->y - car.y);
+        CHECK(gap > ai::kLiftShaftYd && gap < 15.0f);
+        CHECK(std::fabs(door->z - topZ) < 1.0f);
+        auto const placeAt = [&](float part, float z)
+        { return ai::LiftTopPlaceOf(car, *door, door->x + (car.x - door->x) * part, door->y + (car.y - door->y) * part, z); };
+        CHECK(placeAt(0.0f, door->z) == ai::LiftTopPlace::AtDoor);
+        CHECK(placeAt(0.35f, door->z) == ai::LiftTopPlace::InGap);
+        CHECK(placeAt(0.7f, door->z) == ai::LiftTopPlace::InGap);
+        CHECK(placeAt(1.0f, topZ) == ai::LiftTopPlace::OnCar);
+        CHECK(placeAt(1.3f, topZ) == ai::LiftTopPlace::InGap);      // far side of the shaft
+        CHECK(placeAt(-0.5f, door->z) == ai::LiftTopPlace::Elsewhere); // the hall behind the door
+        CHECK(placeAt(1.0f, topZ - 96.0f) == ai::LiftTopPlace::Elsewhere); // the station below
+        CHECK(ai::OverLiftTopShaft(car, car.x, car.y, topZ));
+        CHECK(!ai::OverLiftTopShaft(car, door->x, door->y, door->z));
+        CHECK(!ai::OverLiftTopShaft(car, car.x, car.y, topZ - 96.0f));
+        // The top stop is long enough to cross at run speed (7 yd/s) and board.
+        uint32_t const walkMs = uint32_t(gap / 7.0f * 1000.0f) + 300;
+        uint32_t longest = 0;
+        for (uint32_t now = 0; now < 20000; now += 50)
+            longest = std::max(longest, ai::LiftParkedLeft(car, now, true));
+        CHECK(longest >= walkMs + ai::kLiftBoardSpareMs + 500);
+    }
+    CHECK(ai::LiftTopDoorFor(0) == nullptr);
+    CHECK(ai::LiftTopDoorFor(11898) == nullptr); // Great Lift
+    CHECK(ai::LiftTopDoorFor(4170) == nullptr);  // Thunder Bluff
+
+    using Place = ai::LiftTopPlace;
+    using Step = ai::LiftTopStep;
+    CHECK(ai::NextLiftTopStep(Place::Elsewhere, 4000, 0, 0) == Step::Route);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 4000, 0, 2300) == Step::Cross);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 3300, 0, 2300) == Step::Cross);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 3299, 0, 2300) == Step::Wait);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 0, 701, 2300) == Step::Wait);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 0, 700, 2300) == Step::Cross);
+    CHECK(ai::NextLiftTopStep(Place::InGap, 2000, 0, 900) == Step::Cross);
+    CHECK(ai::NextLiftTopStep(Place::InGap, 1000, 0, 900) == Step::BackToDoor);
+    CHECK(ai::NextLiftTopStep(Place::InGap, 0, 9000, 900) == Step::BackToDoor);
+    CHECK(ai::NextLiftTopStep(Place::OnCar, 1, 0, 0) == Step::Board);
+    CHECK(ai::NextLiftTopStep(Place::OnCar, 0, 9000, 0) == Step::BackToDoor);
+
+    // Every way a ride can end has one name, and the prefixes the analysts grep for stay.
+    CHECK(std::string(ai::LiftRideEndName(true, true, true, true)) == "arrived-up:");
+    CHECK(std::string(ai::LiftRideEndName(true, false, true, true)) == "arrived-down:");
+    CHECK(std::string(ai::LiftRideEndName(false, true, true, true)) == "aborted:");
+    CHECK(std::string(ai::LiftRideEndName(false, true, false, false)) == "aborted:");
+    CHECK(std::string(ai::LiftRideEndName(false, true, false, true)) == "aborted-away-from-car:");
+    CHECK(std::string(ai::LiftStepOffName(ai::LiftStepOff::Walked)) == "walked");
+    CHECK(std::string(ai::LiftStepOffName(ai::LiftStepOff::OnFloor)) == "onfloor");
+    CHECK(std::string(ai::LiftStepOffName(ai::LiftStepOff::NoFloor)) == "nofloor");
+    CHECK(std::string(ai::LiftStepOffName(ai::LiftStepOff::Refused)) == "refused");
+    CHECK(std::string(ai::LiftStepOffName(ai::LiftStepOff::NotAtCar)) == "notatcar");
 
     if (failures)
     {

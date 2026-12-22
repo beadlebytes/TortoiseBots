@@ -310,4 +310,127 @@ namespace ai
                 best = i;
         return best;
     }
+
+    // How the bot left the car at the end of a ride. Every ride ends in one log line that says it.
+    enum class LiftStepOff
+    {
+        Walked,     // on its way to the station floor
+        OnFloor,    // the station floor is under the car (Undercity bottom)
+        NoFloor,    // no floor found near the car
+        Refused,    // floor found, the walk to it refused
+        NotAtCar,   // the bot was no longer at its car: nothing to step off from
+    };
+
+    inline char const* LiftStepOffName(LiftStepOff stepOff)
+    {
+        switch (stepOff)
+        {
+            case LiftStepOff::Walked: return "walked";
+            case LiftStepOff::OnFloor: return "onfloor";
+            case LiftStepOff::NoFloor: return "nofloor";
+            case LiftStepOff::Refused: return "refused";
+            case LiftStepOff::NotAtCar: return "notatcar";
+        }
+        return "unknown";
+    }
+
+    // The one outcome of a ride, as its log line starts.
+    inline char const* LiftRideEndName(bool arrived, bool top, bool atCar, bool placeable)
+    {
+        if (arrived)
+            return top ? "arrived-up:" : "arrived-down:";
+        return atCar || !placeable ? "aborted:" : "aborted-away-from-car:";
+    }
+
+    // The three Undercity lifts have no floor in the shaft at the top: the nearest navmesh is
+    // 8.16 (east), 8.29 (west) and 8.33 yd (north) from the car's centre, so no floor search under
+    // the car and no navmesh walk joins the car and the station. The station side is a fixed point
+    // at each door instead, on the navmesh of the ruins (z 55.4) and straight in front of the car:
+    // the floor runs flat along that line until the shaft (mtconn, 2026-12-21).
+    struct LiftTopDoor
+    {
+        uint32_t carEntry;
+        float x, y, z;
+        char const* name;
+    };
+
+    inline constexpr LiftTopDoor kUndercityTopDoors[] = {
+        { 20649, 1596.0f, 278.0f, 55.4f, "Undercity north lift top" },
+        { 20652, 1595.0f, 202.0f, 55.4f, "Undercity east lift top" },
+        { 20655, 1558.0f, 241.0f, 55.4f, "Undercity west lift top" },
+    };
+
+    // The door point at the top of a car's shaft; null for every lift with floor at the car.
+    inline LiftTopDoor const* LiftTopDoorFor(uint32_t carEntry)
+    {
+        for (LiftTopDoor const& door : kUndercityTopDoors)
+            if (door.carEntry == carEntry)
+                return &door;
+        return nullptr;
+    }
+
+    enum class LiftTopPlace
+    {
+        Elsewhere,  // on the ordinary floor: walk to the door on the navmesh
+        AtDoor,
+        InGap,      // over the shaft, or on the line between the door and the car
+        OnCar,
+    };
+
+    inline constexpr float kLiftOnCarYd = 1.5f;
+    inline constexpr float kLiftAtDoorYd = 4.0f;
+    inline constexpr float kLiftGapSideYd = 3.0f;
+    // Just under the nearest floor (8.16 yd): inside it nobody stands on the navmesh.
+    inline constexpr float kLiftShaftYd = 8.1f;
+    inline constexpr float kLiftTopLevelYd = 6.0f;
+
+    // Over the shaft at the top level.
+    inline bool OverLiftTopShaft(LiftCar const& car, float x, float y, float z)
+    {
+        return std::fabs(z - LiftLevelZ(car, true)) <= kLiftTopLevelYd &&
+            std::hypot(x - car.x, y - car.y) <= kLiftShaftYd;
+    }
+
+    inline LiftTopPlace LiftTopPlaceOf(LiftCar const& car, LiftTopDoor const& door, float x, float y, float z)
+    {
+        if (std::fabs(z - LiftLevelZ(car, true)) > kLiftTopLevelYd)
+            return LiftTopPlace::Elsewhere;
+        if (std::hypot(x - car.x, y - car.y) <= kLiftOnCarYd)
+            return LiftTopPlace::OnCar;
+        if (std::hypot(x - door.x, y - door.y) <= kLiftAtDoorYd)
+            return LiftTopPlace::AtDoor;
+        if (OverLiftTopShaft(car, x, y, z))
+            return LiftTopPlace::InGap;
+        float const dx = car.x - door.x, dy = car.y - door.y;
+        float const len = std::hypot(dx, dy);
+        float const along = ((x - door.x) * dx + (y - door.y) * dy) / len;
+        float const side = std::fabs((x - door.x) * dy - (y - door.y) * dx) / len;
+        return along >= 0.0f && along <= len && side <= kLiftGapSideYd ? LiftTopPlace::InGap : LiftTopPlace::Elsewhere;
+    }
+
+    enum class LiftTopStep
+    {
+        Route,      // walk to the door on the navmesh
+        Wait,       // stand at the door for the next stop
+        Cross,      // straight from the door side onto the car
+        Board,
+        BackToDoor, // the car is gone, or leaves too soon: off the shaft
+    };
+
+    inline constexpr uint32_t kLiftBoardSpareMs = 1000;
+    // Setting out this long before the car parks is safe: the first 5 yd past a door are floor.
+    inline constexpr uint32_t kLiftCrossLeadMs = 700;
+
+    // The next step of a bot that wants down. parkedLeft and untilParked are LiftParkedLeft and
+    // LiftUntilParked at the top, walkMs the straight walk from here to the car.
+    inline LiftTopStep NextLiftTopStep(LiftTopPlace place, uint32_t parkedLeft, uint32_t untilParked, uint32_t walkMs)
+    {
+        if (place == LiftTopPlace::Elsewhere)
+            return LiftTopStep::Route;
+        if (place == LiftTopPlace::OnCar)
+            return parkedLeft ? LiftTopStep::Board : LiftTopStep::BackToDoor;
+        if (parkedLeft ? parkedLeft >= walkMs + kLiftBoardSpareMs : untilParked <= kLiftCrossLeadMs)
+            return LiftTopStep::Cross;
+        return place == LiftTopPlace::AtDoor ? LiftTopStep::Wait : LiftTopStep::BackToDoor;
+    }
 }
