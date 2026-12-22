@@ -927,10 +927,11 @@ namespace
     };
 
     // A finished plan may be up to kMaxReadyAgeUs old. What its route needs of the bot and can have changed since:
-    // alive or dead, and each hearthstone or class teleport on it (TravelPlanSnapshot::Take's own conditions).
-    bool AsyncPlanStillFits(Player* bot, AsyncMovePlanSlot const& slot, TravelPath const& path)
+    // alive or dead, plannable (no transport, flight or taxi), and each hearthstone or class teleport on it (the last
+    // with TravelPlanSnapshot::Take's own conditions).
+    bool AsyncPlanStillFits(Player* bot, bool plannable, AsyncMovePlanSlot const& slot, TravelPath const& path)
     {
-        if (bot->IsAlive() != slot.alive)
+        if (bot->IsAlive() != slot.alive || !plannable)
             return false;
         PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
         uint32 checked = 0; // a teleport is two points with the same spell
@@ -1010,7 +1011,7 @@ namespace
                 lastMove.asyncPlan.reset();
                 return AsyncPlanStep::Sync;
             }
-            if (!AsyncPlanStillFits(bot, slot, result.path))
+            if (!AsyncPlanStillFits(bot, TravelPlanSnapshot::Wanted(bot), slot, result.path))
             {
                 stats.changed.fetch_add(1, std::memory_order_relaxed);
                 lastMove.asyncPlan.reset();
