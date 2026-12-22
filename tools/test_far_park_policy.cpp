@@ -153,14 +153,73 @@ int main()
             tried == std::vector<uint32_t>({3, 4}));
     }
 
+    // Why a bot stays awake: the first match, near before all; the conditions last.
+    {
+        using A = F::Awake;
+        std::vector<std::string> const none, routine = {"should travel named::rpg"};
+        F::AwakeFacts facts;
+        CHECKF(F::AwakeReason(facts, none) == A::Other);
+        CHECKF(F::AwakeReason(facts, routine) == A::Stale);
+        facts.targetActive = true;
+        CHECKF(F::AwakeReason(facts, none) == A::Other && F::AwakeReason(facts, routine) == A::Routine);
+        for (char const* order : {"has guild travel order", "has guild order delivery", "should travel named::order focus",
+            "should travel named::guild meeting"})
+        {
+            CHECKF(F::AwakeReason(facts, {"should travel named::rpg", order}) == A::Order);
+            CHECKF(F::AwakeReason(F::AwakeFacts(), {order}) == A::Order); // active or not
+        }
+        CHECKF(!F::IsOrderCondition("should travel named::order") && !F::IsOrderCondition("") &&
+            !F::IsOrderCondition("not has guild travel order"));
+        // Set from the last to the first, each one hides those after it.
+        std::pair<bool F::AwakeFacts::*, A> const flags[] = {{&F::AwakeFacts::forced, A::Forced}, {&F::AwakeFacts::hold, A::Hold},
+            {&F::AwakeFacts::lease, A::Lease}, {&F::AwakeFacts::owned, A::Owned}, {&F::AwakeFacts::bg, A::Bg},
+            {&F::AwakeFacts::group, A::Group}, {&F::AwakeFacts::combat, A::Combat}, {&F::AwakeFacts::dead, A::Dead},
+            {&F::AwakeFacts::enRoute, A::EnRoute}, {&F::AwakeFacts::viewerNear, A::Near}};
+        for (auto const& flag : flags)
+        {
+            facts.*flag.first = true;
+            CHECKF(F::AwakeReason(facts, {"has guild travel order"}) == flag.second);
+        }
+    }
+    // The line shows the last whole pass; one cut off by the switch is never shown.
+    F::PassTally tally;
+    tally.running.Parked();
+    tally.running.Stays(F::Awake::Near);
+    CHECKF(tally.last.scanned == 0);
+    tally.Close();
+    CHECKF(tally.last.scanned == 2 && tally.last.parks == 1 && tally.running.scanned == 0);
+    tally.running.Stays(F::Awake::Stale);
+    tally.Stop();
+    CHECKF(tally.last.scanned == 0 && tally.running.scanned == 0);
+    tally.running.Stays(F::Awake::Stale); // on again, from the middle of the pool
+    tally.Close();
+    CHECKF(tally.last.scanned == 0);
+    tally.running.Parked();
+    for (F::Awake reason : {F::Awake::Near, F::Awake::Near, F::Awake::Routine, F::Awake::Other})
+        tally.running.Stays(reason);
+    tally.Close();
+    uint32_t sum = tally.last.parks;
+    for (uint32_t n : tally.last.awake)
+        sum += n;
+    CHECKF(tally.last.scanned == 5 && sum == 5);
+
     F::Counts counts;
     counts.parks = 3;
     counts.Woke(1500);
     counts.Woke(500);
-    std::string const line = F::Line(180, 320, 95, counts);
+    std::string const line = F::Line(180, 320, 95, counts, tally.last, {7, 1, 2, 3});
     std::printf("%s\n", line.c_str());
     CHECKF(line == "flash lit=180 parked=320 parks=3 wakes=2 wakeMs=2.0 wakeMaxMs=1.5 heldMaxSec=95 noSpot=0 noGoal=0 "
-        "donors=0 noPaper=0 refused=0 orphans=0 dropped=0");
+        "donors=0 noPaper=0 refused=0 orphans=0 dropped=0 scanned=5 passParks=1 awake=near:2,enRoute:0,dead:0,combat:0,"
+        "group:0,bg:0,owned:0,lease:0,hold:0,forced:0,order:0,routine:1,stale:0,other:1 woken=7 "
+        "wokenHeld=director:1,go:2,enRoute:3");
+    // Nothing is cut off, however big the numbers.
+    F::Counts big;
+    big.parks = big.wakes = big.noSpot = big.noGoal = big.donors = big.noPaper = big.refused = big.orphans = big.dropped = ~0u;
+    big.wakeUs = big.wakeMaxUs = ~0ull;
+    std::string const full = F::Line(~0u, ~0u, ~0u, big, tally.last, {~0u, ~0u, ~0u, ~0u});
+    CHECKF(full.find(" dropped=4294967295 scanned=5 ") != std::string::npos &&
+        full.find(",enRoute:4294967295", full.find("wokenHeld=")) != std::string::npos);
     std::printf(g_fail ? "test_far_park_policy: FAILED %d\n" : "test_far_park_policy: passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

@@ -542,7 +542,7 @@ Free pool bots with no player within 600 yd leave the world and stand on paper a
 
 Once a minute, after the director's lines:
 
-`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n>`
+`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> scanned=<n> passParks=<n> awake=near:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>`
 
 | Count | Meaning |
 |---|---|
@@ -555,6 +555,27 @@ Once a minute, after the director's lines:
 | `noPaper`, `refused` | parks given up: no paper spot fits the bot; the lease or the teleport was refused |
 | `orphans` | bots found in the world with a parked lease and no mark (should stay 0) |
 | `dropped` | packets thrown away because their bot was on paper |
+| `scanned`, `passParks` | the last complete pass of the park scan over the pool (not a sum over the minute; 0 until one is complete): bots it looked at that were not on paper, and how many of them it parked |
+| `awake` | why the rest of that pass stayed awake, one reason a bot, so `passParks` and the reasons add up to `scanned` |
+| `woken` | bots awake right now that a wake brought back (any `how`) and that have not parked since |
+| `wokenHeld` | how many of those still have a director record, a `go` record, or a director trip under way |
+
+The `awake` reasons, in the order they are tried. `near` is first, so all the others are far bots:
+
+| Reason | The bot |
+|---|---|
+| `near` | has a player or the test anchor within 600 yd |
+| `enRoute` | is on its way to a zone or a player for the director |
+| `dead`, `combat` | is dead; is fighting |
+| `group` | is in a group or invited to one |
+| `bg` | is in an instance or a battleground, or queued for one |
+| `owned` | has a master, belongs to a player or is hired |
+| `lease` | is pinned, leased to another activity or kept by a dungeon run |
+| `hold` | has a director, `go`, walk test, command or downtime record |
+| `forced` | has a forced travel target and no record |
+| `order` | travels for a guild order or a guild meeting |
+| `routine`, `stale` | has any other travel condition, on an active target; on one that is no longer active |
+| `other` | anything else: no travel target or travel strategy, on a flight, a boat or a teleport, no paper spot, park refused |
 
 Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near|claim|off landYd=<n> map=<n> node=<name> heldSec=<n> us=<n>`. `landYd` is the distance from the spot to the nearest player and must not be under `LivingHiddenYd`; 99999 means no player on that map. `how=off` is the switch going back to 0.
 

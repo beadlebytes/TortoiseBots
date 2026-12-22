@@ -329,16 +329,99 @@ struct Counts
     }
 };
 
-// "flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n>
-// donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n>"
-inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Counts const& c)
+// Why a bot the park scan looked at stays awake (FL-b2 phase 1, log only: nothing acts on it). In the order they are
+// tried: Near comes first, so every other reason is a far bot.
+enum class Awake { Near, EnRoute, Dead, Combat, Group, Bg, Owned, Lease, Hold, Forced, Order, Routine, Stale, Other, Count };
+inline char const* AwakeName(Awake reason)
 {
-    char buf[320];
+    static char const* const names[] = {"near", "enRoute", "dead", "combat", "group", "bg", "owned", "lease", "hold",
+        "forced", "order", "routine", "stale", "other"};
+    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Awake::Count), "a name per reason");
+    return names[static_cast<size_t>(reason)];
+}
+
+// A leg of a guild order (IsGuildOrderTravelCondition, ChooseTravelTargetAction.cpp) or a guild meeting.
+inline bool IsOrderCondition(std::string const& condition)
+{
+    return condition == "has guild travel order" || condition == "has guild order delivery" ||
+        condition.rfind("should travel named::order ", 0) == 0 || condition == "should travel named::guild meeting";
+}
+
+struct AwakeFacts
+{
+    bool viewerNear = false, enRoute = false, dead = false, combat = false;
+    bool group = false;        // in one, or invited to one
+    bool bg = false;           // instance, battleground or its queue
+    bool owned = false;        // a master, player-owned or hired
+    bool lease = false;        // pinned, leased or kept by a run
+    bool hold = false;         // a Director, Go, WalkTest, Cmd or Downtime record
+    bool forced = false;       // a forced target without a record
+    bool targetActive = false; // the travel target the conditions belong to
+};
+inline Awake AwakeReason(AwakeFacts const& f, std::vector<std::string> const& conditions)
+{
+    if (f.viewerNear) return Awake::Near;
+    if (f.enRoute) return Awake::EnRoute;
+    if (f.dead) return Awake::Dead;
+    if (f.combat) return Awake::Combat;
+    if (f.group) return Awake::Group;
+    if (f.bg) return Awake::Bg;
+    if (f.owned) return Awake::Owned;
+    if (f.lease) return Awake::Lease;
+    if (f.hold) return Awake::Hold;
+    if (f.forced) return Awake::Forced;
+    if (std::any_of(conditions.begin(), conditions.end(), IsOrderCondition)) return Awake::Order;
+    if (!conditions.empty()) return f.targetActive ? Awake::Routine : Awake::Stale;
+    return Awake::Other;
+}
+
+// One pass of the park scan over the pool. Bots already on paper are not in it: scanned = parks + every reason.
+struct Pass
+{
+    uint32_t scanned = 0, parks = 0;
+    uint32_t awake[static_cast<size_t>(Awake::Count)] = {};
+    void Parked() { ++scanned; ++parks; }
+    void Stays(Awake reason) { ++scanned; ++awake[static_cast<size_t>(reason)]; }
+};
+// The scan takes many ticks over a pass and many passes a minute: the line shows the last complete one, not a sum.
+struct PassTally
+{
+    Pass running, last;
+    bool whole = true; // the running pass began at the pool's start
+    void Close() // the scan is back at the pool's start
+    {
+        if (whole)
+            last = running;
+        running = Pass();
+        whole = true;
+    }
+    void Stop() // switched off part way
+    {
+        running = last = Pass();
+        whole = false;
+    }
+};
+
+// Bots a wake brought back that are awake now, and how many of them are still held by what steered them.
+struct Woken { uint32_t now = 0, director = 0, go = 0, enRoute = 0; };
+
+// "flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n>
+// donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> scanned=<n> passParks=<n> awake=near:<n>,...,other:<n>
+// woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>"
+inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Counts const& c, Pass const& pass, Woken const& woken)
+{
+    char buf[512];
     std::snprintf(buf, sizeof(buf), "flash lit=%u parked=%u parks=%u wakes=%u wakeMs=%.1f wakeMaxMs=%.1f heldMaxSec=%u "
         "noSpot=%u noGoal=%u donors=%u noPaper=%u refused=%u orphans=%u dropped=%u", lit, parked, c.parks, c.wakes,
         c.wakeUs / 1000.0, c.wakeMaxUs / 1000.0, heldMaxSec, c.noSpot, c.noGoal, c.donors, c.noPaper, c.refused,
         c.orphans, c.dropped);
-    return buf;
+    std::string line = buf;
+    line += " scanned=" + std::to_string(pass.scanned) + " passParks=" + std::to_string(pass.parks) + " awake=";
+    for (size_t i = 0; i < static_cast<size_t>(Awake::Count); ++i)
+        line += std::string(i ? "," : "") + AwakeName(static_cast<Awake>(i)) + ":" + std::to_string(pass.awake[i]);
+    std::snprintf(buf, sizeof(buf), " woken=%u wokenHeld=director:%u,go:%u,enRoute:%u", woken.now, woken.director, woken.go,
+        woken.enRoute);
+    return line + buf;
 }
 
 } // namespace FarPark

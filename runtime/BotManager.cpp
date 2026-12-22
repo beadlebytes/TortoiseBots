@@ -678,6 +678,8 @@ struct DirectorState
     std::vector<std::pair<uint32_t, uint32_t>> wakes; // (parked bot, player guidLow): the last pass's plan
     TortoiseBots::FarPark::ClaimQueue claims;         // to wake where they stand: claimed, or the switch went off
     TortoiseBots::FarPark::Counts flash;              // since the minute line
+    TortoiseBots::FarPark::PassTally flashPass;       // why the bots the park scan looks at stay awake (log only)
+    std::unordered_set<uint32_t> flashWoken;          // brought back by a wake and not parked since (log only)
 };
 DirectorState s_director; // world thread (the pool scan)
 constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the zone by then is let go
@@ -5191,6 +5193,66 @@ bool BotManager::TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const
     return true;
 }
 
+// Why TryFarPark left this bot awake: the same facts, read after it said no. For the minute line, nothing acts on it.
+FarPark::Awake BotManager::FarAwakeReason(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers)
+{
+    auto const it = m_bots.find(guidLow);
+    ::Player* const bot = it != m_bots.end() && it->second.record.lifecycle == BotLifecycle::InWorld ?
+        sObjectAccessor.FindPlayer(it->second.record.characterGuid) : nullptr;
+    PlayerbotAI* const ai = bot && it->second.aiAdapter ? it->second.aiAdapter->GetAI() : nullptr;
+    if (!ai || !bot->IsInWorld())
+        return FarPark::Awake::Other;
+    Map* const map = bot->FindMap();
+    FarPark::AwakeFacts facts;
+    facts.viewerNear = FarPark::NearestViewerYd(viewers, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY()) <
+        FarPark::kParkFromYd;
+    facts.enRoute = s_director.enRoute.count(guidLow) != 0;
+    facts.dead = !bot->IsAlive();
+    facts.combat = bot->IsInCombat();
+    facts.group = bot->GetGroup() || bot->GetGroupInvite();
+    facts.bg = (map && map->Instanceable()) || bot->InBattleGround() || bot->InBattleGroundQueue();
+    facts.owned = (ai->GetMaster() && ai->GetMaster() != bot) || IsPlayerOwnedBot(ClassifyBot(it->second)) ||
+        HireLifecycle::Instance().IsHired(bot->GetObjectGuid());
+    facts.lease = sRandomBotFacade.IsPinnedBot(guidLow) ||
+        !BotActivityLeaseManager::Instance().IsAvailableForBackground(guidLow) || RunReleaseHold::HeldByRun(bot) ||
+        BotCommands::KeepsRunGroup(bot);
+    Overrides::Record record;
+    bool const owned = Overrides::Service::Instance().Find(guidLow, record);
+    facts.hold = owned && (record.owner == Overrides::Owner::Director || record.owner == Overrides::Owner::Go ||
+        Overrides::IsHold(record.owner));
+    ai::TravelTarget* const target = DirectorTravelTarget(ai);
+    facts.forced = !owned && target && target->IsForced();
+    facts.targetActive = target && target->IsActive();
+    return FarPark::AwakeReason(facts, target ? target->GetConditions() : std::vector<std::string>());
+}
+
+// The bots a wake brought back that are awake now, and what still holds them. Forgets the ones that left.
+FarPark::Woken BotManager::CountFarWoken()
+{
+    DirectorState& d = s_director;
+    FarPark::Woken woken;
+    for (auto it = d.flashWoken.begin(); it != d.flashWoken.end();)
+    {
+        uint32_t const guidLow = *it;
+        auto const bot = m_bots.find(guidLow);
+        if (bot == m_bots.end() || bot->second.record.lifecycle != BotLifecycle::InWorld || m_farParked.count(guidLow))
+        {
+            it = d.flashWoken.erase(it);
+            continue;
+        }
+        ++it;
+        ++woken.now;
+        Overrides::Record record;
+        if (Overrides::Service::Instance().Find(guidLow, record))
+        {
+            woken.director += record.owner == Overrides::Owner::Director;
+            woken.go += record.owner == Overrides::Owner::Go;
+        }
+        woken.enRoute += d.enRoute.count(guidLow) != 0;
+    }
+    return woken;
+}
+
 // Back into the world at a node: the held teleport is sent there and acknowledged now.
 bool BotManager::LandFarParked(uint32_t guidLow, uint32_t node, char const* how, uint32_t playerGuid, uint32_t nowMs)
 {
@@ -5221,6 +5283,7 @@ bool BotManager::LandFarParked(uint32_t guidLow, uint32_t node, char const* how,
     uint64_t const us = TortoiseBots::HostPerf::NowUs() - startUs;
     BotActivityLeaseManager::Instance().Release(guidLow, BotActivity::Parked);
     d.flash.Woke(us);
+    d.flashWoken.insert(guidLow);
     it->second.turnSituation = TurnSituation::Normal;
     it->second.turnDueMs = nowMs;
     TB_LOG_BASIC("TortoiseBots: flash wake bot=%s level=%u player=%u how=%s landYd=%.0f map=%u node=%s heldSec=%u us=%llu%s",
@@ -5322,6 +5385,8 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
 {
     DirectorState& d = s_director;
     bool const on = FarLodOn(nowMs);
+    if (!on)
+        d.flashPass.Stop();
     if ((!on && m_farParked.empty()) || !d.built)
         return;
     // The marks: gone, brought back by something else, or claimed.
@@ -5390,9 +5455,19 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
     for (uint32_t n = 0; n < FarPark::kParkScanPerTick && n < poolGuids.size() && parks < FarPark::kParksPerTick; ++n)
     {
         if (m_farParkNext >= poolGuids.size())
+        {
             m_farParkNext = 0;
-        if (TryFarPark(poolGuids[m_farParkNext++], viewers, nowMs))
+            d.flashPass.Close();
+        }
+        uint32_t const guidLow = poolGuids[m_farParkNext++];
+        if (TryFarPark(guidLow, viewers, nowMs))
+        {
             ++parks;
+            d.flashPass.running.Parked();
+            d.flashWoken.erase(guidLow);
+        }
+        else if (!m_farParked.count(guidLow))
+            d.flashPass.running.Stays(FarAwakeReason(guidLow, viewers));
     }
 }
 
@@ -7042,7 +7117,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     uint32_t const parked = static_cast<uint32_t>(m_farParked.size());
                     uint32_t const all = static_cast<uint32_t>(poolGuids.size());
                     TB_LOG_BASIC("TortoiseBots: %s", FarPark::Line(all > parked ? all - parked : 0, parked, heldMaxMs / 1000,
-                        d.flash).c_str());
+                        d.flash, d.flashPass.last, CountFarWoken()).c_str());
                 }
                 d.flash = FarPark::Counts();
             }
