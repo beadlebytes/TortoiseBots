@@ -665,6 +665,8 @@ struct DirectorState
     std::map<uint32_t, uint32_t> lastDemand, lastHave;
     uint32_t steerNear = 0, relocated = 0;                  // N1/N2, since the minute line
     std::vector<std::pair<uint32_t, uint32_t>> lastNear;    // player guidLow -> bots within the radius (last pass)
+    // (player guidLow, zone) -> why pool bots were not steered to it, since the minute line (log only)
+    std::map<std::pair<uint32_t, uint32_t>, TortoiseBots::Director::DonorTally> donors;
     TortoiseBots::Overrides::GuardCounts guard;             // O2 (StateGuard)
     std::unordered_map<uint32_t, TortoiseBots::Overrides::Retarget> retargets; // bot guid -> its idle re-targets
 };
@@ -749,15 +751,28 @@ void DirectorBuildStep()
         static_cast<uint32_t>(nodes.size()), d.buildSteps, static_cast<unsigned long long>(d.buildMaxStepUs));
 }
 
-bool DirectorFits(uint32_t zone, uint32_t level, bool horde)
+// The check a bot fails in a zone; DonorOk: it fits.
+TortoiseBots::Director::DonorCheck DirectorFitCheck(uint32_t zone, uint32_t level, bool horde)
 {
+    namespace D = TortoiseBots::Director;
     auto const it = s_director.zones.find(zone);
     if (it == s_director.zones.end())
-        return false;
+        return D::DonorUnknown;
     DirectorZone const& z = it->second;
-    if (!z.levelKnown || z.capital || z.closed || (horde ? z.enemyHomeH : z.enemyHomeA))
-        return false;
-    return ai::LevelFittingTeleportAllowsZone(z.level, static_cast<int32>(level), z.capital);
+    if (z.capital)
+        return D::DonorCapital;
+    if (z.closed)
+        return D::DonorClosed;
+    if (horde ? z.enemyHomeH : z.enemyHomeA)
+        return D::DonorEnemy;
+    if (!z.levelKnown)
+        return D::DonorUnknown;
+    return ai::LevelFittingTeleportAllowsZone(z.level, static_cast<int32>(level), z.capital) ? D::DonorOk : D::DonorLevel;
+}
+
+bool DirectorFits(uint32_t zone, uint32_t level, bool horde)
+{
+    return DirectorFitCheck(zone, level, horde) == TortoiseBots::Director::DonorOk;
 }
 
 ai::TravelTarget* DirectorTravelTarget(PlayerbotAI* ai)
@@ -6212,6 +6227,10 @@ void BotManager::UpdateBots(uint32_t diff)
             std::map<uint32_t, uint32_t> const demand =
                 D::Demand(playerZones, d.adjacency, D::Targets{conf.zoneTarget, conf.neighbourTarget});
             uint32_t const budget = D::TakeBudget(d.credit, conf.movesPerSec, elapsedMs, conf.movesPerSec * conf.sec * 2.0);
+            if (anyNearShort && !budget)
+                for (D::NearPlayer const& p : nearPlayers)
+                    if (p.shortBy)
+                        ++d.donors[{p.guid, p.zone}].noBudget;
             if ((!demand.empty() || anyNearShort) && budget)
             {
                 // Free: a pool bot alive in the open world, out of combat, ungrouped, not hired, pinned, on a run,
@@ -6221,20 +6240,56 @@ void BotManager::UpdateBots(uint32_t diff)
                 // keeps phase 1's own (a neighbour zone of the adjacency, no player zone).
                 std::vector<D::FreeBot> free;
                 std::vector<D::NearBot> nearFree;
+                // Log only: the check each bot fails, per short player (PlanNear counts on from nearFree).
+                std::vector<D::DonorTally> tallies(nearPlayers.size());
+                auto countAll = [&](D::DonorCheck check)
+                {
+                    for (size_t i = 0; i < nearPlayers.size(); ++i)
+                        if (nearPlayers[i].shortBy)
+                            tallies[i].Add(check);
+                };
+                auto countOnMap = [&](uint32_t map, D::DonorCheck check)
+                {
+                    for (size_t i = 0; i < nearPlayers.size(); ++i)
+                        if (nearPlayers[i].shortBy && nearPlayers[i].map == map)
+                            tallies[i].Add(check);
+                };
                 for (uint32_t guidLow : poolGuids)
                 {
                     auto const it = m_bots.find(guidLow);
-                    if (it == m_bots.end() || it->second.record.lifecycle != BotLifecycle::InWorld || d.enRoute.count(guidLow))
+                    if (it == m_bots.end() || it->second.record.lifecycle != BotLifecycle::InWorld)
+                    {
+                        countAll(D::DonorOffworld);
                         continue;
+                    }
+                    if (d.enRoute.count(guidLow))
+                    {
+                        countAll(D::DonorEnRoute);
+                        continue;
+                    }
                     ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid);
                     PlayerbotAI* const ai = it->second.aiAdapter ? it->second.aiAdapter->GetAI() : nullptr;
-                    if (!bot || !ai || !bot->IsInWorld() || !bot->IsAlive() || bot->IsInCombat() || bot->IsTaxiFlying() ||
-                        bot->IsBeingTeleported() || bot->GetGroup())
+                    if (!bot || !ai || !bot->IsInWorld())
+                    {
+                        countAll(D::DonorOffworld);
                         continue;
+                    }
+                    if (!bot->IsAlive() || bot->IsInCombat() || bot->IsTaxiFlying() || bot->IsBeingTeleported() ||
+                        bot->GetGroup())
+                    {
+                        countAll(D::DonorState);
+                        continue;
+                    }
                     Map* const map = bot->FindMap();
                     uint32_t const zone = bot->GetCachedZoneId();
                     if (!map || map->Instanceable() || !zone)
+                    {
+                        countAll(D::DonorMap);
                         continue;
+                    }
+                    for (size_t i = 0; i < nearPlayers.size(); ++i)
+                        if (nearPlayers[i].shortBy && nearPlayers[i].map != bot->GetMapId())
+                            tallies[i].Add(D::DonorMap);
                     bool const zoneDonor = !playerSet.count(zone) && d.adjacency.count(zone);
                     bool const nearDonor = anyNearShort && std::any_of(nearPlayers.begin(), nearPlayers.end(),
                         [bot](D::NearPlayer const& p) { return p.shortBy && p.map == bot->GetMapId(); });
@@ -6243,12 +6298,21 @@ void BotManager::UpdateBots(uint32_t diff)
                     if (HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || sRandomBotFacade.IsPinnedBot(guidLow) ||
                         !BotActivityLeaseManager::Instance().IsAvailableForBackground(guidLow) ||
                         RunReleaseHold::HeldByRun(bot) || BotCommands::KeepsRunGroup(bot))
+                    {
+                        countOnMap(bot->GetMapId(), D::DonorLease);
                         continue;
+                    }
                     if (!ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT) || DowntimeService::IsDowntimeActive(ai))
+                    {
+                        countOnMap(bot->GetMapId(), D::DonorRoutine);
                         continue;
+                    }
                     ai::TravelTarget* const target = DirectorTravelTarget(ai);
                     if (!target || target->IsForced() || !target->GetConditions().empty())
+                    {
+                        countOnMap(bot->GetMapId(), D::DonorTarget);
                         continue;
+                    }
                     if (zoneDonor)
                         free.push_back({guidLow, zone, bot->GetLevel(), bot->GetTeam() == HORDE});
                     if (nearDonor)
@@ -6296,7 +6360,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 if (anyNearShort)
                 {
                     std::vector<D::NearMove> const nearMoves = D::PlanNear(nearPlayers, nearFree, radiusYd, DirectorFits, budget,
-                        conf.nearPullMaxYd);
+                        conf.nearPullMaxYd, &tallies, DirectorFitCheck);
                     // Per player: the nodes on its map and the pick near it, built once (the pick is the same p).
                     std::map<size_t, std::vector<std::pair<ai::WorldPosition const*, std::string const*>>> nodesOf;
                     std::map<size_t, std::vector<size_t>> pickOf;
@@ -6319,7 +6383,10 @@ void BotManager::UpdateBots(uint32_t diff)
                             pick = D::NearNodes(xy, p.x, p.y, radiusYd);
                         }
                         if (pick.empty())
+                        {
+                            tallies[move.playerIndex].Recount(D::DonorOk, D::DonorNoGoal);
                             continue;
+                        }
                         auto const& node = nodes[pick[urand(0, static_cast<uint32>(pick.size() - 1))]];
                         ai::WorldPosition const point = *node.first;
                         DirectorEnRoute trip{p.zone, turnNowMs ? turnNowMs : 1, point};
@@ -6327,7 +6394,10 @@ void BotManager::UpdateBots(uint32_t diff)
                         trip.player = p.guid;
                         ::Player* const bot = steer(move.guid, point, trip);
                         if (!bot)
+                        {
+                            tallies[move.playerIndex].Recount(D::DonorOk, D::DonorSteerNull);
                             continue;
+                        }
                         nearUsed.insert(move.guid);
                         ++nearSteered;
                         ++d.steerNear;
@@ -6336,6 +6406,12 @@ void BotManager::UpdateBots(uint32_t diff)
                             point.getMapId(), D::Dist2D(point.getX(), point.getY(), p.x, p.y), point.getX(), point.getY());
                     }
                 }
+                for (size_t i = 0; i < nearPlayers.size(); ++i)
+                    if (nearPlayers[i].shortBy)
+                    {
+                        ++tallies[i].passes;
+                        d.donors[{nearPlayers[i].guid, nearPlayers[i].zone}].Merge(tallies[i]);
+                    }
                 // Phase 1's zone plan with what is left: no bot twice, and no node in reach of a player at max.
                 if (!nearUsed.empty())
                     free.erase(std::remove_if(free.begin(), free.end(),
@@ -6433,6 +6509,11 @@ void BotManager::UpdateBots(uint32_t diff)
                     d.relocated).c_str(), travelOnceNow, travelOnceOut, Overrides::LinePart(overrides.Count(),
                     orphans, forcedLeftover).c_str(),
                     conf.stateGuard ? Overrides::GuardPart(d.guard).c_str() : "");
+                // Why the short players' pool bots were not steered to them (one line per player and zone).
+                for (auto const& kv : d.donors)
+                    TB_LOG_BASIC("TortoiseBots: %s",
+                        TortoiseBots::Director::DonorLine(kv.first.first, kv.first.second, kv.second).c_str());
+                d.donors.clear();
                 d.guard.NextLine();
                 for (auto it = d.retargets.begin(); it != d.retargets.end();)
                     it = Overrides::RetargetForgettable(it->second, turnNowMs) ? d.retargets.erase(it) : std::next(it);

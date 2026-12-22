@@ -228,12 +228,93 @@ inline float Dist2D(float ax, float ay, float bx, float by)
     return std::sqrt(dx * dx + dy * dy);
 }
 
+// Why a short player got no bot (FL-b commit 1, log only): each pool bot of a pass counts once per short player, at the
+// first check it fails, in the code's own order (the pass's scan, then PlanNear), so the counts add up to `checked`.
+enum DonorCheck : uint8_t
+{
+    DonorOffworld,  // not logged in, no AI, or not in the world
+    DonorEnRoute,   // on a director trip already
+    DonorState,     // dead, in combat, on a taxi, teleporting or grouped
+    DonorMap,       // another map, an instance, or no zone
+    DonorLease,     // hired, pinned, leased, or held by a run
+    DonorRoutine,   // no travel strategy, or in downtime
+    DonorTarget,    // no travel target, a forced one, or one with conditions
+    DonorTaken,     // taken for another player this pass
+    DonorBand,      // already in some player's radius
+    DonorCapital,   // the player's zone is a capital (DirectorFits)
+    DonorClosed,    // ... closed
+    DonorEnemy,     // ... the other faction's home
+    DonorLevel,     // ... does not fit the bot's level
+    DonorUnknown,   // ... has no travel node or no known level
+    DonorFar,       // past the pull cap
+    DonorEnough,    // fits, but nearer bots covered the shortage
+    DonorBudget,    // fits, but the pass's moves were spent
+    DonorNoGoal,    // picked, but no travel node on the player's map
+    DonorSteerNull, // picked, but the steer found no bot or target
+    DonorOk,        // steered
+    DonorCheckCount
+};
+
+inline char const* DonorCheckName(uint8_t check)
+{
+    static char const* const names[DonorCheckCount] = {"offworld", "enroute", "state", "map", "lease", "routine",
+        "target", "taken", "band", "capital", "closed", "enemy", "level", "unknown", "far", "enough", "budget",
+        "noGoal", "steerNull", "ok"};
+    return check < DonorCheckCount ? names[check] : "?";
+}
+
+struct DonorTally
+{
+    uint32_t counts[DonorCheckCount] = {};
+    uint32_t passes = 0;   // passes counted
+    uint32_t noBudget = 0; // passes with a shortage but no move to spend: no bot was looked at
+
+    void Add(DonorCheck check) { ++counts[check]; }
+    // A picked bot that was not steered after all.
+    void Recount(DonorCheck from, DonorCheck to)
+    {
+        if (counts[from])
+        {
+            --counts[from];
+            ++counts[to];
+        }
+    }
+    void Merge(DonorTally const& other)
+    {
+        for (uint8_t i = 0; i < DonorCheckCount; ++i)
+            counts[i] += other.counts[i];
+        passes += other.passes;
+        noBudget += other.noBudget;
+    }
+    uint32_t Checked() const
+    {
+        uint32_t sum = 0;
+        for (uint32_t const n : counts)
+            sum += n;
+        return sum;
+    }
+};
+
+// "director donors player=<guidLow> zone=<id> anchor=<0/1> passes=<n> noBudget=<n> checked=<n> offworld=<n> ... ok=<n>"
+// (guidLow 0 is the test anchor). Summed over the minute's passes: divide by passes for one pass.
+inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& tally)
+{
+    std::string line = "director donors player=" + std::to_string(player) + " zone=" + std::to_string(zone) +
+        " anchor=" + (player ? "0" : "1") + " passes=" + std::to_string(tally.passes) + " noBudget=" +
+        std::to_string(tally.noBudget) + " checked=" + std::to_string(tally.Checked());
+    for (uint8_t i = 0; i < DonorCheckCount; ++i)
+        line += std::string(" ") + DonorCheckName(i) + "=" + std::to_string(tally.counts[i]);
+    return line;
+}
+
 // Players by shortfall (largest first, then list order); each takes free bots on its map, outside its radius, that
 // fit its zone, nearest first; never a bot inside any player's radius (no tug of war). A bot moves once a plan; at most `budget` moves.
 // pullMaxYd (LivingNearPullMaxYd, planner 2026-12-19): a bot farther than this from the player is never its donor
 // (N2's relocation is for those); it also bounds how long a steered bot stays always-active ("travel once").
+// tallies (one per player, log only): counts each free bot on the player's map once; why() names the fit check that failed.
 inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, std::vector<NearBot> const& free,
-    float radiusYd, std::function<bool(uint32_t, uint32_t, bool)> const& fits, uint32_t budget, float pullMaxYd = 1e9f)
+    float radiusYd, std::function<bool(uint32_t, uint32_t, bool)> const& fits, uint32_t budget, float pullMaxYd = 1e9f,
+    std::vector<DonorTally>* tallies = nullptr, std::function<DonorCheck(uint32_t, uint32_t, bool)> const& why = {})
 {
     std::vector<NearMove> moves;
     std::vector<size_t> order;
@@ -246,12 +327,23 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
     for (size_t const pi : order)
     {
         NearPlayer const& p = players[pi];
+        DonorTally* const tally = tallies && pi < tallies->size() ? &(*tallies)[pi] : nullptr;
+        auto const count = [tally](DonorCheck check)
+        {
+            if (tally)
+                tally->Add(check);
+        };
         std::vector<std::pair<float, size_t>> cands; // distance, index in free
         for (size_t i = 0; i < free.size(); ++i)
         {
             NearBot const& b = free[i];
-            if (b.map != p.map || used.count(b.guid))
+            if (b.map != p.map)
+                continue; // counted by the caller's scan
+            if (used.count(b.guid))
+            {
+                count(DonorTaken);
                 continue;
+            }
             // Not from any player's band (else two players on one map pull bots back and forth).
             bool inBand = false;
             for (NearPlayer const& q : players)
@@ -260,11 +352,23 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
                     inBand = true;
                     break;
                 }
-            if (inBand || !fits(p.zone, b.level, b.horde))
+            if (inBand)
+            {
+                count(DonorBand);
                 continue;
+            }
+            if (!fits(p.zone, b.level, b.horde))
+            {
+                if (tally)
+                    count(why ? why(p.zone, b.level, b.horde) : DonorLevel);
+                continue;
+            }
             float const d = Dist2D(b.x, b.y, p.x, p.y);
             if (d > pullMaxYd)
+            {
+                count(DonorFar);
                 continue;
+            }
             cands.emplace_back(d, i);
         }
         std::sort(cands.begin(), cands.end(), [&free](auto const& a, auto const& b)
@@ -273,13 +377,19 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
         for (auto const& c : cands)
         {
             if (taken >= p.shortBy || moves.size() >= budget)
-                break;
+            {
+                if (!tally)
+                    break;
+                count(taken >= p.shortBy ? DonorEnough : DonorBudget);
+                continue;
+            }
+            count(DonorOk);
             used.insert(free[c.second].guid);
             moves.push_back({free[c.second].guid, p.guid, pi, c.first});
             ++taken;
         }
-        if (moves.size() >= budget)
-            break;
+        if (moves.size() >= budget && !tallies)
+            break; // with tallies the players left are still counted; they get no move
     }
     return moves;
 }

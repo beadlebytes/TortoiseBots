@@ -129,6 +129,53 @@ int main()
     nm = D::PlanNear(np, nb, 200.0f, fitsAll, 10, 500.0f);
     CHECKD(nm.size() == 3 && nm[0].guid == 102 && nm[1].guid == 107 && nm[2].guid == 105); // 101 at 900 yd is out
     CHECKD(D::PlanNear(np, nb, 200.0f, fitsAll, 10, 250.0f).empty());
+    // The donor tally (log only): the same moves with and without it, and every free bot on the map counted once.
+    {
+        std::vector<D::NearPlayer> const tp = {{1, 0, 0, 0, 33, 2}, {2, 0, 3000, 0, 33, 1}, {3, 0, 9000, 0, 12, 0}};
+        std::vector<D::NearBot> const tb = {
+            {1, 0, 50, 0, 40, false},    // in player 1's radius
+            {2, 0, 300, 0, 40, false},   // ok for 1
+            {3, 0, 400, 0, 40, false},   // ok for 1
+            {4, 0, 500, 0, 40, false},   // 1 has enough; too far for 2
+            {5, 0, 600, 0, 5, false},    // level
+            {6, 0, 2700, 0, 40, false},  // too far for 1; ok for 2
+            {7, 1, 300, 0, 40, false},   // another map: the caller's count, not PlanNear's
+        };
+        auto fitsTen = [](uint32_t, uint32_t level, bool) { return level >= 10; };
+        auto why = [](uint32_t, uint32_t, bool) { return D::DonorEnemy; };
+        std::vector<D::DonorTally> tally(tp.size());
+        std::vector<D::NearMove> const plain = D::PlanNear(tp, tb, 200.0f, fitsTen, 10, 1500.0f);
+        std::vector<D::NearMove> const counted = D::PlanNear(tp, tb, 200.0f, fitsTen, 10, 1500.0f, &tally, why);
+        CHECKD(plain.size() == 3 && counted.size() == plain.size());
+        for (size_t i = 0; i < plain.size() && i < counted.size(); ++i)
+            CHECKD(plain[i].guid == counted[i].guid && plain[i].player == counted[i].player);
+        CHECKD(tally[0].Checked() == 6 && tally[1].Checked() == 6 && tally[2].Checked() == 0);
+        CHECKD(tally[0].counts[D::DonorBand] == 1 && tally[0].counts[D::DonorOk] == 2 &&
+            tally[0].counts[D::DonorEnough] == 1 && tally[0].counts[D::DonorEnemy] == 1 && tally[0].counts[D::DonorFar] == 1);
+        CHECKD(tally[1].counts[D::DonorTaken] == 2 && tally[1].counts[D::DonorOk] == 1 && tally[1].counts[D::DonorFar] == 1);
+        // Budget 1: one move either way; the rest that fit count as budget, and player 2 is still counted.
+        std::vector<D::DonorTally> tight(tp.size());
+        CHECKD(D::PlanNear(tp, tb, 200.0f, fitsTen, 1, 1500.0f).size() == 1);
+        CHECKD(D::PlanNear(tp, tb, 200.0f, fitsTen, 1, 1500.0f, &tight, why).size() == 1);
+        CHECKD(tight[0].counts[D::DonorOk] == 1 && tight[0].counts[D::DonorBudget] == 2);
+        CHECKD(tight[1].Checked() == 6 && tight[1].counts[D::DonorOk] == 0 && tight[1].counts[D::DonorBudget] == 1);
+        // A picked bot that was not steered moves its count; the total stays.
+        tight[0].Recount(D::DonorOk, D::DonorNoGoal);
+        tight[0].Recount(D::DonorOk, D::DonorNoGoal); // nothing left to move
+        CHECKD(tight[0].Checked() == 6 && tight[0].counts[D::DonorNoGoal] == 1);
+        D::DonorTally sum;
+        sum.Merge(tally[0]);
+        sum.Merge(tally[1]);
+        CHECKD(sum.Checked() == 12 && sum.counts[D::DonorOk] == 3);
+        D::DonorTally one;
+        one.passes = 2;
+        one.noBudget = 1;
+        one.Add(D::DonorCapital);
+        CHECKD(D::DonorLine(8832, 1519, one) == "director donors player=8832 zone=1519 anchor=0 passes=2 noBudget=1 "
+            "checked=1 offworld=0 enroute=0 state=0 map=0 lease=0 routine=0 target=0 taken=0 band=0 capital=1 closed=0 "
+            "enemy=0 level=0 unknown=0 far=0 enough=0 budget=0 noGoal=0 steerNull=0 ok=0");
+        CHECKD(D::DonorLine(0, 33, {}).find("player=0 zone=33 anchor=1 ") != std::string::npos);
+    }
     np[0].shortBy = 0;
 
     // NearNodes: up to 3 within the radius, nearest first; none in reach: the single nearest.

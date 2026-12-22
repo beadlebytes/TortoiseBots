@@ -505,7 +505,29 @@ Size cap of one run trace file in megabytes.
 
 ### Slow turn line (no setting)
 
-`TortoiseBots: slow turn: <bot> map <m> instance <i>: <n> ms, ...` is written for a bot turn of 50 ms or more, at most one a second, and for **every** turn of 150 ms or more. Besides the slowest action and the route end walks it gives `grace=0/1` (1: the turn ran without its deadline after three aborted turns, see `BotTurnDeadlineMs`) and splits the turn's route plans into the direct try, the start walks, the node searches and the end walks. Route plan time beyond those four went to picking nodes and building the path.
+`TortoiseBots: slow turn: <bot> map <m> instance <i> band=<near|mid|far|na>: <n> ms, ...` is written for a bot turn of 50 ms or more, at most one a second, and for **every** turn of 150 ms or more. `band` is the bot's distance to the nearest real player (near: within `PerfNearYd`, 250 yd when unset, or a real player in its dungeon copy; mid: up to 1000 yd; far: beyond, or none on its map; na: not a pool bot, or not scanned yet). Besides the slowest action and the route end walks it gives `grace=0/1` (1: the turn ran without its deadline after three aborted turns, see `BotTurnDeadlineMs`) and splits the turn's route plans into the direct try, the start walks, the node searches and the end walks. Route plan time beyond those four went to picking nodes and building the path.
+
+### Director donor line (no setting)
+
+With `LivingWorld = 1` the director's minute line is followed by one line for each player and zone that wanted more bots nearby:
+
+`TortoiseBots: director donors player=<guid> zone=<id> anchor=<0/1> passes=<n> noBudget=<n> checked=<n> offworld=<n> ... ok=<n>`
+
+Every pool bot counts once per pass, at the first check it fails, so the counts add up to `checked`. They are summed over the minute's `passes`; `noBudget` counts passes with no move to spend, in which no bot was looked at. `anchor=1` is the test anchor, not a player.
+
+| Count | The bot |
+|---|---|
+| `offworld`, `enroute` | is not in the world; is already on a director trip |
+| `state` | is dead, in combat, on a taxi, teleporting or grouped |
+| `map` | is on another map or in an instance |
+| `lease` | is hired, pinned, leased or held by a run |
+| `routine`, `target` | has no travel strategy or is in downtime; has no travel target, or one it must keep |
+| `taken`, `band` | was given to another player this pass; is already near a player |
+| `capital`, `closed`, `enemy`, `level`, `unknown` | does not fit the player's zone (`unknown`: the zone has no travel node or no known level) |
+| `far` | is farther than `LivingNearPullMaxYd` |
+| `enough`, `budget` | fits, but nearer bots covered the shortage, or the pass had no moves left |
+| `noGoal`, `steerNull` | was picked, but there was no travel node on the map, or it could not be steered |
+| `ok` | was steered |
 
 ## Log Rotation & Previous-Run Logs
 
