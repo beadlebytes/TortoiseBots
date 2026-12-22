@@ -926,9 +926,38 @@ namespace
         Installed, // a finished pool plan is in out
     };
 
-    // AiPlayerbot.AsyncMovePlan. With a plan out: drop it if the bot or the move changed, or it is older than
-    // kMaxWaitUs even when done (an old snapshot), or the pool dropped it (each falls back to a plan in this turn); wait while it runs; use it when
-    // done. With none out: launch one for a travel move (YieldScope) of the bot itself on maps 0/1.
+    // A finished plan may be up to kMaxReadyAgeUs old. What its route needs of the bot and can have changed since:
+    // alive or dead, and each hearthstone or class teleport on it (TravelPlanSnapshot::Take's own conditions).
+    bool AsyncPlanStillFits(Player* bot, AsyncMovePlanSlot const& slot, TravelPath const& path)
+    {
+        if (bot->IsAlive() != slot.alive)
+            return false;
+        PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
+        uint32 checked = 0; // a teleport is two points with the same spell
+        for (PathNodePoint const& step : path.GetPath())
+        {
+            if (step.type != PathNodeType::NODE_TELEPORT || !step.entry || step.entry == checked)
+                continue;
+            checked = step.entry;
+            if (!ai)
+                return false;
+            AiObjectContext* context = ai->GetAiObjectContext();
+            if (step.entry == 8690) // Hearthstone
+            {
+                if (!AI_VALUE2(bool, "action useful", "hearthstone") || AI_VALUE(WorldPosition, "home bind") != slot.homeBind)
+                    return false;
+            }
+            else if (bot->IsInCombat() || !bot->HasSpell(step.entry) || !sServerFacade.IsSpellReady(bot, step.entry) ||
+                AI_VALUE2(uint32, "has reagents for", step.entry) == 0)
+                return false;
+        }
+        return true;
+    }
+
+    // AiPlayerbot.AsyncMovePlan. With a plan out: drop it if the bot or the move changed, it is still not done after
+    // kMaxWaitUs, it is done but older than kMaxReadyAgeUs or no longer fits the bot, or the pool dropped it (each
+    // falls back to a plan in this turn); wait while it runs; use it when done.
+    // With none out: launch one for a travel move (YieldScope) of the bot itself on maps 0/1.
     AsyncPlanStep AsyncMovePlanStep(Player* bot, bool moverIsBot, WorldPosition const& start, WorldPosition const& end,
         float maxDistChange, LastMovement& lastMove, TravelPath& out)
     {
@@ -940,6 +969,9 @@ namespace
         if (lastMove.asyncPlan)
         {
             AsyncMovePlanSlot& slot = *lastMove.asyncPlan;
+            uint64 const nowUs = TortoiseBots::GraphCache::NowUs();
+            if (!slot.waitTurns) // the first look since the launch
+                ap::NoteFirstLook(stats, ap::AgeUs(slot.launchedUs, nowUs));
             ap::InstallVerdict const verdict = ap::CheckInstall(
                 slot.start.GetMapId(), slot.start.getX(), slot.start.getY(), slot.start.getZ(),
                 slot.end.GetMapId(), slot.end.getX(), slot.end.getY(), slot.end.getZ(),
@@ -953,10 +985,10 @@ namespace
             }
 
             bool const ready = slot.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-            ap::PollVerdict const poll = ap::Poll(ready, slot.launchedUs, TortoiseBots::GraphCache::NowUs());
-            if (poll == ap::PollVerdict::TimedOut)
+            ap::PollVerdict const poll = ap::Poll(ready, slot.launchedUs, nowUs);
+            if (poll == ap::PollVerdict::TimedOut || poll == ap::PollVerdict::Expired)
             {
-                stats.timeout.fetch_add(1, std::memory_order_relaxed);
+                (poll == ap::PollVerdict::TimedOut ? stats.timeout : stats.expired).fetch_add(1, std::memory_order_relaxed);
                 lastMove.asyncPlan.reset();
                 return AsyncPlanStep::Sync;
             }
@@ -975,6 +1007,12 @@ namespace
             catch (std::exception const&) // broken_promise: the pool stopped before the job ran
             {
                 stats.broken.fetch_add(1, std::memory_order_relaxed);
+                lastMove.asyncPlan.reset();
+                return AsyncPlanStep::Sync;
+            }
+            if (!AsyncPlanStillFits(bot, slot, result.path))
+            {
+                stats.changed.fetch_add(1, std::memory_order_relaxed);
                 lastMove.asyncPlan.reset();
                 return AsyncPlanStep::Sync;
             }
@@ -1030,6 +1068,8 @@ namespace
         slot->start = start;
         slot->end = end;
         slot->launchedUs = TortoiseBots::GraphCache::NowUs();
+        slot->alive = snap.isAlive;
+        slot->homeBind = snap.homeBind;
         lastMove.asyncPlan = std::move(slot);
         stats.launched.fetch_add(1, std::memory_order_relaxed);
         return AsyncPlanStep::Pending;

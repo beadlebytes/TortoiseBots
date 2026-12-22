@@ -62,11 +62,14 @@ int main()
     Check(CheckInstall(0, 0, 0, 0, 0, 1000, 0, 0, 0, 20, 0, 0, 0, 2000, 0, 0, 100.0f) == InstallVerdict::StaleStart,
         "start is checked before the end");
 
-    // Poll: age first (a done plan past the limit is old); pending until the wait limit; then timed out.
+    // Poll: a done plan is used until kMaxReadyAgeUs, a running one waited for until kMaxWaitUs.
     Check(Poll(true, 1000, 1000) == PollVerdict::Ready, "poll: ready");
-    Check(Poll(true, 1000, 1000 + kMaxWaitUs) == PollVerdict::Ready, "poll: ready at the limit");
-    Check(Poll(true, 0, kMaxWaitUs * 5) == PollVerdict::TimedOut, "poll: ready but old is timed out");
-    Check(Poll(true, 1000, 1001 + kMaxWaitUs) == PollVerdict::TimedOut, "poll: ready just past the limit is timed out");
+    Check(Poll(true, 1000, 1001 + kMaxWaitUs) == PollVerdict::Ready, "poll: ready past the wait limit is used");
+    Check(Poll(true, 0, 36000000) == PollVerdict::Ready, "poll: ready on a turn 26 s late after a 10 s delay (R160)");
+    Check(Poll(true, 1000, 1000 + kMaxReadyAgeUs) == PollVerdict::Ready, "poll: ready at the age limit");
+    Check(Poll(true, 1000, 1001 + kMaxReadyAgeUs) == PollVerdict::Expired, "poll: ready past the age limit has expired");
+    Check(Poll(false, 1000, 1001 + kMaxReadyAgeUs) == PollVerdict::TimedOut, "poll: never done is timed out, not expired");
+    Check(AgeUs(1000, 4000) == 3000 && AgeUs(5000, 1000) == 0, "age: never negative");
     Check(Poll(true, 5000, 1000) == PollVerdict::Ready, "poll: clock behind the launch, ready");
     Check(Poll(false, 1000, 1000 + kMaxWaitUs) == PollVerdict::Pending, "poll: pending at the limit");
     Check(Poll(false, 1000, 1001 + kMaxWaitUs) == PollVerdict::TimedOut, "poll: timed out past the limit");
@@ -79,11 +82,20 @@ int main()
     RaiseMax(s.waitTurnsMax, 4);
     RaiseMax(s.waitTurnsMax, 2);
     RaiseMax(s.runUsMax, 900);
+    s.expired.fetch_add(5);
+    s.changed.fetch_add(6);
+    NoteFirstLook(s, 2000);
+    NoteFirstLook(s, 8000);
     StatsTaken const t = TakeStats();
     Check(t.launched == 3 && t.installed == 2, "stats: counts");
     Check(t.waitTurnsMax == 4 && t.runUsMax == 900, "stats: max keeps the largest");
+    Check(t.expired == 5 && t.changed == 6, "stats: expired and changed");
+    Check(t.looks == 2 && t.lookAgeUsSum == 10000 && t.lookAgeUsMax == 8000, "stats: launch to first look");
     StatsTaken const t2 = TakeStats();
     Check(t2.launched == 0 && t2.installed == 0 && t2.waitTurnsMax == 0 && t2.runUsMax == 0, "stats: reset after take");
+
+    Check(t2.expired == 0 && t2.changed == 0 && t2.looks == 0 && t2.lookAgeUsSum == 0 && t2.lookAgeUsMax == 0,
+        "stats: the new counters reset too");
 
     std::printf("ASYNC_MOVE_PLAN checks=%d failed=%d\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

@@ -78,6 +78,8 @@ namespace ai
         WorldPosition start, end; // the plan's ends, checked against the move before it is used
         uint64 launchedUs = 0;
         uint32 waitTurns = 0;
+        bool alive = true;      // what the plan assumed, checked again before it is used (AsyncPlanStillFits)
+        WorldPosition homeBind; // set only when the plan could use the hearthstone
     };
 
     class LastMovement

@@ -12,9 +12,12 @@
 //   deadline does), and asks again next turn.
 // - A finished plan is used only if the bot is still within kStartToleranceYd of where it was planned from, on the
 //   same map, and the move still goes to within max(kEndMinToleranceYd, 10% of the move) of the planned end.
-//   Otherwise it is dropped and planned in the turn as before (stale). So is a plan older than kMaxWaitUs,
-//   finished or not (timeout: a finished plan the bot comes back to later was made from an old snapshot, e.g. a
-//   hearthstone now on cooldown), and one the pool dropped at shutdown (broken).
+//   Otherwise it is dropped and planned in the turn as before (stale).
+// - Also dropped: a plan still not done kMaxWaitUs after the launch (timeout), a finished one older than
+//   kMaxReadyAgeUs (expired), one the bot can no longer follow because it died or revived, or the hearthstone or
+//   class teleport on the route is not usable any more (changed), and one the pool dropped at shutdown (broken).
+// - The two limits differ because a plan is done in milliseconds but the bot looks at it on its next turn, and with
+//   3000 bots and nobody online those turns came 6.5 to 12 s late on average, 26 s at most (R160, 2026-12-21).
 
 #include <atomic>
 #include <cmath>
@@ -26,7 +29,8 @@ namespace asyncplan
 {
     constexpr float kStartToleranceYd = 10.0f;
     constexpr float kEndMinToleranceYd = 5.0f;
-    constexpr uint64_t kMaxWaitUs = 3000000; // 3 s: a plan runs in milliseconds; past this it only waited in the queue
+    constexpr uint64_t kMaxWaitUs = 3000000; // 3 s, not done: a plan runs in milliseconds; past this it only waited in the queue
+    constexpr uint64_t kMaxReadyAgeUs = 60000000; // 60 s, done: above the latest turns seen (26 s late on a 10 s delay)
 
     inline bool MapEligible(uint32_t mapId)
     {
@@ -75,17 +79,21 @@ namespace asyncplan
     {
         Pending,
         Ready,
-        TimedOut,
+        TimedOut, // still not done after kMaxWaitUs
+        Expired,  // done, but the bot came back to it more than kMaxReadyAgeUs after the launch
     };
 
-    // Age first: a plan older than kMaxWaitUs is dropped even when it is done (its snapshot is old).
+    inline uint64_t AgeUs(uint64_t launchedUs, uint64_t nowUs)
+    {
+        return nowUs > launchedUs ? nowUs - launchedUs : 0;
+    }
+
     inline PollVerdict Poll(bool ready, uint64_t launchedUs, uint64_t nowUs)
     {
-        if (nowUs > launchedUs && nowUs - launchedUs > kMaxWaitUs)
-            return PollVerdict::TimedOut;
+        uint64_t const age = AgeUs(launchedUs, nowUs);
         if (ready)
-            return PollVerdict::Ready;
-        return PollVerdict::Pending;
+            return age > kMaxReadyAgeUs ? PollVerdict::Expired : PollVerdict::Ready;
+        return age > kMaxWaitUs ? PollVerdict::TimedOut : PollVerdict::Pending;
     }
 
     // The BOTTHINK movePlan line's counters (any thread adds; the world thread reads and resets).
@@ -96,12 +104,18 @@ namespace asyncplan
         std::atomic<uint64_t> pendingTurns{0}; // turns a bot stood waiting for its plan
         std::atomic<uint64_t> stale{0};        // finished plans dropped (bot moved, or the move changed)
         std::atomic<uint64_t> refused{0};      // the pool refused the job (queue full): planned in the turn
-        std::atomic<uint64_t> timeout{0};      // older than kMaxWaitUs (done or not): dropped, planned in the turn
+        std::atomic<uint64_t> timeout{0};      // still not done after kMaxWaitUs: dropped, planned in the turn
         std::atomic<uint64_t> broken{0};       // the pool dropped the job (shutdown): planned in the turn
         std::atomic<uint64_t> waitTurnsMax{0}; // most turns one installed plan was waited for
         std::atomic<uint64_t> runUsMax{0};     // longest plan on a worker, microseconds
         std::atomic<uint64_t> scratchPaths{0}; // paths the installed plans built into their pool scratch
         std::atomic<uint64_t> scratchMax{0};   // most scratch paths in one installed plan
+        std::atomic<uint64_t> expired{0};      // done but older than kMaxReadyAgeUs: dropped, planned in the turn
+        std::atomic<uint64_t> changed{0};      // done but the bot can no longer follow it: dropped, planned in the turn
+        // Launch to the bot's first look at the plan, whatever that look decided (its next travel move).
+        std::atomic<uint64_t> looks{0};
+        std::atomic<uint64_t> lookAgeUsSum{0};
+        std::atomic<uint64_t> lookAgeUsMax{0};
     };
 
     inline Stats& TheStats()
@@ -118,10 +132,18 @@ namespace asyncplan
         }
     }
 
+    inline void NoteFirstLook(Stats& s, uint64_t ageUs)
+    {
+        s.looks.fetch_add(1, std::memory_order_relaxed);
+        s.lookAgeUsSum.fetch_add(ageUs, std::memory_order_relaxed);
+        RaiseMax(s.lookAgeUsMax, ageUs);
+    }
+
     struct StatsTaken
     {
         uint64_t launched = 0, installed = 0, pendingTurns = 0, stale = 0, refused = 0, timeout = 0, broken = 0,
-            waitTurnsMax = 0, runUsMax = 0, scratchPaths = 0, scratchMax = 0;
+            waitTurnsMax = 0, runUsMax = 0, scratchPaths = 0, scratchMax = 0,
+            expired = 0, changed = 0, looks = 0, lookAgeUsSum = 0, lookAgeUsMax = 0;
     };
 
     inline StatsTaken TakeStats()
@@ -139,6 +161,11 @@ namespace asyncplan
         t.runUsMax = s.runUsMax.exchange(0, std::memory_order_relaxed);
         t.scratchPaths = s.scratchPaths.exchange(0, std::memory_order_relaxed);
         t.scratchMax = s.scratchMax.exchange(0, std::memory_order_relaxed);
+        t.expired = s.expired.exchange(0, std::memory_order_relaxed);
+        t.changed = s.changed.exchange(0, std::memory_order_relaxed);
+        t.looks = s.looks.exchange(0, std::memory_order_relaxed);
+        t.lookAgeUsSum = s.lookAgeUsSum.exchange(0, std::memory_order_relaxed);
+        t.lookAgeUsMax = s.lookAgeUsMax.exchange(0, std::memory_order_relaxed);
         return t;
     }
 } // namespace asyncplan

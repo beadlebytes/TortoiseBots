@@ -407,9 +407,11 @@ It needs `AiPlayerbot.ThinkThreads` > 0 and the terrain preloaded (the pool's `t
 A finished plan is dropped, and the move plans in the turn the old way, when:
 - the bot changed map or is more than 10 yd from where the plan started;
 - the move now goes to another map, or its end moved more than 10% of the move (at least 5 yd);
-- the plan is over 3 s old, finished or not (`timeout`; a finished plan the bot comes back to later was made from an old snapshot), or the pool stopped before it ran (`broken`).
+- the plan is still not done 3 s after the launch (`timeout`), or the pool stopped before it ran (`broken`);
+- the plan is done but the bot came back to it more than 60 s after the launch (`expired`);
+- the bot died or revived since, or the route uses a hearthstone or class teleport the bot can't use any more, or its home changed (`changed`).
 
-The pool's travel graph reads and writes go through the graph cache lock (paths a worker makes go to its own scratch). Every BOTTHINK window a `BOTTHINK movePlan` line gives `launched`, `installed`, `pendingTurns` (turns a bot stood waiting), `stale`, `refused` (pool queue full), `timeout`, `broken`, `waitTurnsMax`, `runMaxUs`, `scratchPaths` and `scratchMax`. `BOTPROF` shows the launch as `route plan pool launch` and a used plan as `route plan installed from pool`.
+The pool's travel graph reads and writes go through the graph cache lock (paths a worker makes go to its own scratch). Every BOTTHINK window a `BOTTHINK movePlan` line gives `launched`, `installed`, `pendingTurns` (turns a bot stood waiting), `stale`, `refused` (pool queue full), `timeout`, `broken`, `waitTurnsMax`, `runMaxUs`, `scratchPaths`, `scratchMax`, `expired`, `changed`, and `lookAgeAvgMs` / `lookAgeMaxMs`: the time from a launch to the bot's first look at the plan on its next travel move, whatever came of it. A bot's turns run late when the server is busy, so this age is mostly that wait, not the planning. `BOTPROF` shows the launch as `route plan pool launch` and a used plan as `route plan installed from pool`.
 
 </details>
 
