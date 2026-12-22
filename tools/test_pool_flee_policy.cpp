@@ -107,6 +107,95 @@ int main()
         std::cout << "  [PASS] pack centroid runs on stack scratch\n";
     }
 
+    // FleeStepCap: the first walk check of a turn always runs, later ones only inside the turn's time.
+    CHECK(ai::PoolFleeMayCheckPath(0, 0));
+    CHECK(ai::PoolFleeMayCheckPath(0, 1000000));
+    CHECK(ai::PoolFleeMayCheckPath(1, ai::kPoolFleeTurnUs - 1));
+    CHECK(!ai::PoolFleeMayCheckPath(1, ai::kPoolFleeTurnUs));
+    std::cout << "  [PASS] walk checks per turn\n";
+
+    // The search goes on at the heading that was not asked, for the same attacker, for a while.
+    {
+        ai::FleeSearchResume resume;
+        CHECK(resume.Begin(7, 1000) == 0);
+        resume.Stop(3, 7, 1000);
+        CHECK(resume.Begin(7, 1100) == 3);
+        CHECK(resume.Begin(8, 1100) == 0);
+        CHECK(resume.Begin(7, 1000 + ai::kPoolFleeResumeMs - 1) == 3);
+        CHECK(resume.Begin(7, 1000 + ai::kPoolFleeResumeMs) == 0);
+        resume.Stop(4, 7, 0xFFFFFF00u); // the ms clock wraps
+        CHECK(resume.Begin(7, 0x100u) == 4);
+        resume.Done();
+        CHECK(resume.Begin(7, 0x100u) == 0);
+        std::cout << "  [PASS] a stopped search goes on\n";
+    }
+
+    // The worst ground: every check takes longer than the turn's time. Each heading is still asked once, in
+    // order, one per turn, and a good last heading is found.
+    {
+        ai::FleeSearchResume resume;
+        std::vector<int> asked;
+        int turns = 0;
+        bool moved = false, ended = false;
+        while (!moved && !ended && turns < 50)
+        {
+            ++turns;
+            std::uint32_t const nowMs = 1000 + turns * 200;
+            std::uint64_t spentUs = 500;
+            int checks = 0;
+            bool stopped = false;
+            for (int i = resume.Begin(7, nowMs); i < kPoolFleeHeadingCount; ++i)
+            {
+                if (!ai::PoolFleeMayCheckPath(checks, spentUs))
+                {
+                    resume.Stop(i, 7, nowMs);
+                    stopped = true;
+                    break;
+                }
+                ++checks;
+                asked.push_back(i);
+                spentUs += 15000;
+                if (i == kPoolFleeHeadingCount - 1)
+                {
+                    moved = true;
+                    break;
+                }
+            }
+            CHECK(checks == 1);
+            ended = !stopped;
+        }
+        CHECK(moved);
+        CHECK(turns == kPoolFleeHeadingCount);
+        CHECK(int(asked.size()) == kPoolFleeHeadingCount);
+        for (int i = 0; i < kPoolFleeHeadingCount; ++i)
+            CHECK(asked[i] == i);
+        std::cout << "  [PASS] a capped search asks every heading once\n";
+    }
+
+    // Landings it could not walk to: same map, start and landing, for kFleeBlockedMs.
+    {
+        ai::FleeBlockedMemory blocked;
+        CHECK(!blocked.IsBlocked(0, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, 0)); // empty slots match nothing
+        blocked.Remember(1, 100.0f, 200.0f, 10.0f, 116.0f, 200.0f, 5000);
+        CHECK(blocked.IsBlocked(1, 100.0f, 200.0f, 10.0f, 116.0f, 200.0f, 5000));
+        CHECK(blocked.IsBlocked(1, 101.0f, 200.0f, 11.0f, 117.0f, 200.0f, 6000));
+        CHECK(!blocked.IsBlocked(0, 100.0f, 200.0f, 10.0f, 116.0f, 200.0f, 6000));
+        CHECK(!blocked.IsBlocked(1, 102.0f, 200.0f, 10.0f, 116.0f, 200.0f, 6000)); // moved
+        CHECK(!blocked.IsBlocked(1, 100.0f, 200.0f, 12.0f, 116.0f, 200.0f, 6000)); // other floor
+        CHECK(!blocked.IsBlocked(1, 100.0f, 200.0f, 10.0f, 116.0f, 202.0f, 6000)); // other landing
+        CHECK(blocked.IsBlocked(1, 100.0f, 200.0f, 10.0f, 116.0f, 200.0f, 5000 + ai::kFleeBlockedMs - 1));
+        CHECK(!blocked.IsBlocked(1, 100.0f, 200.0f, 10.0f, 116.0f, 200.0f, 5000 + ai::kFleeBlockedMs));
+        // The oldest goes first when it is full, and one whole search fits.
+        CHECK(ai::kFleeBlockedSpots >= kPoolFleeHeadingCount);
+        for (int i = 1; i < ai::kFleeBlockedSpots; ++i)
+            blocked.Remember(1, 100.0f, 200.0f, 10.0f, 116.0f + 10.0f * i, 200.0f, 5000);
+        CHECK(blocked.IsBlocked(1, 100.0f, 200.0f, 10.0f, 116.0f, 200.0f, 5000));
+        blocked.Remember(1, 100.0f, 200.0f, 10.0f, 0.0f, 200.0f, 5000);
+        CHECK(!blocked.IsBlocked(1, 100.0f, 200.0f, 10.0f, 116.0f, 200.0f, 5000));
+        CHECK(blocked.IsBlocked(1, 100.0f, 200.0f, 10.0f, 0.0f, 200.0f, 5000));
+        std::cout << "  [PASS] landings it could not walk to\n";
+    }
+
     std::cout << "All pool flee policy tests passed.\n";
     return 0;
 }

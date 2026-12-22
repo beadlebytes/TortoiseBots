@@ -91,6 +91,15 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.GrindPathCheckCap = 0
 
+# Flee search spread over turns (0 = off, 1 = on). A bot without a real player that
+# flees asks up to 9 headings in one turn, each with a walk check of up to 40
+# pathfinder steps. 1 starts no further walk check once the flee has taken 8 ms of the
+# turn (the first always runs) and goes on with the next heading in the next turn; the
+# bot fights in between. Each check takes at most 2 steps, and a landing it could not
+# walk to is not asked again for 10 s. Read once; restart to change.
+# aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.FleeStepCap = 0
+
 # Rpg target pick, trigger list built once (0 = off, 1 = on, 2 = on with a shadow
 # sample: one target in 20 also runs the old way twice and logs an RPGCACHE line
 # when relevance or reason differ, plus a summary every 50 whose differ should match

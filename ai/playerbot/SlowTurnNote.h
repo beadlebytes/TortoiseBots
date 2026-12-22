@@ -11,6 +11,9 @@
 // The line splits the turn's route plans (TravelNodeMap::getFullPathPlan) into the direct try,
 // the start walks, the node searches and the end walks; what the plans took beyond those four
 // is picking nodes and building the path.
+// A turn that ran MovementAction::Flee also gets that split: the mob list and pack set-up, the headings
+// asked, sight, path checks, moves, the run to a group member, the lead trail, and how it ended. What the
+// flee took beyond those is picking the member, ground heights and the idle mob check.
 // The turn's note is per thread (T4.2 safe); the rate limit is one atomic per kind.
 //
 #include <atomic>
@@ -45,6 +48,24 @@ struct TurnNote
     std::uint64_t startWalkUs = 0;
     std::uint32_t nodeSearches = 0;
     std::uint64_t nodeSearchUs = 0;
+    // Flee split (MovementAction::Flee and FleeStepAway).
+    std::uint32_t flees = 0;
+    std::uint64_t fleeUs = 0;
+    std::uint32_t fleeSetups = 0;
+    std::uint64_t fleeSetupUs = 0;
+    std::uint32_t fleeHeadings = 0; // headings asked
+    std::uint32_t fleeSkipped = 0;  // headings passed over from memory (no gain, or no way there)
+    std::uint32_t fleeSights = 0;
+    std::uint64_t fleeSightUs = 0;
+    std::uint32_t fleePaths = 0;
+    std::uint64_t fleePathUs = 0;
+    std::uint32_t fleeMoves = 0;
+    std::uint64_t fleeMoveUs = 0;
+    std::uint32_t fleeMemberRuns = 0;
+    std::uint64_t fleeMemberUs = 0;
+    std::uint32_t fleeTrails = 0;
+    std::uint64_t fleeTrailUs = 0;
+    char const* fleeResult = "none"; // a literal: how the last flee of the turn ended
 };
 
 inline TurnNote& Current()

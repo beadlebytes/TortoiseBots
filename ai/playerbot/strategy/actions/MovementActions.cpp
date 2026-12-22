@@ -547,10 +547,11 @@ bool MovementAction::WalkChecked(const WorldPosition& endPos, bool walk)
 }
 
 
-bool MovementAction::MoveNear(WorldObject* target, float distance)
+bool MovementAction::MoveNear(WorldObject* target, float distance, uint64 limitUs)
 {
     if (!target)
         return false;
+    uint64 const startUs = limitUs ? ai::slowturn::NowUs() : 0;
 
 #ifdef MANGOS
     distance += target->getObjectBoundingRadius();
@@ -576,6 +577,8 @@ bool MovementAction::MoveNear(WorldObject* target, float distance)
         bool moved = MoveTo(target->GetMapId(), x, y, z);
         if (moved)
             return true;
+        if (limitUs && ai::slowturn::NowUs() - startUs >= limitUs)
+            return false;
     }
 
     //ai->TellError("All paths not in LOS");
@@ -4702,8 +4705,64 @@ void MovementAction::WaitForReach(const Movement::PointsArray& path)
     WaitForReach(distance);
 }
 
+namespace
+{
+// AiPlayerbot.FleeStepCap (default 0), read once at the first use.
+bool FleeStepCapOn()
+{
+    static bool const on = []
+    {
+        bool const v = TortoiseBots::RunTuningConfFlag("FleeStepCap") != 0;
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.FleeStepCap: %s (a flee search stops after %u ms of a turn and "
+            "goes on in the next one)", v ? "1" : "0", uint32(ai::kPoolFleeTurnUs / 1000));
+        return v;
+    }();
+    return on;
+}
+
+// The "flee searches" line, every 5 minutes with either value of the switch: a capped flee is too short for a
+// slow turn line, so this is what shows whether bots still get away as often.
+enum class FleeSearchEnd { Moved, NoSpot, Capped };
+void CountFleeSearch(FleeSearchEnd end, bool resumed, uint32 skipped, uint64 us)
+{
+    constexpr uint64 kEveryUs = 300000000;
+    static std::atomic<uint32> moved{ 0 }, noSpot{ 0 }, cappedTurns{ 0 }, cappedSearches{ 0 }, cappedMoved{ 0 }, cappedNoSpot{ 0 }, skips{ 0 };
+    static std::atomic<uint64> totalUs{ 0 }, maxUs{ 0 }, windowUs{ 0 };
+    auto const add = [](std::atomic<uint32>& n, uint32 by) { n.fetch_add(by, std::memory_order_relaxed); };
+    switch (end)
+    {
+        case FleeSearchEnd::Moved: add(moved, 1); if (resumed) add(cappedMoved, 1); break;
+        case FleeSearchEnd::NoSpot: add(noSpot, 1); if (resumed) add(cappedNoSpot, 1); break;
+        case FleeSearchEnd::Capped: add(cappedTurns, 1); if (!resumed) add(cappedSearches, 1); break;
+    }
+    add(skips, skipped);
+    totalUs.fetch_add(us, std::memory_order_relaxed);
+    uint64 longest = maxUs.load(std::memory_order_relaxed);
+    while (us > longest && !maxUs.compare_exchange_weak(longest, us, std::memory_order_relaxed)) {}
+
+    uint64 const nowUs = ai::slowturn::NowUs();
+    uint64 since = windowUs.load(std::memory_order_relaxed);
+    if (since && nowUs - since < kEveryUs)
+        return;
+    if (!windowUs.compare_exchange_strong(since, nowUs, std::memory_order_relaxed) || !since)
+        return; // another thread writes it, or this is the first search: the window starts here
+    auto const take = [](auto& n) { return n.exchange(0, std::memory_order_relaxed); };
+    uint32 const m = take(moved), n = take(noSpot), ct = take(cappedTurns), cs = take(cappedSearches), cm = take(cappedMoved),
+        cn = take(cappedNoSpot), sk = take(skips);
+    uint64 const total = take(totalUs), top = take(maxUs);
+    sLog.outString("TortoiseBots: flee searches (%u s, FleeStepCap %u): moved %u, no spot %u, %u turns stopped by the cap in %u searches "
+        "(then moved %u, no spot %u), headings skipped %u, %u ms in all, longest turn %u ms",
+        uint32((nowUs - since) / 1000000), FleeStepCapOn() ? 1u : 0u, m, n, ct, cs, cm, cn, sk, uint32(total / 1000), uint32(top / 1000));
+}
+}
+
 bool MovementAction::Flee(Unit *target)
 {
+    ai::slowturn::TurnNote& note = ai::slowturn::Current();
+    ai::slowturn::PartTimer const fleeTimer(note.flees, note.fleeUs);
+    uint64 const fleeStartUs = ai::slowturn::NowUs();
+    note.fleeResult = "not now";
+
     Player* master = GetMaster();
     if (!target)
         target = master;
@@ -4749,6 +4808,7 @@ bool MovementAction::Flee(Unit *target)
     {
         if ((now - lastFlee) <= fleeDelay)
         {
+            note.fleeResult = "still running";
             return true;
         }
     }
@@ -4773,9 +4833,13 @@ bool MovementAction::Flee(Unit *target)
         bool const playerAttacker = target->IsPlayer();
         float const trailDistance = (playerAttacker || WorldPosition(bot).isOverworld())
             ? (ai->GetRange("flee") * 2) : ai->GetRange("flee");
+        ai::slowturn::PartTimer const trailTimer(note.fleeTrails, note.fleeTrailUs);
         IdleMobVeto const trailVeto(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target, trailDistance);
         if (FleeAlongLeadTrail(target, trailDistance, trailVeto, nowMs))
+        {
+            note.fleeResult = "trail";
             return true;
+        }
     }
 
     if (group)
@@ -4874,12 +4938,21 @@ bool MovementAction::Flee(Unit *target)
     }
 
     bool succeeded = false;
-    if (fleeTarget)
+    bool const stepAway = !ai->HasRealPlayerMaster() && !ai->IsRealPlayer(target);
+    bool const capped = stepAway && FleeStepCapOn();
+    // FleeStepCap: a run to a member that used up the turn's time and found no way is not asked again for
+    // a while; the step away takes over.
+    if (fleeTarget && !(capped && PoolFleeSearchBackedOff(fleeMovement.fleeMemberFailMs, nowMs)))
     {
-        succeeded = MoveNear(fleeTarget);
+        ai::slowturn::PartTimer const memberTimer(note.fleeMemberRuns, note.fleeMemberUs);
+        uint64 const runStartUs = ai::slowturn::NowUs();
+        succeeded = MoveNear(fleeTarget, sPlayerbotAIConfig.contactDistance, capped ? kPoolFleeTurnUs : 0);
+        if (capped)
+            fleeMovement.fleeMemberFailMs = !succeeded && ai::slowturn::NowUs() - runStartUs >= kPoolFleeTurnUs ? (nowMs ? nowMs : 1) : 0;
     }
+    note.fleeResult = succeeded ? "member" : "no spot";
 
-    if (!ai->HasRealPlayerMaster() && !ai->IsRealPlayer(target))
+    if (stepAway)
     {
         // A flee toward a group member is already under way: keep it.
         if (succeeded)
@@ -4898,7 +4971,7 @@ bool MovementAction::Flee(Unit *target)
         // flee "succeeded" every tick without moving. A checked point step
         // moves for real, and fails when there is nowhere to go so the
         // engine falls back to fighting.
-        return FleeStepAway(target, distance);
+        return FleeStepAway(target, distance, fleeStartUs);
     }
 
     // Generate a position to flee
@@ -4939,7 +5012,10 @@ bool MovementAction::Flee(Unit *target)
         // so the list without the sight filter is the one that knows it.
         IdleMobVeto const idleMobs(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets no los"), target, fleeDistance);
         if (FleeAlongLeadTrail(target, fleeDistance, idleMobs, nowMs))
+        {
+            note.fleeResult = "trail";
             return true;
+        }
         manager.SetIdleMobVeto(&idleMobs);
 
         if (!urand(0, 50) && ai->HasStrategy("emote", BotState::BOT_STATE_NON_COMBAT))
@@ -4963,6 +5039,7 @@ bool MovementAction::Flee(Unit *target)
         if(MoveTo(target->GetMapId(), rx, ry, rz))
         {
             NoteFleeDispatch(target, fleeHeading, fleeStartDistance, nowMs);
+            note.fleeResult = "manager";
             succeeded = true;
         }
     }
@@ -5021,14 +5098,19 @@ void MovementAction::NoteFleeDispatch(Unit* target, float heading, float startDi
     lm.lastSpreadStepMs = WorldTimer::getMSTime();
 }
 
-bool MovementAction::FleeStepAway(Unit* target, float distance)
+bool MovementAction::FleeStepAway(Unit* target, float distance, uint64 fleeStartUs)
 {
     LastMovement& lm = AI_VALUE(LastMovement&, "last movement");
     uint32 const nowMs = WorldTimer::getMSTime();
+    ai::slowturn::TurnNote& note = ai::slowturn::Current();
     // A search that just found nothing is not repeated every tick.
     if (PoolFleeSearchBackedOff(lm.fleeNoSpotMs, nowMs))
+    {
+        note.fleeResult = "backed off";
         return false;
+    }
 
+    uint64 const searchStartUs = ai::slowturn::NowUs();
     WorldPosition const botPos(bot);
     float const startDistance = sServerFacade.getDistance2d(bot, target);
     // R3 (fair-fight losses): flee from the attackers' pack, not from one
@@ -5062,18 +5144,38 @@ bool MovementAction::FleeStepAway(Unit* target, float distance)
     }
 
     IdleMobVeto const idleMobs(ai, bot, AI_VALUE(std::list<ObjectGuid>, "possible targets"), target, distance);
+    ++note.fleeSetups;
+    note.fleeSetupUs += ai::slowturn::NowUs() - searchStartUs;
+
+    // FleeStepCap: go on where the last turn stopped (PoolFleePolicy.h).
+    bool const capped = FleeStepCapOn();
+    uint64 const targetGuid = target->GetObjectGuid().GetRawValue();
+    int const first = capped ? lm.fleeResume.Begin(targetGuid, nowMs) : 0;
+    uint32 skipped = 0;
+    int checks = 0;
 
     float offsets[kPoolFleeHeadingCount];
     int const count = PoolFleeHeadingOffsets(offsets);
-    for (int i = 0; i < count; ++i)
+    for (int i = first; i < count; ++i)
     {
         float const heading = away + offsets[i];
         // Headings that just failed to gain distance are skipped; when every
         // one has failed the bot fights instead of fleeing again.
         if (!lm.fleeFailures.IsHeadingFree(heading, nowMs))
+        {
+            ++note.fleeSkipped;
+            ++skipped;
             continue;
+        }
 
         WorldPosition cand = botPos + WorldPosition(0, distance * cos(heading), distance * sin(heading), 1.0f);
+        if (capped && lm.fleeBlocked.IsBlocked(bot->GetMapId(), botPos.getX(), botPos.getY(), botPos.getZ(), cand.getX(), cand.getY(), nowMs))
+        {
+            ++note.fleeSkipped;
+            ++skipped;
+            continue;
+        }
+        ++note.fleeHeadings;
         cand.setZ(ai::InstanceReads::Height(cand, bot));
         if (cand.isInWater())
             continue;
@@ -5081,19 +5183,56 @@ bool MovementAction::FleeStepAway(Unit* target, float distance)
         if (idleMobs.Wakes(cand.getX(), cand.getY()))
             continue;
 
-        if (!bot->IsWithinLOS(cand.getX(), cand.getY(), cand.getZ() + bot->GetCollisionHeight()))
+        bool inSight;
+        {
+            ai::slowturn::PartTimer const sightTimer(note.fleeSights, note.fleeSightUs);
+            inSight = bot->IsWithinLOS(cand.getX(), cand.getY(), cand.getZ() + bot->GetCollisionHeight());
+        }
+        if (!inSight)
             continue;
-        if (!botPos.canPathTo(cand, bot))
+
+        // The turn's time is spent: fight this turn, ask this heading first in the next one.
+        if (capped && !PoolFleeMayCheckPath(checks, ai::slowturn::NowUs() - fleeStartUs))
+        {
+            lm.fleeResume.Stop(i, targetGuid, nowMs);
+            note.fleeResult = "capped";
+            CountFleeSearch(FleeSearchEnd::Capped, first > 0, skipped, ai::slowturn::NowUs() - searchStartUs);
+            return false;
+        }
+
+        ++checks;
+        bool reachable;
+        {
+            ai::slowturn::PartTimer const pathTimer(note.fleePaths, note.fleePathUs);
+            reachable = capped ? cand.isPathTo(cand.getPathFromPath({ botPos }, bot, kPoolFleePathSteps)) : botPos.canPathTo(cand, bot);
+        }
+        if (!reachable)
+        {
+            if (capped)
+                lm.fleeBlocked.Remember(bot->GetMapId(), botPos.getX(), botPos.getY(), botPos.getZ(), cand.getX(), cand.getY(), nowMs);
             continue;
-        if (!MoveTo(bot->GetMapId(), cand.getX(), cand.getY(), cand.getZ()))
+        }
+
+        bool moving;
+        {
+            ai::slowturn::PartTimer const moveTimer(note.fleeMoves, note.fleeMoveUs);
+            moving = MoveTo(bot->GetMapId(), cand.getX(), cand.getY(), cand.getZ());
+        }
+        if (!moving)
             continue;
 
         NoteFleeDispatch(target, heading, startDistance, nowMs);
         lm.fleeNoSpotMs = 0;
+        lm.fleeResume.Done();
+        note.fleeResult = "step";
+        CountFleeSearch(FleeSearchEnd::Moved, first > 0, skipped, ai::slowturn::NowUs() - searchStartUs);
         return true;
     }
 
     lm.fleeNoSpotMs = nowMs ? nowMs : 1;
+    lm.fleeResume.Done();
+    note.fleeResult = "no spot";
+    CountFleeSearch(FleeSearchEnd::NoSpot, first > 0, skipped, ai::slowturn::NowUs() - searchStartUs);
     return false;
 }
 

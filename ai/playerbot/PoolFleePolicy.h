@@ -39,6 +39,101 @@ namespace ai
         return noSpotMs != 0 && std::uint32_t(nowMs - noSpotMs) < kPoolFleeNoSpotBackoffMs;
     }
 
+    // AiPlayerbot.FleeStepCap: one flee search spread over turns.
+    //
+    // A heading whose landing the bot cannot walk to is the dearest answer there is: every pathfinder
+    // step floods the navmesh around the bot, up to three times (strict, retry, permissive), and one
+    // search can ask nine headings in one turn. With the cap a turn stops asking once it has spent
+    // kPoolFleeTurnUs, and the next turn goes on with the heading that was not asked yet. The bot
+    // fights in between, exactly as after a search that found no spot.
+    constexpr std::uint64_t kPoolFleeTurnUs = 8000;
+    // A landing is one flee step away (8-16 yd). One pathfinder step covers far more ground than that;
+    // the second is for a first one that ended short.
+    constexpr std::uint8_t kPoolFleePathSteps = 2;
+    // A stopped search is picked up again for this long; after that the fan starts over.
+    constexpr std::uint32_t kPoolFleeResumeMs = 10000;
+
+    // The first path check of a turn always runs, so every turn moves the search on by one heading.
+    inline bool PoolFleeMayCheckPath(int checksThisTurn, std::uint64_t spentUs)
+    {
+        return checksThisTurn == 0 || spentUs < kPoolFleeTurnUs;
+    }
+
+    // Where the search of one bot stopped. Heading offsets are relative to "away", so the remaining ones
+    // stay right when the mob has moved a little.
+    struct FleeSearchResume
+    {
+        int next = 0; // first heading not asked yet; 0 = no stopped search
+        std::uint64_t target = 0;
+        std::uint32_t atMs = 0;
+
+        // The heading index this turn starts with.
+        int Begin(std::uint64_t targetGuid, std::uint32_t nowMs) const
+        {
+            if (next <= 0 || next >= kPoolFleeHeadingCount || target != targetGuid ||
+                std::uint32_t(nowMs - atMs) >= kPoolFleeResumeMs)
+                return 0;
+            return next;
+        }
+        void Stop(int nextHeading, std::uint64_t targetGuid, std::uint32_t nowMs)
+        {
+            next = nextHeading;
+            target = targetGuid;
+            atMs = nowMs;
+        }
+        void Done() { next = 0; }
+    };
+
+    // Landings the bot could not walk to, so a flee a few seconds later from the same place does not pay
+    // for the same answer again. Ground does not move: a match needs the same start and the same landing
+    // within kFleeBlockedNearYd, and the entry lasts kFleeBlockedMs.
+    constexpr int kFleeBlockedSpots = 16;
+    constexpr std::uint32_t kFleeBlockedMs = 10000;
+    constexpr float kFleeBlockedNearYd = 1.5f;
+
+    struct FleeBlockedMemory
+    {
+        struct Spot
+        {
+            std::uint32_t mapId = 0;
+            float fromX = 0.0f, fromY = 0.0f, fromZ = 0.0f, toX = 0.0f, toY = 0.0f;
+            std::uint32_t atMs = 0;
+            bool used = false;
+        };
+        Spot spots[kFleeBlockedSpots];
+        int nextSlot = 0;
+
+        void Remember(std::uint32_t mapId, float fromX, float fromY, float fromZ, float toX, float toY, std::uint32_t nowMs)
+        {
+            Spot& spot = spots[nextSlot];
+            nextSlot = (nextSlot + 1) % kFleeBlockedSpots;
+            spot.mapId = mapId;
+            spot.fromX = fromX;
+            spot.fromY = fromY;
+            spot.fromZ = fromZ;
+            spot.toX = toX;
+            spot.toY = toY;
+            spot.atMs = nowMs;
+            spot.used = true;
+        }
+        bool IsBlocked(std::uint32_t mapId, float fromX, float fromY, float fromZ, float toX, float toY, std::uint32_t nowMs) const
+        {
+            for (Spot const& spot : spots)
+            {
+                if (!spot.used || spot.mapId != mapId || std::uint32_t(nowMs - spot.atMs) >= kFleeBlockedMs)
+                    continue;
+                float const dz = fromZ - spot.fromZ;
+                if (dz > kFleeBlockedNearYd || dz < -kFleeBlockedNearYd)
+                    continue;
+                if (Near(fromX - spot.fromX, fromY - spot.fromY) && Near(toX - spot.toX, toY - spot.toY))
+                    return true;
+            }
+            return false;
+        }
+    private:
+        static bool Near(float dx, float dy) { return dx * dx + dy * dy < kFleeBlockedNearYd * kFleeBlockedNearYd; }
+    };
+
     // Extra yards kept from an unpulled mob's aggro radius.
     constexpr float kPoolFleeAggroMargin = 2.0f;
 

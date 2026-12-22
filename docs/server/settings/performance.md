@@ -35,6 +35,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.AsyncTravelPartitions`](#aiplayerbotasynctravelpartitions) | `0` | Enables asynchronous partitioning of world travel destination lookups. |
 | [`AiPlayerbot.ThinkThreads`](#aiplayerbotthinkthreads) | `0` | Worker threads for bot think work off the world tick (travel destination searches first). |
 | [`AiPlayerbot.TravelRouteCheckNodesOnly`](#aiplayerbottravelroutechecknodesonly) | `0` | The travel pick's route-safety check plans only the node route, without navmesh walks. |
+| [`AiPlayerbot.FleeStepCap`](#aiplayerbotfleestepcap) | `0` | A bot's flee search stops after 8 ms of a turn and goes on in the next one. |
 | [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick builds its rpg trigger list once per pick, not once per candidate. |
 | [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
 | [`AiPlayerbot.AsyncMovePlan`](#aiplayerbotasyncmoveplan) | `0` | A travel move's long plan runs on the think pool; the bot waits in place for it. |
@@ -346,6 +347,27 @@ Bounds the path checks of the grind target pick. Read from `aiplayerbot.conf`, e
 The grind pick checks that the bot can walk to the mob it picked. When nothing is in its normal range and it has no journey, an idle masterless bot also looks up to 150 yd for the nearest mob it can fight, and checks the walk to each candidate nearer than its best so far, in the order the grid lists them. Each check chains up to 40 pathfinder steps while a step still gets closer, which is the dearest answer for a mob the bot cannot reach; a bot that could reach none of its candidates paid it for all of them (the `grind target` value took up to 0.75-0.95 s of one bot's turn in the think A/Bs of December 2026).
 
 With `1` each check takes at most four steps, and the idle fallback sorts its candidates nearest first, asks the danger gates and then the walk, and takes the first that passes, after at most three walk checks. The pick is the same as before whenever one of the nearest three safe candidates can be reached in four steps. `BOTPROF` shows the checks as `grind pick path check` and `grind fallback path check` (with either value), and a fallback that gave up after three as `count grind fallback path checks capped`.
+
+</details>
+
+### `AiPlayerbot.FleeStepCap`
+Spreads a bot's search for a place to flee to over several turns. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed
+
+<details>
+<summary>How it works in detail</summary>
+
+A bot that has no real player as master steps away from its attackers: it asks up to nine headings, straight back first, and takes the first landing it can see, can walk to and gets a move for. The walk check chains up to 40 pathfinder steps, each of which can search the navmesh three times, and a landing the bot cannot reach is the dearest answer. On broken ground one bot could ask all nine in one turn, and again a few seconds later.
+
+With `1`:
+- No further walk check starts once the flee has taken 8 ms of the turn. The first one always runs, so each turn gets at least one heading further. The bot fights for the rest of that turn, as it does after a search that found nothing, and the next turn goes on with the heading that was not asked (same attacker, within 10 s).
+- A walk check takes at most two pathfinder steps. A landing is 8 to 16 yd away; one that only a long detour reaches is refused.
+- A landing the bot could not walk to is not asked again for 10 s from the same place (1.5 yd).
+- The run to a group member, which comes first, tries no further side of the member once it has taken 8 ms. If it found no way by then, the step away is used alone for 2 s.
+
+One walk check or one move is never cut short, so a turn can still take 8 ms plus one of each. A bot led by a real player, and a flee from a real player, use another search that this setting does not touch.
+
+The `flee searches` line and the flee part of the slow turn line (see [Logging](logging.md)) are written with either value.
 
 </details>
 

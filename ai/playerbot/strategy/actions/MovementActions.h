@@ -108,7 +108,8 @@ namespace ai
         bool MoveTo(uint32 mapId, float x, float y, float z, bool idle = false, bool react = false, bool noPath = false, bool ignoreEnemyTargets = false, const char* castCancelSite = nullptr);
         // A chase to a unit walks through the same interrupt: the site names the reason there too.
         bool MoveTo(Unit* target, float distance = 0.0f, const char* castCancelSite = nullptr);
-        bool MoveNear(WorldObject* target, float distance = sPlayerbotAIConfig.contactDistance);
+        // limitUs > 0: no further side of the target is tried once the call has taken that long.
+        bool MoveNear(WorldObject* target, float distance = sPlayerbotAIConfig.contactDistance, uint64 limitUs = 0);
         // One checked step on land (LandWalkPolicy.h): asks the core for a real
         // navmesh path with steep slopes excluded and walks it only when the
         // answer is NORMAL (or an INCOMPLETE that closes the gap); NOPATH, a
@@ -175,8 +176,10 @@ namespace ai
         bool EndPointInCreatureAuraKeepout(float x, float y, float z);
         bool Flee(Unit *target);
         // Pool-bot flee: one checked point step of `distance` away from
-        // target (fanned to the sides), false when no spot is usable.
-        bool FleeStepAway(Unit* target, float distance);
+        // target (fanned to the sides), false when no spot is usable or, with
+        // AiPlayerbot.FleeStepCap, when the turn's time for it is spent (the
+        // next turn goes on). fleeStartUs is when Flee() began (slowturn::NowUs).
+        bool FleeStepAway(Unit* target, float distance, uint64 fleeStartUs);
         bool FleeAlongLeadTrail(Unit* target, float distance, IdleMobVeto const& idleMobs, uint32 nowMs);
         // Flee bookkeeping after a dispatched flee move (loop count for
         // FleeMultiplier, lastFlee, failed-heading observation).

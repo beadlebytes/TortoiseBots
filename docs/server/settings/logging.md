@@ -507,6 +507,12 @@ Size cap of one run trace file in megabytes.
 
 `TortoiseBots: slow turn: <bot> map <m> instance <i> band=<near|mid|far|na>: <n> ms, ...` is written for a bot turn of 50 ms or more, at most one a second, and for **every** turn of 150 ms or more. `band` is the bot's distance to the nearest real player (near: within `PerfNearYd`, 250 yd when unset, or a real player in its dungeon copy; mid: up to 1000 yd; far: beyond, or none on its map; na: not a pool bot, or not scanned yet). Besides the slowest action and the route end walks it gives `grace=0/1` (1: the turn ran without its deadline after three aborted turns, see `BotTurnDeadlineMs`) and splits the turn's route plans into the direct try, the start walks, the node searches and the end walks. Route plan time beyond those four went to picking nodes and building the path.
 
+A turn in which the bot tried to flee ends with that split: `flee <n> (<ms>, <result>): setup, headings (skipped), sight, path checks, moves, member runs, trail`. `setup` is the attackers and the list of mobs not to wake, `member runs` the run to a group member, `trail` the way back along the leader's trail in a dungeon. The rest of the flee's time went to picking the member, ground heights and the mob check. `skipped` headings were known not to work. The result is the last flee's: `step`, `member`, `trail` or `manager` (moving), `still running` (the last flee is not over), `no spot`, `backed off` (no spot in the last 2 s), `capped` (`FleeStepCap`: goes on next turn), or `not now` (fleeing is off, or the bot can't move or is casting).
+
+### Flee searches line (no setting)
+
+`TortoiseBots: flee searches (<s> s, FleeStepCap <0|1>): moved <n>, no spot <n>, <n> turns stopped by the cap in <n> searches (then moved <n>, no spot <n>), headings skipped <n>, <n> ms in all, longest turn <n> ms` is written about every five minutes while bots without a real player search for a place to flee to. A search that the cap stopped counts once, as `moved` or `no spot`, when it ends; one that never ends (the attacker died, or 10 s went by) is only in the stopped searches. `moved` / (`moved` + `no spot`) is how often a search got the bot away. The times leave out the run to a group member.
+
 ### Director donor line (no setting)
 
 With `LivingWorld = 1` the director's minute line is followed by one line for each player and zone that wanted more bots nearby:

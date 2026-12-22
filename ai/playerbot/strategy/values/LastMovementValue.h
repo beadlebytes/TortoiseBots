@@ -4,6 +4,7 @@
 #include "playerbot/strategy/Value.h"
 #include "playerbot/TravelNode.h"
 #include "playerbot/CombatSpreadPolicy.h"
+#include "playerbot/PoolFleePolicy.h"
 #include "playerbot/TravelRouteCachePolicy.h"
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
@@ -108,6 +109,9 @@ namespace ai
             spreadFailures = other.spreadFailures;
             lastSpreadStepMs = other.lastSpreadStepMs;
             fleeNoSpotMs = other.fleeNoSpotMs;
+            fleeResume = other.fleeResume;
+            fleeBlocked = other.fleeBlocked;
+            fleeMemberFailMs = other.fleeMemberFailMs;
             moveFailReason = other.moveFailReason;
             movePathType = other.movePathType;
             positionMoveFailMs = other.positionMoveFailMs;
@@ -189,6 +193,12 @@ namespace ai
         // WorldTimer ms of the last pool-bot flee search that found no spot
         // (PoolFleePolicy.h backoff). 0 = none.
         uint32 fleeNoSpotMs = 0;
+        // AiPlayerbot.FleeStepCap (PoolFleePolicy.h): where a stopped flee search goes on, the landings
+        // it could not walk to, and the last run to a group member that spent the turn's time and found no
+        // way (WorldTimer ms, 0 = none). clear() leaves them alone: it runs on every short arrival, and each one expires itself.
+        FleeSearchResume fleeResume;
+        FleeBlockedMemory fleeBlocked;
+        uint32 fleeMemberFailMs = 0;
         TravelPath lastPath;
         // What the last long-route rebuild was asked and produced (TravelRouteCachePolicy.h):
         // lets ResolveMovePath keep a partial route for a few seconds instead of rebuilding
