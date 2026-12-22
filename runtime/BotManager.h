@@ -279,7 +279,6 @@ private:
     };
     std::unordered_map<uint32_t, FarParkedBot> m_farParked;
     std::vector<uint32_t> m_farSweep;  // marks still to look at this sweep
-    std::vector<uint32_t> m_farClaims; // to wake where they stand: claimed, or the switch went off
     size_t m_farParkNext = 0;          // the park scan's place in the pool
     // Parks, wakes (at most kWakesPerTick) and the sweep of the marks; after the director's pass.
     void FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t nowMs);

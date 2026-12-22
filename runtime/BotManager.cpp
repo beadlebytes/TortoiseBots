@@ -676,6 +676,7 @@ struct DirectorState
     std::vector<std::string> flashNames;
     std::vector<std::pair<uint32_t, TortoiseBots::FarPark::PaperKind>> flashPaper; // the nodes a bot can be parked at
     std::vector<std::pair<uint32_t, uint32_t>> wakes; // (parked bot, player guidLow): the last pass's plan
+    TortoiseBots::FarPark::ClaimQueue claims;         // to wake where they stand: claimed, or the switch went off
     TortoiseBots::FarPark::Counts flash;              // since the minute line
 };
 DirectorState s_director; // world thread (the pool scan)
@@ -5121,6 +5122,7 @@ bool BotManager::DropFarParkedPacket(uint32_t guidLow)
 void BotManager::DropFarPark(uint32_t guidLow)
 {
     m_farParked.erase(guidLow);
+    s_director.claims.Forget(guidLow);
     BotActivityLeaseManager::Instance().Release(guidLow, BotActivity::Parked);
 }
 
@@ -5210,6 +5212,7 @@ bool BotManager::LandFarParked(uint32_t guidLow, uint32_t node, char const* how,
     to.y = at.getY();
     to.z = at.getZ();
     m_farParked.erase(mark);
+    s_director.claims.Forget(guidLow);
     uint64_t const startUs = TortoiseBots::HostPerf::NowUs();
     ai->HandleTeleportAck();
     if (!bot->IsBeingTeleported())
@@ -5353,21 +5356,24 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
         }
         bool const claimed = BotActivityLeaseManager::Instance().GetActivity(guidLow) != BotActivity::Parked || bot->GetGroup() ||
             HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || IsPlayerOwnedBot(ClassifyBot(it->second));
-        if ((claimed || !on) && std::find(m_farClaims.begin(), m_farClaims.end(), guidLow) == m_farClaims.end())
-            m_farClaims.push_back(guidLow);
+        if (claimed || !on)
+            d.claims.Add(guidLow, nowMs);
     }
     if (!on)
         d.wakes.clear();
-    uint32_t woke = 0;
-    while (woke < FarPark::kWakesPerTick && !m_farClaims.empty())
+    uint32_t woke = d.claims.Run(nowMs, FarPark::kWakesPerTick, [&](uint32_t guidLow)
     {
-        uint32_t const guidLow = m_farClaims.back();
-        m_farClaims.pop_back();
-        if (!m_farParked.count(guidLow))
-            continue;
+        auto const mark = m_farParked.find(guidLow);
+        if (mark == m_farParked.end())
+            return FarPark::ClaimQueue::Result::Gone;
+        std::string const name = mark->second.name; // a landing drops the mark
         WakeFarParkedAtPaper(guidLow, on ? "claim" : "off", nowMs);
-        ++woke;
-    }
+        if (!m_farParked.count(guidLow))
+            return FarPark::ClaimQueue::Result::Woke;
+        TB_LOG_DETAIL("TortoiseBots: flash claim waits bot=%s how=%s retrySec=%u", name.c_str(), on ? "claim" : "off",
+            FarPark::kClaimRetryMs / 1000);
+        return FarPark::ClaimQueue::Result::Missed;
+    });
     while (woke < FarPark::kWakesPerTick && !d.wakes.empty())
     {
         std::pair<uint32_t, uint32_t> const wake = d.wakes.front();

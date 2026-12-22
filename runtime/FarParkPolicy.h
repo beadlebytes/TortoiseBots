@@ -11,9 +11,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <functional>
 #include <queue>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -29,6 +31,8 @@ constexpr float kSearchYd = 900.0f;       // the route search stays this near th
 constexpr float kGoalMovedYd = 400.0f;    // a walk to a node farther than this from its player is let go (they moved on)
 constexpr uint32_t kParksPerTick = 2;
 constexpr uint32_t kWakesPerTick = 1;
+constexpr uint32_t kClaimTriesPerTick = 2; // claims tried in a tick, landed or not (each miss is a spot search)
+constexpr uint32_t kClaimRetryMs = 5 * 1000; // a claim with nowhere hidden to land waits this long for its next try
 constexpr uint32_t kParkScanPerTick = 40; // pool bots looked at for a park
 constexpr uint32_t kSweepPerTick = 100;   // parked bots looked at for a claim, or a mark left behind
 constexpr uint32_t kSettleMs = 30 * 1000; // a parked bot still in the world after this was brought back by someone else
@@ -266,6 +270,50 @@ inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std:
     }
     return plan;
 }
+
+// The parked bots something else wants back (a claim, or the switch going off), oldest first. One that finds nowhere hidden
+// to land waits kClaimRetryMs and then goes to the back: it neither uses up the tick's wake nor holds up the others.
+class ClaimQueue
+{
+public:
+    enum class Result : uint8_t { Gone, Woke, Missed };
+
+    void Add(uint32_t guid, uint32_t nowMs)
+    {
+        auto const missed = m_missedMs.find(guid);
+        if (missed != m_missedMs.end() && nowMs - missed->second < kClaimRetryMs)
+            return;
+        if (std::find(m_queue.begin(), m_queue.end(), guid) == m_queue.end())
+            m_queue.push_back(guid);
+    }
+    // No longer parked: nothing to wait for. A place in the queue is found Gone when its turn comes.
+    void Forget(uint32_t guid) { m_missedMs.erase(guid); }
+
+    // Tries claims until maxWakes landed or kClaimTriesPerTick were tried; returns how many landed.
+    template <typename Wake> uint32_t Run(uint32_t nowMs, uint32_t maxWakes, Wake&& wake)
+    {
+        uint32_t woke = 0, tries = 0;
+        while (woke < maxWakes && tries < kClaimTriesPerTick && !m_queue.empty())
+        {
+            uint32_t const guid = m_queue.front();
+            m_queue.pop_front();
+            Result const result = wake(guid);
+            if (result == Result::Missed)
+                m_missedMs[guid] = nowMs;
+            else
+                m_missedMs.erase(guid);
+            if (result != Result::Gone)
+                ++tries;
+            if (result == Result::Woke)
+                ++woke;
+        }
+        return woke;
+    }
+
+private:
+    std::deque<uint32_t> m_queue;
+    std::unordered_map<uint32_t, uint32_t> m_missedMs; // when its last try found no spot
+};
 
 // Since the minute line.
 struct Counts

@@ -118,6 +118,41 @@ int main()
     plan = F::PlanWakes(players, donors, fits, [](size_t, F::Donor const& d) { return d.guid == 3 ? 0 : 1; }, 9);
     CHECKF(plan.moves.size() == 2 && plan.moves[0].guid == 5 && plan.noSpot == 1);
 
+    // Claims: oldest first; one that cannot land takes no wake and waits, and the rest go on meanwhile.
+    {
+        using R = F::ClaimQueue::Result;
+        F::ClaimQueue claims;
+        std::vector<uint32_t> tried;
+        auto wake = [&tried](uint32_t guid) { tried.push_back(guid); return guid == 1 ? R::Missed : guid == 9 ? R::Gone : R::Woke; };
+        uint32_t now = 0xFFFFFFF0u; // the clock wraps during the wait
+        for (uint32_t guid : {1u, 2u, 2u, 3u})
+            claims.Add(guid, now);
+        CHECKF(claims.Run(now, 1, wake) == 1 && tried == std::vector<uint32_t>({1, 2}));
+        tried.clear();
+        claims.Add(1, now + 50); // the sweep asks again every tick
+        CHECKF(claims.Run(now + 50, 1, wake) == 1 && tried == std::vector<uint32_t>({3}));
+        tried.clear();
+        claims.Add(1, now + F::kClaimRetryMs - 1);
+        CHECKF(claims.Run(now + F::kClaimRetryMs - 1, 1, wake) == 0 && tried.empty());
+        claims.Add(1, now + F::kClaimRetryMs);
+        claims.Add(9, now + F::kClaimRetryMs);
+        claims.Add(4, now + F::kClaimRetryMs);
+        CHECKF(claims.Run(now + F::kClaimRetryMs, 1, wake) == 1 && tried == std::vector<uint32_t>({1, 9, 4})); // gone: no try
+        // Only misses: the tries stop at the cap, and none counts as a wake.
+        tried.clear();
+        F::ClaimQueue stuck;
+        for (uint32_t guid = 1; guid <= 5; ++guid)
+            stuck.Add(guid, 0);
+        CHECKF(stuck.Run(0, 1, [&tried](uint32_t guid) { tried.push_back(guid); return R::Missed; }) == 0 &&
+            tried.size() == F::kClaimTriesPerTick);
+        // Landed some other way: a new claim need not wait.
+        stuck.Forget(1);
+        stuck.Add(1, 1);
+        tried.clear();
+        CHECKF(stuck.Run(1, 9, [&tried](uint32_t guid) { tried.push_back(guid); return R::Woke; }) == F::kClaimTriesPerTick &&
+            tried == std::vector<uint32_t>({3, 4}));
+    }
+
     F::Counts counts;
     counts.parks = 3;
     counts.Woke(1500);

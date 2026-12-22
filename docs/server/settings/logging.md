@@ -552,6 +552,8 @@ Once a minute, after the director's lines:
 
 Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near|claim|off landYd=<n> map=<n> node=<name> heldSec=<n> us=<n>`. `landYd` is the distance from the spot to the nearest player and must not be under `LivingHiddenYd`; 99999 means no player on that map. `how=off` is the switch going back to 0.
 
+`flash claim waits bot=<name> how=claim|off retrySec=5` (detail level) is a parked bot that is wanted back but has nowhere out of sight to land. It is tried again after that many seconds, and the other wakes go on meanwhile. Each try also counts in `noSpot`.
+
 `flash mark dropped bot=<name> inWorld=<0/1>` means something other than a wake brought the bot back. Each park is logged at the detail level as `flash park bot= level= from= paper= map=`. `BOTPERF` ends with `parked=<n>`.
 
 `director trip expired ... lost=0 why=playerMoved lastAction=...` is a walk let go because its player is now more than 400 yd from the node it was heading for (or twice `LivingNearRadiusYd`, if that is more). It no longer counts as on its way, and the bot can park again. It is in the director's `expired` count.
