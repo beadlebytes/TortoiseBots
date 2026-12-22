@@ -172,7 +172,7 @@ int main()
         one.noBudget = 1;
         one.Add(D::DonorCapital);
         CHECKD(D::DonorLine(8832, 1519, one) == "director donors player=8832 zone=1519 anchor=0 passes=2 noBudget=1 "
-            "checked=1 offworld=0 enroute=0 state=0 map=0 lease=0 routine=0 target=0 taken=0 band=0 capital=1 closed=0 "
+            "checked=1 offworld=0 parked=0 enroute=0 state=0 map=0 lease=0 routine=0 target=0 taken=0 band=0 capital=1 closed=0 "
             "enemy=0 level=0 unknown=0 far=0 enough=0 budget=0 noGoal=0 steerNull=0 ok=0");
         CHECKD(D::DonorLine(0, 33, {}).find("player=0 zone=33 anchor=1 ") != std::string::npos);
     }
@@ -184,6 +184,7 @@ int main()
     CHECKD(pick.size() == 3 && pick[0] == 3 && pick[1] == 1 && pick[2] == 2);
     pick = D::NearNodes(nodes, 1000, 0, 200.0f);
     CHECKD(pick.size() == 1 && pick[0] == 0);
+    CHECKD(D::NearNodes(nodes, 1000, 0, 200.0f, false).empty()); // no fallback (flashlight)
     CHECKD(D::NearNodes({}, 0, 0, 200.0f).empty());
 
     std::string const nearLine = D::NearPart({{7, 12}, {0, 3}}, band, 4, 0);

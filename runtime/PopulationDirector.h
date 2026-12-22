@@ -233,6 +233,7 @@ inline float Dist2D(float ax, float ay, float bx, float by)
 enum DonorCheck : uint8_t
 {
     DonorOffworld,  // not logged in, no AI, or not in the world
+    DonorParked,    // parked far away (LivingFarLod): a donor of its own pass, after the lit bots
     DonorEnRoute,   // on a director trip already
     DonorState,     // dead, in combat, on a taxi, teleporting or grouped
     DonorMap,       // another map, an instance, or no zone
@@ -257,7 +258,7 @@ enum DonorCheck : uint8_t
 
 inline char const* DonorCheckName(uint8_t check)
 {
-    static char const* const names[DonorCheckCount] = {"offworld", "enroute", "state", "map", "lease", "routine",
+    static char const* const names[DonorCheckCount] = {"offworld", "parked", "enroute", "state", "map", "lease", "routine",
         "target", "taken", "band", "capital", "closed", "enemy", "level", "unknown", "far", "enough", "budget",
         "noGoal", "steerNull", "ok"};
     return check < DonorCheckCount ? names[check] : "?";
@@ -395,8 +396,10 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
 }
 
 // The destination for a steer to (px, py): up to 3 nodes within radiusYd, nearest first (the caller picks one at
-// random against ganging); none in reach: the single nearest node. xy: the nodes on the player's map. Indices.
-inline std::vector<size_t> NearNodes(std::vector<std::pair<float, float>> const& xy, float px, float py, float radiusYd)
+// random against ganging); none in reach: the single nearest node (fallback), else none. xy: the nodes on the
+// player's map. Indices.
+inline std::vector<size_t> NearNodes(std::vector<std::pair<float, float>> const& xy, float px, float py, float radiusYd,
+    bool fallback = true)
 {
     std::vector<std::pair<float, size_t>> byDist;
     byDist.reserve(xy.size());
@@ -411,7 +414,7 @@ inline std::vector<size_t> NearNodes(std::vector<std::pair<float, float>> const&
             break;
         pick.push_back(e.second);
     }
-    if (pick.empty() && !byDist.empty())
+    if (fallback && pick.empty() && !byDist.empty())
         pick.push_back(byDist.front().second);
     return pick;
 }

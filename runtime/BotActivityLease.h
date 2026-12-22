@@ -20,6 +20,8 @@ enum class BotActivity : uint8_t
     // and the random-bot services leave such a bot alone: no timed logout, no recovery
     // revive, no strategy roulette, no gear seeding, no misplaced-bot relocation.
     Dungeon,
+    // Off the world on paper (LivingFarLod, FarParkPolicy.h): nothing takes it for the background; a wake or a claim ends it.
+    Parked,
 };
 
 inline char const* BotActivityName(BotActivity activity)
@@ -33,6 +35,7 @@ inline char const* BotActivityName(BotActivity activity)
         case BotActivity::BgQueued: return "BgQueued";
         case BotActivity::PlayerMaster: return "PlayerMaster";
         case BotActivity::Dungeon: return "Dungeon";
+        case BotActivity::Parked: return "Parked";
     }
     return "Unknown";
 }

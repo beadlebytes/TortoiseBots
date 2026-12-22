@@ -6575,6 +6575,8 @@ bool PlayerbotAI::StopForObjectCast()
 
 void PlayerbotAI::StopMoving()
 {
+    if (!bot->IsInWorld())
+        return; // between maps, or parked on paper (LivingFarLod)
     if (bot->IsTaxiFlying())
         return;
 

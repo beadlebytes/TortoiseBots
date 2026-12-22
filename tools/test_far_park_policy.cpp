@@ -1,0 +1,123 @@
+// Flashlight (runtime/FarParkPolicy.h): the capital fit rule, paper spots, hidden spots and the wake plan. Standalone:
+// cl /std:c++17 /EHsc /I. tools\test_far_park_policy.cpp
+#include "runtime/FarParkPolicy.h"
+
+#include <cstdio>
+
+static int g_fail = 0;
+#define CHECKF(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++g_fail; } } while (0)
+
+int main()
+{
+    namespace D = TortoiseBots::Director;
+    namespace F = TortoiseBots::FarPark;
+
+    // A capital takes its own side at any level, never the enemy, never closed; elsewhere the zone rule decides.
+    CHECKF(F::NearFit(true, true, false, false, D::DonorCapital) == D::DonorOk);
+    CHECKF(F::NearFit(true, true, false, true, D::DonorCapital) == D::DonorEnemy);
+    CHECKF(F::NearFit(true, true, true, false, D::DonorCapital) == D::DonorClosed);
+    CHECKF(F::NearFit(true, false, false, false, D::DonorLevel) == D::DonorLevel);
+    CHECKF(F::NearFit(false, false, false, false, D::DonorUnknown) == D::DonorUnknown);
+    // The landing zone: the level may miss only on the way into a capital.
+    CHECKF(F::SpotZoneOk(true, false, false, true, false));
+    CHECKF(!F::SpotZoneOk(true, false, false, false, false));
+    CHECKF(F::SpotZoneOk(true, false, false, false, true));
+    CHECKF(!F::SpotZoneOk(true, false, true, true, true) && !F::SpotZoneOk(true, true, false, true, true) &&
+        !F::SpotZoneOk(false, false, false, true, true));
+
+    CHECKF(F::PaperKindOf("Aerie Peak spirithealer") == F::PaperKind::Graveyard);
+    CHECKF(F::PaperKindOf("Goldshire innkeeper") == F::PaperKind::Inn);
+    CHECKF(F::PaperKindOf("Stormwind flightMaster") == F::PaperKind::FlightMaster);
+    CHECKF(F::PaperKindOf("Goldshire") == F::PaperKind::None);
+    CHECKF(F::PaperSpotOk(F::PaperKind::Inn, true, true) && !F::PaperSpotOk(F::PaperKind::Inn, true, false));
+    CHECKF(F::PaperSpotOk(F::PaperKind::Graveyard, true, false) && !F::PaperSpotOk(F::PaperKind::Graveyard, false, true));
+    CHECKF(!F::PaperSpotOk(F::PaperKind::None, true, true));
+
+    // A road east from the player (0,0) on map 0: nodes at 100, 350, 550, 700 yd; a portal at 400; another map's node.
+    std::vector<F::Node> nodes(7);
+    auto put = [&nodes](size_t i, uint32_t map, float x, float y, bool usable)
+    { nodes[i].map = map; nodes[i].x = x; nodes[i].y = y; nodes[i].zone = 12; nodes[i].usable = usable; };
+    put(0, 0, 100, 0, true);
+    put(1, 0, 350, 0, true);
+    put(2, 0, 550, 0, true);
+    put(3, 0, 700, 0, true);
+    put(4, 0, 0, 400, false); // portal
+    put(5, 0, 0, 500, true);  // only reached through the portal
+    put(6, 1, 50, 0, true);   // the other continent
+    nodes[0].from = {{1, 260.0f}, {4, 10.0f}, {6, 10.0f}};
+    nodes[1].from = {{2, 210.0f}, {0, 260.0f}};
+    nodes[2].from = {{3, 160.0f}};
+    nodes[4].from = {{5, 100.0f}};
+
+    std::vector<uint32_t> goals = F::Goals(nodes, 0, 0, 0, 200.0f);
+    CHECKF(goals.size() == 1 && goals[0] == 0);
+    CHECKF(F::Goals(nodes, 0, 0, 0, 50.0f).empty()); // none in the ring: no fallback to a farther node
+    CHECKF(F::Goals(nodes, 0, 5000, 0, 200.0f).empty());
+
+    std::vector<F::Viewer> viewers = {{0, 0, 0}};
+    std::vector<F::Spot> spots = F::HiddenSpots(nodes, goals, viewers, 0, 0, 0, 300.0f);
+    // 350 and 550 yd; the goal is in view, 700 is too far off, the portal's far side is no walk.
+    CHECKF(spots.size() == 2 && spots[0].node == 1 && spots[1].node == 2);
+    CHECKF(spots[0].goal == 0 && spots[0].routeYd == 260.0f && spots[1].routeYd == 470.0f && spots[0].viewerYd == 350.0f);
+    // A second player down the road: neither spot is hidden from both.
+    viewers.push_back({0, 450, 0});
+    CHECKF(F::HiddenSpots(nodes, goals, viewers, 0, 0, 0, 300.0f).empty());
+    // ... on the other continent they see nothing.
+    viewers.back().map = 1;
+    CHECKF(F::HiddenSpots(nodes, goals, viewers, 0, 0, 0, 300.0f).size() == 2);
+    CHECKF(F::HiddenSpots(nodes, {}, viewers, 0, 0, 0, 300.0f).empty());
+    // A walk longer than the cap is no spot.
+    nodes[1].from[0].second = 900.0f;
+    CHECKF(F::HiddenSpots(nodes, goals, viewers, 0, 0, 0, 300.0f).size() == 1);
+    nodes[1].from[0].second = 210.0f;
+
+    CHECKF(F::NearestViewerYd({}, 0, 0, 0) == F::kNoViewerYd);
+    CHECKF(F::NearestViewerYd({{0, 30, 40}, {1, 0, 0}}, 0, 0, 0) == 50.0f);
+
+    // The pick takes only spots whose zone fits, and spreads over them.
+    nodes[1].zone = 40;
+    F::Spot const* pick = F::PickSpot(spots, nodes, [](uint32_t zone) { return zone == 12; }, 7);
+    CHECKF(pick && pick->node == 2);
+    auto any = [](uint32_t) { return true; };
+    CHECKF(F::PickSpot(spots, nodes, any, 0)->node == 1 && F::PickSpot(spots, nodes, any, 1)->node == 2);
+    CHECKF(!F::PickSpot(spots, nodes, [](uint32_t) { return false; }, 0));
+
+    auto player = [](uint32_t guid, uint32_t zone, uint32_t shortBy)
+    { D::NearPlayer p; p.guid = guid; p.zone = zone; p.shortBy = shortBy; return p; };
+    // The anchor yields only while a real player is short.
+    std::vector<D::NearPlayer> players = {player(7, 12, 2), player(0, 40, 5)};
+    F::AnchorYields(players);
+    CHECKF(players[0].shortBy == 2 && players[1].shortBy == 0);
+    players = {player(7, 12, 0), player(0, 40, 5)};
+    F::AnchorYields(players);
+    CHECKF(players[1].shortBy == 5);
+
+    // Horde never fits; the longest parked go first; the plan stops at the shortage, and at the budget.
+    auto fits = [](uint32_t, uint32_t level, bool horde) { return !horde && level < 20; };
+    std::vector<F::Donor> donors = {{1, 10, false, 100}, {2, 10, true, 900}, {3, 10, false, 500}, {4, 60, false, 800},
+        {5, 11, false, 300}};
+    auto spotYes = [](size_t, F::Donor const&) { return 1; };
+    players = {player(7, 12, 2)};
+    F::WakePlan plan = F::PlanWakes(players, donors, fits, spotYes, 9);
+    CHECKF(plan.moves.size() == 2 && plan.moves[0].guid == 3 && plan.moves[1].guid == 5);
+    CHECKF(F::PlanWakes(players, donors, fits, spotYes, 1).moves.size() == 1);
+    CHECKF(F::PlanWakes({player(7, 12, 0)}, donors, fits, spotYes, 9).moves.empty());
+    // One bot serves one player.
+    plan = F::PlanWakes({player(7, 12, 1), player(8, 12, 5)}, donors, fits, spotYes, 9);
+    CHECKF(plan.moves.size() == 3 && plan.moves[0].playerIndex == 1);
+    plan = F::PlanWakes(players, donors, fits, [](size_t, F::Donor const&) { return -1; }, 9);
+    CHECKF(plan.moves.empty() && plan.noGoal == 1 && !plan.noSpot);
+    plan = F::PlanWakes(players, donors, fits, [](size_t, F::Donor const& d) { return d.guid == 3 ? 0 : 1; }, 9);
+    CHECKF(plan.moves.size() == 2 && plan.moves[0].guid == 5 && plan.noSpot == 1);
+
+    F::Counts counts;
+    counts.parks = 3;
+    counts.Woke(1500);
+    counts.Woke(500);
+    std::string const line = F::Line(180, 320, 95, counts);
+    std::printf("%s\n", line.c_str());
+    CHECKF(line == "flash lit=180 parked=320 parks=3 wakes=2 wakeMs=2.0 wakeMaxMs=1.5 heldMaxSec=95 noSpot=0 noGoal=0 "
+        "donors=0 noPaper=0 refused=0 orphans=0 dropped=0");
+    std::printf(g_fail ? "test_far_park_policy: FAILED %d\n" : "test_far_park_policy: passed\n", g_fail);
+    return g_fail ? 1 : 0;
+}

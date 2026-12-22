@@ -518,6 +518,7 @@ Every pool bot counts once per pass, at the first check it fails, so the counts 
 | Count | The bot |
 |---|---|
 | `offworld`, `enroute` | is not in the world; is already on a director trip |
+| `parked` | is on paper (`LivingFarLod`): it can't be steered, but it can be woken |
 | `state` | is dead, in combat, on a taxi, teleporting or grouped |
 | `map` | is on another map or in an instance |
 | `lease` | is hired, pinned, leased or held by a run |
@@ -528,6 +529,30 @@ Every pool bot counts once per pass, at the first check it fails, so the counts 
 | `enough`, `budget` | fits, but nearer bots covered the shortage, or the pass had no moves left |
 | `noGoal`, `steerNull` | was picked, but there was no travel node on the map, or it could not be steered |
 | `ok` | was steered |
+
+### Flashlight lines (`LivingFarLod = 1`)
+
+Free pool bots with no player within 600 yd leave the world and stand on paper at an inn, a flight master or a graveyard. They keep their session and are woken when a player is short of bots nearby or something claims them. The test anchor counts as a player here.
+
+Once a minute, after the director's lines:
+
+`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n>`
+
+| Count | Meaning |
+|---|---|
+| `lit`, `parked` | pool bots with their normal life, and on paper, right now |
+| `parks`, `wakes` | parked and woken this minute (at most 2 and 1 a tick) |
+| `wakeMs`, `wakeMaxMs` | world-thread time of the minute's wakes, and of the slowest one |
+| `heldMaxSec` | how long the longest-parked bot has been on paper |
+| `noSpot`, `noGoal` | wakes given up: no hidden spot fits the bot; no travel node within `LivingNearRadiusYd` of the player |
+| `donors` | parked bots offered in the last pass that looked for some |
+| `noPaper`, `refused` | parks given up: no paper spot fits the bot; the lease or the teleport was refused |
+| `orphans` | bots found in the world with a parked lease and no mark (should stay 0) |
+| `dropped` | packets thrown away because their bot was on paper |
+
+Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near|claim|off landYd=<n> map=<n> node=<name> heldSec=<n> us=<n>`. `landYd` is the distance from the spot to the nearest player and must not be under `LivingHiddenYd`; 99999 means no player on that map. `how=off` is the switch going back to 0.
+
+`flash mark dropped bot=<name> inWorld=<0/1>` means something other than a wake brought the bot back. Each park is logged at the detail level as `flash park bot= level= from= paper= map=`. `BOTPERF` ends with `parked=<n>`.
 
 ## Log Rotation & Previous-Run Logs
 

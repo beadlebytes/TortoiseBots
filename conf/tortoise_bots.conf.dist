@@ -180,3 +180,9 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingHiddenYd = 300
 # AiPlayerbot.LivingRelocateFromYd = 1000
 # AiPlayerbot.LivingRelocateAfterPasses = 3
+# Flashlight (default 0 = off; needs LivingWorld 1): free pool bots with no player within 600 yd leave the world and wait
+# on paper, without turns. One a tick is woken when a player has fewer than LivingNearMin bots nearby, or when something
+# claims it. It lands at least LivingHiddenYd from every player and walks in. While this is 1 the director steers no bots
+# to zones, only to players. Read again about every 10 s; back to 0 wakes every parked bot, one a tick.
+# Log: "flash ..." once a minute, "flash wake" for each wake (docs/server/settings/logging.md).
+# AiPlayerbot.LivingFarLod = 0

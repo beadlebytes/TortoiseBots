@@ -1,0 +1,288 @@
+#pragma once
+// Flashlight (AiPlayerbot.LivingFarLod 1, planner 2026-12-21, brief FL-b revision 2). The policy, plain C++
+// (tools/test_far_park_policy.cpp); BotManager gathers the inputs and acts on the world thread.
+// - Park: a free pool bot with no viewer within kParkFromYd leaves the world. It keeps its session and stands on paper
+//   at an inn, a flight master or a graveyard that fits it (a far teleport whose ack is held back).
+// - Wake: only when a player is short of bots nearby, or something claims the bot. It lands on a hidden spot: a travel
+//   node at least LivingHiddenYd from every viewer, with a walking route to a node near the player, and walks in.
+// A viewer is a real player or the test anchor (else the anchor's own bots would be parked and woken in a loop).
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <functional>
+#include <queue>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "PopulationDirector.h"
+
+namespace TortoiseBots {
+namespace FarPark {
+
+constexpr float kParkFromYd = 600.0f;     // no viewer this near: a free bot may park
+constexpr float kMaxSpotYd = 600.0f;      // a hidden spot is no farther than this from the player it is for
+constexpr float kMaxRouteYd = 1000.0f;    // ... and its walk in no longer than this
+constexpr float kSearchYd = 900.0f;       // the route search stays this near the player
+constexpr uint32_t kParksPerTick = 2;
+constexpr uint32_t kWakesPerTick = 1;
+constexpr uint32_t kParkScanPerTick = 40; // pool bots looked at for a park
+constexpr uint32_t kSweepPerTick = 100;   // parked bots looked at for a claim, or a mark left behind
+constexpr uint32_t kSettleMs = 30 * 1000; // a parked bot still in the world after this was brought back by someone else
+constexpr size_t kSpotChoices = 4;        // the wake picks one of the shortest this many walks (against ganging)
+constexpr float kNoViewerYd = 99999.0f;
+
+struct Viewer
+{
+    uint32_t map = 0;
+    float x = 0, y = 0;
+};
+
+// 2D, so a viewer above or below counts as near (a spot is then refused too often, never too rarely).
+inline float NearestViewerYd(std::vector<Viewer> const& viewers, uint32_t map, float x, float y)
+{
+    float best = kNoViewerYd;
+    for (Viewer const& v : viewers)
+        if (v.map == map)
+            best = std::min(best, Director::Dist2D(v.x, v.y, x, y));
+    return best;
+}
+
+// The near ring's own fit rule (capitals): DirectorFits refuses every bot in a capital, so a player in a city never got one.
+// A capital takes any level of a faction at home there (its guards kill the other one); elsewhere the zone rule holds.
+inline Director::DonorCheck NearFit(bool known, bool capital, bool closed, bool enemyHome, Director::DonorCheck zoneRule)
+{
+    if (!known || !capital)
+        return zoneRule;
+    if (closed)
+        return Director::DonorClosed;
+    return enemyHome ? Director::DonorEnemy : Director::DonorOk;
+}
+
+// May a bot land in this zone on its way to a player? Never enemy or closed land; the level must fit, unless the
+// player is in a capital, which takes any level (Elwynn is the way into Stormwind).
+inline bool SpotZoneOk(bool known, bool closed, bool enemyHome, bool levelFits, bool targetCapital)
+{
+    return known && !closed && !enemyHome && (levelFits || targetCapital);
+}
+
+enum class PaperKind : uint8_t
+{
+    None,
+    Inn,
+    FlightMaster,
+    Graveyard,
+};
+
+// The travel nodes are named after what stands there ("Aerie Peak spirithealer").
+inline PaperKind PaperKindOf(std::string const& nodeName)
+{
+    if (nodeName.find("innkeeper") != std::string::npos)
+        return PaperKind::Inn;
+    if (nodeName.find("flightMaster") != std::string::npos)
+        return PaperKind::FlightMaster;
+    if (nodeName.find("spirithealer") != std::string::npos)
+        return PaperKind::Graveyard;
+    return PaperKind::None;
+}
+
+// Inns and flight masters belong to a faction, and only a home zone says to which: elsewhere the graveyard, which is safe
+// for both.
+inline bool PaperSpotOk(PaperKind kind, bool zoneFits, bool ownHomeZone)
+{
+    return zoneFits && (kind == PaperKind::Graveyard || (kind != PaperKind::None && ownHomeZone));
+}
+
+struct Node
+{
+    uint32_t map = 0;
+    float x = 0, y = 0;
+    uint32_t zone = 0;
+    bool usable = false;                             // no portal, no transport
+    std::vector<std::pair<uint32_t, float>> from;    // nodes with a walk link to this one, and its length
+};
+
+struct Spot
+{
+    uint32_t node = 0, goal = 0; // land here, walk there
+    float routeYd = 0;
+    float viewerYd = 0;
+};
+
+// The goals of a walk in: up to 3 usable nodes inside the radius, nearest first. None in reach is none (a farther one
+// would leave the bot outside the ring it was woken for).
+inline std::vector<uint32_t> Goals(std::vector<Node> const& nodes, uint32_t map, float x, float y, float radiusYd)
+{
+    std::vector<std::pair<float, float>> xy;
+    std::vector<uint32_t> index;
+    for (uint32_t i = 0; i < nodes.size(); ++i)
+        if (nodes[i].usable && nodes[i].map == map && Director::Dist2D(nodes[i].x, nodes[i].y, x, y) <= radiusYd)
+        {
+            xy.emplace_back(nodes[i].x, nodes[i].y);
+            index.push_back(i);
+        }
+    std::vector<uint32_t> goals;
+    for (size_t const i : Director::NearNodes(xy, x, y, radiusYd, false))
+        goals.push_back(index[i]);
+    return goals;
+}
+
+// Every spot a bot could walk in from, shortest walk first: the walk links followed backwards from the goals.
+inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector<uint32_t> const& goals,
+    std::vector<Viewer> const& viewers, uint32_t map, float x, float y, float hiddenYd)
+{
+    std::vector<Spot> spots;
+    std::vector<float> best(nodes.size(), -1.0f);
+    std::vector<uint32_t> goalOf(nodes.size(), 0);
+    using Step = std::pair<float, uint32_t>;
+    std::priority_queue<Step, std::vector<Step>, std::greater<Step>> open;
+    for (uint32_t const goal : goals)
+    {
+        best[goal] = 0.0f;
+        goalOf[goal] = goal;
+        open.emplace(0.0f, goal);
+    }
+    while (!open.empty())
+    {
+        auto const [route, i] = open.top();
+        open.pop();
+        if (route > best[i])
+            continue; // a shorter way was found since
+        Node const& n = nodes[i];
+        float const viewerYd = NearestViewerYd(viewers, map, n.x, n.y);
+        if (viewerYd >= hiddenYd && Director::Dist2D(n.x, n.y, x, y) <= kMaxSpotYd)
+            spots.push_back({i, goalOf[i], route, viewerYd});
+        for (auto const& link : n.from)
+        {
+            if (link.first >= nodes.size())
+                continue;
+            Node const& m = nodes[link.first];
+            float const next = route + link.second;
+            if (!m.usable || m.map != map || next > kMaxRouteYd || Director::Dist2D(m.x, m.y, x, y) > kSearchYd ||
+                (best[link.first] >= 0.0f && best[link.first] <= next))
+                continue;
+            best[link.first] = next;
+            goalOf[link.first] = goalOf[i];
+            open.emplace(next, link.first);
+        }
+    }
+    return spots; // popped in route order
+}
+
+// The spot for one bot: at random (roll) among the shortest walks whose zone takes it; null: none.
+inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
+    std::function<bool(uint32_t)> const& zoneOk, uint32_t roll)
+{
+    std::vector<Spot const*> fit;
+    for (Spot const& s : spots)
+        if (zoneOk(nodes[s.node].zone))
+        {
+            fit.push_back(&s);
+            if (fit.size() >= kSpotChoices)
+                break;
+        }
+    return fit.empty() ? nullptr : fit[roll % fit.size()];
+}
+
+// The anchor (guid 0) stands aside while a real player is short: it takes no budget and no parked bots from them.
+inline void AnchorYields(std::vector<Director::NearPlayer>& players)
+{
+    bool const realShort = std::any_of(players.begin(), players.end(),
+        [](Director::NearPlayer const& p) { return p.guid && p.shortBy; });
+    if (realShort)
+        for (Director::NearPlayer& p : players)
+            if (!p.guid)
+                p.shortBy = 0;
+}
+
+struct Donor
+{
+    uint32_t guid = 0;
+    uint32_t level = 0;
+    bool horde = false;
+    uint32_t parkedMs = 0; // how long it has been parked
+};
+struct WakeMove
+{
+    uint32_t guid = 0;
+    size_t playerIndex = 0;
+};
+struct WakePlan
+{
+    std::vector<WakeMove> moves;
+    uint32_t noGoal = 0, noSpot = 0; // players short with no goal node; donors with no spot whose zone takes them
+};
+
+// Parked bots for what the lit ones left short (players[i].shortBy is the rest). Largest shortfall first, longest parked first.
+// Where a bot is parked does not matter; its level and faction must fit the player's zone. The spots here only tell
+// whether a wake can work: the wake itself looks again with the viewers of that moment.
+inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std::vector<Donor> donors,
+    std::function<bool(uint32_t zone, uint32_t level, bool horde)> const& fits,
+    std::function<int(size_t playerIndex, Donor const&)> const& spotFor /* 1 yes, 0 no spot, -1 no goal */, uint32_t budget)
+{
+    WakePlan plan;
+    std::stable_sort(donors.begin(), donors.end(), [](Donor const& a, Donor const& b)
+        { return a.parkedMs != b.parkedMs ? a.parkedMs > b.parkedMs : a.guid < b.guid; });
+    std::vector<size_t> order;
+    for (size_t i = 0; i < players.size(); ++i)
+        if (players[i].shortBy)
+            order.push_back(i);
+    std::stable_sort(order.begin(), order.end(),
+        [&players](size_t a, size_t b) { return players[a].shortBy > players[b].shortBy; });
+    std::vector<bool> used(donors.size(), false);
+    for (size_t const pi : order)
+    {
+        uint32_t taken = 0;
+        for (size_t i = 0; i < donors.size() && taken < players[pi].shortBy && plan.moves.size() < budget; ++i)
+        {
+            if (used[i] || !fits(players[pi].zone, donors[i].level, donors[i].horde))
+                continue;
+            int const spot = spotFor(pi, donors[i]);
+            if (spot < 0)
+            {
+                ++plan.noGoal;
+                break;
+            }
+            if (!spot)
+            {
+                ++plan.noSpot;
+                continue;
+            }
+            used[i] = true;
+            plan.moves.push_back({donors[i].guid, pi});
+            ++taken;
+        }
+    }
+    return plan;
+}
+
+// Since the minute line.
+struct Counts
+{
+    uint32_t parks = 0, wakes = 0, noSpot = 0, noGoal = 0, donors = 0;
+    uint64_t wakeUs = 0, wakeMaxUs = 0;
+    uint32_t noPaper = 0, refused = 0, orphans = 0, dropped = 0;
+    void Woke(uint64_t us)
+    {
+        ++wakes;
+        wakeUs += us;
+        wakeMaxUs = std::max(wakeMaxUs, us);
+    }
+};
+
+// "flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n>
+// donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n>"
+inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Counts const& c)
+{
+    char buf[320];
+    std::snprintf(buf, sizeof(buf), "flash lit=%u parked=%u parks=%u wakes=%u wakeMs=%.1f wakeMaxMs=%.1f heldMaxSec=%u "
+        "noSpot=%u noGoal=%u donors=%u noPaper=%u refused=%u orphans=%u dropped=%u", lit, parked, c.parks, c.wakes,
+        c.wakeUs / 1000.0, c.wakeMaxUs / 1000.0, heldMaxSec, c.noSpot, c.noGoal, c.donors, c.noPaper, c.refused,
+        c.orphans, c.dropped);
+    return buf;
+}
+
+} // namespace FarPark
+} // namespace TortoiseBots

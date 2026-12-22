@@ -37,6 +37,7 @@ class Unit;
 class PlayerbotAI;
 
 namespace TortoiseBots {
+namespace FarPark { struct Viewer; }
 
 bool NormalizeHeadlessGmPresentation(::Player* bot);
 
@@ -137,6 +138,10 @@ public:
     // BotPark::kParkMaxMs, except in a fight, dead or teleporting. World thread.
     void ParkBot(ObjectGuid guid);
     bool IsParked(ObjectGuid guid) const;
+    // Off the world on paper (AiPlayerbot.LivingFarLod, FarParkPolicy.h). World thread.
+    bool IsFarParked(uint32_t guidLow) const { return m_farParked.count(guidLow) != 0; }
+    // True, and counted, when the bot is on paper: a packet for it has no one to act on it.
+    bool DropFarParkedPacket(uint32_t guidLow);
     void ReleaseToClient(Player* player);
     void Shutdown();
 
@@ -265,6 +270,24 @@ private:
         std::string name;
     };
     std::unordered_map<uint32_t, ParkedBot> m_parked;
+    // Pool bots off the world on paper (LivingFarLod; key = guid counter), each with a Parked lease. World thread.
+    struct FarParkedBot
+    {
+        uint32_t sinceMs = 0;
+        uint32_t node = 0; // its paper spot (DirectorState::flashNodes)
+        std::string name;
+    };
+    std::unordered_map<uint32_t, FarParkedBot> m_farParked;
+    std::vector<uint32_t> m_farSweep;  // marks still to look at this sweep
+    std::vector<uint32_t> m_farClaims; // to wake where they stand: claimed, or the switch went off
+    size_t m_farParkNext = 0;          // the park scan's place in the pool
+    // Parks, wakes (at most kWakesPerTick) and the sweep of the marks; after the director's pass.
+    void FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t nowMs);
+    bool TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers, uint32_t nowMs);
+    bool WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32_t nowMs);
+    bool WakeFarParkedAtPaper(uint32_t guidLow, char const* how, uint32_t nowMs);
+    bool LandFarParked(uint32_t guidLow, uint32_t node, char const* how, uint32_t playerGuid, uint32_t nowMs);
+    void DropFarPark(uint32_t guidLow); // the mark and its lease, nothing else
     // Issue #839: master -> live bot guids for packet hooks off the world
     // thread; rebuilt from m_bots at the end of every OnWorldUpdate.
     MasterBotView m_masterView;

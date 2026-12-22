@@ -204,6 +204,8 @@ void DeliverOrHold(WorldThreadQueue<DeferredPacket>::Entry& entry)
     if (!ai || !ai->GetBot())
         return;
     Player* bot = ai->GetBot();
+    if (TortoiseBots::BotManager::Instance().DropFarParkedPacket(bot->GetGUIDLow()))
+        return; // on paper until a wake: nothing to hold it for (LivingFarLod)
 
     // A bot that already has a backlog keeps every later packet behind it, in
     // arrival sequence; only the backlog may reach the AI first.
@@ -237,6 +239,8 @@ void DeliverNowOrHold(uint64_t botGuid, PacketRoute route, WorldPacket const& pa
     if (!ai || !ai->GetBot())
         return;
     Player* bot = ai->GetBot();
+    if (TortoiseBots::BotManager::Instance().DropFarParkedPacket(bot->GetGUIDLow()))
+        return; // on paper until a wake (LivingFarLod)
     auto const hold = [&]()
     {
         g_heldBacklogs.Append(botGuid, NextWorldQueueSequence(),
@@ -374,9 +378,9 @@ void BotPacketAdapter::DrainDeferredPackets(uint64_t before, bool endOfTick)
     g_heldBacklogs.Drain(before, SteadyNowMs(), DeferredDelivery::kMaxHeldMs,
         [](uint64_t botGuid)
         {
-            // The bot left the storage (logout, removal): its backlog is gone.
+            // The bot left the storage (logout, removal), or the world for paper (LivingFarLod): its backlog is gone.
             PlayerbotAI* ai = FindBotAI(botGuid);
-            return !ai || !ai->GetBot();
+            return !ai || !ai->GetBot() || TortoiseBots::BotManager::Instance().IsFarParked(ai->GetBot()->GetGUIDLow());
         },
         [](uint64_t botGuid)
         {
