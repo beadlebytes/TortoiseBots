@@ -679,7 +679,10 @@ struct DirectorState
     TortoiseBots::FarPark::ClaimQueue claims;         // to wake where they stand: claimed, or the switch went off
     TortoiseBots::FarPark::Counts flash;              // since the minute line
     TortoiseBots::FarPark::PassTally flashPass;       // why the bots the park scan looks at stay awake (log only)
-    std::unordered_set<uint32_t> flashWoken;          // brought back by a wake and not parked since (log only)
+    std::unordered_map<uint32_t, uint32_t> flashWoken; // brought back by a wake and not parked since -> when (log only)
+    bool farRepark = false;                           // AiPlayerbot.LivingFarRepark, as FarParkTick last read it
+    std::unordered_set<uint32_t> orderBots;           // with an unfinished guild order; empty unless farRepark
+    uint32_t orderBotsMs = 0;                         // when they were listed, 0: not yet
 };
 DirectorState s_director; // world thread (the pool scan)
 constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the zone by then is let go
@@ -910,6 +913,25 @@ bool FarLodOn(uint32_t nowMs)
         s_farLodAsked = asked;
     }
     return s_farLodAsked == 1 && LivingDirector().on;
+}
+
+// AiPlayerbot.LivingFarRepark (default 0; needs LivingFarLod 1), read again every 10 s. Nothing to undo at 0: a bot it
+// parked is parked like any other.
+bool FarReparkOn(uint32_t nowMs)
+{
+    static uint32_t s_farReparkReadMs = 0; // T4: world thread
+    static int s_farReparkAsked = -1;      // T4: world thread
+    if (s_farReparkAsked < 0 || WorldTimer::getMSTimeDiff(s_farReparkReadMs, nowMs) >= 10 * 1000)
+    {
+        s_farReparkReadMs = nowMs;
+        int const asked =
+            std::atoi(ReadLivingSetting("LivingFarRepark", "AiPlayerbot.LivingFarRepark", "0").c_str()) != 0 ? 1 : 0;
+        if (asked != s_farReparkAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingFarRepark: %d (a travel target %s a far bot awake%s)", asked,
+                asked ? "no longer keeps" : "keeps", asked && !FarLodOn(nowMs) ? "; LivingFarLod is off, so it does nothing" : "");
+        s_farReparkAsked = asked;
+    }
+    return s_farReparkAsked == 1;
 }
 
 ai::TravelTarget* DirectorTravelTarget(PlayerbotAI* ai)
@@ -5148,15 +5170,22 @@ bool BotManager::TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const
         if (s_lowbieHomeAsked.count(guidLow))
             return false;
     }
-    // An order or an errand keeps its bot; what its own routine or an unstuck set is taken back.
+    if (FarAlwaysAwake(guidLow) != FarPark::Always::None)
+        return false;
+    // An override's owner may keep its bot, and without LivingFarRepark so may its travel target (TargetLetsPark).
     ai::TravelTarget* const target = DirectorTravelTarget(ai);
-    if (!target || !target->GetConditions().empty())
+    if (!target)
         return false;
     Overrides::Service& overrides = Overrides::Service::Instance();
     Overrides::Record record;
     bool const owned = overrides.Find(guidLow, record);
-    if (owned ? record.owner == Overrides::Owner::Director || record.owner == Overrides::Owner::Go ||
-        Overrides::IsHold(record.owner) : target->IsForced())
+    FarPark::TargetFacts steer;
+    steer.conditions = !target->GetConditions().empty();
+    steer.forced = target->IsForced();
+    steer.preparing = target->GetStatus() == ai::TravelStatus::TRAVEL_STATUS_PREPARE;
+    if (owned)
+        steer.owner = record.owner;
+    if (!FarPark::TargetLetsPark(d.farRepark, steer))
         return false;
     uint32_t node = 0;
     if (!FlashPaperNode(bot->GetLevel(), bot->GetTeam() == HORDE, viewers, 0.0f, node))
@@ -5169,7 +5198,9 @@ bool BotManager::TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const
         ++d.flash.refused;
         return false;
     }
-    Overrides::Undo const undo = Overrides::UndoNow(ai, owned ? &record : nullptr, Overrides::How::Timeout);
+    Overrides::Undo undo = Overrides::UndoNow(ai, owned ? &record : nullptr, Overrides::How::Timeout);
+    if (d.farRepark)
+        undo.target = undo.flags = true; // whatever it was headed for: it comes back somewhere else
     Overrides::Restore(ai, undo);
     if (owned)
         overrides.Release(guidLow, record.owner, Overrides::How::Timeout, nowMs);
@@ -5193,6 +5224,14 @@ bool BotManager::TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const
     return true;
 }
 
+// Is this bot meant to stay awake wherever it is? The park, the claim wake and the log all ask here.
+FarPark::Always BotManager::FarAlwaysAwake(uint32_t guidLow) const
+{
+    FarPark::AlwaysFacts facts;
+    facts.order = s_director.orderBots.count(guidLow) != 0;
+    return FarPark::AlwaysAwake(facts);
+}
+
 // Why TryFarPark left this bot awake: the same facts, read after it said no. For the minute line, nothing acts on it.
 FarPark::Awake BotManager::FarAwakeReason(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers)
 {
@@ -5206,6 +5245,7 @@ FarPark::Awake BotManager::FarAwakeReason(uint32_t guidLow, std::vector<FarPark:
     FarPark::AwakeFacts facts;
     facts.viewerNear = FarPark::NearestViewerYd(viewers, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY()) <
         FarPark::kParkFromYd;
+    facts.always = FarAlwaysAwake(guidLow);
     facts.enRoute = s_director.enRoute.count(guidLow) != 0;
     facts.dead = !bot->IsAlive();
     facts.combat = bot->IsInCombat();
@@ -5218,8 +5258,7 @@ FarPark::Awake BotManager::FarAwakeReason(uint32_t guidLow, std::vector<FarPark:
         BotCommands::KeepsRunGroup(bot);
     Overrides::Record record;
     bool const owned = Overrides::Service::Instance().Find(guidLow, record);
-    facts.hold = owned && (record.owner == Overrides::Owner::Director || record.owner == Overrides::Owner::Go ||
-        Overrides::IsHold(record.owner));
+    facts.hold = owned && FarPark::OwnerHolds(s_director.farRepark, record.owner);
     facts.busy = bot->IsTaxiFlying() || bot->GetTransport() || bot->IsBeingTeleported() || !map ||
         DowntimeService::IsDowntimeActive(ai) || !ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT);
     if (!facts.busy)
@@ -5228,6 +5267,7 @@ FarPark::Awake BotManager::FarAwakeReason(uint32_t guidLow, std::vector<FarPark:
         facts.busy = s_lowbieHomeAsked.count(guidLow) != 0;
     }
     ai::TravelTarget* const target = DirectorTravelTarget(ai);
+    facts.preparing = s_director.farRepark && target && target->GetStatus() == ai::TravelStatus::TRAVEL_STATUS_PREPARE;
     facts.forced = !owned && target && target->IsForced();
     facts.targetActive = target && target->IsActive();
     return FarPark::AwakeReason(facts, target ? target->GetConditions() : std::vector<std::string>());
@@ -5240,7 +5280,7 @@ FarPark::Woken BotManager::CountFarWoken()
     FarPark::Woken woken;
     for (auto it = d.flashWoken.begin(); it != d.flashWoken.end();)
     {
-        uint32_t const guidLow = *it;
+        uint32_t const guidLow = it->first;
         auto const bot = m_bots.find(guidLow);
         if (bot == m_bots.end() || bot->second.record.lifecycle != BotLifecycle::InWorld || m_farParked.count(guidLow))
         {
@@ -5290,7 +5330,7 @@ bool BotManager::LandFarParked(uint32_t guidLow, uint32_t node, char const* how,
     uint64_t const us = TortoiseBots::HostPerf::NowUs() - startUs;
     BotActivityLeaseManager::Instance().Release(guidLow, BotActivity::Parked);
     d.flash.Woke(us);
-    d.flashWoken.insert(guidLow);
+    d.flashWoken[guidLow] = nowMs;
     it->second.turnSituation = TurnSituation::Normal;
     it->second.turnDueMs = nowMs;
     TB_LOG_BASIC("TortoiseBots: flash wake bot=%s level=%u player=%u how=%s landYd=%.0f map=%u node=%s heldSec=%u us=%llu%s",
@@ -5392,10 +5432,26 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
 {
     DirectorState& d = s_director;
     bool const on = FarLodOn(nowMs);
+    d.farRepark = FarReparkOn(nowMs) && on;
     if (!on)
         d.flashPass.Stop();
+    if (!d.farRepark)
+    {
+        d.orderBots.clear();
+        d.orderBotsMs = 0;
+    }
     if ((!on && m_farParked.empty()) || !d.built)
         return;
+    // One list for the park scan and the claim wake (orders are few, parked bots are not).
+    if (d.farRepark && (!d.orderBotsMs || WorldTimer::getMSTimeDiff(d.orderBotsMs, nowMs) >= FarPark::kOrderSetMs))
+    {
+        d.orderBotsMs = nowMs ? nowMs : 1;
+        d.orderBots.clear();
+        if (GuildOrders::IsAvailable())
+            for (GuildOrders::OrderRecord const& order : GuildOrders::All())
+                if (GuildOrders::KeepOrderBotOnline(order))
+                    d.orderBots.insert(order.botGuidLow);
+    }
     // The marks: gone, brought back by something else, or claimed.
     if (m_farSweep.empty())
         for (auto const& kv : m_farParked)
@@ -5427,7 +5483,8 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
             continue;
         }
         bool const claimed = BotActivityLeaseManager::Instance().GetActivity(guidLow) != BotActivity::Parked || bot->GetGroup() ||
-            HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || IsPlayerOwnedBot(ClassifyBot(it->second));
+            HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || IsPlayerOwnedBot(ClassifyBot(it->second)) ||
+            FarAlwaysAwake(guidLow) != FarPark::Always::None;
         if (claimed || !on)
             d.claims.Add(guidLow, nowMs);
     }
@@ -5471,10 +5528,15 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
         {
             ++parks;
             d.flashPass.running.Parked();
-            d.flashWoken.erase(guidLow);
+            auto const woken = d.flashWoken.find(guidLow);
+            if (woken != d.flashWoken.end())
+            {
+                d.flash.bounce += FarPark::Bounced(woken->second, nowMs);
+                d.flashWoken.erase(woken);
+            }
         }
         else if (!m_farParked.count(guidLow))
-            d.flashPass.running.Stays(FarAwakeReason(guidLow, viewers));
+            d.flashPass.running.Stays(FarAwakeReason(guidLow, viewers), FarAlwaysAwake(guidLow));
     }
 }
 

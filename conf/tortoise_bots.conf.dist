@@ -203,3 +203,9 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # to zones, only to players. Read again about every 10 s; back to 0 wakes every parked bot, one a tick.
 # Log: "flash ..." once a minute, "flash wake" for each wake (docs/server/settings/logging.md).
 # AiPlayerbot.LivingFarLod = 0
+# What keeps a far bot awake (default 0; needs LivingFarLod 1). 0: any travel target with a condition (a quest, grinding,
+# a guild meeting) or a forced one does, so a bot that was woken once hardly ever goes back on paper. 1: its travel target
+# is dropped and it is parked. Still awake with 1: bots with an unfinished guild order, on a director trip, in a walk test,
+# under a command, grouped, hired or owned by a player. Such an order given to a parked bot wakes it. Read again about
+# every 10 s. Log: "awake=", "always=" and "bounce=" on the "flash lit=" line.
+# AiPlayerbot.LivingFarRepark = 0

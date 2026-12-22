@@ -540,9 +540,11 @@ Every pool bot counts once per pass, at the first check it fails, so the counts 
 
 Free pool bots with no player within 600 yd leave the world and stand on paper at an inn, a flight master or a graveyard. They keep their session and are woken when a player is short of bots nearby or something claims them. The test anchor counts as a player here.
 
+`LivingFarRepark = 1` (default 0) stops a travel target from keeping a far bot awake: it is dropped when the bot is parked. Only the owner of an override (`hold`), a target search still running and the `always` class can keep it then.
+
 Once a minute, after the director's lines:
 
-`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> scanned=<n> passParks=<n> awake=near:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,busy:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>`
+`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> scanned=<n> passParks=<n> awake=near:<n>,always:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,busy:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>`
 
 | Count | Meaning |
 |---|---|
@@ -555,28 +557,31 @@ Once a minute, after the director's lines:
 | `noPaper`, `refused` | parks given up: no paper spot fits the bot; the lease or the teleport was refused |
 | `orphans` | bots found in the world with a parked lease and no mark (should stay 0) |
 | `dropped` | packets thrown away because their bot was on paper |
+| `bounce` | bots parked this minute that a wake had brought back less than 5 minutes before |
 | `scanned`, `passParks` | the last complete pass of the park scan over the pool (not a sum over the minute; 0 until one is complete): bots it looked at that were not on paper, and how many of them it parked |
 | `awake` | why the rest of that pass stayed awake, one reason a bot, so `passParks` and the reasons add up to `scanned` |
+| `always` | the pass's `awake=always` bots by kind, and only the far ones: such a bot with a player within 600 yd counts as `near`. `order` has an unfinished guild order on record (only with `LivingFarRepark = 1`). `guild` and `friend` are not in use yet and stay 0 |
 | `woken` | bots awake right now that a wake brought back (any `how`) and that have not parked since |
 | `wokenHeld` | how many of those still have a director record, a `go` record, or a director trip under way |
 
-The `awake` reasons, in the order they are tried. `near` is first, so all the others are far bots:
+The `awake` reasons, in the order they are tried. `near` is first, so all the others are far bots. With `LivingFarRepark = 1` the reasons `forced`, `order`, `routine` and `stale` no longer hold a bot: one counted there has such a target but was not parked for another cause (see `noPaper` and `refused`), so they should be close to 0:
 
 | Reason | The bot |
 |---|---|
 | `near` | has a player or the test anchor within 600 yd |
+| `always` | is meant to stay awake wherever it is (see `always` above) |
 | `enRoute` | is on its way to a zone or a player for the director |
 | `dead`, `combat` | is dead; is fighting |
 | `group` | is in a group or invited to one |
 | `bg` | is in an instance or a battleground, or queued for one |
 | `owned` | has a master, belongs to a player or is hired |
 | `lease` | is pinned, leased to another activity or kept by a dungeon run |
-| `hold` | has a director, `go`, walk test, command or downtime record |
+| `hold` | has a director, walk test, command or downtime record, or a `go` record with `LivingFarRepark = 0` |
 | `busy` | cannot be parked now, whatever its travel target says: on a flight, a boat or a teleport, in downtime without a record, no travel strategy, or asked to go home as a lowbie |
 | `forced` | has a forced travel target and no record |
-| `order` | travels for a guild order or a guild meeting |
+| `order` | travels for a guild order or a guild meeting (with `LivingFarRepark = 1` a bot with an unfinished order is `always` instead, so this is a leftover or a meeting) |
 | `routine`, `stale` | has any other travel condition, on an active target; on one that is no longer active |
-| `other` | anything else: no travel target, no paper spot, park refused |
+| `other` | anything else: no travel target, no paper spot, park refused, or with `LivingFarRepark = 1` a target search still running (a later pass takes it) |
 
 Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near|claim|off landYd=<n> map=<n> node=<name> heldSec=<n> us=<n>`. `landYd` is the distance from the spot to the nearest player and must not be under `LivingHiddenYd`; 99999 means no player on that map. `how=off` is the switch going back to 0.
 

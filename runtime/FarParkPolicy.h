@@ -13,12 +13,14 @@
 #include <cstdio>
 #include <deque>
 #include <functional>
+#include <optional>
 #include <queue>
 #include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
 
+#include "BotOverridePolicy.h"
 #include "PopulationDirector.h"
 
 namespace TortoiseBots {
@@ -37,6 +39,8 @@ constexpr uint32_t kParkScanPerTick = 40; // pool bots looked at for a park
 constexpr uint32_t kSweepPerTick = 100;   // parked bots looked at for a claim, or a mark left behind
 constexpr uint32_t kSettleMs = 30 * 1000; // a parked bot still in the world after this was brought back by someone else
 constexpr size_t kSpotChoices = 4;        // the wake picks one of the shortest this many walks (against ganging)
+constexpr uint32_t kOrderSetMs = 1000;    // the bots with an unfinished guild order are listed again this often
+constexpr uint32_t kBounceMs = 5 * 60 * 1000; // parked again this soon after its wake: a bounce
 constexpr float kNoViewerYd = 99999.0f;
 
 struct Viewer
@@ -320,7 +324,7 @@ struct Counts
 {
     uint32_t parks = 0, wakes = 0, noSpot = 0, noGoal = 0, donors = 0;
     uint64_t wakeUs = 0, wakeMaxUs = 0;
-    uint32_t noPaper = 0, refused = 0, orphans = 0, dropped = 0;
+    uint32_t noPaper = 0, refused = 0, orphans = 0, dropped = 0, bounce = 0;
     void Woke(uint64_t us)
     {
         ++wakes;
@@ -329,13 +333,57 @@ struct Counts
     }
 };
 
+// Was a bot that parks now woken only just before? wokenMs: when.
+inline bool Bounced(uint32_t wokenMs, uint32_t nowMs) { return nowMs - wokenMs < kBounceMs; }
+
+// Bots meant to stay awake wherever they are. This is the only way in, and it reads what the bot is, never what steers it
+// (travel target, forced flag, override record, enRoute): a leftover must not pass for a member.
+enum class Always { None, Guild, Friend, Order, Count };
+inline char const* AlwaysName(Always kind)
+{
+    static char const* const names[] = {"none", "guild", "friend", "order"};
+    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Always::Count), "a name per kind");
+    return names[static_cast<size_t>(kind)];
+}
+struct AlwaysFacts
+{
+    bool guild = false, isFriend = false; // of a real player: nothing sets them yet
+    bool order = false;                   // an unfinished guild order on record (AiPlayerbot.LivingFarRepark 1)
+};
+inline Always AlwaysAwake(AlwaysFacts const& f)
+{
+    return f.guild ? Always::Guild : f.isFriend ? Always::Friend : f.order ? Always::Order : Always::None;
+}
+
+// Does the owner of an override keep its bot awake? repark (AiPlayerbot.LivingFarRepark): a Go trip no longer does.
+inline bool OwnerHolds(bool repark, Overrides::Owner owner)
+{
+    return owner == Overrides::Owner::Director || Overrides::IsHold(owner) || (owner == Overrides::Owner::Go && !repark);
+}
+
+struct TargetFacts
+{
+    bool conditions = false;               // it has any
+    bool forced = false;
+    bool preparing = false;                // its search is still running
+    std::optional<Overrides::Owner> owner; // of the bot's override record
+};
+// May a far bot park, for all its travel target says? Without repark a condition or a forced target nobody answers for
+// keeps it awake. With it only the owner does, or a running search (the next pass takes that one).
+inline bool TargetLetsPark(bool repark, TargetFacts const& f)
+{
+    if (f.owner && OwnerHolds(repark, *f.owner))
+        return false;
+    return repark ? !f.preparing : !f.conditions && (f.owner || !f.forced);
+}
+
 // Why a bot the park scan looked at stays awake (FL-b2 phase 1, log only: nothing acts on it). In the order they are
-// tried: Near comes first, so every other reason is a far bot.
-enum class Awake { Near, EnRoute, Dead, Combat, Group, Bg, Owned, Lease, Hold, Busy, Forced, Order, Routine, Stale, Other,
+// tried: Near and Always come first, so every later reason is a far bot nobody chose to keep.
+enum class Awake { Near, Always, EnRoute, Dead, Combat, Group, Bg, Owned, Lease, Hold, Busy, Forced, Order, Routine, Stale, Other,
     Count };
 inline char const* AwakeName(Awake reason)
 {
-    static char const* const names[] = {"near", "enRoute", "dead", "combat", "group", "bg", "owned", "lease", "hold",
+    static char const* const names[] = {"near", "always", "enRoute", "dead", "combat", "group", "bg", "owned", "lease", "hold",
         "busy", "forced", "order", "routine", "stale", "other"};
     static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Awake::Count), "a name per reason");
     return names[static_cast<size_t>(reason)];
@@ -350,19 +398,22 @@ inline bool IsOrderCondition(std::string const& condition)
 
 struct AwakeFacts
 {
+    Always always = Always::None;
     bool viewerNear = false, enRoute = false, dead = false, combat = false;
     bool group = false;        // in one, or invited to one
     bool bg = false;           // instance, battleground or its queue
     bool owned = false;        // a master, player-owned or hired
     bool lease = false;        // pinned, leased or kept by a run
-    bool hold = false;         // a Director, Go, WalkTest, Cmd or Downtime record
+    bool hold = false;         // an override whose owner keeps it (OwnerHolds)
     bool busy = false;         // cannot be parked now, whatever its target says: a flight, a boat, downtime...
+    bool preparing = false;    // refused for a running search (repark only)
     bool forced = false;       // a forced target without a record
     bool targetActive = false; // the travel target the conditions belong to
 };
 inline Awake AwakeReason(AwakeFacts const& f, std::vector<std::string> const& conditions)
 {
     if (f.viewerNear) return Awake::Near;
+    if (f.always != Always::None) return Awake::Always;
     if (f.enRoute) return Awake::EnRoute;
     if (f.dead) return Awake::Dead;
     if (f.combat) return Awake::Combat;
@@ -372,6 +423,7 @@ inline Awake AwakeReason(AwakeFacts const& f, std::vector<std::string> const& co
     if (f.lease) return Awake::Lease;
     if (f.hold) return Awake::Hold;
     if (f.busy) return Awake::Busy;
+    if (f.preparing) return Awake::Other;
     if (f.forced) return Awake::Forced;
     if (std::any_of(conditions.begin(), conditions.end(), IsOrderCondition)) return Awake::Order;
     if (!conditions.empty()) return f.targetActive ? Awake::Routine : Awake::Stale;
@@ -383,8 +435,15 @@ struct Pass
 {
     uint32_t scanned = 0, parks = 0;
     uint32_t awake[static_cast<size_t>(Awake::Count)] = {};
+    uint32_t always[static_cast<size_t>(Always::Count)] = {}; // Awake::Always by kind
     void Parked() { ++scanned; ++parks; }
-    void Stays(Awake reason) { ++scanned; ++awake[static_cast<size_t>(reason)]; }
+    void Stays(Awake reason, Always kind = Always::None)
+    {
+        ++scanned;
+        ++awake[static_cast<size_t>(reason)];
+        if (reason == Awake::Always)
+            ++always[static_cast<size_t>(kind)];
+    }
 };
 // The scan takes many ticks over a pass and many passes a minute: the line shows the last complete one, not a sum.
 struct PassTally
@@ -409,19 +468,22 @@ struct PassTally
 struct Woken { uint32_t now = 0, director = 0, go = 0, enRoute = 0; };
 
 // "flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n>
-// donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> scanned=<n> passParks=<n> awake=near:<n>,...,other:<n>
-// woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>"
+// donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> scanned=<n> passParks=<n>
+// awake=near:<n>,...,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>"
 inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Counts const& c, Pass const& pass, Woken const& woken)
 {
     char buf[512];
     std::snprintf(buf, sizeof(buf), "flash lit=%u parked=%u parks=%u wakes=%u wakeMs=%.1f wakeMaxMs=%.1f heldMaxSec=%u "
-        "noSpot=%u noGoal=%u donors=%u noPaper=%u refused=%u orphans=%u dropped=%u", lit, parked, c.parks, c.wakes,
+        "noSpot=%u noGoal=%u donors=%u noPaper=%u refused=%u orphans=%u dropped=%u bounce=%u", lit, parked, c.parks, c.wakes,
         c.wakeUs / 1000.0, c.wakeMaxUs / 1000.0, heldMaxSec, c.noSpot, c.noGoal, c.donors, c.noPaper, c.refused,
-        c.orphans, c.dropped);
+        c.orphans, c.dropped, c.bounce);
     std::string line = buf;
     line += " scanned=" + std::to_string(pass.scanned) + " passParks=" + std::to_string(pass.parks) + " awake=";
     for (size_t i = 0; i < static_cast<size_t>(Awake::Count); ++i)
         line += std::string(i ? "," : "") + AwakeName(static_cast<Awake>(i)) + ":" + std::to_string(pass.awake[i]);
+    line += " always=";
+    for (size_t i = 1; i < static_cast<size_t>(Always::Count); ++i) // from 1: no None
+        line += std::string(i > 1 ? "," : "") + AlwaysName(static_cast<Always>(i)) + ":" + std::to_string(pass.always[i]);
     std::snprintf(buf, sizeof(buf), " woken=%u wokenHeld=director:%u,go:%u,enRoute:%u", woken.now, woken.director, woken.go,
         woken.enRoute);
     return line + buf;
