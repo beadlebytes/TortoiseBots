@@ -207,17 +207,66 @@ int main()
 
     using Place = ai::LiftTopPlace;
     using Step = ai::LiftTopStep;
-    CHECK(ai::NextLiftTopStep(Place::Elsewhere, 4000, 0, 0) == Step::Route);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 4000, 0, 2300) == Step::Cross);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 3300, 0, 2300) == Step::Cross);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 3299, 0, 2300) == Step::Wait);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 0, 701, 2300) == Step::Wait);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 0, 700, 2300) == Step::Cross);
-    CHECK(ai::NextLiftTopStep(Place::InGap, 2000, 0, 900) == Step::Cross);
-    CHECK(ai::NextLiftTopStep(Place::InGap, 1000, 0, 900) == Step::BackToDoor);
-    CHECK(ai::NextLiftTopStep(Place::InGap, 0, 9000, 900) == Step::BackToDoor);
-    CHECK(ai::NextLiftTopStep(Place::OnCar, 1, 0, 0) == Step::Board);
-    CHECK(ai::NextLiftTopStep(Place::OnCar, 0, 9000, 0) == Step::BackToDoor);
+    CHECK(ai::NextLiftTopStep(Place::Elsewhere, 4000, 0, 0, false) == Step::Route);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 4000, 0, 2300, false) == Step::Cross);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 3300, 0, 2300, false) == Step::Cross);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 3299, 0, 2300, false) == Step::Wait);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 0, 667, 2300, false) == Step::Wait);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 0, 666, 2300, false) == Step::Cross);
+    CHECK(ai::NextLiftTopStep(Place::InGap, 2000, 0, 900, false) == Step::Cross);
+    CHECK(ai::NextLiftTopStep(Place::InGap, 1000, 0, 900, false) == Step::BackToDoor);
+    CHECK(ai::NextLiftTopStep(Place::InGap, 0, 9000, 900, false) == Step::BackToDoor);
+    CHECK(ai::NextLiftTopStep(Place::OnCar, 1, 0, 0, false) == Step::Board);
+    CHECK(ai::NextLiftTopStep(Place::OnCar, 0, 9000, 0, false) == Step::BackToDoor);
+
+    CHECK(ai::NextLiftTopStep(Place::OnCar, 0, 9000, 0, true) == Step::Board);
+    // Having caught a stop only counts on the car.
+    CHECK(ai::NextLiftTopStep(Place::InGap, 0, 9000, 900, true) == Step::BackToDoor);
+    CHECK(ai::NextLiftTopStep(Place::AtDoor, 0, 9000, 2300, true) == Step::Wait);
+    CHECK(ai::NextLiftTopStep(Place::Elsewhere, 4000, 0, 0, true) == Step::Route);
+
+    // A crossing started whenever the rule allows it ends on a parked car with time to board, on foot
+    // (13.4 yd at 7 yd/s) and mounted (at 14 yd/s), on every Undercity lift.
+    CHECK(ai::LiftCrossLeadMs(0) == 0 && ai::LiftCrossLeadMs(300) == 0);
+    for (ai::MesaLift const& lift : ai::kUndercityLifts)
+        for (uint32_t const walkMs : { 2214u, 1257u })
+        {
+            ai::LiftCar const& car = lift.cars[0];
+            uint32_t const period = ai::LiftPeriod(car);
+            uint32_t starts = 0;
+            for (uint32_t ms = period; ms < 2 * period; ms += 10)
+            {
+                if (ai::NextLiftTopStep(Place::AtDoor, ai::LiftParkedLeft(car, ms, true), ai::LiftUntilParked(car, ms, true), walkMs, false) != Step::Cross)
+                    continue;
+                ++starts;
+                CHECK(ai::LiftParkedLeft(car, ms + walkMs - ai::kLiftWalkPadMs, true) > 0);
+                CHECK(ai::LiftParkedLeft(car, ms + walkMs, true) >= 990);
+                // The late turn: the bot boards whether the car is still up, under way, or down.
+                ai::LiftCrossing const crossing{ &car, ms, ms + walkMs };
+                for (uint32_t const late : { 0u, 3000u, 6000u, 12000u, period - 1 })
+                    CHECK(ai::LiftCrossingCaughtStop(crossing, car, ms + walkMs + late));
+                CHECK(!ai::LiftCrossingCaughtStop(crossing, car, ms + walkMs + period)); // too old
+                CHECK(!ai::LiftCrossingCaughtStop(crossing, car, ms + walkMs - 1));      // still walking
+            }
+            CHECK(starts > 100);
+        }
+    {
+        ai::LiftCar const& north = ai::kUndercityLifts[0].cars[0];
+        ai::LiftCar const& west = ai::kUndercityLifts[2].cars[0];
+        uint32_t park = 0;
+        while (!ai::LiftParkedLeft(north, park, true))
+            ++park;
+        CHECK(ai::LiftCrossingCaughtStop({ &north, park, park + 2214 }, north, park + 8000));
+        CHECK(!ai::LiftCrossingCaughtStop({ &north, park, park + 2214 }, west, park + 8000)); // another car
+        CHECK(!ai::LiftCrossingCaughtStop({ &north, park + 4000, park + 6214 }, north, park + 8000)); // it had left
+        CHECK(!ai::LiftCrossingCaughtStop({}, north, park + 8000));
+        // The millisecond clock wraps after 49 days: arrival before the wrap, turn after it.
+        uint32_t const period = ai::LiftPeriod(north);
+        uint32_t wrapArrive = 0xFFFFFFFFu;
+        while (!ai::LiftParkedLeft(north, wrapArrive, true))
+            --wrapArrive;
+        CHECK(ai::LiftCrossingCaughtStop({ &north, wrapArrive - 2214, wrapArrive }, north, wrapArrive + period - 1));
+    }
 
     // Every way a ride can end has one name, and the prefixes the analysts grep for stay.
     CHECK(std::string(ai::LiftRideEndName(true, true, true, true)) == "arrived-up:");

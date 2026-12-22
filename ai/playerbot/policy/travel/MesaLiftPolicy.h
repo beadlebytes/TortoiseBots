@@ -418,18 +418,43 @@ namespace ai
     };
 
     inline constexpr uint32_t kLiftBoardSpareMs = 1000;
-    // Setting out this long before the car parks is safe: the first 5 yd past a door are floor.
-    inline constexpr uint32_t kLiftCrossLeadMs = 700;
+    // What every walk time to or from a car carries on top of distance over speed.
+    inline constexpr uint32_t kLiftWalkPadMs = 300;
+
+    // How long before the car parks a bot may set out: a third of its walk, at any run speed. The first
+    // 5 of the 13 yd past a door are floor, so it is over the shaft, and at the car, only once that parked.
+    inline uint32_t LiftCrossLeadMs(uint32_t walkMs)
+    {
+        return walkMs > kLiftWalkPadMs ? (walkMs - kLiftWalkPadMs) / 3 : 0;
+    }
+
+    // A walk from the door side onto a car, remembered from its launch.
+    struct LiftCrossing
+    {
+        LiftCar const* car = nullptr;
+        uint32_t sentMs = 0;
+        uint32_t arriveMs = 0; // sentMs plus the walk time
+    };
+
+    // True when the walk ended on the car while it was parked at the top, less than a cycle ago. A bot with
+    // no player near gets its next turn seconds late (4 to 14 s after setting out, 2026-12-21; the stop lasts
+    // 4.8 s): the car left with the bot on it, so the bot rides.
+    inline bool LiftCrossingCaughtStop(LiftCrossing const& crossing, LiftCar const& car, uint32_t nowMs)
+    {
+        return crossing.car == &car && nowMs - crossing.arriveMs < LiftPeriod(car) &&
+            LiftParkedLeft(car, crossing.arriveMs, true) > 0;
+    }
 
     // The next step of a bot that wants down. parkedLeft and untilParked are LiftParkedLeft and
-    // LiftUntilParked at the top, walkMs the straight walk from here to the car.
-    inline LiftTopStep NextLiftTopStep(LiftTopPlace place, uint32_t parkedLeft, uint32_t untilParked, uint32_t walkMs)
+    // LiftUntilParked at the top, walkMs the straight walk from here to the car, caughtStop
+    // LiftCrossingCaughtStop.
+    inline LiftTopStep NextLiftTopStep(LiftTopPlace place, uint32_t parkedLeft, uint32_t untilParked, uint32_t walkMs, bool caughtStop)
     {
         if (place == LiftTopPlace::Elsewhere)
             return LiftTopStep::Route;
         if (place == LiftTopPlace::OnCar)
-            return parkedLeft ? LiftTopStep::Board : LiftTopStep::BackToDoor;
-        if (parkedLeft ? parkedLeft >= walkMs + kLiftBoardSpareMs : untilParked <= kLiftCrossLeadMs)
+            return parkedLeft || caughtStop ? LiftTopStep::Board : LiftTopStep::BackToDoor;
+        if (parkedLeft ? parkedLeft >= walkMs + kLiftBoardSpareMs : untilParked <= LiftCrossLeadMs(walkMs))
             return LiftTopStep::Cross;
         return place == LiftTopPlace::AtDoor ? LiftTopStep::Wait : LiftTopStep::BackToDoor;
     }

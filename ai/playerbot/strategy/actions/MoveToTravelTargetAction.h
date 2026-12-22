@@ -104,6 +104,8 @@ namespace ai
         ai::MesaLift const* waitLift = nullptr;
         bool waitFromTop = false;
         int waitCar = 0;
+        // The last walk launched onto a car at the top of an Undercity lift (UndercityLiftTops).
+        ai::LiftCrossing topCrossing;
     };
 
 }

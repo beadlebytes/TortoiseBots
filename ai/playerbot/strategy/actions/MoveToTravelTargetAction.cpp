@@ -880,7 +880,7 @@ static std::string LiftLogPos(WorldPosition const& pos)
 static uint32 LiftWalkMs(Player* bot, float x, float y)
 {
     float const step = std::hypot(bot->GetPositionX() - x, bot->GetPositionY() - y);
-    return uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + 300;
+    return uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + ai::kLiftWalkPadMs;
 }
 
 bool MoveToTravelTargetAction::RegainLiftTopDoor(ai::LiftCar const* boarding)
@@ -900,6 +900,7 @@ bool MoveToTravelTargetAction::RegainLiftTopDoor(ai::LiftCar const* boarding)
             SetDuration(500);
             return true;
         }
+        topCrossing = {};
         std::string const from = LiftLogPos(WorldPosition(bot));
         bool const launched = ai::LaunchLiftCrossing(bot, door->x, door->y, door->z);
         sPlayerbotAIConfig.logEvent(ai, "MesaLift", lift.name, "regain-door:" + from + ">" +
@@ -980,18 +981,25 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     // the shaft for the next one.
     uint32 const parkedLeft = ai::LiftParkedLeft(car, now, fromTop);
     float const step = std::hypot(bot->GetPositionX() - car.x, bot->GetPositionY() - car.y);
-    uint32 const walkMs = step > 1.5f ? uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + 300 : 0;
+    uint32 const walkMs = step > 1.5f ? uint32(step / std::max(bot->GetSpeed(MOVE_RUN), 1.0f) * 1000.0f) + ai::kLiftWalkPadMs : 0;
+    std::string crossLog;
     if (door)
     {
         // A missing car counts as gone: nobody waits over the shaft.
         uint32 const untilParked = ai::LiftUntilParked(car, now, true);
-        ai::LiftTopStep const next = carObject ? ai::NextLiftTopStep(place, parkedLeft, untilParked, walkMs) :
+        ai::LiftTopStep const next = carObject ? ai::NextLiftTopStep(place, parkedLeft, untilParked, walkMs,
+            ai::LiftCrossingCaughtStop(topCrossing, car, now)) :
             ai::LiftTopStep::BackToDoor;
         if (next == ai::LiftTopStep::Wait)
         {
             SetDuration(std::min<uint32>((parkedLeft ? parkedLeft : untilParked) + 100, 2000));
             return true;
         }
+        // since = ms from setting out to this turn (0 = no crossing remembered), against the walk= of the
+        // cross-down line; parked=0 on a board-down is a car that left before this turn.
+        crossLog = " parked=" + std::to_string(parkedLeft) + " until=" + std::to_string(untilParked) +
+            " walk=" + std::to_string(walkMs) + " since=" + std::to_string(topCrossing.car ? now - topCrossing.sentMs : 0);
+        topCrossing = {};
         if (next != ai::LiftTopStep::Board)
         {
             bool const cross = next == ai::LiftTopStep::Cross;
@@ -999,7 +1007,9 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
             // A refused walk tries again: the ordinary route has no way over the shaft.
             bool const launched = ai::LaunchLiftCrossing(bot, to.getX(), to.getY(), to.getZ());
             sPlayerbotAIConfig.logEvent(ai, "MesaLift", pick.lift->name, std::string(cross ? "cross-down:" : "back-to-door:") +
-                LiftLogPos(botPos) + ">" + LiftLogPos(to) + (launched ? " step=walked" : " step=refused"));
+                LiftLogPos(botPos) + ">" + LiftLogPos(to) + (launched ? " step=walked" : " step=refused") + crossLog);
+            if (cross && launched)
+                topCrossing = { &car, now, now + walkMs };
             SetDuration(launched ? LiftWalkMs(bot, to.getX(), to.getY()) : 1000);
             return true;
         }
@@ -1034,7 +1044,7 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     rideCarGuid = carObject->GetObjectGuid();
     rideGoal = location;
     sPlayerbotAIConfig.logEvent(ai, "MesaLift", pick.lift->name, std::string(fromTop ? "board-down:" : "board-up:") +
-        std::to_string(carIndex) + ":" + LiftLogPos(WorldPosition(bot)) + ">" + LiftLogPos(location));
+        std::to_string(carIndex) + ":" + LiftLogPos(WorldPosition(bot)) + ">" + LiftLogPos(location) + crossLog);
     SetDuration(std::min<uint32>(ai::LiftUntilParked(car, now, rideToTop) + 100, 2000));
     return true;
 }
