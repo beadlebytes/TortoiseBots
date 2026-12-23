@@ -551,6 +551,12 @@ namespace
     }
 }
 
+void ChooseTravelTargetAction::ForgetPick(uint32_t guidLow)
+{
+    std::lock_guard<std::mutex> lock(sTravelPickMutex);
+    sTravelPickScans.erase(guidLow);
+}
+
 bool ChooseTravelTargetAction::Execute(Event& event)
 {
     TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target");

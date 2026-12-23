@@ -172,7 +172,7 @@ int main()
             !F::IsOrderCondition("not has guild travel order"));
         // Set from the last to the first, each one hides those after it.
         std::pair<bool F::AwakeFacts::*, A> const flags[] = {{&F::AwakeFacts::forced, A::Forced},
-            {&F::AwakeFacts::preparing, A::Other}, {&F::AwakeFacts::busy, A::Busy}, {&F::AwakeFacts::hold, A::Hold},
+            {&F::AwakeFacts::preparing, A::Preparing}, {&F::AwakeFacts::busy, A::Busy}, {&F::AwakeFacts::hold, A::Hold},
             {&F::AwakeFacts::lease, A::Lease}, {&F::AwakeFacts::owned, A::Owned}, {&F::AwakeFacts::bg, A::Bg},
             {&F::AwakeFacts::group, A::Group}, {&F::AwakeFacts::combat, A::Combat}, {&F::AwakeFacts::dead, A::Dead},
             {&F::AwakeFacts::enRoute, A::EnRoute}};
@@ -211,27 +211,24 @@ int main()
     // What the travel target may say about a park, for both values of LivingFarRepark.
     {
         using O = TortoiseBots::Overrides::Owner;
-        auto lets = [](bool repark, bool conditions, bool forced, bool preparing, std::optional<O> owner)
-        { F::TargetFacts t; t.conditions = conditions; t.forced = forced; t.preparing = preparing; t.owner = owner;
+        auto lets = [](bool repark, bool conditions, bool forced, std::optional<O> owner)
+        { F::TargetFacts t; t.conditions = conditions; t.forced = forced; t.owner = owner;
             return F::TargetLetsPark(repark, t); };
         std::optional<O> const nobody;
-        // 0: a condition always keeps the bot, a forced target only without a record. A running search does not count.
-        CHECKF(lets(false, false, false, false, nobody) && lets(false, false, false, true, nobody));
-        CHECKF(!lets(false, true, false, false, nobody) && !lets(false, false, true, false, nobody));
+        // 0: a condition always keeps the bot, a forced target only without a record.
+        CHECKF(lets(false, false, false, nobody));
+        CHECKF(!lets(false, true, false, nobody) && !lets(false, false, true, nobody));
         for (O owner : {O::Unstuck, O::Routine})
-            CHECKF(lets(false, false, true, false, owner) && lets(false, false, true, true, owner) &&
-                !lets(false, true, true, false, owner));
+            CHECKF(lets(false, false, true, owner) && !lets(false, true, true, owner));
         for (O owner : {O::Director, O::Go, O::WalkTest, O::Cmd, O::Downtime})
-            CHECKF(!lets(false, false, false, false, owner) && !lets(false, true, true, false, owner));
+            CHECKF(!lets(false, false, false, owner) && !lets(false, true, true, owner));
         // 1: quest, grind, a leftover order, a meeting (all conditions) and a forced target nobody owns all park.
-        CHECKF(lets(true, false, false, false, nobody) && lets(true, true, false, false, nobody) &&
-            lets(true, false, true, false, nobody) && lets(true, true, true, false, nobody));
+        CHECKF(lets(true, false, false, nobody) && lets(true, true, false, nobody) &&
+            lets(true, false, true, nobody) && lets(true, true, true, nobody));
         for (O owner : {O::Go, O::Unstuck, O::Routine})
-            CHECKF(lets(true, true, true, false, owner) && lets(true, false, false, false, owner) &&
-                !lets(true, true, true, true, owner));
+            CHECKF(lets(true, true, true, owner) && lets(true, false, false, owner));
         for (O owner : {O::Director, O::WalkTest, O::Cmd, O::Downtime})
-            CHECKF(!lets(true, false, false, false, owner) && !lets(true, true, true, false, owner));
-        CHECKF(!lets(true, false, false, true, nobody) && !lets(true, true, false, true, nobody)); // still searching
+            CHECKF(!lets(true, false, false, owner) && !lets(true, true, true, owner));
     }
     // A bounce: parked within 5 minutes of the wake, also when the clock wraps between them.
     CHECKF(F::Bounced(1000, 1000) && F::Bounced(1000, 1000 + F::kBounceMs - 1) && !F::Bounced(1000, 1000 + F::kBounceMs));
@@ -269,7 +266,7 @@ int main()
     std::printf("%s\n", line.c_str());
     CHECKF(line == "flash lit=180 parked=320 parks=3 wakes=2 wakeMs=2.0 wakeMaxMs=1.5 heldMaxSec=95 noSpot=0 noGoal=0 "
         "donors=0 noPaper=0 refused=0 orphans=0 dropped=0 bounce=1 scanned=6 passParks=1 awake=near:2,always:1,enRoute:0,dead:0,combat:0,"
-        "group:0,bg:0,owned:0,lease:0,hold:0,busy:0,forced:0,order:0,routine:1,stale:0,other:1 "
+        "group:0,bg:0,owned:0,lease:0,hold:0,busy:0,preparing:0,forced:0,order:0,routine:1,stale:0,other:1 "
         "always=guild:0,friend:0,order:1 woken=7 "
         "wokenHeld=director:1,go:2,enRoute:3");
     // Nothing is cut off, however big the numbers.

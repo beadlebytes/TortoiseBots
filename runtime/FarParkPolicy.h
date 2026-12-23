@@ -373,26 +373,25 @@ struct TargetFacts
 {
     bool conditions = false;               // it has any
     bool forced = false;
-    bool preparing = false;                // its search is still running
     std::optional<Overrides::Owner> owner; // of the bot's override record
 };
 // May a far bot park, for all its travel target says? Without repark a condition or a forced target nobody answers for
-// keeps it awake. With it only the owner does, or a running search (the next pass takes that one).
+// keeps it awake. With it only the owner does: a running search is dropped with the target.
 inline bool TargetLetsPark(bool repark, TargetFacts const& f)
 {
     if (f.owner && OwnerHolds(repark, *f.owner))
         return false;
-    return repark ? !f.preparing : !f.conditions && (f.owner || !f.forced);
+    return repark || (!f.conditions && (f.owner || !f.forced));
 }
 
 // Why a bot the park scan looked at stays awake (FL-b2 phase 1, log only: nothing acts on it). In the order they are
 // tried: Near and Always come first, so every later reason is a far bot nobody chose to keep.
-enum class Awake { Near, Always, EnRoute, Dead, Combat, Group, Bg, Owned, Lease, Hold, Busy, Forced, Order, Routine, Stale, Other,
-    Count };
+enum class Awake { Near, Always, EnRoute, Dead, Combat, Group, Bg, Owned, Lease, Hold, Busy, Preparing, Forced, Order, Routine,
+    Stale, Other, Count };
 inline char const* AwakeName(Awake reason)
 {
     static char const* const names[] = {"near", "always", "enRoute", "dead", "combat", "group", "bg", "owned", "lease", "hold",
-        "busy", "forced", "order", "routine", "stale", "other"};
+        "busy", "preparing", "forced", "order", "routine", "stale", "other"};
     static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Awake::Count), "a name per reason");
     return names[static_cast<size_t>(reason)];
 }
@@ -414,7 +413,7 @@ struct AwakeFacts
     bool lease = false;        // pinned, leased or kept by a run
     bool hold = false;         // an override whose owner keeps it (OwnerHolds)
     bool busy = false;         // cannot be parked now, whatever its target says: a flight, a boat, downtime...
-    bool preparing = false;    // refused for a running search (repark only)
+    bool preparing = false;    // its travel search is still running, which holds nothing (repark only)
     bool forced = false;       // a forced target without a record
     bool targetActive = false; // the travel target the conditions belong to
 };
@@ -431,7 +430,7 @@ inline Awake AwakeReason(AwakeFacts const& f, std::vector<std::string> const& co
     if (f.lease) return Awake::Lease;
     if (f.hold) return Awake::Hold;
     if (f.busy) return Awake::Busy;
-    if (f.preparing) return Awake::Other;
+    if (f.preparing) return Awake::Preparing;
     if (f.forced) return Awake::Forced;
     if (std::any_of(conditions.begin(), conditions.end(), IsOrderCondition)) return Awake::Order;
     if (!conditions.empty()) return f.targetActive ? Awake::Routine : Awake::Stale;

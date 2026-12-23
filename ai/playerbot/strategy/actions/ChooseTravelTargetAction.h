@@ -58,6 +58,9 @@ namespace ai
             std::map<uint32_t, bool> partitionSkipRolled;
             std::map<std::string, uint32> rejects;
         };
+        // Drops the bot's half-done pick, if it has one: it was parked, and the list is of the goals around the old
+        // place. Any thread.
+        static void ForgetPick(uint32_t guidLow);
     protected:
         // Checks shared by every travel-target action (activity, movement,
         // no active target). isUseful adds the prepared-request check.

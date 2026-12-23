@@ -55,6 +55,7 @@
 #include "Transports/Transport.h"
 #include "Spells/SpellAuras.h"
 #include "../ai/playerbot/TravelAreaLevelFreeze.h"
+#include "../ai/playerbot/strategy/actions/ChooseTravelTargetAction.h"
 #include "../ai/playerbot/strategy/actions/MovementActions.h"
 #include "../ai/playerbot/RandomBotFacade.h"
 #include "../ai/playerbot/policy/rpg/ZoneMigratePolicy.h"
@@ -5215,7 +5216,6 @@ bool BotManager::TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const
     FarPark::TargetFacts steer;
     steer.conditions = !target->GetConditions().empty();
     steer.forced = target->IsForced();
-    steer.preparing = target->GetStatus() == ai::TravelStatus::TRAVEL_STATUS_PREPARE;
     if (owned)
         steer.owner = record.owner;
     if (!FarPark::TargetLetsPark(d.farRepark, steer))
@@ -5233,7 +5233,12 @@ bool BotManager::TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const
     }
     Overrides::Undo undo = Overrides::UndoNow(ai, owned ? &record : nullptr, Overrides::How::Timeout);
     if (d.farRepark)
+    {
         undo.target = undo.flags = true; // whatever it was headed for: it comes back somewhere else
+        // ... and a search under way: its result finds no target being prepared, and the next request replaces it. A
+        // pick already half through that result would go on where it stopped, with the goals around the old place.
+        ai::ChooseTravelTargetAction::ForgetPick(guidLow);
+    }
     Overrides::Restore(ai, undo);
     if (owned)
         overrides.Release(guidLow, record.owner, Overrides::How::Timeout, nowMs);
