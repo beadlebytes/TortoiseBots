@@ -23,6 +23,7 @@
 
 #include "BotOverridePolicy.h"
 #include "PopulationDirector.h"
+#include "TestAnchor.h"
 
 namespace TortoiseBots {
 namespace FarPark {
@@ -204,14 +205,14 @@ inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> co
     return fit.empty() ? nullptr : fit[roll % fit.size()];
 }
 
-// The anchor (guid 0) stands aside while a real player is short: it takes no budget and no parked bots from them.
+// The test anchors stand aside while a real player is short: they take no budget and no parked bots from them.
 inline void AnchorYields(std::vector<Director::NearPlayer>& players)
 {
     bool const realShort = std::any_of(players.begin(), players.end(),
-        [](Director::NearPlayer const& p) { return p.guid && p.shortBy; });
+        [](Director::NearPlayer const& p) { return !TestAnchor::IsAnchorId(p.guid) && p.shortBy; });
     if (realShort)
         for (Director::NearPlayer& p : players)
-            if (!p.guid)
+            if (TestAnchor::IsAnchorId(p.guid))
                 p.shortBy = 0;
 }
 

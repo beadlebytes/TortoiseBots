@@ -5494,11 +5494,15 @@ bool PlayerbotAI::HasPlayerNearby(WorldPosition pos, float range)
 
     float sqRange = range * range;
     bool nearPlayer = false;
-    // The test anchor (AiPlayerbot.TestAnchor) stands in for a real player at its spot on its continent map.
-    TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get();
-    if (anchor.on && anchor.map == bot->GetMapId() &&
-        pos.sqDistance(WorldPosition(anchor.map, anchor.x, anchor.y, anchor.z)) < sqRange)
-        return true;
+    // Each test anchor (AiPlayerbot.TestAnchor or TestAnchorList) stands in for a real player at its spot on its
+    // continent map.
+    for (uint32_t i = 0, count = TortoiseBots::TestAnchor::Count(); i < count; ++i)
+    {
+        TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(i);
+        if (anchor.map == bot->GetMapId() &&
+            pos.sqDistance(WorldPosition(anchor.map, anchor.x, anchor.y, anchor.z)) < sqRange)
+            return true;
+    }
     for (ObjectGuid const& guid : RealPlayerGuids())
     {
         Player* player = sObjectAccessor.FindPlayer(guid);

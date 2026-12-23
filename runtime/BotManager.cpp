@@ -130,8 +130,9 @@ void WarmRealPlayerGuids(); // PlayerbotAI.cpp
 
 // Core Map.cpp (K-2, core ca24969f4): this character keeps only its own cell updating while asleep far away.
 void SetPlayerCellSleep(uint32 guidLow, bool asleep);
-// Core Map.cpp (K-5, MapUpdate.HeadlessCombatReach): the test anchor counts as a real player for the combat reach.
-void SetCellAnchorSpot(uint32 mapId, float x, float y);
+// Core Map.cpp (K-5, MapUpdate.HeadlessCombatReach): each test anchor (index 0-7) counts as a
+// real player for the combat reach.
+void SetCellAnchorSpot(uint32 index, uint32 mapId, float x, float y);
 
 namespace TortoiseBots {
 // host/BotHostAdapter.cpp: the calling thread's name for a minidump (SetThreadDescription); its thread id.
@@ -180,11 +181,14 @@ bool TravelHostileTown::BruiserByReputation()
 // AiPlayerbot.TestAnchorHopMin (default 0 = off): the anchor alternates between the two spots every N minutes
 // (TestAnchorHopTick, world thread), logging "anchor hop to <n>: map= zone= x= y= z=" so a reader takes the minute
 // after each hop. Both spots are read once and never change; readers on any thread get one of the two by an atomic.
+// AiPlayerbot.TestAnchorList (read once) puts several anchors in the single one's place, and TestAnchorListHop (live)
+// is their hop; without the list nothing here logs or acts for it.
 namespace {
-struct AnchorSpots
+struct AnchorSet
 {
-    TestAnchor::Spot spot[2];
-    uint32_t hopMs = 0; // 0: no hop
+    std::vector<TestAnchor::Entry> anchors; // the list, or the single anchor with no name
+    bool listed = false;
+    uint32_t hopMs = 0; // TestAnchorHopMin, 0: no hop
 };
 std::string ReadAnchorSetting(char const* key, char const* name, char const* fallback)
 {
@@ -196,36 +200,70 @@ std::string ReadAnchorSetting(char const* key, char const* name, char const* fal
         value = sConfig.GetStringDefault(name, fallback);
     return value;
 }
-AnchorSpots const& ReadAnchorSpots()
+AnchorSet const& ReadAnchors()
 {
-    static AnchorSpots const spots = []()  // T4: read-only (magic static)
+    static AnchorSet const set = []()  // T4: read-only (magic static)
     {
-        AnchorSpots read;
+        AnchorSet read;
+        std::string const listText = ReadAnchorSetting("TestAnchorList", "AiPlayerbot.TestAnchorList", "");
+        if (!listText.empty())
+        {
+            TestAnchor::List list = TestAnchor::ParseList(listText);
+            if (list.error.empty())
+            {
+                TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TestAnchorList: %u anchors (TestAnchor and "
+                    "TestAnchorHop are not used)", static_cast<uint32_t>(list.entries.size()));
+                read.anchors = std::move(list.entries);
+                read.listed = true;
+                for (size_t i = 0; i < read.anchors.size(); ++i)
+                    ::SetCellAnchorSpot(static_cast<uint32_t>(i), read.anchors[i].spot[0].map, read.anchors[i].spot[0].x,
+                        read.anchors[i].spot[0].y);
+                return read;
+            }
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TestAnchorList: off, the whole list (%s)", list.error.c_str());
+        }
+        TestAnchor::Entry single;
         std::string const home = ReadAnchorSetting("TestAnchor", "AiPlayerbot.TestAnchor", "");
-        read.spot[0] = TestAnchor::Parse(home);
-        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TestAnchor: %s", read.spot[0].on ? home.c_str() : "off");
+        single.spot[0] = TestAnchor::Parse(home);
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TestAnchor: %s", single.spot[0].on ? home.c_str() : "off");
         std::string const hop = ReadAnchorSetting("TestAnchorHop", "AiPlayerbot.TestAnchorHop", "");
         long const minutes = std::atol(ReadAnchorSetting("TestAnchorHopMin", "AiPlayerbot.TestAnchorHopMin", "0").c_str());
-        read.spot[1] = TestAnchor::Parse(hop);
-        if (read.spot[0].on && read.spot[1].on && minutes > 0)
+        single.spot[1] = TestAnchor::Parse(hop);
+        if (single.spot[0].on && single.spot[1].on && minutes > 0)
             read.hopMs = static_cast<uint32_t>(std::min<long>(minutes, 24 * 60)) * 60u * 1000u;
         else
-            read.spot[1] = read.spot[0];
+            single.spot[1] = single.spot[0];
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TestAnchorHop: %s every %u min (diag: arrival burst)",
             read.hopMs ? hop.c_str() : "off", read.hopMs / 60000u);
-        if (read.spot[0].on)
-            ::SetCellAnchorSpot(read.spot[0].map, read.spot[0].x, read.spot[0].y); // K-5: core reach rule (no-op at 0)
+        if (single.spot[0].on)
+        {
+            ::SetCellAnchorSpot(0, single.spot[0].map, single.spot[0].x, single.spot[0].y); // K-5: core reach rule (no-op at 0)
+            read.anchors.push_back(single);
+        }
         return read;
     }();
-    return spots;
+    return set;
 }
-std::atomic<uint8_t> s_anchorAt{0}; // the anchor's current spot (0 home, 1 hop); written on the world thread only
-uint32_t s_anchorHopMs = 0;         // the last hop (world thread)
+// Per anchor: its current spot (0 home, 1 hop); written on the world thread only.
+std::atomic<uint8_t> s_anchorAt[TestAnchor::kMaxAnchors] = {};
+uint32_t s_anchorHopMs = 0;                                  // the single anchor's last hop (world thread)
+TestAnchor::HopClock s_anchorClock[TestAnchor::kMaxAnchors]; // the listed anchors' (world thread)
+
+// In the MNEAR lines and the census.
+std::string AnchorLabel(uint32_t index)
+{
+    AnchorSet const& set = ReadAnchors();
+    return set.listed && index < set.anchors.size() ? "anchor-" + set.anchors[index].name : "anchor";
+}
 } // namespace
 
-TestAnchor::Spot const& TestAnchor::Get()
+uint32_t TestAnchor::Count()
 {
-    return ReadAnchorSpots().spot[s_anchorAt.load(std::memory_order_acquire) & 1u];
+    return static_cast<uint32_t>(ReadAnchors().anchors.size());
+}
+TestAnchor::Spot const& TestAnchor::Get(uint32_t index)
+{
+    return ReadAnchors().anchors[index].spot[s_anchorAt[index].load(std::memory_order_acquire) & 1u];
 }
 
 namespace {
@@ -504,48 +542,86 @@ uint32_t LivingCensusLogMinutes()
     }();
     return minutes;
 }
-// The test anchor's zone (TestAnchor.h), per spot, read from its position on first use (world thread); 0 = not yet.
-uint32_t s_anchorZones[2] = {0, 0};
-uint32_t TestAnchorZone()
+// The test anchors' zones (TestAnchor.h), per spot, read from the position on first use (world thread); 0 = not yet.
+uint32_t s_anchorZones[TortoiseBots::TestAnchor::kMaxAnchors][2] = {};
+uint32_t TestAnchorZone(uint32_t index)
 {
-    TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get();
-    if (!anchor.on)
+    AnchorSet const& set = ReadAnchors();
+    if (index >= set.anchors.size())
         return 0;
-    uint32_t& s_anchorZone = s_anchorZones[s_anchorAt.load(std::memory_order_relaxed) & 1u];
+    TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(index);
+    uint8_t const at = s_anchorAt[index].load(std::memory_order_relaxed) & 1u;
+    uint32_t& s_anchorZone = s_anchorZones[index][at];
     if (!s_anchorZone)
     {
         AreaTableEntry const* const area = ai::WorldPosition(anchor.map, anchor.x, anchor.y, anchor.z).GetArea();
         s_anchorZone = area ? (area->ZoneId ? area->ZoneId : area->Id) : 0;
         // Cells: the anchor is no object on the map, so it keeps no cells active the way a real player does
         // (CellUpdateReach); bots standing near it are players and keep their own (planner's condition 1, logged).
-        TB_LOG_BASIC("TortoiseBots: test anchor on: map=%u zone=%u x=%.1f y=%.1f z=%.1f (cells around the anchor not "
-            "counted: no pseudo-player; nearby bots keep their own cells active)", anchor.map, s_anchorZone,
-            anchor.x, anchor.y, anchor.z);
+        // A listed anchor has one start line, for its city; the hop line gives the town's zone.
+        if (!set.listed || !at)
+            TB_LOG_BASIC("TortoiseBots: test anchor on: map=%u zone=%u x=%.1f y=%.1f z=%.1f (cells around the anchor not "
+                "counted: no pseudo-player; nearby bots keep their own cells active)%s%s", anchor.map, s_anchorZone,
+                anchor.x, anchor.y, anchor.z, set.listed ? " name=" : "", set.anchors[index].name.c_str());
         if (!s_anchorZone)
             s_anchorZone = 0xFFFFFFFFu; // no area there: logged once, no zone (no director demand)
     }
     return s_anchorZone == 0xFFFFFFFFu ? 0 : s_anchorZone;
 }
-// TestAnchorHop: every TestAnchorHopMin minutes the anchor moves to the other spot (world thread, the pool scan).
+// The anchor moves to its other spot (world thread).
+void HopTestAnchor(uint32_t index)
+{
+    AnchorSet const& set = ReadAnchors();
+    uint8_t const to = static_cast<uint8_t>((s_anchorAt[index].load(std::memory_order_relaxed) ^ 1u) & 1u);
+    s_anchorAt[index].store(to, std::memory_order_release);
+    TortoiseBots::TestAnchor::Spot const& spot = set.anchors[index].spot[to];
+    TB_LOG_BASIC("TortoiseBots: anchor hop to %u: map=%u zone=%u x=%.1f y=%.1f z=%.1f%s%s", static_cast<uint32_t>(to),
+        spot.map, TestAnchorZone(index), spot.x, spot.y, spot.z, set.listed ? " name=" : "", set.anchors[index].name.c_str());
+    ::SetCellAnchorSpot(index, spot.map, spot.x, spot.y); // K-5: the core's reach rule follows the hop
+}
+// AiPlayerbot.TestAnchorListHop (default 0), read again every 10 s: minutes per spot (world thread).
+uint32_t TestAnchorListHopMin(uint32_t nowMs)
+{
+    static uint32_t s_listHopReadMs = 0; // T4: world thread
+    static int s_listHopMin = -1;        // T4: world thread
+    if (s_listHopMin < 0 || WorldTimer::getMSTimeDiff(s_listHopReadMs, nowMs) >= 10 * 1000)
+    {
+        s_listHopReadMs = nowMs;
+        long const minutes = std::atol(ReadAnchorSetting("TestAnchorListHop", "AiPlayerbot.TestAnchorListHop", "0").c_str());
+        int const asked = static_cast<int>(std::max<long>(0, std::min<long>(minutes, 24 * 60)));
+        if (asked != s_listHopMin)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TestAnchorListHop: %d (minutes per spot, one anchor after "
+                "another; 0 = all in their cities, each at its next hop)", asked);
+        s_listHopMin = asked;
+    }
+    return static_cast<uint32_t>(s_listHopMin);
+}
+// World thread, the pool scan. The single anchor: every TestAnchorHopMin minutes to the other spot (TestAnchorHop).
 void TestAnchorHopTick(uint32_t nowMs)
 {
-    AnchorSpots const& spots = ReadAnchorSpots();
-    if (!spots.hopMs)
+    AnchorSet const& set = ReadAnchors();
+    if (set.listed)
+    {
+        uint32_t const minutes = TestAnchorListHopMin(nowMs);
+        uint32_t const count = static_cast<uint32_t>(set.anchors.size());
+        for (uint32_t i = 0; i < count; ++i)
+            TestAnchorZone(i); // every start line comes before the first hop
+        for (uint32_t i = 0; i < count; ++i)
+            if (s_anchorClock[i].Due(nowMs, i, count, minutes, s_anchorAt[i].load(std::memory_order_relaxed) != 0))
+                HopTestAnchor(i);
+        return;
+    }
+    if (!set.hopMs)
         return;
     if (!s_anchorHopMs)
     {
         s_anchorHopMs = nowMs ? nowMs : 1;
         return;
     }
-    if (WorldTimer::getMSTimeDiff(s_anchorHopMs, nowMs) < spots.hopMs)
+    if (WorldTimer::getMSTimeDiff(s_anchorHopMs, nowMs) < set.hopMs)
         return;
     s_anchorHopMs = nowMs ? nowMs : 1;
-    uint8_t const to = static_cast<uint8_t>((s_anchorAt.load(std::memory_order_relaxed) ^ 1u) & 1u);
-    s_anchorAt.store(to, std::memory_order_release);
-    TortoiseBots::TestAnchor::Spot const& spot = spots.spot[to];
-    TB_LOG_BASIC("TortoiseBots: anchor hop to %u: map=%u zone=%u x=%.1f y=%.1f z=%.1f", static_cast<uint32_t>(to),
-        spot.map, TestAnchorZone(), spot.x, spot.y, spot.z);
-    ::SetCellAnchorSpot(spot.map, spot.x, spot.y); // K-5: the core's reach rule follows the hop
+    HopTestAnchor(0);
 }
 uint32_t s_h2LineMs = 0;  // H-2's 10-minute line (world thread)
 uint32_t s_censusMs = 0; // the last census (world thread)
@@ -644,7 +720,7 @@ struct DirectorEnRoute
     uint32_t sinceMs = 0;
     ai::WorldPosition point;
     bool toPlayer = false;   // N1: a steer to a player; arrives within LivingNearRadiusYd of them
-    uint32_t player = 0; // ... that player's guidLow (0: the test anchor)
+    uint32_t player = 0; // ... that player's guidLow (a test anchor: TestAnchor::DirectorId)
     bool travelOnce = false; // the steer added "travel once" (the director takes it back if it lets the trip go)
     uint32_t startMap = 0;        // where the bot stood at the steer (movedYd=; -1 on another map, e.g. a hearth)
     float startX = 0, startY = 0;
@@ -687,8 +763,10 @@ struct DirectorState
     {
         uint32_t ms = 0;
         std::optional<FarPark::Viewer> wokenFor;
+        int anchor = -1; // the test anchor's index a near wake landed it for; -1: a real player, or no near wake
     };
     std::unordered_map<uint32_t, FlashWoken> flashWoken;
+    TortoiseBots::TestAnchor::Tally anchorTally[TortoiseBots::TestAnchor::kMaxAnchors]; // since the minute line
     bool farRepark = false;                           // AiPlayerbot.LivingFarRepark, as FarParkTick last read it
     bool farGuildAwake = false;                       // AiPlayerbot.LivingFarGuildAwake, likewise
     std::unordered_set<uint32_t> orderBots;           // with an unfinished guild order; empty unless farRepark
@@ -902,9 +980,11 @@ std::vector<TortoiseBots::FarPark::Viewer> FlashViewers()
             viewers.push_back({to.mapId, to.x, to.y});
         }
     }
-    TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get();
-    if (anchor.on)
+    for (uint32_t i = 0; i < TortoiseBots::TestAnchor::Count(); ++i)
+    {
+        TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(i);
         viewers.push_back({anchor.map, anchor.x, anchor.y});
+    }
     return viewers;
 }
 
@@ -5481,7 +5561,10 @@ bool BotManager::LandFarParked(uint32_t guidLow, uint32_t node, char const* how,
     uint64_t const us = TortoiseBots::HostPerf::NowUs() - startUs;
     BotActivityLeaseManager::Instance().Release(guidLow, BotActivity::Parked);
     d.flash.Woke(us);
-    d.flashWoken[guidLow] = {nowMs, wokenFor};
+    int const anchor = TestAnchor::OfWake(how, playerGuid);
+    d.flashWoken[guidLow] = {nowMs, wokenFor, anchor};
+    if (anchor >= 0)
+        ++d.anchorTally[anchor].wakes;
     it->second.turnSituation = TurnSituation::Normal;
     it->second.turnDueMs = nowMs;
     TB_LOG_BASIC("TortoiseBots: flash wake bot=%s level=%u player=%u how=%s landYd=%.0f map=%u node=%s heldSec=%u us=%llu%s",
@@ -5500,7 +5583,9 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     if (!bot || !ai)
         return false;
     Director::NearPlayer p; // where the player is now
-    if (playerGuid)
+    bool const forAnchor = TestAnchor::IsAnchorId(playerGuid);
+    uint32_t const anchorIndex = forAnchor ? TestAnchor::IndexOf(playerGuid) : 0;
+    if (!forAnchor)
     {
         ::Player* const player = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, playerGuid));
         Map* const map = player && player->IsInWorld() ? player->FindMap() : nullptr;
@@ -5508,10 +5593,10 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
             return false;
         p = {playerGuid, player->GetMapId(), player->GetPositionX(), player->GetPositionY(), player->GetCachedZoneId(), 0};
     }
-    else if (uint32_t const anchorZone = TestAnchorZone())
+    else if (uint32_t const anchorZone = TestAnchorZone(anchorIndex))
     {
-        TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get();
-        p = {0, anchor.map, anchor.x, anchor.y, anchorZone, 0};
+        TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(anchorIndex);
+        p = {playerGuid, anchor.map, anchor.x, anchor.y, anchorZone, 0};
     }
     else
         return false;
@@ -5887,8 +5972,17 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
             auto const woken = d.flashWoken.find(guidLow);
             if (woken != d.flashWoken.end())
             {
-                d.flash.bounce += FarPark::Bounced(woken->second.ms, nowMs);
-                d.flash.bounceMoved += FarPark::BouncedMoved(woken->second.ms, nowMs, woken->second.wokenFor, viewers);
+                bool const bounce = FarPark::Bounced(woken->second.ms, nowMs);
+                bool const bounceMoved = FarPark::BouncedMoved(woken->second.ms, nowMs, woken->second.wokenFor, viewers);
+                d.flash.bounce += bounce;
+                d.flash.bounceMoved += bounceMoved;
+                if (woken->second.anchor >= 0)
+                {
+                    TestAnchor::Tally& tally = d.anchorTally[woken->second.anchor];
+                    ++tally.parks;
+                    tally.bounce += bounce;
+                    tally.bounceMoved += bounceMoved;
+                }
                 d.flashWoken.erase(woken);
             }
         }
@@ -6300,12 +6394,14 @@ void BotManager::UpdateBots(uint32_t diff)
             nearByMap[spot.mapId].push_back(spot);
             ++realPlayers;
         }
-        // The test anchor: one more player spot (not counted in realPlayers=); TestAnchorHop may move it first.
+        // Each test anchor: one more player spot (not counted in realPlayers=); a hop may move it first.
         TestAnchorHopTick(WorldTimer::getMSTime());
-        TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get();
-        if (anchor.on)
+        for (uint32_t i = 0; i < TortoiseBots::TestAnchor::Count(); ++i)
+        {
+            TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(i);
             nearByMap[anchor.map].push_back(NearPlayerSpot{anchor.map, 0, anchor.x, anchor.y,
-                TortoiseBots::TestAnchor::kGuidLow, TestAnchorZone()});
+                TortoiseBots::TestAnchor::SpotId(i), TestAnchorZone(i)});
+        }
     }
     auto BotNearRealPlayer = [&nearByMap](::Player* bot, float nearSq) -> bool
     {
@@ -6412,8 +6508,9 @@ void BotManager::UpdateBots(uint32_t diff)
             for (NearPlayerSpot const& spot : mapSpots.second)
             {
                 ::Player* const observer = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, spot.guidLow));
-                s_nearPerf.Seen(spot.guidLow, spot.guidLow == TortoiseBots::TestAnchor::kGuidLow ? "anchor" :
-                    observer ? observer->GetName() : "?", spot.mapId, spot.zone);
+                s_nearPerf.Seen(spot.guidLow, TortoiseBots::TestAnchor::IsAnchorId(spot.guidLow) ?
+                    AnchorLabel(TortoiseBots::TestAnchor::IndexOf(spot.guidLow)) :
+                    std::string(observer ? observer->GetName() : "?"), spot.mapId, spot.zone);
             }
     }
     bool const runFirst = PoolRunBotsFirstOn();
@@ -6832,8 +6929,9 @@ void BotManager::UpdateBots(uint32_t diff)
                 if (player && player->IsInWorld())
                     census.AddPlayer(player->GetName(), player->GetCachedZoneId());
             }
-            if (uint32_t const anchorZone = TestAnchorZone())
-                census.AddPlayer("anchor", anchorZone);
+            for (uint32_t i = 0; i < TortoiseBots::TestAnchor::Count(); ++i)
+                if (uint32_t const anchorZone = TestAnchorZone(i))
+                    census.AddPlayer(AnchorLabel(i), anchorZone);
             // The summary to the server log; every line (summary and zones, ~150 at 2000 bots) to census.log, so the
             // zone lines do not drown the lines the analyst greps there (wow). Each census.log line starts with the time.
             std::vector<std::string> const lines = census.Lines(CensusZoneName);
@@ -6883,12 +6981,14 @@ void BotManager::UpdateBots(uint32_t diff)
                         player->GetPositionY(), player->GetCachedZoneId(), 0});
                 }
             }
-            if (uint32_t const anchorZone = TestAnchorZone())
-            {
-                playerZones.push_back(anchorZone); // the test anchor stands in for a player
-                TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get();
-                nearPlayers.push_back({0, anchor.map, anchor.x, anchor.y, anchorZone, 0});
-            }
+            for (uint32_t i = 0; i < TortoiseBots::TestAnchor::Count(); ++i)
+                if (uint32_t const anchorZone = TestAnchorZone(i))
+                {
+                    playerZones.push_back(anchorZone); // a test anchor stands in for a player
+                    TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(i);
+                    nearPlayers.push_back({TortoiseBots::TestAnchor::DirectorId(i), anchor.map, anchor.x, anchor.y,
+                        anchorZone, 0});
+                }
             float const radiusYd = conf.nearRadiusYd;
             bool const farLod = FarLodOn(turnNowMs);
             d.wakes.clear(); // planned anew below
@@ -7229,7 +7329,11 @@ void BotManager::UpdateBots(uint32_t diff)
             if (anyNearShort && !budget)
                 for (D::NearPlayer const& p : nearPlayers)
                     if (p.shortBy)
+                    {
                         ++d.donors[{p.guid, p.zone}].noBudget;
+                        if (TortoiseBots::TestAnchor::IsAnchorId(p.guid))
+                            ++d.anchorTally[TortoiseBots::TestAnchor::IndexOf(p.guid)].noBudget;
+                    }
             if ((!demand.empty() || anyNearShort) && budget)
             {
                 // Free: a pool bot alive in the open world, out of combat, ungrouped, not hired, pinned, on a run,
@@ -7343,8 +7447,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 // N1 first in the budget: free bots on the player's map, nearest first, to one of the 3 travel nodes
                 // nearest the player within the radius (at random, against ganging; none: the nearest node).
                 std::set<uint32_t> nearUsed;
-                uint32_t nearSteered = 0;
-                std::vector<uint32_t> steeredOf(nearPlayers.size(), 0);
+                uint32_t nearSteered = 0, wakesPlanned = 0;
+                std::vector<uint32_t> steeredOf(nearPlayers.size(), 0), wakesOf(nearPlayers.size(), 0);
                 if (anyNearShort)
                 {
                     std::vector<D::NearMove> const nearMoves = D::PlanNear(nearPlayers, nearFree, radiusYd,
@@ -7426,8 +7530,16 @@ void BotManager::UpdateBots(uint32_t diff)
                     d.flash.noGoal += plan.noGoal;
                     d.flash.noSpot += plan.noSpot;
                     for (FarPark::WakeMove const& wake : plan.moves)
+                    {
                         d.wakes.emplace_back(wake.guid, rest[wake.playerIndex].guid);
+                        ++wakesOf[wake.playerIndex];
+                        ++wakesPlanned;
+                    }
                 }
+                for (size_t i = 0; i < nearPlayers.size(); ++i)
+                    if (TortoiseBots::TestAnchor::IsAnchorId(nearPlayers[i].guid) && TortoiseBots::TestAnchor::Starved(
+                        nearPlayers[i].shortBy, steeredOf[i] + wakesOf[i], nearSteered + wakesPlanned, budget))
+                        ++d.anchorTally[TortoiseBots::TestAnchor::IndexOf(nearPlayers[i].guid)].starved;
                 for (size_t i = 0; i < nearPlayers.size(); ++i)
                     if (nearPlayers[i].shortBy)
                     {
@@ -7552,6 +7664,24 @@ void BotManager::UpdateBots(uint32_t diff)
                         static_cast<uint32_t>(NearStay::Service::Instance().Size())).c_str());
                 }
                 d.flash = FarPark::Counts();
+                if (ReadAnchors().listed)
+                {
+                    CountFarWoken(); // forgets the bots that left the world or parked, for lit=
+                    for (uint32_t i = 0; i < TortoiseBots::TestAnchor::Count(); ++i)
+                    {
+                        uint32_t const* bots = nullptr;
+                        for (auto const& kv : d.lastNear)
+                            if (kv.first == TortoiseBots::TestAnchor::DirectorId(i))
+                                bots = &kv.second;
+                        uint32_t lit = 0;
+                        for (auto const& kv : d.flashWoken)
+                            lit += kv.second.anchor == static_cast<int>(i);
+                        TB_LOG_BASIC("TortoiseBots: %s", TortoiseBots::TestAnchor::MinuteLine(ReadAnchors().anchors[i].name,
+                            s_anchorAt[i].load(std::memory_order_relaxed) != 0, bots, lit, d.anchorTally[i]).c_str());
+                    }
+                }
+                for (TortoiseBots::TestAnchor::Tally& tally : d.anchorTally)
+                    tally = {};
             }
         }
     }

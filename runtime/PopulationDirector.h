@@ -20,6 +20,8 @@
 #include <string>
 #include <vector>
 
+#include "TestAnchor.h"
+
 namespace TortoiseBots {
 namespace Director {
 
@@ -297,11 +299,11 @@ struct DonorTally
 };
 
 // "director donors player=<guidLow> zone=<id> anchor=<0/1> passes=<n> noBudget=<n> checked=<n> offworld=<n> ... ok=<n>"
-// (guidLow 0 is the test anchor). Summed over the minute's passes: divide by passes for one pass.
+// (anchor=1: a test anchor, TestAnchor::DirectorId). Summed over the minute's passes: divide by passes for one pass.
 inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& tally)
 {
     std::string line = "director donors player=" + std::to_string(player) + " zone=" + std::to_string(zone) +
-        " anchor=" + (player ? "0" : "1") + " passes=" + std::to_string(tally.passes) + " noBudget=" +
+        " anchor=" + (TestAnchor::IsAnchorId(player) ? "1" : "0") + " passes=" + std::to_string(tally.passes) + " noBudget=" +
         std::to_string(tally.noBudget) + " checked=" + std::to_string(tally.Checked());
     for (uint8_t i = 0; i < DonorCheckCount; ++i)
         line += std::string(" ") + DonorCheckName(i) + "=" + std::to_string(tally.counts[i]);

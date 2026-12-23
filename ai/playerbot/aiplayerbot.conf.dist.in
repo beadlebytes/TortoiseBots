@@ -4444,6 +4444,19 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.TestAnchorHop = ""
 # AiPlayerbot.TestAnchorHopMin = 0
 
+# Several test anchors at once, test confs only (read at load): "<name>|<city>|<town>;<name>|<city>|<town>;...", each
+# spot "<map> <x> <y> <z>", at most 8. Keep the quotes. Names: letters, digits, _ and -, up to 24, no two alike. When
+# set it replaces TestAnchor and TestAnchorHop. One bad entry turns the whole list off and the reason is logged; then
+# TestAnchor counts again. Logged: "test anchor on: ... name=" once per anchor, and per anchor and minute "test anchor
+# minute name= at= near= wakes= parks= bounce= bounceMoved= lit= noBudget= starved=" (needs LivingWorld 1). MNEAR and
+# the census call them anchor-<name>. E.g. one: "Stormwind|0 -8833.38 628.628 94.0066|0 -9448.55 68.236 56.3225".
+# Empty = off.
+# AiPlayerbot.TestAnchorList = ""
+# Minutes per spot for the listed anchors, read again every 10 s (after a config reload): each goes between its city and
+# its town, one after another (the first at once, the others spread over the first period). "anchor hop to <0|1>: ...
+# name=". Another number starts the schedule anew. 0 = all in their cities; one in its town goes back at its next hop.
+# AiPlayerbot.TestAnchorListHop = 0
+
 # H-1, login and rescue teleports landing in areas above the bot (read at load). 1: the level-fitting picker reads a
 # point's area the way a bot standing there does (live terrain lookup), and also refuses points whose zone level does
 # not fit the bot (+-5) or that lie in a guarded town hostile to it. Always logged: "login picker area mismatch" (first

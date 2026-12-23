@@ -99,6 +99,14 @@ int main()
     players = {player(7, 12, 0), player(0, 40, 5)};
     F::AnchorYields(players);
     CHECKF(players[1].shortBy == 5);
+    // So do the other listed anchors; among anchors alone nobody yields.
+    uint32_t const second = TortoiseBots::TestAnchor::DirectorId(1);
+    players = {player(0, 40, 5), player(second, 12, 3), player(7, 12, 2)};
+    F::AnchorYields(players);
+    CHECKF(players[0].shortBy == 0 && players[1].shortBy == 0 && players[2].shortBy == 2);
+    players = {player(0, 40, 5), player(second, 12, 3), player(7, 12, 0)};
+    F::AnchorYields(players);
+    CHECKF(players[0].shortBy == 5 && players[1].shortBy == 3);
 
     // Horde never fits; the longest parked go first; the plan stops at the shortage, and at the budget.
     auto fits = [](uint32_t, uint32_t level, bool horde) { return !horde && level < 20; };

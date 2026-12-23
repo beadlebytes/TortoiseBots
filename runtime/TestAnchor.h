@@ -4,15 +4,35 @@
 // player spots (near-first, passive wake, LOD distance band, M-near), PlayerbotAI::HasPlayerNearby (activity, the
 // MinimalMove hop) and the director's player zones (zone from the position). Logged at start:
 // "test anchor on: map= zone= x= y= z=". Never for a live server with players.
+// AiPlayerbot.TestAnchorList: up to 8 anchors at once, each with a name, a city and a town spot, in place of the single
+// one; AiPlayerbot.TestAnchorListHop lets them hop between the two, one after another (HopClock).
 
+#include <cstddef>
 #include <cstdint>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace TortoiseBots {
 namespace TestAnchor {
 
-constexpr uint32_t kGuidLow = 0xFFFFFFFFu; // the anchor's id in the player spots (no character has it)
+constexpr uint32_t kGuidLow = 0xFFFFFFFFu; // the first anchor's id in the player spots (no character has it)
+constexpr uint32_t kMaxAnchors = 8;        // as many as the core's array (Map.cpp SetCellAnchorSpot)
+constexpr size_t kMaxNameLen = 24;
+
+// An anchor's id where players go by guidLow. The first keeps its two old ones: 0 for the director (trips, wakes,
+// donors, near=) and kGuidLow in the pool scan's player spots. The others have one id for both, below kGuidLow.
+inline uint32_t SpotId(uint32_t index) { return kGuidLow - index; }
+inline uint32_t DirectorId(uint32_t index) { return index ? SpotId(index) : 0; }
+inline bool IsAnchorId(uint32_t id) { return !id || id > kGuidLow - kMaxAnchors; }
+inline uint32_t IndexOf(uint32_t anchorId) { return anchorId ? kGuidLow - anchorId : 0; } // of an IsAnchorId() id
+
+// The index of the test anchor a far-parked bot was woken for, -1 for a real player or nobody. Only a near wake is for
+// someone: the others (claimed, switched off) pass player 0 too, which is also the first anchor's DirectorId.
+inline int OfWake(std::string const& how, uint32_t playerId)
+{
+    return how == "near" && IsAnchorId(playerId) ? static_cast<int>(IndexOf(playerId)) : -1;
+}
 
 struct Spot
 {
@@ -37,8 +57,143 @@ inline Spot Parse(std::string const& text)
     return spot;
 }
 
-// The configured anchor (BotManager.cpp; read once, any thread may read it after).
-Spot const& Get();
+struct Entry
+{
+    std::string name; // empty: the single anchor (AiPlayerbot.TestAnchor)
+    Spot spot[2];     // 0 city (home), 1 town (hop)
+};
+struct List
+{
+    std::vector<Entry> entries;
+    std::string error; // why there are none
+};
+
+inline std::vector<std::string> Split(std::string const& text, char by)
+{
+    std::vector<std::string> parts(1);
+    for (char const c : text)
+        if (c == by)
+            parts.emplace_back();
+        else
+            parts.back() += c;
+    return parts;
+}
+
+// Letters, digits, _ and - only: the name goes into log fields.
+inline bool NameOk(std::string const& name)
+{
+    if (name.empty() || name.size() > kMaxNameLen)
+        return false;
+    for (char const c : name)
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return false;
+    return true;
+}
+
+// "<name>|<city: map x y z>|<town: map x y z>;<name>|...". One bad entry and there is no list: a test must not run at
+// other places than it was asked to.
+inline List ParseList(std::string const& text)
+{
+    List off;
+    if (text.find_first_not_of(" \t") == std::string::npos)
+    {
+        off.error = "empty";
+        return off;
+    }
+    std::vector<std::string> const parts = Split(text, ';');
+    if (parts.size() > kMaxAnchors)
+    {
+        off.error = std::to_string(parts.size()) + " entries, at most " + std::to_string(kMaxAnchors);
+        return off;
+    }
+    List list;
+    for (std::string const& part : parts)
+    {
+        std::string const which = "entry " + std::to_string(list.entries.size() + 1) + ": ";
+        std::vector<std::string> const fields = Split(part, '|');
+        if (fields.size() != 3)
+        {
+            off.error = which + "not name|city|town";
+            return off;
+        }
+        Entry entry;
+        size_t const from = fields[0].find_first_not_of(" \t");
+        if (from != std::string::npos)
+            entry.name = fields[0].substr(from, fields[0].find_last_not_of(" \t") - from + 1);
+        entry.spot[0] = Parse(fields[1]);
+        entry.spot[1] = Parse(fields[2]);
+        if (!NameOk(entry.name))
+            off.error = which + "bad name";
+        else if (!entry.spot[0].on)
+            off.error = which + "bad city spot";
+        else if (!entry.spot[1].on)
+            off.error = which + "bad town spot";
+        for (Entry const& other : list.entries)
+            if (other.name == entry.name)
+                off.error = which + "name used twice";
+        if (!off.error.empty())
+            return off;
+        list.entries.push_back(entry);
+    }
+    return list;
+}
+
+// One listed anchor's hops: every `minutes`, the first after its share of them, so the anchors take turns.
+struct HopClock
+{
+    uint32_t minutes = 0; // the running schedule's, 0: none
+    uint32_t dueMs = 0;
+
+    static uint32_t FirstMs(uint32_t index, uint32_t count, uint32_t minutes)
+    {
+        return count ? static_cast<uint32_t>(static_cast<uint64_t>(minutes) * 60000u * index / count) : 0;
+    }
+    // asked: TestAnchorListHop now (another number starts anew from now). True: go to the other spot. At 0 an anchor in
+    // its town goes home at its next hop time and stays.
+    bool Due(uint32_t nowMs, uint32_t index, uint32_t count, uint32_t asked, bool inTown)
+    {
+        if (asked && asked != minutes)
+        {
+            minutes = asked;
+            dueMs = nowMs + FirstMs(index, count, asked);
+        }
+        if (!asked && !inTown)
+            minutes = 0;
+        if (!minutes || static_cast<int32_t>(nowMs - dueMs) < 0)
+            return false;
+        while (static_cast<int32_t>(nowMs - dueMs) >= 0)
+            dueMs += minutes * 60000u;
+        return true;
+    }
+};
+
+// Did this player's near demand (shortBy) go short in a pass because the budget ran out? given: the bots steered to it
+// or planned to wake for it; used: all of the pass's. A pass with no budget at all is noBudget instead.
+inline bool Starved(uint32_t shortBy, uint32_t given, uint32_t used, uint32_t budget)
+{
+    return budget && used >= budget && shortBy > given;
+}
+
+// Since the minute line, per listed anchor. Parks and bounces are of the bots a near wake landed for it.
+struct Tally
+{
+    uint32_t wakes = 0, parks = 0, bounce = 0, bounceMoved = 0, noBudget = 0, starved = 0;
+};
+
+// "test anchor minute name= at=city|town near= wakes= parks= bounce= bounceMoved= lit= noBudget= starved="
+// bots: within the near radius at the director's last pass, "-" if it did not count this anchor then (no zone there).
+// lit: bots woken for it, at any of its spots, that are still awake.
+inline std::string MinuteLine(std::string const& name, bool inTown, uint32_t const* bots, uint32_t lit, Tally const& t)
+{
+    return "test anchor minute name=" + name + " at=" + (inTown ? "town" : "city") + " near=" +
+        (bots ? std::to_string(*bots) : "-") + " wakes=" + std::to_string(t.wakes) + " parks=" + std::to_string(t.parks) +
+        " bounce=" + std::to_string(t.bounce) + " bounceMoved=" + std::to_string(t.bounceMoved) + " lit=" +
+        std::to_string(lit) + " noBudget=" + std::to_string(t.noBudget) + " starved=" + std::to_string(t.starved);
+}
+
+// The configured anchors, each at the spot it stands on now (BotManager.cpp; any thread may read them). index < Count().
+uint32_t Count();
+Spot const& Get(uint32_t index);
 
 } // namespace TestAnchor
 } // namespace TortoiseBots

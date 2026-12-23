@@ -175,6 +175,8 @@ int main()
             "checked=1 offworld=0 parked=0 enroute=0 state=0 map=0 lease=0 routine=0 target=0 taken=0 band=0 capital=1 closed=0 "
             "enemy=0 level=0 unknown=0 far=0 enough=0 budget=0 noGoal=0 steerNull=0 ok=0");
         CHECKD(D::DonorLine(0, 33, {}).find("player=0 zone=33 anchor=1 ") != std::string::npos);
+        CHECKD(D::DonorLine(TortoiseBots::TestAnchor::DirectorId(1), 33, {}).find("player=4294967294 zone=33 anchor=1 ") !=
+            std::string::npos);
     }
     np[0].shortBy = 0;
 
