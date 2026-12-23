@@ -423,9 +423,12 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
     if (!stays.FindLimit(guid, stay) || !stay.spots || stay.spots->empty() || !ai->IsInCapitalCity())
         return false;
 
-    auto const failed = [&](N::Spot const& spot, std::string const& why)
+    auto const failed = [&](N::Spot const& spot, std::string const& why, bool giveUp = true)
     {
-        stays.SpotFailed(guid, spot.id);
+        if (giveUp)
+            stays.SpotFailed(guid, spot.id);
+        else
+            stays.SpotNoPath(guid, spot.id);
         sPlayerbotAIConfig.logEvent(ai, "NearStaySpotFailed", std::string(spot.kind) + ":" + std::to_string(spot.entry), why);
     };
     uint32 const nowMs = WorldTimer::getMSTime();
@@ -446,13 +449,13 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
     N::Spot spot;
     for (int tries = 0; tries < 3 && stays.TakeSpot(guid, urand(0, 0xffff), spot); ++tries)
     {
-        // In front of it, 3 to 8 yd off, in sight.
+        // In front of it, else on any side, 3 to 8 yd off, in sight.
         WorldPosition const service(spot.map, spot.x, spot.y, spot.z);
         WorldPosition stand;
         bool found = false;
-        for (int point = 0; point < 4 && !found; ++point)
+        for (int point = 0; point < 8 && !found; ++point)
         {
-            float const angle = spot.o + (rand_norm_f() - 0.5f) * M_PI_F / 2;
+            float const angle = spot.o + (point < 4 ? rand_norm_f() - 0.5f : point - 4 + rand_norm_f()) * M_PI_F / 2;
             float const reach = 4.0f + rand_norm_f() * 3.0f;
             stand = WorldPosition(spot.map, spot.x + cos(angle) * reach, spot.y + sin(angle) * reach, spot.z);
             if (!stand.ClosestCorrectPoint(3.0f, 5.0f, bot->GetInstanceId()) || stand.isInWater())
@@ -468,8 +471,9 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
         std::string numbers;
         if (!WalkSpotLeg(bot, botPos, stand, leftYd, &numbers))
         {
-            failed(spot, "nopath " + numbers);
-            continue;
+            // The next ones would fail from here too: move a little (the caller's short walk) and try again then.
+            failed(spot, "nopath " + numbers, false);
+            return false;
         }
         stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd, nowMs + N::SpotMs(leftYd, rand_norm_f()));
         sPlayerbotAIConfig.logEvent(ai, "NearStaySpot", std::string(spot.kind) + ":" + std::to_string(spot.entry),

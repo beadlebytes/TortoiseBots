@@ -47,6 +47,7 @@ struct Mark
     bool atSpot = false;
     uint32_t lastSpot = 0;          // the last one it set out for
     std::set<uint32_t> failedSpots; // no way there, not tried again
+    std::set<uint32_t> nopathSpots; // no path there once
     uint32_t spotsSeen = 0;
 
     // Do its goals have to be near? Not once it has asked to go.
@@ -120,7 +121,7 @@ public:
         Change(guid, [&](Mark& mark) { mark.lastGoal = kind + ":" + how; });
     }
 
-    // Gives back the spot it holds and takes another (PickSpot). SpotStart or SpotFailed must follow.
+    // Gives back the spot it holds and takes another (PickSpot). SpotStart, SpotFailed or SpotNoPath must follow.
     bool TakeSpot(uint32_t guid, uint32_t roll, Spot& out)
     {
         bool taken = false;
@@ -165,6 +166,16 @@ public:
         Change(guid, [spotId](Mark& mark)
         {
             mark.failedSpots.insert(spotId);
+            mark.spot = Spot();
+        });
+    }
+    // No path there. That is often the place the bot stands at, not the spot: it is given up the second time only.
+    void SpotNoPath(uint32_t guid, uint32_t spotId)
+    {
+        Change(guid, [spotId](Mark& mark)
+        {
+            if (!mark.nopathSpots.insert(spotId).second)
+                mark.failedSpots.insert(spotId);
             mark.spot = Spot();
         });
     }

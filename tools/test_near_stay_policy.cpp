@@ -213,6 +213,13 @@ int main()
         // Taking the same water again gives no new 5 minutes; other water does.
         CHECKF(!work.See(P::None, 0.0f, 0.0f) && !work.See(P::Work, 1.0f, 2.0f) && work.See(P::Work, 2.0f, 2.0f), "per place");
 
+        // At a city spot it is always busy, on the way there only while it gets nearer.
+        Look spot(at);
+        CHECKF(spot.See(P::Travel, 1.0f, 60.0f, "spot") && !spot.See(P::Travel, 1.0f, 60.0f, "spot"), "stuck on the way");
+        for (int i = 0; i < 100; ++i)
+            CHECKF(spot.See(P::There, 1.0f, 1.0f, "spot"), "at the spot");
+        CHECKF(spot.clock.worked && spot.See(P::Travel, 2.0f, 60.0f, "spot"), "and on to the next");
+
         // Waiting never counts, and the walk is measured from where it began.
         Look ready(at);
         for (int i = 0; i < 18; ++i)
@@ -368,6 +375,18 @@ int main()
     CHECKF(stays.TakeSpot(20, 0, spot) && spot.id == 5, "neither the last nor the failed one");
     stays.SpotFailed(20, 5);
     CHECKF(!stays.TakeSpot(20, 0, spot), "none left");
+    CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 1, "one to walk to");
+    stays.SpotNoPath(23, 1);
+    CHECKF(stays.Find(23, got) && got.spot.id == 0 && got.failedSpots.empty(), "no path from here: given back, not given up");
+    CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 1, "tried again");
+    stays.SpotNoPath(23, 1);
+    CHECKF(stays.Find(23, got) && got.spot.id == 0 && got.failedSpots.count(1) && got.failedSpots.size() == 1, "twice: given up");
+    CHECKF(stays.TakeSpot(23, 0, spot) && spot.id != 1, "another");
+    stays.SpotNoPath(23, spot.id);
+    CHECKF(stays.Find(23, got) && got.failedSpots.size() == 1, "each spot has its own two");
+    got.failedSpots.clear();
+    got.nopathSpots.clear();
+    stays.Set(23, got);
     CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 1, "the place it left is free");
     stays.NoteGoal(21, 0, 100.0f, 200.0f);
     CHECKF(stays.Find(21, got) && got.spot.id == 0, "a goal gives the spot back");

@@ -196,8 +196,9 @@ inline uint32_t SinceMs(uint32_t thenMs, uint32_t nowMs)
     return ms > 0x7fffffffu ? 0 : ms;
 }
 
-// What the director sees of the bot's travel target. Travel: on its way. Work: there. Other: it has one and waits.
-enum class GoalPhase { None, Travel, Work, Other };
+// What the director sees of the bot's travel target. Travel: on its way. Work: there. There: at a city spot.
+// Other: it has one and waits.
+enum class GoalPhase { None, Travel, Work, There, Other };
 struct GoalSeen
 {
     GoalPhase phase = GoalPhase::None;
@@ -250,6 +251,8 @@ inline bool GoalBusy(GoalClock& clock, GoalSeen const& seen, uint32_t nowMs)
         clock.worked = true;
         return SinceMs(clock.workMs, nowMs) < kWorkMs;
     }
+    if (seen.phase == GoalPhase::There) // for as long as the spot is its own (SpotMs)
+        return clock.worked = true;
     if (seen.phase != GoalPhase::Travel)
         return false;
     if (!clock.travelled)

@@ -5627,6 +5627,27 @@ NearStay::GoalSeen NearStaySeen(::Player* bot, ai::TravelTarget* target)
         seen.phase = NearStay::GoalPhase::Work;
     return seen;
 }
+// The same for a bot that holds a spot of the city routine.
+NearStay::GoalSeen NearStaySeenSpot(::Player* bot, NearStay::Mark const& mark)
+{
+    NearStay::GoalSeen seen;
+    seen.phase = NearStay::GoalPhase::Other;
+    seen.map = mark.spot.map;
+    seen.x = mark.standX;
+    seen.y = mark.standY;
+    seen.kind = "spot";
+    seen.status = "travel";
+    if (seen.map != bot->GetMapId())
+        return seen;
+    seen.leftYd = bot->GetDistance3dToCenter(mark.standX, mark.standY, mark.standZ);
+    seen.phase = NearStay::GoalPhase::Travel;
+    if (mark.atSpot || seen.leftYd <= NearStay::kSpotNearYd)
+    {
+        seen.phase = NearStay::GoalPhase::There;
+        seen.status = "there";
+    }
+    return seen;
+}
 } // namespace
 
 // LivingNearStay: a bot has arrived at the player (or test anchor) at x, y. Until the stay ends its goals are near there.
@@ -5698,10 +5719,10 @@ void BotManager::NearStayTick(uint32_t nowMs)
                 bot->GetDistance3dToCenter(mark.standX, mark.standY, mark.standZ) <= NearStay::kSpotNearYd &&
                 stays.AtSpot(guidLow, mark.spot.id))
                 sServerFacade.SetFacingTo(bot, bot->GetAngle(mark.spot.x, mark.spot.y));
-            // Getting nearer to a goal or at one, dead, fighting, at the auctioneer or at a city spot is not idle.
-            bool const busy = bot->IsAlive() && stays.LookAtGoal(guidLow, NearStaySeen(bot, DirectorTravelTarget(ai)), nowMs);
-            if (busy || !bot->IsAlive() || bot->IsInCombat() || bound.trading ||
-                NearStay::OnSpot(mark.spot.id, mark.spotUntilMs, nowMs))
+            // Getting nearer to a goal or a city spot, at one, dead, fighting or at the auctioneer is not idle.
+            bool const busy = bot->IsAlive() && stays.LookAtGoal(guidLow, NearStay::OnSpot(mark.spot.id, mark.spotUntilMs, nowMs) ?
+                NearStaySeenSpot(bot, mark) : NearStaySeen(bot, DirectorTravelTarget(ai)), nowMs);
+            if (busy || !bot->IsAlive() || bot->IsInCombat() || bound.trading)
                 stays.SawGoal(guidLow, nowMs);
             else
             {
