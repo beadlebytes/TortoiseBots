@@ -3,6 +3,7 @@
 #include "NearStayPolicy.h"
 
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <set>
 #include <string>
@@ -35,6 +36,17 @@ struct Mark
     float farYd = 0.0f;           // the furthest of them from the centre
     End asked = End::None;        // what the bot must go away for; the director ends the stay at its next check
     std::set<std::string> blocks; // the kinds of goal the stay blocked ("no travel purpose until::" keys)
+
+    // The city routine.
+    std::shared_ptr<std::vector<Spot> const> spots; // those in reach of the centre
+    Spot spot;                      // the one it holds, id 0 for none
+    float standX = 0.0f, standY = 0.0f, standZ = 0.0f; // where it stands there
+    float leftYd = 0.0f;            // the way left when its last leg began
+    uint32_t spotUntilMs = 0;
+    bool atSpot = false;
+    uint32_t lastSpot = 0;          // the last one it set out for
+    std::set<uint32_t> failedSpots; // no way there, not tried again
+    uint32_t spotsSeen = 0;
 
     // Do its goals have to be near? Not once it has asked to go.
     bool Limits() const { return asked == End::None; }
@@ -82,6 +94,7 @@ public:
         {
             ++mark.goals;
             mark.farYd = std::max(mark.farYd, Yd(mark.centre, map, x, y));
+            mark.spot = Spot(); // a goal wins; the spot is free for another
         });
     }
     void NoteBlock(uint32_t guid, std::string const& key)
@@ -106,6 +119,55 @@ public:
         Change(guid, [&](Mark& mark) { mark.lastGoal = kind + ":" + how; });
     }
 
+    // Gives back the spot it holds and takes another (PickSpot). SpotStart or SpotFailed must follow.
+    bool TakeSpot(uint32_t guid, uint32_t roll, Spot& out)
+    {
+        bool taken = false;
+        Change(guid, [&](Mark& mark)
+        {
+            mark.spot = Spot();
+            if (!mark.spots)
+                return;
+            std::unordered_map<uint32_t, uint32_t> held;
+            for (auto const& [other, theirs] : m_marks)
+                if (theirs.spot.id)
+                    ++held[theirs.spot.id];
+            Spot const* const pick = PickSpot(*mark.spots, mark.lastSpot, mark.failedSpots, held, roll);
+            if (!pick)
+                return;
+            out = mark.spot = *pick;
+            mark.spotUntilMs = 0;
+            mark.atSpot = false;
+            taken = true;
+        });
+        return taken;
+    }
+    // It set out for the spot it took, to stand at x, y, z.
+    void SpotStart(uint32_t guid, float x, float y, float z, float leftYd, uint32_t untilMs)
+    {
+        Change(guid, [=](Mark& mark)
+        {
+            mark.lastSpot = mark.spot.id;
+            mark.standX = x;
+            mark.standY = y;
+            mark.standZ = z;
+            mark.leftYd = leftYd;
+            mark.spotUntilMs = untilMs;
+        });
+    }
+    void SpotLeg(uint32_t guid, float leftYd)
+    {
+        Change(guid, [leftYd](Mark& mark) { mark.leftYd = leftYd; });
+    }
+    void SpotFailed(uint32_t guid, uint32_t spotId)
+    {
+        Change(guid, [spotId](Mark& mark)
+        {
+            mark.failedSpots.insert(spotId);
+            mark.spot = Spot();
+        });
+    }
+
     // --- the director, world thread ---
     void Set(uint32_t guid, Mark const& mark)
     {
@@ -125,6 +187,19 @@ public:
     void SawGoal(uint32_t guid, uint32_t nowMs)
     {
         Change(guid, [nowMs](Mark& mark) { mark.lastGoalMs = nowMs; });
+    }
+    // It stands at the spot. false: it holds another by now.
+    bool AtSpot(uint32_t guid, uint32_t spotId)
+    {
+        bool there = false;
+        Change(guid, [&](Mark& mark)
+        {
+            if (mark.spot.id != spotId || mark.atSpot)
+                return;
+            mark.atSpot = there = true;
+            ++mark.spotsSeen;
+        });
+        return there;
     }
     // Takes the mark away and hands it over as it was at that moment.
     bool Take(uint32_t guid, Mark& out)

@@ -7,8 +7,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <set>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
+#include <vector>
 
 // AiPlayerbot.LivingNearStay: a bot that arrived near a player keeps its own goals near the spot it was sent to, for
 // 10-20 minutes. Without it 15% of the woken bots picked a goal a zone away and were parked again within 5 minutes.
@@ -23,6 +26,10 @@ constexpr uint32_t kIdleMs = 90 * 1000;  // without a goal and without work
 constexpr float kMovedYd = 400.0f;       // no viewer this close to the centre: the player went on
 constexpr float kAwayYd = 400.0f;        // the bot itself this far from the centre: something sent it away
 constexpr uint32_t kBlockSec = 60;       // a kind of goal the stay emptied is tried again after this
+constexpr uint32_t kSpotMinMs = 2 * 60 * 1000, kSpotMaxMs = 4 * 60 * 1000; // at one city spot, the walk there not counted
+constexpr uint32_t kSpotBots = 3;        // bots on a stay at one spot
+constexpr float kSpotNearYd = 5.0f;      // this close to where it was going to stand: it is there
+constexpr float kLegYd = 200.0f;         // a longer way goes in legs: one walk order does not reach further
 
 // Where the player stood when the bot arrived. It does not follow the player.
 struct Centre
@@ -117,6 +124,54 @@ inline uint32_t StayMs(uint32_t minMin, uint32_t maxMin, float roll)
     return lo + static_cast<uint32_t>((hi - lo) * static_cast<double>(std::min(1.0f, std::max(0.0f, roll))));
 }
 
+// The city routine: in a capital, a bot on a stay that finds no goal walks to a service NPC or a mailbox near the centre,
+// stands there for a while and takes the next. Without it the bot stood still and the stay ended as idle.
+struct Spot
+{
+    uint32_t id = 0; // its place in the list of all spots, from 1; 0: no spot
+    uint32_t entry = 0;
+    char const* kind = "";
+    uint32_t map = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f, o = 0.0f;
+};
+inline std::vector<Spot> SpotsNear(std::vector<Spot> const& all, Centre const& centre, float radiusYd)
+{
+    std::vector<Spot> found;
+    for (Spot const& spot : all)
+        if (Allowed(centre, radiusYd, spot.map, spot.x, spot.y))
+            found.push_back(spot);
+    return found;
+}
+// A random one, null for none: not the last one, not one the bot could not walk to, not one kSpotBots others hold.
+inline Spot const* PickSpot(std::vector<Spot> const& spots, uint32_t last, std::set<uint32_t> const& failed,
+    std::unordered_map<uint32_t, uint32_t> const& held, uint32_t roll)
+{
+    std::vector<Spot const*> open;
+    for (Spot const& spot : spots)
+    {
+        auto const it = held.find(spot.id);
+        if (spot.id != last && !failed.count(spot.id) && (it == held.end() || it->second < kSpotBots))
+            open.push_back(&spot);
+    }
+    return open.empty() ? nullptr : open[roll % open.size()];
+}
+// How long a spot is the bot's: the walk (7 yd a second) and 2 to 4 minutes there. roll: 0 to 1.
+inline uint32_t SpotMs(float walkYd, float roll)
+{
+    return static_cast<uint32_t>(walkYd / 7.0f * 1000.0f) + kSpotMinMs +
+        static_cast<uint32_t>((kSpotMaxMs - kSpotMinMs) * std::min(1.0f, std::max(0.0f, roll)));
+}
+// On its way to a spot or there: busy, like a bot with a goal.
+inline bool OnSpot(uint32_t spotId, uint32_t untilMs, uint32_t nowMs)
+{
+    return spotId != 0 && untilMs - nowMs - 1 < 0x7fffffffu;
+}
+// Is the next leg any nearer than the last one was? Both: the way left when the leg began.
+inline bool LegProgress(float beforeYd, float nowYd) { return beforeYd - nowYd >= 5.0f; }
+
+// Fishing goes to the water at the edge of the city, so a bot on a stay does not fish in a capital.
+inline bool MayFish(bool marked, bool inCapital) { return !marked || !inCapital; }
+
 // The bot_events.csv rows that mean the bot got something done. It loots, sells, trains or hands in without a travel goal,
 // so without them a busy bot counted as idle (end=idle for 60 of 113 stays, 2026-12-22).
 inline bool IsWork(std::string const& event)
@@ -209,6 +264,8 @@ struct EndDetail
     std::string work;       // the last IsWork event, "" for none
     uint32_t workMs = 0;    // how long ago
     std::string goal;       // the last search: "<kind>:picked", ":empty" or ":failed", "" for none
+    uint32_t spots = 0;     // city spots it stood at
+    uint32_t spotFails = 0; // ... and could not walk to
     char const* lease = ""; // BotActivityName, for End::Run
 };
 inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End end, EndDetail const& d)
@@ -219,6 +276,7 @@ inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End e
     std::string line = buf;
     line += " lastWork=" + (d.work.empty() ? std::string("-") : d.work + ":" + std::to_string(d.workMs / 1000));
     line += " lastGoal=" + Word(d.goal);
+    line += " spots=" + std::to_string(d.spots) + " spotFails=" + std::to_string(d.spotFails);
     if (end == End::Run)
         line += std::string(" lease=") + d.lease;
     return line;

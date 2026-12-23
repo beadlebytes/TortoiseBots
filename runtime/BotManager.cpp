@@ -961,6 +961,46 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
     return s_nearStay;
 }
 
+// The places the city routine goes to: the NPCs and mailboxes a player uses in a city, from the loaded world data. Listed once,
+// when the first stay begins. Not one that walks a route or belongs to an event: it may not be there.
+std::vector<NearStay::Spot> const& NearStaySpots()
+{
+    static std::vector<NearStay::Spot> s_nearStaySpots; // T4: world-thread
+    static bool s_nearStaySpotsListed = false;          // T4: world-thread
+    if (s_nearStaySpotsListed)
+        return s_nearStaySpots;
+    s_nearStaySpotsListed = true;
+    uint32_t const startMs = WorldTimer::getMSTime();
+    auto const add = [](uint32_t entry, char const* kind, ai::WorldPosition const& pos)
+    {
+        if (pos.isValid() && pos.isOverworld())
+            s_nearStaySpots.push_back({static_cast<uint32_t>(s_nearStaySpots.size()) + 1, entry, kind, pos.getMapId(),
+                pos.getX(), pos.getY(), pos.getZ(), pos.getO()});
+    };
+    static std::pair<uint32_t, char const*> const kinds[] = {{UNIT_NPC_FLAG_AUCTIONEER, "auctioneer"},
+        {UNIT_NPC_FLAG_BANKER, "banker"}, {UNIT_NPC_FLAG_INNKEEPER, "innkeeper"}, {UNIT_NPC_FLAG_TRAINER, "trainer"},
+        {UNIT_NPC_FLAG_QUESTGIVER, "quest"}};
+    for (auto const* spawn : ai::WorldPosition().GetCreaturesNear())
+    {
+        CreatureInfo const* const info = spawn ? sObjectMgr.GetCreatureTemplate(spawn->second.creature_id[0]) : nullptr;
+        if (!info || (info->flags_extra & CREATURE_FLAG_EXTRA_INVISIBLE) || spawn->second.movement_type == WAYPOINT_MOTION_TYPE)
+            continue;
+        auto const kind = std::find_if(std::begin(kinds), std::end(kinds),
+            [info](auto const& row) { return (info->npc_flags & row.first) != 0; });
+        if (kind != std::end(kinds) && !ai::GuidPosition(spawn).GetGameEventId())
+            add(info->entry, kind->second, ai::WorldPosition(spawn));
+    }
+    for (auto const* spawn : ai::WorldPosition().GetGameObjectsNear())
+    {
+        GameObjectInfo const* const info = spawn ? sObjectMgr.GetGameObjectInfo(spawn->second.id) : nullptr;
+        if (info && info->type == GAMEOBJECT_TYPE_MAILBOX && !ai::GuidPosition(spawn).GetGameEventId())
+            add(spawn->second.id, "mailbox", ai::WorldPosition(spawn));
+    }
+    TB_LOG_BASIC("TortoiseBots: near stay lists %u service spots, %u ms", static_cast<uint32_t>(s_nearStaySpots.size()),
+        WorldTimer::getMSTimeDiff(startMs, WorldTimer::getMSTime()));
+    return s_nearStaySpots;
+}
+
 // AiPlayerbot.LivingFarRepark (default 0; needs LivingFarLod 1), read again every 10 s. Nothing to undo at 0: a bot it
 // parked is parked like any other.
 bool FarReparkOn(uint32_t nowMs)
@@ -5537,6 +5577,8 @@ void EndNearStay(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai, NearStay::End
     detail.work = mark.lastWork;
     detail.workMs = NearStay::SinceMs(mark.lastWorkMs, nowMs);
     detail.goal = mark.lastGoal;
+    detail.spots = mark.spotsSeen;
+    detail.spotFails = static_cast<uint32_t>(mark.failedSpots.size());
     detail.lease = BotActivityName(BotActivityLeaseManager::Instance().GetActivity(guidLow));
     TB_LOG_BASIC("TortoiseBots: %s", NearStay::EndLine(mark.name.c_str(), bot ? bot->GetLevel() : 0,
         bot ? bot->GetCachedZoneId() : 0, why, detail).c_str());
@@ -5581,6 +5623,8 @@ void BotManager::MarkNearStay(uint32_t guidLow, uint32_t map, float x, float y, 
     mark.radiusYd = conf.yd;
     mark.startMs = mark.lastGoalMs = mark.lastWorkMs = nowMs;
     mark.stayMs = NearStay::StayMs(conf.minMin, conf.maxMin, rand_norm_f());
+    mark.spots = std::make_shared<std::vector<NearStay::Spot> const>(
+        NearStay::SpotsNear(NearStaySpots(), mark.centre, mark.radiusYd));
     stays.Set(guidLow, mark);
 }
 
@@ -5617,8 +5661,13 @@ void BotManager::NearStayTick(uint32_t nowMs)
             if (bound.order && facts.asked == NearStay::End::None)
                 facts.asked = NearStay::End::Order;
             ai::TravelTarget* const target = DirectorTravelTarget(ai);
-            // Dead, fighting or at the auctioneer is not idle.
+            if (mark.spot.id && !mark.atSpot && facts.sameMap && bot->IsAlive() && !bot->IsInCombat() && !bot->IsMoving() &&
+                bot->GetDistance3dToCenter(mark.standX, mark.standY, mark.standZ) <= NearStay::kSpotNearYd &&
+                stays.AtSpot(guidLow, mark.spot.id))
+                sServerFacade.SetFacingTo(bot, bot->GetAngle(mark.spot.x, mark.spot.y));
+            // Dead, fighting, at the auctioneer or at a city spot is not idle.
             if (!bot->IsAlive() || bot->IsInCombat() || bound.trading ||
+                NearStay::OnSpot(mark.spot.id, mark.spotUntilMs, nowMs) ||
                 (target && target->IsActive() && target->GetTravelState() != ai::TravelState::TRAVEL_STATE_IDLE))
                 stays.SawGoal(guidLow, nowMs);
             else

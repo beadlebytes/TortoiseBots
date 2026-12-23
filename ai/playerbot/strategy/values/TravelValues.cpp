@@ -306,6 +306,9 @@ bool NeedTravelPurposeValue::Calculate()
     case TravelDestinationPurpose::GatherFishing:
         if (!AI_VALUE2(bool, "has strategy", "tfish"))
             return false;
+        if (TortoiseBots::NearStay::Service::Instance().Has(bot->GetGUIDLow()) &&
+            !TortoiseBots::NearStay::MayFish(true, ai->IsInCapitalCity()))
+            return false;
     case TravelDestinationPurpose::GatherMining:
     case TravelDestinationPurpose::GatherHerbalism:
         skill = gatheringSkills.at(purpose);

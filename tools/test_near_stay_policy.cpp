@@ -127,14 +127,40 @@ int main()
     detail.goals = 3;
     detail.farYd = 212.4f;
     CHECKF(N::EndLine("Bob", 12, 40, N::End::Idle, detail) ==
-        "near stay end bot=Bob level=12 zone=40 end=idle sec=95 goals=3 farYd=212 lastWork=- lastGoal=-", "end line");
+        "near stay end bot=Bob level=12 zone=40 end=idle sec=95 goals=3 farYd=212 lastWork=- lastGoal=- spots=0 spotFails=0", "end line");
     detail.farYd = FLT_MAX;
     detail.work = "SellAction";
     detail.workMs = 41900;
     detail.goal = "trainer class:empty";
     detail.lease = "dungeon";
+    detail.spots = 4;
+    detail.spotFails = 1;
     CHECKF(N::EndLine("Bob", 12, 40, N::End::Run, detail) == "near stay end bot=Bob level=12 zone=40 end=run sec=95 goals=3 "
-        "farYd=-1 lastWork=SellAction:41 lastGoal=trainer_class:empty lease=dungeon", "all of it");
+        "farYd=-1 lastWork=SellAction:41 lastGoal=trainer_class:empty spots=4 spotFails=1 lease=dungeon", "all of it");
+
+    // The city routine.
+    std::vector<N::Spot> const listed = {{1, 100, "auctioneer", 0, 110.0f, 200.0f}, {2, 101, "banker", 0, 100.0f, 300.0f},
+        {3, 102, "mailbox", 0, 900.0f, 200.0f}, {4, 103, "innkeeper", 1, 100.0f, 200.0f}, {5, 104, "quest", 0, 0.0f, 200.0f}};
+    std::vector<N::Spot> const inReach = N::SpotsNear(listed, centre, 250.0f);
+    CHECKF(inReach.size() == 3 && inReach[0].id == 1 && inReach[1].id == 2 && inReach[2].id == 5, "spots in reach, on this map");
+    for (uint32_t roll = 0; roll < 60; ++roll)
+    {
+        N::Spot const* pick = N::PickSpot(inReach, 1, {}, {}, roll);
+        CHECKF(pick && pick->id != 1, "never the last");
+        pick = N::PickSpot(inReach, 0, {2}, {}, roll);
+        CHECKF(pick && pick->id != 2, "never a failed one");
+        pick = N::PickSpot(inReach, 0, {}, {{5, N::kSpotBots}, {1, N::kSpotBots - 1}}, roll);
+        CHECKF(pick && pick->id != 5, "never a fourth bot");
+        CHECKF(!N::PickSpot(inReach, 1, {2}, {{5, N::kSpotBots}}, roll) && !N::PickSpot({}, 0, {}, {}, roll), "none left");
+    }
+    CHECKF(N::PickSpot(inReach, 0, {}, {}, 0)->id == 1 && N::PickSpot(inReach, 0, {}, {}, 1)->id == 2 &&
+        N::PickSpot(inReach, 0, {}, {}, 2)->id == 5 && N::PickSpot(inReach, 0, {}, {{1, 2}}, 0)->id == 1, "any of them, a third bot too");
+    CHECKF(N::SpotMs(0.0f, 0.0f) == 120000 && N::SpotMs(0.0f, 1.0f) == 240000 && N::SpotMs(70.0f, 0.0f) == 130000, "spot time");
+    CHECKF(N::OnSpot(1, 1000, 999) && !N::OnSpot(1, 1000, 1000) && !N::OnSpot(1, 1000, 1001) && !N::OnSpot(0, 1000, 1) &&
+        !N::OnSpot(1, 0, 5000) && N::OnSpot(1, 50, 0xffffff00u), "on a spot until its time is over");
+    CHECKF(N::LegProgress(300.0f, 100.0f) && !N::LegProgress(300.0f, 297.0f) && !N::LegProgress(300.0f, 320.0f), "a leg gets nearer");
+    CHECKF(N::MayFish(false, true) && N::MayFish(false, false) && N::MayFish(true, false) && !N::MayFish(true, true),
+        "no fishing on a stay in a capital; without a stay as before");
 
     // The store.
     N::Service& stays = N::Service::Instance();
@@ -143,6 +169,10 @@ int main()
     stays.NoteGoal(7, 0, 0.0f, 0.0f);
     stays.NoteEvent(7, "LootMoney", 5);
     stays.NoteSearch(7, "quest", "empty");
+    N::Spot spot;
+    CHECKF(!stays.TakeSpot(7, 0, spot) && !stays.AtSpot(7, 0), "no spot without a mark");
+    stays.SpotStart(7, 0.0f, 0.0f, 0.0f, 1.0f, 1);
+    stays.SpotFailed(7, 1);
     CHECKF(!stays.Size() && !stays.Has(7), "a note on no mark makes none");
     mark.name = "Bob";
     mark.centre = centre;
@@ -168,6 +198,39 @@ int main()
     CHECKF(stays.Snapshot().size() == 1 && stays.Size() == 1, "one mark");
     CHECKF(stays.Take(7, got) && got.goals == 2 && got.farYd == 50.0f && got.blocks.size() == 1 && got.lastGoalMs == 42 &&
         got.name == "Bob" && !stays.Size(), "taken whole");
+
+    // The store's spots.
+    N::Mark city;
+    city.centre = centre;
+    city.radiusYd = 250.0f;
+    stays.Set(20, city);
+    CHECKF(!stays.TakeSpot(20, 0, spot), "a mark with no list has no spot");
+    stays.Take(20, got);
+    city.spots = std::make_shared<std::vector<N::Spot> const>(inReach);
+    for (uint32_t guid = 20; guid < 24; ++guid)
+        stays.Set(guid, city);
+    for (uint32_t guid = 20; guid < 23; ++guid)
+        CHECKF(stays.TakeSpot(guid, 0, spot) && spot.id == 1, "three at one spot");
+    CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 2, "the fourth goes elsewhere");
+    stays.SpotStart(20, 1.0f, 2.0f, 3.0f, 60.0f, 5000);
+    CHECKF(stays.Find(20, got) && got.lastSpot == 1 && got.standY == 2.0f && got.leftYd == 60.0f && got.spotUntilMs == 5000 &&
+        !got.atSpot, "set out");
+    stays.SpotLeg(20, 30.0f);
+    CHECKF(!stays.AtSpot(20, 2) && stays.AtSpot(20, 1) && !stays.AtSpot(20, 1), "there, once");
+    CHECKF(stays.Find(20, got) && got.leftYd == 30.0f && got.atSpot && got.spotsSeen == 1, "seen one");
+    CHECKF(stays.TakeSpot(20, 0, spot) && spot.id == 2 && stays.Find(20, got) && !got.atSpot && got.spotUntilMs == 0,
+        "the next is not the last one");
+    stays.SpotFailed(20, 2);
+    CHECKF(stays.Find(20, got) && got.spot.id == 0 && got.failedSpots.count(2) && got.lastSpot == 1, "failed: given back");
+    CHECKF(stays.TakeSpot(20, 0, spot) && spot.id == 5, "neither the last nor the failed one");
+    stays.SpotFailed(20, 5);
+    CHECKF(!stays.TakeSpot(20, 0, spot), "none left");
+    CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 1, "the place it left is free");
+    stays.NoteGoal(21, 0, 100.0f, 200.0f);
+    CHECKF(stays.Find(21, got) && got.spot.id == 0, "a goal gives the spot back");
+    for (uint32_t guid = 20; guid < 24; ++guid)
+        stays.Take(guid, got);
+    CHECKF(!stays.Size(), "all gone");
 
     std::printf(g_fail ? "test_near_stay_policy: FAILED %d\n" : "test_near_stay_policy: passed\n", g_fail);
     return g_fail ? 1 : 0;

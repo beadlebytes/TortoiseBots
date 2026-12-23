@@ -388,6 +388,88 @@ inline void LogTravelSearchEmpty(PlayerbotAI* ai, Player* bot, std::string const
     sPlayerbotAIConfig.logEvent(ai, "TravelSearchEmpty", GetTravelPurposeName(parkKey), detail);
 }
 
+// One leg of the way to a spot of the city routine. leftYd: the whole way from here. false: no way there on foot.
+static bool WalkSpotLeg(Player* bot, WorldPosition const& botPos, WorldPosition const& stand, float& leftYd)
+{
+    std::vector<WorldPosition> const path = botPos.GetPathTo(stand, bot);
+    if (path.size() < 2 || !stand.isPathTo(path, 3.0f))
+        return false;
+    leftYd = botPos.GetPathLength(path);
+    size_t end = 1;
+    for (float yd = path[0].distance(path[1]); end + 1 < path.size(); ++end)
+    {
+        yd += path[end].distance(path[end + 1]);
+        if (yd > TortoiseBots::NearStay::kLegYd)
+            break;
+    }
+    return MovementAction::LaunchLandWalk(bot, path[end]);
+}
+
+// The city routine of a near stay (runtime/NearStayPolicy.h). true: the bot is at a spot or walks to one.
+static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition const& botPos)
+{
+    namespace N = TortoiseBots::NearStay;
+    N::Service& stays = N::Service::Instance();
+    uint32 const guid = bot->GetGUIDLow();
+    N::Mark stay;
+    if (!stays.FindLimit(guid, stay) || !stay.spots || stay.spots->empty() || !ai->IsInCapitalCity())
+        return false;
+
+    auto const failed = [&](N::Spot const& spot, char const* why)
+    {
+        stays.SpotFailed(guid, spot.id);
+        sPlayerbotAIConfig.logEvent(ai, "NearStaySpotFailed", std::string(spot.kind) + ":" + std::to_string(spot.entry), why);
+    };
+    uint32 const nowMs = WorldTimer::getMSTime();
+    float leftYd = 0.0f;
+    if (N::OnSpot(stay.spot.id, stay.spotUntilMs, nowMs))
+    {
+        WorldPosition const stand(stay.spot.map, stay.standX, stay.standY, stay.standZ);
+        if (stay.atSpot || botPos.distance(stand) <= N::kSpotNearYd)
+            return true;
+        if (WalkSpotLeg(bot, botPos, stand, leftYd) && N::LegProgress(stay.leftYd, leftYd))
+        {
+            stays.SpotLeg(guid, leftYd);
+            return true;
+        }
+        failed(stay.spot, "stuck");
+    }
+
+    N::Spot spot;
+    for (int tries = 0; tries < 3 && stays.TakeSpot(guid, urand(0, 0xffff), spot); ++tries)
+    {
+        // In front of it, 3 to 8 yd off, in sight.
+        WorldPosition const service(spot.map, spot.x, spot.y, spot.z);
+        WorldPosition stand;
+        bool found = false;
+        for (int point = 0; point < 4 && !found; ++point)
+        {
+            float const angle = spot.o + (rand_norm_f() - 0.5f) * M_PI_F / 2;
+            float const reach = 4.0f + rand_norm_f() * 3.0f;
+            stand = WorldPosition(spot.map, spot.x + cos(angle) * reach, spot.y + sin(angle) * reach, spot.z);
+            if (!stand.ClosestCorrectPoint(3.0f, 5.0f, bot->GetInstanceId()) || stand.isInWater())
+                continue;
+            float const yd = stand.distance(service);
+            found = yd >= 3.0f && yd <= 8.0f && stand.IsInLineOfSight(service, 2.0f) && !stand.IsGuardedHostileTownFor(bot);
+        }
+        if (!found)
+        {
+            failed(spot, "nopoint");
+            continue;
+        }
+        if (!WalkSpotLeg(bot, botPos, stand, leftYd))
+        {
+            failed(spot, "nopath");
+            continue;
+        }
+        stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd, nowMs + N::SpotMs(leftYd, rand_norm_f()));
+        sPlayerbotAIConfig.logEvent(ai, "NearStaySpot", std::string(spot.kind) + ":" + std::to_string(spot.entry),
+            std::to_string((int32)leftYd));
+        return true;
+    }
+    return false;
+}
+
 // A masterless pool bot whose every search came back empty stood where it was
 // until a search finally succeeded: 28 of 139 bots standing 90%+ of a 5-min
 // window had nothing but empty searches (live 2026-10-09). mod-playerbots'
@@ -410,6 +492,8 @@ static void WanderOnEmptyPick(PlayerbotAI* ai, Player* bot)
         return;
 
     SET_AI_VALUE2(time_t, "manual time", "empty pick wander at", time(0));
+    if (NearStayCityRoutine(ai, bot, botPos))
+        return;
     for (int attempt = 0; attempt < 4; ++attempt)
     {
         float const angle = rand_norm_f() * 2 * M_PI_F;
