@@ -600,17 +600,25 @@ Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near
 
 A bot the director sent to a player (or the test anchor) gets a stay when it arrives. For `LivingNearStayMin` to `LivingNearStayMax` minutes its own goals must lie within `LivingNearStayYd` of where the player stood at that moment. A bot in a group, in an instance, on a dungeon run, with an owner or with a guild order gets none. Arriving at the same place again does not start the time over. A kind of goal that was not found because of the stay is tried again after one minute and does not count as an empty grind search. The exception is a quest search by a bot that carries a finished quest: it keeps its normal ten minutes, or until the stay ends.
 
-When it ends: `TortoiseBots: near stay end bot=<name> level=<n> zone=<id> end=<why> sec=<n> goals=<n> farYd=<n>`. `goals` is the number of goals it took, `farYd` the furthest of them from the centre; -1 is one on another map. `level` and `zone` are 0 for a bot that is offline.
+When it ends: `TortoiseBots: near stay end bot=<name> level=<n> zone=<id> end=<why> sec=<n> goals=<n> farYd=<n> lastWork=<event>:<sec> lastGoal=<kind>:<result>`. `goals` is the number of goals it took, `farYd` the furthest of them from the centre; -1 is one on another map. `lastWork` is the last `bot_events.csv` event that counts as work and how many seconds before the end it was. `lastGoal` is the last search: `picked`, `empty` or `failed` (it could not walk there). `-` is none. `end=run` adds `lease=<name>`. `level` and `zone` are 0 for a bot that is offline.
+
+Work is looting, money, XP, gathering, selling, buying, repairing, mail, auctions, a quest taken, moved on or handed in, a trainer, crafting, new gear and nearby errands. It counts with or without `bot_events.csv` in `AiPlayerbot.AllowedLogFiles`. During a stay the bot does not leave the zone for want of goals, because it outgrew it or because it has no business in a city. The two minutes without a goal start over when the stay ends. It also does not join a battleground of bots only, does not queue for one by itself, and is not lifted to an auctioneer.
 
 | `end` | Meaning |
 |---|---|
 | `time` | the stay was over |
-| `idle` | no goal for 90 s (dead or fighting does not count as idle) |
+| `idle` | no goal and no work for 90 s (dead, fighting or selling at the auctioneer does not count as idle) |
 | `moved` | no player or test anchor within 400 yd of the centre, or the bot arrived at another player |
 | `order` | a guild order or a guild meeting |
 | `need` | full bags or broken gear and no vendor near |
-| `outgrown` | the bot has outgrown the zone |
-| `group` | joined a group, a run, an instance or a battleground, or got an owner |
+| `group` | joined a group |
+| `invite` | was invited to one |
+| `battleground` | in a battleground or its queue (a real player's) |
+| `lft` | queued by the dungeon finder |
+| `instance` | in an instance |
+| `owner` | got an owner: hired, or a player's own bot |
+| `run` | taken for a dungeon run; `lease` says by what |
+| `away` | the bot itself was more than 400 yd from the centre: a hearthstone, a rescue or a summons |
 | `parked` | went on paper (`LivingFarLod`) |
 | `gone` | offline, between maps or on another map |
 | `off` | the switch went back to 0 |

@@ -32,6 +32,8 @@ namespace ai
     // world tick. Shared by the request, choose and move travel actions; see
     // TravelInstancePolicy.h for the pure decision.
     bool TravelBlockedInsideInstance(PlayerbotAI* ai);
+    // LivingNearStay: how a bot's last search went ("picked", "empty", "failed"), for the end line of its stay.
+    void NoteNearStaySearch(Player* bot, std::string const& purpose, char const* how);
 
     // Decide-once flight plan (#426): evaluates fly-or-walk for a freshly
     // set travel target and stores the verdict on manual values. Defined in

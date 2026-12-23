@@ -5530,14 +5530,26 @@ void EndNearStay(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai, NearStay::End
     NearStay::Mark mark;
     if (!NearStay::Service::Instance().Take(guidLow, mark))
         return;
+    NearStay::EndDetail detail;
+    detail.ms = WorldTimer::getMSTimeDiff(mark.startMs, nowMs);
+    detail.goals = mark.goals;
+    detail.farYd = mark.farYd;
+    detail.work = mark.lastWork;
+    detail.workMs = NearStay::SinceMs(mark.lastWorkMs, nowMs);
+    detail.goal = mark.lastGoal;
+    detail.lease = BotActivityName(BotActivityLeaseManager::Instance().GetActivity(guidLow));
     TB_LOG_BASIC("TortoiseBots: %s", NearStay::EndLine(mark.name.c_str(), bot ? bot->GetLevel() : 0,
-        bot ? bot->GetCachedZoneId() : 0, why, WorldTimer::getMSTimeDiff(mark.startMs, nowMs), mark.goals,
-        mark.farYd).c_str());
+        bot ? bot->GetCachedZoneId() : 0, why, detail).c_str());
     if (!ai)
         return;
+    ai::AiObjectContext* const context = ai->GetAiObjectContext();
     time_t const now = time(0);
     for (std::string const& key : mark.blocks)
-        OpenTravelPark(ai->GetAiObjectContext(), key, now);
+        OpenTravelPark(context, key, now);
+    // The 2 minutes without a goal that send a bot out of its zone (ZoneMigratePolicy.h) count from here.
+    for (char const* key : {"targetless since", "targetless reset at", "targetless leave until"})
+        context->GetValue<time_t>("manual time", key)->Set(0);
+    context->GetValue<bool>("manual bool", "targetless leave trip")->Set(false);
 }
 } // namespace
 
@@ -5567,7 +5579,7 @@ void BotManager::MarkNearStay(uint32_t guidLow, uint32_t map, float x, float y, 
     mark.name = bot->GetName();
     mark.centre = {map, x, y};
     mark.radiusYd = conf.yd;
-    mark.startMs = mark.lastGoalMs = nowMs;
+    mark.startMs = mark.lastGoalMs = mark.lastWorkMs = nowMs;
     mark.stayMs = NearStay::StayMs(conf.minMin, conf.maxMin, rand_norm_f());
     stays.Set(guidLow, mark);
 }
@@ -5600,16 +5612,20 @@ void BotManager::NearStayTick(uint32_t nowMs)
         {
             NearStay::MarkFacts const bound = NearStayFacts(guidLow, bot, ai);
             facts.sameMap = bot->GetMapId() == mark.centre.map;
-            facts.taken = bound.group || bound.instance || bound.owned || bound.run;
+            facts.taken = NearStay::TakenBy(bound);
+            facts.botYd = NearStay::Yd(mark.centre, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY());
             if (bound.order && facts.asked == NearStay::End::None)
                 facts.asked = NearStay::End::Order;
             ai::TravelTarget* const target = DirectorTravelTarget(ai);
-            // Dead or fighting is not idle.
-            if (!bot->IsAlive() || bot->IsInCombat() ||
+            // Dead, fighting or at the auctioneer is not idle.
+            if (!bot->IsAlive() || bot->IsInCombat() || bound.trading ||
                 (target && target->IsActive() && target->GetTravelState() != ai::TravelState::TRAVEL_STATE_IDLE))
                 stays.SawGoal(guidLow, nowMs);
             else
+            {
                 facts.noGoalMs = WorldTimer::getMSTimeDiff(mark.lastGoalMs, nowMs);
+                facts.noWorkMs = NearStay::SinceMs(mark.lastWorkMs, nowMs);
+            }
         }
         NearStay::End const why = NearStay::EndReason(facts);
         if (why != NearStay::End::None)
@@ -5623,14 +5639,15 @@ NearStay::MarkFacts BotManager::NearStayFacts(uint32_t guidLow, ::Player* bot, P
     auto const it = m_bots.find(guidLow);
     Map* const map = bot->FindMap();
     NearStay::MarkFacts facts;
-    facts.group = bot->GetGroup() || bot->GetGroupInvite();
-    facts.instance = (map && map->Instanceable()) || bot->InBattleGround() || bot->InBattleGroundQueue();
+    facts.group = bot->GetGroup() != nullptr;
+    facts.invite = bot->GetGroupInvite() != nullptr;
+    facts.battleground = bot->InBattleGround() || bot->InBattleGroundQueue();
+    facts.instance = map && map->Instanceable();
     facts.owned = (ai->GetMaster() && ai->GetMaster() != bot) ||
         (it != m_bots.end() && IsPlayerOwnedBot(ClassifyBot(it->second))) ||
         HireLifecycle::Instance().IsHired(bot->GetObjectGuid());
-    facts.run = sRandomBotFacade.IsPinnedBot(guidLow) ||
-        !BotActivityLeaseManager::Instance().IsAvailableForBackground(guidLow) || RunReleaseHold::HeldByRun(bot) ||
-        BotCommands::KeepsRunGroup(bot);
+    facts.run = sRandomBotFacade.IsPinnedBot(guidLow) || RunReleaseHold::HeldByRun(bot) || BotCommands::KeepsRunGroup(bot);
+    NearStay::AddLease(facts, BotActivityLeaseManager::Instance().GetActivity(guidLow));
     facts.order = GuildOrders::IsAvailable() && GuildOrders::KeepOrderBotOnline(GuildOrders::Find(guidLow));
     return facts;
 }

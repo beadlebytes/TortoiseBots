@@ -183,7 +183,7 @@ static bool IsGuildOrderTravelName(std::string const& name)
 }
 
 // LivingNearStay: must this bot's goals stay near the spot it was sent to? stay: a copy of its mark. A search for a guild
-// order, a guild meeting or a way out of an outgrown zone ends the stay instead.
+// order or a guild meeting ends the stay instead.
 static bool NearStayLimits(Player* bot, std::string const& condition, std::string const& purpose,
     TortoiseBots::NearStay::Mark& stay)
 {
@@ -191,15 +191,10 @@ static bool NearStayLimits(Player* bot, std::string const& condition, std::strin
     N::Service& stays = N::Service::Instance();
     if (!stays.FindLimit(bot->GetGUIDLow(), stay))
         return false;
-    N::End leave = N::End::None;
-    if (IsGuildOrderTravelCondition(condition) || IsGuildOrderTravelName(purpose) ||
-        condition == "should travel named::guild meeting")
-        leave = N::End::Order;
-    else if (condition == "should leave outgrown zone")
-        leave = N::End::Outgrown;
-    if (leave == N::End::None)
+    if (!IsGuildOrderTravelCondition(condition) && !IsGuildOrderTravelName(purpose) &&
+        condition != "should travel named::guild meeting")
         return true;
-    stays.Ask(bot->GetGUIDLow(), leave);
+    stays.Ask(bot->GetGUIDLow(), N::End::Order);
     return false;
 }
 
@@ -348,6 +343,13 @@ inline std::string GetTravelPurposeName(std::string purpose)
     return purpose;
 }
 
+void ai::NoteNearStaySearch(Player* bot, std::string const& purpose, char const* how)
+{
+    TortoiseBots::NearStay::Service& stays = TortoiseBots::NearStay::Service::Instance();
+    if (stays.Size())
+        stays.NoteSearch(bot->GetGUIDLow(), GetTravelPurposeName(purpose), how);
+}
+
 bool ai::TravelBlockedInsideInstance(PlayerbotAI* ai)
 {
     Player* bot = ai->GetBot();
@@ -372,6 +374,7 @@ bool ai::TravelBlockedInsideInstance(PlayerbotAI* ai)
 inline void LogTravelSearchEmpty(PlayerbotAI* ai, Player* bot, std::string const& parkKey,
     std::string const& reason, std::size_t ranges)
 {
+    NoteNearStaySearch(bot, parkKey, "empty");
     AiObjectContext* context = ai->GetAiObjectContext();
     std::string const throttleKey = "travel search empty log::" + parkKey;
     if (AI_VALUE2(time_t, "manual time", throttleKey) > time(0))
@@ -954,6 +957,7 @@ bool ChooseTravelTargetAction::Execute(Event& event)
 
     setNewTarget(requester, &newTarget, travelTarget);
     NoteNearStayGoal(bot, newTarget.getPosition());
+    NoteNearStaySearch(bot, futureTravelPurpose, "picked");
 
     return true;
 }
@@ -2502,6 +2506,7 @@ bool RefreshTravelTargetAction::Execute(Event& event)
 
     target->SetTarget(oldDestination, newPosition);
     NoteNearStayGoal(bot, newPosition);
+    NoteNearStaySearch(bot, std::to_string(static_cast<uint32>(oldDestination->GetPurpose())), "picked");
 
     target->SetStatus(TravelStatus::TRAVEL_STATUS_READY);
     target->IncRetry(false);

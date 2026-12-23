@@ -8,6 +8,7 @@
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/TravelMgr.h"
 #include "../../runtime/HireLifecycle.h"
+#include "../../runtime/NearStay.h"
 #include "../../runtime/policy/hire/HireQuestPolicy.h"
 #include "../../../runtime/AltBotService.h"
 #include "../../../runtime/DowntimeService.h"
@@ -484,6 +485,10 @@ bool RpgQueueBGTrigger::IsActive()
 {
     // skip bots not in continents
     if (!WorldPosition(bot).isOverworld()) // bg, raid, dungeon
+        return false;
+
+    // LivingNearStay: a bot on a stay near a player does not queue by itself.
+    if (TortoiseBots::NearStay::Service::Instance().Has(bot->GetGUIDLow()))
         return false;
 
     GuidPosition guidP(getGuidP());

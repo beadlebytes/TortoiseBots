@@ -23,7 +23,8 @@ void PlayerbotAI::DropQuest(uint32 questIdToDrop)
         if (questId == questIdToDrop)
         {
             if (Quest const* q = sObjectMgr.GetQuestTemplate(questIdToDrop))
-                sPlayerbotAIConfig.logEvent(this, "QuestDropped", q->GetTitle(), std::to_string(questIdToDrop));
+                sPlayerbotAIConfig.logEvent(this, "QuestDropped", q->GetTitle(), std::to_string(questIdToDrop),
+                    LastActionName());
 
             bot->RemoveQuest(questId);
 

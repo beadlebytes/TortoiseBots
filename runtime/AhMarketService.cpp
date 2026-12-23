@@ -8,6 +8,7 @@
 
 // pi-lens-ignore: clang:pp_file_not_found
 #include "BotManager.h"
+#include "NearStay.h"
 #include "../ai/playerbot/PlayerbotAIConfig.h"
 #include "../ai/playerbot/RandomBotFacade.h"
 #include "../ai/playerbot/RandomItemMgr.h"
@@ -900,7 +901,8 @@ void AhMarketService::Update(uint32_t diff)
         uint32_t tripMs = TradingTripLeaseMs(intervalMs);
         if (!BotActivityLeaseManager::Instance().TryAcquire(guidLow, BotActivity::Trading, tripMs))
             continue;
-        bool allowTeleport = teleported < batch;
+        // LivingNearStay: a bot on a stay near a player sells where it stands or not at all.
+        bool allowTeleport = teleported < batch && !NearStay::Service::Instance().Has(guidLow);
         PostResult res = TryPostForBot(bot, allowTeleport);
         ++attempted;
         if (res == PostResult::Posted)

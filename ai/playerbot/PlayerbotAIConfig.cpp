@@ -1,6 +1,7 @@
 
 #include "playerbot/PlayerbotAIConfig.h"
 #include "runtime/T4ParallelAudit.h"
+#include "runtime/NearStay.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/AmmoStackPolicy.h"
 #include "playerbot/PublicWhisperPolicy.h"
@@ -2096,6 +2097,11 @@ void PlayerbotAIConfig::logf(std::string fileName, const char* format, ...)
 void PlayerbotAIConfig::logEvent(PlayerbotAI* ai, std::string eventName, std::string info1, std::string info2,
     std::string info3, std::string info4, std::string info5)
 {
+    // LivingNearStay: a bot that gets something done is not idle, with or without the log. A size check while no bot stays.
+    TortoiseBots::NearStay::Service& stays = TortoiseBots::NearStay::Service::Instance();
+    if (stays.Size() && ai && ai->GetBot())
+        stays.NoteEvent(ai->GetBot()->GetGUIDLow(), eventName, WorldTimer::getMSTime());
+
     if (hasLog("bot_events.csv"))
     {
         Player* bot = ai->GetBot();

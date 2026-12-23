@@ -1506,6 +1506,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
             if (!TravelNodeMap::LastRouteFail().empty())
                 failDetail += ":" + TravelNodeMap::LastRouteFail();
             sPlayerbotAIConfig.logEvent(ai, "TravelMoveFailed", purpose, failDetail);
+            NoteNearStaySearch(bot, purpose, "failed");
 
             // Give up the kind like a wedged combat target: a mesh-proven
             // hole to a grind spot blacklists the creature kind for five

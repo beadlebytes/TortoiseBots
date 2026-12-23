@@ -16,6 +16,7 @@
 #include "GuildValues.h"
 #include "Guild/GuildMgr.h"
 #include "runtime/HireLifecycle.h"
+#include "runtime/NearStay.h"
 #include "playerbot/policy/guild/GuildFoundingPolicy.h"
 
 using namespace ai;
@@ -740,7 +741,9 @@ bool HasHandInAbleQuest(PlayerbotAI* ai, Player* bot)
 
 bool ShouldLeaveOutgrownZoneValue::Calculate()
 {
-    if (!sPlayerbotAIConfig.leaveOutgrownZones)
+    // LivingNearStay: a bot on a stay is not sent out of the zone, for none of the reasons below.
+    if (!TortoiseBots::NearStay::MayLeaveZone(TortoiseBots::NearStay::Service::Instance().Has(bot->GetGUIDLow()),
+            sPlayerbotAIConfig.leaveOutgrownZones))
         return false;
 
     if (!sRandomBotFacade.IsFreeBot(bot) || ai->HasRealPlayerMaster())

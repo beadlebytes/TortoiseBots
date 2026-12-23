@@ -8,6 +8,7 @@
 #include "BotManager.h"
 #include "AhBotSellerAccount.h"
 #include "HireLifecycle.h"
+#include "NearStay.h"
 #include "RandomBotService.h"
 #include "PlayerbotAIStorage.h"
 #include "../ai/playerbot/PlayerbotAI.h"
@@ -1153,6 +1154,9 @@ void BattlegroundQueueService::UpdateAutonomousSeeding()
         if (bracket < 0 || bracket >= MAX_BATTLEGROUND_BRACKETS)
             continue;
         if (p->GetGroup())
+            continue;
+        // LivingNearStay: a bot on a stay near a player is no fill for a bots' own battleground, only for a player's queue.
+        if (NearStay::Service::Instance().Has(p->GetGUIDLow()))
             continue;
         uint32 team = uint32(p->GetTeam());
         uint32 side = (team == uint32(ALLIANCE)) ? 0 : (team == uint32(HORDE) ? 1 : 2);

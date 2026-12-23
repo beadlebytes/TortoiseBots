@@ -1,11 +1,14 @@
 #pragma once
 
+#include "BotActivityLease.h"
+
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <unordered_set>
 
 // AiPlayerbot.LivingNearStay: a bot that arrived near a player keeps its own goals near the spot it was sent to, for
 // 10-20 minutes. Without it 15% of the woken bots picked a goal a zone away and were parked again within 5 minutes.
@@ -16,8 +19,9 @@ namespace TortoiseBots
 namespace NearStay
 {
 constexpr uint32_t kCheckMs = 5 * 1000;  // how often the director looks at the marks
-constexpr uint32_t kIdleMs = 90 * 1000;  // without a goal; the module sends a bot out of the zone at 2 minutes
+constexpr uint32_t kIdleMs = 90 * 1000;  // without a goal and without work
 constexpr float kMovedYd = 400.0f;       // no viewer this close to the centre: the player went on
+constexpr float kAwayYd = 400.0f;        // the bot itself this far from the centre: something sent it away
 constexpr uint32_t kBlockSec = 60;       // a kind of goal the stay emptied is tried again after this
 
 // Where the player stood when the bot arrived. It does not follow the player.
@@ -41,19 +45,69 @@ inline bool Allowed(Centre const& centre, float radiusYd, uint32_t map, float x,
 // stand on the far side of it, hence twice the radius.
 inline float SearchYd(float asked, float radiusYd) { return std::min(asked, 2.0f * radiusYd); }
 
+enum class End { None, Time, Idle, Moved, Order, Need, Group, Invite, Battleground, Lft, Instance, Owner, Run, Away, Parked,
+    Gone, Off, Count };
+inline char const* EndName(End end)
+{
+    static char const* const names[] = {"none", "time", "idle", "moved", "order", "need", "group", "invite", "battleground",
+        "lft", "instance", "owner", "run", "away", "parked", "gone", "off"};
+    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(End::Count), "a name for every End");
+    return end < End::Count ? names[static_cast<size_t>(end)] : "?";
+}
+
+// What the bot belongs to besides itself.
 struct MarkFacts
 {
     bool toPlayer = false; // the trip was to a player or the test anchor
-    bool group = false;
-    bool instance = false; // in one, in a battleground or in its queue
+    bool battleground = false; // in one or in its queue
+    bool lft = false;      // queued by the dungeon finder
+    bool instance = false;
     bool owned = false;    // a master, a player's bot, hired
-    bool run = false;      // on a lease, or held by a dungeon run
+    bool run = false;      // held by a dungeon run
+    bool group = false;
+    bool invite = false;   // to a group
     bool order = false;    // carries an unfinished guild order
+    bool trading = false;  // the auction seller works with it: busy, not taken
 };
+inline void AddLease(MarkFacts& f, BotActivity lease)
+{
+    switch (lease)
+    {
+        case BotActivity::Idle:
+        case BotActivity::Grinding: break;
+        case BotActivity::Trading: f.trading = true; break;
+        case BotActivity::LftQueued: f.lft = true; break;
+        case BotActivity::BgQueued: f.battleground = true; break;
+        case BotActivity::PlayerMaster: f.owned = true; break;
+        case BotActivity::Dungeon:
+        case BotActivity::Parked: f.run = true; break;
+    }
+}
+// Who took it, None: nobody. The most telling first: a battleground, the finder and a run bring a group along.
+inline End TakenBy(MarkFacts const& f)
+{
+    if (f.battleground)
+        return End::Battleground;
+    if (f.lft)
+        return End::Lft;
+    if (f.instance)
+        return End::Instance;
+    if (f.owned)
+        return End::Owner;
+    if (f.run)
+        return End::Run;
+    if (f.group)
+        return End::Group;
+    return f.invite ? End::Invite : End::None;
+}
 inline bool MayMark(MarkFacts const& f)
 {
-    return f.toPlayer && !f.group && !f.instance && !f.owned && !f.run && !f.order;
+    return f.toPlayer && TakenBy(f) == End::None && !f.order && !f.trading;
 }
+
+// A bot on a stay is not sent out of its zone: not from a city, not from a zone it has outgrown, not after 2 minutes
+// without a goal. on: the setting without a stay.
+inline bool MayLeaveZone(bool marked, bool on) { return on && !marked; }
 
 // roll: 0 to 1.
 inline uint32_t StayMs(uint32_t minMin, uint32_t maxMin, float roll)
@@ -63,13 +117,26 @@ inline uint32_t StayMs(uint32_t minMin, uint32_t maxMin, float roll)
     return lo + static_cast<uint32_t>((hi - lo) * static_cast<double>(std::min(1.0f, std::max(0.0f, roll))));
 }
 
-enum class End { None, Time, Idle, Moved, Order, Need, Outgrown, Group, Parked, Gone, Off, Count };
-inline char const* EndName(End end)
+// The bot_events.csv rows that mean the bot got something done. It loots, sells, trains or hands in without a travel goal,
+// so without them a busy bot counted as idle (end=idle for 60 of 113 stays, 2026-12-22).
+inline bool IsWork(std::string const& event)
 {
-    static char const* const names[] = {"none", "time", "idle", "moved", "order", "need", "outgrown", "group", "parked",
-        "gone", "off"};
-    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(End::Count), "a name for every End");
-    return end < End::Count ? names[static_cast<size_t>(end)] : "?";
+    static std::unordered_set<std::string> const names = {
+        "LootMoney", "StoreLootAction", "GatherLoot", "RollWon", "XpGainAction",
+        "SellAction", "BuyAction", "RepairAllAction", "MailAction", "NearbyService",
+        "AhAction", "AhBidAction", "AhMarket", "AhMarketBuy", "GuildAhBuy",
+        "AcceptQuestAction", "AcceptQuestShareAction", "QuestUpdateAddItemAction", "QuestUpdateAddKillAction",
+        "QuestUpdateCompleteAction", "QuestCompleted", "QuestRewarded", "QuestAutoHandIn", "TalkToQuestGiverAction",
+        "TrainerAction", "Craft", "EquipAction",
+    };
+    return names.count(event) != 0;
+}
+
+// Both are getMSTime. Work can be noted by another thread after the director took its time: that is 0 ms ago.
+inline uint32_t SinceMs(uint32_t thenMs, uint32_t nowMs)
+{
+    uint32_t const ms = nowMs - thenMs;
+    return ms > 0x7fffffffu ? 0 : ms;
 }
 
 struct EndFacts
@@ -78,11 +145,13 @@ struct EndFacts
     bool parked = false;
     bool inWorld = true;
     bool sameMap = true;    // as the centre
-    bool taken = false;     // in a group, or it got an owner
-    End asked = End::None;  // by the bot itself: Order, Need or Outgrown
+    End taken = End::None;  // TakenBy
+    End asked = End::None;  // by the bot itself: Order or Need
+    float botYd = 0.0f;     // the bot, from the centre
     float viewerYd = 0.0f;  // the nearest viewer, from the centre
     bool timeUp = false;
     uint32_t noGoalMs = 0;
+    uint32_t noWorkMs = 0;
 };
 // The first that holds, so one bot gives one reason. Parked before gone: a parked bot is out of the world too.
 inline End EndReason(EndFacts const& f)
@@ -93,17 +162,19 @@ inline End EndReason(EndFacts const& f)
         return End::Parked;
     if (!f.inWorld)
         return End::Gone;
-    if (f.taken)
-        return End::Group;
+    if (f.taken != End::None)
+        return f.taken;
     if (f.asked != End::None)
         return f.asked;
     if (!f.sameMap)
         return End::Gone;
+    if (f.botYd > kAwayYd)
+        return End::Away;
     if (f.timeUp)
         return End::Time;
     if (f.viewerYd > kMovedYd)
         return End::Moved;
-    if (f.noGoalMs >= kIdleMs)
+    if (f.noGoalMs >= kIdleMs && f.noWorkMs >= kIdleMs)
         return End::Idle;
     return End::None;
 }
@@ -123,12 +194,34 @@ inline uint32_t BlockSec(bool stayMiss, bool finishedQuest, uint32_t normalSec)
     return stayMiss && !finishedQuest ? std::min(kBlockSec, normalSec) : normalSec;
 }
 
-inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End end, uint32_t ms, uint32_t goals, float farYd)
+// One word of a line: names have spaces ("trainer class").
+inline std::string Word(std::string text)
 {
-    char buf[256];
+    std::replace(text.begin(), text.end(), ' ', '_');
+    return text.empty() ? "-" : text;
+}
+
+struct EndDetail
+{
+    uint32_t ms = 0;        // how long it lasted
+    uint32_t goals = 0;
+    float farYd = 0.0f;
+    std::string work;       // the last IsWork event, "" for none
+    uint32_t workMs = 0;    // how long ago
+    std::string goal;       // the last search: "<kind>:picked", ":empty" or ":failed", "" for none
+    char const* lease = ""; // BotActivityName, for End::Run
+};
+inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End end, EndDetail const& d)
+{
+    char buf[384];
     std::snprintf(buf, sizeof(buf), "near stay end bot=%.32s level=%u zone=%u end=%s sec=%u goals=%u farYd=%.0f", bot, level,
-        zone, EndName(end), ms / 1000, goals, farYd >= FLT_MAX ? -1.0f : farYd);
-    return buf;
+        zone, EndName(end), d.ms / 1000, d.goals, d.farYd >= FLT_MAX ? -1.0f : d.farYd);
+    std::string line = buf;
+    line += " lastWork=" + (d.work.empty() ? std::string("-") : d.work + ":" + std::to_string(d.workMs / 1000));
+    line += " lastGoal=" + Word(d.goal);
+    if (end == End::Run)
+        line += std::string(" lease=") + d.lease;
+    return line;
 }
 } // namespace NearStay
 } // namespace TortoiseBots

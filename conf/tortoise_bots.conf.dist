@@ -217,9 +217,10 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingFarGuildAwake = 0
 # Near stay (default 0 = off; needs LivingWorld 1). 1: a bot the director sent to a player picks its own goals within
 # LivingNearStayYd (50-5000) of where the player stood when it arrived, for a random LivingNearStayMin to LivingNearStayMax
-# minutes (1-240). It ends early when the bot has had no goal for 90 s, the player is more than 400 yd away, or the bot has
-# to go: a guild order, a group, full bags or broken gear with no vendor near, a zone it has outgrown. It does not keep a
-# bot from being parked (LivingFarLod). Read again about every 10 s; back to 0 ends every stay.
+# minutes (1-240). It ends early when the bot has had no goal and done no work for 90 s, the player or the bot is more
+# than 400 yd away, or the bot has to go: a guild order, a group, full bags or broken gear with no vendor near. A bot on a
+# stay does not leave its zone for want of goals, nor join a battleground of bots only. The stay does not keep a bot from
+# being parked (LivingFarLod). Read again about every 10 s; back to 0 ends every stay.
 # Log: "near stay end" for each stay, "stay=" on the "flash lit=" line.
 # AiPlayerbot.LivingNearStay = 0
 # AiPlayerbot.LivingNearStayMin = 10

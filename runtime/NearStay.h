@@ -28,6 +28,9 @@ struct Mark
     uint32_t startMs = 0;
     uint32_t stayMs = 0;
     uint32_t lastGoalMs = 0;      // the director last saw it with a goal
+    uint32_t lastWorkMs = 0;      // it last got something done (IsWork); the start until then
+    std::string lastWork;         // ... and what, "" for nothing yet
+    std::string lastGoal;         // its last search and how that went, for the end line
     uint32_t goals = 0;           // goals taken
     float farYd = 0.0f;           // the furthest of them from the centre
     End asked = End::None;        // what the bot must go away for; the director ends the stay at its next check
@@ -60,6 +63,14 @@ public:
         out = it->second;
         return true;
     }
+    // Is it on a stay at all, going away or not?
+    bool Has(uint32_t guid) const
+    {
+        if (!m_size.load(std::memory_order_relaxed))
+            return false;
+        std::lock_guard<std::mutex> guard(m_mutex);
+        return m_marks.count(guid) != 0;
+    }
     // It has to go away. The first reason stands.
     void Ask(uint32_t guid, End why)
     {
@@ -76,6 +87,23 @@ public:
     void NoteBlock(uint32_t guid, std::string const& key)
     {
         Change(guid, [&key](Mark& mark) { mark.blocks.insert(key); });
+    }
+
+    // A bot_events.csv row of this bot. Any turn writes them, a map or runner thread's too.
+    void NoteEvent(uint32_t guid, std::string const& event, uint32_t nowMs)
+    {
+        if (!IsWork(event))
+            return;
+        Change(guid, [&](Mark& mark)
+        {
+            mark.lastWorkMs = nowMs;
+            mark.lastWork = event;
+        });
+    }
+    // A search for a kind of goal: how = "picked", "empty" or "failed".
+    void NoteSearch(uint32_t guid, std::string const& kind, char const* how)
+    {
+        Change(guid, [&](Mark& mark) { mark.lastGoal = kind + ":" + how; });
     }
 
     // --- the director, world thread ---
