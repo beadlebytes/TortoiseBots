@@ -1270,13 +1270,13 @@ protected:
     // The place of the last update, for a drop that no landing explains, and whether a teleport came in between.
     WorldPosition lastDropCheck;
     bool teleportedSinceDropCheck = false;
-    // What the map and the navmesh say about a landing. floor: the walkable floor under the end of the arc, if there is one.
-    ai::JumpFloorPolicy::Facts JumpLandingFacts(JumpStart const& start, WorldPosition const& landing, bool fall, bool feetFloor, WorldPosition& floor);
+    // What the map and the navmesh say about a landing. end: where the jump ended, before any fall. floor: the walkable floor under the end of the arc, if there is one.
+    ai::JumpFloorPolicy::Facts JumpLandingFacts(JumpStart const& start, WorldPosition const& end, WorldPosition const& landing, bool fall, bool feetFloor, WorldPosition& floor);
     // The height a fall from this point ends at. feetFloor: on a walkable floor at or just under it.
     float JumpFallLandingZ(float x, float y, float z, bool& feetFloor) const;
     // Judges the pending jump's landing, once. ToFloor and GoBack have set jumpDestination.
-    ai::JumpFloorPolicy::Act JudgeJumpLanding(bool fall, bool feetFloor);
-    void LogJumpLanding(JumpStart const& start, WorldPosition const& landing, bool fall, ai::JumpFloorPolicy::Facts const& facts, ai::JumpFloorPolicy::Verdict verdict, char const* act) const;
+    ai::JumpFloorPolicy::Act JudgeJumpLanding(bool fall, bool feetFloor, WorldPosition const& end);
+    void LogJumpLanding(JumpStart const& start, WorldPosition const& end, WorldPosition const& landing, bool fall, ai::JumpFloorPolicy::Facts const& facts, ai::JumpFloorPolicy::Verdict verdict, char const* act) const;
     void CheckSuddenDrop(bool landed);
     // Last SpeedChange diagnostic row, in milliseconds (RaidBossDiagnostics).
     uint32 speedChangeAckLogMs = 0;

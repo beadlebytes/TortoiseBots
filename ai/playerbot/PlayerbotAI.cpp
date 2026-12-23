@@ -800,7 +800,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     if (jumpTime && (jumpTime < curTime || (jumpTime + 10000 < curTime)))
     {
         if (!fallAfterJump && jumpDestination)
-            JudgeJumpLanding(false, false);
+            JudgeJumpLanding(false, false, jumpStart.level);
 
         // might be not needed
         if (GetJumpDestination())
@@ -855,7 +855,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             SetJumpTime(curTime + ai::TeleportLandingPolicy::SimulatedFallMs(bot->m_movementInfo.pos.z - landingHeight) + 1000);
             fallAfterJump = false;
             jumpDestination = WorldPosition(bot->GetMapId(), bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, landingHeight);
-            if (JudgeJumpLanding(true, feetFloor) == ai::JumpFloorPolicy::Act::GoBack)
+            if (JudgeJumpLanding(true, feetFloor, WorldPosition(bot->GetMapId(), bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, bot->m_movementInfo.pos.z)) == ai::JumpFloorPolicy::Act::GoBack)
                 SetJumpTime(curTime); // nothing to fall to: the next update puts it back
             sLog.outDetail("%s: Jump: Falling simulated, height: %f, timeToLand %u", bot->GetName(), landingHeight, jumpTime);
         }
@@ -3151,7 +3151,7 @@ PlayerbotAI::JumpStart PlayerbotAI::MakeJumpStart(char const* how, float dirCos,
     return start;
 }
 
-ai::JumpFloorPolicy::Facts PlayerbotAI::JumpLandingFacts(JumpStart const& start, WorldPosition const& landing, bool fall, bool feetFloor, WorldPosition& floor)
+ai::JumpFloorPolicy::Facts PlayerbotAI::JumpLandingFacts(JumpStart const& start, WorldPosition const& end, WorldPosition const& landing, bool fall, bool feetFloor, WorldPosition& floor)
 {
     namespace Policy = ai::JumpFloorPolicy;
     uint32 const instanceId = bot->GetInstanceId();
@@ -3172,17 +3172,26 @@ ai::JumpFloorPolicy::Facts PlayerbotAI::JumpLandingFacts(JumpStart const& start,
     floor = landing;
     if (!fall)
     {
-        WorldPosition level(start.level.getMapId(), start.level.getX(), start.level.getY(), start.level.getZ() - Policy::kLevelProbeDepth);
+        WorldPosition level(end.getMapId(), end.getX(), end.getY(), end.getZ() - Policy::kLevelProbeDepth);
         facts.tile = ai::MmapLoadedAt(level, instanceId, ai::MmapGateSite::JumpLanding);
         facts.feetFloor = facts.tile && level.ClosestCorrectPoint(Policy::kLevelProbeRange, Policy::kLevelProbeHeight, instanceId);
         if (facts.feetFloor)
             floor = level;
     }
+    if (facts.tile && !facts.feetFloor)
+    {
+        // The floor the jump may have gone through: at the point where it ended, at the height it began.
+        WorldPosition const passed(end.getMapId(), end.getX(), end.getY(), start.from.getZ());
+        WorldPosition over = passed;
+        facts.overFound = over.ClosestCorrectPoint(Policy::kPassedFloorSideYd, Policy::kPassedFloorHeightYd, instanceId);
+        facts.overZ = over.getZ();
+        facts.overSide = std::sqrt(over.sqDistance2d(passed));
+    }
     facts.landWater = WorldPosition(landing.getMapId(), landing.getX(), landing.getY(), landing.getZ() - Policy::kWaterProbeDepth).isInWater();
     return facts;
 }
 
-ai::JumpFloorPolicy::Act PlayerbotAI::JudgeJumpLanding(bool fall, bool feetFloor)
+ai::JumpFloorPolicy::Act PlayerbotAI::JudgeJumpLanding(bool fall, bool feetFloor, WorldPosition const& end)
 {
     namespace Policy = ai::JumpFloorPolicy;
     if (!jumpStart.how || jumpStart.judged)
@@ -3194,7 +3203,7 @@ ai::JumpFloorPolicy::Act PlayerbotAI::JudgeJumpLanding(bool fall, bool feetFloor
         return Policy::Act::Keep;
 
     WorldPosition floor;
-    Policy::Facts const facts = JumpLandingFacts(jumpStart, landing, fall, feetFloor, floor);
+    Policy::Facts const facts = JumpLandingFacts(jumpStart, end, landing, fall, feetFloor, floor);
     TortoiseBots::JumpFloor::Counters& count = TortoiseBots::JumpFloor::Count();
     count.landings.fetch_add(1, std::memory_order_relaxed);
     if (!facts.tile)
@@ -3216,8 +3225,8 @@ ai::JumpFloorPolicy::Act PlayerbotAI::JudgeJumpLanding(bool fall, bool feetFloor
         jumpDestination = jumpStart.from;
         count.back.fetch_add(1, std::memory_order_relaxed);
     }
-    if (facts.startZ - facts.landZ > Policy::kLogDropYd || act != Policy::Act::Keep)
-        LogJumpLanding(jumpStart, landing, fall, facts, verdict, Policy::Name(act));
+    if (facts.startZ - facts.landZ > Policy::kLogDropYd || verdict == Policy::Verdict::Through || act != Policy::Act::Keep)
+        LogJumpLanding(jumpStart, end, landing, fall, facts, verdict, Policy::Name(act));
     return act;
 }
 
@@ -3227,15 +3236,17 @@ ai::JumpFloorPolicy::Act PlayerbotAI::GuardJumpStart(JumpStart const& start, Wor
     if (!TortoiseBots::JumpFloor::Guard().load(std::memory_order_relaxed) || bot->GetTransport() || start.from.getMapId() != landing.getMapId())
         return Policy::Act::Keep;
 
-    WorldPosition end = landing;
+    // Where the jump ends in the air or at its start height, and the low landing that follows from it.
+    WorldPosition const end = fall ? landing : start.level;
+    WorldPosition low = landing;
     bool feetFloor = false;
     if (fall)
-        end = WorldPosition(landing.getMapId(), landing.getX(), landing.getY(), JumpFallLandingZ(landing.getX(), landing.getY(), landing.getZ(), feetFloor));
-    if (!Policy::IsJudged(start.from.getZ(), end.getZ()))
+        low = WorldPosition(landing.getMapId(), landing.getX(), landing.getY(), JumpFallLandingZ(landing.getX(), landing.getY(), landing.getZ(), feetFloor));
+    if (!Policy::IsJudged(start.from.getZ(), low.getZ()))
         return Policy::Act::Keep;
 
     WorldPosition floor;
-    Policy::Facts const facts = JumpLandingFacts(start, end, fall, feetFloor, floor);
+    Policy::Facts const facts = JumpLandingFacts(start, end, low, fall, feetFloor, floor);
     Policy::Verdict const verdict = Policy::Judge(facts);
     Policy::Act const act = Policy::Decide(true, verdict, fall);
     if (act == Policy::Act::Keep)
@@ -3244,17 +3255,20 @@ ai::JumpFloorPolicy::Act PlayerbotAI::GuardJumpStart(JumpStart const& start, Wor
     bool const goBack = act == Policy::Act::GoBack;
     TortoiseBots::JumpFloor::Counters& count = TortoiseBots::JumpFloor::Count();
     (goBack ? count.notStarted : count.toFloor).fetch_add(1, std::memory_order_relaxed);
-    LogJumpLanding(start, end, fall, facts, verdict, goBack ? "nostart" : Policy::Name(act));
+    LogJumpLanding(start, end, low, fall, facts, verdict, goBack ? "nostart" : Policy::Name(act));
     if (!goBack)
         landing = floor;
     return act;
 }
 
-void PlayerbotAI::LogJumpLanding(JumpStart const& start, WorldPosition const& landing, bool fall, ai::JumpFloorPolicy::Facts const& facts, ai::JumpFloorPolicy::Verdict verdict, char const* act) const
+void PlayerbotAI::LogJumpLanding(JumpStart const& start, WorldPosition const& end, WorldPosition const& landing, bool fall, ai::JumpFloorPolicy::Facts const& facts, ai::JumpFloorPolicy::Verdict verdict, char const* act) const
 {
-    sLog.outString("TortoiseBots: jump landing bot=%s how=%s branch=%s map=%u from=%.1f,%.1f,%.1f to=%.1f,%.1f,%.1f drop=%.1f tile=%d feet=%d poly=%d water=%d verdict=%s act=%s",
+    char over[16] = "none";
+    if (facts.overFound)
+        snprintf(over, sizeof(over), "%.2f", facts.overZ - facts.startZ);
+    sLog.outString("TortoiseBots: jump landing bot=%s how=%s branch=%s map=%u from=%.1f,%.1f,%.1f end=%.1f to=%.1f,%.1f,%.1f drop=%.1f tile=%d feet=%d over=%s poly=%d water=%d verdict=%s act=%s",
         bot->GetName(), start.how, fall ? "fall" : "normal", landing.getMapId(), start.from.getX(), start.from.getY(), start.from.getZ(),
-        landing.getX(), landing.getY(), landing.getZ(), facts.startZ - facts.landZ, facts.tile, facts.feetFloor, facts.landPolygon, facts.landWater,
+        end.getZ(), landing.getX(), landing.getY(), landing.getZ(), facts.startZ - facts.landZ, facts.tile, facts.feetFloor, over, facts.landPolygon, facts.landWater,
         ai::JumpFloorPolicy::Name(verdict), act);
 }
 

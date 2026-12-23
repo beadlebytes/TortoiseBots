@@ -629,20 +629,22 @@ In a capital, a bot on a stay that finds no goal walks to a service NPC or a mai
 
 Always on. They show which bots end up far below where they stood (Stormwind's streets are a deck about 37 yd over the terrain).
 
-- Every jump, knockback or teleport fall that ends more than 8 yd below its start: `TortoiseBots: jump landing bot=<name> how=jump|knockback|teleport branch=normal|fall map=<n> from=<x,y,z> to=<x,y,z> drop=<yd> tile=<0/1> feet=<0/1> poly=<0/1> water=<0/1> verdict=<rule> act=<what was done>`. With the guard on, also any smaller drop that it changed, and a jump that it kept from starting.
+- Every jump, knockback or teleport fall that ends more than 8 yd below its start: `TortoiseBots: jump landing bot=<name> how=jump|knockback|teleport branch=normal|fall map=<n> from=<x,y,z> end=<z> to=<x,y,z> drop=<yd> tile=<0/1> feet=<0/1> over=<yd|none> poly=<0/1> water=<0/1> verdict=<rule> act=<what was done>`. Also any smaller drop (from 5 yd) with the verdict `through`. With the guard on, also any other smaller drop that it changed, and a jump that it kept from starting.
 - A bot more than 15 yd lower than at its last update, and more yards down than along, that no such landing, flight, boat or change of map explains: `TortoiseBots: jump landing bot=<name> how=other|teleport branch=none map=<n> from= to= drop=<yd> moved=<yd along> action="<last action>"`. `how=teleport` is a near teleport since the last update. `action=""` is a bot that has done nothing yet.
 - Once a minute: `TortoiseBots: jump landings in the last minute: landings=<n> nopoly=<n> notile=<n> guard=<0/1> tofloor=<n> back=<n> nostart=<n>`. `landings` counts all of them, however small the drop. The last three count what the guard did and are 0 with `guard=0`; a jump in `nostart` is not in `landings`.
 
 | Field | Meaning |
 |---|---|
 | `from` | where the bot stood before the jump. Hit again in the air, it is the place it last stood |
+| `end` | the height where the jump ended, before any fall from there. For `normal` that is the start height again |
 | `to` | where the jump puts it, before the guard changes anything |
 | `branch` | `normal`: the landing was worked out before the jump. `fall`: the jump hit something in the air and the bot falls from there |
-| `tile` | the navmesh is loaded at the landing (and at the level point). With 0 the next three are 0 because nothing was looked up |
+| `tile` | the navmesh is loaded at the landing (and at the level point). With 0 `feet`, `poly` and `water` are 0 and `over` is `none`, because nothing was looked up. Needs `AiPlayerbot.MmapLoadedTileCheck = 1`: without it `tile` is always 0 on maps 0 and 1 |
 | `feet` | a walkable floor at or just under the point where the jump ended: for `normal`, where the arc is back at its start height; for `fall`, under the bot in the air |
+| `over` | the walkable polygon found at the point where the jump ended, at about the height the jump began: its height minus the start height. `none`: nothing there, or not looked for (`feet=1` or `tile=0`). It can lie further off than the rule allows; within 4 yd up or down and still not `through` means it was more than 0.5 yd to the side |
 | `poly`, `nopoly` | a walkable polygon within 2 yd of `to`; the landings without one (those with no navmesh are in `notile` only) |
 | `water` | `to` is in water |
-| `verdict` | what the rule says, whether or not anything acts on it: `floor` (land on that floor), `polygon` or `water` (fine as it is), `refuse` (none of them: back to `from`), `untouched` (5 yd or less), `notile` (cannot tell) |
+| `verdict` | what the rule says, whether or not anything acts on it: `floor` (land on that floor), `through` (the jump went through a floor: back to `from`), `polygon` or `water` (fine as it is), `refuse` (none of them: back to `from`), `untouched` (5 yd or less), `notile` (cannot tell) |
 | `act` | what `AiPlayerbot.JumpFloorGuard` did: `keep` (nothing; always so with 0), `floor` (`tofloor`: landed on the floor under the end of the arc), `back` (put back at `from`) or `nostart` (the jump did not start) |
 
 ## Log Rotation & Previous-Run Logs

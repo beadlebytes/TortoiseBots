@@ -149,13 +149,14 @@ Stops a jump or knockback from putting a bot under the floor it stood on, such a
 Stormwind's streets are a deck about 37 yd over the terrain. Where the map's floor lookup misses the deck, a landing is the terrain under it, with no way back up. With this on, a landing more than 5 yd below the start is judged in this order:
 
 1. A walkable floor at or just under the point where the jump ended: the bot lands on it.
-2. Walkable ground within 2 yd of the landing (a hill, a ledge): it stays as it is.
-3. Water at the landing: it stays as it is.
-4. None of them: the bot goes back to where the jump began.
+2. A walkable floor right over or under that point (at most 0.5 yd to the side), within 4 yd of the height the jump began at: the jump went through a floor, and the bot goes back to where it began.
+3. Walkable ground within 2 yd of the landing (a hill, a ledge): it stays as it is.
+4. Water at the landing: it stays as it is.
+5. None of them: the bot goes back to where the jump began.
 
-A bot's own jump is judged before it starts, and one that would go back does not start at all. A knockback cannot be stopped, so its landing is put right instead. Where the navmesh is not loaded, nothing changes. `AiPlayerbot.JumpHeightLimit` and `AiPlayerbot.TeleportLandingFall` work as before.
+A bot's own jump is judged before it starts, and one that would go back does not start at all. A knockback cannot be stopped, so its landing is put right instead. Where the navmesh is not loaded, nothing changes. The guard needs `AiPlayerbot.MmapLoadedTileCheck = 1`; without it the navmesh always reads as not loaded on Kalimdor and the Eastern Kingdoms. `AiPlayerbot.JumpHeightLimit` and `AiPlayerbot.TeleportLandingFall` work as before.
 
-Because of rule 1, a jump down from a ledge whose level point is still over that ledge ends on the ledge.
+Because of rule 1, a jump down from a ledge whose level point is still over that ledge ends on the ledge. Because of rule 2, a jump where two walkable floors are only 2 to 4 yd apart can be cancelled for nothing.
 
 The log lines are in [Jump landing lines](logging.md#jump-landing-lines).
 
