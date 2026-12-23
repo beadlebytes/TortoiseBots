@@ -102,8 +102,21 @@ static void TestSuddenDrop()
     CHECK(!IsSuddenDrop(60.0f, 97.0f, 0.0f));
 }
 
+// Guard 0: the old landing, whatever the rule says. Guard 1: only a missed floor changes anything.
+static void TestGuard()
+{
+    for (Verdict verdict : {Verdict::Untouched, Verdict::NoTile, Verdict::Floor, Verdict::Polygon, Verdict::Water, Verdict::Refuse})
+        for (bool fall : {false, true})
+        {
+            CHECK(Decide(false, verdict, fall) == Act::Keep);
+            Act const wanted = verdict == Verdict::Refuse ? Act::GoBack : verdict == Verdict::Floor && !fall ? Act::ToFloor : Act::Keep;
+            CHECK(Decide(true, verdict, fall) == wanted);
+        }
+}
+
 static void TestNames()
 {
+    CHECK(!std::strcmp(Name(Act::GoBack), "back"));
     CHECK(!std::strcmp(Name(Verdict::Refuse), "refuse"));
     CHECK(!std::strcmp(Name(Verdict::Floor), "floor"));
 }
@@ -118,6 +131,7 @@ int main()
     TestNoTileKeepsTheLanding();
     TestLevelSeconds();
     TestSuddenDrop();
+    TestGuard();
     TestNames();
     std::cout << "jump floor policy: all tests passed\n";
     return 0;

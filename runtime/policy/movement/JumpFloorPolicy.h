@@ -88,6 +88,35 @@ namespace ai::JumpFloorPolicy
         return Verdict::Refuse;
     }
 
+    // What AiPlayerbot.JumpFloorGuard does with a verdict. Off, every landing stays as it was.
+    enum class Act : std::uint8_t
+    {
+        Keep,
+        ToFloor, // land on the floor under the end of the arc
+        GoBack   // back to where the jump began, or do not jump at all
+    };
+
+    inline char const* Name(Act act)
+    {
+        switch (act)
+        {
+            case Act::Keep: return "keep";
+            case Act::ToFloor: return "floor";
+            case Act::GoBack: return "back";
+        }
+        return "?";
+    }
+
+    // fall: the bot falls from the point where its jump hit something. Its landing already is the floor of rule 1.
+    inline Act Decide(bool guard, Verdict verdict, bool fall)
+    {
+        if (!guard)
+            return Act::Keep;
+        if (verdict == Verdict::Refuse)
+            return Act::GoBack;
+        return verdict == Verdict::Floor && !fall ? Act::ToFloor : Act::Keep;
+    }
+
     // Seconds until an arc is back at the height it began at.
     inline float LevelSeconds(float vSpeed) { return vSpeed > 0.0f ? 2.0f * vSpeed / kGravity : 0.0f; }
 

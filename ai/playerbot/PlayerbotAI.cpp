@@ -800,7 +800,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     if (jumpTime && (jumpTime < curTime || (jumpTime + 10000 < curTime)))
     {
         if (!fallAfterJump && jumpDestination)
-            JudgeJumpLanding(jumpDestination, false, false);
+            JudgeJumpLanding(false, false);
 
         // might be not needed
         if (GetJumpDestination())
@@ -850,39 +850,13 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             //bot->SetFallInformation(0, bot->m_movementInfo.pos.z);
             bot->m_movementInfo.AddMovementFlag(MOVEFLAG_JUMPING);
             // simulate falling
-            float landingHeight = bot->m_movementInfo.pos.z;
             bool feetFloor = false;
-            bot->UpdateAllowedPositionZ(bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, landingHeight);
-            // A long way down is not always a fall. Where the map's floor lookup misses the
-            // structure the bot stands on - a WMO deck over terrain: a custom cave 180yd over
-            // its terrain, Stormwind's streets 36yd over theirs - UpdateAllowedPositionZ answers
-            // with the terrain beneath, and the bot "falls" through the floor onto ground that
-            // has no way back up (seen: a dungeon tank that hopped once in a chase, and the
-            // random bots that collect under Stormwind). The navmesh knows better: a walkable
-            // polygon AT OR UNDER the feet means the bot has landed. Failing that, a fall
-            // deeper than AiPlayerbot.JumpHeightLimit is refused - the bot stays at the
-            // height the jump ended on.
-            if (bot->m_movementInfo.pos.z - landingHeight > 5.0f)
-            {
-                // ClosestCorrectPoint's box spans kFeetProbeDepth either side of its query
-                // point; centering the query kFeetProbeDepth below the feet puts the top of
-                // the box AT the feet, so only floor at or under the bot can be found. A deck
-                // over the head (a canal bridge) must not count as landing ground - it would
-                // snap the landing above where the jump ended.
-                WorldPosition feet(bot->GetMapId(), bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, bot->m_movementInfo.pos.z - ai::TeleportLandingPolicy::kFeetProbeDepth);
-                if (ai::MmapLoadedAt(feet, bot->GetInstanceId(), ai::MmapGateSite::JumpLanding) && feet.ClosestCorrectPoint(ai::TeleportLandingPolicy::kFeetProbeRange, ai::TeleportLandingPolicy::kFeetProbeDepth, bot->GetInstanceId()))
-                {
-                    landingHeight = std::min(feet.getZ(), bot->m_movementInfo.pos.z);
-                    feetFloor = true;
-                }
-                else if (bot->m_movementInfo.pos.z - landingHeight > sPlayerbotAIConfig.jumpHeightLimit)
-                    landingHeight = bot->m_movementInfo.pos.z;
-            }
-
+            float const landingHeight = JumpFallLandingZ(bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, bot->m_movementInfo.pos.z, feetFloor);
             SetJumpTime(curTime + ai::TeleportLandingPolicy::SimulatedFallMs(bot->m_movementInfo.pos.z - landingHeight) + 1000);
             fallAfterJump = false;
             jumpDestination = WorldPosition(bot->GetMapId(), bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, landingHeight);
-            JudgeJumpLanding(jumpDestination, true, feetFloor);
+            if (JudgeJumpLanding(true, feetFloor) == ai::JumpFloorPolicy::Act::GoBack)
+                SetJumpTime(curTime); // nothing to fall to: the next update puts it back
             sLog.outDetail("%s: Jump: Falling simulated, height: %f, timeToLand %u", bot->GetName(), landingHeight, jumpTime);
         }
     }
@@ -3130,6 +3104,39 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
     SC_PHASE("UpdateAIInternal.exit", bot ? bot->GetName() : "(null)");
 }
 
+float PlayerbotAI::JumpFallLandingZ(float x, float y, float z, bool& feetFloor) const
+{
+    feetFloor = false;
+    float landingHeight = z;
+    bot->UpdateAllowedPositionZ(x, y, landingHeight);
+    // A long way down is not always a fall. Where the map's floor lookup misses the
+    // structure the bot stands on - a WMO deck over terrain: a custom cave 180yd over
+    // its terrain, Stormwind's streets 36yd over theirs - UpdateAllowedPositionZ answers
+    // with the terrain beneath, and the bot "falls" through the floor onto ground that
+    // has no way back up (seen: a dungeon tank that hopped once in a chase, and the
+    // random bots that collect under Stormwind). The navmesh knows better: a walkable
+    // polygon AT OR UNDER the feet means the bot has landed. Failing that, a fall
+    // deeper than AiPlayerbot.JumpHeightLimit is refused - the bot stays at the
+    // height the jump ended on.
+    if (z - landingHeight > 5.0f)
+    {
+        // ClosestCorrectPoint's box spans kFeetProbeDepth either side of its query
+        // point; centering the query kFeetProbeDepth below the feet puts the top of
+        // the box AT the feet, so only floor at or under the bot can be found. A deck
+        // over the head (a canal bridge) must not count as landing ground - it would
+        // snap the landing above where the jump ended.
+        WorldPosition feet(bot->GetMapId(), x, y, z - ai::TeleportLandingPolicy::kFeetProbeDepth);
+        if (ai::MmapLoadedAt(feet, bot->GetInstanceId(), ai::MmapGateSite::JumpLanding) && feet.ClosestCorrectPoint(ai::TeleportLandingPolicy::kFeetProbeRange, ai::TeleportLandingPolicy::kFeetProbeDepth, bot->GetInstanceId()))
+        {
+            landingHeight = std::min(feet.getZ(), z);
+            feetFloor = true;
+        }
+        else if (z - landingHeight > sPlayerbotAIConfig.jumpHeightLimit)
+            landingHeight = z;
+    }
+    return landingHeight;
+}
+
 PlayerbotAI::JumpStart PlayerbotAI::MakeJumpStart(char const* how, float dirCos, float dirSin, float hSpeed, float vSpeed) const
 {
     JumpStart start;
@@ -3175,15 +3182,16 @@ ai::JumpFloorPolicy::Facts PlayerbotAI::JumpLandingFacts(JumpStart const& start,
     return facts;
 }
 
-void PlayerbotAI::JudgeJumpLanding(WorldPosition const& landing, bool fall, bool feetFloor)
+ai::JumpFloorPolicy::Act PlayerbotAI::JudgeJumpLanding(bool fall, bool feetFloor)
 {
     namespace Policy = ai::JumpFloorPolicy;
     if (!jumpStart.how || jumpStart.judged)
-        return;
+        return Policy::Act::Keep;
     jumpStart.judged = true;
+    WorldPosition const landing = jumpDestination;
     // On a deck that moves, the start is not a place any more.
     if (bot->GetTransport() || jumpStart.from.getMapId() != landing.getMapId())
-        return;
+        return Policy::Act::Keep;
 
     WorldPosition floor;
     Policy::Facts const facts = JumpLandingFacts(jumpStart, landing, fall, feetFloor, floor);
@@ -3194,11 +3202,60 @@ void PlayerbotAI::JudgeJumpLanding(WorldPosition const& landing, bool fall, bool
     else if (!facts.landPolygon)
         count.noPolygon.fetch_add(1, std::memory_order_relaxed);
 
-    if (facts.startZ - facts.landZ > Policy::kLogDropYd)
-        sLog.outString("TortoiseBots: jump landing bot=%s how=%s branch=%s map=%u from=%.1f,%.1f,%.1f to=%.1f,%.1f,%.1f drop=%.1f tile=%d feet=%d poly=%d water=%d verdict=%s",
-            bot->GetName(), jumpStart.how, fall ? "fall" : "normal", landing.getMapId(), jumpStart.from.getX(), jumpStart.from.getY(), jumpStart.from.getZ(),
-            landing.getX(), landing.getY(), landing.getZ(), facts.startZ - facts.landZ, facts.tile, facts.feetFloor, facts.landPolygon, facts.landWater,
-            Policy::Name(Policy::Judge(facts)));
+    // A teleport's fall is AiPlayerbot.TeleportLandingFall's own business: logged, never changed.
+    bool const guard = TortoiseBots::JumpFloor::Guard().load(std::memory_order_relaxed) && std::strcmp(jumpStart.how, "teleport");
+    Policy::Verdict const verdict = Policy::Judge(facts);
+    Policy::Act const act = Policy::Decide(guard, verdict, fall);
+    if (act == Policy::Act::ToFloor)
+    {
+        jumpDestination = floor;
+        count.toFloor.fetch_add(1, std::memory_order_relaxed);
+    }
+    else if (act == Policy::Act::GoBack)
+    {
+        jumpDestination = jumpStart.from;
+        count.back.fetch_add(1, std::memory_order_relaxed);
+    }
+    if (facts.startZ - facts.landZ > Policy::kLogDropYd || act != Policy::Act::Keep)
+        LogJumpLanding(jumpStart, landing, fall, facts, verdict, Policy::Name(act));
+    return act;
+}
+
+ai::JumpFloorPolicy::Act PlayerbotAI::GuardJumpStart(JumpStart const& start, WorldPosition& landing, bool fall)
+{
+    namespace Policy = ai::JumpFloorPolicy;
+    if (!TortoiseBots::JumpFloor::Guard().load(std::memory_order_relaxed) || bot->GetTransport() || start.from.getMapId() != landing.getMapId())
+        return Policy::Act::Keep;
+
+    WorldPosition end = landing;
+    bool feetFloor = false;
+    if (fall)
+        end = WorldPosition(landing.getMapId(), landing.getX(), landing.getY(), JumpFallLandingZ(landing.getX(), landing.getY(), landing.getZ(), feetFloor));
+    if (!Policy::IsJudged(start.from.getZ(), end.getZ()))
+        return Policy::Act::Keep;
+
+    WorldPosition floor;
+    Policy::Facts const facts = JumpLandingFacts(start, end, fall, feetFloor, floor);
+    Policy::Verdict const verdict = Policy::Judge(facts);
+    Policy::Act const act = Policy::Decide(true, verdict, fall);
+    if (act == Policy::Act::Keep)
+        return act; // the landing itself logs it
+
+    bool const goBack = act == Policy::Act::GoBack;
+    TortoiseBots::JumpFloor::Counters& count = TortoiseBots::JumpFloor::Count();
+    (goBack ? count.notStarted : count.toFloor).fetch_add(1, std::memory_order_relaxed);
+    LogJumpLanding(start, end, fall, facts, verdict, goBack ? "nostart" : Policy::Name(act));
+    if (!goBack)
+        landing = floor;
+    return act;
+}
+
+void PlayerbotAI::LogJumpLanding(JumpStart const& start, WorldPosition const& landing, bool fall, ai::JumpFloorPolicy::Facts const& facts, ai::JumpFloorPolicy::Verdict verdict, char const* act) const
+{
+    sLog.outString("TortoiseBots: jump landing bot=%s how=%s branch=%s map=%u from=%.1f,%.1f,%.1f to=%.1f,%.1f,%.1f drop=%.1f tile=%d feet=%d poly=%d water=%d verdict=%s act=%s",
+        bot->GetName(), start.how, fall ? "fall" : "normal", landing.getMapId(), start.from.getX(), start.from.getY(), start.from.getZ(),
+        landing.getX(), landing.getY(), landing.getZ(), facts.startZ - facts.landZ, facts.tile, facts.feetFloor, facts.landPolygon, facts.landWater,
+        ai::JumpFloorPolicy::Name(verdict), act);
 }
 
 // A bot much lower than at its last update with no landing to explain it: some other way down than a jump.

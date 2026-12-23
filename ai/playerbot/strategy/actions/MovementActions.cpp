@@ -7567,12 +7567,20 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         landing = WorldPosition(dest.GetMapId(), ox, oy, oz);
     }
 
+    // AiPlayerbot.JumpFloorGuard: a jump known to end under the world does not start, so nobody sees the bot come back.
+    auto const jumpStart = [&] { return ai->MakeJumpStart("jump", cos(angle), sin(angle), jumpInPlace ? 0.0f : hSpeed, vSpeed); };
+    ai::JumpFloorPolicy::Act const guard = ai->GuardJumpStart(jumpStart(), landing, !goodLanding);
+    if (guard == ai::JumpFloorPolicy::Act::GoBack)
+        return false;
+    if (guard == ai::JumpFloorPolicy::Act::ToFloor)
+        timeToLand = ai::JumpFloorPolicy::LevelSeconds(vSpeed);
+
     if (!goodLanding)
         ai->SetFallAfterJump();
 
     ai->InterruptSpell(false, "jump");
     ai->StopMoving();
-    ai->SetJumpStart(ai->MakeJumpStart("jump", cos(angle), sin(angle), jumpInPlace ? 0.0f : hSpeed, vSpeed));
+    ai->SetJumpStart(jumpStart());
     ai->SetJumpDestination(landing);
     bot->SetFallInformation(maxHeight);
 

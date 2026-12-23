@@ -884,6 +884,9 @@ public:
     // The start of an arc from where the bot is now. Call it before the bot is moved along the arc.
     JumpStart MakeJumpStart(char const* how, float dirCos, float dirSin, float hSpeed, float vSpeed) const;
     void SetJumpStart(JumpStart const& start) { jumpStart = start; }
+    // AiPlayerbot.JumpFloorGuard, before a jump starts: what to do about its landing. fall: it hits something and falls from
+    // landing. ToFloor sets landing to the floor to land on.
+    ai::JumpFloorPolicy::Act GuardJumpStart(JumpStart const& start, WorldPosition& landing, bool fall);
     // ignoreReturnHold: the body's own state only (facing an attacker is no move).
     bool CanMove(bool ignoreReturnHold = false);
     // The UpdateAI call this is (a scan cache's key): one bot updates at a time on a thread.
@@ -1269,7 +1272,11 @@ protected:
     bool teleportedSinceDropCheck = false;
     // What the map and the navmesh say about a landing. floor: the walkable floor under the end of the arc, if there is one.
     ai::JumpFloorPolicy::Facts JumpLandingFacts(JumpStart const& start, WorldPosition const& landing, bool fall, bool feetFloor, WorldPosition& floor);
-    void JudgeJumpLanding(WorldPosition const& landing, bool fall, bool feetFloor);
+    // The height a fall from this point ends at. feetFloor: on a walkable floor at or just under it.
+    float JumpFallLandingZ(float x, float y, float z, bool& feetFloor) const;
+    // Judges the pending jump's landing, once. ToFloor and GoBack have set jumpDestination.
+    ai::JumpFloorPolicy::Act JudgeJumpLanding(bool fall, bool feetFloor);
+    void LogJumpLanding(JumpStart const& start, WorldPosition const& landing, bool fall, ai::JumpFloorPolicy::Facts const& facts, ai::JumpFloorPolicy::Verdict verdict, char const* act) const;
     void CheckSuddenDrop(bool landed);
     // Last SpeedChange diagnostic row, in milliseconds (RaidBossDiagnostics).
     uint32 speedChangeAckLogMs = 0;

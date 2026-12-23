@@ -962,6 +962,22 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
     return s_nearStay;
 }
 
+// AiPlayerbot.JumpFloorGuard (default 0), read again every 10 s. Bot turns read it through JumpFloor::Guard().
+void JumpFloorSettings(uint32_t nowMs)
+{
+    static uint32_t s_jumpFloorReadMs = 0; // T4: world-thread
+    static int s_jumpFloorAsked = -1;      // T4: world-thread
+    if (s_jumpFloorAsked >= 0 && WorldTimer::getMSTimeDiff(s_jumpFloorReadMs, nowMs) < 10 * 1000)
+        return;
+    s_jumpFloorReadMs = nowMs;
+    int const asked = std::atoi(ReadLivingSetting("JumpFloorGuard", "AiPlayerbot.JumpFloorGuard", "0").c_str()) == 1 ? 1 : 0;
+    if (asked != s_jumpFloorAsked)
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.JumpFloorGuard: %d (a jump or knockback that would end under the "
+            "floor it began on lands on that floor, or goes back)", asked);
+    s_jumpFloorAsked = asked;
+    JumpFloor::Guard().store(asked == 1, std::memory_order_relaxed);
+}
+
 // The places the city routine goes to: the NPCs and mailboxes a player uses in a city, from the loaded world data. Listed once,
 // when the first stay begins. Not one that walks a route or belongs to an event: it may not be there.
 std::vector<NearStay::Spot> const& NearStaySpots()
@@ -7562,6 +7578,7 @@ void BotManager::UpdateBots(uint32_t diff)
     FlushParkWave(turnNowMs);
     FarParkTick(poolGuids, turnNowMs); // LivingFarLod
     NearStayTick(turnNowMs);           // LivingNearStay
+    JumpFloorSettings(turnNowMs);      // JumpFloorGuard
     static uint32 s_jumpFloorLineMs = 0; // T4: world-thread
     if (!s_jumpFloorLineMs || WorldTimer::getMSTimeDiff(s_jumpFloorLineMs, turnNowMs) >= 60000)
     {
@@ -7569,8 +7586,12 @@ void BotManager::UpdateBots(uint32_t diff)
         uint32 const landings = jumps.landings.exchange(0, std::memory_order_relaxed);
         uint32 const noPolygon = jumps.noPolygon.exchange(0, std::memory_order_relaxed);
         uint32 const noTile = jumps.noTile.exchange(0, std::memory_order_relaxed);
+        uint32 const toFloor = jumps.toFloor.exchange(0, std::memory_order_relaxed);
+        uint32 const back = jumps.back.exchange(0, std::memory_order_relaxed);
+        uint32 const notStarted = jumps.notStarted.exchange(0, std::memory_order_relaxed);
         if (s_jumpFloorLineMs)
-            sLog.outString("TortoiseBots: jump landings in the last minute: landings=%u nopoly=%u notile=%u", landings, noPolygon, noTile);
+            sLog.outString("TortoiseBots: jump landings in the last minute: landings=%u nopoly=%u notile=%u guard=%d tofloor=%u back=%u nostart=%u",
+                landings, noPolygon, noTile, JumpFloor::Guard().load(std::memory_order_relaxed) ? 1 : 0, toFloor, back, notStarted);
         s_jumpFloorLineMs = turnNowMs ? turnNowMs : 1;
     }
     if (runAwake && (!s_runAwake.lineMs || WorldTimer::getMSTimeDiff(s_runAwake.lineMs, turnNowMs) >= 60000))

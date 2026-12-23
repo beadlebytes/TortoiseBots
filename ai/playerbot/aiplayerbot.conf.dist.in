@@ -4879,6 +4879,10 @@ AiPlayerbot.JumpInPlaceChance = 0.50
 AiPlayerbot.JumpBackwardChance = 0.10
 # Jumping height limit
 AiPlayerbot.JumpHeightLimit = 60
+# A jump or knockback that would end more than 5 yd below its start, where there
+# is no walkable ground and no water (under Stormwind's streets), lands on the
+# floor it jumped from or goes back to where it began. Read again every 10 s.
+# AiPlayerbot.JumpFloorGuard = 0
 # Land a bot whose near teleport (Banish, a summon) ends in mid-air: the floor
 # under the destination is probed and the bot falls to it (about the fall time
 # plus a second), instead of hovering there until the next teleport. Changes
