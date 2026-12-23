@@ -54,6 +54,7 @@
 #include "../../runtime/QueuedOrderPolicy.h"
 #include "../../runtime/RemoteCommanderTasks.h"
 #include "../../runtime/policy/movement/TeleportLandingPolicy.h"
+#include "../../runtime/JumpFloor.h"
 #include "../../runtime/AltBotService.h"
 #include "ByteBuffer.h"
 #include "ObjectAccessor.h"
@@ -798,6 +799,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     bool travelJumpLanded = false;
     if (jumpTime && (jumpTime < curTime || (jumpTime + 10000 < curTime)))
     {
+        if (!fallAfterJump && jumpDestination)
+            JudgeJumpLanding(jumpDestination, false, false);
+
         // might be not needed
         if (GetJumpDestination())
         {
@@ -847,6 +851,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             bot->m_movementInfo.AddMovementFlag(MOVEFLAG_JUMPING);
             // simulate falling
             float landingHeight = bot->m_movementInfo.pos.z;
+            bool feetFloor = false;
             bot->UpdateAllowedPositionZ(bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, landingHeight);
             // A long way down is not always a fall. Where the map's floor lookup misses the
             // structure the bot stands on - a WMO deck over terrain: a custom cave 180yd over
@@ -866,7 +871,10 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
                 // snap the landing above where the jump ended.
                 WorldPosition feet(bot->GetMapId(), bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, bot->m_movementInfo.pos.z - ai::TeleportLandingPolicy::kFeetProbeDepth);
                 if (ai::MmapLoadedAt(feet, bot->GetInstanceId(), ai::MmapGateSite::JumpLanding) && feet.ClosestCorrectPoint(ai::TeleportLandingPolicy::kFeetProbeRange, ai::TeleportLandingPolicy::kFeetProbeDepth, bot->GetInstanceId()))
+                {
                     landingHeight = std::min(feet.getZ(), bot->m_movementInfo.pos.z);
+                    feetFloor = true;
+                }
                 else if (bot->m_movementInfo.pos.z - landingHeight > sPlayerbotAIConfig.jumpHeightLimit)
                     landingHeight = bot->m_movementInfo.pos.z;
             }
@@ -874,9 +882,11 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             SetJumpTime(curTime + ai::TeleportLandingPolicy::SimulatedFallMs(bot->m_movementInfo.pos.z - landingHeight) + 1000);
             fallAfterJump = false;
             jumpDestination = WorldPosition(bot->GetMapId(), bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, landingHeight);
+            JudgeJumpLanding(jumpDestination, true, feetFloor);
             sLog.outDetail("%s: Jump: Falling simulated, height: %f, timeToLand %u", bot->GetName(), landingHeight, jumpTime);
         }
     }
+    CheckSuddenDrop(travelJumpLanded);
 
     // R7 travel-jump bursts: resume or chain on the landing, gaps, gate ends.
     if (ai::TravelJumpPolicy::Cfg().on.load(std::memory_order_relaxed))
@@ -3120,8 +3130,98 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
     SC_PHASE("UpdateAIInternal.exit", bot ? bot->GetName() : "(null)");
 }
 
+PlayerbotAI::JumpStart PlayerbotAI::MakeJumpStart(char const* how, float dirCos, float dirSin, float hSpeed, float vSpeed) const
+{
+    JumpStart start;
+    start.how = how;
+    start.from = WorldPosition(bot);
+    // Hit again in the air, the bot is at a point of the first arc: the place it last stood is that arc's start. A teleport
+    // fall has none, only the floor it was falling to.
+    if (jumpTime && jumpStart.how && jumpStart.from.getMapId() == start.from.getMapId())
+        start.from = jumpStart.from.getZ() > jumpDestination.getZ() && !std::strcmp(jumpStart.how, "teleport") ? jumpDestination : jumpStart.from;
+    float const reach = hSpeed * ai::JumpFloorPolicy::LevelSeconds(vSpeed);
+    start.level = WorldPosition(bot->GetMapId(), bot->GetPositionX() + dirCos * reach, bot->GetPositionY() + dirSin * reach, start.from.getZ());
+    return start;
+}
+
+ai::JumpFloorPolicy::Facts PlayerbotAI::JumpLandingFacts(JumpStart const& start, WorldPosition const& landing, bool fall, bool feetFloor, WorldPosition& floor)
+{
+    namespace Policy = ai::JumpFloorPolicy;
+    uint32 const instanceId = bot->GetInstanceId();
+    Policy::Facts facts;
+    facts.startZ = start.from.getZ();
+    facts.landZ = landing.getZ();
+    facts.tile = ai::MmapLoadedAt(landing, instanceId, ai::MmapGateSite::JumpLanding);
+    if (!facts.tile)
+        return facts;
+
+    WorldPosition polygon = landing;
+    facts.landPolygon = polygon.ClosestCorrectPoint(Policy::kPolygonRangeYd, Policy::kPolygonRangeYd, instanceId);
+    if (!Policy::IsJudged(facts.startZ, facts.landZ))
+        return facts;
+
+    // A fall has already looked under the feet, and its landing is what it found.
+    facts.feetFloor = feetFloor;
+    floor = landing;
+    if (!fall)
+    {
+        WorldPosition level(start.level.getMapId(), start.level.getX(), start.level.getY(), start.level.getZ() - Policy::kLevelProbeDepth);
+        facts.tile = ai::MmapLoadedAt(level, instanceId, ai::MmapGateSite::JumpLanding);
+        facts.feetFloor = facts.tile && level.ClosestCorrectPoint(Policy::kLevelProbeRange, Policy::kLevelProbeHeight, instanceId);
+        if (facts.feetFloor)
+            floor = level;
+    }
+    facts.landWater = WorldPosition(landing.getMapId(), landing.getX(), landing.getY(), landing.getZ() - Policy::kWaterProbeDepth).isInWater();
+    return facts;
+}
+
+void PlayerbotAI::JudgeJumpLanding(WorldPosition const& landing, bool fall, bool feetFloor)
+{
+    namespace Policy = ai::JumpFloorPolicy;
+    if (!jumpStart.how || jumpStart.judged)
+        return;
+    jumpStart.judged = true;
+    // On a deck that moves, the start is not a place any more.
+    if (bot->GetTransport() || jumpStart.from.getMapId() != landing.getMapId())
+        return;
+
+    WorldPosition floor;
+    Policy::Facts const facts = JumpLandingFacts(jumpStart, landing, fall, feetFloor, floor);
+    TortoiseBots::JumpFloor::Counters& count = TortoiseBots::JumpFloor::Count();
+    count.landings.fetch_add(1, std::memory_order_relaxed);
+    if (!facts.tile)
+        count.noTile.fetch_add(1, std::memory_order_relaxed);
+    else if (!facts.landPolygon)
+        count.noPolygon.fetch_add(1, std::memory_order_relaxed);
+
+    if (facts.startZ - facts.landZ > Policy::kLogDropYd)
+        sLog.outString("TortoiseBots: jump landing bot=%s how=%s branch=%s map=%u from=%.1f,%.1f,%.1f to=%.1f,%.1f,%.1f drop=%.1f tile=%d feet=%d poly=%d water=%d verdict=%s",
+            bot->GetName(), jumpStart.how, fall ? "fall" : "normal", landing.getMapId(), jumpStart.from.getX(), jumpStart.from.getY(), jumpStart.from.getZ(),
+            landing.getX(), landing.getY(), landing.getZ(), facts.startZ - facts.landZ, facts.tile, facts.feetFloor, facts.landPolygon, facts.landWater,
+            Policy::Name(Policy::Judge(facts)));
+}
+
+// A bot much lower than at its last update with no landing to explain it: some other way down than a jump.
+void PlayerbotAI::CheckSuddenDrop(bool landed)
+{
+    WorldPosition const now(bot);
+    bool const teleported = teleportedSinceDropCheck;
+    teleportedSinceDropCheck = false;
+    WorldPosition const last = lastDropCheck;
+    lastDropCheck = now;
+    if (landed || jumpTime || !last || last.getMapId() != now.getMapId() || bot->IsTaxiFlying() || bot->GetTransport())
+        return;
+    float const moved = std::sqrt(last.sqDistance2d(now));
+    if (!ai::JumpFloorPolicy::IsSuddenDrop(last.getZ(), now.getZ(), moved))
+        return;
+    sLog.outString("TortoiseBots: jump landing bot=%s how=%s branch=none map=%u from=%.1f,%.1f,%.1f to=%.1f,%.1f,%.1f drop=%.1f moved=%.1f action=\"%s\"",
+        bot->GetName(), teleported ? "teleport" : "other", now.getMapId(), last.getX(), last.getY(), last.getZ(), now.getX(), now.getY(), now.getZ(),
+        last.getZ() - now.getZ(), moved, currentEngine ? currentEngine->GetLastOutcomeName() : "");
+}
+
 void PlayerbotAI::HandleTeleportAck()
 {
+    teleportedSinceDropCheck = true;
     // Issue #84 (P2): the single choke point every BotManager-driven ack
     // flows through (UpdateBots skips AI updates this tick). Engines compare
     // this counter to drain stale queues on arrival, however short the hop.
@@ -3183,6 +3283,7 @@ void PlayerbotAI::HandleTeleportAck()
                 probeFound, probeZ, mapFloorZ, sPlayerbotAIConfig.jumpHeightLimit, WorldTimer::getMSTime());
             if (jump.hasDestination)
             {
+                SetJumpStart(MakeJumpStart("teleport", 1.0f, 0.0f, 0.0f, 0.0f));
                 SetJumpDestination(WorldPosition(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
                     jump.destinationZ));
                 SetJumpTime(jump.jumpTimeMs);

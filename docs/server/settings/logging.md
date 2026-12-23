@@ -600,7 +600,7 @@ Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near
 
 A bot the director sent to a player (or the test anchor) gets a stay when it arrives. For `LivingNearStayMin` to `LivingNearStayMax` minutes its own goals must lie within `LivingNearStayYd` of where the player stood at that moment. A bot in a group, in an instance, on a dungeon run, with an owner or with a guild order gets none. Arriving at the same place again does not start the time over. A kind of goal that was not found because of the stay is tried again after one minute and does not count as an empty grind search. The exception is a quest search by a bot that carries a finished quest: it keeps its normal ten minutes, or until the stay ends.
 
-When it ends: `TortoiseBots: near stay end bot=<name> level=<n> zone=<id> end=<why> sec=<n> goals=<n> farYd=<n> lastWork=<event>:<sec> lastGoal=<kind>:<result> spots=<n> spotFails=<n> goalKind=<kind> goalStatus=<status> goalSec=<n> goalLeftYd=<n> goalWorked=<0/1>`. `goals` is the number of goals it took, `farYd` the furthest of them from the centre; -1 is one on another map. `lastWork` is the last `bot_events.csv` event that counts as work and how many seconds before the end it was. `lastGoal` is the last search: `picked`, `empty` or `failed` (it could not walk there). `-` is none. `spots` is the number of city spots it stood at, `spotFails` those it gave up for the rest of the stay. The `goal` fields are the last goal the director saw: its purpose, its travel status now, seconds since the director first saw it, straight yards left when it last looked (-1 is another map, or no goal) and whether the bot got to work there. `end=idle` is 90 seconds in which the bot got no 5 yards nearer to a goal than before and did no work; at a goal it reached, the first 5 minutes count as busy too. A bot of the city routine has `goalKind=spot`: `travel` on its way, `there` at the spot, where it is always busy. Setting out for a goal counts only if the goal before it came to something. `end=run` adds `lease=<name>`. `level` and `zone` are 0 for a bot that is offline.
+When it ends: `TortoiseBots: near stay end bot=<name> level=<n> zone=<id> end=<why> sec=<n> goals=<n> farYd=<n> lastWork=<event>:<sec> lastGoal=<kind>:<result> spots=<n> spotFails=<n> goalKind=<kind> goalStatus=<status> goalSec=<n> goalLeftYd=<n> goalWorked=<0/1>`. `goals` is the number of goals it took, `farYd` the furthest of them from the centre; -1 is one on another map. `lastWork` is the last `bot_events.csv` event that counts as work and how many seconds before the end it was. `lastGoal` is the last search: `picked`, `empty` or `failed` (it could not walk there). `-` is none. `spots` is the number of city spots it stood at, `spotFails` those it gave up for the rest of the stay. The `goal` fields are the last goal the director saw: its purpose, its travel status now, seconds since the director first saw it, straight yards left when it last looked (-1 is another map, or no goal; `goalSec` is -1 too when it never saw one) and whether the bot got to work there. `end=idle` is 90 seconds in which the bot got no 5 yards nearer to a goal than before and did no work; at a goal it reached, the first 5 minutes count as busy too. A bot of the city routine has `goalKind=spot`: `travel` on its way, `there` at the spot, where it is always busy. Setting out for a goal counts only if the goal before it came to something. `end=run` adds `lease=<name>`. `level` and `zone` are 0 for a bot that is offline.
 
 Work is looting, money, XP, gathering, selling, buying, repairing, mail, auctions, a quest taken, moved on or handed in, a trainer, crafting, new gear and nearby errands. It counts with or without `bot_events.csv` in `AiPlayerbot.AllowedLogFiles`. During a stay the bot does not leave the zone for want of goals, because it outgrew it or because it has no business in a city. The two minutes without a goal start over when the stay ends. It also does not join a battleground of bots only, does not queue for one by itself, and is not lifted to an auctioneer.
 
@@ -624,6 +624,25 @@ In a capital, a bot on a stay that finds no goal walks to a service NPC or a mai
 | `parked` | went on paper (`LivingFarLod`) |
 | `gone` | offline, between maps or on another map |
 | `off` | the switch went back to 0 |
+
+### Jump landing lines
+
+Always on. They show which bots end up far below where they stood (Stormwind's streets are a deck about 37 yd over the terrain).
+
+- Every jump, knockback or teleport fall that ends more than 8 yd below its start: `TortoiseBots: jump landing bot=<name> how=jump|knockback|teleport branch=normal|fall map=<n> from=<x,y,z> to=<x,y,z> drop=<yd> tile=<0/1> feet=<0/1> poly=<0/1> water=<0/1> verdict=<rule>`.
+- A bot more than 15 yd lower than at its last update, and more yards down than along, that no such landing, flight, boat or change of map explains: `TortoiseBots: jump landing bot=<name> how=other|teleport branch=none map=<n> from= to= drop=<yd> moved=<yd along> action="<last action>"`. `how=teleport` is a near teleport since the last update. `action=""` is a bot that has done nothing yet.
+- Once a minute: `TortoiseBots: jump landings in the last minute: landings=<n> nopoly=<n> notile=<n>`. `landings` counts all of them, however small the drop.
+
+| Field | Meaning |
+|---|---|
+| `from` | where the bot stood before the jump. Hit again in the air, it is the place it last stood |
+| `to` | where the jump puts it |
+| `branch` | `normal`: the landing was worked out before the jump. `fall`: the jump hit something in the air and the bot falls from there |
+| `tile` | the navmesh is loaded at the landing (and at the level point). With 0 the next three are 0 because nothing was looked up |
+| `feet` | a walkable floor at or just under the point where the jump ended: for `normal`, where the arc is back at its start height; for `fall`, under the bot in the air |
+| `poly`, `nopoly` | a walkable polygon within 2 yd of `to`; the landings without one (those with no navmesh are in `notile` only) |
+| `water` | `to` is in water |
+| `verdict` | what the rule says, whether or not anything acts on it: `floor` (land on that floor), `polygon` or `water` (fine as it is), `refuse` (none of them: back to `from`), `notile` (cannot tell) |
 
 ## Log Rotation & Previous-Run Logs
 

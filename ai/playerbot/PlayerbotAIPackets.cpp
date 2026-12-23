@@ -578,6 +578,8 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
         ack << bot->m_movementInfo;
         bot->GetSession()->HandleMoveKnockBackAck(ack);
 
+        SetJumpStart(MakeJumpStart("knockback", vcos, vsin, horizontalSpeed, verticalSpeed));
+
         // write jump time
         uint32 curTime = WorldTimer::getMSTime();
         jumpTime = curTime + sWorld.GetAverageDiff() + (uint32)(timeToLand * static_cast<uint32>(IN_MILLISECONDS)) + 1000;

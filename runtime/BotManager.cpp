@@ -115,6 +115,7 @@
 #include "BotParkPolicy.h"
 #include "FarParkPolicy.h"
 #include "NearStay.h"
+#include "JumpFloor.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include <string>
 #include <unordered_map>
@@ -7561,6 +7562,17 @@ void BotManager::UpdateBots(uint32_t diff)
     FlushParkWave(turnNowMs);
     FarParkTick(poolGuids, turnNowMs); // LivingFarLod
     NearStayTick(turnNowMs);           // LivingNearStay
+    static uint32 s_jumpFloorLineMs = 0; // T4: world-thread
+    if (!s_jumpFloorLineMs || WorldTimer::getMSTimeDiff(s_jumpFloorLineMs, turnNowMs) >= 60000)
+    {
+        JumpFloor::Counters& jumps = JumpFloor::Count();
+        uint32 const landings = jumps.landings.exchange(0, std::memory_order_relaxed);
+        uint32 const noPolygon = jumps.noPolygon.exchange(0, std::memory_order_relaxed);
+        uint32 const noTile = jumps.noTile.exchange(0, std::memory_order_relaxed);
+        if (s_jumpFloorLineMs)
+            sLog.outString("TortoiseBots: jump landings in the last minute: landings=%u nopoly=%u notile=%u", landings, noPolygon, noTile);
+        s_jumpFloorLineMs = turnNowMs ? turnNowMs : 1;
+    }
     if (runAwake && (!s_runAwake.lineMs || WorldTimer::getMSTimeDiff(s_runAwake.lineMs, turnNowMs) >= 60000))
     {
         if (s_runAwake.lineMs && s_runAwake.kept)

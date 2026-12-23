@@ -7572,6 +7572,7 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
 
     ai->InterruptSpell(false, "jump");
     ai->StopMoving();
+    ai->SetJumpStart(ai->MakeJumpStart("jump", cos(angle), sin(angle), jumpInPlace ? 0.0f : hSpeed, vSpeed));
     ai->SetJumpDestination(landing);
     bot->SetFallInformation(maxHeight);
 

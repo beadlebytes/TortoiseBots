@@ -25,6 +25,7 @@
 #include "playerbot/BotAreaTriggerPolicy.h"
 #include "playerbot/FollowTrailPolicy.h"
 #include "../../runtime/PublicNotePolicy.h"
+#include "../../runtime/policy/movement/JumpFloorPolicy.h"
 #include "../../runtime/BotManager.h"
 #include "../../runtime/RecentWindowPolicy.h"
 
@@ -871,6 +872,18 @@ public:
     bool IsJumping() { return jumpTime; }
     void SetFallAfterJump() { fallAfterJump = true; }
     void SetJumpTime(uint32 time) { jumpTime = time; }
+
+    // Where a jump, knockback or teleport fall began, kept until it has landed (JumpFloorPolicy.h).
+    struct JumpStart
+    {
+        WorldPosition from;        // the last place the bot stood
+        WorldPosition level;       // the arc back at that height, had it hit nothing
+        char const* how = nullptr; // "jump", "knockback", "teleport"; null = no start known
+        bool judged = false;       // the landing has been judged: a simulated fall ends in a second landing
+    };
+    // The start of an arc from where the bot is now. Call it before the bot is moved along the arc.
+    JumpStart MakeJumpStart(char const* how, float dirCos, float dirSin, float hSpeed, float vSpeed) const;
+    void SetJumpStart(JumpStart const& start) { jumpStart = start; }
     // ignoreReturnHold: the body's own state only (facing an attacker is no move).
     bool CanMove(bool ignoreReturnHold = false);
     // The UpdateAI call this is (a scan cache's key): one bot updates at a time on a thread.
@@ -1250,6 +1263,14 @@ protected:
     WorldPosition jumpDestination;
     uint32 jumpTime;
     bool fallAfterJump;
+    JumpStart jumpStart;
+    // The place of the last update, for a drop that no landing explains, and whether a teleport came in between.
+    WorldPosition lastDropCheck;
+    bool teleportedSinceDropCheck = false;
+    // What the map and the navmesh say about a landing. floor: the walkable floor under the end of the arc, if there is one.
+    ai::JumpFloorPolicy::Facts JumpLandingFacts(JumpStart const& start, WorldPosition const& landing, bool fall, bool feetFloor, WorldPosition& floor);
+    void JudgeJumpLanding(WorldPosition const& landing, bool fall, bool feetFloor);
+    void CheckSuddenDrop(bool landed);
     // Last SpeedChange diagnostic row, in milliseconds (RaidBossDiagnostics).
     uint32 speedChangeAckLogMs = 0;
     // Scripted area triggers the bot stands in (issue #984, BotAreaTriggers.h).
