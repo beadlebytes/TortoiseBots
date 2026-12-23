@@ -388,10 +388,18 @@ inline void LogTravelSearchEmpty(PlayerbotAI* ai, Player* bot, std::string const
     sPlayerbotAIConfig.logEvent(ai, "TravelSearchEmpty", GetTravelPurposeName(parkKey), detail);
 }
 
-// One leg of the way to a spot of the city routine. leftYd: the whole way from here. false: no way there on foot.
-static bool WalkSpotLeg(Player* bot, WorldPosition const& botPos, WorldPosition const& stand, float& leftYd)
+// One leg of the way to a spot of the city routine. leftYd: the whole way from here. false: no way there on foot;
+// why, if asked for, then gets the numbers.
+static bool WalkSpotLeg(Player* bot, WorldPosition const& botPos, WorldPosition const& stand, float& leftYd, std::string* why = nullptr)
 {
     std::vector<WorldPosition> const path = botPos.GetPathTo(stand, bot);
+    if (why)
+    {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "z=%.1f yd=%.0f points=%u short=%.1f", botPos.getZ(), botPos.distance(stand),
+            static_cast<uint32>(path.size()), (path.empty() ? botPos : path.back()).distance(stand));
+        *why = buf;
+    }
     if (path.size() < 2 || !stand.isPathTo(path, 3.0f))
         return false;
     leftYd = botPos.GetPathLength(path);
@@ -415,7 +423,7 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
     if (!stays.FindLimit(guid, stay) || !stay.spots || stay.spots->empty() || !ai->IsInCapitalCity())
         return false;
 
-    auto const failed = [&](N::Spot const& spot, char const* why)
+    auto const failed = [&](N::Spot const& spot, std::string const& why)
     {
         stays.SpotFailed(guid, spot.id);
         sPlayerbotAIConfig.logEvent(ai, "NearStaySpotFailed", std::string(spot.kind) + ":" + std::to_string(spot.entry), why);
@@ -457,9 +465,10 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             failed(spot, "nopoint");
             continue;
         }
-        if (!WalkSpotLeg(bot, botPos, stand, leftYd))
+        std::string numbers;
+        if (!WalkSpotLeg(bot, botPos, stand, leftYd, &numbers))
         {
-            failed(spot, "nopath");
+            failed(spot, "nopath " + numbers);
             continue;
         }
         stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd, nowMs + N::SpotMs(leftYd, rand_norm_f()));

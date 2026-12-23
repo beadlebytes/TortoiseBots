@@ -28,7 +28,8 @@ struct Mark
     float radiusYd = 0.0f;
     uint32_t startMs = 0;
     uint32_t stayMs = 0;
-    uint32_t lastGoalMs = 0;      // the director last saw it with a goal
+    uint32_t lastGoalMs = 0;      // the director last saw it busy: getting nearer to a goal, at one, or fighting
+    GoalClock goal;               // the goal it saw last
     uint32_t lastWorkMs = 0;      // it last got something done (IsWork); the start until then
     std::string lastWork;         // ... and what, "" for nothing yet
     std::string lastGoal;         // its last search and how that went, for the end line
@@ -187,6 +188,13 @@ public:
     void SawGoal(uint32_t guid, uint32_t nowMs)
     {
         Change(guid, [nowMs](Mark& mark) { mark.lastGoalMs = nowMs; });
+    }
+    // Is it busy with its goal (GoalBusy)?
+    bool LookAtGoal(uint32_t guid, GoalSeen const& seen, uint32_t nowMs)
+    {
+        bool busy = false;
+        Change(guid, [&](Mark& mark) { busy = GoalBusy(mark.goal, seen, nowMs); });
+        return busy;
     }
     // It stands at the spot. false: it holds another by now.
     bool AtSpot(uint32_t guid, uint32_t spotId)

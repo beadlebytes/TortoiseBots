@@ -4,12 +4,42 @@
 
 #include <cstdio>
 #include <iterator>
+#include <utility>
 
 namespace N = TortoiseBots::NearStay;
 using TortoiseBots::BotActivity;
 
 static int g_fail = 0;
 #define CHECKF(cond, ...) do { if (!(cond)) { ++g_fail; std::printf("FAIL %s:%d ", __FILE__, __LINE__); std::printf(__VA_ARGS__); std::printf("\n"); } } while (0)
+
+// A bot on a stay as the director sees it, every kCheckMs: when its goal clock was last refreshed.
+struct Look
+{
+    N::GoalClock clock;
+    uint32_t start, now, goalMs, workMs;
+    explicit Look(uint32_t at) : start(at), now(at), goalMs(at), workMs(at) {}
+    bool See(N::GoalPhase phase, float x, float leftYd, char const* kind = "GatherFishing")
+    {
+        N::GoalSeen seen;
+        seen.phase = phase;
+        seen.x = x;
+        seen.leftYd = leftYd;
+        seen.kind = kind;
+        now += N::kCheckMs;
+        bool const busy = N::GoalBusy(clock, seen, now);
+        if (busy)
+            goalMs = now;
+        return busy;
+    }
+    uint32_t Sec() const { return (now - start) / 1000; }
+    bool Idle() const
+    {
+        N::EndFacts facts;
+        facts.noGoalMs = N::SinceMs(goalMs, now);
+        facts.noWorkMs = N::SinceMs(workMs, now);
+        return N::EndReason(facts) == N::End::Idle;
+    }
+};
 
 int main()
 {
@@ -110,6 +140,106 @@ int main()
     facts.on = false;
     CHECKF(N::EndReason(facts) == N::End::Off, "off");
 
+    // Busy is getting nearer, whatever the kind of goal. Starts near the wrap of the clock too.
+    using P = N::GoalPhase;
+    for (uint32_t const at : {uint32_t(1000), uint32_t(0) - 100000u})
+    {
+        for (char const* kind : {"GatherFishing", "GatherMining", "Grind", "QuestObjective1"})
+        {
+            Look walk(at);
+            for (int i = 0; i < 40; ++i)
+                CHECKF(walk.See(P::Travel, 1.0f, 250.0f - 6.0f * i, kind) && !walk.Idle(), "%s: nearer at every look", kind);
+            CHECKF(walk.clock.progressed && !walk.clock.worked && walk.clock.kind == kind && walk.clock.leftYd == 16.0f, "%s: noted", kind);
+        }
+        Look slow(at);
+        for (int i = 0; i < 100; ++i)
+        {
+            slow.See(P::Travel, 1.0f, 250.0f - 2.0f * i);
+            CHECKF(!slow.Idle(), "2 yd at a time adds up");
+        }
+
+        Look still(at);
+        still.See(P::Travel, 1.0f, 200.0f);
+        uint32_t const from = still.Sec();
+        while (!still.Idle() && still.Sec() < 1000)
+            still.See(P::Travel, 1.0f, 200.0f);
+        CHECKF(still.Sec() - from == 90, "standing still: idle after 90 s, not %u", still.Sec() - from);
+
+        Look toAndFro(at);
+        toAndFro.See(P::Travel, 1.0f, 200.0f);
+        toAndFro.See(P::Travel, 1.0f, 170.0f);
+        uint32_t const best = toAndFro.Sec();
+        for (int i = 0; !toAndFro.Idle() && i < 200; ++i)
+            toAndFro.See(P::Travel, 1.0f, i % 2 ? 170.0f : 230.0f);
+        CHECKF(toAndFro.Sec() - best == 90, "to and fro: idle 90 s after the best, not %u", toAndFro.Sec() - best);
+
+        // Three goals it can't get to, 60 s each: only the first starts the clock.
+        Look chain(at);
+        chain.See(P::Travel, 1.0f, 200.0f);
+        uint32_t const first = chain.Sec();
+        for (int i = 1; !chain.Idle() && i < 36; ++i)
+            chain.See(P::Travel, 1.0f + i / 12, 200.0f + i / 12);
+        CHECKF(chain.Sec() - first == 90, "three in a row: idle after 90 s, not %u", chain.Sec() - first);
+        // The same with a wait before each walk.
+        Look waits(at);
+        waits.See(P::Travel, 1.0f, 200.0f);
+        for (int i = 1; i < 18; ++i)
+            CHECKF(!waits.See(i % 6 ? P::Other : P::Travel, 1.0f + i / 6, 200.0f), "a wait doesn't make the next one count");
+
+        // One that made progress, or was reached, lets the next start the clock.
+        Look good(at);
+        CHECKF(good.See(P::Travel, 1.0f, 200.0f) && good.See(P::Travel, 1.0f, 190.0f) && good.See(P::Travel, 2.0f, 300.0f) &&
+            !good.See(P::Travel, 2.0f, 299.0f) && !good.See(P::Travel, 3.0f, 100.0f), "after progress: once");
+        CHECKF(good.See(P::Work, 3.0f, 2.0f) && good.See(P::Travel, 4.0f, 80.0f), "after one it reached");
+
+        // Working: 5 minutes of it, then only work rows count.
+        Look work(at);
+        work.See(P::Work, 1.0f, 2.0f);
+        uint32_t const begun = work.now;
+        while (work.now - begun < 295000)
+            CHECKF(work.See(P::Work, 1.0f, 2.0f), "at work, %u s", (work.now - begun) / 1000);
+        N::GoalClock last = work.clock;
+        N::GoalSeen water;
+        water.phase = P::Work;
+        water.x = 1.0f;
+        water.leftYd = 2.0f;
+        CHECKF(N::GoalBusy(last, water, begun + 299000) && !N::GoalBusy(last, water, begun + 300000), "4:59 and 5:00");
+        uint32_t const spent = work.goalMs;
+        while (!work.Idle() && work.now - begun < 1000000)
+            CHECKF(!work.See(P::Work, 1.0f, 2.0f), "5 minutes are up");
+        CHECKF(work.now - spent == 90000 && work.clock.worked, "idle 90 s after them");
+        work.workMs = work.now;
+        CHECKF(!work.Idle(), "a work row: busy again");
+        // Taking the same water again gives no new 5 minutes; other water does.
+        CHECKF(!work.See(P::None, 0.0f, 0.0f) && !work.See(P::Work, 1.0f, 2.0f) && work.See(P::Work, 2.0f, 2.0f), "per place");
+
+        // Waiting never counts, and the walk is measured from where it began.
+        Look ready(at);
+        for (int i = 0; i < 18; ++i)
+            CHECKF(!ready.See(P::Other, 1.0f, 200.0f - 10.0f * i), "ready or on cooldown");
+        CHECKF(ready.Idle(), "idle while it waits");
+        CHECKF(ready.See(P::Travel, 1.0f, 240.0f) && ready.See(P::Travel, 1.0f, 235.0f), "then it walks");
+        CHECKF(!ready.See(P::Travel, 1.0f, FLT_MAX) && ready.clock.bestYd == 235.0f, "on another map it is no nearer");
+    }
+    {
+        // What the end line tells: the last goal, also after it was dropped.
+        N::GoalClock clock;
+        N::GoalSeen seen;
+        CHECKF(!N::GoalBusy(clock, seen, 1000) && !clock.any, "no goal yet");
+        seen.phase = P::Travel;
+        seen.map = 1;
+        seen.leftYd = 60.0f;
+        seen.kind = "Grind";
+        seen.status = "travel";
+        CHECKF(N::GoalBusy(clock, seen, 5000) && clock.any && clock.pickMs == 5000, "picked");
+        N::GoalSeen none;
+        none.status = "expired";
+        CHECKF(!N::GoalBusy(clock, none, 9000) && clock.kind == "Grind" && clock.status == "expired" && clock.leftYd == 60.0f &&
+            clock.pickMs == 5000, "dropped, but known");
+        seen.map = 0;
+        CHECKF(!N::GoalBusy(clock, seen, 12000) && clock.pickMs == 12000, "the same x, y on another map is another goal");
+    }
+
     // A search the stay emptied, and one that was empty anyway.
     CHECKF(N::MissedByStay(true, "nearstay=3,toofar=1", false, false), "rejected by the stay");
     CHECKF(!N::MissedByStay(true, "toofar=1", false, true), "rejected for something else");
@@ -127,7 +257,8 @@ int main()
     detail.goals = 3;
     detail.farYd = 212.4f;
     CHECKF(N::EndLine("Bob", 12, 40, N::End::Idle, detail) ==
-        "near stay end bot=Bob level=12 zone=40 end=idle sec=95 goals=3 farYd=212 lastWork=- lastGoal=- spots=0 spotFails=0", "end line");
+        "near stay end bot=Bob level=12 zone=40 end=idle sec=95 goals=3 farYd=212 lastWork=- lastGoal=- spots=0 spotFails=0 "
+        "goalKind=- goalStatus=- goalSec=-1 goalLeftYd=-1 goalWorked=0", "end line");
     detail.farYd = FLT_MAX;
     detail.work = "SellAction";
     detail.workMs = 41900;
@@ -135,8 +266,15 @@ int main()
     detail.lease = "dungeon";
     detail.spots = 4;
     detail.spotFails = 1;
+    detail.seen.any = true;
+    detail.seen.kind = "Gather Fishing";
+    detail.seen.status = "work";
+    detail.seen.leftYd = 12.4f;
+    detail.seen.worked = true;
+    detail.seenMs = 65900;
     CHECKF(N::EndLine("Bob", 12, 40, N::End::Run, detail) == "near stay end bot=Bob level=12 zone=40 end=run sec=95 goals=3 "
-        "farYd=-1 lastWork=SellAction:41 lastGoal=trainer_class:empty spots=4 spotFails=1 lease=dungeon", "all of it");
+        "farYd=-1 lastWork=SellAction:41 lastGoal=trainer_class:empty spots=4 spotFails=1 "
+        "goalKind=Gather_Fishing goalStatus=work goalSec=65 goalLeftYd=12 goalWorked=1 lease=dungeon", "all of it");
 
     // The city routine.
     std::vector<N::Spot> const listed = {{1, 100, "auctioneer", 0, 110.0f, 200.0f}, {2, 101, "banker", 0, 100.0f, 300.0f},
@@ -190,6 +328,11 @@ int main()
     stays.NoteGoal(7, 0, 103.0f, 204.0f);
     stays.NoteBlock(7, "a");
     stays.NoteBlock(7, "a");
+    N::GoalSeen seen;
+    seen.phase = N::GoalPhase::Travel;
+    seen.leftYd = 50.0f;
+    CHECKF(stays.LookAtGoal(7, seen, 41) && !stays.LookAtGoal(7, seen, 42) && !stays.LookAtGoal(8, seen, 42), "a look");
+    CHECKF(stays.Find(7, got) && got.goal.pickMs == 41 && got.lastGoalMs == 0, "kept with the mark; the director sets the clock");
     stays.SawGoal(7, 42);
     stays.Ask(7, N::End::Order);
     stays.Ask(7, N::End::Need);

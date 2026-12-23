@@ -5579,6 +5579,8 @@ void EndNearStay(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai, NearStay::End
     detail.goal = mark.lastGoal;
     detail.spots = mark.spotsSeen;
     detail.spotFails = static_cast<uint32_t>(mark.failedSpots.size());
+    detail.seen = mark.goal;
+    detail.seenMs = NearStay::SinceMs(mark.goal.pickMs, nowMs);
     detail.lease = BotActivityName(BotActivityLeaseManager::Instance().GetActivity(guidLow));
     TB_LOG_BASIC("TortoiseBots: %s", NearStay::EndLine(mark.name.c_str(), bot ? bot->GetLevel() : 0,
         bot ? bot->GetCachedZoneId() : 0, why, detail).c_str());
@@ -5592,6 +5594,38 @@ void EndNearStay(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai, NearStay::End
     for (char const* key : {"targetless since", "targetless reset at", "targetless leave until"})
         context->GetValue<time_t>("manual time", key)->Set(0);
     context->GetValue<bool>("manual bool", "targetless leave trip")->Set(false);
+}
+
+// The bot's travel target for the stay's idle clock. Not GetTravelState(): that is IDLE for fishing, mining and grinding.
+NearStay::GoalSeen NearStaySeen(::Player* bot, ai::TravelTarget* target)
+{
+    static char const* const names[] = {"none", "prepare", "ready", "travel", "work", "cooldown", "expired"};
+    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(ai::TravelStatus::MAX_TRAVEL_STATUS), "a name for every status");
+    NearStay::GoalSeen seen;
+    if (!target)
+        return seen;
+    ai::TravelStatus const status = target->GetStatus();
+    if (status < ai::TravelStatus::MAX_TRAVEL_STATUS)
+        seen.status = names[static_cast<size_t>(status)];
+    ai::WorldPosition* const position = target->getPosition();
+    ai::TravelDestination* const destination = target->GetDestination();
+    if (!target->IsActive() || !position || !destination)
+        return seen;
+    seen.map = position->getMapId();
+    seen.x = position->getX();
+    seen.y = position->getY();
+    auto const kind = ai::TravelDestinationPurposeName.find(destination->GetPurpose());
+    seen.kind = destination->GetPurpose() == ai::TravelDestinationPurpose::None || kind == ai::TravelDestinationPurposeName.end() ?
+        destination->GetShortName() : kind->second;
+    seen.phase = NearStay::GoalPhase::Other;
+    if (seen.map != bot->GetMapId())
+        return seen;
+    seen.leftYd = target->Distance(bot);
+    if (status == ai::TravelStatus::TRAVEL_STATUS_TRAVEL)
+        seen.phase = NearStay::GoalPhase::Travel;
+    else if (status == ai::TravelStatus::TRAVEL_STATUS_WORK)
+        seen.phase = NearStay::GoalPhase::Work;
+    return seen;
 }
 } // namespace
 
@@ -5660,15 +5694,14 @@ void BotManager::NearStayTick(uint32_t nowMs)
             facts.botYd = NearStay::Yd(mark.centre, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY());
             if (bound.order && facts.asked == NearStay::End::None)
                 facts.asked = NearStay::End::Order;
-            ai::TravelTarget* const target = DirectorTravelTarget(ai);
             if (mark.spot.id && !mark.atSpot && facts.sameMap && bot->IsAlive() && !bot->IsInCombat() && !bot->IsMoving() &&
                 bot->GetDistance3dToCenter(mark.standX, mark.standY, mark.standZ) <= NearStay::kSpotNearYd &&
                 stays.AtSpot(guidLow, mark.spot.id))
                 sServerFacade.SetFacingTo(bot, bot->GetAngle(mark.spot.x, mark.spot.y));
-            // Dead, fighting, at the auctioneer or at a city spot is not idle.
-            if (!bot->IsAlive() || bot->IsInCombat() || bound.trading ||
-                NearStay::OnSpot(mark.spot.id, mark.spotUntilMs, nowMs) ||
-                (target && target->IsActive() && target->GetTravelState() != ai::TravelState::TRAVEL_STATE_IDLE))
+            // Getting nearer to a goal or at one, dead, fighting, at the auctioneer or at a city spot is not idle.
+            bool const busy = bot->IsAlive() && stays.LookAtGoal(guidLow, NearStaySeen(bot, DirectorTravelTarget(ai)), nowMs);
+            if (busy || !bot->IsAlive() || bot->IsInCombat() || bound.trading ||
+                NearStay::OnSpot(mark.spot.id, mark.spotUntilMs, nowMs))
                 stays.SawGoal(guidLow, nowMs);
             else
             {

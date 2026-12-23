@@ -22,7 +22,9 @@ namespace TortoiseBots
 namespace NearStay
 {
 constexpr uint32_t kCheckMs = 5 * 1000;  // how often the director looks at the marks
-constexpr uint32_t kIdleMs = 90 * 1000;  // without a goal and without work
+constexpr uint32_t kIdleMs = 90 * 1000;  // not getting nearer to a goal and without work
+constexpr float kNearerYd = 5.0f;        // this much nearer than ever before is getting nearer
+constexpr uint32_t kWorkMs = 5 * 60 * 1000; // at a goal it reached, without a work row
 constexpr float kMovedYd = 400.0f;       // no viewer this close to the centre: the player went on
 constexpr float kAwayYd = 400.0f;        // the bot itself this far from the centre: something sent it away
 constexpr uint32_t kBlockSec = 60;       // a kind of goal the stay emptied is tried again after this
@@ -167,7 +169,7 @@ inline bool OnSpot(uint32_t spotId, uint32_t untilMs, uint32_t nowMs)
     return spotId != 0 && untilMs - nowMs - 1 < 0x7fffffffu;
 }
 // Is the next leg any nearer than the last one was? Both: the way left when the leg began.
-inline bool LegProgress(float beforeYd, float nowYd) { return beforeYd - nowYd >= 5.0f; }
+inline bool LegProgress(float beforeYd, float nowYd) { return beforeYd - nowYd >= kNearerYd; }
 
 // Fishing goes to the water at the edge of the city, so a bot on a stay does not fish in a capital.
 inline bool MayFish(bool marked, bool inCapital) { return !marked || !inCapital; }
@@ -192,6 +194,75 @@ inline uint32_t SinceMs(uint32_t thenMs, uint32_t nowMs)
 {
     uint32_t const ms = nowMs - thenMs;
     return ms > 0x7fffffffu ? 0 : ms;
+}
+
+// What the director sees of the bot's travel target. Travel: on its way. Work: there. Other: it has one and waits.
+enum class GoalPhase { None, Travel, Work, Other };
+struct GoalSeen
+{
+    GoalPhase phase = GoalPhase::None;
+    uint32_t map = 0;
+    float x = 0.0f, y = 0.0f;
+    float leftYd = FLT_MAX; // straight; FLT_MAX: on another map
+    std::string kind;
+    char const* status = "none";
+};
+// The goal it has, or had last. The same place is the same goal: picking it again gives no new 5 minutes.
+struct GoalClock
+{
+    bool any = false;
+    uint32_t map = 0;
+    float x = 0.0f, y = 0.0f;
+    uint32_t pickMs = 0;     // the director first saw it
+    uint32_t workMs = 0;     // ... and first saw the bot at work there, once worked
+    float bestYd = FLT_MAX;  // the nearest it came on its way, in steps of kNearerYd
+    float leftYd = FLT_MAX;
+    bool counts = false;     // setting out for it is progress by itself
+    bool travelled = false, progressed = false, worked = false;
+    std::string kind, status;
+};
+// Is the bot busy with its goal? Only while it gets nearer or for its first 5 minutes there. Having a goal is not enough:
+// a bot kept one it could not walk to, or stood waiting with one. Setting out counts for the first goal and for one after
+// a goal that came to something, so a chain of goals it can't get to does not keep it busy.
+inline bool GoalBusy(GoalClock& clock, GoalSeen const& seen, uint32_t nowMs)
+{
+    clock.status = seen.status;
+    if (seen.phase == GoalPhase::None)
+        return false;
+    if (!clock.any || clock.map != seen.map || clock.x != seen.x || clock.y != seen.y)
+    {
+        bool const counts = !clock.any || clock.progressed || clock.worked || (clock.counts && !clock.travelled);
+        clock = GoalClock();
+        clock.any = true;
+        clock.map = seen.map;
+        clock.x = seen.x;
+        clock.y = seen.y;
+        clock.pickMs = nowMs;
+        clock.counts = counts;
+        clock.status = seen.status;
+    }
+    clock.kind = seen.kind;
+    clock.leftYd = seen.leftYd;
+    if (seen.phase == GoalPhase::Work)
+    {
+        if (!clock.worked)
+            clock.workMs = nowMs;
+        clock.worked = true;
+        return SinceMs(clock.workMs, nowMs) < kWorkMs;
+    }
+    if (seen.phase != GoalPhase::Travel)
+        return false;
+    if (!clock.travelled)
+    {
+        clock.travelled = true;
+        clock.bestYd = seen.leftYd;
+        return clock.counts;
+    }
+    if (clock.bestYd - seen.leftYd < kNearerYd)
+        return false;
+    clock.bestYd = seen.leftYd;
+    clock.progressed = true;
+    return true;
 }
 
 struct EndFacts
@@ -266,6 +337,8 @@ struct EndDetail
     std::string goal;       // the last search: "<kind>:picked", ":empty" or ":failed", "" for none
     uint32_t spots = 0;     // city spots it stood at
     uint32_t spotFails = 0; // ... and could not walk to
+    GoalClock seen;         // the last goal the director saw
+    uint32_t seenMs = 0;    // ... since it first saw it
     char const* lease = ""; // BotActivityName, for End::Run
 };
 inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End end, EndDetail const& d)
@@ -277,6 +350,10 @@ inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End e
     line += " lastWork=" + (d.work.empty() ? std::string("-") : d.work + ":" + std::to_string(d.workMs / 1000));
     line += " lastGoal=" + Word(d.goal);
     line += " spots=" + std::to_string(d.spots) + " spotFails=" + std::to_string(d.spotFails);
+    line += " goalKind=" + Word(d.seen.kind) + " goalStatus=" + Word(d.seen.status);
+    std::snprintf(buf, sizeof(buf), " goalSec=%d goalLeftYd=%.0f goalWorked=%d", d.seen.any ? static_cast<int>(d.seenMs / 1000) : -1,
+        d.seen.leftYd >= FLT_MAX ? -1.0f : d.seen.leftYd, d.seen.worked ? 1 : 0);
+    line += buf;
     if (end == End::Run)
         line += std::string(" lease=") + d.lease;
     return line;
