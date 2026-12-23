@@ -325,7 +325,7 @@ struct Counts
 {
     uint32_t parks = 0, wakes = 0, noSpot = 0, noGoal = 0, donors = 0;
     uint64_t wakeUs = 0, wakeMaxUs = 0;
-    uint32_t noPaper = 0, refused = 0, orphans = 0, dropped = 0, bounce = 0;
+    uint32_t noPaper = 0, refused = 0, orphans = 0, dropped = 0, bounce = 0, bounceMoved = 0;
     void Woke(uint64_t us)
     {
         ++wakes;
@@ -336,6 +336,24 @@ struct Counts
 
 // Was a bot that parks now woken only just before? wokenMs: when.
 inline bool Bounced(uint32_t wokenMs, uint32_t nowMs) { return nowMs - wokenMs < kBounceMs; }
+
+// The viewer nearest to x, y; none on another map.
+inline std::optional<Viewer> NearestViewer(std::vector<Viewer> const& viewers, uint32_t map, float x, float y)
+{
+    std::optional<Viewer> best;
+    for (Viewer const& v : viewers)
+        if (v.map == map && (!best || Director::Dist2D(v.x, v.y, x, y) < Director::Dist2D(best->x, best->y, x, y)))
+            best = v;
+    return best;
+}
+
+// Such a bot, and nobody is left where the viewer it was woken for stood: the viewer went away, not the bot.
+inline bool BouncedMoved(uint32_t wokenMs, uint32_t nowMs, std::optional<Viewer> const& wokenFor,
+    std::vector<Viewer> const& viewers)
+{
+    return wokenFor && Bounced(wokenMs, nowMs) &&
+        NearestViewerYd(viewers, wokenFor->map, wokenFor->x, wokenFor->y) > kGoalMovedYd;
+}
 
 // Bots meant to stay awake wherever they are. This is the only way in, and it reads what the bot is, never what steers it
 // (travel target, forced flag, override record, enRoute): a leftover must not pass for a member.
@@ -475,15 +493,17 @@ struct PassTally
 struct Woken { uint32_t now = 0, director = 0, go = 0, enRoute = 0; };
 
 // "flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n>
-// donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> scanned=<n> passParks=<n>
-// awake=near:<n>,...,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>"
-inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Counts const& c, Pass const& pass, Woken const& woken)
+// donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> bounceMoved=<n> scanned=<n> passParks=<n>
+// awake=near:<n>,...,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>
+// stay=<n>"   stay: bots on a near stay now (LivingNearStay)
+inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Counts const& c, Pass const& pass,
+    Woken const& woken, uint32_t stay)
 {
     char buf[512];
     std::snprintf(buf, sizeof(buf), "flash lit=%u parked=%u parks=%u wakes=%u wakeMs=%.1f wakeMaxMs=%.1f heldMaxSec=%u "
-        "noSpot=%u noGoal=%u donors=%u noPaper=%u refused=%u orphans=%u dropped=%u bounce=%u", lit, parked, c.parks, c.wakes,
+        "noSpot=%u noGoal=%u donors=%u noPaper=%u refused=%u orphans=%u dropped=%u bounce=%u bounceMoved=%u", lit, parked, c.parks, c.wakes,
         c.wakeUs / 1000.0, c.wakeMaxUs / 1000.0, heldMaxSec, c.noSpot, c.noGoal, c.donors, c.noPaper, c.refused,
-        c.orphans, c.dropped, c.bounce);
+        c.orphans, c.dropped, c.bounce, c.bounceMoved);
     std::string line = buf;
     line += " scanned=" + std::to_string(pass.scanned) + " passParks=" + std::to_string(pass.parks) + " awake=";
     for (size_t i = 0; i < static_cast<size_t>(Awake::Count); ++i)
@@ -491,8 +511,8 @@ inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Coun
     line += " always=";
     for (size_t i = 1; i < static_cast<size_t>(Always::Count); ++i) // from 1: no None
         line += std::string(i > 1 ? "," : "") + AlwaysName(static_cast<Always>(i)) + ":" + std::to_string(pass.always[i]);
-    std::snprintf(buf, sizeof(buf), " woken=%u wokenHeld=director:%u,go:%u,enRoute:%u", woken.now, woken.director, woken.go,
-        woken.enRoute);
+    std::snprintf(buf, sizeof(buf), " woken=%u wokenHeld=director:%u,go:%u,enRoute:%u stay=%u", woken.now, woken.director,
+        woken.go, woken.enRoute, stay);
     return line + buf;
 }
 

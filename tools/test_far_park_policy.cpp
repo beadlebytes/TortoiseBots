@@ -260,23 +260,35 @@ int main()
     F::Counts counts;
     counts.parks = 3;
     counts.bounce = 1;
+    // The viewer it was woken for has left, or not; none stood on its map; woken too long ago.
+    {
+        std::vector<F::Viewer> const then = {{0, 1000, 0}, {0, 50, 0}, {1, 0, 0}};
+        std::optional<F::Viewer> const seen = F::NearestViewer(then, 0, 0, 0);
+        CHECKF(seen && seen->x == 50.0f);
+        CHECKF(!F::NearestViewer(then, 2, 0, 0));
+        CHECKF(!F::BouncedMoved(0, 1000, seen, then));
+        CHECKF(!F::BouncedMoved(0, 1000, seen, {{0, 450, 0}}));
+        CHECKF(F::BouncedMoved(0, 1000, seen, {{0, 451, 0}, {1, 50, 0}}));
+        CHECKF(!F::BouncedMoved(0, F::kBounceMs, seen, {}));
+        CHECKF(!F::BouncedMoved(0, 1000, std::nullopt, {}));
+    }
     counts.Woke(1500);
     counts.Woke(500);
-    std::string const line = F::Line(180, 320, 95, counts, tally.last, {7, 1, 2, 3});
+    std::string const line = F::Line(180, 320, 95, counts, tally.last, {7, 1, 2, 3}, 4);
     std::printf("%s\n", line.c_str());
     CHECKF(line == "flash lit=180 parked=320 parks=3 wakes=2 wakeMs=2.0 wakeMaxMs=1.5 heldMaxSec=95 noSpot=0 noGoal=0 "
-        "donors=0 noPaper=0 refused=0 orphans=0 dropped=0 bounce=1 scanned=6 passParks=1 awake=near:2,always:1,enRoute:0,dead:0,combat:0,"
+        "donors=0 noPaper=0 refused=0 orphans=0 dropped=0 bounce=1 bounceMoved=0 scanned=6 passParks=1 awake=near:2,always:1,enRoute:0,dead:0,combat:0,"
         "group:0,bg:0,owned:0,lease:0,hold:0,busy:0,preparing:0,forced:0,order:0,routine:1,stale:0,other:1 "
         "always=guild:0,friend:0,order:1 woken=7 "
-        "wokenHeld=director:1,go:2,enRoute:3");
+        "wokenHeld=director:1,go:2,enRoute:3 stay=4");
     // Nothing is cut off, however big the numbers.
     F::Counts big;
     big.parks = big.wakes = big.noSpot = big.noGoal = big.donors = big.noPaper = big.refused = big.orphans = big.dropped =
-        big.bounce = ~0u;
+        big.bounce = big.bounceMoved = ~0u;
     big.wakeUs = big.wakeMaxUs = ~0ull;
-    std::string const full = F::Line(~0u, ~0u, ~0u, big, tally.last, {~0u, ~0u, ~0u, ~0u});
-    CHECKF(full.find(" dropped=4294967295 bounce=4294967295 scanned=6 ") != std::string::npos &&
-        full.find(",enRoute:4294967295", full.find("wokenHeld=")) != std::string::npos);
+    std::string const full = F::Line(~0u, ~0u, ~0u, big, tally.last, {~0u, ~0u, ~0u, ~0u}, ~0u);
+    CHECKF(full.find(" dropped=4294967295 bounce=4294967295 bounceMoved=4294967295 scanned=6 ") != std::string::npos &&
+        full.find(",enRoute:4294967295 stay=4294967295", full.find("wokenHeld=")) != std::string::npos);
     std::printf(g_fail ? "test_far_park_policy: FAILED %d\n" : "test_far_park_policy: passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

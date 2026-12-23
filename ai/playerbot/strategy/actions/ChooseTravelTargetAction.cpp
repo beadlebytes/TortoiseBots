@@ -1,5 +1,6 @@
 #include "host/ModuleLog.h"
 #include "runtime/BotOverrides.h"
+#include "runtime/NearStay.h"
 #include "runtime/T4ParallelAudit.h"
 #include "runtime/T5Audit.h"
 #include "playerbot/GroupMembers.h"
@@ -179,6 +180,33 @@ static bool IsGuildOrderTravelCondition(std::string const& condition)
 static bool IsGuildOrderTravelName(std::string const& name)
 {
     return name == "guild order" || name == "order focus" || name == "order vendor";
+}
+
+// LivingNearStay: must this bot's goals stay near the spot it was sent to? stay: a copy of its mark. A search for a guild
+// order, a guild meeting or a way out of an outgrown zone ends the stay instead.
+static bool NearStayLimits(Player* bot, std::string const& condition, std::string const& purpose,
+    TortoiseBots::NearStay::Mark& stay)
+{
+    namespace N = TortoiseBots::NearStay;
+    N::Service& stays = N::Service::Instance();
+    if (!stays.FindLimit(bot->GetGUIDLow(), stay))
+        return false;
+    N::End leave = N::End::None;
+    if (IsGuildOrderTravelCondition(condition) || IsGuildOrderTravelName(purpose) ||
+        condition == "should travel named::guild meeting")
+        leave = N::End::Order;
+    else if (condition == "should leave outgrown zone")
+        leave = N::End::Outgrown;
+    if (leave == N::End::None)
+        return true;
+    stays.Ask(bot->GetGUIDLow(), leave);
+    return false;
+}
+
+static void NoteNearStayGoal(Player* bot, WorldPosition* goal)
+{
+    if (goal)
+        TortoiseBots::NearStay::Service::Instance().NoteGoal(bot->GetGUIDLow(), goal->GetMapId(), goal->getX(), goal->getY());
 }
 // An order-leg search came back empty or fully rejected: count it and move
 // the ladder down once the streak hits the farm-zone limit, so no service
@@ -682,6 +710,11 @@ bool ChooseTravelTargetAction::Execute(Event& event)
 
     TravelTarget newTarget = TravelTarget(ai);
 
+    // Before the pick: it ends the stay of a bot that must go away, so SetBestTargetSliced no longer limits it.
+    TortoiseBots::NearStay::Mark stay;
+    bool const nearStay = NearStayLimits(bot, AI_VALUE2(std::string, "manual string", "future travel condition"),
+        futureTravelPurpose, stay);
+
     if (futureTravelPurpose == "pvp")
         newTarget.SetForced(true);
 
@@ -780,6 +813,10 @@ bool ChooseTravelTargetAction::Execute(Event& event)
         // zone move the order to the next plan zone, so a bad zone costs
         // about a minute, not the hour the death rules would take.
         bool const orderLeg = IsGuildOrderTravelName(purposeKey);
+        // LivingNearStay: there may be a goal, only not near. Not a sign of a zone with nothing in it.
+        // Only RequestTravelTargetAction caps its search, and its purposes are numbers.
+        bool const stayMiss = !orderLeg && TortoiseBots::NearStay::MissedByStay(nearStay, lastRejectReasons,
+            scanList.empty(), !purposeKey.empty() && purposeKey.find_first_not_of("0123456789") == std::string::npos);
         if (orderLeg)
         {
             // A source that is only inactive right now (taken, respawning) will
@@ -803,7 +840,18 @@ bool ChooseTravelTargetAction::Execute(Event& event)
         {
             SET_AI_VALUE2(bool, "no active travel destinations", purposeKey, true);
             SET_AI_VALUE2(time_t, "manual time", "no travel purpose until::" + purposeKey,
-                time(0) + ((questErrand && !beginnerRepark) ? 10 * MINUTE : MINUTE));
+                time(0) + (stayMiss ? time_t(TortoiseBots::NearStay::kBlockSec) :
+                    (questErrand && !beginnerRepark) ? 10 * MINUTE : MINUTE));
+            if (stayMiss)
+            {
+                TortoiseBots::NearStay::Service& stays = TortoiseBots::NearStay::Service::Instance();
+                stays.NoteBlock(bot->GetGUIDLow(), "no travel purpose until::" + purposeKey);
+                // Full bags or broken gear and no vendor near: it may go to a far one.
+                if ((purposeKey == std::to_string((uint32)TravelDestinationPurpose::Vendor) ||
+                     purposeKey == std::to_string((uint32)TravelDestinationPurpose::Repair)) &&
+                    (AI_VALUE(bool, "should repair") || NearbyServiceBagPressure(AI_VALUE(uint8, "bag space"))))
+                    stays.Ask(bot->GetGUIDLow(), TortoiseBots::NearStay::End::Need);
+            }
         }
         ai->TellDebug(ai->GetMaster(), "No target set", "debug travel");
         // A workshop with no reachable destination fails the order; an
@@ -865,7 +913,7 @@ bool ChooseTravelTargetAction::Execute(Event& event)
         // Count Grind searches that found nothing in a row: two of them mean
         // the area holds nothing for this bot, and "should leave outgrown
         // zone" sends it to grind in another zone that fits its level.
-        if (purposeKey == std::to_string((uint32)TravelDestinationPurpose::Grind))
+        if (!stayMiss && purposeKey == std::to_string((uint32)TravelDestinationPurpose::Grind))
         {
             SET_AI_VALUE2(int32, "manual int", "grind empty streak", AI_VALUE2(int32, "manual int", "grind empty streak") + 1);
             SET_AI_VALUE2(time_t, "manual time", "grind empty at", time(0));
@@ -905,6 +953,7 @@ bool ChooseTravelTargetAction::Execute(Event& event)
     }
 
     setNewTarget(requester, &newTarget, travelTarget);
+    NoteNearStayGoal(bot, newTarget.getPosition());
 
     return true;
 }
@@ -1805,6 +1854,9 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
     bool yielded = false;
     bool movedTooFar = false;
 
+    TortoiseBots::NearStay::Mark stay;
+    bool const nearStay = TortoiseBots::NearStay::Service::Instance().FindLimit(bot->GetGUIDLow(), stay);
+
     // Cursor-driven order: partitions in map order, points in list order,
     // resuming exactly where the previous visit stopped. Never re-sorted, so
     // a resumed pick accepts the same target as an uninterrupted scan.
@@ -1883,6 +1935,15 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                 // the point that was actually selected.
                 if (!target->IsForced() && position)
                 {
+                    // LivingNearStay: only goals near the spot the bot was sent to.
+                    if (nearStay && !stay.Allows(position->GetMapId(), position->getX(), position->getY()))
+                    {
+                        ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - outside its near stay", "debug travel");
+                        ++rejects["nearstay"];
+                        if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
+                        continue;
+                    }
+
                     // Cheap pure-distance gate first: it needs no vmap, area
                     // or spawn lookup, and rejects the same candidates
                     // whatever order the gates run in (all gates are ANDed).
@@ -2403,17 +2464,32 @@ bool RefreshTravelTargetAction::Execute(Event& event)
 
     WorldPosition* newPosition;
 
+    // LivingNearStay: the next point of the same destination has to be near too.
+    TortoiseBots::NearStay::Mark stay;
+    bool const nearStay = !target->IsForced() &&
+        TortoiseBots::NearStay::Service::Instance().FindLimit(bot->GetGUIDLow(), stay);
+    auto const staysNear = [&](WorldPosition const& point)
+    {
+        return !nearStay || stay.Allows(point.GetMapId(), point.getX(), point.getY());
+    };
+
     for (uint8 i = 0; i < 5; i++)
     {
         std::list<uint8> chancesToGoFar = { 10,20,90 }; //Closest map, grid, cell.
         newPosition = oldDestination->GetNextPoint(*target->getPosition(), chancesToGoFar);
-        if (newPosition && sTravelMgr.IsLocationLevelValid(*newPosition, info, (uint32)oldDestination->GetPurpose()))
+        if (newPosition && sTravelMgr.IsLocationLevelValid(*newPosition, info, (uint32)oldDestination->GetPurpose()) &&
+            staysNear(*newPosition))
             break;
     }
 
     if (!newPosition)
     {
         ai->TellDebug(requester, "No new locations found for old destination.", "debug travel");
+        return false;
+    }
+    if (!staysNear(*newPosition))
+    {
+        ai->TellDebug(requester, "No new location for old destination inside its near stay.", "debug travel");
         return false;
     }
 
@@ -2425,6 +2501,7 @@ bool RefreshTravelTargetAction::Execute(Event& event)
         return false;
 
     target->SetTarget(oldDestination, newPosition);
+    NoteNearStayGoal(bot, newPosition);
 
     target->SetStatus(TravelStatus::TRAVEL_STATUS_READY);
     target->IncRetry(false);
@@ -2582,6 +2659,10 @@ bool RequestTravelTargetAction::Execute(Event& event)
         requestMaxDistance = GrindRequestMaxDistance(leavingOutgrown, masterless, bot->GetLevel(), requestMaxDistance);
     else if (actionPurpose == TravelDestinationPurpose::GenericRpg)
         requestMaxDistance = CampRequestMaxDistance(masterless, bot->GetLevel(), requestMaxDistance);
+    // LivingNearStay: look no further than the pick may go.
+    TortoiseBots::NearStay::Mark stay;
+    if (NearStayLimits(bot, event.GetSource(), getQualifier(), stay))
+        requestMaxDistance = TortoiseBots::NearStay::SearchYd(requestMaxDistance, stay.radiusYd);
 
     *AI_VALUE(FutureDestinations*, "future travel destinations") = LaunchTravelSearch([partitions = travelPartitions, travelInfo = PlayerTravelInfo(bot), center, purpose = actionPurpose, outgrownFloor, outgrownExcludeZone, onlyPossible, requestMaxDistance]() { return sTravelMgr.GetPartitions(center, partitions, travelInfo, (uint32)purpose, {}, onlyPossible, requestMaxDistance, outgrownFloor, outgrownExcludeZone); });
 

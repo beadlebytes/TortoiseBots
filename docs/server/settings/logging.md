@@ -546,7 +546,7 @@ Free pool bots with no player within 600 yd leave the world and stand on paper a
 
 Once a minute, after the director's lines:
 
-`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> scanned=<n> passParks=<n> awake=near:<n>,always:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,busy:<n>,preparing:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>`
+`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> bounceMoved=<n> scanned=<n> passParks=<n> awake=near:<n>,always:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,busy:<n>,preparing:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n> stay=<n>`
 
 | Count | Meaning |
 |---|---|
@@ -560,11 +560,13 @@ Once a minute, after the director's lines:
 | `orphans` | bots found in the world with a parked lease and no mark (should stay 0) |
 | `dropped` | packets thrown away because their bot was on paper |
 | `bounce` | bots parked this minute that a wake had brought back less than 5 minutes before |
+| `bounceMoved` | how many of those no longer have a player or the test anchor within 400 yd of where the one nearest to their wake spot stood then: the player went away, not the bot. `bounce` counts them too |
 | `scanned`, `passParks` | the last complete pass of the park scan over the pool (not a sum over the minute; 0 until one is complete): bots it looked at that were not on paper, and how many of them it parked |
 | `awake` | why the rest of that pass stayed awake, one reason a bot, so `passParks` and the reasons add up to `scanned` |
 | `always` | the pass's `awake=always` bots by kind, and only the far ones: such a bot with a player within 600 yd counts as `near`. `order` has an unfinished guild order on record (only with `LivingFarRepark = 1`). `guild` is in a guild with a real player online or an unfinished guild order (only with `LivingFarGuildAwake = 1`), and comes before `order`. `friend` is not in use yet and stays 0 |
 | `woken` | bots awake right now that a wake brought back (any `how`) and that have not parked since |
 | `wokenHeld` | how many of those still have a director record, a `go` record, or a director trip under way |
+| `stay` | bots on a near stay right now (`LivingNearStay`, below) |
 
 The `awake` reasons, in the order they are tried. `near` is first, so all the others are far bots. With `LivingFarRepark = 1` the reasons `preparing`, `forced`, `order`, `routine` and `stale` no longer hold a bot: one counted there has such a target but was not parked for another cause (see `noPaper` and `refused`), so they should be close to 0:
 
@@ -593,6 +595,25 @@ Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near
 `flash mark dropped bot=<name> inWorld=<0/1>` means something other than a wake brought the bot back. Each park is logged at the detail level as `flash park bot= level= from= paper= map=`. `BOTPERF` ends with `parked=<n>`.
 
 `director trip expired ... lost=0 why=playerMoved lastAction=...` is a walk let go because its player is now more than 400 yd from the node it was heading for (or twice `LivingNearRadiusYd`, if that is more). It no longer counts as on its way, and the bot can park again. It is in the director's `expired` count.
+
+### Near stay lines (`LivingNearStay = 1`)
+
+A bot the director sent to a player (or the test anchor) gets a stay when it arrives. For `LivingNearStayMin` to `LivingNearStayMax` minutes its own goals must lie within `LivingNearStayYd` of where the player stood at that moment. A bot in a group, in an instance, on a dungeon run, with an owner or with a guild order gets none. Arriving at the same place again does not start the time over. A kind of goal that was not found because of the stay is tried again after one minute and does not count as an empty grind search.
+
+When it ends: `TortoiseBots: near stay end bot=<name> level=<n> zone=<id> end=<why> sec=<n> goals=<n> farYd=<n>`. `goals` is the number of goals it took, `farYd` the furthest of them from the centre; -1 is one on another map. `level` and `zone` are 0 for a bot that is offline.
+
+| `end` | Meaning |
+|---|---|
+| `time` | the stay was over |
+| `idle` | no goal for 90 s (dead or fighting does not count as idle) |
+| `moved` | no player or test anchor within 400 yd of the centre, or the bot arrived at another player |
+| `order` | a guild order or a guild meeting |
+| `need` | full bags or broken gear and no vendor near |
+| `outgrown` | the bot has outgrown the zone |
+| `group` | joined a group, a run, an instance or a battleground, or got an owner |
+| `parked` | went on paper (`LivingFarLod`) |
+| `gone` | offline, between maps or on another map |
+| `off` | the switch went back to 0 |
 
 ## Log Rotation & Previous-Run Logs
 

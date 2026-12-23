@@ -1,0 +1,137 @@
+#pragma once
+
+#include "NearStayPolicy.h"
+
+#include <atomic>
+#include <mutex>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+// The bots on a near stay (LivingNearStay). The rules are in NearStayPolicy.h.
+//
+// Threads: the director (world thread) sets and ends the marks. A bot's own turn reads its mark and adds to it, and that
+// turn may run on a T4 runner thread. So every access takes m_mutex and hands out a copy, never a pointer; the lock is held
+// for the map access only, never across a log line or a call out. With no marks (always so at LivingNearStay 0) a bot's turn
+// reads one atomic and takes no lock.
+namespace TortoiseBots
+{
+namespace NearStay
+{
+struct Mark
+{
+    std::string name; // the bot's, for the end line of one that has left the world
+    Centre centre;
+    float radiusYd = 0.0f;
+    uint32_t startMs = 0;
+    uint32_t stayMs = 0;
+    uint32_t lastGoalMs = 0;      // the director last saw it with a goal
+    uint32_t goals = 0;           // goals taken
+    float farYd = 0.0f;           // the furthest of them from the centre
+    End asked = End::None;        // what the bot must go away for; the director ends the stay at its next check
+    std::set<std::string> blocks; // the kinds of goal the stay blocked ("no travel purpose until::" keys)
+
+    // Do its goals have to be near? Not once it has asked to go.
+    bool Limits() const { return asked == End::None; }
+    bool Allows(uint32_t map, float x, float y) const { return Allowed(centre, radiusYd, map, x, y); }
+};
+
+class Service
+{
+public:
+    static Service& Instance()
+    {
+        static Service instance; // T4: own mutex
+        return instance;
+    }
+
+    // --- a bot's own turn, for its own mark ---
+    // The mark of a bot whose goals have to be near.
+    bool FindLimit(uint32_t guid, Mark& out) const
+    {
+        if (!m_size.load(std::memory_order_relaxed))
+            return false;
+        std::lock_guard<std::mutex> guard(m_mutex);
+        auto const it = m_marks.find(guid);
+        if (it == m_marks.end() || !it->second.Limits())
+            return false;
+        out = it->second;
+        return true;
+    }
+    // It has to go away. The first reason stands.
+    void Ask(uint32_t guid, End why)
+    {
+        Change(guid, [why](Mark& mark) { if (mark.asked == End::None) mark.asked = why; });
+    }
+    void NoteGoal(uint32_t guid, uint32_t map, float x, float y)
+    {
+        Change(guid, [=](Mark& mark)
+        {
+            ++mark.goals;
+            mark.farYd = std::max(mark.farYd, Yd(mark.centre, map, x, y));
+        });
+    }
+    void NoteBlock(uint32_t guid, std::string const& key)
+    {
+        Change(guid, [&key](Mark& mark) { mark.blocks.insert(key); });
+    }
+
+    // --- the director, world thread ---
+    void Set(uint32_t guid, Mark const& mark)
+    {
+        std::lock_guard<std::mutex> guard(m_mutex);
+        m_marks[guid] = mark;
+        m_size.store(m_marks.size(), std::memory_order_relaxed);
+    }
+    bool Find(uint32_t guid, Mark& out) const
+    {
+        std::lock_guard<std::mutex> guard(m_mutex);
+        auto const it = m_marks.find(guid);
+        if (it == m_marks.end())
+            return false;
+        out = it->second;
+        return true;
+    }
+    void SawGoal(uint32_t guid, uint32_t nowMs)
+    {
+        Change(guid, [nowMs](Mark& mark) { mark.lastGoalMs = nowMs; });
+    }
+    // Takes the mark away and hands it over as it was at that moment.
+    bool Take(uint32_t guid, Mark& out)
+    {
+        std::lock_guard<std::mutex> guard(m_mutex);
+        auto const it = m_marks.find(guid);
+        if (it == m_marks.end())
+            return false;
+        out = std::move(it->second);
+        m_marks.erase(it);
+        m_size.store(m_marks.size(), std::memory_order_relaxed);
+        return true;
+    }
+    std::vector<std::pair<uint32_t, Mark>> Snapshot() const
+    {
+        std::lock_guard<std::mutex> guard(m_mutex);
+        return {m_marks.begin(), m_marks.end()};
+    }
+    size_t Size() const { return m_size.load(std::memory_order_relaxed); }
+
+private:
+    template <class F>
+    void Change(uint32_t guid, F&& change)
+    {
+        if (!m_size.load(std::memory_order_relaxed))
+            return;
+        std::lock_guard<std::mutex> guard(m_mutex);
+        auto const it = m_marks.find(guid);
+        if (it != m_marks.end())
+            change(it->second);
+    }
+
+    mutable std::mutex m_mutex;
+    std::unordered_map<uint32_t, Mark> m_marks; // guidLow
+    std::atomic<size_t> m_size{0};
+};
+} // namespace NearStay
+} // namespace TortoiseBots

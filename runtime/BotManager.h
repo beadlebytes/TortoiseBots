@@ -38,6 +38,7 @@ class PlayerbotAI;
 
 namespace TortoiseBots {
 namespace FarPark { struct Viewer; struct Woken; enum class Awake; enum class Always; }
+namespace NearStay { struct MarkFacts; }
 
 bool NormalizeHeadlessGmPresentation(::Player* bot);
 
@@ -282,6 +283,9 @@ private:
     size_t m_farParkNext = 0;          // the park scan's place in the pool
     // Parks, wakes (at most kWakesPerTick) and the sweep of the marks; after the director's pass.
     void FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t nowMs);
+    void MarkNearStay(uint32_t guidLow, uint32_t map, float x, float y, uint32_t nowMs);
+    void NearStayTick(uint32_t nowMs);
+    NearStay::MarkFacts NearStayFacts(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai) const;
     bool TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers, uint32_t nowMs);
     FarPark::Always FarAlwaysAwake(uint32_t guidLow) const;
     FarPark::Awake FarAwakeReason(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers); // log only
