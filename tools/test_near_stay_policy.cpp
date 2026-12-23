@@ -66,7 +66,12 @@ int main()
     CHECKF(!N::MissedByStay(true, "toofar=1", false, true), "rejected for something else");
     CHECKF(N::MissedByStay(true, "", true, true), "nothing in the capped search");
     CHECKF(!N::MissedByStay(true, "", true, false), "nothing in a full search");
-    CHECKF(!N::MissedByStay(false, "nearstay=3", false, true), "no stay");
+    CHECKF(N::MissedByStay(false, "nearstay=3", false, true), "the stay ended during the pick");
+    CHECKF(!N::MissedByStay(false, "toofar=1", false, true) && !N::MissedByStay(false, "", true, true), "no stay");
+    CHECKF(N::BlockSec(true, false, 600) == 60 && N::BlockSec(true, false, 60) == 60, "a stay miss: a minute");
+    CHECKF(N::BlockSec(true, true, 600) == 600, "a finished quest keeps its ten minutes");
+    CHECKF(N::BlockSec(false, false, 600) == 600 && N::BlockSec(false, true, 600) == 600 && N::BlockSec(false, false, 60) == 60,
+        "no stay: as ever");
 
     CHECKF(N::EndLine("Bob", 12, 40, N::End::Idle, 95500, 3, 212.4f) ==
         "near stay end bot=Bob level=12 zone=40 end=idle sec=95 goals=3 farYd=212", "end line");

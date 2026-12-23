@@ -840,7 +840,7 @@ bool ChooseTravelTargetAction::Execute(Event& event)
         {
             SET_AI_VALUE2(bool, "no active travel destinations", purposeKey, true);
             SET_AI_VALUE2(time_t, "manual time", "no travel purpose until::" + purposeKey,
-                time(0) + (stayMiss ? time_t(TortoiseBots::NearStay::kBlockSec) :
+                time(0) + TortoiseBots::NearStay::BlockSec(stayMiss, stayMiss && questErrand && HasRewardableFinishedQuest(ai),
                     (questErrand && !beginnerRepark) ? 10 * MINUTE : MINUTE));
             if (stayMiss)
             {

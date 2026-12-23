@@ -108,11 +108,19 @@ inline End EndReason(EndFacts const& f)
     return End::None;
 }
 
-// Did the stay empty this search? rejects: SetBestTargetSliced's "reason=count,..." ("" without a candidate).
+// Did the stay empty this search? rejects: SetBestTargetSliced's "reason=count,..." ("" without a candidate). A pick can
+// take several turns and the stay can end between them; what it rejected stays rejected, so that counts without limited.
 // capped: the search itself looked no further than SearchYd.
 inline bool MissedByStay(bool limited, std::string const& rejects, bool noCandidates, bool capped)
 {
-    return limited && (noCandidates ? capped : rejects.find("nearstay=") != std::string::npos);
+    return noCandidates ? limited && capped : rejects.find("nearstay=") != std::string::npos;
+}
+
+// How long an empty search blocks its kind of goal; normalSec: without a stay. A quest search keeps that time while the bot
+// carries a finished quest: the hand-in outranks grinding, so a search every minute would leave no time to grind.
+inline uint32_t BlockSec(bool stayMiss, bool finishedQuest, uint32_t normalSec)
+{
+    return stayMiss && !finishedQuest ? std::min(kBlockSec, normalSec) : normalSec;
 }
 
 inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End end, uint32_t ms, uint32_t goals, float farYd)

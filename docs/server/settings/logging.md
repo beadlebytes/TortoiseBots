@@ -598,7 +598,7 @@ Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near
 
 ### Near stay lines (`LivingNearStay = 1`)
 
-A bot the director sent to a player (or the test anchor) gets a stay when it arrives. For `LivingNearStayMin` to `LivingNearStayMax` minutes its own goals must lie within `LivingNearStayYd` of where the player stood at that moment. A bot in a group, in an instance, on a dungeon run, with an owner or with a guild order gets none. Arriving at the same place again does not start the time over. A kind of goal that was not found because of the stay is tried again after one minute and does not count as an empty grind search.
+A bot the director sent to a player (or the test anchor) gets a stay when it arrives. For `LivingNearStayMin` to `LivingNearStayMax` minutes its own goals must lie within `LivingNearStayYd` of where the player stood at that moment. A bot in a group, in an instance, on a dungeon run, with an owner or with a guild order gets none. Arriving at the same place again does not start the time over. A kind of goal that was not found because of the stay is tried again after one minute and does not count as an empty grind search. The exception is a quest search by a bot that carries a finished quest: it keeps its normal ten minutes, or until the stay ends.
 
 When it ends: `TortoiseBots: near stay end bot=<name> level=<n> zone=<id> end=<why> sec=<n> goals=<n> farYd=<n>`. `goals` is the number of goals it took, `farYd` the furthest of them from the centre; -1 is one on another map. `level` and `zone` are 0 for a bot that is offline.
 
