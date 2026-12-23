@@ -24,6 +24,7 @@
 #include "PlayerbotAI.h"
 #include "playerbot/RandomBotFacade.h"
 #include "runtime/GuildOrderGiveUpPolicy.h"
+#include "runtime/NearStay.h"
 #include "runtime/ThinkPool.h"
 #include "playerbot/TravelAreaLevelFreeze.h"
 #include <atomic>
@@ -1605,6 +1606,21 @@ void TravelTarget::CheckStatus()
                 return;
             }
 
+            // LivingNearStayKeepBusy: on a near stay the bot does not stand out
+            // the wait after a camp errand (or no errand at all). The pick that
+            // follows still passes the purpose gates and parks what it finds
+            // empty, and SkipCooldown says yes once in 10 s only.
+            if (sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster() &&
+                (tDestination->GetPurpose() == TravelDestinationPurpose::GenericRpg ||
+                 tDestination->GetPurpose() == TravelDestinationPurpose::None) &&
+                TortoiseBots::NearStay::Service::Instance().SkipCooldown(bot->GetGUIDLow(), WorldTimer::getMSTime()))
+            {
+                ai->TellDebug(ai->GetMaster(), "The target is expiring because the bot is on a near stay.", "debug travel");
+                forced = false;
+                SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
+                return;
+            }
+
             ai->TellDebug(ai->GetMaster(), "The target is cooling down because the destination was no longer active or the conditions are no longer true.", "debug travel");
             forced = false;
             // A trip that never arrived must not re-request on expiry: the
@@ -1677,6 +1693,10 @@ void TravelTarget::CheckStatus()
         {
             ai->TellDebug(ai->GetMaster(), "The target is expiring because there is nothing to do here.", "debug travel");
             sPlayerbotAIConfig.logEvent(ai, "WorkIdleStale", tDestination ? tDestination->GetShortName() : "unknown");
+            // LivingNearStayKeepBusy: not back here for the rest of the stay.
+            if (wPosition)
+                TortoiseBots::NearStay::Service::Instance().NoteNothingHere(bot->GetGUIDLow(), wPosition->GetMapId(),
+                    wPosition->getX(), wPosition->getY());
             workContext->GetValue<time_t>("manual time", ai::WorkIdleAnchorKey())->Set(time_t(0));
             // An AH visit with nothing to post or bid on: park the purpose like a
             // fruitless sale (AhAction), or the bot walks from auctioneer to

@@ -90,6 +90,28 @@ int main()
     CHECKF(F::PickSpot(spots, nodes, any, 0)->node == 1 && F::PickSpot(spots, nodes, any, 1)->node == 2);
     CHECKF(!F::PickSpot(spots, nodes, [](uint32_t) { return false; }, 0));
 
+    // Height: a node on the mountain above is neither goal nor landing spot; at 0 all is as without it.
+    CHECKF(F::HeightOk(560, 500, 60) && !F::HeightOk(561, 500, 60) && F::HeightOk(440, 500, 60) && !F::HeightOk(439, 500, 60));
+    CHECKF(F::HeightOk(9999, 0, 0));
+    nodes[2].z = 300;
+    CHECKF(F::HiddenSpots(nodes, goals, {{0, 0, 0}}, 0, 0, 0, 300.0f, 10, 60).size() == 1);
+    CHECKF(F::HiddenSpots(nodes, goals, {{0, 0, 0}}, 0, 0, 0, 300.0f, 10, 0).size() == 2);
+    CHECKF(F::Goals(nodes, 0, 0, 0, 200.0f, 60, 60).size() == 1 && F::Goals(nodes, 0, 0, 0, 200.0f, 61, 60).empty() &&
+        F::Goals(nodes, 0, 0, 0, 200.0f, 61, 0).size() == 1);
+
+    // Danger: from the setting on above the bot; the middle level of 3 mobs or more, of the ones hostile to its side.
+    CHECKF(F::MobLevel({}) == 0 && F::MobLevel({9, 9}) == 0 && F::MobLevel({60, 2, 9}) == 9 && F::MobLevel({8, 5, 6, 7}) == 7);
+    CHECKF(!F::Dangerous(8, 5, 4) && F::Dangerous(9, 5, 4) && !F::Dangerous(0, 1, 4) && !F::Dangerous(60, 1, 0));
+    nodes[1].mobLevelA = 9;
+    CHECKF(F::PickSpot(spots, nodes, any, 0, {5, false, 4})->node == 2); // too strong for it
+    CHECKF(F::PickSpot(spots, nodes, any, 0, {6, false, 4})->node == 1); // not for a level more
+    CHECKF(F::PickSpot(spots, nodes, any, 0, {5, true, 4})->node == 1);  // they leave the Horde alone
+    CHECKF(F::PickSpot(spots, nodes, any, 0, {5, false, 0})->node == 1); // off
+    nodes[2].mobLevelA = 9;
+    CHECKF(!F::PickSpot(spots, nodes, any, 0, {5, false, 4}));
+    nodes[1].mobLevelA = nodes[2].mobLevelA = 0;
+    nodes[2].z = 0;
+
     auto player = [](uint32_t guid, uint32_t zone, uint32_t shortBy)
     { D::NearPlayer p; p.guid = guid; p.zone = zone; p.shortBy = shortBy; return p; };
     // The anchor yields only while a real player is short.

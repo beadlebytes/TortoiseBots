@@ -205,6 +205,7 @@ struct NearPlayer
     float x = 0, y = 0;
     uint32_t zone = 0;
     uint32_t shortBy = 0; // NearShort
+    float z = 0;
 };
 
 struct NearBot

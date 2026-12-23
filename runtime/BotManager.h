@@ -283,7 +283,7 @@ private:
     size_t m_farParkNext = 0;          // the park scan's place in the pool
     // Parks, wakes (at most kWakesPerTick) and the sweep of the marks; after the director's pass.
     void FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t nowMs);
-    void MarkNearStay(uint32_t guidLow, uint32_t map, float x, float y, uint32_t nowMs);
+    void MarkNearStay(uint32_t guidLow, uint32_t map, float x, float y, std::string const& landNode, uint32_t nowMs);
     void NearStayTick(uint32_t nowMs);
     NearStay::MarkFacts NearStayFacts(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai) const;
     bool TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers, uint32_t nowMs);
@@ -292,7 +292,8 @@ private:
     FarPark::Woken CountFarWoken(); // log only
     bool WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32_t nowMs);
     bool WakeFarParkedAtPaper(uint32_t guidLow, char const* how, uint32_t nowMs);
-    bool LandFarParked(uint32_t guidLow, uint32_t node, char const* how, uint32_t playerGuid, uint32_t nowMs);
+    bool LandFarParked(uint32_t guidLow, uint32_t node, char const* how, uint32_t playerGuid, uint32_t nowMs,
+        float const* placeZ = nullptr); // placeZ: the player's height, for dz= on the log line
     void DropFarPark(uint32_t guidLow); // the mark and its lease, nothing else
     // Issue #839: master -> live bot guids for packet hooks off the world
     // thread; rebuilt from m_bots at the end of every OnWorldUpdate.

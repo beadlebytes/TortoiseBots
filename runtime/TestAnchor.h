@@ -169,9 +169,10 @@ struct HopClock
 
 // Did this player's near demand (shortBy) go short in a pass because the budget ran out? given: the bots steered to it
 // or planned to wake for it; used: all of the pass's. A pass with no budget at all is noBudget instead.
+// A demand that got the whole budget itself is not starved: the budget is just smaller than what it is short.
 inline bool Starved(uint32_t shortBy, uint32_t given, uint32_t used, uint32_t budget)
 {
-    return budget && used >= budget && shortBy > given;
+    return budget && used >= budget && used > given && shortBy > given;
 }
 
 // Since the minute line, per listed anchor. Parks and bounces are of the bots a near wake landed for it.

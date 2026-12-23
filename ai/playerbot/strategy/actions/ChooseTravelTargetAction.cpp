@@ -420,7 +420,13 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
     N::Service& stays = N::Service::Instance();
     uint32 const guid = bot->GetGUIDLow();
     N::Mark stay;
-    if (!stays.FindLimit(guid, stay) || !stay.spots || stay.spots->empty() || !ai->IsInCapitalCity())
+    if (!stays.FindLimit(guid, stay) || !stay.spots || stay.spots->empty())
+        return false;
+    // LivingNearStayKeepBusy: a way to a spot can lead through a zone that is not the city's. It walks on there, and does
+    // not wander off (WanderOnEmptyPick).
+    uint32 const nowMs = WorldTimer::getMSTime();
+    bool const inCity = ai->IsInCapitalCity();
+    if (!inCity && !(stay.keepBusy && N::OnSpot(stay.spot.id, stay.spotUntilMs, nowMs)))
         return false;
 
     auto const failed = [&](N::Spot const& spot, std::string const& why, bool giveUp = true)
@@ -431,7 +437,6 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             stays.SpotNoPath(guid, spot.id);
         sPlayerbotAIConfig.logEvent(ai, "NearStaySpotFailed", std::string(spot.kind) + ":" + std::to_string(spot.entry), why);
     };
-    uint32 const nowMs = WorldTimer::getMSTime();
     float leftYd = 0.0f;
     if (N::OnSpot(stay.spot.id, stay.spotUntilMs, nowMs))
     {
@@ -444,6 +449,8 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             return true;
         }
         failed(stay.spot, "stuck");
+        if (!inCity)
+            return false;
     }
 
     N::Spot spot;
@@ -815,7 +822,8 @@ bool ChooseTravelTargetAction::Execute(Event& event)
     bool const nearStay = NearStayLimits(bot, AI_VALUE2(std::string, "manual string", "future travel condition"),
         futureTravelPurpose, stay);
 
-    if (futureTravelPurpose == "pvp")
+    // Not on a near stay: a forced target has no limit, and "pvp" may be picked just before the stay begins.
+    if (futureTravelPurpose == "pvp" && !nearStay)
         newTarget.SetForced(true);
 
     if (AI_VALUE2(std::string, "manual string", "future travel condition") == "should travel named::guild meeting")
@@ -2045,6 +2053,15 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         continue;
                     }
 
+                    // LivingNearStayKeepBusy: not back to a place that had nothing for it.
+                    if (nearStay && stay.HadNothing(position->GetMapId(), position->getX(), position->getY()))
+                    {
+                        ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - had nothing for it this near stay", "debug travel");
+                        ++rejects["nearstayempty"];
+                        if (slicing) scan.verdicts[{ destination, position }] = PICK_VERDICT_REJECT;
+                        continue;
+                    }
+
                     // Cheap pure-distance gate first: it needs no vmap, area
                     // or spawn lookup, and rejects the same candidates
                     // whatever order the gates run in (all gates are ANDed).
@@ -2571,7 +2588,8 @@ bool RefreshTravelTargetAction::Execute(Event& event)
         TortoiseBots::NearStay::Service::Instance().FindLimit(bot->GetGUIDLow(), stay);
     auto const staysNear = [&](WorldPosition const& point)
     {
-        return !nearStay || stay.Allows(point.GetMapId(), point.getX(), point.getY());
+        return !nearStay || (stay.Allows(point.GetMapId(), point.getX(), point.getY()) &&
+            !stay.HadNothing(point.GetMapId(), point.getX(), point.getY()));
     };
 
     for (uint8 i = 0; i < 5; i++)

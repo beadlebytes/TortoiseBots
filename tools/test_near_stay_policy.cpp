@@ -249,6 +249,7 @@ int main()
 
     // A search the stay emptied, and one that was empty anyway.
     CHECKF(N::MissedByStay(true, "nearstay=3,toofar=1", false, false), "rejected by the stay");
+    CHECKF(N::MissedByStay(true, "nearstayempty=2", false, false), "rejected for what it found empty on the stay");
     CHECKF(!N::MissedByStay(true, "toofar=1", false, true), "rejected for something else");
     CHECKF(N::MissedByStay(true, "", true, true), "nothing in the capped search");
     CHECKF(!N::MissedByStay(true, "", true, false), "nothing in a full search");
@@ -265,7 +266,8 @@ int main()
     detail.farYd = 212.4f;
     CHECKF(N::EndLine("Bob", 12, 40, N::End::Idle, detail) ==
         "near stay end bot=Bob level=12 zone=40 end=idle sec=95 goals=3 farYd=212 lastWork=- lastGoal=- spots=0 spotFails=0 "
-        "goalKind=- goalStatus=- goalSec=-1 goalLeftYd=-1 goalWorked=0", "end line");
+        "goalKind=- goalStatus=- goalSec=-1 goalLeftYd=-1 goalWorked=0 "
+        "pos=0,0,0 movedYd=0 bestYd=-1 skips=0 empties=0 node=-", "end line");
     detail.farYd = FLT_MAX;
     detail.work = "SellAction";
     detail.workMs = 41900;
@@ -279,9 +281,49 @@ int main()
     detail.seen.leftYd = 12.4f;
     detail.seen.worked = true;
     detail.seenMs = 65900;
+    detail.seen.bestYd = 7.6f;
+    detail.skips = 4;
+    detail.empties = 2;
+    detail.node = "Ironforge innkeeper";
+    detail.moves.Add({1000, 0, 0.0f, 0.0f, 0.0f});
+    detail.moves.Add({11000, 0, 30.0f, 40.0f, 500.0f});
+    detail.moves.Add({21000, 0, 30.0f, 52.0f, 501.6f});
     CHECKF(N::EndLine("Bob", 12, 40, N::End::Run, detail) == "near stay end bot=Bob level=12 zone=40 end=run sec=95 goals=3 "
         "farYd=-1 lastWork=SellAction:41 lastGoal=trainer_class:empty spots=4 spotFails=1 "
-        "goalKind=Gather_Fishing goalStatus=work goalSec=65 goalLeftYd=12 goalWorked=1 lease=dungeon", "all of it");
+        "goalKind=Gather_Fishing goalStatus=work goalSec=65 goalLeftYd=12 goalWorked=1 "
+        "pos=30,52,502 movedYd=62 bestYd=8 skips=4 empties=2 node=Ironforge_innkeeper lease=dungeon", "all of it");
+
+    // The last kIdleMs of its way: older checks go, a change of map counts nothing.
+    {
+        N::Moves moves;
+        CHECKF(moves.Yd() == 0.0f, "none yet");
+        for (uint32_t i = 0; i <= 2 * N::kIdleMs / N::kCheckMs; ++i)
+            moves.Add({i * N::kCheckMs, 0, i * 10.0f, 0.0f, 0.0f});
+        CHECKF(moves.Yd() == N::kIdleMs / N::kCheckMs * 10.0f && moves.steps.size() == N::kIdleMs / N::kCheckMs + 1, "%f, %u",
+            moves.Yd(), unsigned(moves.steps.size()));
+        float const before = moves.Yd();
+        moves.Add({2 * N::kIdleMs + N::kCheckMs, 1, 9000.0f, 0.0f, 0.0f});
+        CHECKF(moves.Yd() == before - 10.0f, "another map: %f", moves.Yd());
+        N::Moves wraps;
+        wraps.Add({0xFFFFFFF0u, 0, 0.0f, 0.0f, 0.0f});
+        wraps.Add({0xFFFFFFF8u, 0, 1.0f, 0.0f, 0.0f});
+        wraps.Add({8u, 0, 2.0f, 0.0f, 0.0f});
+        CHECKF(wraps.Yd() == 2.0f, "the clock wraps");
+    }
+
+    // A place with nothing for it.
+    {
+        std::vector<N::Place> places;
+        N::AddPlace(places, 0, 100.0f, 200.0f);
+        N::AddPlace(places, 0, 100.5f, 200.0f);
+        CHECKF(places.size() == 1, "the same place once");
+        CHECKF(N::HasPlace(places, 0, 101.0f, 200.0f), "the same place");
+        CHECKF(!N::HasPlace(places, 0, 102.0f, 200.0f) && !N::HasPlace(places, 1, 100.0f, 200.0f), "another one");
+        for (size_t i = 0; i < N::kPlaces; ++i)
+            N::AddPlace(places, 0, 0.0f, i * 10.0f);
+        CHECKF(places.size() == N::kPlaces && !N::HasPlace(places, 0, 100.0f, 200.0f), "full: the oldest goes");
+        CHECKF(N::MaySkip(0, 5) && !N::MaySkip(1000, 1000 + N::kSkipMs - 1) && N::MaySkip(1000, 1000 + N::kSkipMs), "one skip in a while");
+    }
 
     // The city routine.
     std::vector<N::Spot> const listed = {{1, 100, "auctioneer", 0, 110.0f, 200.0f}, {2, 101, "banker", 0, 100.0f, 300.0f},
@@ -393,6 +435,26 @@ int main()
     for (uint32_t guid = 20; guid < 24; ++guid)
         stays.Take(guid, got);
     CHECKF(!stays.Size(), "all gone");
+
+    // LivingNearStayKeepBusy: the store remembers only with it on, and forgets with the stay.
+    N::Mark busy;
+    stays.Set(30, busy);
+    stays.NoteNothingHere(30, 0, 5.0f, 5.0f);
+    CHECKF(stays.Find(30, got) && !got.HadNothing(0, 5.0f, 5.0f) && !stays.SkipCooldown(30, 1000), "switched off");
+    busy.keepBusy = true;
+    stays.Set(30, busy);
+    stays.NoteNothingHere(30, 0, 5.0f, 5.0f);
+    CHECKF(stays.Find(30, got) && got.HadNothing(0, 5.0f, 5.0f) && !got.HadNothing(0, 50.0f, 5.0f), "remembered");
+    CHECKF(stays.SkipCooldown(30, 1000) && !stays.SkipCooldown(30, 1000 + N::kSkipMs - 1) &&
+        stays.SkipCooldown(30, 1000 + N::kSkipMs), "one skip in a while");
+    stays.Moved(30, {1000, 0, 1.0f, 2.0f, 3.0f});
+    CHECKF(stays.Find(30, got) && got.moves.steps.size() == 1 && got.skips == 2, "moved");
+    stays.Take(30, got);
+    stays.NoteNothingHere(30, 0, 5.0f, 5.0f);
+    CHECKF(!stays.Has(30) && !stays.SkipCooldown(30, 99000), "no stay, nothing kept");
+    stays.Set(30, busy);
+    CHECKF(stays.Find(30, got) && !got.HadNothing(0, 5.0f, 5.0f), "the next stay starts afresh");
+    stays.Take(30, got);
 
     std::printf(g_fail ? "test_near_stay_policy: FAILED %d\n" : "test_near_stay_policy: passed\n", g_fail);
     return g_fail ? 1 : 0;

@@ -105,6 +105,7 @@
 #include <ctime>
 #include <map>
 #include <set>
+#include <tuple>
 #include "MapNoAssert.h"
 #include "RunReleaseHold.h"
 #include "T4ParallelAudit.h"
@@ -724,6 +725,7 @@ struct DirectorEnRoute
     bool travelOnce = false; // the steer added "travel once" (the director takes it back if it lets the trip go)
     uint32_t startMap = 0;        // where the bot stood at the steer (movedYd=; -1 on another map, e.g. a hearth)
     float startX = 0, startY = 0;
+    std::string landNode;         // the travel node a woken bot landed at (node= on its stay's end line)
 };
 struct DirectorState
 {
@@ -775,6 +777,63 @@ struct DirectorState
 };
 DirectorState s_director; // world thread (the pool scan)
 constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the zone by then is let go
+
+// The level of the mobs around each node, for LivingNearDangerLevels: those that attack the Alliance and those that attack
+// the Horde apart, else every city full of its own guards would be too strong for a low bot. Not an event's, and not the
+// invisible triggers.
+void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes)
+{
+    namespace F = TortoiseBots::FarPark;
+    uint32_t const startMs = WorldTimer::getMSTime();
+    auto const cellOf = [](float v) { return static_cast<int32_t>(std::floor(v / F::kDangerYd)); };
+    std::map<std::tuple<uint32_t, int32_t, int32_t>, std::vector<uint32_t>> cells;
+    for (uint32_t i = 0; i < nodes.size(); ++i)
+        if (nodes[i].usable)
+            cells[{nodes[i].map, cellOf(nodes[i].x), cellOf(nodes[i].y)}].push_back(i);
+    FactionTemplateEntry const* const alliance = sObjectMgr.GetFactionTemplateEntry(1); // the human player's
+    FactionTemplateEntry const* const horde = sObjectMgr.GetFactionTemplateEntry(2);    // the orc player's
+    std::vector<std::vector<uint32_t>> levelsA(nodes.size()), levelsH(nodes.size());
+    for (auto const* spawn : ai::WorldPosition().GetCreaturesNear())
+    {
+        CreatureInfo const* const info = spawn ? sObjectMgr.GetCreatureTemplate(spawn->second.creature_id[0]) : nullptr;
+        if (!info || info->npc_flags || info->level_max <= 1 || (info->flags_extra & CREATURE_FLAG_EXTRA_INVISIBLE))
+            continue;
+        FactionTemplateEntry const* const faction = sObjectMgr.GetFactionTemplateEntry(info->faction);
+        bool const hostileA = faction && alliance && faction->IsHostileTo(*alliance);
+        bool const hostileH = faction && horde && faction->IsHostileTo(*horde);
+        if (!hostileA && !hostileH)
+            continue;
+        ai::WorldPosition const pos(spawn);
+        std::vector<uint32_t> spots;             // not "near": windows.h defines that away
+        for (int32_t dx = -1; dx <= 1; ++dx)
+            for (int32_t dy = -1; dy <= 1; ++dy)
+            {
+                auto const cell = cells.find({pos.getMapId(), cellOf(pos.getX()) + dx, cellOf(pos.getY()) + dy});
+                if (cell == cells.end())
+                    continue;
+                for (uint32_t const i : cell->second)
+                    if (TortoiseBots::Director::Dist2D(nodes[i].x, nodes[i].y, pos.getX(), pos.getY()) <= F::kDangerYd)
+                        spots.push_back(i);
+            }
+        if (spots.empty() || ai::GuidPosition(spawn).GetGameEventId())
+            continue;
+        for (uint32_t const i : spots)
+        {
+            if (hostileA)
+                levelsA[i].push_back(info->level_max);
+            if (hostileH)
+                levelsH[i].push_back(info->level_max);
+        }
+    }
+    uint32_t withA = 0, withH = 0;
+    for (size_t i = 0; i < nodes.size(); ++i)
+    {
+        withA += (nodes[i].mobLevelA = F::MobLevel(std::move(levelsA[i]))) != 0;
+        withH += (nodes[i].mobLevelH = F::MobLevel(std::move(levelsH[i]))) != 0;
+    }
+    TB_LOG_BASIC("TortoiseBots: director mob levels nodes=%u alliance=%u horde=%u ms=%u", static_cast<uint32_t>(nodes.size()),
+        withA, withH, WorldTimer::getMSTimeDiff(startMs, WorldTimer::getMSTime()));
+}
 
 void DirectorBuildStep()
 {
@@ -858,6 +917,7 @@ void DirectorBuildStep()
             n.map = pos.getMapId();
             n.x = pos.getX();
             n.y = pos.getY();
+            n.z = pos.getZ();
             n.zone = d.zoneOf[node];
             n.usable = n.zone && !node->isPortal() && !node->isTransport();
             F::PaperKind const kind = F::PaperKindOf(node->getName());
@@ -867,6 +927,7 @@ void DirectorBuildStep()
             d.flashPos.push_back(pos);
             d.flashNames.push_back(node->getName());
         }
+        FillMobLevels(d.flashNodes);
         for (uint32_t i = 0; i < nodes.size(); ++i)
             for (auto const& link : *nodes[i]->getLinks())
             {
@@ -1011,10 +1072,15 @@ struct NearStayConf
     bool on = false;
     uint32_t minMin = 10, maxMin = 20;
     float yd = 250.0f;
+    bool keepBusy = false;
+    // Not the stay's own, they hold for the way to the player too, with or without LivingNearStay.
+    float maxHeightYd = 0.0f;
+    uint32_t dangerLevels = 0;
 };
 
 // AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
-// every stay. A stay keeps the size and length it began with.
+// every stay. A stay keeps the size and length it began with. With them the three of the second city test, each default 0:
+// LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels.
 NearStayConf const& NearStaySettings(uint32_t nowMs)
 {
     static NearStayConf s_nearStay;      // T4: world thread
@@ -1038,6 +1104,27 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
                 "%.0f yd of there for %u-%u min%s)", asked, s_nearStay.yd, s_nearStay.minMin, s_nearStay.maxMin,
                 asked && !LivingDirector().on ? "; LivingWorld is 0, so it does nothing" : "");
         s_nearStayAsked = asked;
+
+        static int s_keepBusyAsked = -1, s_maxHeightAsked = -1, s_dangerAsked = -1; // T4: world thread
+        int const keepBusy = number("LivingNearStayKeepBusy", "AiPlayerbot.LivingNearStayKeepBusy", "0", 0, 1);
+        int const maxHeight = number("LivingNearMaxHeight", "AiPlayerbot.LivingNearMaxHeight", "0", 0, 5000);
+        int const danger = number("LivingNearDangerLevels", "AiPlayerbot.LivingNearDangerLevels", "0", 0, 60);
+        s_nearStay.keepBusy = keepBusy == 1;
+        s_nearStay.maxHeightYd = static_cast<float>(maxHeight);
+        s_nearStay.dangerLevels = static_cast<uint32_t>(danger);
+        if (keepBusy != s_keepBusyAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearStayKeepBusy: %d (a bot on a near stay %s%s)", keepBusy,
+                keepBusy ? "skips places that had nothing for it and waits out no cooldown" : "waits as any other",
+                keepBusy && !asked ? "; LivingNearStay is 0, so it does nothing" : "");
+        if (maxHeight != s_maxHeightAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearMaxHeight: %d (yards above or below the player a bot "
+                "may be sent to; 0: any)", maxHeight);
+        if (danger != s_dangerAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearDangerLevels: %d (a bot woken for a player lands "
+                "nowhere the mobs are this many levels above it; 0: anywhere)", danger);
+        s_keepBusyAsked = keepBusy;
+        s_maxHeightAsked = maxHeight;
+        s_dangerAsked = danger;
     }
     return s_nearStay;
 }
@@ -5530,7 +5617,8 @@ FarPark::Woken BotManager::CountFarWoken()
 }
 
 // Back into the world at a node: the held teleport is sent there and acknowledged now.
-bool BotManager::LandFarParked(uint32_t guidLow, uint32_t node, char const* how, uint32_t playerGuid, uint32_t nowMs)
+bool BotManager::LandFarParked(uint32_t guidLow, uint32_t node, char const* how, uint32_t playerGuid, uint32_t nowMs,
+    float const* placeZ)
 {
     DirectorState& d = s_director;
     auto const it = m_bots.find(guidLow);
@@ -5567,8 +5655,9 @@ bool BotManager::LandFarParked(uint32_t guidLow, uint32_t node, char const* how,
         ++d.anchorTally[anchor].wakes;
     it->second.turnSituation = TurnSituation::Normal;
     it->second.turnDueMs = nowMs;
-    TB_LOG_BASIC("TortoiseBots: flash wake bot=%s level=%u player=%u how=%s landYd=%.0f map=%u node=%s heldSec=%u us=%llu%s",
-        bot->GetName(), bot->GetLevel(), playerGuid, how, landYd, at.getMapId(), d.flashNames[node].c_str(), heldSec,
+    std::string const dz = placeZ ? std::to_string(std::lround(at.getZ() - *placeZ)) : "-";
+    TB_LOG_BASIC("TortoiseBots: flash wake bot=%s level=%u player=%u how=%s landYd=%.0f map=%u node=%s heldSec=%u dz=%s us=%llu%s",
+        bot->GetName(), bot->GetLevel(), playerGuid, how, landYd, at.getMapId(), d.flashNames[node].c_str(), heldSec, dz.c_str(),
         static_cast<unsigned long long>(us), bot->IsInWorld() ? "" : " FAILED: not in the world, its own turn goes on with it");
     return bot->IsInWorld();
 }
@@ -5591,39 +5680,44 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
         Map* const map = player && player->IsInWorld() ? player->FindMap() : nullptr;
         if (!map || map->Instanceable() || !player->GetCachedZoneId())
             return false;
-        p = {playerGuid, player->GetMapId(), player->GetPositionX(), player->GetPositionY(), player->GetCachedZoneId(), 0};
+        p = {playerGuid, player->GetMapId(), player->GetPositionX(), player->GetPositionY(), player->GetCachedZoneId(), 0,
+            player->GetPositionZ()};
     }
     else if (uint32_t const anchorZone = TestAnchorZone(anchorIndex))
     {
         TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(anchorIndex);
-        p = {playerGuid, anchor.map, anchor.x, anchor.y, anchorZone, 0};
+        p = {playerGuid, anchor.map, anchor.x, anchor.y, anchorZone, 0, anchor.z};
     }
     else
         return false;
     LivingDirectorConf const& conf = LivingDirector();
+    NearStayConf const& nearConf = NearStaySettings(nowMs);
     uint32_t const level = bot->GetLevel();
     bool const horde = bot->GetTeam() == HORDE;
-    std::vector<uint32_t> const goals = FarPark::Goals(d.flashNodes, p.map, p.x, p.y, conf.nearRadiusYd);
+    std::vector<uint32_t> const goals =
+        FarPark::Goals(d.flashNodes, p.map, p.x, p.y, conf.nearRadiusYd, p.z, nearConf.maxHeightYd);
     if (goals.empty())
     {
         ++d.flash.noGoal;
         return false;
     }
     std::vector<FarPark::Spot> const spots =
-        FarPark::HiddenSpots(d.flashNodes, goals, FlashViewers(), p.map, p.x, p.y, conf.hiddenYd);
+        FarPark::HiddenSpots(d.flashNodes, goals, FlashViewers(), p.map, p.x, p.y, conf.hiddenYd, p.z, nearConf.maxHeightYd);
     FarPark::Spot const* const spot = FarPark::PickSpot(spots, d.flashNodes,
-        [&](uint32_t zone) { return FlashSpotZoneOk(zone, level, horde, p.zone); }, urand(0, 1000000));
+        [&](uint32_t zone) { return FlashSpotZoneOk(zone, level, horde, p.zone); }, urand(0, 1000000),
+        {level, horde, nearConf.dangerLevels});
     if (!spot)
     {
         ++d.flash.noSpot;
         return false;
     }
-    if (!LandFarParked(guidLow, spot->node, "near", playerGuid, nowMs))
+    if (!LandFarParked(guidLow, spot->node, "near", playerGuid, nowMs, &p.z))
         return false;
     ai::WorldPosition const point = d.flashPos[spot->goal];
     DirectorEnRoute trip{p.zone, nowMs ? nowMs : 1, point};
     trip.toPlayer = true;
     trip.player = playerGuid;
+    trip.landNode = d.flashNames[spot->node];
     if (!DirectorSteer(bot, ai, guidLow, point, trip))
         return false;
     ++d.steerNear;
@@ -5684,6 +5778,10 @@ void EndNearStay(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai, NearStay::End
     detail.seen = mark.goal;
     detail.seenMs = NearStay::SinceMs(mark.goal.pickMs, nowMs);
     detail.lease = BotActivityName(BotActivityLeaseManager::Instance().GetActivity(guidLow));
+    detail.moves = mark.moves;
+    detail.skips = mark.skips;
+    detail.empties = uint32(mark.emptyPlaces.size());
+    detail.node = mark.landNode;
     TB_LOG_BASIC("TortoiseBots: %s", NearStay::EndLine(mark.name.c_str(), bot ? bot->GetLevel() : 0,
         bot ? bot->GetCachedZoneId() : 0, why, detail).c_str());
     if (!ai)
@@ -5753,7 +5851,8 @@ NearStay::GoalSeen NearStaySeenSpot(::Player* bot, NearStay::Mark const& mark)
 } // namespace
 
 // LivingNearStay: a bot has arrived at the player (or test anchor) at x, y. Until the stay ends its goals are near there.
-void BotManager::MarkNearStay(uint32_t guidLow, uint32_t map, float x, float y, uint32_t nowMs)
+// landNode: the travel node it landed at, "" for a bot that was awake.
+void BotManager::MarkNearStay(uint32_t guidLow, uint32_t map, float x, float y, std::string const& landNode, uint32_t nowMs)
 {
     NearStayConf const& conf = NearStaySettings(nowMs);
     auto const it = m_bots.find(guidLow);
@@ -5780,6 +5879,9 @@ void BotManager::MarkNearStay(uint32_t guidLow, uint32_t map, float x, float y, 
     mark.radiusYd = conf.yd;
     mark.startMs = mark.lastGoalMs = mark.lastWorkMs = nowMs;
     mark.stayMs = NearStay::StayMs(conf.minMin, conf.maxMin, rand_norm_f());
+    mark.keepBusy = conf.keepBusy;
+    mark.landNode = landNode;
+    mark.moves.Add({nowMs, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()});
     mark.spots = std::make_shared<std::vector<NearStay::Spot> const>(
         NearStay::SpotsNear(NearStaySpots(), mark.centre, mark.radiusYd));
     stays.Set(guidLow, mark);
@@ -5814,6 +5916,7 @@ void BotManager::NearStayTick(uint32_t nowMs)
             NearStay::MarkFacts const bound = NearStayFacts(guidLow, bot, ai);
             facts.sameMap = bot->GetMapId() == mark.centre.map;
             facts.taken = NearStay::TakenBy(bound);
+            stays.Moved(guidLow, {nowMs, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()});
             facts.botYd = NearStay::Yd(mark.centre, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY());
             if (bound.order && facts.asked == NearStay::End::None)
                 facts.asked = NearStay::End::Order;
@@ -6978,7 +7081,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 {
                     playerZones.push_back(player->GetCachedZoneId());
                     nearPlayers.push_back({player->GetGUIDLow(), player->GetMapId(), player->GetPositionX(),
-                        player->GetPositionY(), player->GetCachedZoneId(), 0});
+                        player->GetPositionY(), player->GetCachedZoneId(), 0, player->GetPositionZ()});
                 }
             }
             for (uint32_t i = 0; i < TortoiseBots::TestAnchor::Count(); ++i)
@@ -6987,9 +7090,10 @@ void BotManager::UpdateBots(uint32_t diff)
                     playerZones.push_back(anchorZone); // a test anchor stands in for a player
                     TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(i);
                     nearPlayers.push_back({TortoiseBots::TestAnchor::DirectorId(i), anchor.map, anchor.x, anchor.y,
-                        anchorZone, 0});
+                        anchorZone, 0, anchor.z});
                 }
             float const radiusYd = conf.nearRadiusYd;
+            NearStayConf const& nearConf = NearStaySettings(turnNowMs);
             bool const farLod = FarLodOn(turnNowMs);
             d.wakes.clear(); // planned anew below
             auto nearPlayerOf = [&nearPlayers](uint32_t guid) -> D::NearPlayer const*
@@ -7014,8 +7118,11 @@ void BotManager::UpdateBots(uint32_t diff)
                 bool const playerMoved = nearTo && !nearLost && FarPark::PlayerMoved(farLod,
                     {it->second.point.getMapId(), it->second.point.getX(), it->second.point.getY()},
                     {nearTo->map, nearTo->x, nearTo->y}, radiusYd);
+                bool const died = bot && !bot->IsAlive();
+                // LivingNearMaxHeight: on the mountain above the city is not at the player.
                 bool const arrivedHere = !it->second.toPlayer ? bot && bot->GetCachedZoneId() == it->second.to :
-                    bot && !nearLost && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), nearTo->x, nearTo->y) <= radiusYd;
+                    bot && !nearLost && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), nearTo->x, nearTo->y) <= radiusYd &&
+                        FarPark::HeightOk(bot->GetPositionZ(), nearTo->z, nearConf.maxHeightYd);
                 // movedYd/leftYd: -1 when the bot is on another map than the steer start / the node.
                 auto movedYd = [&]() -> float
                 {
@@ -7059,6 +7166,15 @@ void BotManager::UpdateBots(uint32_t diff)
                     overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
                     it = d.enRoute.erase(it);
                 }
+                else if (died)
+                {
+                    // Dead is not there, even within the radius: its ghost may run off, and the count would hold a corpse.
+                    TB_LOG_DETAIL("TortoiseBots: director trip lost bot=%s why=died near=%d movedYd=%.0f leftYd=%.0f",
+                        bot->GetName(), it->second.toPlayer ? 1 : 0, movedYd(), leftYd());
+                    release();
+                    overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
+                    it = d.enRoute.erase(it);
+                }
                 else if (arrivedHere)
                 {
                     // Per trip, so the near acceptance (share arrived within 10 min) reads off the log.
@@ -7067,7 +7183,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) / 1000, movedYd());
                     // Before release(): the bot looks for its next goal about two seconds after it.
                     if (it->second.toPlayer && nearTo)
-                        MarkNearStay(it->first, nearTo->map, nearTo->x, nearTo->y, turnNowMs);
+                        MarkNearStay(it->first, nearTo->map, nearTo->x, nearTo->y, it->second.landNode, turnNowMs);
                     release(); // review (coder 2): arrived bots stayed forced and always-active for good
                     overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
                     ++d.arrived;
@@ -7467,7 +7583,8 @@ void BotManager::UpdateBots(uint32_t diff)
                         {
                             for (auto const& zoneKv : d.zones)
                                 for (size_t i = 0; i < zoneKv.second.points.size(); ++i)
-                                    if (zoneKv.second.points[i].getMapId() == p.map)
+                                    if (zoneKv.second.points[i].getMapId() == p.map &&
+                                        FarPark::HeightOk(zoneKv.second.points[i].getZ(), p.z, nearConf.maxHeightYd))
                                         nodes.emplace_back(&zoneKv.second.points[i], &zoneKv.second.names[i]);
                             std::vector<std::pair<float, float>> xy;
                             xy.reserve(nodes.size());
@@ -7516,14 +7633,16 @@ void BotManager::UpdateBots(uint32_t diff)
                         auto found = spotsOf.find(playerIndex);
                         if (found == spotsOf.end())
                         {
-                            std::vector<uint32_t> const goals = FarPark::Goals(d.flashNodes, p.map, p.x, p.y, radiusYd);
+                            std::vector<uint32_t> const goals =
+                                FarPark::Goals(d.flashNodes, p.map, p.x, p.y, radiusYd, p.z, nearConf.maxHeightYd);
                             found = spotsOf.emplace(playerIndex, std::make_pair(!goals.empty(), FarPark::HiddenSpots(d.flashNodes,
-                                goals, viewers, p.map, p.x, p.y, conf.hiddenYd))).first;
+                                goals, viewers, p.map, p.x, p.y, conf.hiddenYd, p.z, nearConf.maxHeightYd))).first;
                         }
                         if (!found->second.first)
                             return -1;
                         return FarPark::PickSpot(found->second.second, d.flashNodes, [&](uint32_t zone)
-                            { return FlashSpotZoneOk(zone, donor.level, donor.horde, p.zone); }, 0) ? 1 : 0;
+                            { return FlashSpotZoneOk(zone, donor.level, donor.horde, p.zone); }, 0,
+                            {donor.level, donor.horde, nearConf.dangerLevels}) ? 1 : 0;
                     };
                     FarPark::WakePlan const plan =
                         FarPark::PlanWakes(rest, parkedDonors, DirectorNearFits, spotFor, budget - nearSteered);

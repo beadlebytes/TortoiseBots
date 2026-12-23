@@ -94,7 +94,8 @@ int main()
     CHECKA(clock.Due(1000000, 0, 6, 2, true) && clock.dueMs == 1100000);   // after a long stall: one hop, on schedule
     CHECKA(!clock.Due(1010000, 3, 6, 6, false) && clock.dueMs == 1190000); // another number: anew from now
 
-    CHECKA(A::Starved(5, 2, 10, 10));
+    CHECKA(A::Starved(5, 2, 10, 10));   // shared: the others took 8
+    CHECKA(!A::Starved(12, 10, 10, 10)); // alone: it got the whole budget
     CHECKA(!A::Starved(5, 5, 10, 10)); // it got all it was short of
     CHECKA(!A::Starved(5, 2, 9, 10));  // budget left: something else held it back
     CHECKA(!A::Starved(5, 0, 0, 0));   // no budget at all: noBudget

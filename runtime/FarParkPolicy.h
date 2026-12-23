@@ -113,7 +113,34 @@ struct Node
     uint32_t zone = 0;
     bool usable = false;                             // no portal, no transport
     std::vector<std::pair<uint32_t, float>> from;    // nodes with a walk link to this one, and its length
+    float z = 0;
+    uint32_t mobLevelA = 0, mobLevelH = 0;           // MobLevel of the mobs there hostile to the Alliance, to the Horde
 };
+
+// AiPlayerbot.LivingNearMaxHeight: is a place at most maxYd above or below another? 0: any height will do.
+inline bool HeightOk(float z, float placeZ, float maxYd)
+{
+    return maxYd <= 0.0f || std::fabs(z - placeZ) <= maxYd;
+}
+
+constexpr float kDangerYd = 60.0f;  // a mob this near a node counts for its mob level
+constexpr size_t kDangerMobs = 3;   // fewer: no mob level
+
+// The middle level of the mobs around a node; 0: too few to call it dangerous.
+inline uint32_t MobLevel(std::vector<uint32_t> levels)
+{
+    if (levels.size() < kDangerMobs)
+        return 0;
+    auto const middle = levels.begin() + levels.size() / 2;
+    std::nth_element(levels.begin(), middle, levels.end());
+    return *middle;
+}
+
+// AiPlayerbot.LivingNearDangerLevels: are the mobs there this many levels above the bot, or more? 0: never asked.
+inline bool Dangerous(uint32_t mobLevel, uint32_t botLevel, uint32_t dangerLevels)
+{
+    return dangerLevels && mobLevel && mobLevel >= botLevel + dangerLevels;
+}
 
 struct Spot
 {
@@ -123,13 +150,15 @@ struct Spot
 };
 
 // The goals of a walk in: up to 3 usable nodes inside the radius, nearest first. None in reach is none (a farther one
-// would leave the bot outside the ring it was woken for).
-inline std::vector<uint32_t> Goals(std::vector<Node> const& nodes, uint32_t map, float x, float y, float radiusYd)
+// would leave the bot outside the ring it was woken for). With maxHeightYd, only nodes about as high as the player (z).
+inline std::vector<uint32_t> Goals(std::vector<Node> const& nodes, uint32_t map, float x, float y, float radiusYd,
+    float z = 0, float maxHeightYd = 0)
 {
     std::vector<std::pair<float, float>> xy;
     std::vector<uint32_t> index;
     for (uint32_t i = 0; i < nodes.size(); ++i)
-        if (nodes[i].usable && nodes[i].map == map && Director::Dist2D(nodes[i].x, nodes[i].y, x, y) <= radiusYd)
+        if (nodes[i].usable && nodes[i].map == map && Director::Dist2D(nodes[i].x, nodes[i].y, x, y) <= radiusYd &&
+            HeightOk(z, nodes[i].z, maxHeightYd))
         {
             xy.emplace_back(nodes[i].x, nodes[i].y);
             index.push_back(i);
@@ -140,9 +169,10 @@ inline std::vector<uint32_t> Goals(std::vector<Node> const& nodes, uint32_t map,
     return goals;
 }
 
-// Every spot a bot could walk in from, shortest walk first: the walk links followed backwards from the goals.
+// Every spot a bot could walk in from, shortest walk first: the walk links followed backwards from the goals. maxHeightYd
+// holds for the spot only: the way there may climb.
 inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector<uint32_t> const& goals,
-    std::vector<Viewer> const& viewers, uint32_t map, float x, float y, float hiddenYd)
+    std::vector<Viewer> const& viewers, uint32_t map, float x, float y, float hiddenYd, float z = 0, float maxHeightYd = 0)
 {
     std::vector<Spot> spots;
     std::vector<float> best(nodes.size(), -1.0f);
@@ -163,7 +193,7 @@ inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector
             continue; // a shorter way was found since
         Node const& n = nodes[i];
         float const viewerYd = NearestViewerYd(viewers, map, n.x, n.y);
-        if (viewerYd >= hiddenYd && Director::Dist2D(n.x, n.y, x, y) <= kMaxSpotYd)
+        if (viewerYd >= hiddenYd && Director::Dist2D(n.x, n.y, x, y) <= kMaxSpotYd && HeightOk(z, n.z, maxHeightYd))
             spots.push_back({i, goalOf[i], route, viewerYd});
         for (auto const& link : n.from)
         {
@@ -190,13 +220,23 @@ inline bool PlayerMoved(bool on, Viewer const& goal, Viewer const& player, float
         Director::Dist2D(goal.x, goal.y, player.x, player.y) > std::max(kGoalMovedYd, 2.0f * ringYd));
 }
 
-// The spot for one bot: at random (roll) among the shortest walks whose zone takes it; null: none.
+// Which bot lands, and the setting it is judged by. The default lands anywhere.
+struct Lander
+{
+    uint32_t level = 0;
+    bool horde = false;
+    uint32_t dangerLevels = 0;
+};
+
+// The spot for one bot: at random (roll) among the shortest walks whose zone takes it and whose mobs are not too strong for
+// it; null: none.
 inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
-    std::function<bool(uint32_t)> const& zoneOk, uint32_t roll)
+    std::function<bool(uint32_t)> const& zoneOk, uint32_t roll, Lander const& who = {})
 {
     std::vector<Spot const*> fit;
     for (Spot const& s : spots)
-        if (zoneOk(nodes[s.node].zone))
+        if (zoneOk(nodes[s.node].zone) &&
+            !Dangerous(who.horde ? nodes[s.node].mobLevelH : nodes[s.node].mobLevelA, who.level, who.dangerLevels))
         {
             fit.push_back(&s);
             if (fit.size() >= kSpotChoices)

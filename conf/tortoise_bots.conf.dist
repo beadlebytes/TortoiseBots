@@ -227,3 +227,17 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingNearStayMin = 10
 # AiPlayerbot.LivingNearStayMax = 20
 # AiPlayerbot.LivingNearStayYd = 250
+# Keep a near stay busy (default 0; needs LivingNearStay 1). 1: a bot on a stay does not go back to a place that had
+# nothing for it, waits out no cooldown between two goals (at most one in 10 s is skipped), and walks straight on to its
+# city spot instead of wandering off when that spot lies outside the capital's zone. Read again about every 10 s; a stay
+# keeps the value it began with. Log: "skips=" and "empties=" on "near stay end".
+# AiPlayerbot.LivingNearStayKeepBusy = 0
+# Height limit near a player (default 0 = off, else 1-5000 yards). A bot sent to a player gets no goal and no landing spot
+# further above or below the player than this, and has not arrived while it stands further off in height. Keeps bots off the
+# mountain above Ironforge (try 60). A player high in the air gets none. Works without LivingNearStay. Read again about
+# every 10 s. Log: "dz=" on "flash wake".
+# AiPlayerbot.LivingNearMaxHeight = 0
+# No landing among mobs too strong (default 0 = off, else 1-60 levels). A parked bot woken for a player does not land where
+# the usual level of the mobs that attack its side within 60 yards is this many or more above its own. Works without
+# LivingNearStay. Read again about every 10 s. Log: "director mob levels" once.
+# AiPlayerbot.LivingNearDangerLevels = 0

@@ -32,6 +32,9 @@ constexpr uint32_t kSpotMinMs = 2 * 60 * 1000, kSpotMaxMs = 4 * 60 * 1000; // at
 constexpr uint32_t kSpotBots = 3;        // bots on a stay at one spot
 constexpr float kSpotNearYd = 5.0f;      // this close to where it was going to stand: it is there
 constexpr float kLegYd = 200.0f;         // a longer way goes in legs: one walk order does not reach further
+constexpr float kPlaceYd = 1.0f;         // LivingNearStayKeepBusy: this close is the same place
+constexpr size_t kPlaces = 64;           // ... and this many places with nothing are remembered
+constexpr uint32_t kSkipMs = 10 * 1000;  // ... and a cooldown is skipped once in this time, so no search every turn
 
 // Where the player stood when the bot arrived. It does not follow the player.
 struct Centre
@@ -313,7 +316,8 @@ inline End EndReason(EndFacts const& f)
 // capped: the search itself looked no further than SearchYd.
 inline bool MissedByStay(bool limited, std::string const& rejects, bool noCandidates, bool capped)
 {
-    return noCandidates ? limited && capped : rejects.find("nearstay=") != std::string::npos;
+    return noCandidates ? limited && capped : rejects.find("nearstay=") != std::string::npos ||
+        rejects.find("nearstayempty=") != std::string::npos;
 }
 
 // How long an empty search blocks its kind of goal; normalSec: without a stay. A quest search keeps that time while the bot
@@ -330,6 +334,58 @@ inline std::string Word(std::string text)
     return text.empty() ? "-" : text;
 }
 
+// A place where the bot found nothing to do.
+struct Place
+{
+    uint32_t map = 0;
+    float x = 0.0f, y = 0.0f;
+};
+inline bool HasPlace(std::vector<Place> const& places, uint32_t map, float x, float y)
+{
+    for (Place const& p : places)
+        if (p.map == map && std::hypot(p.x - x, p.y - y) <= kPlaceYd)
+            return true;
+    return false;
+}
+// The oldest goes when the list is full.
+inline void AddPlace(std::vector<Place>& places, uint32_t map, float x, float y)
+{
+    if (HasPlace(places, map, x, y))
+        return;
+    if (places.size() >= kPlaces)
+        places.erase(places.begin());
+    places.push_back({map, x, y});
+}
+// May it skip the wait after a goal that is gone? lastMs: when it last did, 0 for never.
+inline bool MaySkip(uint32_t lastMs, uint32_t nowMs) { return !lastMs || nowMs - lastMs >= kSkipMs; }
+
+// Where the bot stood at the director's checks of the last kIdleMs: did an idle bot walk at all?
+struct Step
+{
+    uint32_t ms = 0, map = 0;
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+struct Moves
+{
+    std::vector<Step> steps; // oldest first
+
+    void Add(Step const& step)
+    {
+        steps.push_back(step);
+        while (steps.size() > 2 && step.ms - steps[1].ms >= kIdleMs)
+            steps.erase(steps.begin());
+    }
+    // The way from check to check; a change of map counts nothing.
+    float Yd() const
+    {
+        float yd = 0.0f;
+        for (size_t i = 1; i < steps.size(); ++i)
+            if (steps[i].map == steps[i - 1].map)
+                yd += std::hypot(steps[i].x - steps[i - 1].x, steps[i].y - steps[i - 1].y);
+        return yd;
+    }
+};
+
 struct EndDetail
 {
     uint32_t ms = 0;        // how long it lasted
@@ -343,6 +399,10 @@ struct EndDetail
     GoalClock seen;         // the last goal the director saw
     uint32_t seenMs = 0;    // ... since it first saw it
     char const* lease = ""; // BotActivityName, for End::Run
+    Moves moves;            // the last kIdleMs
+    std::string node;       // the travel node it landed at, "" for a bot that was awake
+    uint32_t skips = 0;     // LivingNearStayKeepBusy: cooldowns it did not wait out
+    uint32_t empties = 0;   // ... and places it will not go back to
 };
 inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End end, EndDetail const& d)
 {
@@ -357,6 +417,10 @@ inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End e
     std::snprintf(buf, sizeof(buf), " goalSec=%d goalLeftYd=%.0f goalWorked=%d", d.seen.any ? static_cast<int>(d.seenMs / 1000) : -1,
         d.seen.leftYd >= FLT_MAX ? -1.0f : d.seen.leftYd, d.seen.worked ? 1 : 0);
     line += buf;
+    Step const last = d.moves.steps.empty() ? Step() : d.moves.steps.back();
+    std::snprintf(buf, sizeof(buf), " pos=%.0f,%.0f,%.0f movedYd=%.0f bestYd=%.0f skips=%u empties=%u node=", last.x, last.y, last.z, d.moves.Yd(),
+        d.seen.bestYd >= FLT_MAX ? -1.0f : d.seen.bestYd, d.skips, d.empties);
+    line += buf + Word(d.node);
     if (end == End::Run)
         line += std::string(" lease=") + d.lease;
     return line;

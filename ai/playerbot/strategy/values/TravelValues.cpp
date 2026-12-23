@@ -417,6 +417,10 @@ bool ShouldTravelNamedValue::Calculate()
     }
     else if (name == "pvp")
     {
+        // A forced trip far away, to an enemy town: not while the bot stays near a player.
+        if (TortoiseBots::NearStay::Service::Instance().Has(bot->GetGUIDLow()))
+            return false;
+
         if (bot->GetLevel() <= 50)
             return false;
 

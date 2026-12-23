@@ -50,9 +50,20 @@ struct Mark
     std::set<uint32_t> nopathSpots; // no path there once
     uint32_t spotsSeen = 0;
 
+    // LivingNearStayKeepBusy.
+    bool keepBusy = false;
+    std::vector<Place> emptyPlaces; // had nothing for it, not gone to again
+    uint32_t skipMs = 0;            // it last skipped a cooldown
+    uint32_t skips = 0;
+
+    // For the end line.
+    std::string landNode;           // the travel node it landed at
+    Moves moves;
+
     // Do its goals have to be near? Not once it has asked to go.
     bool Limits() const { return asked == End::None; }
     bool Allows(uint32_t map, float x, float y) const { return Allowed(centre, radiusYd, map, x, y); }
+    bool HadNothing(uint32_t map, float x, float y) const { return HasPlace(emptyPlaces, map, x, y); }
 };
 
 class Service
@@ -102,6 +113,30 @@ public:
     void NoteBlock(uint32_t guid, std::string const& key)
     {
         Change(guid, [&key](Mark& mark) { mark.blocks.insert(key); });
+    }
+
+    // LivingNearStayKeepBusy: there was nothing to do at this place. The end of the stay forgets it with the mark.
+    void NoteNothingHere(uint32_t guid, uint32_t map, float x, float y)
+    {
+        Change(guid, [=](Mark& mark)
+        {
+            if (mark.keepBusy)
+                AddPlace(mark.emptyPlaces, map, x, y);
+        });
+    }
+    // LivingNearStayKeepBusy: its goal is gone. May it look for another at once?
+    bool SkipCooldown(uint32_t guid, uint32_t nowMs)
+    {
+        bool skip = false;
+        Change(guid, [&](Mark& mark)
+        {
+            if (!mark.keepBusy || !mark.Limits() || !MaySkip(mark.skipMs, nowMs))
+                return;
+            mark.skipMs = nowMs;
+            ++mark.skips;
+            skip = true;
+        });
+        return skip;
     }
 
     // A bot_events.csv row of this bot. Any turn writes them, a map or runner thread's too.
@@ -199,6 +234,10 @@ public:
     void SawGoal(uint32_t guid, uint32_t nowMs)
     {
         Change(guid, [nowMs](Mark& mark) { mark.lastGoalMs = nowMs; });
+    }
+    void Moved(uint32_t guid, Step const& step)
+    {
+        Change(guid, [&step](Mark& mark) { mark.moves.Add(step); });
     }
     // Is it busy with its goal (GoalBusy)?
     bool LookAtGoal(uint32_t guid, GoalSeen const& seen, uint32_t nowMs)
