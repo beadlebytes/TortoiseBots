@@ -211,6 +211,10 @@ namespace ai
     public:
         RpgCraftTrigger(PlayerbotAI* ai, std::string name = "rpg craft") : RpgTrigger(ai, name) {}
         virtual bool IsActive() override;
+
+    private:
+        // Goes through every recipe for this one target. The bags and the target itself are checked before.
+        bool CanCraftAt(GuidPosition const& guidP);
     };
 
     class RpgTradeUsefulTrigger : public RpgTrigger

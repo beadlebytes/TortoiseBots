@@ -8,7 +8,8 @@ window (all AI turns: pool bots and player-owned bots). "Self" time is a name's 
 the self times add up to the whole; the "turn" section's self time is what a
 turn spends outside any value, trigger or action.
 
-Each window lists only its costliest names (AiPlayerbot.TurnProfileTop), so a
+Each window lists only its costliest names (AiPlayerbot.TurnProfileTop) and
+the three lookups of AiPlayerbot.CheapLookups, so any other
 name that drops out of a window's list is undercounted here; the "listed"
 percentage in the header says how much of the total the lines cover.
 

@@ -25,6 +25,7 @@
 #include "../runtime/HostPerf.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
+#include "../ai/playerbot/policy/rpg/CheapLookupsPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteReachPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteCheckKeys.h"
 #include "../runtime/AsyncMovePlanPolicy.h"
@@ -165,6 +166,14 @@ static void ReloadTurnCapKeys()
     uint32 const legMs = ReadLiveConfUint("MoveLegBudgetMs", "AiPlayerbot.MoveLegBudgetMs");
     if (legMs != ai::moveleg::BudgetMs().exchange(legMs))
         TB_LOG_BASIC("TortoiseBots: time limit of a short move's legs (AiPlayerbot.MoveLegBudgetMs): %u ms", legMs);
+    uint32 const cheapLookups = std::min<uint32>(ReadLiveConfUint("CheapLookups", "AiPlayerbot.CheapLookups"),
+        ai::cheaplookups::MODE_CHECK);
+    if (cheapLookups != ai::cheaplookups::Mode().exchange(cheapLookups))
+        TB_LOG_BASIC("TortoiseBots: cheaper lookups in a crowd (AiPlayerbot.CheapLookups): %u", cheapLookups);
+    uint32 const skipPlayers = ReadLiveConfUint("RpgTargetsSkipPlayers", "AiPlayerbot.RpgTargetsSkipPlayers") ? 1 : 0;
+    if (skipPlayers != ai::cheaplookups::SkipPlayers().exchange(skipPlayers))
+        TB_LOG_BASIC("TortoiseBots: a travel target without an entry lets no players into the rpg targets "
+            "(AiPlayerbot.RpgTargetsSkipPlayers): %u", skipPlayers);
     ai::ReloadTravelRouteCheckKeys();
 }
 

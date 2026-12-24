@@ -318,10 +318,18 @@ struct ReportLine
     uint64_t maxUs;
 };
 
-// The window's lines, largest self time first, at most `top` of them, then
-// the counters start again. totalSelfUs is the sum over every slot, listed
+// A slot that is listed also when it is not among the `top` costliest.
+struct AlwaysListed
+{
+    char kind; // as in ReportLine
+    char const* name;
+};
+
+// The window's lines, largest self time first, at most `top` of them plus those in
+// `always` that ran, then the counters start again. totalSelfUs is the sum over every slot, listed
 // or not, so a reader can tell how much the listed lines cover.
-inline std::vector<ReportLine> TakeReport(uint32_t top, uint64_t& totalSelfUs)
+inline std::vector<ReportLine> TakeReport(uint32_t top, uint64_t& totalSelfUs,
+    std::vector<AlwaysListed> const& always = {})
 {
     State& state = GetState();
     std::vector<ReportLine> lines;
@@ -347,7 +355,13 @@ inline std::vector<ReportLine> TakeReport(uint32_t top, uint64_t& totalSelfUs)
         return a.name < b.name;
     });
     if (lines.size() > top)
-        lines.resize(top);
+        lines.erase(std::remove_if(lines.begin() + top, lines.end(), [&always](ReportLine const& line)
+        {
+            return std::none_of(always.begin(), always.end(), [&line](AlwaysListed const& listed)
+            {
+                return listed.kind == line.kind && line.name == listed.name;
+            });
+        }), lines.end());
     return lines;
 }
 

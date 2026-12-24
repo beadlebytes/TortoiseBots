@@ -150,6 +150,21 @@ static void TestReportIsCappedAndResets()
     CHECK(again == 0);
 }
 
+// Names asked for by kind and name are listed also below the cut, in order of cost; one that never ran is not.
+static void TestReportAlwaysLists()
+{
+    Begin(true);
+    Named a{"a"}, b{"b"}, c{"c"}, d{"d"};
+    { ObjectScope scope(&a, KIND_VALUE); Spin(1); }
+    { ObjectScope scope(&b, KIND_VALUE); Spin(7); }
+    { ObjectScope scope(&c, KIND_VALUE); Spin(3); }
+    { ObjectScope scope(&d, KIND_VALUE); Spin(5); }
+    uint64_t total = 0;
+    std::vector<ReportLine> const lines = TakeReport(1, total, {{'V', "a"}, {'V', "c"}, {'T', "d"}, {'V', "none"}});
+    CHECK(lines.size() == 3);
+    CHECK(lines[0].name == "b" && lines[1].name == "c" && lines[2].name == "a");
+}
+
 // A sequence times back-to-back stretches of one function; a timed call inside
 // a stretch is taken out of that stretch's self time, and the stretches end
 // when the sequence goes out of scope or is stopped.
@@ -204,6 +219,7 @@ int main()
     TestSameNameSharesASlotPerKind();
     TestOtherThreadIsNotTimed();
     TestReportIsCappedAndResets();
+    TestReportAlwaysLists();
     TestSequenceTimesConsecutiveStretches();
     std::printf("test_turn_profile: %d checks passed\n", checks);
     return 0;

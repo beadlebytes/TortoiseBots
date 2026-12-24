@@ -13,8 +13,13 @@ namespace ai
         NearestFriendlyPlayersValue(PlayerbotAI* ai, float range = sPlayerbotAIConfig.sightDistance) :
             NearestUnitsValue(ai, "nearest friendly players", range) {}
 
+        std::list<ObjectGuid> Calculate() override;
+
     protected:
         void FindUnits(std::list<Unit*> &targets) override;
         virtual bool AcceptUnit(Unit* unit) override;
+
+    private:
+        void FindUnitsOld(std::list<Unit*>& targets);
 	};
 }

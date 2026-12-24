@@ -4539,6 +4539,11 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.RouteReachKeep = 0
 # AiPlayerbot.AsyncMovePlanRelaunch = 0
 
+# Same answers with less work in a crowd, and no players among the rpg targets of a travel target without an entry.
+# See conf/tortoise_bots.conf.dist for these two (read at startup and on .reload config). 0 - off (Default)
+# AiPlayerbot.CheapLookups = 0
+# AiPlayerbot.RpgTargetsSkipPlayers = 0
+
 # AiPlayerbot.ParallelInstanceThreads = 4
 
 # Crash dumps (T4.2's stop rule: a crash must be readable). 1: at startup the server gets a crash handler that writes
@@ -4998,7 +5003,8 @@ AiPlayerbot.PerfMonEnabled = 0
 # log level 1 or higher.
 #   TurnProfile: 0 off (the default), 1 on.
 #   TurnProfileTop: how many names each window lists (1..5000, default 40).
-#       A full listing needs about 2000.
+#       A full listing needs about 2000. The three lookups of
+#       AiPlayerbot.CheapLookups are always listed.
 AiPlayerbot.TurnProfile = 0
 AiPlayerbot.TurnProfileTop = 40
 

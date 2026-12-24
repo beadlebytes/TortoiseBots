@@ -15,6 +15,7 @@
 #include "playerbot/strategy/values/TrainerValues.h"
 #include "playerbot/CampMgr.h"
 #include "playerbot/policy/rpg/CampPolicy.h"
+#include "playerbot/policy/rpg/CheapLookupsPolicy.h"
 #include "Timer.h"
 #include "World.h"
 #include <ctime>
@@ -597,20 +598,61 @@ bool RpgCraftTrigger::IsActive()
 {
     GuidPosition guidP(getGuidP());
 
-    if (AI_VALUE(uint8, "bag space") > 80)
-        return false;
-
-    if (ai->HasCheat(BotCheatMask::item) && AI_VALUE(uint8, "bag space") > 60)
+    if (cheaplookups::BagsTooFullToCraft(AI_VALUE(uint8, "bag space"), ai->HasCheat(BotCheatMask::item)))
         return false;
 
     if (!guidP.GetWorldObject(bot->GetInstanceId()))
         return false;
 
+    cheaplookups::Lookup& counts = cheaplookups::TheStats().craft;
+    cheaplookups::CraftPick* const pick = cheaplookups::CraftPick::For(ai);
+    if (!pick)
+    {
+        bool const active = CanCraftAt(guidP);
+        counts.Count(active);
+        return active;
+    }
+
+    // Inside an rpg target pick with AiPlayerbot.CheapLookups on: what the bot can craft is asked once for all targets.
+    uint32 forge = 0;
+    if (guidP.IsGameObject() && guidP.GetGameObjectInfo()->type == GAMEOBJECT_TYPE_SPELL_FOCUS)
+        forge = guidP.GetGameObjectInfo()->spellFocus.focusId;
+
+    bool const active = pick->Answer(forge,
+        [&]
+        {
+            std::vector<cheaplookups::Recipe> recipes;
+            for (uint32 spellId : AI_VALUE(std::vector<uint32>, "craft spells"))
+                if (SpellEntry const* pSpellInfo = sServerFacade.LookupSpellInfo(spellId))
+                    recipes.push_back({ spellId, pSpellInfo->RequiresSpellFocus });
+            return recipes;
+        },
+        [&](uint32 spellId)
+        {
+            return AI_VALUE2(bool, "can craft spell", spellId) && AI_VALUE2(bool, "should craft spell", spellId);
+        });
+    counts.Count(active);
+
+    if (counts.TakeSample(pick->PickMode()))
+    {
+        bool const old = CanCraftAt(guidP);
+        if (counts.Compared(old == active))
+            sLog.outBasic("BOTPERF cheapLookups differ: craft bot=%s target=%u forge=%u new=%u old=%u",
+                bot->GetName(), guidP.GetEntry(), forge, active ? 1 : 0, old ? 1 : 0);
+    }
+    return active;
+}
+
+bool RpgCraftTrigger::CanCraftAt(GuidPosition const& guidP)
+{
     std::vector<uint32> spellIds = AI_VALUE(std::vector<uint32>, "craft spells");
 
     for (uint32 spellId : spellIds)
     {
         const SpellEntry* pSpellInfo = sServerFacade.LookupSpellInfo(spellId);
+
+        if (!pSpellInfo)
+            continue;
 
         if (pSpellInfo->RequiresSpellFocus)
         {

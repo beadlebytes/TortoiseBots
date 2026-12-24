@@ -124,6 +124,7 @@
 #include "JumpFloor.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
+#include "../ai/playerbot/policy/rpg/CheapLookupsPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteReachPolicy.h"
 #include <string>
 #include <unordered_map>
@@ -9752,6 +9753,7 @@ void BotManager::UpdateBots(uint32_t diff)
             // AiPlayerbot.RouteReachKeep and AiPlayerbot.MoveLegBudgetMs: printed with the settings off too.
             TB_LOG_BASIC("TortoiseBots: %s", ai::routereach::TakeLine().c_str());
             TB_LOG_BASIC("TortoiseBots: %s", ai::moveleg::TakeLine().c_str());
+            TB_LOG_BASIC("TortoiseBots: %s", ai::cheaplookups::TakeLine().c_str());
             s_turnKinds.Reset();
         }
         TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u targetMs=%u lodNearUs=%llu lodMidUs=%llu lodFarUs=%llu lodNearCombatUs=%llu lodMidCombatUs=%llu lodFarCombatUs=%llu lodNearRunUs=%llu lodMidRunUs=%llu lodFarRunUs=%llu parked=%u",
@@ -9797,11 +9799,13 @@ void BotManager::UpdateBots(uint32_t diff)
                 static_cast<unsigned long long>(T4::PhaseLockWaitUs().exchange(0, std::memory_order_relaxed)));
         // BOTPROF: what the turns of this window spent their time on, costliest
         // self time first (AiPlayerbot.TurnProfile). The counters start again.
+        // The three lookups of AiPlayerbot.CheapLookups are always listed, so runs can be compared.
         if (sPlayerbotAIConfig.turnProfile)
         {
             uint64_t profTotalUs = 0;
             std::vector<ai::turnprof::ReportLine> const profLines =
-                ai::turnprof::TakeReport(sPlayerbotAIConfig.turnProfileTop, profTotalUs);
+                ai::turnprof::TakeReport(sPlayerbotAIConfig.turnProfileTop, profTotalUs,
+                    {{'S', "rpg eval rpg craft"}, {'V', "nearest friendly players"}, {'V', "possible rpg targets"}});
             TB_LOG_BASIC("TortoiseBots: BOTPROF window totalSelfUs=%llu lines=%u poolTurns=%u",
                 static_cast<unsigned long long>(profTotalUs), static_cast<uint32_t>(profLines.size()), m_perfTurns);
             for (ai::turnprof::ReportLine const& line : profLines)

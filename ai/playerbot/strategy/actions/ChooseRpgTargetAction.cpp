@@ -16,6 +16,7 @@
 #include "../../../runtime/policy/hire/HireQuestPolicy.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
+#include "playerbot/policy/rpg/CheapLookupsPolicy.h"
 #include <iomanip>
 #include <atomic>
 #include <cstdlib>
@@ -189,6 +190,8 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
     int const relevanceCacheMode = RpgRelevanceCacheMode();
     std::vector<RpgRelevanceNode> relevanceNodes;
     bool relevanceNodesBuilt = false;
+
+    cheaplookups::CraftPick craftPick(ai); // what the bot can craft: worked out once for all targets below
 
     bool const yields = RpgTargetYieldOn();
     uint32 scored = 0;    // targets Execute can choose from
