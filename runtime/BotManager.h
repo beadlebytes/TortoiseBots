@@ -142,6 +142,9 @@ public:
     bool IsParked(ObjectGuid guid) const;
     // Off the world on paper (AiPlayerbot.LivingFarLod, FarParkPolicy.h). World thread.
     bool IsFarParked(uint32_t guidLow) const { return m_farParked.count(guidLow) != 0; }
+    // Woken for a player by gryphon (AiPlayerbot.LivingAirArrive): in the air, or on its walk from the flight master.
+    // World thread.
+    bool IsArrivingByAir(uint32_t guidLow) const;
     // True, and counted, when the bot is on paper: a packet for it has no one to act on it.
     bool DropFarParkedPacket(uint32_t guidLow);
     void ReleaseToClient(Player* player);

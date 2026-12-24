@@ -6059,6 +6059,8 @@ bool BotManager::WakeFarParkedByAir(uint32_t guidLow, Director::NearPlayer const
         bot->InterruptSpell(CURRENT_CHANNELED_SPELL, true);
         bot->CombatStop();
         bot->TradeCancel(true);
+        if (ObjectGuid const loot = bot->GetLootGuid())
+            bot->GetSession()->DoLootRelease(loot);
         // One leg only: from the route's first flight master to this one, started on the way.
         bot->GetTaxi().ClearTaxiDestinations();
         bot->GetTaxi().AddTaxiDestination(choice.route->from);
@@ -6066,7 +6068,7 @@ bool BotManager::WakeFarParkedByAir(uint32_t guidLow, Director::NearPlayer const
         bot->GetSession()->SendDoFlight(mount, choice.route->path, choice.start.segment);
     }
     bool const flying = there && bot->IsTaxiFlying();
-    char const* failed = "";
+    char const* failed = flying && !bot->IsMounted() ? " NO MOUNT: it flies without a gryphon" : "";
     if (!bot->IsInWorld())
     {
         bot->GetTeleportDest() = paper; // its own turn goes on with the teleport: to the ground, not up here
@@ -6128,7 +6130,11 @@ bool BotManager::WakeFarParkedByAir(uint32_t guidLow, Director::NearPlayer const
     trip.landNode = hub->name;
     trip.air = true; // landIndex stays -1: no spot's record
     if (!DirectorSteer(bot, ai, guidLow, point, trip))
+    {
+        TB_LOG_BASIC("TortoiseBots: air noSteer bot=%s hub=%s path=%u: it flies on and lands with no walk to the player",
+            bot->GetName(), hub->name.c_str(), choice.route->path);
         return true;
+    }
     ++d.steerNear;
     TB_LOG_DETAIL("TortoiseBots: director steer-near bot=%s player=%u fromYd=%.0f toNode=%s map=%u nodeYd=%.0f (%.0f %.0f) "
         "woken routeYd=%.0f spot=-", bot->GetName(), p.guid, Director::Dist2D(bot->GetPositionX(), bot->GetPositionY(), p.x, p.y),
@@ -6176,8 +6182,17 @@ void BotManager::AirFlightsTick(uint32_t nowMs)
             flight.plannedMs / 1000, sameMap ? Director::Dist2D(bot->GetPositionX(), bot->GetPositionY(), flight.at.x,
                 flight.at.y) : -1.0f, sameMap ? std::to_string(std::lround(bot->GetPositionZ() - flight.at.z)).c_str() : "-");
         ++d.air.landed;
+        known->second.turnDueMs = nowMs; // or it stands at the flight master until its sleeping turn is due
         it = d.airFlights.erase(it);
     }
+}
+
+bool BotManager::IsArrivingByAir(uint32_t guidLow) const
+{
+    if (s_director.airFlights.count(guidLow))
+        return true;
+    auto const trip = s_director.enRoute.find(guidLow);
+    return trip != s_director.enRoute.end() && trip->second.air;
 }
 
 // For a player short of bots: land out of sight with a walk in, then steer. False: it stays parked.
@@ -7831,8 +7846,9 @@ void BotManager::UpdateBots(uint32_t diff)
                     // walked). Both read before the release.
                     std::string const lastAction = ai->LastActionNames();
                     TB_LOG_DETAIL("TortoiseBots: director trip expired bot=%s to=%u leftYd=%.0f movedYd=%.0f lost=%d "
-                        "%slastAction=%s", bot->GetName(), it->second.to, leftYd(), movedYd(), nearLost ? 1 : 0,
+                        "%s%slastAction=%s", bot->GetName(), it->second.to, leftYd(), movedYd(), nearLost ? 1 : 0,
                         playerMoved ? "why=playerMoved " : "",
+                        !it->second.air ? "" : bot->IsTaxiFlying() ? "air=flying " : "air=down ",
                         lastAction.empty() ? "-" : lastAction.c_str());
                     walkFailed(FarPark::SpotRecord::End::Expired);
                     release();

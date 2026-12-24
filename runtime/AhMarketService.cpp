@@ -154,6 +154,9 @@ bool AhMarketService::IsBotAvailableForMarket(Player* bot) const
         return false;
     if (!bot->IsInWorld() || !bot->IsAlive() || bot->IsBeingTeleported())
         return false;
+    // The seller's teleport would pull it off its gryphon, or away from the player it came for (LivingAirArrive).
+    if (bot->IsTaxiFlying() || BotManager::Instance().IsArrivingByAir(bot->GetGUIDLow()))
+        return false;
     // Any grouped / manual-use bot — fail-closed (world-thread, no queue mutation).
     if (bot->GetGroup())
         return false;
