@@ -138,7 +138,7 @@ TortoiseBots.LogLevel = 2
 # AiPlayerbot.AsyncMovePlan = 0
 
 # A pool move plan that came back unusable (stale, timeout, expired, changed; not a full queue) is asked of the pool
-# again this many times in a row before the bot's turn plans the move itself. The BOTTHINK movePlan line counts
+# again this many times in a row (also counted on when the goal changed) before the bot's turn plans the move itself. The BOTTHINK movePlan line counts
 # relaunched and gaveUp (planned in the turn after the last try). No effect when AsyncMovePlan is 0. 0 = plan it in the
 # turn at the first miss. Read at startup and on .reload config. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.AsyncMovePlanRelaunch = 0

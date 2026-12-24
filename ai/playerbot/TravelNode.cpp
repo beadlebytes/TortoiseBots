@@ -2902,11 +2902,12 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
             }
 
             std::unordered_set<TravelNode*> reachedNodes;
+            bool const wantReach = !transportEntry && ai::routereach::WantList(knownReach.count(startNode) != 0);
             TravelNodeRoute route;
             {
                 ai::slowturn::TurnNote& slowNote = ai::slowturn::Current(); // the slow turn line's split
                 ai::slowturn::PartTimer searchTimer(slowNote.nodeSearches, slowNote.nodeSearchUs);
-                route = getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes);
+                route = getRoute(startNode, endNode, unit, wantReach ? &reachedNodes : nullptr);
             }
 
             // On a transport getRoute returns its first answer whatever the walks say; so does this.
@@ -3168,11 +3169,12 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
             }
 
             std::unordered_set<TravelNode*> reachedNodes;
+            bool const wantReach = !transportEntry && ai::routereach::WantList(knownReach.count(startNode) != 0);
             TravelNodeRoute route;
             {
                 ai::slowturn::TurnNote& slowNote = ai::slowturn::Current(); // the slow turn line's split
                 ai::slowturn::PartTimer searchTimer(slowNote.nodeSearches, slowNote.nodeSearchUs);
-                route = getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes);
+                route = getRoute(startNode, endNode, unit, wantReach ? &reachedNodes : nullptr);
             }
 
             if (transportEntry)

@@ -58,7 +58,9 @@ class NodeRouteTest(unittest.TestCase):
                         NODE_ROUTE.index("for (auto& startNode : startNodes)"))
 
     def test_node_search_and_known_reach_kept(self):
-        self.assertIn("getRoute(startNode, endNode, unit, transportEntry ? nullptr : &reachedNodes)", NODE_ROUTE)
+        # A list is asked for except on a transport, or when the start node has one already (RouteReachKeep on).
+        self.assertIn("wantReach = !transportEntry && ai::routereach::WantList(knownReach.count(startNode) != 0);", NODE_ROUTE)
+        self.assertIn("getRoute(startNode, endNode, unit, wantReach ? &reachedNodes : nullptr)", NODE_ROUTE)
         self.assertIn("knownReach[startNode] = std::move(reachedNodes);", NODE_ROUTE)
         self.assertIn("!known->second.count(endNode)", NODE_ROUTE)
         self.assertIn("endMap->IsDungeon()", NODE_ROUTE)

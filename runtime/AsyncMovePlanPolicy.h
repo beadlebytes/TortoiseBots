@@ -105,7 +105,8 @@ namespace asyncplan
         return value;
     }
 
-    // Pure: misses = plans of this move missed in a row before this one.
+    // Pure: misses = plans missed in a row before this one, also when the goal changed in between, so a bot whose
+    // goal keeps changing does not wait for the pool without end.
     inline bool MayRelaunch(uint32_t relaunchMax, uint32_t misses)
     {
         return misses < relaunchMax;

@@ -304,7 +304,7 @@ A route plan tries up to 5 end nodes from up to 5 start nodes. A search that fin
 
 With `1` the list is finished instead: from each node refused for one of those two reasons it goes on over every link the bot can use, as if any flight were paid for and any map were fine. The list then holds at least every node the bot could get to, so an end node outside it can be skipped. One inside it still gets its own search, so no route is lost. When the goal is inside a dungeon the list is dropped as before.
 
-With `AiPlayerbot.BotPerfHost = 1`, the 30 s report has a `BOTPERF routeReach` line, also with `0`. It counts the searches that found no way by why their list could or could not be kept: `sameForAny=` (kept, as always), `price=`, `noWayToMap=`, `priceAndMap=` (dropped with `0`, finished with `1`) and `dungeonGoal=` (always dropped). `keep=` is the live setting, `finished=` the lists finished, `finishMaxMs=` the longest time that took, and `pairsSkipped=` the searches saved, including those saved by lists that were always kept. All counts are 0 when no search failed.
+With `AiPlayerbot.BotPerfHost = 1`, the 30 s report has a `BOTPERF routeReach` line, also with `0`. It counts the searches that found no way by why their list could or could not be kept: `sameForAny=` (kept, as always), `price=`, `noWayToMap=`, `priceAndMap=` (dropped with `0`, finished with `1`) and `dungeonGoal=` (always dropped). `keep=` is the live setting, `finished=` the lists finished, `finishMaxMs=` the longest time that took, and `pairsSkipped=` the searches saved, including those saved by lists that were always kept. With `1` each start node gets one list per route plan, so a later failed search from it is not counted again. All counts are 0 when no search failed.
 
 </details>
 
@@ -491,7 +491,7 @@ How many times in a row a pool plan that came back unusable is asked of the pool
 <details>
 <summary>How it works in detail</summary>
 
-With `0`, a plan that is `stale`, `timeout`, `expired` or `changed` (see `AiPlayerbot.AsyncMovePlan`) is dropped and the move is planned in the turn, which is the long turn the pool was meant to avoid. With `n`, the same turn hands a new plan to the pool instead, up to `n` times in a row. After that the turn plans the move itself. A full pool queue (`refused`) and a stopped pool (`broken`) are not tried again.
+With `0`, a plan that is `stale`, `timeout`, `expired` or `changed` (see `AiPlayerbot.AsyncMovePlan`) is dropped and the move is planned in the turn, which is the long turn the pool was meant to avoid. With `n`, the same turn hands a new plan to the pool instead, up to `n` times in a row. The count goes on when the bot's goal changes in between, so a goal that keeps changing cannot make it wait without end. After that the turn plans the move itself. A full pool queue (`refused`) and a stopped pool (`broken`) are not tried again.
 
 On the `BOTTHINK movePlan` line, `relaunched` counts the new tries (also in `launched`) and `gaveUp` the moves planned in the turn after the last try. Both print 0 with the setting at `0`.
 

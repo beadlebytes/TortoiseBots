@@ -237,6 +237,16 @@ static void TestNoRouteLost()
     CHECK(fewer > 100 && routes > 100);                   // the rounds did exercise both cases
 }
 
+// A start node that has a list makes no second one with the setting on; at 0 every search makes its own, as before.
+static void TestOneListPerStart()
+{
+    Keep() = 0;
+    CHECK(WantList(false) && WantList(true));
+    Keep() = 1;
+    CHECK(WantList(false) && !WantList(true));
+    Keep() = 0;
+}
+
 static void TestLineAtZero()
 {
     TakeLine();
@@ -251,6 +261,7 @@ int main()
     TestOtherMapNeverSkipped();
     TestDungeonGoalDropped();
     TestNoRouteLost();
+    TestOneListPerStart();
     TestLineAtZero();
     std::printf("route reach: %d checks passed\n", checks);
     return 0;

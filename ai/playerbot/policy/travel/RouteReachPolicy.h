@@ -48,7 +48,14 @@ namespace ai::routereach
         }
     }
 
-    // What became of the list of a search that ran out.
+    // Whether a search should make a list when it runs out. With the setting on, a start node that already has one
+    // holds for any goal, and finishing it again would walk the same links for nothing.
+    inline bool WantList(bool haveOne)
+    {
+        return !haveOne || !Keep().load(std::memory_order_relaxed);
+    }
+
+    // What became of the list of a search that ran out (a search that made none is not counted).
     enum class Outcome : uint8_t
     {
         SameForAnyGoal, // no refusal hung on the goal: kept, as before

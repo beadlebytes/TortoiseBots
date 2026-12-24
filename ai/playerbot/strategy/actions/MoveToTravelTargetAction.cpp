@@ -1576,12 +1576,16 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         // A failed move toward a hand-in taker is one no-progress episode for that
         // quest, the same episode a re-picked taker counts (ChooseTravelTargetAction).
         // Settling on it pays the quest, so nothing is left to walk to and the next
-        // tick may pick again.
-        if (QuestTravelDestination* destination = HandInTakerDestination(target, purpose))
-            CountHandInNoProgress(ai, destination->GetQuestId(), destination->GetEntry());
+        // tick may pick again. A target set aside because the turn ran out of time
+        // (setAside) says nothing about the taker, so it is not counted or settled.
+        if (!setAside)
+        {
+            if (QuestTravelDestination* destination = HandInTakerDestination(target, purpose))
+                CountHandInNoProgress(ai, destination->GetQuestId(), destination->GetEntry());
 
-        if (TrySettleUnreachableHandIn(target, purpose))
-            return false;
+            if (TrySettleUnreachableHandIn(target, purpose))
+                return false;
+        }
 
         // A stuck service trip teleports to its destination instead of
         // dropping + parking (owner request): unwatched, same map, random
