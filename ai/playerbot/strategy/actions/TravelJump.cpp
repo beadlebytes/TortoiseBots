@@ -123,6 +123,7 @@ namespace
         s.pathSaved = true;
         s.mapId = mapId;
         s.points.swap(pts);
+        s.landAtMs = 0; // the next update hands over the new jump's landing time
         ++s.jumps;
         TJ::Count(TJ::Counters().jumps);
         return true;
@@ -209,7 +210,13 @@ namespace
     {
         TJ::Config& c = TJ::Cfg();
         if (ai->IsJumping())
-            return true; // airborne: the landing step lands it
+        {
+            // airborne: the landing step lands it, at this time (0 when this same
+            // update made the jump)
+            s.landAtMs = landAtMs;
+            return true;
+        }
+        s.landAtMs = 0;
 
         if (landedNow)
         {
@@ -269,6 +276,17 @@ int32 ai::TravelJumpDrive(PlayerbotAI* ai, bool landedNow, uint32 landAtMs)
     // The burst drives the bot each UpdateAI; the engine waits it out (so the
     // travel action does not re-dispatch mid-burst). Never past the burst's end.
     return static_cast<int32>(std::max<uint32>(TJ::Until(now, s.burstEndMs), 100u));
+}
+
+uint32 ai::TravelJumpTurnWaitMs(PlayerbotAI* ai, uint32 delayMs)
+{
+    TJ::Config& c = TJ::Cfg();
+    if (!c.on.load(std::memory_order_relaxed))
+        return delayMs;
+    Player* bot = ai->GetBot();
+    if (!bot || !TJ::IsJumpy(bot->GetObjectGuid().GetRawValue(), c.sharePer10k.load(std::memory_order_relaxed)))
+        return delayMs;
+    return TJ::TurnWaitMs(State(ai), WorldTimer::getMSTime(), ai->IsJumping(), delayMs);
 }
 
 void ai::TravelJumpReloadConfig()
