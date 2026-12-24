@@ -29,7 +29,7 @@ A pool bot passing a real player in the world casts a class buff on them and kee
 
 - **Who buffs:** masterless pool bots only (no group with the player, no master, out of combat, alive, not on a taxi, enough mana left after the cast). Targets are real players only (network session, not a bot), same faction, alive, not grouped with the bot, in line of sight and within spell range (~30 yd). Invisible and GM-hidden players are skipped.
 - **Which buff:** the class party buff the bot already casts on its own group (priest Power Word: Fortitude, druid Mark of the Wild, mage Arcane Intellect for mana users, paladin one Blessing fitting the player's class), highest rank the bot knows that is allowed on the player's level. Only when the player lacks that buff and nothing stronger is on them (group version counts).
-- **Chance:** 1 in 5 per meeting, then a 10-minute cooldown per bot-player pair.
+- **Chance:** 1 in 5 per try, then a 10-minute cooldown per bot-player pair; [both, and the wait between tries, are settings](../server/settings/world-population.md#aiplayerbotpassingbuffchance--passingbuffpauseseconds--passingbuffretryseconds). A player in GM mode or invisible gets no buffs, and the log names them.
 - **Passing heal:** a player below 35% health (they may be fighting; the bot stays out of combat) gets Renew (priest) or Rejuvenation (druid) when they lack it. Chance 1 in 2, 60-second cooldown per pair. No resurrection.
 - **Setting:** [`AiPlayerbot.PassingBuffs`](../server/settings/world-population.md#aiplayerbotpassingbuffs) (on by default; `0` disables the sweeps).
 

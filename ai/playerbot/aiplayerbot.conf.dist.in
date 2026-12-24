@@ -3214,6 +3214,18 @@ AiPlayerbot.RandomBotGreet = 0
 # leaves its travel. 0 disables the sweeps entirely.
 AiPlayerbot.PassingBuffs = 1
 
+# The next three are read again on `.reload config`.
+# Chance in percent that a try to buff a passed player goes ahead (0 = no
+# buffs, 100 = always). Heals keep their own rule.
+# AiPlayerbot.PassingBuffChance = 20
+
+# Seconds before the same bot buffs the same player again.
+# AiPlayerbot.PassingBuffPauseSeconds = 600
+
+# Seconds between two tries of the same bot on the same player, won or lost.
+# 0 = no wait: a bot in range tries at every check (every 2.5 s).
+# AiPlayerbot.PassingBuffRetrySeconds = 0
+
 # Chance (0-1) that a bot in combat plays an attack emote
 #AiPlayerbot.AttackEmoteChance = 0.0
 

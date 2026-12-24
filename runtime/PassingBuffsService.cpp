@@ -9,6 +9,7 @@
 #include "../ai/playerbot/ServerFacade.h"
 #include "../host/ModuleLog.h"
 
+#include "Config/Config.h"
 #include "Maps/CellImpl.h"
 #include "Maps/GridNotifiers.h"
 #include "Maps/GridNotifiersImpl.h"
@@ -20,7 +21,9 @@
 #include "Spells/SpellMgr.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <list>
+#include <string>
 
 namespace TortoiseBots
 {
@@ -30,6 +33,26 @@ namespace
 
 constexpr uint32_t kSweepIntervalMs = 2500;
 constexpr uint32_t kMaxCastsPerSweep = 8;
+
+// aiplayerbot.conf first, then mangosd.conf. An empty or negative value reads as 0.
+uint32_t ReadSetting(char const* shortKey, uint32_t defaultValue)
+{
+    std::string const fullKey = std::string("AiPlayerbot.") + shortKey;
+    std::string value;
+    bool found = false;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortKey))
+    {
+        if (entry.first == fullKey)
+        {
+            value = entry.second;
+            found = true;
+        }
+    }
+    if (!found)
+        value = sConfig.GetStringDefault(fullKey.c_str(), std::to_string(defaultValue).c_str());
+    long const parsed = std::atol(value.c_str());
+    return parsed > 0 ? static_cast<uint32_t>(parsed) : 0;
+}
 
 bool EligibleBot(Player* bot)
 {
@@ -101,6 +124,45 @@ PassingBuffsService& PassingBuffsService::Instance()
     return instance;
 }
 
+void PassingBuffsService::ReloadConfig()
+{
+    uint32_t const chance = std::min<uint32_t>(ReadSetting("PassingBuffChance", ai::kPassingBuffChanceDefaultPct), 100);
+    uint32_t const pause = ReadSetting("PassingBuffPauseSeconds", ai::kPassingBuffCooldownSec);
+    uint32_t const retry = ReadSetting("PassingBuffRetrySeconds", 0);
+    if (m_configLogged && chance == m_chancePct && pause == m_pauseSec && retry == m_retrySec)
+        return;
+    m_configLogged = true;
+    m_chancePct = chance;
+    m_pauseSec = pause;
+    m_retrySec = retry;
+    // A new wait starts clean: no pair waits out the old one.
+    m_buffTries.clear();
+    TB_LOG_BASIC("TortoiseBots: PASSBUFF settings chance=%u pauseSec=%u retrySec=%u", chance, pause, retry);
+}
+
+void PassingBuffsService::LogSkippedPlayers(std::vector<Player*> const& realPlayers, time_t now)
+{
+    if (m_lastSkipLog && now < m_lastSkipLog + time_t(ai::kPassingSkipLogSec))
+        return;
+    std::string skipped;
+    for (Player* player : realPlayers)
+    {
+        if (BotManager::Instance().IsBot(player->GetObjectGuid()))
+            continue;
+        char const* reason = ai::PassingPlayerSkipReason(player->IsGameMaster(),
+            player->GetVisibility() == VISIBILITY_OFF);
+        if (!reason)
+            continue;
+        if (!skipped.empty())
+            skipped += ", ";
+        skipped += std::string(player->GetName()) + " (" + reason + ")";
+    }
+    if (skipped.empty())
+        return;
+    m_lastSkipLog = now;
+    TB_LOG_BASIC("TortoiseBots: PASSBUFF player skipped: %s", skipped.c_str());
+}
+
 void PassingBuffsService::Update(uint32_t diff)
 {
     if (!sPlayerbotAIConfig.passingBuffs)
@@ -122,6 +184,7 @@ void PassingBuffsService::Update(uint32_t diff)
     }
     if (realPlayers.empty())
         return;
+    LogSkippedPlayers(realPlayers, time(nullptr));
     SweepNow(realPlayers);
 }
 
@@ -167,6 +230,8 @@ void PassingBuffsService::SweepNow(std::vector<Player*> const& realPlayers)
             PairKey key{bot->GetGUIDLow(), player->GetGUIDLow()};
             m_seenPairsNext.emplace(key, true);
             bool known = m_seenPairs.find(key) != m_seenPairs.end();
+            // The argument is inverted, so this skips a pair's first check in range and tries at every later one,
+            // not once per meeting. Kept as it was; PassingBuffRetrySeconds spaces the tries.
             if (!ai::PassingIsNewMeeting(!known))
                 continue;
             if (TryHeal(bot, player, now) || TryBuff(bot, player, now))
@@ -231,16 +296,30 @@ bool PassingBuffsService::TryBuff(Player* bot, Player* player, time_t now)
         return false;
     PairKey key{bot->GetGUIDLow(), player->GetGUIDLow()};
     auto cd = m_buffCooldowns.find(key);
-    if (cd != m_buffCooldowns.end() && !ai::PassingCooldownReady(cd->second, uint32_t(now), ai::kPassingBuffCooldownSec))
+    if (cd != m_buffCooldowns.end() && !ai::PassingCooldownReady(cd->second, uint32_t(now), m_pauseSec))
         return false;
     for (auto it = m_buffCooldowns.begin(); it != m_buffCooldowns.end();)
     {
-        if (uint32_t(now) >= it->second + ai::kPassingBuffCooldownSec)
+        if (uint32_t(now) >= it->second + m_pauseSec)
             it = m_buffCooldowns.erase(it);
         else
             ++it;
     }
-    if (urand(0, ai::kPassingBuffChanceDivisor - 1) != 0)
+    if (m_retrySec)
+    {
+        auto last = m_buffTries.find(key);
+        if (last != m_buffTries.end() && !ai::PassingRetryReady(uint32_t(last->second), uint32_t(now), m_retrySec))
+            return false;
+        for (auto it = m_buffTries.begin(); it != m_buffTries.end();)
+        {
+            if (ai::PassingRetryReady(uint32_t(it->second), uint32_t(now), m_retrySec))
+                it = m_buffTries.erase(it);
+            else
+                ++it;
+        }
+        m_buffTries[key] = now;
+    }
+    if (!ai::PassingChanceWon(urand(0, 99), m_chancePct))
         return false;
     std::string buffName(buff);
     uint32_t spellId = ai->GetAiObjectContext()->GetValue<uint32>("spell id", buffName)->Get();

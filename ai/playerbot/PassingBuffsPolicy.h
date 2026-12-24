@@ -76,9 +76,17 @@ namespace ai
         }
     }
 
-    // Chance gates, in 1-in-N form (brief: 1 in 5 for buffs, 1 in 2 heals).
+    // Buff chance per try, in percent (AiPlayerbot.PassingBuffChance). The
+    // caller rolls urand(0, 99); 0 never wins, 100 always does.
+    std::uint32_t const kPassingBuffChanceDefaultPct = 20;
+
+    inline bool PassingChanceWon(std::uint32_t roll0to99, std::uint32_t chancePct)
+    {
+        return roll0to99 < chancePct;
+    }
+
+    // Heal chance gate, in 1-in-N form (brief: 1 in 2).
     // The caller rolls urand(0, N-1) == 0; zero or one disables the gate.
-    std::uint32_t const kPassingBuffChanceDivisor = 5;
     std::uint32_t const kPassingHealChanceDivisor = 2;
 
     inline bool PassingRollWon(std::uint32_t roll, std::uint32_t divisor)
@@ -88,7 +96,8 @@ namespace ai
         return roll % divisor == 0;
     }
 
-    // Cooldowns per (bot, player) pair (brief: 10 min buff, 60 s heal).
+    // Cooldowns per (bot, player) pair (brief: 10 min buff, 60 s heal). The
+    // buff one is the default of AiPlayerbot.PassingBuffPauseSeconds.
     // Entries are pruned on write, so the maps stay bounded by the players
     // met in one window.
     std::uint32_t const kPassingBuffCooldownSec = 10 * 60;
@@ -101,6 +110,26 @@ namespace ai
             return true;
         return nowUnixSec >= lastCastUnixSec + cooldownSec;
     }
+
+    // AiPlayerbot.PassingBuffRetrySeconds: at least this long between two buff
+    // tries of the same pair, won or lost. 0 = no extra wait.
+    inline bool PassingRetryReady(std::uint32_t lastTryUnixSec,
+        std::uint32_t nowUnixSec, std::uint32_t retrySec)
+    {
+        return !retrySec || PassingCooldownReady(lastTryUnixSec, nowUnixSec, retrySec);
+    }
+
+    // Why no bot can buff this player at all, or null when they can. A player
+    // in GM mode is neutral to every bot, also with .gm visible on.
+    inline char const* PassingPlayerSkipReason(bool gmMode, bool invisible)
+    {
+        if (gmMode)
+            return "GM mode";
+        return invisible ? "invisible" : nullptr;
+    }
+
+    // The "PASSBUFF player skipped" line: at most one in this many seconds.
+    std::uint32_t const kPassingSkipLogSec = 60;
 
     // Health band for the passing heal (brief: below 35%).
     std::uint8_t const kPassingHealBelowPct = 35;
