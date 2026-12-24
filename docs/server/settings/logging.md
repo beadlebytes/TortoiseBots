@@ -546,7 +546,7 @@ Free pool bots with no player within 600 yd leave the world and stand on paper a
 
 Once a minute, after the director's lines:
 
-`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> bounceMoved=<n> scanned=<n> passParks=<n> awake=near:<n>,always:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,busy:<n>,preparing:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n> stay=<n>`
+`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> bounceMoved=<n> scanned=<n> passParks=<n> awake=near:<n>,always:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,busy:<n>,preparing:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n> stay=<n> nearRefused=seen:<n>,taxi:<n>,stacked:<n>,cap:<n> sightMaxMs=<n>`
 
 | Count | Meaning |
 |---|---|
@@ -567,6 +567,8 @@ Once a minute, after the director's lines:
 | `woken` | bots awake right now that a wake brought back (any `how`) and that have not parked since |
 | `wokenHeld` | how many of those still have a director record, a `go` record, or a director trip under way |
 | `stay` | bots on a near stay right now (`LivingNearStay`, below) |
+| `nearRefused` | landing spots nearer than `LivingHiddenYd` left out this minute (`LivingNearSightYd`): `seen` someone could see the bot there, `taxi` a viewer near it is on a taxi or a transport, `stacked` a bot landed there in the last 60 seconds or someone stands within 5 yd, `cap` the 400 sight lines of that landing were used up. A spot counts again at every landing that looks at it. All 0 with the switch off |
+| `sightMaxMs` | the longest sight check of one landing this minute, 0.0 if there was none |
 
 The `awake` reasons, in the order they are tried. `near` is first, so all the others are far bots. With `LivingFarRepark = 1` the reasons `preparing`, `forced`, `order`, `routine` and `stale` no longer hold a bot: one counted there has such a target but was not parked for another cause (see `noPaper` and `refused`), so they should be close to 0:
 
@@ -594,7 +596,9 @@ Each test anchor, once a minute: `TortoiseBots: test anchor minute name=<name> a
 
 `TestAnchorList` is `"<name>|<city: map x y z>|<town: map x y z>[|<minutes between hops>];..."`. The last part (1-1440) replaces `TestAnchorListHop` for that anchor. The start line `run switch AiPlayerbot.TestAnchorList: <n> anchors ... ownHopMin=<name>:<n>,...` shows those that have one, `-` if none does. The first hop of each anchor keeps its shared offset.
 
-Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near|claim|off landYd=<n> map=<n> node=<name> heldSec=<n> dz=<n> us=<n>`. `landYd` is the distance from the spot to the nearest player and must not be under `LivingHiddenYd`; 99999 means no player on that map. `dz` is how many yards the spot lies above (or, negative, below) the player or test anchor it was woken for, `-` if it was woken for none; `LivingNearMaxHeight` limits it. `how=off` is the switch going back to 0.
+Each wake: `TortoiseBots: flash wake bot=<name> level=<n> player=<guid> how=near|claim|off landYd=<n> map=<n> node=<name> heldSec=<n> dz=<n> us=<n> inside=<0/1> viewYd=<n> rays=<n> sightUs=<n> at=<x,y,z> viewers=<x,y,z>[;<x,y,z>...]`. `landYd` is the distance from the spot to the nearest player and must not be under `LivingHiddenYd`, except with `inside=1`; 99999 means no player on that map. `dz` is how many yards the spot lies above (or, negative, below) the player or test anchor it was woken for, `-` if it was woken for none; `LivingNearMaxHeight` limits it. `how=off` is the switch going back to 0.
+
+`inside=1` is a landing nearer than `LivingHiddenYd` to a player or test anchor (`LivingNearSightYd`), where none of them had a clear line of sight to the bot. `viewYd` is the distance to the nearest of them, `at` where the bot landed, and `viewers` the feet of each one within `LivingHiddenYd` of it, so a script can check the landing again against the map files. With `inside=0` these three are `-`. `rays` is the number of sight lines the choice of the spot took and `sightUs` its time in microseconds. Both are 0 if no check was made; with `inside=0` and `rays` over 0 a farther spot won or the near ones were refused. Only `how=near` ever checks. The lines go from the eye, from 6 yd above it and from two rings 15 yd around it (cut short at walls), to 0.5, 1 and 2 yd above the spot, against buildings, scenery and closed doors, but not the ground itself: a hill in between does not count as cover.
 
 `flash claim waits bot=<name> how=claim|off retrySec=5` (detail level) is a parked bot that is wanted back but has nowhere out of sight to land. It is tried again after that many seconds, and the other wakes go on meanwhile. Each try also counts in `noSpot`.
 

@@ -49,6 +49,9 @@ struct Viewer
 {
     uint32_t map = 0;
     float x = 0, y = 0;
+    // For the sight check of LivingNearSightYd only.
+    float z = 0;
+    bool flying = false; // on a taxi or a transport: what it sees changes too fast to check
 };
 
 // 2D, so a viewer above or below counts as near (a spot is then refused too often, never too rarely).
@@ -176,8 +179,8 @@ inline std::vector<uint32_t> Goals(std::vector<Node> const& nodes, uint32_t map,
     return goals;
 }
 
-// Every spot a bot could walk in from, shortest walk first: the walk links followed backwards from the goals. maxHeightYd
-// holds for the spot only: the way there may climb.
+// Every spot a bot could walk in from (at least hiddenYd from every viewer), shortest walk first: the walk links followed
+// backwards from the goals. maxHeightYd holds for the spot only: the way there may climb.
 inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector<uint32_t> const& goals,
     std::vector<Viewer> const& viewers, uint32_t map, float x, float y, float hiddenYd, float z = 0, float maxHeightYd = 0)
 {
@@ -349,12 +352,156 @@ inline char const* StateName(SpotRecord::State state)
     return state == SpotRecord::State::Closed ? "closed" : state == SpotRecord::State::Slow ? "slow" : "open";
 }
 
+// LivingNearSightYd: may a bot land at a spot nearer than LivingHiddenYd to a viewer? Only where no viewer within that
+// distance can see it: no clear line from any place their eyes or camera may be to any part of the bot. Which way they
+// look does not count. One check lasts one landing: the bot lands in the same call, so nobody has moved since.
+struct Point { float x = 0, y = 0, z = 0; };
+
+// Near spots left out, by reason. One spot counts again at each landing that looks at it.
+struct SightRefused
+{
+    uint32_t seen = 0;    // a clear line to it, or one that could not be checked
+    uint32_t taxi = 0;    // a viewer within LivingHiddenYd of it is on a taxi or a transport
+    uint32_t stacked = 0; // a bot landed there less than kStackMs ago, or someone stands within kStackYd
+    uint32_t cap = 0;     // kMaxSightLines were used up before it was checked to the end
+};
+
+class SightCheck
+{
+public:
+    static constexpr float kEyeYd = 2.0f;                      // as in NearStayStuck.h
+    static constexpr float kBodyYd[] = {0.5f, 1.0f, 2.0f};     // likewise
+    static constexpr float kCameraUpYd = 6.0f;                 // a camera drawn back also looks from higher up
+    static constexpr float kRingYd = 15.0f;                    // ... and from this far around the player
+    static constexpr uint32_t kRingPoints = 8;
+    static constexpr uint32_t kMaxSightLines = 400;            // per landing, those that find the ring's walls included
+    static constexpr uint32_t kStackMs = 60 * 1000;
+    static constexpr float kStackYd = 5.0f;
+
+    using Clear = std::function<bool(Point const&, Point const&)>;  // nothing in between; true if it can't be told
+    using Clip = std::function<Point(Point const&, Point const&)>;  // the second point, or just before a wall on the way
+    using Stacked = std::function<bool(uint32_t)>;                  // node index: used or taken, see SightRefused
+
+    SightCheck(std::vector<Viewer> viewers, float hiddenYd, Clear clear, Clip clip, Stacked stacked)
+        : m_viewers(std::move(viewers)), m_eyes(m_viewers.size()), m_hiddenYd(hiddenYd), m_clear(std::move(clear)),
+          m_clip(std::move(clip)), m_stacked(std::move(stacked)) {}
+
+    // Nearer than LivingHiddenYd to a viewer; any other spot needs no check.
+    bool Needed(Spot const& s) const { return s.viewerYd < m_hiddenYd; }
+
+    // May a bot land at this node (the cheap reasons first)? Counts why not.
+    bool Unseen(uint32_t index, Node const& node)
+    {
+        std::vector<size_t> const who = InSight(node);
+        if (std::any_of(who.begin(), who.end(), [&](size_t i) { return m_viewers[i].flying; }))
+            return ++m_refused.taxi, false;
+        if (m_stacked(index))
+            return ++m_refused.stacked, false;
+        for (size_t const i : who)
+        {
+            if (!Eyes(i))
+                return ++m_refused.cap, false;
+            for (Point const& eye : m_eyes[i])
+                for (float const up : kBodyYd)
+                {
+                    if (!Line())
+                        return ++m_refused.cap, false;
+                    if (m_clear(eye, {node.x, node.y, node.z + up}))
+                        return ++m_refused.seen, false;
+                }
+        }
+        return true;
+    }
+
+    uint32_t Lines() const { return m_lines; }
+    SightRefused const& Refused() const { return m_refused; }
+
+    // For the "flash wake" line: the landing point and the feet of every viewer checked for it.
+    std::string Points(Node const& node) const
+    {
+        std::string text = " at=" + Text({node.x, node.y, node.z}) + " viewers=";
+        std::vector<size_t> const who = InSight(node);
+        for (size_t n = 0; n < who.size(); ++n)
+            text += (n ? ";" : "") + Text({m_viewers[who[n]].x, m_viewers[who[n]].y, m_viewers[who[n]].z});
+        return text;
+    }
+
+private:
+    std::vector<size_t> InSight(Node const& node) const
+    {
+        std::vector<size_t> who;
+        for (size_t i = 0; i < m_viewers.size(); ++i)
+            if (m_viewers[i].map == node.map &&
+                Director::Dist2D(m_viewers[i].x, m_viewers[i].y, node.x, node.y) < m_hiddenYd)
+                who.push_back(i);
+        return who;
+    }
+    bool Line() { return m_lines < kMaxSightLines && ++m_lines; }
+    // Where this viewer may look from: the eye, the camera above it, and both around it as far as the walls let it. The
+    // same for every spot of a landing, so found once. False: out of lines.
+    bool Eyes(size_t i)
+    {
+        if (!m_eyes[i].empty())
+            return true;
+        Viewer const& v = m_viewers[i];
+        Point const eye{v.x, v.y, v.z + kEyeYd};
+        std::vector<Point> eyes{eye};
+        for (float const up : {0.0f, kCameraUpYd})
+        {
+            if (up > 0.0f)
+            {
+                if (!Line())
+                    return false;
+                eyes.push_back(m_clip(eye, {eye.x, eye.y, eye.z + up}));
+            }
+            for (uint32_t k = 0; k < kRingPoints; ++k)
+            {
+                float const angle = 6.2831853f * k / kRingPoints;
+                if (!Line())
+                    return false;
+                eyes.push_back(m_clip(eye, {eye.x + kRingYd * std::cos(angle), eye.y + kRingYd * std::sin(angle), eye.z + up}));
+            }
+        }
+        m_eyes[i] = std::move(eyes);
+        return true;
+    }
+    static std::string Text(Point const& p)
+    {
+        char buf[64];
+        std::snprintf(buf, sizeof(buf), "%.2f,%.2f,%.2f", p.x, p.y, p.z);
+        return buf;
+    }
+
+    std::vector<Viewer> m_viewers;
+    std::vector<std::vector<Point>> m_eyes; // per viewer; empty: not looked for yet
+    float m_hiddenYd;
+    Clear m_clear;
+    Clip m_clip;
+    Stacked m_stacked;
+    uint32_t m_lines = 0;
+    SightRefused m_refused;
+};
+
+// The end of the "flash wake" line: " inside=<0|1> viewYd=<n> rays=<n> sightUs=<n> at=<x,y,z> viewers=<x,y,z>[;...]".
+// inside=1: landed nearer than LivingHiddenYd, unseen; viewYd: to its nearest viewer. With inside=0 viewYd, at and viewers
+// are "-", and rays and sightUs are what a check that found no such spot cost (0: none was made).
+inline std::string SightText(SightCheck const* sight, Spot const* spot, std::vector<Node> const& nodes, uint64_t us)
+{
+    bool const inside = sight && spot && sight->Needed(*spot);
+    return std::string(" inside=") + (inside ? "1" : "0") + " viewYd=" +
+        (inside ? std::to_string(std::lround(spot->viewerYd)) : "-") + " rays=" + std::to_string(sight ? sight->Lines() : 0) +
+        " sightUs=" + std::to_string(sight ? us : 0) + (inside ? sight->Points(nodes[spot->node]) : " at=- viewers=-");
+}
+
 // The spot for one bot: at random (roll) among the shortest walks whose zone takes it and whose mobs are not too strong for
 // it; null: none. With a record, a slow spot only if no other fits, and a closed one (the one with the fewest failures)
-// only if there is no slow one either: the record alone never leaves a player without bots.
+// only if there is no slow one either: the record alone never leaves a player without bots. With a sight check (spots then
+// also holds some nearer than LivingHiddenYd), those need its yes too; it is asked last, and only about spots that matter.
 inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
-    std::function<bool(uint32_t)> const& zoneOk, uint32_t roll, Lander const& who = {}, SpotRecord const* record = nullptr)
+    std::function<bool(uint32_t)> const& zoneOk, uint32_t roll, Lander const& who = {}, SpotRecord const* record = nullptr,
+    SightCheck* sight = nullptr)
 {
+    auto const unseen = [&](Spot const& s) { return !sight || !sight->Needed(s) || sight->Unseen(s.node, nodes[s.node]); };
     std::vector<Spot const*> open, slow;
     Spot const* closed = nullptr;
     for (Spot const& s : spots)
@@ -365,15 +512,15 @@ inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> co
         SpotRecord::State const state = record ? record->StateOf(s.node) : SpotRecord::State::Open;
         if (state == SpotRecord::State::Closed)
         {
-            if (!closed || record->Failures(s.node) < record->Failures(closed->node))
+            if ((!closed || record->Failures(s.node) < record->Failures(closed->node)) && unseen(s))
                 closed = &s;
         }
         else if (state == SpotRecord::State::Slow)
         {
-            if (slow.size() < kSpotChoices)
+            if (slow.size() < kSpotChoices && unseen(s))
                 slow.push_back(&s);
         }
-        else
+        else if (unseen(s))
         {
             open.push_back(&s);
             if (open.size() >= kSpotChoices)
@@ -506,11 +653,21 @@ struct Counts
     uint32_t parks = 0, wakes = 0, noSpot = 0, noGoal = 0, donors = 0;
     uint64_t wakeUs = 0, wakeMaxUs = 0;
     uint32_t noPaper = 0, refused = 0, orphans = 0, dropped = 0, bounce = 0, bounceMoved = 0;
+    SightRefused sight;      // LivingNearSightYd
+    uint64_t sightMaxUs = 0; // its longest check, landed or not
     void Woke(uint64_t us)
     {
         ++wakes;
         wakeUs += us;
         wakeMaxUs = std::max(wakeMaxUs, us);
+    }
+    void Sight(SightRefused const& r, uint64_t us)
+    {
+        sight.seen += r.seen;
+        sight.taxi += r.taxi;
+        sight.stacked += r.stacked;
+        sight.cap += r.cap;
+        sightMaxUs = std::max(sightMaxUs, us);
     }
 };
 
@@ -675,7 +832,8 @@ struct Woken { uint32_t now = 0, director = 0, go = 0, enRoute = 0; };
 // "flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n>
 // donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> bounceMoved=<n> scanned=<n> passParks=<n>
 // awake=near:<n>,...,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>
-// stay=<n>"   stay: bots on a near stay now (LivingNearStay)
+// stay=<n> nearRefused=seen:<n>,taxi:<n>,stacked:<n>,cap:<n> sightMaxMs=<n>"   stay: bots on a near stay now
+// (LivingNearStay); the last two: LivingNearSightYd, all 0 without it
 inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Counts const& c, Pass const& pass,
     Woken const& woken, uint32_t stay)
 {
@@ -693,6 +851,9 @@ inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Coun
         line += std::string(i > 1 ? "," : "") + AlwaysName(static_cast<Always>(i)) + ":" + std::to_string(pass.always[i]);
     std::snprintf(buf, sizeof(buf), " woken=%u wokenHeld=director:%u,go:%u,enRoute:%u stay=%u", woken.now, woken.director,
         woken.go, woken.enRoute, stay);
+    line += buf;
+    std::snprintf(buf, sizeof(buf), " nearRefused=seen:%u,taxi:%u,stacked:%u,cap:%u sightMaxMs=%.1f", c.sight.seen, c.sight.taxi,
+        c.sight.stacked, c.sight.cap, c.sightMaxUs / 1000.0);
     return line + buf;
 }
 

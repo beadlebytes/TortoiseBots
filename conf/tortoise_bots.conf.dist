@@ -267,3 +267,9 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # a bot that did not get there may be parked (LivingFarLod) once no player is within LivingHiddenYd, not 600 yd. Read again
 # about every 10 s. Log: "director trip expired", "failedWalk=" on "test anchor minute".
 # AiPlayerbot.LivingNearTripSec = 0
+# Land inside a city (default 0 = off, else 1-1000 yards; try 60; needs LivingFarLod 1). A parked bot woken for a player may
+# also land between this and LivingHiddenYd from a player, but only where nobody that near could see it: no clear line from
+# their eyes, or from any place their camera may be, to the bot. Not near a player on a taxi or a transport, and not on a
+# spot another bot landed on in the last 60 s. No effect at LivingHiddenYd or more. Read again about every 10 s.
+# Log: "inside=" and "at=" on "flash wake", "nearRefused=" on "flash lit=".
+# AiPlayerbot.LivingNearSightYd = 0
