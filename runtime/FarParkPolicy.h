@@ -119,6 +119,7 @@ struct Node
     std::vector<std::pair<uint32_t, float>> from;    // nodes with a walk link to this one, and its length
     float z = 0;
     uint32_t mobLevelA = 0, mobLevelH = 0;           // MobLevel of the mobs there hostile to the Alliance, to the Horde
+    uint8_t extra = 0; // ArrivalSpots::Kind, a landing point only: no goal, no way through. 0: a travel node
 };
 
 // AiPlayerbot.LivingNearMaxHeight: is a place at most maxYd above or below another? 0: any height will do.
@@ -168,7 +169,7 @@ inline std::vector<uint32_t> Goals(std::vector<Node> const& nodes, uint32_t map,
     std::vector<std::pair<float, float>> xy;
     std::vector<uint32_t> index;
     for (uint32_t i = 0; i < nodes.size(); ++i)
-        if (nodes[i].usable && nodes[i].map == map && Director::Dist2D(nodes[i].x, nodes[i].y, x, y) <= radiusYd &&
+        if (nodes[i].usable && !nodes[i].extra && nodes[i].map == map && Director::Dist2D(nodes[i].x, nodes[i].y, x, y) <= radiusYd &&
             HeightOk(z, nodes[i].z, maxHeightYd))
         {
             xy.emplace_back(nodes[i].x, nodes[i].y);
@@ -182,8 +183,9 @@ inline std::vector<uint32_t> Goals(std::vector<Node> const& nodes, uint32_t map,
 
 // Every spot a bot could walk in from (at least hiddenYd from every viewer), shortest walk first: the walk links followed
 // backwards from the goals. maxHeightYd holds for the spot only: the way there may climb.
+// extras: the points of AiPlayerbot.LivingSpotExtra too.
 inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector<uint32_t> const& goals,
-    std::vector<Viewer> const& viewers, uint32_t map, float x, float y, float hiddenYd, float z = 0, float maxHeightYd = 0)
+    std::vector<Viewer> const& viewers, uint32_t map, float x, float y, float hiddenYd, float z = 0, float maxHeightYd = 0, bool extras = false)
 {
     std::vector<Spot> spots;
     std::vector<float> best(nodes.size(), -1.0f);
@@ -212,7 +214,7 @@ inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector
                 continue;
             Node const& m = nodes[link.first];
             float const next = route + link.second;
-            if (!m.usable || m.map != map || next > kMaxRouteYd || Director::Dist2D(m.x, m.y, x, y) > kSearchYd ||
+            if (!m.usable || (m.extra && !extras) || m.map != map || next > kMaxRouteYd || Director::Dist2D(m.x, m.y, x, y) > kSearchYd ||
                 (best[link.first] >= 0.0f && best[link.first] <= next))
                 continue;
             best[link.first] = next;
@@ -507,7 +509,7 @@ inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> co
     Spot const* closed = nullptr;
     for (Spot const& s : spots)
     {
-        if (!zoneOk(nodes[s.node].zone) ||
+        if (nodes[s.node].extra || !zoneOk(nodes[s.node].zone) || // extra points: ArrivalSpots::PickEven's
             Dangerous(who.horde ? nodes[s.node].mobLevelH : nodes[s.node].mobLevelA, who.level, who.dangerLevels))
             continue;
         SpotRecord::State const state = record ? record->StateOf(s.node) : SpotRecord::State::Open;

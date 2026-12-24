@@ -261,6 +261,35 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # Only these flight masters, by taxi node number, e.g. "2,6,23" for Stormwind, Ironforge and Orgrimmar (default empty = all).
 # The "air routes" lines at the start list the numbers.
 # AiPlayerbot.LivingAirHubs =
+# More arrival spots in towns (default 0 = off; needs LivingWorld 1 and LivingFarLod 1). 1: the first time bots are due at a
+# place where a player is, the server looks for more points to land parked bots at: beside the trainers, bankers, mailboxes
+# and so on there, and in a ring around a small town. Each point is checked once (floor, water, walls, a walk to the travel
+# graph), one a tick. Bots woken for a player then land at any free spot near the player with the same chance, a used spot
+# rests for 60 s and landings at one place come with uneven gaps. When no spot fits, the bot lands as with 0. It wakes no more
+# bots than before. LivingNearSightYd 0 allows only spots LivingHiddenYd from every player, so few of the new points are used.
+# These ten are read again about every 10 s. At 0 the new points are no longer used at once.
+# Log: "run switch" on every change, "arrival place" once for each place, "kind=" and "gapMs=" on "flash wake" and "arrival
+# spots" once a minute (docs/server/settings/logging.md).
+# AiPlayerbot.LivingSpotExtra = 0
+# Which of the new points may be used: trainer, quest, banker, auctioneer, innkeeper, mailbox, ring (default empty = all).
+# AiPlayerbot.LivingSpotKinds =
+# How far from the player the trainers and so on are looked for, in yards (default 250, 20-1000). This one, RingCount,
+# RingMinYd and RingMaxYd count for places looked at after the change only.
+# AiPlayerbot.LivingSpotExtraYd = 250
+# How far from the player a spot of the even choice may be, in yards (default 400, 50-600).
+# AiPlayerbot.LivingSpotPickYd = 400
+# No landing beside a trainer, banker or auctioneer with a player this near, in yards, seen or not (default 100, 0-600).
+# AiPlayerbot.LivingSpotServiceYd = 100
+# Points in the ring around a small town (default 12, 0-100; 0: none), and how far out, in yards (defaults 60, 10-500, and
+# 150, 20-500). A capital city gets no ring, but the area outside its gates does.
+# AiPlayerbot.LivingSpotRingCount = 12
+# AiPlayerbot.LivingSpotRingMinYd = 60
+# AiPlayerbot.LivingSpotRingMaxYd = 150
+# The gap between two landings at one place: at random between these two, in milliseconds (defaults 500 and 3500, 0-60000;
+# both 0: no gap). Half as long while the crowd there is under half its minimum. LivingMovesPerSecond stays the limit for the
+# whole server.
+# AiPlayerbot.LivingSpotGapMinMs = 500
+# AiPlayerbot.LivingSpotGapMaxMs = 3500
 # Near stay (default 0 = off; needs LivingWorld 1). 1: a bot the director sent to a player picks its own goals within
 # LivingNearStayYd (50-5000) of where the player stood when it arrived, for a random LivingNearStayMin to LivingNearStayMax
 # minutes (1-240). It ends early when the bot has got no nearer to a goal and done no work for 90 s, the player or the bot is more

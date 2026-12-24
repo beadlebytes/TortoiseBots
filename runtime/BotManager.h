@@ -303,7 +303,8 @@ private:
     bool WakeFarParkedAtPaper(uint32_t guidLow, char const* how, uint32_t nowMs);
     bool LandFarParked(uint32_t guidLow, uint32_t node, char const* how, uint32_t playerGuid, uint32_t nowMs,
         float const* placeZ = nullptr, // the player's height, for dz= on the log line
-        std::string const& sight = {}); // FarPark::SightText of the landing's sight check; empty: there was none
+        std::string const& sight = {}, // FarPark::SightText of the landing's sight check; empty: there was none
+        std::string const& pick = " kind=- gapMs=-"); // LivingSpotExtra: what the point stands at, the wait it set
     void DropFarPark(uint32_t guidLow); // the mark and its lease, nothing else
     // Issue #839: master -> live bot guids for packet hooks off the world
     // thread; rebuilt from m_bots at the end of every OnWorldUpdate.
