@@ -224,13 +224,14 @@ enum class Quiet : uint8_t
     NoSpot,    // all of them given up, full or the last one
     SpotFails, // it tried up to three, each refused (NearStaySpotFailed)
     NoWalk,    // ... and found no short walk either
+    Streak,    // no path to any spot from this place: the cure is on, or done
     Other,
     Count
 };
 inline char const* QuietName(Quiet why)
 {
     static char const* const names[] = {"none", "off", "goal", "moving", "busy", "ride", "owner", "waiting", "noturn", "nomesh",
-        "outside", "nolist", "nospot", "spotfails", "nowalk", "other"};
+        "outside", "nolist", "nospot", "spotfails", "nowalk", "streak", "other"};
     static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Quiet::Count), "a name for each");
     return names[static_cast<size_t>(why)];
 }

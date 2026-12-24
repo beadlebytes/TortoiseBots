@@ -11,6 +11,7 @@
 #include "ChooseTravelTargetAction.h"
 #include "FishAction.h"
 #include "MoveToTravelTargetAction.h"
+#include "playerbot/InstanceWorldReads.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include <cstdlib>
 #include <atomic>
@@ -389,8 +390,9 @@ inline void LogTravelSearchEmpty(PlayerbotAI* ai, Player* bot, std::string const
 }
 
 // One leg of the way to a spot of the city routine. leftYd: the whole way from here. false: no way there on foot;
-// why, if asked for, then gets the numbers.
-static bool WalkSpotLeg(Player* bot, WorldPosition const& botPos, WorldPosition const& stand, float& leftYd, std::string* why = nullptr)
+// why, if asked for, then gets the numbers, and hasPath whether there is a way and only its first leg was refused.
+static bool WalkSpotLeg(Player* bot, WorldPosition const& botPos, WorldPosition const& stand, float& leftYd,
+    std::string* why = nullptr, bool* hasPath = nullptr)
 {
     std::vector<WorldPosition> const path = botPos.GetPathTo(stand, bot);
     if (why)
@@ -402,6 +404,8 @@ static bool WalkSpotLeg(Player* bot, WorldPosition const& botPos, WorldPosition 
     }
     if (path.size() < 2 || !stand.isPathTo(path, 3.0f))
         return false;
+    if (hasPath)
+        *hasPath = true;
     leftYd = botPos.GetPathLength(path);
     size_t end = 1;
     for (float yd = path[0].distance(path[1]); end + 1 < path.size(); ++end)
@@ -411,6 +415,42 @@ static bool WalkSpotLeg(Player* bot, WorldPosition const& botPos, WorldPosition 
             break;
     }
     return MovementAction::LaunchLandWalk(bot, path[end]);
+}
+
+// Where to stand at a spot: in front of it, else on any side, 3 to 8 yd off, in sight.
+static bool FindSpotStand(Player* bot, TortoiseBots::NearStay::Spot const& spot, int keepBusy, WorldPosition& stand,
+    TortoiseBots::NearStay::PointRefusals& refused)
+{
+    WorldPosition const service(spot.map, spot.x, spot.y, spot.z);
+    for (int point = 0; point < 8; ++point)
+    {
+        float const angle = spot.o + (point < 4 ? rand_norm_f() - 0.5f : point - 4 + rand_norm_f()) * M_PI_F / 2;
+        float const reach = 4.0f + rand_norm_f() * 3.0f;
+        stand = WorldPosition(spot.map, spot.x + cos(angle) * reach, spot.y + sin(angle) * reach, spot.z);
+        if (!stand.ClosestCorrectPoint(3.0f, 5.0f, bot->GetInstanceId()))
+        {
+            ++refused.snap;
+            continue;
+        }
+        if (stand.isInWater())
+        {
+            ++refused.water;
+            continue;
+        }
+        float const yd = stand.distance(service);
+        WorldPosition look = service;
+        if (keepBusy == 2)
+            TortoiseBots::NearStay::LookAt(spot, stand.getX(), stand.getY(), look.x, look.y);
+        if (!(yd >= 3.0f && yd <= 8.0f))
+            ++refused.dist;
+        else if (!stand.IsInLineOfSight(look, 2.0f))
+            ++refused.sight;
+        else if (stand.IsGuardedHostileTownFor(bot))
+            ++refused.guards;
+        else
+            return true;
+    }
+    return false;
 }
 
 // The city routine of a near stay (runtime/NearStayPolicy.h). true: the bot is at a spot or walks to one.
@@ -439,10 +479,12 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
     // LivingNearStayStranded: a bot that landed outside walks in, or wanders when there is no way.
     auto const logOutside = [&](N::OutsideAct act, std::string const& why)
     {
-        stays.Outside(guid, act, nowMs);
+        if (act != N::OutsideAct::None)
+            stays.Outside(guid, act, nowMs);
         char place[64];
         std::snprintf(place, sizeof(place), "%.0f,%.0f,%.1f ", botPos.getX(), botPos.getY(), botPos.getZ());
-        sPlayerbotAIConfig.logEvent(ai, "NearStayOutside", N::OutsideName(act), place + why);
+        sPlayerbotAIConfig.logEvent(ai, "NearStayOutside",
+            act == N::OutsideAct::None ? "none" : N::OutsideName(act), place + why);
     };
 
     auto const failed = [&](N::Spot const& spot, std::string const& why, bool giveUp = true)
@@ -472,51 +514,48 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
         }
     }
 
+    // No path to any spot from this place: no more picks here. While the cure works, no walk either.
+    if (stay.stuck.On())
+    {
+        if (stay.stuck.At(botPos.GetMapId(), botPos.getX(), botPos.getY(), botPos.getZ()))
+        {
+            stays.Quieted(guid, N::Quiet::Streak);
+            return stay.stuck.Working();
+        }
+        stay.stuck.Clear();
+        stays.StuckPut(guid, stay.startMs, stay.stuck);
+    }
+    // The first path tried after a hop out of such a place.
+    auto const logHop = [&](bool path)
+    {
+        int32 const sec = stays.HopResult(guid, nowMs);
+        if (sec >= 0)
+            sPlayerbotAIConfig.logEvent(ai, "NearStayStranded", "result",
+                std::string(path ? "path=1" : "path=0") + " sec=" + std::to_string(sec));
+    };
+
     N::Spot spot;
-    int tries = 0;
+    int tries = 0, noPoint = 0;
     for (; tries < 3 && stays.TakeSpot(guid, urand(0, 0xffff), spot); ++tries)
     {
-        // In front of it, else on any side, 3 to 8 yd off, in sight.
-        WorldPosition const service(spot.map, spot.x, spot.y, spot.z);
         WorldPosition stand;
-        bool found = false;
         N::PointRefusals refused;
-        for (int point = 0; point < 8 && !found; ++point)
-        {
-            float const angle = spot.o + (point < 4 ? rand_norm_f() - 0.5f : point - 4 + rand_norm_f()) * M_PI_F / 2;
-            float const reach = 4.0f + rand_norm_f() * 3.0f;
-            stand = WorldPosition(spot.map, spot.x + cos(angle) * reach, spot.y + sin(angle) * reach, spot.z);
-            if (!stand.ClosestCorrectPoint(3.0f, 5.0f, bot->GetInstanceId()))
-            {
-                ++refused.snap;
-                continue;
-            }
-            if (stand.isInWater())
-            {
-                ++refused.water;
-                continue;
-            }
-            float const yd = stand.distance(service);
-            WorldPosition look = service;
-            if (stay.keepBusy == 2)
-                N::LookAt(spot, stand.getX(), stand.getY(), look.x, look.y);
-            if (!(yd >= 3.0f && yd <= 8.0f))
-                ++refused.dist;
-            else if (!stand.IsInLineOfSight(look, 2.0f))
-                ++refused.sight;
-            else if (stand.IsGuardedHostileTownFor(bot))
-                ++refused.guards;
-            else
-                found = true;
-        }
-        if (!found)
+        if (!FindSpotStand(bot, spot, stay.keepBusy, stand, refused))
         {
             failed(spot, "nopoint " + refused.Text());
+            ++noPoint;
             continue;
         }
         std::string numbers;
-        if (!WalkSpotLeg(bot, botPos, stand, leftYd, &numbers))
+        bool hasPath = false;
+        if (!WalkSpotLeg(bot, botPos, stand, leftYd, &numbers, &hasPath))
         {
+            if (stay.stranded && hasPath)
+            {
+                // There is a way; only its first leg was refused. That says nothing about the gate or the place.
+                failed(spot, "noleg " + numbers, false);
+                continue;
+            }
             failed(spot, "nopath " + numbers, false);
             if (!inCity)
             {
@@ -525,12 +564,26 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
                 stays.Quieted(guid, N::Quiet::Outside);
                 return false;
             }
+            if (stay.stranded && stay.keepBusy == 2)
+            {
+                logHop(false);
+                int32 streak = 0;
+                if (stays.StuckNoPath(guid, botPos.GetMapId(), botPos.getX(), botPos.getY(), botPos.getZ(), spot.id) &&
+                    NoPathTrapCount(ai, bot, true, streak))
+                {
+                    // Not the spots, the place. It stands still for the cure (NearStayStuck).
+                    stays.StuckBegin(guid);
+                    stays.Quieted(guid, N::Quiet::Streak);
+                    return true;
+                }
+            }
             if (stay.keepBusy == 2)
                 continue;
             // The next ones would fail from here too: move a little (the caller's short walk) and try again then.
             stays.Quieted(guid, N::Quiet::SpotFails);
             return false;
         }
+        logHop(true);
         stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd, nowMs + N::SpotMs(leftYd, rand_norm_f()));
         sPlayerbotAIConfig.logEvent(ai, "NearStaySpot", std::string(spot.kind) + ":" + std::to_string(spot.entry),
             std::to_string((int32)leftYd));
@@ -538,6 +591,8 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             logOutside(N::OutsideAct::WalkIn, numbers);
         return true;
     }
+    if (!inCity && tries)
+        logOutside(N::OutsideAct::None, "spots=" + std::to_string(tries) + " nopoint=" + std::to_string(noPoint));
     stays.Quieted(guid, tries ? N::Quiet::SpotFails : N::Quiet::NoSpot);
     return false;
 }
@@ -634,6 +689,214 @@ void ai::NearStayStepIn(PlayerbotAI* ai, Player* bot)
     bool const held = stays.FindLimit(guid, stay) && stay.spot.id;
     sPlayerbotAIConfig.logEvent(ai, "NearStayStepIn", held ? "spot" : bot->IsMoving() ? "wander" : "none",
         held ? std::string(stay.spot.kind) + ":" + std::to_string(stay.spot.entry) : "-");
+}
+
+bool ai::NearStayTakesTrap(PlayerbotAI* ai, Player* bot)
+{
+    namespace N = TortoiseBots::NearStay;
+    N::Service& stays = N::Service::Instance();
+    uint32 const guid = bot->GetGUIDLow();
+    N::Mark stay;
+    if (!stays.FindLimit(guid, stay) || !stay.stranded || stay.keepBusy != 2 || !ai->IsInCapitalCity() || stay.stuck.spots.empty() ||
+        !stay.stuck.At(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
+        return false;
+    if (!stay.stuck.On())
+        stays.StuckBegin(guid);
+    return true;
+}
+
+// A bot whose place has no path to any city spot. The order (planner, 2026-12-24): hop to the nearest point that has a path
+// and that no viewer sees, else wait for the viewer to look away; the visible rescue only when no point has a path. Both
+// ends pass the rule: no viewer within 25 yd and none with a clear line. A check that can't be made counts as seen.
+void ai::NearStayStuck(PlayerbotAI* ai, Player* bot)
+{
+    namespace N = TortoiseBots::NearStay;
+    N::Service& stays = N::Service::Instance();
+    uint32 const guid = bot->GetGUIDLow();
+    N::Mark stay;
+    if (!stays.FindLimit(guid, stay) || !stay.spots || !ai->IsInCapitalCity())
+        return;
+    // WanderOnEmptyPick's checks; the cure goes on when they pass again.
+    if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot) || bot->InBattleGround() || bot->IsGameMaster() ||
+        bot->IsInCombat() || !bot->IsAlive() || bot->IsTaxiFlying() || bot->GetTransport() || OnLiftRide(bot) || bot->IsMoving() ||
+        bot->IsNonMeleeSpellCasted(false))
+        return;
+
+    WorldPosition const botPos(bot);
+    N::Stuck stuck = stay.stuck;
+    if (!stuck.At(botPos.GetMapId(), botPos.getX(), botPos.getY(), botPos.getZ()))
+    {
+        stuck.Clear();
+        stays.StuckPut(guid, stay.startMs, stuck);
+        return;
+    }
+    // Teleports are for the serial turn only; the rule is checked there again, for both ends.
+    bool const teleports = stuck.step == N::StuckStep::Hop || stuck.step == N::StuckStep::Rescue;
+    if (teleports && TortoiseBots::T4::DeferToSerialTurn(guid, "near stay hop"))
+        return;
+
+    uint32 const nowMs = WorldTimer::getMSTime();
+    Map* const map = bot->FindMap();
+    std::vector<WorldPosition> const eyes = NearStayViewers(bot);
+    float const sightYd = std::max(N::kViewerSightYd, map ? map->GetVisibilityDistance() : 0.0f);
+    float viewerYd = -1.0f; // the nearest viewer to either end
+    auto const unseenAt = [&](float x, float y, float z)
+    {
+        std::vector<float> yds;
+        for (WorldPosition const& eye : eyes)
+            yds.push_back(eye.distance(WorldPosition(bot->GetMapId(), x, y, z + N::kEyeYd)));
+        return N::UnseenAt(yds, sightYd, [&](size_t i)
+        {
+            WorldPosition const& eye = eyes[i];
+            if (!map || !MaNGOS::IsValidMapCoord(x, y, z) || !MaNGOS::IsValidMapCoord(eye.getX(), eye.getY(), eye.getZ()) ||
+                InstanceReads::Height(WorldPosition(bot->GetMapId(), x, y, z), bot) <= INVALID_HEIGHT)
+                return N::Sight::Unknown;
+            for (float const bodyYd : N::kBodyYd)
+                if (map->isInLineOfSight(eye.getX(), eye.getY(), eye.getZ(), x, y, z + bodyYd, true))
+                    return N::Sight::Seen;
+            return N::Sight::Hidden;
+        });
+    };
+    auto const noteViewer = [&](float x, float y, float z)
+    {
+        for (WorldPosition const& eye : eyes)
+        {
+            float const yd = eye.distance(WorldPosition(bot->GetMapId(), x, y, z + N::kEyeYd));
+            if (viewerYd < 0.0f || yd < viewerYd)
+                viewerYd = yd;
+        }
+    };
+    noteViewer(botPos.getX(), botPos.getY(), botPos.getZ());
+    N::Unseen const here = unseenAt(botPos.getX(), botPos.getY(), botPos.getZ());
+    auto const rule = [&](N::RingPoint const& p)
+    {
+        return here != N::Unseen::Ok ? here : N::UnseenBoth(here, unseenAt(p.x, p.y, p.z));
+    };
+    auto const log = [&](char const* act, float yd, char const* why)
+    {
+        sPlayerbotAIConfig.logEvent(ai, "NearStayStranded", act, N::StuckText(stuck, yd, viewerYd, why, botPos.getAreaName(false, true)));
+    };
+    auto const logNone = [&](char const* why)
+    {
+        if (!stuck.noneLogged)
+            log("none", -1.0f, why);
+        stuck.noneLogged = true;
+    };
+
+    switch (stuck.step)
+    {
+        case N::StuckStep::Search:
+        {
+            // A point on the floor the bot could stand on.
+            auto const floor = [&](uint32 i, N::RingPoint& p)
+            {
+                float x, y;
+                N::RingXY(i, botPos.getX(), botPos.getY(), x, y);
+                WorldPosition point(botPos.GetMapId(), x, y, botPos.getZ());
+                if (!point.ClosestCorrectPoint(4.0f, 6.0f, bot->GetInstanceId()) || point.isInWater())
+                    return false;
+                float const height = InstanceReads::Height(point, bot);
+                if (height <= INVALID_HEIGHT || std::fabs(height - point.getZ()) > 2.0f)
+                    return false;
+                p.x = point.getX();
+                p.y = point.getY();
+                p.z = height;
+                return true;
+            };
+            // To the city spot nearest to the point. One stand point per spot and turn.
+            std::map<uint32, std::pair<bool, WorldPosition>> stands;
+            auto const path = [&](N::RingPoint const& p)
+            {
+                uint64 const startUs = turndeadline::NowUs();
+                WorldPosition const from(botPos.GetMapId(), p.x, p.y, p.z);
+                N::Spot const* nearest = nullptr;
+                float nearestYd = 0.0f;
+                for (N::Spot const& spot : *stay.spots)
+                {
+                    if (spot.map != from.GetMapId() || stay.failedSpots.count(spot.id))
+                        continue;
+                    float const yd = from.distance(WorldPosition(spot.map, spot.x, spot.y, spot.z));
+                    if (!nearest || yd < nearestYd)
+                    {
+                        nearest = &spot;
+                        nearestYd = yd;
+                    }
+                }
+                bool found = false;
+                if (nearest)
+                {
+                    auto const [it, fresh] = stands.try_emplace(nearest->id);
+                    N::PointRefusals refused;
+                    if (fresh)
+                        it->second.first = FindSpotStand(bot, *nearest, stay.keepBusy, it->second.second, refused);
+                    if (it->second.first)
+                    {
+                        std::vector<WorldPosition> const way = from.GetPathTo(it->second.second, bot);
+                        found = way.size() >= 2 && it->second.second.isPathTo(way, 3.0f);
+                    }
+                }
+                stuck.searchUs += static_cast<uint32>(turndeadline::NowUs() - startUs);
+                return found;
+            };
+            // The scope is only around the question: a path search cut off by the deadline would read as no path.
+            N::SearchRing(stuck, nowMs, floor, rule, path, []
+            {
+                turndeadline::YieldScope scope;
+                return turndeadline::Over();
+            });
+            break;
+        }
+        case N::StuckStep::Wait:
+            N::PickKept(stuck, nowMs, rule);
+            break;
+        case N::StuckStep::Hop:
+        {
+            N::RingPoint const to = stuck.hop;
+            N::Unseen const why = rule(to);
+            if (why != N::Unseen::Ok)
+            {
+                N::HopRefused(stuck, why, nowMs);
+                break;
+            }
+            noteViewer(to.x, to.y, to.z);
+            if (!bot->TeleportTo(botPos.GetMapId(), to.x, to.y, to.z, bot->GetOrientation()))
+            {
+                stuck.step = N::StuckStep::Done;
+                logNone("failed");
+                break;
+            }
+            log("hop", std::hypot(to.x - botPos.getX(), to.y - botPos.getY()), "-");
+            stuck.Clear();
+            stuck.hopped = true;
+            stuck.hopMs = nowMs;
+            // Try a spot from there on the next turn, not in 20 s.
+            AiObjectContext* context = ai->GetAiObjectContext();
+            SET_AI_VALUE2(time_t, "manual time", "empty pick wander at", time_t(0));
+            stays.StepIn(guid);
+            break;
+        }
+        case N::StuckStep::Rescue:
+        {
+            stuck.step = N::StuckStep::Done;
+            if (here != N::Unseen::Ok)
+            {
+                logNone("nopoint");
+                break;
+            }
+            sPlayerbotAIConfig.logEvent(ai, "NoPathTrapRescue", "near stay", std::to_string(stuck.spots.size()));
+            Event rescueEvent("travel nopath trapped");
+            if (ai->DoSpecificAction("unstuck", rescueEvent, true))
+                log("rescue", -1.0f, "nopoint");
+            else
+                logNone("nopoint");
+            break;
+        }
+        default:
+            break;
+    }
+    if (stuck.step == N::StuckStep::Wait)
+        logNone(N::UnseenName(stuck.why));
+    stays.StuckPut(guid, stay.startMs, stuck);
 }
 
 namespace

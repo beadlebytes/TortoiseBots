@@ -240,8 +240,10 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # stay keeps the value it began with. Log: "skips=" and "empties=" on "near stay end"; "NearStayStepIn" in bot_events.csv.
 # AiPlayerbot.LivingNearStayKeepBusy = 0
 # Bots on a stay that stand outside the capital (default 0; needs LivingNearStayKeepBusy 2). 1: such a bot without a goal
-# walks in to a city spot, or takes short walks when no path leads there. Read again about every 10 s; a stay keeps the
-# value it began with. Log: "NearStayOutside" in bot_events.csv; "outside=" on "near stay end".
+# walks in to a city spot, or takes short walks when no path leads there. A bot in the capital with no path to any city
+# spot from where it stands hops up to 24 yards to a point that has one, if no player or test anchor is within 25 yards or
+# can see either end. Read again about every 10 s; a stay keeps the value it began with. Log: "NearStayOutside" and
+# "NearStayStranded" in bot_events.csv; "outside=" on "near stay end".
 # AiPlayerbot.LivingNearStayStranded = 0
 # Height limit near a player (default 0 = off, else 1-5000 yards). A bot sent to a player gets no goal and no landing spot
 # further above or below the player than this, and has not arrived while it stands further off in height. Keeps bots off the

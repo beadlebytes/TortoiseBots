@@ -11,6 +11,9 @@ namespace ai
 {
     class TravelTarget;
 
+    // The NOPATH count of TryRescueNoPathTrap, shared with the city routine of a near stay. True when it is the place.
+    bool NoPathTrapCount(PlayerbotAI* ai, Player* bot, bool noPath, int32& streak);
+
     class MoveToTravelTargetAction : public MovementAction {
     public:
         MoveToTravelTargetAction(PlayerbotAI* ai) : MovementAction(ai, "move to travel target") {}

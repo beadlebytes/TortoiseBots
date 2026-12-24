@@ -3105,6 +3105,8 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
 	DoNextAction(minimal);
     if (TortoiseBots::NearStay::Service::Instance().TakeStepIn(bot->GetGUIDLow()))
         ai::NearStayStepIn(this, bot);
+    if (TortoiseBots::NearStay::Service::Instance().StuckDue(bot->GetGUIDLow(), WorldTimer::getMSTime()))
+        ai::NearStayStuck(this, bot);
     SC_PHASE("UpdateAIInternal.exit", bot ? bot->GetName() : "(null)");
 }
 
@@ -5488,6 +5490,32 @@ namespace ai
 void WarmRealPlayerGuids()
 {
     RealPlayerGuids();
+}
+
+// The same viewers as HasPlayerNearby below: test anchors, visible real players and their far-sight camera.
+std::vector<WorldPosition> NearStayViewers(Player* bot)
+{
+    float const eyeYd = TortoiseBots::NearStay::kEyeYd;
+    std::vector<WorldPosition> eyes;
+    for (uint32_t i = 0, count = TortoiseBots::TestAnchor::Count(); i < count; ++i)
+    {
+        TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(i);
+        if (anchor.map == bot->GetMapId())
+            eyes.emplace_back(anchor.map, anchor.x, anchor.y, anchor.z + eyeYd);
+    }
+    for (ObjectGuid const& guid : RealPlayerGuids())
+    {
+        Player* player = sObjectAccessor.FindPlayer(guid);
+        T4_GUARD_PLAYER("player PlayerbotAI.cpp NearStayViewers", player);
+        if (!player || !player->IsInWorld() || player->GetMapId() != bot->GetMapId() ||
+            (player->IsGameMaster() && !player->IsGMVisible()))
+            continue;
+        eyes.emplace_back(player->GetMapId(), player->GetPositionX(), player->GetPositionY(), player->GetPositionZ() + eyeYd);
+        WorldObject* viewObj = player->GetCamera().GetBody();
+        if (viewObj && viewObj != player && viewObj->IsInWorld() && viewObj->GetMapId() == bot->GetMapId())
+            eyes.emplace_back(viewObj->GetMapId(), viewObj->GetPositionX(), viewObj->GetPositionY(), viewObj->GetPositionZ() + eyeYd);
+    }
+    return eyes;
 }
 }
 

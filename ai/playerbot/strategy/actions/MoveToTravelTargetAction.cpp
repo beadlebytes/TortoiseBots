@@ -484,20 +484,13 @@ bool MoveToTravelTargetAction::TeleportToNearestRouteNode()
     return false;
 }
 
-bool MoveToTravelTargetAction::TryRescueNoPathTrap(bool noPath, bool offGraph, std::string const& purpose)
+// One more NOPATH from where the bot stands (TravelRepickPolicy.h). True when it is the place; the count starts over then.
+bool ai::NoPathTrapCount(PlayerbotAI* ai, Player* bot, bool noPath, int32& streak)
 {
-    if (ai->HasRealPlayerMaster() || bot->InBattleGround() || bot->IsInCombat() || !bot->IsAlive())
-        return false;
-    // A bot in game-master mode is held by a tool (the swarm walk test puts its bots in it): the
-    // repop or route-node teleport would carry it off mid-test (2026-12-15: a floor-check bot
-    // left on a cut-off facility floor was sent 1,455 yd to a graveyard and failed far away).
-    if (bot->IsGameMaster())
-        return false;
-
     AiObjectContext* context = ai->GetAiObjectContext();
     time_t const now = time(0);
     WorldPosition const botPos(bot);
-    int32 streak = AI_VALUE2(int32, "manual int", "nopath trap streak");
+    streak = AI_VALUE2(int32, "manual int", "nopath trap streak");
     WorldPosition const anchor = AI_VALUE2(WorldPosition, "custom position", "nopath trap anchor");
     time_t const since = AI_VALUE2(time_t, "manual time", "nopath trap since");
 
@@ -512,11 +505,36 @@ bool MoveToTravelTargetAction::TryRescueNoPathTrap(bool noPath, bool offGraph, s
         SET_AI_VALUE2(time_t, "manual time", "nopath trap since", now);
     }
     SET_AI_VALUE2(int32, "manual int", "nopath trap streak", next);
+    streak = next;
     if (!IsNoPathTrapped(next))
         return false;
 
     SET_AI_VALUE2(int32, "manual int", "nopath trap streak", 0);
-    sPlayerbotAIConfig.logEvent(ai, "NoPathTrapRescue", purpose, std::to_string(next));
+    return true;
+}
+
+bool MoveToTravelTargetAction::TryRescueNoPathTrap(bool noPath, bool offGraph, std::string const& purpose)
+{
+    if (ai->HasRealPlayerMaster() || bot->InBattleGround() || bot->IsInCombat() || !bot->IsAlive())
+        return false;
+    // A bot in game-master mode is held by a tool (the swarm walk test puts its bots in it): the
+    // repop or route-node teleport would carry it off mid-test (2026-12-15: a floor-check bot
+    // left on a cut-off facility floor was sent 1,455 yd to a graveyard and failed far away).
+    if (bot->IsGameMaster())
+        return false;
+
+    int32 streak = 0;
+    if (!NoPathTrapCount(ai, bot, noPath, streak))
+        return false;
+
+    AiObjectContext* context = ai->GetAiObjectContext();
+    if (NearStayTakesTrap(ai, bot))
+    {
+        if (TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target"))
+            sTravelMgr.SetNullTravelTarget(travelTarget);
+        return true;
+    }
+    sPlayerbotAIConfig.logEvent(ai, "NoPathTrapRescue", purpose, std::to_string(streak));
     if (offGraph && TeleportToNearestRouteNode())
     {
         if (TravelTarget* travelTarget = AI_VALUE(TravelTarget*, "travel target"))

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "NearStayPolicy.h"
+#include "NearStayStuck.h"
 
 #include <atomic>
 #include <memory>
@@ -63,6 +64,7 @@ struct Mark
     OutsideAct outside = OutsideAct::None;
     uint32_t outsideMs = 0;         // when it first did
     int32_t citySec = -1;           // ... and how long after that it stood in the capital
+    Stuck stuck;                    // no path to any spot from where it stands
 
     // For the end line.
     QuietCount quiet;
@@ -164,6 +166,16 @@ public:
         return due;
     }
 
+    // Is it stuck, with work for this turn? Like TakeStepIn: one atomic read while no bot is.
+    bool StuckDue(uint32_t guid, uint32_t nowMs)
+    {
+        if (!m_stucks.load(std::memory_order_relaxed))
+            return false;
+        bool due = false;
+        Change(guid, [&](Mark& mark) { due = mark.stuck.Due(nowMs); });
+        return due;
+    }
+
     // A bot_events.csv row of this bot. Any turn writes them, a map or runner thread's too.
     void NoteEvent(uint32_t guid, std::string const& event, uint32_t nowMs)
     {
@@ -259,6 +271,52 @@ public:
         });
     }
 
+    // LivingNearStayStranded with KeepBusy 2: no path from where the bot stands to a city spot. True for a new spot here.
+    bool StuckNoPath(uint32_t guid, uint32_t map, float x, float y, float z, uint32_t spotId)
+    {
+        bool fresh = false;
+        ChangeStuck(guid, [&](Mark& mark)
+        {
+            if (mark.stranded && mark.keepBusy == 2)
+                fresh = mark.stuck.NoPath(map, x, y, z, spotId);
+        });
+        return fresh;
+    }
+    // The streak says it is the place, not the spots: they are given back and the cure begins.
+    void StuckBegin(uint32_t guid)
+    {
+        ChangeStuck(guid, [](Mark& mark)
+        {
+            for (uint32_t const id : mark.stuck.spots)
+            {
+                mark.failedSpots.erase(id);
+                mark.nopathSpots.erase(id);
+            }
+            mark.stuck.Begin();
+        });
+    }
+    // Only the bot's own turn changes it, so that turn works on a copy and puts it back. Not into another stay.
+    void StuckPut(uint32_t guid, uint32_t startMs, Stuck const& stuck)
+    {
+        ChangeStuck(guid, [&](Mark& mark)
+        {
+            if (mark.startMs == startMs)
+                mark.stuck = stuck;
+        });
+    }
+    // The first path tried after a hop. How many seconds later, or -1 if no hop waits for it.
+    int32_t HopResult(uint32_t guid, uint32_t nowMs)
+    {
+        int32_t sec = -1;
+        Change(guid, [&](Mark& mark)
+        {
+            if (mark.stuck.hopped)
+                sec = static_cast<int32_t>(SinceMs(mark.stuck.hopMs, nowMs) / 1000);
+            mark.stuck.hopped = false;
+        });
+        return sec;
+    }
+
     // --- the director, world thread ---
     void Set(uint32_t guid, Mark const& mark)
     {
@@ -266,7 +324,10 @@ public:
         Mark& held = m_marks[guid];
         if (held.stepIn)
             --m_stepIns;
+        if (held.stuck.On())
+            --m_stucks;
         held = mark;
+        held.stuck = Stuck();
         held.stepIn = false;
         m_size.store(m_marks.size(), std::memory_order_relaxed);
     }
@@ -337,6 +398,8 @@ public:
             return false;
         if (it->second.stepIn)
             --m_stepIns;
+        if (it->second.stuck.On())
+            --m_stucks;
         out = std::move(it->second);
         m_marks.erase(it);
         m_size.store(m_marks.size(), std::memory_order_relaxed);
@@ -361,10 +424,26 @@ private:
             change(it->second);
     }
 
+    // Change, and keeps m_stucks right.
+    template <class F>
+    void ChangeStuck(uint32_t guid, F&& change)
+    {
+        Change(guid, [&](Mark& mark)
+        {
+            bool const was = mark.stuck.On();
+            change(mark);
+            if (mark.stuck.On() && !was)
+                ++m_stucks;
+            else if (!mark.stuck.On() && was)
+                --m_stucks;
+        });
+    }
+
     mutable std::mutex m_mutex;
     std::unordered_map<uint32_t, Mark> m_marks; // guidLow
     std::atomic<size_t> m_size{0};
     std::atomic<size_t> m_stepIns{0}; // marks with stepIn, changed under m_mutex
+    std::atomic<size_t> m_stucks{0};  // marks with stuck.On(), the same
 };
 } // namespace NearStay
 } // namespace TortoiseBots

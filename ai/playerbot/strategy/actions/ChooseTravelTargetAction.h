@@ -38,6 +38,14 @@ namespace ai
     // LivingNearStayKeepBusy 2: the director saw this bot stand idle in a city (NearStay::MayStepIn). On the bot's own turn.
     void NearStayStepIn(PlayerbotAI* ai, Player* bot);
 
+    // LivingNearStayStranded: one turn of the cure for a bot with no path to any city spot from where it stands: hop to a
+    // point near by that has one, when no viewer sees it (runtime/NearStayStuck.h). On the bot's own turn.
+    void NearStayStuck(PlayerbotAI* ai, Player* bot);
+    // The NOPATH count is full and city spots failed from this place too: the cure above has it, not the visible rescue.
+    bool NearStayTakesTrap(PlayerbotAI* ai, Player* bot);
+    // The eyes HasPlayerNearby counts, on the bot's map (PlayerbotAI.cpp).
+    std::vector<WorldPosition> NearStayViewers(Player* bot);
+
     // Decide-once flight plan (#426): evaluates fly-or-walk for a freshly
     // set travel target and stores the verdict on manual values. Defined in
     // MoveToTravelTargetAction.cpp (owns the boarding helper); called from

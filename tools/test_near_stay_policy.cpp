@@ -591,6 +591,182 @@ int main()
     N::LookAt(box, 101.0f, 50.0f, lookX, lookY);
     CHECKF(lookX == 100.0f, "inside it");
 
+    // --- a bot with no path out of its place (LivingNearStayStranded) ---
+    {
+        // The player rule. A viewer: how far off, and what the sight check says.
+        auto const unseen = [](std::vector<float> const& yds, N::Sight sight)
+        { return N::UnseenAt(yds, N::kViewerSightYd, [sight](size_t) { return sight; }); };
+        CHECKF(unseen({}, N::Sight::Seen) == N::Unseen::Ok, "nobody on the map");
+        CHECKF(unseen({24.0f}, N::Sight::Hidden) == N::Unseen::Close, "24 yd without sight refuses");
+        CHECKF(unseen({26.0f}, N::Sight::Hidden) == N::Unseen::Ok, "26 yd without sight allows");
+        CHECKF(unseen({100.0f}, N::Sight::Seen) == N::Unseen::Seen, "100 yd with sight refuses");
+        CHECKF(unseen({100.0f}, N::Sight::Unknown) == N::Unseen::Seen, "a check that can't be made refuses");
+        CHECKF(unseen({151.0f}, N::Sight::Seen) == N::Unseen::Ok, "151 yd is out of range");
+        CHECKF(N::UnseenAt({200.0f}, 250.0f, [](size_t) { return N::Sight::Seen; }) == N::Unseen::Seen, "the server shows further");
+        CHECKF(unseen({std::nanf("")}, N::Sight::Hidden) == N::Unseen::Close, "no distance refuses");
+        CHECKF(N::UnseenAt({30.0f, 40.0f}, 150.0f, [](size_t i) { return i ? N::Sight::Seen : N::Sight::Hidden; }) ==
+            N::Unseen::Seen, "one viewer of two is enough");
+        CHECKF(N::UnseenBoth(N::Unseen::Ok, N::Unseen::Ok) == N::Unseen::Ok, "both ends good");
+        CHECKF(N::UnseenBoth(N::Unseen::Seen, N::Unseen::Ok) == N::Unseen::Seen, "the start is seen");
+        CHECKF(N::UnseenBoth(N::Unseen::Ok, N::Unseen::Close) == N::Unseen::Close, "the end is close");
+        CHECKF(std::string(N::UnseenName(N::Unseen::Close)) == "near" && std::string(N::UnseenName(N::Unseen::Seen)) == "seen",
+            "the names in the log");
+    }
+    {
+        // What counts as stuck: three different spots from one place. The streak itself is travelrepick::NoPathTrapStreak.
+        N::Stuck s;
+        CHECKF(s.NoPath(0, 100.0f, 100.0f, 10.0f, 1) && !s.NoPath(0, 101.0f, 100.0f, 10.0f, 1) &&
+            !s.NoPath(0, 100.0f, 100.0f, 10.0f, 1), "the same spot counts once");
+        CHECKF(s.NoPath(0, 103.0f, 100.0f, 10.0f, 2) && s.NoPath(0, 107.0f, 100.0f, 10.0f, 3) && s.spots.size() == 3, "three");
+        s.Begin();
+        CHECKF(s.On() && s.Working() && s.At(0, 107.5f, 100.0f, 10.0f), "within 8 yd is the same place");
+        CHECKF(!s.At(0, 108.5f, 100.0f, 10.0f) && !s.At(1, 100.0f, 100.0f, 10.0f) && !s.At(0, 100.0f, 100.0f, 21.0f),
+            "8 yd, another map or another floor is not");
+        CHECKF(s.NoPath(0, 109.0f, 100.0f, 10.0f, 1) && s.spots.size() == 1 && !s.On(), "moved: from the start");
+    }
+    {
+        // The ring.
+        float x, y;
+        N::RingXY(0, 10.0f, 20.0f, x, y);
+        CHECKF(std::fabs(x - 14.0f) < 0.01f && std::fabs(y - 20.0f) < 0.01f, "the first is 4 yd off");
+        N::RingXY(N::kRingPoints - 1, 0.0f, 0.0f, x, y);
+        CHECKF(std::fabs(std::hypot(x, y) - 20.0f) < 0.01f, "the last is 20 yd off");
+        N::Stuck s;
+        s.PlaceAt(0, 0.0f, 0.0f, 0.0f);
+        CHECKF(!N::MayTakePoint(s, {0.5f, 0.0f, 0.0f}) && N::MayTakePoint(s, {24.0f, 0.0f, 8.0f}) &&
+            !N::MayTakePoint(s, {25.0f, 0.0f, 0.0f}) && !N::MayTakePoint(s, {10.0f, 0.0f, 9.0f}), "1 to 24 yd, 8 yd up or down");
+        s.points.push_back({10.0f, 0.0f, 0.0f});
+        CHECKF(!N::MayTakePoint(s, {10.5f, 0.0f, 0.0f}) && N::MayTakePoint(s, {11.5f, 0.0f, 0.0f}), "1 yd apart");
+    }
+    {
+        // The search. A flat floor; the rule and the path are the case's own.
+        auto const flat = [](uint32_t i, N::RingPoint& p) { N::RingXY(i, 0.0f, 0.0f, p.x, p.y); return true; };
+        auto const never = [] { return false; };
+        auto const yd = [](N::RingPoint const& p) { return std::hypot(p.x, p.y); };
+        auto const begin = []
+        {
+            N::Stuck s;
+            s.NoPath(0, 0.0f, 0.0f, 0.0f, 1);
+            s.Begin();
+            return s;
+        };
+        auto const all = [](N::RingPoint const&) { return true; };
+        auto const none = [](N::RingPoint const&) { return false; };
+        auto const ok = [](N::RingPoint const&) { return N::Unseen::Ok; };
+        auto const seen = [](N::RingPoint const&) { return N::Unseen::Seen; };
+
+        N::Stuck s = begin();
+        N::SearchRing(s, 1000, flat, ok, all, never);
+        CHECKF(s.step == N::StuckStep::Hop && s.searches == 1 && std::fabs(yd(s.hop) - 4.0f) < 0.01f, "the nearest at once");
+
+        s = begin();
+        N::SearchRing(s, 1000, flat, [&](N::RingPoint const& p) { return yd(p) < 5.0f ? N::Unseen::Seen : N::Unseen::Ok; }, all, never);
+        CHECKF(s.step == N::StuckStep::Hop && std::fabs(yd(s.hop) - 8.0f) < 0.01f && s.searches == 1,
+            "the nearest are seen, the next are not: %.1f after %u", yd(s.hop), s.searches);
+
+        // No path anywhere: four searches a turn, 60 in all, then the rescue.
+        s = begin();
+        uint32_t turns = 0, before = 0;
+        while (s.step == N::StuckStep::Search && turns < 100)
+        {
+            N::SearchRing(s, 1000 + turns, flat, ok, none, never);
+            CHECKF(s.searches - before <= N::kRingTurnSearches, "%u in one turn", s.searches - before);
+            before = s.searches;
+            ++turns;
+        }
+        CHECKF(s.step == N::StuckStep::Rescue && s.searches == 60 && turns == 16, "%u searches, %u turns", s.searches, turns);
+
+        // Time is up at once, every turn: one point a turn, and it still ends.
+        s = begin();
+        for (turns = 0; s.step == N::StuckStep::Search && turns < 1000; ++turns)
+            N::SearchRing(s, 1000, flat, ok, none, [] { return true; });
+        CHECKF(s.step == N::StuckStep::Rescue && turns == 61, "slow turns %u", turns);
+
+        // No floor: not one search.
+        s = begin();
+        for (turns = 0; s.step == N::StuckStep::Search && turns < 1000; ++turns)
+            N::SearchRing(s, 1000, [](uint32_t, N::RingPoint&) { return false; }, ok, all, never);
+        CHECKF(s.step == N::StuckStep::Rescue && !s.searches, "no floor");
+
+        // Everything is seen: it keeps points with a path and waits, then hops without a search once the viewer is gone.
+        s = begin();
+        for (turns = 0; s.step == N::StuckStep::Search && turns < 1000; ++turns)
+            N::SearchRing(s, 1000, flat, seen, all, never);
+        CHECKF(s.step == N::StuckStep::Wait && s.kept.size() == N::kRingKept && s.searches == N::kRingKept && s.why == N::Unseen::Seen,
+            "waits with %u points", unsigned(s.kept.size()));
+        CHECKF(!s.Working() && !s.Due(10999) && s.Due(11000), "asked again every 10 s");
+        N::PickKept(s, 11000, seen);
+        CHECKF(s.step == N::StuckStep::Wait && !s.Due(20999) && s.Due(21000), "still there");
+        N::PickKept(s, 21000, ok);
+        CHECKF(s.step == N::StuckStep::Hop && s.searches == N::kRingKept && std::fabs(yd(s.hop) - 4.0f) < 0.01f, "gone: the nearest");
+
+        // Seen everywhere and no path anywhere: that is no point, not a viewer in the way.
+        s = begin();
+        for (turns = 0; s.step == N::StuckStep::Search && turns < 1000; ++turns)
+            N::SearchRing(s, 1000, flat, seen, none, never);
+        CHECKF(s.step == N::StuckStep::Rescue && s.searches == 60, "none has a path");
+
+        // A viewer comes between the pick and the teleport.
+        s = begin();
+        N::SearchRing(s, 1000, flat, ok, all, never);
+        N::HopRefused(s, N::Unseen::Close, 1100);
+        CHECKF(s.step == N::StuckStep::Search && s.kept.size() == 1 && s.why == N::Unseen::Close, "refused: the ring goes on");
+        N::SearchRing(s, 1200, flat, ok, all, never);
+        CHECKF(s.step == N::StuckStep::Hop && s.searches == 2 && s.ringMs == 1000, "the next point, the same ring search");
+        s.cursor = N::kRingPoints;
+        N::HopRefused(s, N::Unseen::Seen, 1300);
+        N::HopRefused(s, N::Unseen::Seen, 1300);
+        CHECKF(s.step == N::StuckStep::Wait && s.kept.size() == 2 && !s.Due(1301), "kept once, then it waits");
+
+        // One ring search a minute, at another place too.
+        s.PlaceAt(0, 50.0f, 0.0f, 0.0f);
+        s.Begin();
+        CHECKF(!s.Due(60999) && s.Due(61000), "60 s from the first ring");
+        N::SearchRing(s, 61000, flat, ok, none, never);
+        CHECKF(s.ringMs == 61000 && s.Due(61001), "begun, it goes on");
+        CHECKF(N::StuckText(s, 8.0f, -1.0f, "-", "Undercity").find("50.0,0.0,0.0 spots=0 yd=8 viewer=-1 searches=") == 0, "%s",
+            N::StuckText(s, 8.0f, -1.0f, "-", "Undercity").c_str());
+    }
+    {
+        // The store.
+        N::Service st;
+        N::Mark mark, got;
+        mark.startMs = 100;
+        mark.keepBusy = 2;
+        std::vector<N::Spot> three(3);
+        for (uint32_t i = 0; i < 3; ++i)
+            three[i].id = i + 1;
+        mark.spots = std::make_shared<std::vector<N::Spot> const>(three);
+        st.Set(60, mark);
+        CHECKF(!st.StuckNoPath(60, 0, 1.0f, 1.0f, 1.0f, 1) && st.Find(60, got) && !got.stuck.placed, "switch 0: nothing");
+        mark.stranded = true;
+        st.Set(60, mark);
+        for (uint32_t id = 1; id < 4; ++id)
+        {
+            CHECKF(st.StuckNoPath(60, 0, 1.0f, 1.0f, 1.0f, id) && !st.StuckNoPath(60, 0, 1.0f, 1.0f, 1.0f, id), "spot %u", id);
+            st.SpotNoPath(60, id);
+        }
+        N::Spot spot;
+        CHECKF(!st.TakeSpot(60, 0, spot) && !st.StuckDue(60, 200), "all failed, not begun");
+        st.StuckBegin(60);
+        CHECKF(st.StuckDue(60, 200) && !st.StuckDue(61, 200), "this bot only");
+        CHECKF(st.TakeSpot(60, 0, spot) && spot.id, "the spots are given back");
+        CHECKF(st.Find(60, got) && got.failedSpots.empty() && got.stuck.On(), "none failed");
+        got.stuck.Clear();
+        got.stuck.hopped = true;
+        got.stuck.hopMs = 1000;
+        st.StuckPut(60, 99, got.stuck);
+        CHECKF(st.StuckDue(60, 200), "another stay's copy is dropped");
+        st.StuckPut(60, 100, got.stuck);
+        CHECKF(!st.StuckDue(60, 200), "hopped: no more to do");
+        CHECKF(st.HopResult(60, 6500) == 5 && st.HopResult(60, 7000) == -1, "the result once");
+        st.StuckBegin(60);
+        st.Set(60, mark);
+        CHECKF(!st.StuckDue(60, 200), "a new stay is not stuck");
+        st.StuckBegin(60);
+        CHECKF(st.Take(60, got) && got.stuck.On() && !st.StuckDue(60, 200), "gone with the stay");
+    }
+
     std::printf(g_fail ? "test_near_stay_policy: FAILED %d\n" : "test_near_stay_policy: passed\n", g_fail);
     return g_fail ? 1 : 0;
 }
