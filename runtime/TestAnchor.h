@@ -205,6 +205,8 @@ inline bool Starved(uint32_t shortBy, uint32_t given, uint32_t used, uint32_t bu
 struct Tally
 {
     uint32_t wakes = 0, parks = 0, bounce = 0, bounceMoved = 0, noBudget = 0, starved = 0;
+    // How the wakes landed (EmptyTown::Via), and the times that nothing fitted. The director asks once a pass per side.
+    uint32_t viaNormal = 0, viaWide = 0, viaNear = 0, viaAir = 0, viaNone = 0;
 };
 
 // lit= split up: the bots woken for the anchor that are awake and not within its near radius now.
@@ -234,7 +236,8 @@ inline void CountDoing(Doing& d, bool active, std::string const& kind)
 }
 
 // "test anchor minute name= at=city|town near= wakes= parks= bounce= bounceMoved= lit= noBudget= starved= walkIn=
-// leftAgain= failedWalk= otherAwake= doBank= doAuction= doMail= doTrainer= doInn= doQuest= doOther= doNone="
+// leftAgain= failedWalk= otherAwake= doBank= doAuction= doMail= doTrainer= doInn= doQuest= doOther= doNone=
+// viaNormal= viaWide= viaNear= viaAir= viaNone="
 // bots: within the near radius at the director's last pass, "-" if it did not count this anchor then (no zone there).
 // lit: bots woken for it, at any of its spots, that are still awake. walkIn to otherAwake: those of them outside the
 // radius when the line is written. do*: every bot inside it then. near is up to a director pass older, so neither
@@ -250,7 +253,9 @@ inline std::string MinuteLine(std::string const& name, bool inTown, uint32_t con
         std::to_string(a.failedWalk) + " otherAwake=" + std::to_string(a.other) + " doBank=" + std::to_string(d.bank) +
         " doAuction=" + std::to_string(d.auction) + " doMail=" + std::to_string(d.mail) + " doTrainer=" +
         std::to_string(d.trainer) + " doInn=" + std::to_string(d.inn) + " doQuest=" + std::to_string(d.quest) +
-        " doOther=" + std::to_string(d.other) + " doNone=" + std::to_string(d.none);
+        " doOther=" + std::to_string(d.other) + " doNone=" + std::to_string(d.none) +
+        " viaNormal=" + std::to_string(t.viaNormal) + " viaWide=" + std::to_string(t.viaWide) +
+        " viaNear=" + std::to_string(t.viaNear) + " viaAir=" + std::to_string(t.viaAir) + " viaNone=" + std::to_string(t.viaNone);
 }
 
 // The configured anchors, each at the spot it stands on now (BotManager.cpp; any thread may read them). index < Count().

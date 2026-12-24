@@ -120,6 +120,7 @@
 #include "FarParkPolicy.h"
 #include "AirArrivalPolicy.h"
 #include "ArrivalSpots.h"
+#include "EmptyTown.h"
 #include "NearStay.h"
 #include "JumpFloor.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
@@ -807,6 +808,7 @@ struct DirectorState
     uint32_t airUsed = 0;                // flights started, for the route used longest ago
     // LivingSpotExtra: the places looked at for more landing points; the points themselves are at the end of flashNodes.
     std::vector<TortoiseBots::ArrivalSpots::Place> spotPlaces;
+    TortoiseBots::EmptyTown::Pauses emptyPauses; // LivingEmptyTown: players whose nearer spots were all in view
     TortoiseBots::ArrivalSpots::Counts spots; // since the minute line
     size_t spotPoints = 0;
     std::vector<HostileSpawn> hostiles; // listed with the travel nodes, for the mob levels of a point found later
@@ -983,6 +985,8 @@ void LogAnchorSpotLevels(std::vector<TortoiseBots::FarPark::Node> const& nodes, 
         }
 }
 
+void LogEmptyTowns(uint32_t nowMs);
+
 void DirectorBuildStep()
 {
     DirectorState& d = s_director;
@@ -1095,6 +1099,7 @@ void DirectorBuildStep()
     d.zoneOf.clear();
     d.nodes.clear();
     BuildAirHubs(d.airHubs);
+    LogEmptyTowns(WorldTimer::getMSTime());
     TB_LOG_BASIC("TortoiseBots: director adjacency zones=%u links=%u crossings=%u nodes=%u steps=%u maxStepUs=%llu",
         static_cast<uint32_t>(d.adjacency.size()), TortoiseBots::Director::PairCount(d.adjacency), crossings,
         static_cast<uint32_t>(nodes.size()), d.buildSteps, static_cast<unsigned long long>(d.buildMaxStepUs));
@@ -1284,6 +1289,7 @@ struct NearStayConf
     uint32_t wakesPerTick = TortoiseBots::FarPark::kWakesPerTick;
     TortoiseBots::AirArrive::Conf air; // arrivals by gryphon
     TortoiseBots::ArrivalSpots::Conf spots; // more landing points, and how evenly they are used
+    TortoiseBots::EmptyTown::Conf empty; // towns without a normal landing spot
 };
 
 // AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
@@ -1299,6 +1305,8 @@ struct NearStayConf
 // More landing points and an even use of them: LivingSpotExtra (0), LivingSpotKinds (empty: all), LivingSpotExtraYd (250),
 // LivingSpotPickYd (400), LivingSpotServiceYd (100), LivingSpotRingCount (12), LivingSpotRingMinYd (60),
 // LivingSpotRingMaxYd (150), LivingSpotGapMinMs (500) and LivingSpotGapMaxMs (3500).
+// Towns without a normal landing spot: LivingEmptyTown (0), LivingEmptyTownHeight (80), LivingEmptyTownYd (900),
+// LivingEmptyTownRouteYd (1500) and LivingEmptyTownRetrySec (45).
 NearStayConf const& NearStaySettings(uint32_t nowMs)
 {
     static NearStayConf s_nearStay;      // T4: world thread
@@ -1470,11 +1478,69 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
             TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingSpotExtra: %s", spots.c_str());
         s_spotsSaid = spots;
 
+        static std::string s_emptySaid; // T4: world-thread
+        s_nearStay.empty = TortoiseBots::EmptyTown::ReadConf(
+            number("LivingEmptyTown", "AiPlayerbot.LivingEmptyTown", "0", 0, 1),
+            number("LivingEmptyTownHeight", "AiPlayerbot.LivingEmptyTownHeight", "80", 0, 5000),
+            number("LivingEmptyTownYd", "AiPlayerbot.LivingEmptyTownYd", "900", 600, 3000),
+            number("LivingEmptyTownRouteYd", "AiPlayerbot.LivingEmptyTownRouteYd", "1500", 1000, 5000),
+            number("LivingEmptyTownRetrySec", "AiPlayerbot.LivingEmptyTownRetrySec", "45", 0, 3600));
+        std::string const empty = TortoiseBots::EmptyTown::ConfText(s_nearStay.empty);
+        if (empty != s_emptySaid)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingEmptyTown: %s", empty.c_str());
+        s_emptySaid = empty;
+
         uint64_t const readUs = TortoiseBots::HostPerf::NowUs() - readStartUs;
         if (readUs > 5 * 1000)
             TB_LOG_BASIC("TortoiseBots: near stay settings read again slowly us=%llu", static_cast<unsigned long long>(readUs));
     }
     return s_nearStay;
+}
+
+// Once at load, with the switch at 0 too: the inns and flight masters with no normal landing spot, and what
+// AiPlayerbot.LivingEmptyTown would find for them. For a player standing at the node; it does not judge zones, levels or
+// whether somebody would see a nearer spot.
+void LogEmptyTowns(uint32_t nowMs)
+{
+    namespace F = TortoiseBots::FarPark;
+    constexpr uint32_t kNamesLogged = 20;
+    uint64_t const startUs = TortoiseBots::HostPerf::NowUs();
+    DirectorState& d = s_director;
+    NearStayConf const& conf = NearStaySettings(nowMs);
+    uint32_t nodes = 0, noGoal = 0, empty = 0, wide = 0, nearer = 0, air = 0, none = 0;
+    std::string left;
+    for (auto const& paper : d.flashPaper)
+    {
+        F::Node const& n = d.flashNodes[paper.first];
+        if ((paper.second != F::PaperKind::Inn && paper.second != F::PaperKind::FlightMaster) || n.map > 1)
+            continue;
+        ++nodes;
+        std::vector<uint32_t> const goals =
+            F::Goals(d.flashNodes, n.map, n.x, n.y, LivingDirector().nearRadiusYd, n.z, conf.maxHeightYd);
+        if (goals.empty())
+        {
+            ++noGoal;
+            continue;
+        }
+        TortoiseBots::EmptyTown::Town const town = TortoiseBots::EmptyTown::Look(d.flashNodes, goals,
+            {F::Viewer{n.map, n.x, n.y}}, n.map, n.x, n.y, n.z, LivingDirector().hiddenYd, conf.sightYd, conf.maxHeightYd,
+            conf.empty, conf.tripMs, false);
+        if (!town.empty)
+            continue;
+        ++empty;
+        if (!town.wide.empty())
+            ++wide;
+        else if (!town.nearer.empty())
+            ++nearer;
+        else if (conf.air.on && (TortoiseBots::AirArrive::HubNear(d.airHubs, conf.air, false, n.map, n.x, n.y) ||
+            TortoiseBots::AirArrive::HubNear(d.airHubs, conf.air, true, n.map, n.x, n.y)))
+            ++air;
+        else if (++none <= kNamesLogged)
+            left += (left.empty() ? "" : ", ") + d.flashNames[paper.first];
+    }
+    TB_LOG_BASIC("TortoiseBots: empty towns switch=%u nodes=%u noGoal=%u empty=%u wide=%u near=%u air=%u none=%u us=%llu left=%s",
+        conf.empty.on ? 1u : 0u, nodes, noGoal, empty, wide, nearer, air, none,
+        static_cast<unsigned long long>(TortoiseBots::HostPerf::NowUs() - startUs), left.empty() ? "-" : left.c_str());
 }
 
 // AiPlayerbot.JumpFloorGuard (default 0), read again every 10 s. Bot turns read it through JumpFloor::Guard().
@@ -6418,11 +6484,14 @@ bool BotManager::WakeFarParkedByAir(uint32_t guidLow, Director::NearPlayer const
     int const anchor = TestAnchor::OfWake("air", p.guid);
     d.flashWoken[guidLow] = {nowMs, wokenFor, anchor};
     if (anchor >= 0)
+    {
         ++d.anchorTally[anchor].wakes;
+        d.anchorTally[anchor].viaAir += flying ? 1 : 0;
+    }
     it->second.turnSituation = TurnSituation::Normal;
     it->second.turnDueMs = nowMs;
     TB_LOG_BASIC("TortoiseBots: flash wake bot=%s level=%u player=%u how=air landYd=%.0f map=%u node=%s path=%u hub=%u from=%u "
-        "heightYd=%.0f leftYd=%.0f planSec=%u heldSec=%u us=%llu kind=- gapMs=-%s", bot->GetName(), bot->GetLevel(), p.guid, landYd, at.map,
+        "heightYd=%.0f leftYd=%.0f planSec=%u heldSec=%u us=%llu kind=- gapMs=- via=air%s", bot->GetName(), bot->GetLevel(), p.guid, landYd, at.map,
         hub->name.c_str(), choice.route->path, hub->node, choice.route->from, at.z - hub->at.z, choice.start.leftYd,
         choice.flightMs / 1000, heldSec, static_cast<unsigned long long>(us), failed);
     if (!flying)
@@ -6553,25 +6622,49 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     std::optional<FarPark::SightCheck> sight; // LivingNearSightYd: nearer spots too, if nobody can see them
     if (map && nearConf.sightYd > 0.0f && nearConf.sightYd < hiddenYd)
         sight.emplace(LandingSight(*map, viewers, hiddenYd, nowMs));
-    std::vector<FarPark::Spot> const spots = FarPark::HiddenSpots(d.flashNodes, goals, viewers, p.map, p.x, p.y,
-        sight ? nearConf.sightYd : hiddenYd, p.z, nearConf.maxHeightYd, nearConf.spots.on);
+    // LivingEmptyTown: asks as the planner did. A town with a normal spot goes on as without the switch.
+    EmptyTown::Town town;
+    if (nearConf.empty.on)
+        town = EmptyTown::Look(d.flashNodes, goals, viewers, p.map, p.x, p.y, p.z, hiddenYd, sight ? nearConf.sightYd : 0.0f,
+            nearConf.maxHeightYd, nearConf.empty, nearConf.tripMs, nearConf.spots.on);
+    std::vector<FarPark::Spot> spots;
+    if (!town.empty)
+        spots = FarPark::HiddenSpots(d.flashNodes, goals, viewers, p.map, p.x, p.y,
+            sight ? nearConf.sightYd : hiddenYd, p.z, nearConf.maxHeightYd, nearConf.spots.on);
     uint64_t const sightStartUs = TortoiseBots::HostPerf::NowUs();
     auto const zoneOk = [&](uint32_t zone) { return FlashSpotZoneOk(zone, level, horde, p.zone); };
     FarPark::Lander const who{level, horde, nearConf.dangerLevels};
     FarPark::SpotRecord const* const record = nearConf.spotRecord ? &d.spotRecord : nullptr;
+    auto const pickFrom = [&](std::vector<FarPark::Spot> const& list)
+    {
+        FarPark::Spot const* found = nullptr;
+        if (nearConf.spots.on)
+            found = ArrivalSpots::PickEven(list, d.flashNodes, nearConf.spots,
+                {p.x, p.y, zoneOk, [map, nowMs](uint32_t node) { return SpotTaken(map, node, nowMs); },
+                    [](uint32_t n) { return urand(0, n - 1); }, who, record, sight ? &*sight : nullptr}, d.spots);
+        if (!found)
+            found = FarPark::PickSpot(list, d.flashNodes, zoneOk, urand(0, 1000000), who, record, sight ? &*sight : nullptr);
+        return found;
+    };
+    EmptyTown::Via via = EmptyTown::Via::Normal;
     FarPark::Spot const* spot = nullptr;
-    if (nearConf.spots.on)
-        spot = ArrivalSpots::PickEven(spots, d.flashNodes, nearConf.spots,
-            {p.x, p.y, zoneOk, [map, nowMs](uint32_t node) { return SpotTaken(map, node, nowMs); },
-                [](uint32_t n) { return urand(0, n - 1); }, who, record, sight ? &*sight : nullptr}, d.spots);
-    if (!spot)
-        spot = FarPark::PickSpot(spots, d.flashNodes, zoneOk, urand(0, 1000000), who, record, sight ? &*sight : nullptr);
+    if (!town.empty)
+        spot = pickFrom(spots);
+    else if ((spot = pickFrom(town.wide)) != nullptr) // LivingHiddenYd from every viewer: the sight check has nothing to ask
+        via = EmptyTown::Via::Wide;
+    else if ((spot = pickFrom(town.nearer)) != nullptr) // none without a sight check
+        via = EmptyTown::Via::Nearer;
     uint64_t const sightUs = sight ? TortoiseBots::HostPerf::NowUs() - sightStartUs : 0;
     if (sight)
         d.flash.Sight(sight->Refused(), sightUs);
+    int const anchor = TestAnchor::OfWake("near", playerGuid);
     if (!spot)
     {
         ++d.flash.noSpot;
+        if (anchor >= 0)
+            ++d.anchorTally[anchor].viaNone;
+        if (town.empty && !town.nearer.empty())
+            d.emptyPauses.Fail(playerGuid, horde, p.map, p.x, p.y, nowMs);
         return false;
     }
     std::string pick = " kind=- gapMs=-";
@@ -6586,9 +6679,15 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
         pick = std::string(" kind=") + ArrivalSpots::KindName(static_cast<ArrivalSpots::Kind>(d.flashNodes[spot->node].extra)) +
             " gapMs=" + (waits ? std::to_string(gapMs) : "-");
     }
+    pick += std::string(" via=") + EmptyTown::ViaName(via);
     if (!LandFarParked(guidLow, spot->node, "near", playerGuid, nowMs, &p.z,
         FarPark::SightText(sight ? &*sight : nullptr, spot, d.flashNodes, sightUs), pick))
         return false;
+    if (anchor >= 0)
+    {
+        TestAnchor::Tally& tally = d.anchorTally[anchor];
+        ++(via == EmptyTown::Via::Wide ? tally.viaWide : via == EmptyTown::Via::Nearer ? tally.viaNear : tally.viaNormal);
+    }
     if (waits)
     {
         d.spotPlaces[place].Wait(nowMs, gapMs);
@@ -8639,6 +8738,60 @@ void BotManager::UpdateBots(uint32_t diff)
                         rest[i].shortBy -= std::min(rest[i].shortBy, steeredOf[i]);
                     std::vector<FarPark::Viewer> const viewers = FlashViewers();
                     std::map<size_t, std::pair<bool, std::vector<FarPark::Spot>>> spotsOf; // has a goal, its hidden spots
+                    // LivingEmptyTown: a town with a goal but no normal spot, asked once a pass.
+                    struct EmptyAsk
+                    {
+                        EmptyTown::Town town;
+                        bool refused[2] = {false, false}; // counted already: Alliance, Horde
+                        int route[2] = {-1, -1};          // a gryphon route out of view: -1 not asked
+                        bool airPlanned = false;
+                    };
+                    std::map<size_t, EmptyAsk> emptyOf;
+                    auto const emptySpotFor = [&](size_t playerIndex, FarPark::Donor const& donor) -> int
+                    {
+                        D::NearPlayer const& p = rest[playerIndex];
+                        auto found = emptyOf.find(playerIndex);
+                        if (found == emptyOf.end())
+                        {
+                            found = emptyOf.emplace(playerIndex, EmptyAsk()).first;
+                            found->second.town = EmptyTown::Look(d.flashNodes,
+                                FarPark::Goals(d.flashNodes, p.map, p.x, p.y, radiusYd, p.z, nearConf.maxHeightYd), viewers, p.map,
+                                p.x, p.y, p.z, conf.hiddenYd, nearConf.sightYd, nearConf.maxHeightYd, nearConf.empty,
+                                nearConf.tripMs, nearConf.spots.on);
+                            if (nearConf.spots.on) // lists the town: otherwise its extra points are never looked for
+                                ArrivalPlaceFor(p, nearConf.spots, turnNowMs);
+                        }
+                        EmptyAsk& ask = found->second;
+                        size_t const side = donor.horde ? 1 : 0;
+                        auto const zoneOk = [&](uint32_t zone) { return FlashSpotZoneOk(zone, donor.level, donor.horde, p.zone); };
+                        bool const paused =
+                            d.emptyPauses.Paused(p.guid, donor.horde, p.map, p.x, p.y, turnNowMs, nearConf.empty.retryMs);
+                        auto const airOk = [&]()
+                        {
+                            if (!nearConf.air.on || ask.airPlanned)
+                                return false;
+                            AirArrive::Hub* const hub =
+                                AirArrive::HubNear(d.airHubs, nearConf.air, donor.horde, p.map, p.x, p.y);
+                            if (!hub || !zoneOk(hub->zone))
+                                return false;
+                            if (ask.route[side] < 0)
+                                ask.route[side] = AirArrive::PickRoute(*hub, nearConf.air, donor.horde, viewers, conf.hiddenYd,
+                                    turnNowMs, 0).route ? 1 : 0;
+                            return ask.route[side] == 1;
+                        };
+                        EmptyTown::Via const via = EmptyTown::ViaFor(ask.town, d.flashNodes, zoneOk,
+                            {donor.level, donor.horde, nearConf.dangerLevels}, !paused, airOk);
+                        if (via == EmptyTown::Via::Air)
+                            ask.airPlanned = true; // one a pass: LivingAirPct and the gap still decide
+                        if (via != EmptyTown::Via::None)
+                            return 1;
+                        if (paused || ask.refused[side])
+                            return -2;
+                        ask.refused[side] = true;
+                        if (TestAnchor::IsAnchorId(p.guid))
+                            ++d.anchorTally[TestAnchor::IndexOf(p.guid)].viaNone;
+                        return 0;
+                    };
                     auto const spotFor = [&](size_t playerIndex, FarPark::Donor const& donor) -> int
                     {
                         D::NearPlayer const& p = rest[playerIndex];
@@ -8652,6 +8805,8 @@ void BotManager::UpdateBots(uint32_t diff)
                         }
                         if (!found->second.first)
                             return -1;
+                        if (nearConf.empty.on && found->second.second.empty())
+                            return emptySpotFor(playerIndex, donor);
                         return FarPark::PickSpot(found->second.second, d.flashNodes, [&](uint32_t zone)
                             { return FlashSpotZoneOk(zone, donor.level, donor.horde, p.zone); }, 0,
                             {donor.level, donor.horde, nearConf.dangerLevels}) ? 1 : 0;

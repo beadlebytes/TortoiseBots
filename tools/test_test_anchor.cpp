@@ -136,6 +136,7 @@ int main()
 
     A::Tally tally;
     tally.wakes = 1, tally.parks = 2, tally.bounce = 3, tally.bounceMoved = 4, tally.noBudget = 6, tally.starved = 7;
+    tally.viaNormal = 9, tally.viaWide = 10, tally.viaNear = 11, tally.viaAir = 12, tally.viaNone = 13;
     uint32_t const bots = 12;
     A::Awake awake;
     A::CountAwake(awake, true, false, false);
@@ -158,10 +159,11 @@ int main()
         doing.quest == 6 && doing.other == 7 && doing.none == 8);
     CHECKA(A::MinuteLine("Stormwind", false, &bots, 5, tally, awake, doing) == "test anchor minute name=Stormwind at=city near=12 wakes=1 "
         "parks=2 bounce=3 bounceMoved=4 lit=5 noBudget=6 starved=7 walkIn=3 leftAgain=1 failedWalk=2 otherAwake=4 doBank=1 doAuction=2 doMail=3 "
-        "doTrainer=4 doInn=5 doQuest=6 doOther=7 doNone=8");
+        "doTrainer=4 doInn=5 doQuest=6 doOther=7 doNone=8 viaNormal=9 viaWide=10 viaNear=11 viaAir=12 viaNone=13");
     CHECKA(A::MinuteLine("x", true, nullptr, 0, A::Tally(), A::Awake(), A::Doing()) == "test anchor minute name=x at=town near=- wakes=0 parks=0 "
         "bounce=0 bounceMoved=0 lit=0 noBudget=0 starved=0 walkIn=0 leftAgain=0 failedWalk=0 otherAwake=0 doBank=0 "
-        "doAuction=0 doMail=0 doTrainer=0 doInn=0 doQuest=0 doOther=0 doNone=0");
+        "doAuction=0 doMail=0 doTrainer=0 doInn=0 doQuest=0 doOther=0 doNone=0 "
+        "viaNormal=0 viaWide=0 viaNear=0 viaAir=0 viaNone=0");
     std::printf(g_fail ? "test_test_anchor: FAILED %d\n" : "test_test_anchor: passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

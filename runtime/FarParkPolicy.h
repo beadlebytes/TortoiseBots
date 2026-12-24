@@ -182,11 +182,18 @@ inline std::vector<uint32_t> Goals(std::vector<Node> const& nodes, uint32_t map,
     return goals;
 }
 
+// How far out HiddenSpots looks. The default is every town's; EmptyTown.h has wider ones.
+struct SpotLimits
+{
+    float spotYd = kMaxSpotYd, routeYd = kMaxRouteYd, searchYd = kSearchYd;
+};
+
 // Every spot a bot could walk in from (at least hiddenYd from every viewer), shortest walk first: the walk links followed
 // backwards from the goals. maxHeightYd holds for the spot only: the way there may climb.
 // extras: the points of AiPlayerbot.LivingSpotExtra too.
 inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector<uint32_t> const& goals,
-    std::vector<Viewer> const& viewers, uint32_t map, float x, float y, float hiddenYd, float z = 0, float maxHeightYd = 0, bool extras = false)
+    std::vector<Viewer> const& viewers, uint32_t map, float x, float y, float hiddenYd, float z = 0, float maxHeightYd = 0, bool extras = false,
+    SpotLimits const& limits = {})
 {
     std::vector<Spot> spots;
     std::vector<float> best(nodes.size(), -1.0f);
@@ -207,7 +214,7 @@ inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector
             continue; // a shorter way was found since
         Node const& n = nodes[i];
         float const viewerYd = NearestViewerYd(viewers, map, n.x, n.y);
-        if (viewerYd >= hiddenYd && Director::Dist2D(n.x, n.y, x, y) <= kMaxSpotYd && HeightOk(z, n.z, maxHeightYd))
+        if (viewerYd >= hiddenYd && Director::Dist2D(n.x, n.y, x, y) <= limits.spotYd && HeightOk(z, n.z, maxHeightYd))
             spots.push_back({i, goalOf[i], route, viewerYd});
         for (auto const& link : n.from)
         {
@@ -215,7 +222,7 @@ inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector
                 continue;
             Node const& m = nodes[link.first];
             float const next = route + link.second;
-            if (!m.usable || (m.extra && !extras) || m.map != map || next > kMaxRouteYd || Director::Dist2D(m.x, m.y, x, y) > kSearchYd ||
+            if (!m.usable || (m.extra && !extras) || m.map != map || next > limits.routeYd || Director::Dist2D(m.x, m.y, x, y) > limits.searchYd ||
                 (best[link.first] >= 0.0f && best[link.first] <= next))
                 continue;
             best[link.first] = next;
@@ -583,7 +590,7 @@ struct WakeRoom
 // whether a wake can work: the wake itself looks again with the viewers of that moment.
 inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std::vector<Donor> donors,
     std::function<bool(uint32_t zone, uint32_t level, bool horde)> const& fits,
-    std::function<int(size_t playerIndex, Donor const&)> const& spotFor /* 1 yes, 0 no spot, -1 no goal */, uint32_t budget, WakeRoom room = {})
+    std::function<int(size_t playerIndex, Donor const&)> const& spotFor /* 1 yes, 0 no spot, -1 no goal, -2 no spot, already counted */, uint32_t budget, WakeRoom room = {})
 {
     WakePlan plan;
     std::stable_sort(donors.begin(), donors.end(), [](Donor const& a, Donor const& b)
@@ -604,6 +611,8 @@ inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std:
             if (used[i] || !fits(players[pi].zone, donors[i].level, donors[i].horde))
                 continue;
             int const spot = spotFor(pi, donors[i]);
+            if (spot == -2)
+                continue;
             if (spot < 0)
             {
                 ++plan.noGoal;
