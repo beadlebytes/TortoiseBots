@@ -287,6 +287,15 @@ int main()
             stuck.Add(guid, 0);
         CHECKF(stuck.Run(0, 1, [&tried](uint32_t guid) { tried.push_back(guid); return R::Missed; }) == 0 &&
             tried.size() == F::kClaimTriesPerTick);
+        // LivingFarWakesPerTick: two may land in one tick, one with the default.
+        for (uint32_t const most : {F::kWakesPerTick, 2u, F::kMaxWakesPerTick})
+        {
+            F::ClaimQueue several;
+            for (uint32_t guid = 1; guid <= 5; ++guid)
+                several.Add(guid, 0);
+            CHECKF(several.Run(0, most, [](uint32_t) { return R::Woke; }) == std::min(most, F::kClaimTriesPerTick));
+        }
+        CHECKF(F::kWakesPerTick == 1 && F::kMaxWakesPerTick >= F::kWakesPerTick);
         // Landed some other way: a new claim need not wait.
         stuck.Forget(1);
         stuck.Add(1, 1);

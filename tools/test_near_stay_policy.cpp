@@ -348,6 +348,19 @@ int main()
     CHECKF(N::PickSpot(inReach, 0, {}, {}, 0)->id == 1 && N::PickSpot(inReach, 0, {}, {}, 1)->id == 2 &&
         N::PickSpot(inReach, 0, {}, {}, 2)->id == 5 && N::PickSpot(inReach, 0, {}, {{1, 2}}, 0)->id == 1, "any of them, a third bot too");
     CHECKF(N::SpotMs(0.0f, 0.0f) == 120000 && N::SpotMs(0.0f, 1.0f) == 240000 && N::SpotMs(70.0f, 0.0f) == 130000, "spot time");
+    // LivingNearStaySpotBots, ...MinSec and ...MaxSec.
+    {
+        N::SpotRules const none, asked = N::ReadSpotRules(3, 120, 240);
+        CHECKF(none.bots == 3 && none.minMs == 120000 && none.maxMs == 240000, "no setting: 3 bots, 2 to 4 minutes");
+        CHECKF(asked.bots == none.bots && asked.minMs == none.minMs && asked.maxMs == none.maxMs, "the defaults, asked for");
+        N::SpotRules const same = N::ReadSpotRules(1, 300, 60);
+        CHECKF(same.bots == 1 && same.minMs == 300000 && same.maxMs == 300000, "a max below the min is the min");
+        CHECKF(N::SpotMs(0.0f, 0.0f, same) == 300000 && N::SpotMs(0.0f, 1.0f, same) == 300000, "always the same time");
+        N::SpotRules const quick = N::ReadSpotRules(3, 30, 60);
+        CHECKF(N::SpotMs(70.0f, 0.0f, quick) == 40000 && N::SpotMs(70.0f, 1.0f, quick) == 70000, "the walk comes on top");
+        CHECKF(N::PickSpot(inReach, 0, {}, {{1, 3}}, 0)->id == 2 && N::PickSpot(inReach, 0, {}, {{1, 3}}, 0, 4)->id == 1 &&
+            N::PickSpot(inReach, 0, {}, {{1, 4}}, 0, 4)->id == 2 && N::PickSpot(inReach, 0, {}, {{1, 1}}, 0, 1)->id == 2, "bots at a spot");
+    }
     CHECKF(N::OnSpot(1, 1000, 999) && !N::OnSpot(1, 1000, 1000) && !N::OnSpot(1, 1000, 1001) && !N::OnSpot(0, 1000, 1) &&
         !N::OnSpot(1, 0, 5000) && N::OnSpot(1, 50, 0xffffff00u), "on a spot until its time is over");
     CHECKF(N::LegProgress(300.0f, 100.0f) && !N::LegProgress(300.0f, 297.0f) && !N::LegProgress(300.0f, 320.0f), "a leg gets nearer");
@@ -409,6 +422,13 @@ int main()
     for (uint32_t guid = 20; guid < 23; ++guid)
         CHECKF(stays.TakeSpot(guid, 0, spot) && spot.id == 1, "three at one spot");
     CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 2, "the fourth goes elsewhere");
+    stays.SetRules(N::ReadSpotRules(4, 30, 60));
+    CHECKF(stays.Rules().bots == 4 && stays.Rules().minMs == 30000 && stays.Rules().maxMs == 60000, "the rules in use");
+    stays.Set(23, city);
+    CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 1, "four at one spot, when asked");
+    stays.SetRules(N::SpotRules());
+    stays.Set(23, city);
+    CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 2, "and three again");
     stays.SpotStart(20, 1.0f, 2.0f, 3.0f, 60.0f, 5000);
     CHECKF(stays.Find(20, got) && got.lastSpot == 1 && got.standY == 2.0f && got.leftYd == 60.0f && got.spotUntilMs == 5000 &&
         !got.atSpot, "set out");

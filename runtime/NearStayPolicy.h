@@ -28,6 +28,7 @@ constexpr uint32_t kWorkMs = 5 * 60 * 1000; // at a goal it reached, without a w
 constexpr float kMovedYd = 400.0f;       // no viewer this close to the centre: the player went on
 constexpr float kAwayYd = 400.0f;        // the bot itself this far from the centre: something sent it away
 constexpr uint32_t kBlockSec = 60;       // a kind of goal the stay emptied is tried again after this
+// LivingNearStaySpotMinSec, ...MaxSec and ...SpotBots: these are their defaults (SpotRules).
 constexpr uint32_t kSpotMinMs = 2 * 60 * 1000, kSpotMaxMs = 4 * 60 * 1000; // at one city spot, the walk there not counted
 constexpr uint32_t kSpotBots = 3;        // bots on a stay at one spot
 constexpr float kSpotNearYd = 5.0f;      // this close to where it was going to stand: it is there
@@ -153,24 +154,34 @@ inline std::vector<Spot> SpotsNear(std::vector<Spot> const& all, Centre const& c
             found.push_back(spot);
     return found;
 }
-// A random one, null for none: not the last one, not one the bot could not walk to, not one kSpotBots others hold.
+// How the city routine uses its spots, from the settings.
+struct SpotRules
+{
+    uint32_t bots = kSpotBots;
+    uint32_t minMs = kSpotMinMs, maxMs = kSpotMaxMs; // max is never below min
+};
+inline SpotRules ReadSpotRules(uint32_t bots, uint32_t minSec, uint32_t maxSec)
+{
+    return SpotRules{bots, minSec * 1000, std::max(minSec, maxSec) * 1000};
+}
+// A random one, null for none: not the last one, not one the bot could not walk to, not one maxBots others hold.
 inline Spot const* PickSpot(std::vector<Spot> const& spots, uint32_t last, std::set<uint32_t> const& failed,
-    std::unordered_map<uint32_t, uint32_t> const& held, uint32_t roll)
+    std::unordered_map<uint32_t, uint32_t> const& held, uint32_t roll, uint32_t maxBots = kSpotBots)
 {
     std::vector<Spot const*> open;
     for (Spot const& spot : spots)
     {
         auto const it = held.find(spot.id);
-        if (spot.id != last && !failed.count(spot.id) && (it == held.end() || it->second < kSpotBots))
+        if (spot.id != last && !failed.count(spot.id) && (it == held.end() || it->second < maxBots))
             open.push_back(&spot);
     }
     return open.empty() ? nullptr : open[roll % open.size()];
 }
-// How long a spot is the bot's: the walk (7 yd a second) and 2 to 4 minutes there. roll: 0 to 1.
-inline uint32_t SpotMs(float walkYd, float roll)
+// How long a spot is the bot's: the walk (7 yd a second) and the rules' time there. roll: 0 to 1.
+inline uint32_t SpotMs(float walkYd, float roll, SpotRules const& rules = SpotRules())
 {
-    return static_cast<uint32_t>(walkYd / 7.0f * 1000.0f) + kSpotMinMs +
-        static_cast<uint32_t>((kSpotMaxMs - kSpotMinMs) * std::min(1.0f, std::max(0.0f, roll)));
+    return static_cast<uint32_t>(walkYd / 7.0f * 1000.0f) + rules.minMs +
+        static_cast<uint32_t>((rules.maxMs - rules.minMs) * std::min(1.0f, std::max(0.0f, roll)));
 }
 // On its way to a spot or there: busy, like a bot with a goal.
 inline bool OnSpot(uint32_t spotId, uint32_t untilMs, uint32_t nowMs)

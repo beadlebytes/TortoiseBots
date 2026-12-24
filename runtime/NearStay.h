@@ -17,7 +17,8 @@
 // Threads: the director (world thread) sets and ends the marks. A bot's own turn reads its mark and adds to it, and that
 // turn may run on a T4 runner thread. So every access takes m_mutex and hands out a copy, never a pointer; the lock is held
 // for the map access only, never across a log line or a call out. With no marks (always so at LivingNearStay 0) a bot's turn
-// reads one atomic and takes no lock.
+// reads one atomic and takes no lock. The spot rules are the same: the world thread sets them, a bot's turn reads them, both
+// under m_mutex.
 namespace TortoiseBots
 {
 namespace NearStay
@@ -206,7 +207,7 @@ public:
             for (auto const& [other, theirs] : m_marks)
                 if (theirs.spot.id)
                     ++held[theirs.spot.id];
-            Spot const* const pick = PickSpot(*mark.spots, mark.lastSpot, mark.failedSpots, held, roll);
+            Spot const* const pick = PickSpot(*mark.spots, mark.lastSpot, mark.failedSpots, held, roll, m_spotRules.bots);
             if (!pick)
                 return;
             out = mark.spot = *pick;
@@ -215,6 +216,12 @@ public:
             taken = true;
         });
         return taken;
+    }
+    // A copy: for SpotMs, right before SpotStart.
+    SpotRules Rules() const
+    {
+        std::lock_guard<std::mutex> guard(m_mutex);
+        return m_spotRules;
     }
     // It set out for the spot it took, to stand at x, y, z.
     void SpotStart(uint32_t guid, float x, float y, float z, float leftYd, uint32_t untilMs)
@@ -318,6 +325,12 @@ public:
     }
 
     // --- the director, world thread ---
+    // Holds from each bot's next spot on: one that is at a spot now stays there as long as it was told.
+    void SetRules(SpotRules const& rules)
+    {
+        std::lock_guard<std::mutex> guard(m_mutex);
+        m_spotRules = rules;
+    }
     void Set(uint32_t guid, Mark const& mark)
     {
         std::lock_guard<std::mutex> guard(m_mutex);
@@ -441,6 +454,7 @@ private:
 
     mutable std::mutex m_mutex;
     std::unordered_map<uint32_t, Mark> m_marks; // guidLow
+    SpotRules m_spotRules;
     std::atomic<size_t> m_size{0};
     std::atomic<size_t> m_stepIns{0}; // marks with stepIn, changed under m_mutex
     std::atomic<size_t> m_stucks{0};  // marks with stuck.On(), the same

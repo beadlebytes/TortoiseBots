@@ -93,6 +93,19 @@ int main()
     CHECKD(D::NearShort(2, 0, D::NearBand{12, 12}) == 10);
     CHECKD(D::NearShort(0, 0, D::NearBand{20, 15}) == 15); // a min above max never pulls past max
 
+    // LivingNearMin/Max as asked: today's defaults outside 0-200, a max below the min is the min.
+    auto const reads = [](long askMin, long askMax, uint32_t min, uint32_t max)
+    {
+        D::NearBand const got = D::ReadNearBand(askMin, askMax);
+        return got.min == min && got.max == max;
+    };
+    CHECKD(reads(10, 15, band.min, band.max) && reads(12, 15, 12, 15) && reads(0, 0, 0, 0) && reads(200, 200, 200, 200));
+    CHECKD(reads(-1, 15, 10, 15) && reads(201, 201, 10, 15) && reads(12, 201, 12, 15) && reads(12, -1, 12, 15));
+    CHECKD(reads(30, 15, 30, 30) && reads(30, 201, 30, 30) && reads(201, 5, 10, 10));
+    // LivingMovesPerSecond as asked: above 0 and up to 50, else 1.
+    CHECKD(D::ReadMovesPerSec(1.0) == 1.0 && D::ReadMovesPerSec(0.25) == 0.25 && D::ReadMovesPerSec(50.0) == 50.0);
+    CHECKD(D::ReadMovesPerSec(0.0) == 1.0 && D::ReadMovesPerSec(-1.0) == 1.0 && D::ReadMovesPerSec(50.5) == 1.0);
+
     // A capital's own band (LivingNearCityMin/Max/Zones). Stormwind 1519 and Ironforge 1537 are capitals, Elwynn 12 is not.
     auto const isCapital = [](uint32_t zone) { return zone == 1519 || zone == 1537; };
     D::NearBand const village{12, 15};

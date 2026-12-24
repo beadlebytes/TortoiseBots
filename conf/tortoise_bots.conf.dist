@@ -186,15 +186,20 @@ AiPlayerbot.ObservabilityRealtime.IdleMs = 2000
 # auto-attacking, and casting Holy Strike on cooldown.
 AiPlayerbot.HolyPaladinMeleeWeave = 1
 
-# Near density (N1, read at load; needs LivingWorld 1): each director pass counts the bots within LivingNearRadiusYd
+# Near density (N1; needs LivingWorld 1): each director pass counts the bots within LivingNearRadiusYd
 # (2D, same map) of each real player (and the test anchor, player=0). Below LivingNearMin, free pool bots on that map,
 # nearest first, get a travel target to one of the 3 travel nodes nearest the player within the radius; first in the
 # LivingMovesPerSecond budget. Never pulls past LivingNearMax (zone steers skip nodes in reach of a full player).
 # Per minute the director line adds " near=<guidLow>:<n>/<min>-<max> steerNear= relocated="; each steer logs
 # "director steer-near bot= player= fromYd= toNode= map=". LivingRelocate and the three after it are N2's (relocation
-# of hidden bots): read and logged only, not built yet.
+# of hidden bots): read and logged only, not built yet. LivingNearMin, LivingNearMax (0-200 bots each; a Max below Min counts
+# as Min) and LivingMovesPerSecond are read again about every 10 s; the others here once, at the start.
+# Log: a "run switch" line for each on every change.
 # AiPlayerbot.LivingNearMin = 10
 # AiPlayerbot.LivingNearMax = 15
+# How fast a place fills (default 1, above 0 and up to 50): the bots a second the director may send or wake, for all players
+# together. At 1 a crowd of 100 takes about 2 minutes to set out.
+# AiPlayerbot.LivingMovesPerSecond = 1
 # A crowd in the capitals (LivingNearCityMin: default 0 = off, else 1-200 bots; try 100 with a Max of 110). A player or test
 # anchor in a capital gets this band instead of LivingNearMin/Max; anywhere else nothing changes. A Max below Min counts as
 # Min. Read again about every 10 s. Bots already there are not sent away when it goes down: they leave as their stays end.
@@ -215,11 +220,15 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingRelocateFromYd = 1000
 # AiPlayerbot.LivingRelocateAfterPasses = 3
 # Flashlight (default 0 = off; needs LivingWorld 1): free pool bots with no player within 600 yd leave the world and wait
-# on paper, without turns. One a tick is woken when a player has fewer than LivingNearMin bots nearby, or when something
-# claims it. It lands at least LivingHiddenYd from every player and walks in. While this is 1 the director steers no bots
-# to zones, only to players. Read again about every 10 s; back to 0 wakes every parked bot, one a tick.
+# on paper, without turns. Up to LivingFarWakesPerTick a tick are woken when a player has fewer than LivingNearMin bots
+# nearby, or when something claims them. A woken bot lands at least LivingHiddenYd from every player and walks in. While this is 1 the director steers no bots
+# to zones, only to players. Read again about every 10 s; back to 0 wakes every parked bot, at most 2 a tick.
 # Log: "flash ..." once a minute, "flash wake" for each wake (docs/server/settings/logging.md).
 # AiPlayerbot.LivingFarLod = 0
+# Parked bots woken in one server tick at most (default 1, 1-5; needs LivingFarLod 1). Each wake looks for a landing spot,
+# so more of them make single ticks longer. How many wakes there are to do is up to LivingMovesPerSecond: raise that one
+# first. Read again about every 10 s. Log: "run switch" on every change, "wakes=" on the "flash lit=" line.
+# AiPlayerbot.LivingFarWakesPerTick = 1
 # What keeps a far bot awake (default 0; needs LivingFarLod 1). 0: any travel target with a condition (a quest, grinding,
 # a guild meeting) or a forced one does, so a bot that was woken once hardly ever goes back on paper. 1: its travel target
 # is dropped and it is parked. Still awake with 1: bots with an unfinished guild order, on a director trip, in a walk test,
@@ -229,7 +238,7 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingFarRepark = 0
 # Guild bots stay awake (default 0; needs LivingFarLod 1, with LivingFarRepark 0 or 1). 1: a bot is not parked, and a
 # parked one is woken, while a real player of its guild is online or its guild has an unfinished guild order, so guild
-# orders reach every member. After a login the parked members wake at most one a tick: an order in the first seconds can
+# orders reach every member. After a login the parked members wake at most LivingFarWakesPerTick a tick (never more than 2): an order in the first seconds can
 # still be refused. Costs one awake bot per far guild member. Read again about every 10 s. Log: "always=guild:<n>".
 # AiPlayerbot.LivingFarGuildAwake = 0
 # Near stay (default 0 = off; needs LivingWorld 1). 1: a bot the director sent to a player picks its own goals within
@@ -237,13 +246,21 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # minutes (1-240). It ends early when the bot has got no nearer to a goal and done no work for 90 s, the player or the bot is more
 # than 400 yd away, or the bot has to go: a guild order, a group, full bags or broken gear with no vendor near. A bot on a
 # stay does not leave its zone for want of goals, nor join a battleground of bots only. In a capital, one with no goal
-# walks between service NPCs and mailboxes, 2-4 minutes at each, and does not fish. The stay does not keep a bot from
+# walks between service NPCs and mailboxes (LivingNearStaySpot...), and does not fish. The stay does not keep a bot from
 # being parked (LivingFarLod). Read again about every 10 s; back to 0 ends every stay.
 # Log: "near stay end" for each stay, "stay=" on the "flash lit=" line.
 # AiPlayerbot.LivingNearStay = 0
 # AiPlayerbot.LivingNearStayMin = 10
 # AiPlayerbot.LivingNearStayMax = 20
 # AiPlayerbot.LivingNearStayYd = 250
+# The city spots of a near stay: how many bots on a stay may share one service NPC or mailbox (default 3, 1-40), and how long
+# a bot stands at each, the walk not counted: a random time from MinSec to MaxSec (defaults 120 and 240 s, 10-3600; a Max
+# below Min counts as Min). For a large crowd in a capital raise SpotBots: with too few places, bots stand without a goal.
+# Read again about every 10 s; a bot at a spot stays as long as it was told, the new numbers hold from its next one.
+# Log: a "run switch" line on every change.
+# AiPlayerbot.LivingNearStaySpotBots = 3
+# AiPlayerbot.LivingNearStaySpotMinSec = 120
+# AiPlayerbot.LivingNearStaySpotMaxSec = 240
 # Keep a near stay busy (default 0; needs LivingNearStay 1). 1: a bot on a stay does not go back to a place that had
 # nothing for it, waits out no cooldown between two goals (at most one in 10 s is skipped), and walks straight on to its
 # city spot instead of wandering off when that spot lies outside the capital's zone. 2: as 1, and in a capital a bot that

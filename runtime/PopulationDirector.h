@@ -186,6 +186,18 @@ struct NearBand
     uint32_t max = 15;
 };
 
+// LivingNearMin and LivingNearMax as asked: one outside 0-200 counts as its default, a max below the min as the min.
+inline NearBand ReadNearBand(long min, long max)
+{
+    NearBand band;
+    if (min >= 0 && min <= 200)
+        band.min = static_cast<uint32_t>(min);
+    if (max >= 0 && max <= 200)
+        band.max = static_cast<uint32_t>(max);
+    band.max = std::max(band.min, band.max);
+    return band;
+}
+
 // Bots a player still wants pulled in: min - near - enRouteNear, and none at or above max (nothing is pushed away).
 inline uint32_t NearShort(uint32_t nearNow, uint32_t enRouteNear, NearBand band)
 {
@@ -498,6 +510,12 @@ inline std::string NearPart(std::vector<NearCount> const& counts, uint32_t steer
         s += "-";
     s += " steerNear=" + std::to_string(steerNear) + " relocated=" + std::to_string(relocated);
     return s;
+}
+
+// LivingMovesPerSecond as asked: above 0 and up to 50, anything else counts as the default 1.
+inline double ReadMovesPerSec(double asked)
+{
+    return asked > 0.0 && asked <= 50.0 ? asked : 1.0;
 }
 
 // Moves earned since the last plan: credit grows by perSecond each second, capped at capMoves; whole moves are taken.

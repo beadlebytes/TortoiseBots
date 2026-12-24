@@ -585,7 +585,8 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             return false;
         }
         logHop(true);
-        stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd, nowMs + N::SpotMs(leftYd, rand_norm_f()));
+        stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd,
+            nowMs + N::SpotMs(leftYd, rand_norm_f(), stays.Rules()));
         sPlayerbotAIConfig.logEvent(ai, "NearStaySpot", std::string(spot.kind) + ":" + std::to_string(spot.entry),
             std::to_string((int32)leftYd));
         if (!inCity)

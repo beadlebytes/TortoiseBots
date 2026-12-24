@@ -641,7 +641,8 @@ std::string CensusZoneName(uint32_t zoneId)
     return zone && zone->Name ? std::string(zone->Name) : std::string("-");
 }
 // Director phase 1, steering (PopulationDirector.h; living-world plan phase 1). AiPlayerbot.LivingWorld (default 0),
-// LivingDirectorSec (10), LivingZoneTarget (60), LivingNeighbourTarget (25), LivingMovesPerSecond (1); read once.
+// LivingDirectorSec (10), LivingZoneTarget (60), LivingNeighbourTarget (25); read once. The numbers that set how many bots a
+// player gets and how fast (LivingNearMin, LivingNearMax, LivingMovesPerSecond) are in NearStaySettings, read while running.
 // Steering only: a free pool bot in a neighbour zone gets a forced travel target to a travel node of the zone that
 // wants bots. No teleports, no logins. World thread (the pool scan) only.
 struct LivingDirectorConf
@@ -650,11 +651,8 @@ struct LivingDirectorConf
     uint32_t sec = 10;
     uint32_t zoneTarget = 60;
     uint32_t neighbourTarget = 25;
-    double movesPerSec = 1.0;
-    // N1 near density (living world near density plan): LivingNearMin (10), LivingNearMax (15), LivingNearRadiusYd
-    // (200). N2's LivingRelocate (0), LivingHiddenYd (300), LivingRelocateFromYd (1000), LivingRelocateAfterPasses (3)
-    // are read and logged only (no relocation in N1).
-    TortoiseBots::Director::NearBand nearBand;
+    // N1 near density (living world near density plan): LivingNearRadiusYd (200). N2's LivingRelocate (0), LivingHiddenYd
+    // (300), LivingRelocateFromYd (1000), LivingRelocateAfterPasses (3) are read and logged only (no relocation in N1).
     float nearRadiusYd = 200.0f;
     float nearPullMaxYd = 1500.0f; // LivingNearPullMaxYd: no near donor farther than this from the player
     bool relocate = false;
@@ -684,17 +682,11 @@ LivingDirectorConf const& LivingDirector()
         c.zoneTarget = zt >= 0 && zt <= 1000 ? static_cast<uint32_t>(zt) : 60u;
         long const nt = std::atol(ReadLivingSetting("LivingNeighbourTarget", "AiPlayerbot.LivingNeighbourTarget", "25").c_str());
         c.neighbourTarget = nt >= 0 && nt <= 1000 ? static_cast<uint32_t>(nt) : 25u;
-        double const mps = std::atof(ReadLivingSetting("LivingMovesPerSecond", "AiPlayerbot.LivingMovesPerSecond", "1").c_str());
-        c.movesPerSec = mps > 0.0 && mps <= 50.0 ? mps : 1.0;
         auto readLong = [](char const* shortName, char const* fullName, char const* fallback, long lo, long hi, long dflt)
         {
             long const v = std::atol(ReadLivingSetting(shortName, fullName, fallback).c_str());
             return v >= lo && v <= hi ? v : dflt;
         };
-        c.nearBand.min = static_cast<uint32_t>(readLong("LivingNearMin", "AiPlayerbot.LivingNearMin", "10", 0, 200, 10));
-        c.nearBand.max = static_cast<uint32_t>(readLong("LivingNearMax", "AiPlayerbot.LivingNearMax", "15", 0, 200, 15));
-        if (c.nearBand.max < c.nearBand.min)
-            c.nearBand.max = c.nearBand.min;
         c.nearRadiusYd = static_cast<float>(readLong("LivingNearRadiusYd", "AiPlayerbot.LivingNearRadiusYd", "200", 10, 2000, 200));
         c.nearPullMaxYd = static_cast<float>(readLong("LivingNearPullMaxYd", "AiPlayerbot.LivingNearPullMaxYd", "1500", 100, 20000, 1500));
         c.relocate = readLong("LivingRelocate", "AiPlayerbot.LivingRelocate", "0", 0, 1, 0) != 0;
@@ -706,10 +698,10 @@ LivingDirectorConf const& LivingDirector()
             TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.StateGuard: 1 (override sweeper and idle re-target, on the "
                 "director pass%s)", c.on ? "" : "; LivingWorld is 0, so it does nothing");
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingWorld: %u (director steering; sec=%u zoneTarget=%u "
-            "neighbourTarget=%u movesPerSecond=%.2f)", c.on ? 1u : 0u, c.sec, c.zoneTarget, c.neighbourTarget, c.movesPerSec);
-        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearMin/Max/RadiusYd/PullMaxYd: %u-%u within %.0f yd, "
+            "neighbourTarget=%u)", c.on ? 1u : 0u, c.sec, c.zoneTarget, c.neighbourTarget);
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearRadiusYd/PullMaxYd: near is within %.0f yd, "
             "donors within %.0f yd (near density); LivingRelocate: %u (hiddenYd=%.0f fromYd=%.0f afterPasses=%u; N2, not built: read only)",
-            c.nearBand.min, c.nearBand.max, c.nearRadiusYd, c.nearPullMaxYd, c.relocate ? 1u : 0u, c.hiddenYd, c.relocateFromYd,
+            c.nearRadiusYd, c.nearPullMaxYd, c.relocate ? 1u : 0u, c.hiddenYd, c.relocateFromYd,
             c.relocateAfterPasses);
         return c;
     }();
@@ -1180,7 +1172,10 @@ struct NearStayConf
     bool spotRecord = false;
     uint32_t tripMs = 0; // 0: kDirectorTripMs, and a bot that did not get there parks like any other
     float sightYd = 0.0f; // 0: no landing nearer than LivingHiddenYd
-    TortoiseBots::Director::CityCrowd cityCrowd; // the band near a player in a capital
+    TortoiseBots::Director::NearBand nearBand;   // how many bots near a player
+    TortoiseBots::Director::CityCrowd cityCrowd; // ... and near one in a capital
+    double movesPerSec = 1.0; // the director's budget: how fast a place fills
+    uint32_t wakesPerTick = TortoiseBots::FarPark::kWakesPerTick;
 };
 
 // AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
@@ -1189,6 +1184,9 @@ struct NearStayConf
 // of the third: LivingNearSpotRecord and LivingNearTripSec; and of the fourth: LivingNearStayStranded (kept like KeepBusy)
 // and LivingNearSightYd. And the crowd in a capital: LivingNearCityMin (default 0: off), LivingNearCityMax and
 // LivingNearCityZones (temporary, to test one city beside the others; empty: every capital).
+// And the numbers with a value of their own at no setting: LivingNearMin (10) and LivingNearMax (15), LivingMovesPerSecond
+// (1), LivingFarWakesPerTick (1), and for the city routine LivingNearStaySpotBots (3), LivingNearStaySpotMinSec (120) and
+// LivingNearStaySpotMaxSec (240).
 NearStayConf const& NearStaySettings(uint32_t nowMs)
 {
     static NearStayConf s_nearStay;      // T4: world thread
@@ -1275,12 +1273,56 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
                 sightYd && sightYd >= LivingDirector().hiddenYd ? "; LivingHiddenYd is not more, so it does nothing" : "");
         s_sightYdAsked = sightYd;
 
+        static int s_nearMinAsked = -1, s_nearMaxAsked = -1; // T4: world-thread
+        TortoiseBots::Director::NearBand const nearBand = TortoiseBots::Director::ReadNearBand(
+            std::atol(ReadLivingSetting("LivingNearMin", "AiPlayerbot.LivingNearMin", "10").c_str()),
+            std::atol(ReadLivingSetting("LivingNearMax", "AiPlayerbot.LivingNearMax", "15").c_str()));
+        s_nearStay.nearBand = nearBand;
+        if (static_cast<int>(nearBand.min) != s_nearMinAsked || static_cast<int>(nearBand.max) != s_nearMaxAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearMin/Max: %u-%u (bots near a player; a capital can have "
+                "its own, LivingNearCityMin)", nearBand.min, nearBand.max);
+        s_nearMinAsked = static_cast<int>(nearBand.min);
+        s_nearMaxAsked = static_cast<int>(nearBand.max);
+
+        static double s_movesPerSecAsked = -1.0; // T4: world-thread
+        double const movesPerSec = TortoiseBots::Director::ReadMovesPerSec(
+            std::atof(ReadLivingSetting("LivingMovesPerSecond", "AiPlayerbot.LivingMovesPerSecond", "1").c_str()));
+        s_nearStay.movesPerSec = movesPerSec;
+        if (movesPerSec != s_movesPerSecAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingMovesPerSecond: %.2f (bots a second the director may send "
+                "or wake, for all players together)", movesPerSec);
+        s_movesPerSecAsked = movesPerSec;
+
+        static int s_wakesPerTickAsked = -1; // T4: world-thread
+        int const wakesPerTick = number("LivingFarWakesPerTick", "AiPlayerbot.LivingFarWakesPerTick", "1", 1,
+            TortoiseBots::FarPark::kMaxWakesPerTick);
+        s_nearStay.wakesPerTick = static_cast<uint32_t>(wakesPerTick);
+        if (wakesPerTick != s_wakesPerTickAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingFarWakesPerTick: %d (parked bots woken in one tick at most)",
+                wakesPerTick);
+        s_wakesPerTickAsked = wakesPerTick;
+
+        static int s_spotBotsAsked = -1, s_spotMinAsked = -1, s_spotMaxAsked = -1; // T4: world-thread
+        int const spotBots = number("LivingNearStaySpotBots", "AiPlayerbot.LivingNearStaySpotBots", "3", 1, 40);
+        int const spotMin = number("LivingNearStaySpotMinSec", "AiPlayerbot.LivingNearStaySpotMinSec", "120", 10, 3600);
+        int const spotMax = std::max(spotMin,
+            number("LivingNearStaySpotMaxSec", "AiPlayerbot.LivingNearStaySpotMaxSec", "240", 10, 3600));
+        if (spotBots != s_spotBotsAsked || spotMin != s_spotMinAsked || spotMax != s_spotMaxAsked)
+        {
+            NearStay::Service::Instance().SetRules(NearStay::ReadSpotRules(spotBots, spotMin, spotMax));
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearStaySpotBots/MinSec/MaxSec: %d bots at one city spot at "
+                "most, %d-%d s at each%s", spotBots, spotMin, spotMax, asked ? "" : "; LivingNearStay is 0, so it does nothing");
+        }
+        s_spotBotsAsked = spotBots;
+        s_spotMinAsked = spotMin;
+        s_spotMaxAsked = spotMax;
+
         static std::string s_cityCrowdSaid; // T4: world-thread
         s_nearStay.cityCrowd = TortoiseBots::Director::ReadCityCrowd(
             number("LivingNearCityMin", "AiPlayerbot.LivingNearCityMin", "0", 0, 200),
             number("LivingNearCityMax", "AiPlayerbot.LivingNearCityMax", "0", 0, 200),
             ReadLivingSetting("LivingNearCityZones", "AiPlayerbot.LivingNearCityZones", ""), IsCapitalZone);
-        std::string const cityCrowd = TortoiseBots::Director::CityCrowdText(s_nearStay.cityCrowd, LivingDirector().nearBand);
+        std::string const cityCrowd = TortoiseBots::Director::CityCrowdText(s_nearStay.cityCrowd, nearBand);
         if (cityCrowd != s_cityCrowdSaid)
             TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearCityMin/Max/Zones: %s", cityCrowd.c_str());
         s_cityCrowdSaid = cityCrowd;
@@ -6241,7 +6283,8 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
     }
     if (!on)
         d.wakes.clear();
-    uint32_t woke = d.claims.Run(nowMs, FarPark::kWakesPerTick, [&](uint32_t guidLow)
+    uint32_t const wakesPerTick = NearStaySettings(nowMs).wakesPerTick;
+    uint32_t woke = d.claims.Run(nowMs, wakesPerTick, [&](uint32_t guidLow)
     {
         auto const mark = m_farParked.find(guidLow);
         if (mark == m_farParked.end())
@@ -6254,7 +6297,7 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
             FarPark::kClaimRetryMs / 1000);
         return FarPark::ClaimQueue::Result::Missed;
     });
-    while (woke < FarPark::kWakesPerTick && !d.wakes.empty())
+    while (woke < wakesPerTick && !d.wakes.empty())
     {
         std::pair<uint32_t, uint32_t> const wake = d.wakes.front();
         d.wakes.erase(d.wakes.begin());
@@ -7694,8 +7737,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 for (auto const& trip : d.enRoute)
                     if (trip.second.toPlayer && trip.second.player == nearPlayers[i].guid)
                         ++enRouteNear;
-                D::NearBand const band = D::BandFor(nearPlayers[i].zone, IsCapitalZone(nearPlayers[i].zone), conf.nearBand,
-                    nearConf.cityCrowd);
+                D::NearBand const band = D::BandFor(nearPlayers[i].zone, IsCapitalZone(nearPlayers[i].zone),
+                    nearConf.nearBand, nearConf.cityCrowd);
                 nearPlayers[i].shortBy = D::NearShort(nearCount[i], enRouteNear, band);
                 anyNearShort = anyNearShort || nearPlayers[i].shortBy;
                 nearFull[i] = nearCount[i] + enRouteNear >= band.max;
@@ -7710,7 +7753,8 @@ void BotManager::UpdateBots(uint32_t diff)
             // LivingFarLod: no zone steering; far bots are on paper, and the budget is for the players' own rings.
             std::map<uint32_t, uint32_t> const demand = farLod ? std::map<uint32_t, uint32_t>() :
                 D::Demand(playerZones, d.adjacency, D::Targets{conf.zoneTarget, conf.neighbourTarget});
-            uint32_t const budget = D::TakeBudget(d.credit, conf.movesPerSec, elapsedMs, conf.movesPerSec * conf.sec * 2.0);
+            uint32_t const budget = D::TakeBudget(d.credit, nearConf.movesPerSec, elapsedMs,
+                nearConf.movesPerSec * conf.sec * 2.0);
             if (anyNearShort && !budget)
                 for (D::NearPlayer const& p : nearPlayers)
                     if (p.shortBy)

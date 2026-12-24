@@ -4369,7 +4369,7 @@ AiPlayerbot.TargetWorldTickMs = 100
 # server log; all lines, time-stamped, go to census.log beside the other bot logs.
 # AiPlayerbot.LivingCensusLogMinutes = 0
 
-# Director phase 1, steering (read at load). 1: the zone graph is built from the travel nodes' walk links at startup
+# Director phase 1, steering (read at load, but LivingMovesPerSecond about every 10 s). 1: the zone graph is built from the travel nodes' walk links at startup
 # ("director adjacency zones= links="); every LivingDirectorSec each real player's zone wants LivingZoneTarget bots
 # and its neighbour zones LivingNeighbourTarget, and free pool bots in the neighbour zones that fit the zone's level
 # get a travel target into it, at most LivingMovesPerSecond. No teleports, no logins. Per minute: "director
@@ -4381,7 +4381,7 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.LivingNeighbourTarget = 25
 # AiPlayerbot.LivingMovesPerSecond = 1
 
-# Near density (N1, read at load; needs LivingWorld 1): each director pass counts the bots within LivingNearRadiusYd
+# Near density (N1, read at load, but LivingNearMin and Max about every 10 s; needs LivingWorld 1): each director pass counts the bots within LivingNearRadiusYd
 # (2D, same map) of each real player (and the test anchor, player=0). Below LivingNearMin, free pool bots on that map,
 # nearest first, get a travel target to one of the 3 travel nodes nearest the player within the radius; first in the
 # LivingMovesPerSecond budget. Never pulls past LivingNearMax (zone steers skip nodes in reach of a full player).
