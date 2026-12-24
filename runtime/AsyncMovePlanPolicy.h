@@ -96,6 +96,21 @@ namespace asyncplan
         return age > kMaxWaitUs ? PollVerdict::TimedOut : PollVerdict::Pending;
     }
 
+    // AiPlayerbot.AsyncMovePlanRelaunch, set by the host adapter at start and on .reload config: how many times in
+    // a row a missed plan (stale, late, expired, changed) is asked of the pool again before the turn plans it itself.
+    // 0 = the turn plans it at the first miss.
+    inline std::atomic<uint32_t>& RelaunchMax()
+    {
+        static std::atomic<uint32_t> value{0}; // T4: atomics only
+        return value;
+    }
+
+    // Pure: misses = plans of this move missed in a row before this one.
+    inline bool MayRelaunch(uint32_t relaunchMax, uint32_t misses)
+    {
+        return misses < relaunchMax;
+    }
+
     // The BOTTHINK movePlan line's counters (any thread adds; the world thread reads and resets).
     struct Stats
     {
@@ -112,6 +127,8 @@ namespace asyncplan
         std::atomic<uint64_t> scratchMax{0};   // most scratch paths in one installed plan
         std::atomic<uint64_t> expired{0};      // done but older than kMaxReadyAgeUs: dropped, planned in the turn
         std::atomic<uint64_t> changed{0};      // done but the bot can no longer follow it: dropped, planned in the turn
+        std::atomic<uint64_t> relaunched{0};   // missed plans asked of the pool again (AsyncMovePlanRelaunch)
+        std::atomic<uint64_t> gaveUp{0};       // missed plans past that limit: planned in the turn
         // Launch to the bot's first look at the plan, whatever that look decided (its next travel move).
         std::atomic<uint64_t> looks{0};
         std::atomic<uint64_t> lookAgeUsSum{0};
@@ -143,7 +160,8 @@ namespace asyncplan
     {
         uint64_t launched = 0, installed = 0, pendingTurns = 0, stale = 0, refused = 0, timeout = 0, broken = 0,
             waitTurnsMax = 0, runUsMax = 0, scratchPaths = 0, scratchMax = 0,
-            expired = 0, changed = 0, looks = 0, lookAgeUsSum = 0, lookAgeUsMax = 0;
+            expired = 0, changed = 0, looks = 0, lookAgeUsSum = 0, lookAgeUsMax = 0,
+            relaunched = 0, gaveUp = 0;
     };
 
     inline StatsTaken TakeStats()
@@ -166,6 +184,8 @@ namespace asyncplan
         t.looks = s.looks.exchange(0, std::memory_order_relaxed);
         t.lookAgeUsSum = s.lookAgeUsSum.exchange(0, std::memory_order_relaxed);
         t.lookAgeUsMax = s.lookAgeUsMax.exchange(0, std::memory_order_relaxed);
+        t.relaunched = s.relaunched.exchange(0, std::memory_order_relaxed);
+        t.gaveUp = s.gaveUp.exchange(0, std::memory_order_relaxed);
         return t;
     }
 } // namespace asyncplan

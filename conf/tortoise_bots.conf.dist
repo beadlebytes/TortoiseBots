@@ -59,29 +59,29 @@ TortoiseBots.LogLevel = 2
 # and hostile towns. 1 = that check plans only the node route and skips the
 # navmesh walks from the end nodes to the target and from the bot to the first
 # node, which it never reads (those walks made 240-300 ms world-tick stalls).
-# The walk the bot then takes is planned as before. Read once; restart to change.
+# The walk the bot then takes is planned as before. Read at startup and on .reload config.
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.TravelRouteCheckNodesOnly = 0
 
 # Nodes-only route check: pass over a start node the bot cannot walk to, as the
 # full route does (0 = off, 1 = on). Asks the walk to each of the five start nodes
 # once per check, from the kept walks; the end walks stay skipped. No effect when
-# TravelRouteCheckNodesOnly is 0. Read once; restart to change.
+# TravelRouteCheckNodesOnly is 0. Read at startup and on .reload config.
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.TravelRouteCheckStartWalk = 0
 
 # Start-walk budget for the nodes-only route check (0 = no limit, 1-5 = at most
 # that many start walks per check). A check whose walks are spent stops and
 # judges the first joined route, as when every walk fails. Caps the checks whose
-# walks keep failing. No effect when TravelRouteCheckStartWalk is 0. Read once;
-# restart to change. aiplayerbot.conf wins when it sets the key too.
+# walks keep failing. No effect when TravelRouteCheckStartWalk is 0. Read at
+# startup and on .reload config. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.TravelRouteCheckStartWalkBudget = 0
 
 # Nodes-only route check: refuse a target on the same map more than 3000 yd away
 # when no node route reaches it (0 = off, 1 = on). Off, such a target is judged on
 # the straight line, and the move then has only a short direct walk that almost
-# never gets there. No effect when TravelRouteCheckNodesOnly is 0. Read once;
-# restart to change. aiplayerbot.conf wins when it sets the key too.
+# never gets there. No effect when TravelRouteCheckNodesOnly is 0. Read at
+# startup and on .reload config. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.TravelRouteCheckFarNoRoute = 0
 
 # Grind target pick, bounded path checks (0 = off, 1 = on). The walk check to a
@@ -134,8 +134,21 @@ TortoiseBots.LogLevel = 2
 # away from (10 yd), whose move changed, that is not done after 3 s, that is done but over
 # 60 s old, or whose teleport is not usable any more is dropped and planned the old way.
 # A BOTTHINK movePlan line counts launched, installed, pendingTurns, stale, refused, timeout,
-# broken, expired and changed, and gives the launch-to-look age. Read once; restart to change. aiplayerbot.conf wins when it sets the key too.
+# broken, expired, changed, relaunched and gaveUp, and gives the launch-to-look age. Read once; restart to change. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.AsyncMovePlan = 0
+
+# A pool move plan that came back unusable (stale, timeout, expired, changed; not a full queue) is asked of the pool
+# again this many times in a row before the bot's turn plans the move itself. The BOTTHINK movePlan line counts
+# relaunched and gaveUp (planned in the turn after the last try). No effect when AsyncMovePlan is 0. 0 = plan it in the
+# turn at the first miss. Read at startup and on .reload config. aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.AsyncMovePlanRelaunch = 0
+
+# Route search: 1 keeps the list of nodes a failed search could reach, also when a flight the bot could not pay or a
+# node with no known way to the goal's map cut it short, so end nodes the bot can never get to are not searched again
+# (up to 25 searches in one turn for a poor bot). Never skips an end node a flight could reach. 0 = drop the list.
+# "BOTPERF routeReach" (BotPerfHost 1) counts it. Read at startup and on .reload config. aiplayerbot.conf wins when it
+# sets the key too.
+# AiPlayerbot.RouteReachKeep = 0
 
 # Undercity lift tops: 1 lets bots ride the three Undercity lifts down, and leave the stations at
 # the top. The shaft has no floor up there, so a bot runs straight between a fixed point at the

@@ -123,6 +123,8 @@
 #include "NearStay.h"
 #include "JumpFloor.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
+#include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
+#include "../ai/playerbot/policy/travel/RouteReachPolicy.h"
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -7209,7 +7211,9 @@ void BotManager::UpdateBots(uint32_t diff)
             uint64_t const turnStartUs = timeTurn ? TortoiseBots::HostPerf::NowUs() : 0;
             bool deadlineAborted = false;
             {
-                ai::turndeadline::TurnScope deadlineTurn(deadlineCapped ? turnStartUs + uint64_t(deadlineMs) * 1000 : 0);
+                // A grace turn has its own limit (AiPlayerbot.BotTurnGraceMs; 0 = none, as before).
+                ai::turndeadline::TurnScope deadlineTurn(ai::turndeadline::StopAtUs(turnStartUs, deadlineMs,
+                    ai::turndeadline::GraceMs().load(std::memory_order_relaxed), deadlineCapped));
                 ai::turndeadline::GraceScope graceTurn(deadlineMs != 0 && !deadlineCapped); // "grace=1" on a slow turn line
                 static uint16_t turnSlot = 0;
                 ai::turnprof::SectionScope profile(turnSlot, "turn");
@@ -7222,7 +7226,7 @@ void BotManager::UpdateBots(uint32_t diff)
             {
                 ai::turndeadline::Stats& deadlineStats = ai::turndeadline::TheStats();
                 if (deadlineAborted)
-                    deadlineStats.abortedTurns.fetch_add(1, std::memory_order_relaxed);
+                    (deadlineCapped ? deadlineStats.abortedTurns : deadlineStats.graceRanOut).fetch_add(1, std::memory_order_relaxed);
                 if (deadlineOverrun)
                     deadlineStats.overrunTurns.fetch_add(1, std::memory_order_relaxed);
                 uint8_t const nextStreak = ai::turndeadline::NextStreak(deadlineStreak, deadlineCapped, deadlineAborted);
@@ -9714,6 +9718,9 @@ void BotManager::UpdateBots(uint32_t diff)
             // C1/C2 (AiPlayerbot.BotTurnDeadlineMs): capped, aborted (route/pick/move), grace and overrun turns.
             if (uint32_t const deadlineMs = ai::turndeadline::DeadlineMs().load(std::memory_order_relaxed))
                 TB_LOG_BASIC("TortoiseBots: BOTPERF %s", ai::turndeadline::TakeLine(deadlineMs).c_str());
+            // AiPlayerbot.RouteReachKeep and AiPlayerbot.MoveLegBudgetMs: printed with the settings off too.
+            TB_LOG_BASIC("TortoiseBots: %s", ai::routereach::TakeLine().c_str());
+            TB_LOG_BASIC("TortoiseBots: %s", ai::moveleg::TakeLine().c_str());
             s_turnKinds.Reset();
         }
         TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u targetMs=%u lodNearUs=%llu lodMidUs=%llu lodFarUs=%llu lodNearCombatUs=%llu lodMidCombatUs=%llu lodFarCombatUs=%llu lodNearRunUs=%llu lodMidRunUs=%llu lodFarRunUs=%llu parked=%u",
@@ -9836,7 +9843,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 static_cast<unsigned long long>(think.runUsMax));
             // AiPlayerbot.AsyncMovePlan: travel move plans made on the pool (all 0 with it off).
             ai::asyncplan::StatsTaken const plan = ai::asyncplan::TakeStats();
-            TB_LOG_BASIC("TortoiseBots: BOTTHINK movePlan launched=%llu installed=%llu pendingTurns=%llu stale=%llu refused=%llu timeout=%llu broken=%llu waitTurnsMax=%llu runMaxUs=%llu scratchPaths=%llu scratchMax=%llu expired=%llu changed=%llu lookAgeAvgMs=%llu lookAgeMaxMs=%llu",
+            TB_LOG_BASIC("TortoiseBots: BOTTHINK movePlan launched=%llu installed=%llu pendingTurns=%llu stale=%llu refused=%llu timeout=%llu broken=%llu waitTurnsMax=%llu runMaxUs=%llu scratchPaths=%llu scratchMax=%llu expired=%llu changed=%llu lookAgeAvgMs=%llu lookAgeMaxMs=%llu relaunched=%llu gaveUp=%llu",
                 static_cast<unsigned long long>(plan.launched), static_cast<unsigned long long>(plan.installed),
                 static_cast<unsigned long long>(plan.pendingTurns), static_cast<unsigned long long>(plan.stale),
                 static_cast<unsigned long long>(plan.refused), static_cast<unsigned long long>(plan.timeout),
@@ -9845,7 +9852,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 static_cast<unsigned long long>(plan.scratchMax), static_cast<unsigned long long>(plan.expired),
                 static_cast<unsigned long long>(plan.changed),
                 static_cast<unsigned long long>(plan.looks ? plan.lookAgeUsSum / plan.looks / 1000 : 0),
-                static_cast<unsigned long long>(plan.lookAgeUsMax / 1000));
+                static_cast<unsigned long long>(plan.lookAgeUsMax / 1000),
+                static_cast<unsigned long long>(plan.relaunched), static_cast<unsigned long long>(plan.gaveUp));
         }
         if (runFirst)
             TB_LOG_BASIC("TortoiseBots: BOTPERF runFirst runTurns=%u runLateAvgMs=%u runLateMaxMs=%u runUnserved=%u "

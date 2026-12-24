@@ -68,6 +68,7 @@
 #include "../../../../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include "TravelJump.h" // R7 travel-jump counters (repaths, idle jumps)
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
+#include "playerbot/policy/travel/MoveLegPolicy.h"
 #include "playerbot/SlowTurnNote.h"
 #include "../../../../runtime/ThinkPool.h"
 #include "../../../../runtime/GraphCacheLock.h"
@@ -942,6 +943,7 @@ namespace
         Sync,      // plan in this turn, as before
         Pending,   // a pool plan is out: the bot waits in place this turn
         Installed, // a finished pool plan is in out
+        Missed,    // inside AsyncMovePlanStep only: the pool plan is of no use; ask again or plan in this turn
     };
 
     // A finished plan may be up to kMaxReadyAgeUs old. What its route needs of the bot and can have changed since:
@@ -985,7 +987,24 @@ namespace
             return AsyncPlanStep::Sync;
         ap::Stats& stats = ap::TheStats();
 
-        if (lastMove.asyncPlan)
+        // AiPlayerbot.AsyncMovePlanRelaunch: a missed plan goes back to the pool (the launch below) this many times in
+        // a row; only then, or with the setting at 0, does this turn plan the move itself.
+        uint32 misses = 0;
+        auto missed = [&lastMove, &stats, &misses]() -> bool
+        {
+            misses = lastMove.asyncPlan->misses;
+            lastMove.asyncPlan.reset(); // a job still running finishes on its own; nobody reads it
+            uint32 const relaunchMax = ap::RelaunchMax().load(std::memory_order_relaxed);
+            if (ap::MayRelaunch(relaunchMax, misses))
+            {
+                ++misses;
+                return true;
+            }
+            if (relaunchMax)
+                stats.gaveUp.fetch_add(1, std::memory_order_relaxed);
+            return false;
+        };
+        auto look = [&]() -> AsyncPlanStep
         {
             AsyncMovePlanSlot& slot = *lastMove.asyncPlan;
             uint64 const nowUs = TortoiseBots::GraphCache::NowUs();
@@ -999,8 +1018,7 @@ namespace
             if (verdict != ap::InstallVerdict::Install)
             {
                 stats.stale.fetch_add(1, std::memory_order_relaxed);
-                lastMove.asyncPlan.reset(); // a job still running finishes on its own; nobody reads it
-                return AsyncPlanStep::Sync;
+                return AsyncPlanStep::Missed;
             }
 
             bool const ready = slot.future.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
@@ -1008,8 +1026,7 @@ namespace
             if (poll == ap::PollVerdict::TimedOut || poll == ap::PollVerdict::Expired)
             {
                 (poll == ap::PollVerdict::TimedOut ? stats.timeout : stats.expired).fetch_add(1, std::memory_order_relaxed);
-                lastMove.asyncPlan.reset();
-                return AsyncPlanStep::Sync;
+                return AsyncPlanStep::Missed;
             }
             if (poll == ap::PollVerdict::Pending)
             {
@@ -1032,8 +1049,7 @@ namespace
             if (!AsyncPlanStillFits(bot, TravelPlanSnapshot::Wanted(bot), slot, result.path))
             {
                 stats.changed.fetch_add(1, std::memory_order_relaxed);
-                lastMove.asyncPlan.reset();
-                return AsyncPlanStep::Sync;
+                return AsyncPlanStep::Missed;
             }
             uint32 const waitTurns = slot.waitTurns;
             lastMove.asyncPlan.reset();
@@ -1047,6 +1063,14 @@ namespace
             ap::RaiseMax(stats.scratchMax, result.scratchPaths);
             ap::RaiseMax(stats.runUsMax, result.runUs);
             return AsyncPlanStep::Installed;
+        };
+        if (lastMove.asyncPlan)
+        {
+            AsyncPlanStep const step = look();
+            if (step != AsyncPlanStep::Missed)
+                return step;
+            if (!missed())
+                return AsyncPlanStep::Sync;
         }
 
         TortoiseBots::ThinkPool& pool = TortoiseBots::ThinkPool::Instance();
@@ -1089,6 +1113,9 @@ namespace
         slot->launchedUs = TortoiseBots::GraphCache::NowUs();
         slot->alive = snap.isAlive;
         slot->homeBind = snap.homeBind;
+        slot->misses = misses;
+        if (misses)
+            stats.relaunched.fetch_add(1, std::memory_order_relaxed);
         lastMove.asyncPlan = std::move(slot);
         stats.launched.fetch_add(1, std::memory_order_relaxed);
         return AsyncPlanStep::Pending;
@@ -1613,6 +1640,7 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
     {
         static uint16_t profSlot = 0;
         ai::turnprof::SectionScope profSection(profSlot, "route by navmesh");
+        ai::moveleg::Scope legBudget; // AiPlayerbot.MoveLegBudgetMs: may stop after a leg, with the part found
         std::vector<WorldPosition> path = startPosition.GetPathTo(endPosition, bot); //Navemesh pathfinding only.
 
         outMovePath.addPath(path);
@@ -2785,7 +2813,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     // action as done, so the bot plans again next turn.
     if (movePath.empty() && TravelNodeMap::LastRouteFail() == "deadline" && ai::turndeadline::Over())
     {
-        ai::turndeadline::SetMoveAbort();
+        ai::turndeadline::SetMoveSearchAbort();
         ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Move);
         return false;
     }

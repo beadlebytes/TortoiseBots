@@ -24,6 +24,10 @@
 #include "../runtime/DecisionCapture.h"
 #include "../runtime/HostPerf.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
+#include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
+#include "../ai/playerbot/policy/travel/RouteReachPolicy.h"
+#include "../ai/playerbot/policy/travel/RouteCheckKeys.h"
+#include "../runtime/AsyncMovePlanPolicy.h"
 #include "../runtime/LockWaitStats.h"
 #include "../runtime/SafeSpotStats.h"
 #include "../runtime/SpellEpochStats.h"
@@ -147,6 +151,21 @@ static void ReloadTurnCapKeys()
     if (deadlineMs != ai::turndeadline::DeadlineMs().exchange(deadlineMs))
         TB_LOG_BASIC("TortoiseBots: pool bot turn deadline (AiPlayerbot.BotTurnDeadlineMs): %u ms%s", deadlineMs,
             deadlineMs && !HostPerf::On() ? " (its BOTPERF turnDeadline line needs AiPlayerbot.BotPerfHost 1)" : "");
+    // The turn caps of "cap the longest bot turn": each 0 = off, as before.
+    uint32 const graceMs = ReadLiveConfUint("BotTurnGraceMs", "AiPlayerbot.BotTurnGraceMs");
+    if (graceMs != ai::turndeadline::GraceMs().exchange(graceMs))
+        TB_LOG_BASIC("TortoiseBots: limit of a bot's grace turn (AiPlayerbot.BotTurnGraceMs): %u ms%s", graceMs,
+            graceMs && !deadlineMs ? " (no effect while AiPlayerbot.BotTurnDeadlineMs is 0)" : "");
+    uint32 const reachKeep = ReadLiveConfUint("RouteReachKeep", "AiPlayerbot.RouteReachKeep") ? 1 : 0;
+    if (reachKeep != ai::routereach::Keep().exchange(reachKeep))
+        TB_LOG_BASIC("TortoiseBots: keep the reachable nodes of a failed route search (AiPlayerbot.RouteReachKeep): %u", reachKeep);
+    uint32 const relaunch = ReadLiveConfUint("AsyncMovePlanRelaunch", "AiPlayerbot.AsyncMovePlanRelaunch");
+    if (relaunch != ai::asyncplan::RelaunchMax().exchange(relaunch))
+        TB_LOG_BASIC("TortoiseBots: new tries of a move plan that came back unusable (AiPlayerbot.AsyncMovePlanRelaunch): %u", relaunch);
+    uint32 const legMs = ReadLiveConfUint("MoveLegBudgetMs", "AiPlayerbot.MoveLegBudgetMs");
+    if (legMs != ai::moveleg::BudgetMs().exchange(legMs))
+        TB_LOG_BASIC("TortoiseBots: time limit of a short move's legs (AiPlayerbot.MoveLegBudgetMs): %u ms", legMs);
+    ai::ReloadTravelRouteCheckKeys();
 }
 
 void BotHostAdapter::OnAfterConfigLoad(bool reload)

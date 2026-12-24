@@ -4,7 +4,9 @@
 // the deadline; true once passed inside a scope; aborts count once per site per
 // turn; the grace turn comes after 3 back-to-back aborts and any clean turn
 // resets the streak; no follow-up after an abort or an overrun; TurnScope ends
-// the turn on Finish or on scope exit; GraceScope sets and restores the grace flag.
+// the turn on Finish or on scope exit; GraceScope sets and restores the grace flag;
+// a grace turn has its own limit (BotTurnGraceMs) and a move search that runs out of it
+// sets the target aside instead of asking for it again.
 //
 // Build and run:
 //   cl /std:c++17 /W4 /EHsc tools/test_turn_deadline.cpp   (or g++ -std=c++17 -Wall -Wextra)
@@ -208,8 +210,64 @@ static void TestGraceScope()
     CHECK(!GraceNow());
 }
 
+static void TestGraceLimit()
+{
+    CHECK(GraceMs().load() == 0);                       // off until the adapter reads the key
+    CHECK(StopAtUs(1000, 20, 30, true) == 21000);       // capped: the deadline
+    CHECK(StopAtUs(1000, 20, 30, false) == 31000);      // grace: its own limit
+    CHECK(StopAtUs(1000, 20, 0, false) == 0);           // 0 = a grace turn has no limit, as before
+    CHECK(StopAtUs(1000, 0, 30, false) == 0);           // no deadline, so no turn is limited
+    CHECK(StopAtUs(1000, 0, 30, true) == 0);
+
+    // A capped turn that ran out: the same target is tried again.
+    {
+        TurnScope turn(1);                              // long past
+        CHECK(!GraceRanOut());
+        SetMoveSearchAbort();
+        CHECK(TakeMoveAbortKind() == MoveAbort::Retry);
+    }
+    // A grace turn with no limit, or with time left, never sets a target aside.
+    {
+        GraceScope grace(true);
+        TurnScope turn(0);
+        CHECK(!GraceRanOut());
+        SetMoveSearchAbort();
+        CHECK(TakeMoveAbortKind() == MoveAbort::Retry);
+    }
+    {
+        GraceScope grace(true);
+        TurnScope turn(NowUs() + 60000000);
+        CHECK(!GraceRanOut());
+    }
+    // A grace turn that ran out: set aside, once.
+    {
+        GraceScope grace(true);
+        TurnScope turn(1);
+        CHECK(GraceRanOut());
+        SetMoveSearchAbort();
+        CHECK(TakeMoveAbortKind() == MoveAbort::SetAside);
+        CHECK(TakeMoveAbortKind() == MoveAbort::None);
+        SetMoveAbort();                                 // a plan still on the pool is always tried again
+        CHECK(TakeMoveAbortKind() == MoveAbort::Retry);
+        SetMoveSearchAbort();
+        CHECK(TakeMoveAbort());                         // the plain take sees both kinds
+        CHECK(!TakeMoveAbort());
+    }
+    CHECK(!GraceRanOut());
+
+    TakeLine(20);
+    CHECK(TakeLine(20).find(" graceMs=0 graceRanOut=0 setAside=0") != std::string::npos); // printed also when 0
+    GraceMs().store(30);
+    TheStats().graceRanOut.fetch_add(2);
+    NoteSetAside();
+    CHECK(TakeLine(20).find(" graceMs=30 graceRanOut=2 setAside=1") != std::string::npos);
+    CHECK(TakeLine(20).find(" graceMs=30 graceRanOut=0 setAside=0") != std::string::npos);
+    GraceMs().store(0);
+}
+
 int main()
 {
+    TestGraceLimit();
     TestGraceScope();
     TestTurnScope();
     TestStopScoring();

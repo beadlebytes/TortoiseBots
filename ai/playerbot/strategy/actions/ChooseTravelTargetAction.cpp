@@ -23,6 +23,7 @@
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
+#include "playerbot/policy/travel/RouteCheckKeys.h"
 #include "playerbot/policy/rpg/WorkIdlePolicy.h"
 #include "playerbot/policy/rpg/RpgMixerPolicy.h"
 #include "../../policy/gear/VendorTripPolicy.h"
@@ -1911,79 +1912,90 @@ static bool RouteLegIsSurvivable(Player* bot, WorldPosition const& from, WorldPo
 // the think A/B (2026-12-16). 2 = the same, and every kRouteCheckShadowEvery-th check also runs the
 // full route's verdict and logs a ROUTECHECK line when the two disagree (wow review of e27a52e92: a
 // destination whose end walks all fail used to be judged on the straight line the bot then walks,
-// and nodes-only judges a node route it will not take). Read once, at the first check, like
-// TravelLinkFloor (FindConfigEntries, then mangosd.conf), not as a PlayerbotAIConfig member; a change
-// needs a restart.
-static int TravelRouteCheckMode()
+// and nodes-only judges a node route it will not take). Read at the first world tick and again after
+// .reload config (ReloadTravelRouteCheckKeys below; FindConfigEntries, then mangosd.conf), not as a PlayerbotAIConfig member.
+static int ReadTravelRouteCheckMode()
 {
-    static int const mode = []()
-    {
-        std::string value;
-        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckNodesOnly"))
-            if (entry.first == "AiPlayerbot.TravelRouteCheckNodesOnly")
-                value = entry.second;
-        if (value.empty())
-            value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckNodesOnly", "0");
-        int const read = value.empty() ? 0 : std::atoi(value.c_str());
-        return read < 0 ? 0 : read > 2 ? 2 : read;
-    }();
-    return mode;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckNodesOnly"))
+        if (entry.first == "AiPlayerbot.TravelRouteCheckNodesOnly")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckNodesOnly", "0");
+    int const read = value.empty() ? 0 : std::atoi(value.c_str());
+    return read < 0 ? 0 : read > 2 ? 2 : read;
 }
 // AiPlayerbot.TravelRouteCheckStartWalk (default 0): 1 = the nodes-only check (above, 1 or 2) passes
 // over a start node the bot cannot walk to, as the full route does (getNodeRoute's checkStartWalk).
 // Without it, 7 of the 31 stricter ROUTECHECK verdicts of 2026-12-17 judged a route through a start
-// node the bot would never take. Read once like the switch above; no effect when that one is 0.
-static bool TravelRouteCheckStartWalk()
+// node the bot would never take. Read like the switch above; no effect when that one is 0.
+static bool ReadTravelRouteCheckStartWalk()
 {
-    static bool const on = []()
-    {
-        std::string value;
-        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckStartWalk"))
-            if (entry.first == "AiPlayerbot.TravelRouteCheckStartWalk")
-                value = entry.second;
-        if (value.empty())
-            value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckStartWalk", "0");
-        return !value.empty() && std::atoi(value.c_str()) > 0;
-    }();
-    return on;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckStartWalk"))
+        if (entry.first == "AiPlayerbot.TravelRouteCheckStartWalk")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckStartWalk", "0");
+    return !value.empty() && std::atoi(value.c_str()) > 0;
 }
 // AiPlayerbot.TravelRouteCheckStartWalkBudget (default 0 = no limit): with the start walk on, the most
 // start walks one route check asks (getNodeRoute's startWalkBudget). Think A/B 3 (2026-12-17): 38% of
 // the walks failed, and a call whose walks all failed paid for up to five walks and node searches
-// (route nodes only max 164 ms). Read once like the switches above.
-static uint32 TravelRouteCheckStartWalkBudget()
+// (route nodes only max 164 ms). Read like the switches above.
+static uint32 ReadTravelRouteCheckStartWalkBudget()
 {
-    static uint32 const budget = []()
-    {
-        std::string value;
-        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckStartWalkBudget"))
-            if (entry.first == "AiPlayerbot.TravelRouteCheckStartWalkBudget")
-                value = entry.second;
-        if (value.empty())
-            value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckStartWalkBudget", "0");
-        int const read = value.empty() ? 0 : std::atoi(value.c_str());
-        return read < 0 ? 0u : read > 5 ? 5u : (uint32)read;
-    }();
-    return budget;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckStartWalkBudget"))
+        if (entry.first == "AiPlayerbot.TravelRouteCheckStartWalkBudget")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckStartWalkBudget", "0");
+    int const read = value.empty() ? 0 : std::atoi(value.c_str());
+    return read < 0 ? 0u : read > 5 ? 5u : (uint32)read;
 }
 // AiPlayerbot.TravelRouteCheckFarNoRoute (default 0): 1 = the nodes-only check (TravelRouteCheckNodesOnly
 // 1 or 2) refuses a same-map target over kFarNoRouteYd when the node route is empty, instead of judging
 // the straight line. Over 3,000 yd the move plan asks the nodes first and, with no route, an 8-leg
 // direct try: think A/B 3 (2026-12-17) had 338 such tries on one side (7.6 s, max 106 ms) and none
-// reached the target. Read once like the switches above; no effect when NodesOnly is 0.
-static bool TravelRouteCheckFarNoRoute()
+// reached the target. Read like the switches above; no effect when NodesOnly is 0.
+static bool ReadTravelRouteCheckFarNoRoute()
 {
-    static bool const on = []()
-    {
-        std::string value;
-        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckFarNoRoute"))
-            if (entry.first == "AiPlayerbot.TravelRouteCheckFarNoRoute")
-                value = entry.second;
-        if (value.empty())
-            value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckFarNoRoute", "0");
-        return !value.empty() && std::atoi(value.c_str()) > 0;
-    }();
-    return on;
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelRouteCheckFarNoRoute"))
+        if (entry.first == "AiPlayerbot.TravelRouteCheckFarNoRoute")
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.TravelRouteCheckFarNoRoute", "0");
+    return !value.empty() && std::atoi(value.c_str()) > 0;
+}
+
+// The four keys as the checks see them. The world thread writes them (ReloadTravelRouteCheckKeys), bot turns
+// on any thread read them. 0 until the first world tick, which comes before the first bot turn.
+static std::atomic<int> s_routeCheckMode{ 0 };                // T4: atomics only
+static std::atomic<bool> s_routeCheckStartWalk{ false };      // T4: atomics only
+static std::atomic<uint32> s_routeCheckStartWalkBudget{ 0 };  // T4: atomics only
+static std::atomic<bool> s_routeCheckFarNoRoute{ false };     // T4: atomics only
+
+static int TravelRouteCheckMode() { return s_routeCheckMode.load(std::memory_order_relaxed); }
+static bool TravelRouteCheckStartWalk() { return s_routeCheckStartWalk.load(std::memory_order_relaxed); }
+static uint32 TravelRouteCheckStartWalkBudget() { return s_routeCheckStartWalkBudget.load(std::memory_order_relaxed); }
+static bool TravelRouteCheckFarNoRoute() { return s_routeCheckFarNoRoute.load(std::memory_order_relaxed); }
+
+void ai::ReloadTravelRouteCheckKeys()
+{
+    int const mode = ReadTravelRouteCheckMode();
+    bool const startWalk = ReadTravelRouteCheckStartWalk();
+    uint32 const budget = ReadTravelRouteCheckStartWalkBudget();
+    bool const farNoRoute = ReadTravelRouteCheckFarNoRoute();
+    // Every exchange runs: a chain of || would skip the rest after the first change.
+    bool changed = s_routeCheckMode.exchange(mode) != mode;
+    changed |= s_routeCheckStartWalk.exchange(startWalk) != startWalk;
+    changed |= s_routeCheckStartWalkBudget.exchange(budget) != budget;
+    changed |= s_routeCheckFarNoRoute.exchange(farNoRoute) != farNoRoute;
+    if (changed)
+        TB_LOG_BASIC("TortoiseBots: route check keys (AiPlayerbot.TravelRouteCheck*): NodesOnly=%d StartWalk=%d "
+            "StartWalkBudget=%u FarNoRoute=%d", mode, startWalk ? 1 : 0, budget, farNoRoute ? 1 : 0);
 }
 constexpr float kFarNoRouteYd = 3000.0f;         // the move plan's far band (getFullPathPlan)
 constexpr uint32 kRouteCheckShadowEvery = 20;  // mode 2: one check in 20 also runs the full route
@@ -2296,11 +2308,20 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
     uint32 const routeAbortsBefore = ai::turndeadline::RouteAbortsSoFar();
     bool const ok = RouteIsSurvivableUncached(bot, start, position, blocker, avoidTowns);
     // C1: a check the turn deadline cut short says nothing about the route: not kept.
-    if (ai::turndeadline::RouteAbortsSoFar() != routeAbortsBefore)
+    // Unless it was a grace turn that ran out (AiPlayerbot.BotTurnGraceMs): the longer turn did not finish it either,
+    // so the target counts as "no route" for as long as any failed check does, and the next turn moves on.
+    bool const cutShort = ai::turndeadline::RouteAbortsSoFar() != routeAbortsBefore;
+    bool const setAside = cutShort && ai::turndeadline::GraceRanOut();
+    if (cutShort && !setAside)
         return ok;
     // W2b (coder 2's review): a turn that went without a navmesh tile judged on short paths; not kept for 300 s.
-    if (TortoiseBots::T5::TurnSkippedTile())
+    if (!setAside && TortoiseBots::T5::TurnSkippedTile())
         return ok;
+    if (setAside)
+    {
+        blocker = "no route (turn limit)";
+        ai::turndeadline::NoteSetAside();
+    }
     std::lock_guard<std::mutex> lock(cacheMutex);
     if (cache.size() > 50000)
     {
@@ -2309,8 +2330,9 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
         if (cache.size() > 50000)
             cache.clear();
     }
-    cache[key.str()] = { ok, ok ? std::string() : blocker, now + 300 };
-    return ok;
+    bool const keptOk = ok && !setAside;
+    cache[key.str()] = { keptOk, keptOk ? std::string() : blocker, now + 300 };
+    return keptOk;
 }
 
 bool ChooseTravelTargetAction::SetBestTarget(Player* requester, TravelTarget* target, PartitionedTravelList& partitionedList, bool onlyActive)

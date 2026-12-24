@@ -120,10 +120,10 @@ class StartWalkTest(unittest.TestCase):
         self.assertIn(gate, START_WALK)
 
     def test_switch_read_at_use_site_default_off(self):
-        reader = body(strip_comments(CHOOSE), "static bool TravelRouteCheckStartWalk()")
+        reader = body(strip_comments(CHOOSE), "static bool ReadTravelRouteCheckStartWalk()")
         self.assertIn('FindConfigEntries("TravelRouteCheckStartWalk")', reader)
         self.assertIn('sConfig.GetStringDefault("%s", "0")' % START_KEY, reader)
-        self.assertIn("static bool const on", reader)
+        self.assertNotIn("static bool const", reader)  # read again on .reload config
         self.assertNotIn("TravelRouteCheckStartWalk", CONFIG_H)
         check = body(strip_comments(CHOOSE), "static bool RouteIsSurvivableUncached(")
         self.assertIn("sTravelNodeMap.getNodeRoute(start, *position, bot, TravelRouteCheckStartWalk(), &walkStats,\n"
@@ -176,7 +176,7 @@ class StartWalkBudgetTest(unittest.TestCase):
         self.assertIn("++startWalkStats->passedAt[walkNr < 5 ? walkNr : 4];", NODE_ROUTE)
 
     def test_switch_read_at_use_site_default_off(self):
-        reader = body(strip_comments(CHOOSE), "static uint32 TravelRouteCheckStartWalkBudget()")
+        reader = body(strip_comments(CHOOSE), "static uint32 ReadTravelRouteCheckStartWalkBudget()")
         self.assertIn('FindConfigEntries("TravelRouteCheckStartWalkBudget")', reader)
         self.assertIn('sConfig.GetStringDefault("%s", "0")' % BUDGET_KEY, reader)
         self.assertIn("read > 5 ? 5u", reader)
@@ -214,10 +214,10 @@ class FarNoRouteTest(unittest.TestCase):
         self.assertLess(self.CHECK.index("if (mode == 0)"), self.CHECK.index("bool const farNoRoute"))
 
     def test_switch_read_at_use_site_default_off(self):
-        reader = body(strip_comments(CHOOSE), "static bool TravelRouteCheckFarNoRoute()")
+        reader = body(strip_comments(CHOOSE), "static bool ReadTravelRouteCheckFarNoRoute()")
         self.assertIn('FindConfigEntries("TravelRouteCheckFarNoRoute")', reader)
         self.assertIn('sConfig.GetStringDefault("%s", "0")' % FAR_KEY, reader)
-        self.assertIn("static bool const on", reader)
+        self.assertNotIn("static bool const", reader)  # read again on .reload config
         self.assertNotIn("TravelRouteCheckFarNoRoute", CONFIG_H)
 
     def test_counted(self):
@@ -300,10 +300,10 @@ class SwitchTest(unittest.TestCase):
         self.assertNotIn("looserNow), differNow - looserNow)", on)
 
     def test_switch_read_at_use_site_default_off(self):
-        reader = body(strip_comments(CHOOSE), "static int TravelRouteCheckMode()")
+        reader = body(strip_comments(CHOOSE), "static int ReadTravelRouteCheckMode()")
         self.assertIn('FindConfigEntries("TravelRouteCheckNodesOnly")', reader)
         self.assertIn('sConfig.GetStringDefault("%s", "0")' % KEY, reader)
-        self.assertIn("static int const mode", reader)
+        self.assertNotIn("static int const", reader)  # read again on .reload config
         self.assertIn("read > 2 ? 2", reader)
         self.assertNotIn("TravelRouteCheckNodesOnly", CONFIG_H)
 

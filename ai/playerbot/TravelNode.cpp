@@ -43,6 +43,7 @@
 #include "Timer.h"
 #include "runtime/T5Audit.h"
 #include "runtime/GraphCacheLock.h"
+#include "playerbot/policy/travel/RouteReachPolicy.h"
 #include <chrono>
 
 namespace
@@ -2465,8 +2466,24 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
     // What a link refuses a bot for is the same wherever the search comes from, with two
     // exceptions: a flight the bot cannot pay with the gold left on the way it came, and a node
     // with no known way to the goal's map. Only a search that met neither has got to the same
-    // nodes as a search for any other goal would.
-    uint32 goalDependentRefusals = 0;
+    // nodes as a search for any other goal would. With AiPlayerbot.RouteReachKeep the nodes behind
+    // such refusals are kept, and a search that runs out finishes the list from them (RouteReachPolicy.h).
+    uint32 priceRefusals = 0, mapRefusals = 0;
+    bool const finishReach = reached && ai::routereach::Keep().load(std::memory_order_relaxed);
+    std::vector<TravelNode*> refusedNodes;
+
+    // No short cut through a dungeon. A route between two points outside may not step onto
+    // a dungeon map that neither end is on: the walk test's bot went Goldshire to Stormwind
+    // City by the Stormwind Vault door (2026-12-14). Not counted as a goal-dependent refusal:
+    // for one start node it is the same for every goal outside a dungeon, and the caller
+    // does not use the known-reach skip for a goal inside one.
+    auto const cutsThroughDungeon = [start, goal](TravelNode* from, TravelNode* to) -> bool
+    {
+        if (to->GetMapId() == from->GetMapId() || to->GetMapId() == goal->GetMapId() || to->GetMapId() == start->GetMapId())
+            return false;
+        MapEntry const* toMap = to->getPosition()->getMapEntry();
+        return toMap && toMap->IsDungeon();
+    };
 
     while (!open.empty())
     {
@@ -2507,21 +2524,11 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
         {
             TravelNode* linkNode = link.first;
 
-            // No short cut through a dungeon. A route between two points outside may not step onto
-            // a dungeon map that neither end is on: the walk test's bot went Goldshire to Stormwind
-            // City by the Stormwind Vault door (2026-12-14). Not counted as a goal-dependent refusal:
-            // for one start node it is the same for every goal outside a dungeon, and the caller
-            // does not use the known-reach skip for a goal inside one.
-            if (linkNode->GetMapId() != currentNode->dataNode->GetMapId() && linkNode->GetMapId() != goal->GetMapId() &&
-                linkNode->GetMapId() != start->GetMapId())
+            if (cutsThroughDungeon(currentNode->dataNode, linkNode))
             {
-                MapEntry const* linkMap = linkNode->getPosition()->getMapEntry();
-                if (linkMap && linkMap->IsDungeon())
-                {
-                    static uint16_t profDungeonSlot = 0;
-                    ai::turnprof::SectionScope profCount(profDungeonSlot, "count node search dungeon link refused");
-                    continue;
-                }
+                static uint16_t profDungeonSlot = 0;
+                ai::turnprof::SectionScope profCount(profDungeonSlot, "count node search dungeon link refused");
+                continue;
             }
 
             float linkCost = link.second->getCost(costContext, currentNode->currentGold);
@@ -2531,7 +2538,11 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
                 if (isPlayer && link.second->getPathType() == TravelNodePathType::flightPath &&
                     !(snap ? snap->taxiCheater : bot->IsTaxiCheater()) &&
                     link.second->getPrice() > currentNode->currentGold)
-                    ++goalDependentRefusals;
+                {
+                    ++priceRefusals;
+                    if (finishReach && link.second->getCost(costContext, UINT32_MAX) > 0)
+                        refusedNodes.push_back(linkNode);
+                }
                 continue;
             }
 
@@ -2553,7 +2564,9 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
 
             if (distance == FLT_MAX)
             {
-                ++goalDependentRefusals;
+                ++mapRefusals;
+                if (finishReach)
+                    refusedNodes.push_back(linkNode);
                 continue;
             }
 
@@ -2583,7 +2596,11 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
     if (reached)
     {
         static uint16_t profKeptSlots[2] = { 0, 0 };
-        bool const sameForAnyGoal = goalDependentRefusals == 0;
+        MapEntry const* goalMap = goal->getPosition()->getMapEntry();
+        ai::routereach::Outcome const outcome = ai::routereach::Judge(priceRefusals, mapRefusals,
+            goalMap && goalMap->IsDungeon());
+        ai::routereach::NoteOutcome(outcome);
+        bool const sameForAnyGoal = outcome == ai::routereach::Outcome::SameForAnyGoal;
         ai::turnprof::SectionScope profCount(profKeptSlots[sameForAnyGoal ? 1 : 0],
             sameForAnyGoal ? "count node search reach kept" : "count node search reach not kept");
         if (sameForAnyGoal)
@@ -2591,6 +2608,25 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
             for (auto const& stub : m_stubs)
                 if (std::find(portNodes.begin(), portNodes.end(), stub.first) == portNodes.end())
                     reached->insert(stub.first);
+        }
+        else if (finishReach && ai::routereach::MayFinish(outcome))
+        {
+            static uint16_t profFinishSlot = 0;
+            ai::turnprof::SectionScope profFinish(profFinishSlot, "node search finish reach");
+            auto const finishStart = std::chrono::steady_clock::now();
+            // Only what this search expanded: a node refused for its map has a stub too, but was not walked from.
+            for (auto const& stub : m_stubs)
+                if (stub.second.close && std::find(portNodes.begin(), portNodes.end(), stub.first) == portNodes.end())
+                    reached->insert(stub.first);
+            ai::routereach::Flood(*reached, std::move(refusedNodes), [&](TravelNode* node, auto&& visit)
+            {
+                TortoiseBots::GraphCache::Breathe(); // no graph iterator is live here
+                for (auto const& link : *node->GetLinks())
+                    if (!cutsThroughDungeon(node, link.first) && link.second->getCost(costContext, UINT32_MAX) > 0)
+                        visit(link.first);
+            });
+            ai::routereach::NoteFinished(static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - finishStart).count()));
         }
     }
     sLog.outDetail("TortoiseBots: Travel route unreachable from '%s' to '%s': open list exhausted",
@@ -2833,7 +2869,10 @@ TravelNodeRoute TravelNodeMap::getNodeRoute(WorldPosition startPos, WorldPositio
             {
                 auto const known = knownReach.find(startNode);
                 if (known != knownReach.end() && !known->second.count(endNode))
+                {
+                    ai::routereach::NoteSkipped();
                     continue;
+                }
             }
 
             // C1 (BotTurnDeadlineMs): the pool bot's turn deadline passed inside a yield scope. Not a route
@@ -3083,7 +3122,8 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
     // of link, the search refuses those this bot cannot use). The same start node is asked again
     // for each end node below, so what such a search got to is kept for this one call, and an end
     // node that is not in it is not searched for. Same bot, same moment: nothing it depends on
-    // changes in between. Kept only when the set is the same for any goal (see the search).
+    // changes in between. Kept only when the set is the same for any goal, or with
+    // AiPlayerbot.RouteReachKeep finished until it holds for any goal (see the search).
     std::unordered_map<TravelNode*, std::unordered_set<TravelNode*>> knownReach;
 
     profStretch.Next(profWalkSlot, "route start walk");
@@ -3115,6 +3155,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                 {
                     static uint16_t profSkipSlot = 0;
                     ai::turnprof::SectionScope profCount(profSkipSlot, "count node search skipped known unreachable");
+                    ai::routereach::NoteSkipped();
                     ++noRouteCombos;
                     continue;
                 }

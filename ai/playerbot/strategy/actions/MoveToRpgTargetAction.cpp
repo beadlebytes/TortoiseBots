@@ -204,8 +204,12 @@ bool MoveToRpgTargetAction::Execute(Event& event)
     }
 
     // C1: stopped at the deadline, not failed: keep the rpg target, plan again next turn.
-    if (!couldMove && ai::turndeadline::TakeMoveAbort())
+    // Out of the longer grace turn too (AiPlayerbot.BotTurnGraceMs): the target is dropped below like one with no way to it.
+    ai::turndeadline::MoveAbort const moveAbort = couldMove ? ai::turndeadline::MoveAbort::None : ai::turndeadline::TakeMoveAbortKind();
+    if (moveAbort == ai::turndeadline::MoveAbort::Retry)
         return true;
+    if (moveAbort == ai::turndeadline::MoveAbort::SetAside)
+        ai::turndeadline::NoteSetAside();
 
     if (!couldMove && movePos.distance(bot) > INTERACTION_DISTANCE)
     {

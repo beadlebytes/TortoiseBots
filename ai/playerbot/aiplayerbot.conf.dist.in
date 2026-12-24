@@ -4513,9 +4513,27 @@ AiPlayerbot.TargetWorldTickMs = 100
 # next turn. Not a failure (no unstuck, park, no-path mark or fail count). After 3 stopped turns in a row the next runs
 # without a deadline. A turn that stopped or ran past N ms gets no follow-up step that tick. With BotPerfHost 1 the 30 s
 # report adds "BOTPERF turnDeadline ms= cappedTurns= abortedTurns= deadlineAborts=<route>/<pick>/<move>
-# deadlineGraceTurns= overrunTurns= overrunNoFollowUp=". Default 20 (R158: world ticks of 200 ms or more 12 -> 1).
+# deadlineGraceTurns= overrunTurns= overrunNoFollowUp= rpgStops= graceMs= graceRanOut= setAside=". Default 20 (R158: world ticks of 200 ms or more 12 -> 1).
 # 0 - off
 # AiPlayerbot.BotTurnDeadlineMs = 20
+
+# Limit of that turn without a deadline (ms; read at startup and on .reload config). N > 0: it stops after N ms too, and
+# the target whose route search was cut short is set aside for 5 minutes as "no route", so the same search does not start
+# over. Counted as graceRanOut= and setAside= on the turnDeadline line. No effect when BotTurnDeadlineMs is 0.
+# 0 - no limit (Default)
+# AiPlayerbot.BotTurnGraceMs = 0
+
+# Time limit for the navmesh legs of a bot's short move (ms; read at startup and on .reload config). N > 0: the walk
+# always finishes its first leg, then stops once N ms are used, and the bot walks the part found and plans on from there.
+# Checks that only ask "can this be reached" are not limited. With BotPerfHost 1 "BOTPERF moveLegs" gives walks=,
+# legMaxMs= (the longest single leg, which the limit can not cut), legsMax=, walkMaxMs= and stoppedEarly=, also at 0.
+# 0 - no limit (Default)
+# AiPlayerbot.MoveLegBudgetMs = 0
+
+# See conf/tortoise_bots.conf.dist for these two (read at startup and on .reload config). 0 - off (Default)
+# AiPlayerbot.RouteReachKeep = 0
+# AiPlayerbot.AsyncMovePlanRelaunch = 0
+
 # AiPlayerbot.ParallelInstanceThreads = 4
 
 # Crash dumps (T4.2's stop rule: a crash must be readable). 1: at startup the server gets a crash handler that writes

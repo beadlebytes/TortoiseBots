@@ -11,6 +11,7 @@
 #include "../../runtime/PlayerbotAIStorage.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
+#include "playerbot/policy/travel/MoveLegPolicy.h"
 #include "playerbot/EliteAvoidEarly.h"
 #include "../../runtime/TravelHostileTown.h"
 #include "playerbot/MmapGate.h"
@@ -2262,7 +2263,10 @@ std::vector<WorldPosition> WorldPosition::getPathFromPath(const std::vector<Worl
         fullPath.insert(fullPath.end(), std::next(subPath.begin(), 1), subPath.end());
 
         //Are we there yet?
-        if (isPathTo(subPath))
+        bool const arrived = isPathTo(subPath);
+
+        // Or the short move's time is used up (AiPlayerbot.MoveLegBudgetMs): return the part found.
+        if (ai::moveleg::Scope::LegDone(arrived) || arrived)
             break;
 
         //Continue pathfinding.

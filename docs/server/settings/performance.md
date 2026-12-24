@@ -32,6 +32,9 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.ValueRefreshAtInterval`](#aiplayerbotvaluerefreshatinterval) | `0` | Refreshes cached AI sensory values at full intervals to reduce CPU usage. |
 | [`AiPlayerbot.TravelPickBudgetUs`](#aiplayerbottravelpickbudgetus) | `4000` | Microsecond budget limit per bot visit for travel destination calculations. |
 | [`AiPlayerbot.BotTurnDeadlineMs`](#aiplayerbotbotturndeadlinems) | `20` | Milliseconds a pool bot's turn may spend on travel picks, routes and moves before it stops and goes on next turn. |
+| [`AiPlayerbot.BotTurnGraceMs`](#aiplayerbotbotturngracems) | `0` | Milliseconds limit of the turn a bot gets without that deadline after 3 stopped turns. |
+| [`AiPlayerbot.MoveLegBudgetMs`](#aiplayerbotmovelegbudgetms) | `0` | Milliseconds a bot's short move may spend on navmesh legs after its first leg. |
+| [`AiPlayerbot.RouteReachKeep`](#aiplayerbotroutereachkeep) | `0` | A failed route search keeps its list of reachable nodes, so hopeless end nodes are not searched again. |
 | [`AiPlayerbot.AsyncTravelPartitions`](#aiplayerbotasynctravelpartitions) | `0` | Enables asynchronous partitioning of world travel destination lookups. |
 | [`AiPlayerbot.ThinkThreads`](#aiplayerbotthinkthreads) | `0` | Worker threads for bot think work off the world tick (travel destination searches first). |
 | [`AiPlayerbot.TravelRouteCheckNodesOnly`](#aiplayerbottravelroutechecknodesonly) | `0` | The travel pick's route-safety check plans only the node route, without navmesh walks. |
@@ -39,6 +42,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick builds its rpg trigger list once per pick, not once per candidate. |
 | [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
 | [`AiPlayerbot.AsyncMovePlan`](#aiplayerbotasyncmoveplan) | `0` | A travel move's long plan runs on the think pool; the bot waits in place for it. |
+| [`AiPlayerbot.AsyncMovePlanRelaunch`](#aiplayerbotasyncmoveplanrelaunch) | `0` | How many times in a row an unusable pool plan is asked of the pool again. |
 | [`AiPlayerbot.GenerateItemCaches`](#aiplayerbotgenerateitemcaches) | `1` | Builds equipment and item candidate database tables on first boot. |
 | [`AiPlayerbot.GenerateTravelNodes`](#aiplayerbotgeneratetravelnodes) | `1` | Builds the bot travel graph once on startup when the travel tables are empty. |
 | [`AiPlayerbot.LogInGroupOnly`](#aiplayerbotlogingrouponly) | `1` | Restricts detailed per-action logging output to bots currently in groups. |
@@ -255,9 +259,52 @@ Applies to random-pool bots only, not a party bot under a real player. When a tu
 
 After 3 stopped turns in a row, the next turn runs without a deadline, so a bot with a long route still gets through. A turn that stopped or ran past the deadline gets no follow-up step that tick.
 
-With `AiPlayerbot.BotPerfHost = 1`, the 30 s report adds a `BOTPERF turnDeadline` line (`cappedTurns=`, `abortedTurns=`, `deadlineAborts=<route>/<pick>/<move>`, `deadlineGraceTurns=`, `overrunTurns=`, `overrunNoFollowUp=`, `rpgStops=`). `rpgStops=` counts the rpg target lists that `AiPlayerbot.RpgTargetYield = 1` cut short because the turn was past `BotTurnDeadlineMs`; it is not an abort, and it prints 0 with the setting off.
+With `AiPlayerbot.BotPerfHost = 1`, the 30 s report adds a `BOTPERF turnDeadline` line (`cappedTurns=`, `abortedTurns=`, `deadlineAborts=<route>/<pick>/<move>`, `deadlineGraceTurns=`, `overrunTurns=`, `overrunNoFollowUp=`, `rpgStops=`, `graceMs=`, `graceRanOut=`, `setAside=`). `graceMs=` is the live `AiPlayerbot.BotTurnGraceMs`; `graceRanOut=` and `setAside=` stay 0 while it is 0. The line is not printed when `BotTurnDeadlineMs` is `0`. `rpgStops=` counts the rpg target lists that `AiPlayerbot.RpgTargetYield = 1` cut short because the turn was past `BotTurnDeadlineMs`; it is not an abort, and it prints 0 with the setting off.
 
 The 20 ms default comes from the R158 A-B test: world ticks of 200 ms or more fell from 12 to 1 and the worst went from 286 to 201 ms, with no deadline reason in any failure.
+
+</details>
+
+### `AiPlayerbot.BotTurnGraceMs`
+Limits the turn a pool bot gets without a deadline after 3 stopped turns in a row (see `AiPlayerbot.BotTurnDeadlineMs`).
+**Default:** `0` (no limit) · **Values:** milliseconds, `0` off · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+With `0` that turn runs as long as its searches take. With a limit, its travel pick, route search and moves stop when the limit has passed. Set it above `BotTurnDeadlineMs`, or the turn gets no more time than the ones before it. No effect when `BotTurnDeadlineMs` is `0`.
+
+The target whose search was cut short is not tried again at once, or the same long search would start over every few turns. A candidate in the travel pick is judged `no route (turn limit)` for 5 minutes. A travel target the bot already had is dropped and blocked for 5 minutes, and `bot_events.csv` gets a `TravelTargetSetAside` row with its purpose and distance. An rpg target is dropped like one with no way to it, and a ghost on its corpse run goes on to the spirit healer check. A target whose search only started late in such a turn is set aside too.
+
+On the `BOTPERF turnDeadline` line, `graceRanOut=` counts these turns that hit their limit (they are not in `abortedTurns=`, but the searches they stopped are in `deadlineAborts=`), and `setAside=` counts the targets set aside.
+
+</details>
+
+### `AiPlayerbot.MoveLegBudgetMs`
+Limits the time a bot's short move may spend asking the navmesh for legs.
+**Default:** `0` (no limit) · **Values:** milliseconds, `0` off · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+A short move asks the navmesh for its path leg by leg, up to 40 legs, all in one turn. With a limit the walk always finishes its first leg. After that it stops once the time is used up, and the bot walks the part found and plans on from there. Checks that only ask whether a place can be reached are not limited, because a part found would read as "no".
+
+With `AiPlayerbot.BotPerfHost = 1`, the 30 s report has a `BOTPERF moveLegs` line, also when the limit is `0`: `budgetMs=`, `walks=` (short moves that asked for legs), `legMaxMs=` (the longest single leg, which the limit cannot cut), `legsMax=` (most legs in one walk), `walkMaxMs=` (longest walk) and `stoppedEarly=` (walks the limit ended). All counts are 0 when no bot made a short move.
+
+</details>
+
+### `AiPlayerbot.RouteReachKeep`
+A route search that finds no way keeps its list of the nodes it could reach, so the same plan does not search for end nodes outside it. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+A route plan tries up to 5 end nodes from up to 5 start nodes. A search that finds no way has been to every node the bot can get to from that start node, and an end node that is not among them needs no search. That list was dropped when the search had refused a flight the bot could not pay, or a node with no known way to the goal's map, because another goal could have got past those. A bot with little money then ran all 25 searches in one turn.
+
+With `1` the list is finished instead: from each node refused for one of those two reasons it goes on over every link the bot can use, as if any flight were paid for and any map were fine. The list then holds at least every node the bot could get to, so an end node outside it can be skipped. One inside it still gets its own search, so no route is lost. When the goal is inside a dungeon the list is dropped as before.
+
+With `AiPlayerbot.BotPerfHost = 1`, the 30 s report has a `BOTPERF routeReach` line, also with `0`. It counts the searches that found no way by why their list could or could not be kept: `sameForAny=` (kept, as always), `price=`, `noWayToMap=`, `priceAndMap=` (dropped with `0`, finished with `1`) and `dungeonGoal=` (always dropped). `keep=` is the live setting, `finished=` the lists finished, `finishMaxMs=` the longest time that took, and `pairsSkipped=` the searches saved, including those saved by lists that were always kept. All counts are 0 when no search failed.
 
 </details>
 
@@ -291,7 +338,7 @@ Each `BOTPERF` window adds a `BOTTHINK` line while the pool runs: `launched`, `r
 
 ### `AiPlayerbot.TravelRouteCheckNodesOnly`
 Makes the travel pick's route-safety check plan only the travel-node route, without asking the navmesh for walks. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
-**Default:** `0` (off) · **Values:** `0` off, `1` on, `2` on with a shadow sample · **Restart:** needed
+**Default:** `0` (off) · **Values:** `0` off, `1` on, `2` on with a shadow sample · **Restart:** not needed (`.reload config`; verdicts already cached stay up to 5 minutes)
 
 <details>
 <summary>How it works in detail</summary>
@@ -306,7 +353,7 @@ With `2` the check works as with `1`, and one check in 20 also runs the old full
 
 ### `AiPlayerbot.TravelRouteCheckStartWalk`
 Makes the nodes-only route-safety check (`TravelRouteCheckNodesOnly` 1 or 2) pass over a start node the bot cannot walk to, as the full route planner does. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
-**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config`)
 
 <details>
 <summary>How it works in detail</summary>
@@ -317,7 +364,7 @@ The full planner takes a joined start and end node pair only when the bot can wa
 
 ### `AiPlayerbot.TravelRouteCheckStartWalkBudget`
 Caps how many start walks one nodes-only route-safety check asks (`TravelRouteCheckStartWalk` on). Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
-**Default:** `0` (no limit) · **Values:** `0` to `5` · **Restart:** needed
+**Default:** `0` (no limit) · **Values:** `0` to `5` · **Restart:** not needed (`.reload config`)
 
 <details>
 <summary>How it works in detail</summary>
@@ -328,7 +375,7 @@ In the think A/B of 2026-12-17 the start walk was asked 5,202 times over 3,500 c
 
 ### `AiPlayerbot.TravelRouteCheckFarNoRoute`
 Makes the nodes-only route-safety check (`TravelRouteCheckNodesOnly` 1 or 2) refuse a target on the same map more than 3,000 yd away when no node route reaches it. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
-**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config`)
 
 <details>
 <summary>How it works in detail</summary>
@@ -433,7 +480,20 @@ A finished plan is dropped, and the move plans in the turn the old way, when:
 - the plan is done but the bot came back to it more than 60 s after the launch (`expired`);
 - the bot died, revived, or got on a transport, flight or taxi since, or the route uses a hearthstone or class teleport the bot can't use any more, or its home changed (`changed`).
 
-The pool's travel graph reads and writes go through the graph cache lock (paths a worker makes go to its own scratch). Every BOTTHINK window a `BOTTHINK movePlan` line gives `launched`, `installed`, `pendingTurns` (turns a bot stood waiting), `stale`, `refused` (pool queue full), `timeout`, `broken`, `waitTurnsMax`, `runMaxUs`, `scratchPaths`, `scratchMax`, `expired`, `changed`, and `lookAgeAvgMs` / `lookAgeMaxMs`: the time from a launch to the bot's first look at the plan on its next travel move, whatever came of it. A bot's turns run late when the server is busy, so this age is mostly that wait, not the planning. `BOTPROF` shows the launch as `route plan pool launch` and a used plan as `route plan installed from pool`.
+The pool's travel graph reads and writes go through the graph cache lock (paths a worker makes go to its own scratch). Every BOTTHINK window a `BOTTHINK movePlan` line gives `launched`, `installed`, `pendingTurns` (turns a bot stood waiting), `stale`, `refused` (pool queue full), `timeout`, `broken`, `waitTurnsMax`, `runMaxUs`, `scratchPaths`, `scratchMax`, `expired`, `changed`, `relaunched` and `gaveUp` (see `AiPlayerbot.AsyncMovePlanRelaunch`), and `lookAgeAvgMs` / `lookAgeMaxMs`: the time from a launch to the bot's first look at the plan on its next travel move, whatever came of it. A bot's turns run late when the server is busy, so this age is mostly that wait, not the planning. `BOTPROF` shows the launch as `route plan pool launch` and a used plan as `route plan installed from pool`.
+
+</details>
+
+### `AiPlayerbot.AsyncMovePlanRelaunch`
+How many times in a row a pool plan that came back unusable is asked of the pool again before the bot's turn plans the move itself. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` · **Values:** number of tries, `0` off · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+With `0`, a plan that is `stale`, `timeout`, `expired` or `changed` (see `AiPlayerbot.AsyncMovePlan`) is dropped and the move is planned in the turn, which is the long turn the pool was meant to avoid. With `n`, the same turn hands a new plan to the pool instead, up to `n` times in a row. After that the turn plans the move itself. A full pool queue (`refused`) and a stopped pool (`broken`) are not tried again.
+
+On the `BOTTHINK movePlan` line, `relaunched` counts the new tries (also in `launched`) and `gaveUp` the moves planned in the turn after the last try. Both print 0 with the setting at `0`.
 
 </details>
 

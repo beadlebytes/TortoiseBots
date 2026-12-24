@@ -97,6 +97,18 @@ int main()
     Check(t2.expired == 0 && t2.changed == 0 && t2.looks == 0 && t2.lookAgeUsSum == 0 && t2.lookAgeUsMax == 0,
         "stats: the new counters reset too");
 
+    // AsyncMovePlanRelaunch: 0 = the turn plans it at the first miss; N = N new tries in a row, then the turn does.
+    Check(RelaunchMax().load() == 0, "relaunch: off by default");
+    Check(!MayRelaunch(0, 0), "relaunch: 0 = never");
+    Check(MayRelaunch(2, 0) && MayRelaunch(2, 1), "relaunch: two tries with 2");
+    Check(!MayRelaunch(2, 2) && !MayRelaunch(2, 3), "relaunch: stops at the limit");
+    TheStats().relaunched.fetch_add(2);
+    TheStats().gaveUp.fetch_add(1);
+    StatsTaken const t3 = TakeStats();
+    Check(t3.relaunched == 2 && t3.gaveUp == 1, "relaunch: counted");
+    StatsTaken const t4 = TakeStats();
+    Check(t4.relaunched == 0 && t4.gaveUp == 0, "relaunch: counters reset after take");
+
     std::printf("ASYNC_MOVE_PLAN checks=%d failed=%d\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

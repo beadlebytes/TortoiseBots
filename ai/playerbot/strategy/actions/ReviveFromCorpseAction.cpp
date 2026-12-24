@@ -704,8 +704,13 @@ bool FindCorpseAction::Execute(Event& event)
                     false, false, false, false, "move_revive");
             }
             // C1: stopped at the deadline, not failed (no ghost-stall tally): plan again next turn.
-            if (!moved && ai::turndeadline::TakeMoveAbort())
+            // Out of the longer grace turn too (AiPlayerbot.BotTurnGraceMs): a failed walk, so the spirit healer
+            // fallback below takes over instead of the same search again.
+            ai::turndeadline::MoveAbort const moveAbort = moved ? ai::turndeadline::MoveAbort::None : ai::turndeadline::TakeMoveAbortKind();
+            if (moveAbort == ai::turndeadline::MoveAbort::Retry)
                 return true;
+            if (moveAbort == ai::turndeadline::MoveAbort::SetAside)
+                ai::turndeadline::NoteSetAside();
             int32 movegenAfter = bot->GetMotionMaster() ? (int32)bot->GetMotionMaster()->GetCurrentMovementGeneratorType() : -1;
             bool started = bot->IsMoving() || (bot->GetMotionMaster() && !bot->GetMotionMaster()->empty() && movegenAfter != (int32)IDLE_MOTION_TYPE);
             float ghostDistAfter = WorldPosition(bot).distance(moveToPos);

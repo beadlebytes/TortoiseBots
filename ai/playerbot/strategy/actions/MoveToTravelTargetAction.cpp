@@ -1420,8 +1420,12 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         canMove = MoveTo(mapId, x, y, z, false, false, false, false, "move_travel");
     }
     // C1: stopped at the deadline, not failed: no fail budget, no rescue; plan again next turn.
-    if (!canMove && ai::turndeadline::TakeMoveAbort())
+    ai::turndeadline::MoveAbort const moveAbort = canMove ? ai::turndeadline::MoveAbort::None : ai::turndeadline::TakeMoveAbortKind();
+    if (moveAbort == ai::turndeadline::MoveAbort::Retry)
         return true;
+    // AiPlayerbot.BotTurnGraceMs: even the longer grace turn did not finish the search. Asking again would only
+    // repeat it, so the target counts as unreachable and takes the ordinary drop and park below at once.
+    bool const setAside = moveAbort == ai::turndeadline::MoveAbort::SetAside;
 
     // A move that reports success while the bot does not displace (a spline
     // launched into geometry, a collapsed shortcut) fills the failure budget
@@ -1445,6 +1449,13 @@ bool MoveToTravelTargetAction::Execute(Event& event)
     if (!canMove || noProgress)
     {
         target->IncRetry(true);
+        if (setAside)
+        {
+            while (!target->IsMaxRetry(true))
+                target->IncRetry(true);
+            ai::turndeadline::NoteSetAside();
+            sPlayerbotAIConfig.logEvent(ai, "TravelTargetSetAside", purpose, std::to_string((int32)botLocation.distance(location)));
+        }
 
         // One line per travel target rather than per attempt: a wedged bot
         // re-enters this action every tick, and IncRetry steps by 2, so the
@@ -1556,7 +1567,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
 
         // A step toward the target (or a hop back onto the mesh) replaces the
         // drop. The odd count keeps the first-failure row from repeating.
-        if (!canMove && TryStepTowardTarget(location))
+        if (!canMove && !setAside && TryStepTowardTarget(location))
         {
             target->SetRetry(true, 1);
             return true;
@@ -1576,12 +1587,12 @@ bool MoveToTravelTargetAction::Execute(Event& event)
         // dropping + parking (owner request): unwatched, same map, random
         // masterless pool bot, once per 30 min. A refused or failed rescue
         // falls through to the ordinary drop below.
-        if (TryRescueServiceTrip(target, purpose))
+        if (!setAside && TryRescueServiceTrip(target, purpose))
             return true;
 
         // Any other stuck trip of a masterless pool bot teleports to
         // its destination instead of dropping (AiPlayerbot.StuckTravelTeleport).
-        if (TryRescueStuckTravel(target, purpose))
+        if (!setAside && TryRescueStuckTravel(target, purpose))
             return true;
 
         if (target->IsMaxRetry(true))

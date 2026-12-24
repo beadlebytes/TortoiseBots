@@ -65,6 +65,8 @@ namespace turndeadline
         std::atomic<uint32_t> overrunTurns{ 0 };       // pool turns that ended past the deadline
         std::atomic<uint32_t> overrunNoFollowUp{ 0 };  // follow-ups / due-at-once refused after an abort or overrun
         std::atomic<uint32_t> rpgStops{ 0 };           // rpg target lists cut short (RpgTargetYield)
+        std::atomic<uint32_t> graceRanOut{ 0 };        // grace turns that hit their own limit (BotTurnGraceMs)
+        std::atomic<uint32_t> setAside{ 0 };           // targets set aside as "no route" by such a turn
     };
 
     inline Stats& TheStats()
@@ -104,24 +106,59 @@ namespace turndeadline
         return ms;
     }
 
+    // The limit of a grace turn (AiPlayerbot.BotTurnGraceMs), set with DeadlineMs().
+    // 0 = a grace turn has no limit.
+    inline std::atomic<uint32_t>& GraceMs()
+    {
+        static std::atomic<uint32_t> ms{ 0 }; // T4: locked (an atomic)
+        return ms;
+    }
+
+    // Pure: when this turn's searches must stop (0 = never). A capped turn stops at the
+    // deadline, a grace turn at its own limit.
+    inline uint64_t StopAtUs(uint64_t startUs, uint32_t deadlineMs, uint32_t graceMs, bool capped)
+    {
+        uint32_t const ms = !deadlineMs ? 0 : capped ? deadlineMs : graceMs;
+        return ms ? startUs + static_cast<uint64_t>(ms) * 1000 : 0;
+    }
+
+    // This is a grace turn and its limit has passed: the search it cut short already had a
+    // full grace turn, so its target is set aside instead of being tried again.
+    inline bool GraceRanOut()
+    {
+        TurnState const& state = Local();
+        return state.grace && state.deadlineUs != 0 && NowUs() >= state.deadlineUs;
+    }
+
+    inline void NoteSetAside() { TheStats().setAside.fetch_add(1, std::memory_order_relaxed); }
+
     // MoveTo2 returned false because the route search hit the deadline (not a
     // move failure). The caller takes it (test-and-clear) and reports the action
     // as done, so no fail tally, unstuck or no-path logic runs.
-    inline bool& MoveAbortFlag()
+    // SetAside: the search ran out of a grace turn. The caller drops the target instead.
+    enum class MoveAbort : uint8_t { None = 0, Retry = 1, SetAside = 2 };
+
+    inline MoveAbort& MoveAbortFlag()
     {
-        static thread_local bool flag = false;
+        static thread_local MoveAbort flag = MoveAbort::None;
         return flag;
     }
 
-    inline void SetMoveAbort() { MoveAbortFlag() = true; }
+    // A plan still being made on the think pool: always try again.
+    inline void SetMoveAbort() { MoveAbortFlag() = MoveAbort::Retry; }
 
-    inline bool TakeMoveAbort()
+    // The route search was cut short by the turn's limit.
+    inline void SetMoveSearchAbort() { MoveAbortFlag() = GraceRanOut() ? MoveAbort::SetAside : MoveAbort::Retry; }
+
+    inline MoveAbort TakeMoveAbortKind()
     {
-        bool& flag = MoveAbortFlag();
-        bool const was = flag;
-        flag = false;
+        MoveAbort& flag = MoveAbortFlag();
+        MoveAbort const was = flag;
+        flag = MoveAbort::None;
         return was;
     }
+
+    inline bool TakeMoveAbort() { return TakeMoveAbortKind() != MoveAbort::None; }
 
     inline void Begin(uint64_t deadlineUs)
     {
@@ -228,9 +265,9 @@ namespace turndeadline
     inline std::string TakeLine(uint32_t deadlineMs)
     {
         Stats& s = TheStats();
-        char buf[256];
+        char buf[384];
         std::snprintf(buf, sizeof(buf),
-            "turnDeadline ms=%u cappedTurns=%u abortedTurns=%u deadlineAborts=%u/%u/%u deadlineGraceTurns=%u overrunTurns=%u overrunNoFollowUp=%u rpgStops=%u",
+            "turnDeadline ms=%u cappedTurns=%u abortedTurns=%u deadlineAborts=%u/%u/%u deadlineGraceTurns=%u overrunTurns=%u overrunNoFollowUp=%u rpgStops=%u graceMs=%u graceRanOut=%u setAside=%u",
             deadlineMs,
             s.cappedTurns.exchange(0, std::memory_order_relaxed),
             s.abortedTurns.exchange(0, std::memory_order_relaxed),
@@ -240,7 +277,10 @@ namespace turndeadline
             s.graceTurns.exchange(0, std::memory_order_relaxed),
             s.overrunTurns.exchange(0, std::memory_order_relaxed),
             s.overrunNoFollowUp.exchange(0, std::memory_order_relaxed),
-            s.rpgStops.exchange(0, std::memory_order_relaxed));
+            s.rpgStops.exchange(0, std::memory_order_relaxed),
+            GraceMs().load(std::memory_order_relaxed),
+            s.graceRanOut.exchange(0, std::memory_order_relaxed),
+            s.setAside.exchange(0, std::memory_order_relaxed));
         return buf;
     }
 }
