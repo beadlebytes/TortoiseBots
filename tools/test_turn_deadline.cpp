@@ -123,6 +123,23 @@ static void TestTakeLineResets()
     CHECK(TheStats().overrunNoFollowUp.load() == 0);
 }
 
+// RpgTargetYield: past the deadline the scoring stops with one scored target and goes on with none.
+static void TestStopScoring()
+{
+    Begin(1); // long past
+    CHECK(StopScoring(true, 1));
+    CHECK(!StopScoring(true, 0));
+    CHECK(!StopScoring(false, 1));
+    CHECK(!InYieldScope()); // open for the check only
+    CHECK(!End().aborted);  // not an abort
+    Begin(NowUs() + 60000000);
+    CHECK(!StopScoring(true, 1)); // in time
+    End();
+    CHECK(!StopScoring(true, 1)); // a turn without a deadline
+    TheStats().rpgStops = 3;
+    CHECK(TakeLine(20).find("rpgStops=3") != std::string::npos);
+}
+
 static void TestMoveAbortFlag()
 {
     CHECK(!TakeMoveAbort());
@@ -195,6 +212,7 @@ int main()
 {
     TestGraceScope();
     TestTurnScope();
+    TestStopScoring();
     TestMoveAbortFlag();
     TestOffWhenUnset();
     TestOverOnlyInScope();

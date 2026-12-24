@@ -15,6 +15,7 @@
 #include "../../../runtime/HireLifecycle.h"
 #include "../../../runtime/policy/hire/HireQuestPolicy.h"
 #include "playerbot/TurnProfile.h"
+#include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include <iomanip>
 #include <atomic>
 #include <cstdlib>
@@ -76,6 +77,21 @@ static int RpgRelevanceCacheMode()
         return read < 0 ? 0 : read > 2 ? 2 : read;
     }();
     return mode;
+}
+// AiPlayerbot.RpgTargetYield: 1 = GetTargets stops scoring once the turn is past BotTurnDeadlineMs and a target has a score.
+static bool RpgTargetYieldOn()
+{
+    static bool const on = []()
+    {
+        std::string value;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("RpgTargetYield"))
+            if (entry.first == "AiPlayerbot.RpgTargetYield")
+                value = entry.second;
+        if (value.empty())
+            value = sConfig.GetStringDefault("AiPlayerbot.RpgTargetYield", "0");
+        return std::atoi(value.c_str()) != 0;
+    }();
+    return on;
 }
 constexpr uint32 kRpgCacheShadowEvery = 20;   // mode 2: one target in 20 also runs the old path
 constexpr uint32 kRpgCacheSummaryEvery = 50;  // mode 2: an RPGCACHE summary line every 50 samples
@@ -174,9 +190,21 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
     std::vector<RpgRelevanceNode> relevanceNodes;
     bool relevanceNodesBuilt = false;
 
+    bool const yields = RpgTargetYieldOn();
+    uint32 scored = 0;    // targets Execute can choose from
+    bool stopped = false; // only the travel target is still scored
+
     for (auto& guid : targetList)
     {
         GuidPosition guidP(guid, bot->GetMapId(), bot->GetInstanceId());
+
+        if (!stopped && ai::turndeadline::StopScoring(yields, scored))
+        {
+            stopped = true;
+            ai::turndeadline::TheStats().rpgStops.fetch_add(1, std::memory_order_relaxed);
+        }
+        if (stopped && (!travelTarget->GetEntry() || (uint32)std::abs(travelTarget->GetEntry()) != guidP.GetEntry()))
+            continue;
 
         if (!guidP)
             SkipRpgTarget("not found on map/instance.");
@@ -367,6 +395,8 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
             }
 
             targets[guidP] = newRelevance;
+            if (newRelevance > 0.0f)
+                ++scored;
         }
 
         checked++;

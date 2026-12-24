@@ -288,6 +288,7 @@ private:
     NearStay::MarkFacts NearStayFacts(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai) const;
     bool TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers, uint32_t nowMs);
     FarPark::Always FarAlwaysAwake(uint32_t guidLow) const;
+    float FarParkFromYd(uint32_t guidLow, uint32_t nowMs) const;
     FarPark::Awake FarAwakeReason(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers); // log only
     FarPark::Woken CountFarWoken(); // log only
     bool WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32_t nowMs);

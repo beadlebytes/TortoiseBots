@@ -441,7 +441,7 @@ int main()
     stays.Set(30, busy);
     stays.NoteNothingHere(30, 0, 5.0f, 5.0f);
     CHECKF(stays.Find(30, got) && !got.HadNothing(0, 5.0f, 5.0f) && !stays.SkipCooldown(30, 1000), "switched off");
-    busy.keepBusy = true;
+    busy.keepBusy = 1;
     stays.Set(30, busy);
     stays.NoteNothingHere(30, 0, 5.0f, 5.0f);
     CHECKF(stays.Find(30, got) && got.HadNothing(0, 5.0f, 5.0f) && !got.HadNothing(0, 50.0f, 5.0f), "remembered");
@@ -455,6 +455,68 @@ int main()
     stays.Set(30, busy);
     CHECKF(stays.Find(30, got) && !got.HadNothing(0, 5.0f, 5.0f), "the next stay starts afresh");
     stays.Take(30, got);
+
+    // LivingNearStayKeepBusy 2: a spot without a path is given up at once, with 1 the second time.
+    for (int keep = 1; keep <= 2; ++keep)
+    {
+        N::Mark mark;
+        mark.keepBusy = keep;
+        mark.spots = std::make_shared<std::vector<N::Spot> const>(std::vector<N::Spot>{{1, 11, "banker"}, {2, 12, "mailbox"}});
+        stays.Set(40, mark);
+        N::Spot spot;
+        CHECKF(stays.TakeSpot(40, 0, spot) && spot.id == 1, "keep %d", keep);
+        stays.SpotNoPath(40, 1);
+        CHECKF(stays.TakeSpot(40, 0, spot) && spot.id == (keep == 2 ? 2u : 1u), "keep %d: got %u", keep, spot.id);
+        // A failed spot is free for another bot.
+        stays.SpotNoPath(40, spot.id);
+        CHECKF(stays.Find(40, got) && !got.spot.id, "keep %d: released", keep);
+        stays.Take(40, got);
+    }
+
+    // The director's word to step in is taken once, and goes with the stay.
+    CHECKF(!stays.TakeStepIn(41), "nobody");
+    stays.StepIn(41);
+    CHECKF(!stays.TakeStepIn(41), "no stay");
+    stays.Set(41, busy);
+    stays.Set(42, busy);
+    stays.StepIn(41);
+    stays.StepIn(41);
+    CHECKF(!stays.TakeStepIn(42) && stays.TakeStepIn(41) && !stays.TakeStepIn(41), "once, for its own");
+    stays.StepIn(41);
+    stays.Set(41, busy);
+    CHECKF(!stays.TakeStepIn(41), "a new stay");
+    stays.StepIn(41);
+    stays.Take(41, got);
+    stays.StepIn(42);
+    CHECKF(!stays.TakeStepIn(41) && stays.TakeStepIn(42), "gone with the stay");
+    stays.Take(42, got);
+
+    // When it may.
+    N::StepInFacts idle;
+    idle.keepBusy = 2;
+    idle.idleMs = N::kStepInMs;
+    CHECKF(N::MayStepIn(idle), "idle 20 s without a goal");
+    auto const may = [&idle](auto change) { N::StepInFacts f = idle; change(f); return N::MayStepIn(f); };
+    CHECKF(!may([](auto& f) { f.keepBusy = 1; }) && !may([](auto& f) { f.keepBusy = 0; }), "round 2 behaviour");
+    CHECKF(!may([](auto& f) { f.idleMs = N::kStepInMs - 1; }), "too soon");
+    CHECKF(!may([](auto& f) { f.moving = true; }) && !may([](auto& f) { f.combat = true; }) &&
+        !may([](auto& f) { f.alive = false; }) && !may([](auto& f) { f.trading = true; }) &&
+        !may([](auto& f) { f.atSpot = true; }), "it is doing something");
+    CHECKF(!may([](auto& f) { f.phase = N::GoalPhase::Travel; }) && !may([](auto& f) { f.phase = N::GoalPhase::Work; }) &&
+        !may([](auto& f) { f.phase = N::GoalPhase::Other; }), "it has a goal");
+    CHECKF(may([](auto& f) { f.phase = N::GoalPhase::Other; f.cooldown = true; }), "a goal that is over");
+
+    // Where to look: at an NPC itself, in front of a mailbox and on the bot's side of it.
+    float lookX = 0.0f, lookY = 0.0f;
+    N::Spot const box{1, 1, "mailbox", 0, 100.0f, 50.0f, 0.0f, 0.0f}, banker{2, 1, "banker", 0, 100.0f, 50.0f, 0.0f, 0.0f};
+    N::LookAt(banker, 105.0f, 50.0f, lookX, lookY);
+    CHECKF(lookX == 100.0f && lookY == 50.0f, "npc");
+    N::LookAt(box, 105.0f, 50.0f, lookX, lookY);
+    CHECKF(std::fabs(lookX - 101.5f) < 0.01f && lookY == 50.0f, "mailbox %.2f", lookX);
+    N::LookAt(box, 100.0f, 46.0f, lookX, lookY);
+    CHECKF(lookX == 100.0f && std::fabs(lookY - 48.5f) < 0.01f, "from the south %.2f", lookY);
+    N::LookAt(box, 101.0f, 50.0f, lookX, lookY);
+    CHECKF(lookX == 100.0f, "inside it");
 
     std::printf(g_fail ? "test_near_stay_policy: FAILED %d\n" : "test_near_stay_policy: passed\n", g_fail);
     return g_fail ? 1 : 0;

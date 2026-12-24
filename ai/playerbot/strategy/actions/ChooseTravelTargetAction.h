@@ -35,6 +35,9 @@ namespace ai
     // LivingNearStay: how a bot's last search went ("picked", "empty", "failed"), for the end line of its stay.
     void NoteNearStaySearch(Player* bot, std::string const& purpose, char const* how);
 
+    // LivingNearStayKeepBusy 2: the director saw this bot stand idle in a city (NearStay::MayStepIn). On the bot's own turn.
+    void NearStayStepIn(PlayerbotAI* ai, Player* bot);
+
     // Decide-once flight plan (#426): evaluates fly-or-walk for a freshly
     // set travel target and stores the verdict on manual values. Defined in
     // MoveToTravelTargetAction.cpp (owns the boarding helper); called from

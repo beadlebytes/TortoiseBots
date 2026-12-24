@@ -3144,6 +3144,13 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                 ++noRouteCombos;
                 continue;
             }
+            {
+                // Freed here and not at the end of the turn of the loop: the set may hold thousands of nodes, and the
+                // profile then shows what that costs.
+                static uint16_t profReachSlot = 0;
+                ai::turnprof::SectionScope profReach(profReachSlot, "route start walk free reach");
+                reachedNodes = std::unordered_set<TravelNode*>();
+            }
 
             if (endPath.empty())
             {
@@ -3265,9 +3272,15 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
 
             //Check if the bot can actually walk to this start position.
             std::uint64_t const startWalkStartUs = ai::slowturn::NowUs(); // the slow turn line's split
-            newStartPath = startPath;
-
-            bool hasPath = (startNodePosition.cropPathTo(newStartPath, maxStartDistance));
+            bool hasPath = false;
+            {
+                // "route start walk" was up to 224 ms a turn (round 2): its parts by name; what is left in it is the
+                // loop over the node pairs itself.
+                static uint16_t profStartCropSlot = 0;
+                ai::turnprof::SectionScope profStartCrop(profStartCropSlot, "route start walk crop");
+                newStartPath = startPath;
+                hasPath = startNodePosition.cropPathTo(newStartPath, maxStartDistance);
+            }
 
             // Turn profile: how the walk to the first node is found (empty scopes, only the call
             // counts mean anything). Taken from the direct path costs nothing; asked of the
@@ -3324,6 +3337,8 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
 
             if (!hasPath)
             {
+                static uint16_t profStartWaterSlot = 0;
+                ai::turnprof::SectionScope profStartWater(profStartWaterSlot, "route start walk water");
                 if (!startPosSurface)
                     startPosSurface = toWaterSurface(startPos);
                 WorldPosition surfaceStart = startPosSurface->position;

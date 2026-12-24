@@ -110,6 +110,12 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.RpgRelevanceCache = 0
 
+# Stop scoring rpg targets when the turn is out of time (0 = off, 1 = on). Up to 50 targets are scored in one turn; with 1
+# the bot chooses among those it has scored once the turn is past AiPlayerbot.BotTurnDeadlineMs. The first target with a
+# score is always waited for, and its travel target is always scored. Log: "rpgStops=" on the BOTPERF turnDeadline line.
+# Read once; restart to change. aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.RpgTargetYield = 0
+
 # Long move plans read a snapshot of the bot (0 = off, 1 = on, 2 = on with a shadow
 # sample: one plan in 20 is also made the old way twice and a PLANSNAP line is logged
 # when the paths differ, plus a summary every 25 whose differ should match oldSelfDiffer).
@@ -229,8 +235,9 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingNearStayYd = 250
 # Keep a near stay busy (default 0; needs LivingNearStay 1). 1: a bot on a stay does not go back to a place that had
 # nothing for it, waits out no cooldown between two goals (at most one in 10 s is skipped), and walks straight on to its
-# city spot instead of wandering off when that spot lies outside the capital's zone. Read again about every 10 s; a stay
-# keeps the value it began with. Log: "skips=" and "empties=" on "near stay end".
+# city spot instead of wandering off when that spot lies outside the capital's zone. 2: as 1, and in a capital a bot that
+# has stood still for 20 s without a goal goes to a city spot, and mailboxes work as spots. Read again about every 10 s; a
+# stay keeps the value it began with. Log: "skips=" and "empties=" on "near stay end"; "NearStayStepIn" in bot_events.csv.
 # AiPlayerbot.LivingNearStayKeepBusy = 0
 # Height limit near a player (default 0 = off, else 1-5000 yards). A bot sent to a player gets no goal and no landing spot
 # further above or below the player than this, and has not arrived while it stands further off in height. Keeps bots off the
@@ -238,6 +245,19 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # every 10 s. Log: "dz=" on "flash wake".
 # AiPlayerbot.LivingNearMaxHeight = 0
 # No landing among mobs too strong (default 0 = off, else 1-60 levels). A parked bot woken for a player does not land where
-# the usual level of the mobs that attack its side within 60 yards is this many or more above its own. Works without
-# LivingNearStay. Read again about every 10 s. Log: "director mob levels" once.
+# the usual level of the mobs that attack its side within LivingNearDangerYd is this many or more above its own. Works
+# without LivingNearStay. Read again about every 10 s. Log: "director mob levels" once.
 # AiPlayerbot.LivingNearDangerLevels = 0
+# How far around a landing spot those mobs count, in yards (default 0 = 60; try 100). Fewer than 3 mobs are no danger. Read
+# once after a server start; restart to change. Log: "yd=" on "director mob levels".
+# AiPlayerbot.LivingNearDangerYd = 0
+# Remember how the landings at each spot went (default 0 = off). 1: a spot where 3 of the last 10 bots died within 2 minutes
+# of landing or did not get to the player is left out for 60 minutes and then tried again; one more failure closes it again.
+# A spot with a middle walk of more than 120 s is used only when no other fits. When every spot is closed, the one with the
+# fewest failures is used. In memory only. Read again about every 10 s; back to 0 forgets it all.
+# Log: "near spot closed" and "near spot open again".
+# AiPlayerbot.LivingNearSpotRecord = 0
+# How long a bot sent to a player may be on its way, in seconds (default 0 = 20 minutes, else 1-3600; try 300). With a limit,
+# a bot that did not get there may be parked (LivingFarLod) once no player is within LivingHiddenYd, not 600 yd. Read again
+# about every 10 s. Log: "director trip expired", "failedWalk=" on "test anchor minute".
+# AiPlayerbot.LivingNearTripSec = 0

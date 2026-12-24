@@ -64,6 +64,7 @@ namespace turndeadline
         std::atomic<uint32_t> graceTurns{ 0 };         // pool turns run without a deadline after kGraceAfter aborts
         std::atomic<uint32_t> overrunTurns{ 0 };       // pool turns that ended past the deadline
         std::atomic<uint32_t> overrunNoFollowUp{ 0 };  // follow-ups / due-at-once refused after an abort or overrun
+        std::atomic<uint32_t> rpgStops{ 0 };           // rpg target lists cut short (RpgTargetYield)
     };
 
     inline Stats& TheStats()
@@ -157,6 +158,17 @@ namespace turndeadline
     // True inside a YieldScope on this thread (a travel move: AsyncMovePlan launches only there).
     inline bool InYieldScope() { return Local().yieldDepth != 0; }
 
+    // AiPlayerbot.RpgTargetYield: may the scoring of a list stop here? Past the deadline and with something to choose from.
+    // Not an abort: the turn ends with a choice, so no streak. The scope is open for the check only: what a score asks for
+    // is never cut short.
+    inline bool StopScoring(bool on, uint32_t scored)
+    {
+        if (!on || !scored)
+            return false;
+        YieldScope scope;
+        return Over();
+    }
+
     // One bot turn: Begin on construction when it has a deadline (deadlineUs != 0), End on
     // destruction if Finish() was not called (an exception leaves no deadline armed on the thread).
     class TurnScope
@@ -218,7 +230,7 @@ namespace turndeadline
         Stats& s = TheStats();
         char buf[256];
         std::snprintf(buf, sizeof(buf),
-            "turnDeadline ms=%u cappedTurns=%u abortedTurns=%u deadlineAborts=%u/%u/%u deadlineGraceTurns=%u overrunTurns=%u overrunNoFollowUp=%u",
+            "turnDeadline ms=%u cappedTurns=%u abortedTurns=%u deadlineAborts=%u/%u/%u deadlineGraceTurns=%u overrunTurns=%u overrunNoFollowUp=%u rpgStops=%u",
             deadlineMs,
             s.cappedTurns.exchange(0, std::memory_order_relaxed),
             s.abortedTurns.exchange(0, std::memory_order_relaxed),
@@ -227,7 +239,8 @@ namespace turndeadline
             s.aborts[2].exchange(0, std::memory_order_relaxed),
             s.graceTurns.exchange(0, std::memory_order_relaxed),
             s.overrunTurns.exchange(0, std::memory_order_relaxed),
-            s.overrunNoFollowUp.exchange(0, std::memory_order_relaxed));
+            s.overrunNoFollowUp.exchange(0, std::memory_order_relaxed),
+            s.rpgStops.exchange(0, std::memory_order_relaxed));
         return buf;
     }
 }

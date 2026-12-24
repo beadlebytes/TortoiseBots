@@ -123,8 +123,15 @@ inline bool HeightOk(float z, float placeZ, float maxYd)
     return maxYd <= 0.0f || std::fabs(z - placeZ) <= maxYd;
 }
 
-constexpr float kDangerYd = 60.0f;  // a mob this near a node counts for its mob level
+constexpr float kDangerYd = 60.0f;  // a mob this near a node counts for its mob level (LivingNearDangerYd 0)
 constexpr size_t kDangerMobs = 3;   // fewer: no mob level
+
+// How far around a node its mobs count: as set, 0 = kDangerYd.
+inline float DangerRingYd(int asked) { return asked > 0 ? static_cast<float>(std::min(asked, 500)) : kDangerYd; }
+inline bool InDangerRing(Node const& node, float x, float y, float ringYd)
+{
+    return Director::Dist2D(node.x, node.y, x, y) <= ringYd;
+}
 
 // The middle level of the mobs around a node; 0: too few to call it dangerous.
 inline uint32_t MobLevel(std::vector<uint32_t> levels)
@@ -228,21 +235,146 @@ struct Lander
     uint32_t dangerLevels = 0;
 };
 
-// The spot for one bot: at random (roll) among the shortest walks whose zone takes it and whose mobs are not too strong for
-// it; null: none.
-inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
-    std::function<bool(uint32_t)> const& zoneOk, uint32_t roll, Lander const& who = {})
+// AiPlayerbot.LivingNearSpotRecord: how the last landings at each spot ended, so that bots stop landing where the walk in
+// keeps failing. Memory only, by node index (a name stands for up to 200 nodes). World thread only: the director notes
+// each landing once and picks from it.
+class SpotRecord
 {
-    std::vector<Spot const*> fit;
+public:
+    static constexpr uint32_t kLandings = 10;           // the last ones of a spot that count
+    static constexpr uint32_t kCloseAt = 3;             // that many of them failed: closed
+    static constexpr uint32_t kCloseMs = 60 * 60 * 1000;
+    static constexpr uint32_t kSlowSec = 120;           // the middle walk of a slow spot takes longer
+    static constexpr size_t kSlowWalks = 5;             // fewer walks: not called slow
+    static constexpr uint32_t kDeathMs = 2 * 60 * 1000; // a death this soon after the landing is the spot's
+
+    // A walk that ended because the player left, or a bot that went offline, says nothing of the spot: it is not noted.
+    enum class End : uint8_t { Arrived, Died, Lost, Expired };
+    enum class State : uint8_t { Open, Slow, Closed };
+
+    // walkSec: Arrived only. True: this landing closed the spot. While it is closed its landings count, but do not
+    // close it for longer.
+    bool Note(uint32_t node, End end, uint32_t walkSec, uint32_t nowMs)
+    {
+        Entry& e = m_spots[node];
+        e.last.push_back({end, walkSec});
+        if (e.last.size() > kLandings)
+            e.last.pop_front();
+        // On trial (open again, its old failures still among the last ones) one more is enough.
+        if (e.closed || end == End::Arrived || Failures(e) < kCloseAt)
+            return false;
+        e.closed = true;
+        e.closedMs = nowMs;
+        return true;
+    }
+
+    // The spots whose time is up; they are open again.
+    std::vector<uint32_t> Reopen(uint32_t nowMs)
+    {
+        std::vector<uint32_t> opened;
+        for (auto& [node, e] : m_spots)
+            if (e.closed && nowMs - e.closedMs >= kCloseMs)
+            {
+                e.closed = false;
+                opened.push_back(node);
+            }
+        return opened;
+    }
+
+    State StateOf(uint32_t node) const
+    {
+        auto const it = m_spots.find(node);
+        if (it == m_spots.end())
+            return State::Open;
+        return it->second.closed ? State::Closed : MiddleWalkSec(it->second) > kSlowSec ? State::Slow : State::Open;
+    }
+    uint32_t Failures(uint32_t node) const
+    {
+        auto const it = m_spots.find(node);
+        return it == m_spots.end() ? 0 : Failures(it->second);
+    }
+    // "died=1 lost=0 expired=2 of=7 walkSec=54" (the middle walk, "-": fewer than kSlowWalks arrived)
+    std::string Text(uint32_t node) const
+    {
+        auto const it = m_spots.find(node);
+        Entry const e = it == m_spots.end() ? Entry{} : it->second;
+        auto const count = [&e](End end) { return std::to_string(std::count_if(e.last.begin(), e.last.end(),
+            [end](Landing const& l) { return l.end == end; })); };
+        uint32_t const walk = MiddleWalkSec(e);
+        return "died=" + count(End::Died) + " lost=" + count(End::Lost) + " expired=" + count(End::Expired) + " of=" +
+            std::to_string(e.last.size()) + " walkSec=" + (walk ? std::to_string(walk) : "-");
+    }
+    void Clear() { m_spots.clear(); }
+
+private:
+    struct Landing
+    {
+        End end = End::Arrived;
+        uint32_t walkSec = 0;
+    };
+    struct Entry
+    {
+        std::deque<Landing> last;
+        bool closed = false;
+        uint32_t closedMs = 0;
+    };
+    static uint32_t Failures(Entry const& e)
+    {
+        return static_cast<uint32_t>(std::count_if(e.last.begin(), e.last.end(),
+            [](Landing const& l) { return l.end != End::Arrived; }));
+    }
+    static uint32_t MiddleWalkSec(Entry const& e) // 0: too few
+    {
+        std::vector<uint32_t> walks;
+        for (Landing const& l : e.last)
+            if (l.end == End::Arrived)
+                walks.push_back(l.walkSec);
+        if (walks.size() < kSlowWalks)
+            return 0;
+        std::nth_element(walks.begin(), walks.begin() + walks.size() / 2, walks.end());
+        return std::max(1u, walks[walks.size() / 2]);
+    }
+    std::unordered_map<uint32_t, Entry> m_spots;
+};
+
+inline char const* StateName(SpotRecord::State state)
+{
+    return state == SpotRecord::State::Closed ? "closed" : state == SpotRecord::State::Slow ? "slow" : "open";
+}
+
+// The spot for one bot: at random (roll) among the shortest walks whose zone takes it and whose mobs are not too strong for
+// it; null: none. With a record, a slow spot only if no other fits, and a closed one (the one with the fewest failures)
+// only if there is no slow one either: the record alone never leaves a player without bots.
+inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
+    std::function<bool(uint32_t)> const& zoneOk, uint32_t roll, Lander const& who = {}, SpotRecord const* record = nullptr)
+{
+    std::vector<Spot const*> open, slow;
+    Spot const* closed = nullptr;
     for (Spot const& s : spots)
-        if (zoneOk(nodes[s.node].zone) &&
-            !Dangerous(who.horde ? nodes[s.node].mobLevelH : nodes[s.node].mobLevelA, who.level, who.dangerLevels))
+    {
+        if (!zoneOk(nodes[s.node].zone) ||
+            Dangerous(who.horde ? nodes[s.node].mobLevelH : nodes[s.node].mobLevelA, who.level, who.dangerLevels))
+            continue;
+        SpotRecord::State const state = record ? record->StateOf(s.node) : SpotRecord::State::Open;
+        if (state == SpotRecord::State::Closed)
         {
-            fit.push_back(&s);
-            if (fit.size() >= kSpotChoices)
+            if (!closed || record->Failures(s.node) < record->Failures(closed->node))
+                closed = &s;
+        }
+        else if (state == SpotRecord::State::Slow)
+        {
+            if (slow.size() < kSpotChoices)
+                slow.push_back(&s);
+        }
+        else
+        {
+            open.push_back(&s);
+            if (open.size() >= kSpotChoices)
                 break;
         }
-    return fit.empty() ? nullptr : fit[roll % fit.size()];
+    }
+    std::vector<Spot const*> const& fit = open.empty() ? slow : open;
+    return fit.empty() ? closed : fit[roll % fit.size()];
 }
 
 // The test anchors stand aside while a real player is short: they take no budget and no parked bots from them.

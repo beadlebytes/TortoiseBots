@@ -468,7 +468,10 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             if (!stand.ClosestCorrectPoint(3.0f, 5.0f, bot->GetInstanceId()) || stand.isInWater())
                 continue;
             float const yd = stand.distance(service);
-            found = yd >= 3.0f && yd <= 8.0f && stand.IsInLineOfSight(service, 2.0f) && !stand.IsGuardedHostileTownFor(bot);
+            WorldPosition look = service;
+            if (stay.keepBusy == 2)
+                N::LookAt(spot, stand.getX(), stand.getY(), look.x, look.y);
+            found = yd >= 3.0f && yd <= 8.0f && stand.IsInLineOfSight(look, 2.0f) && !stand.IsGuardedHostileTownFor(bot);
         }
         if (!found)
         {
@@ -478,8 +481,10 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
         std::string numbers;
         if (!WalkSpotLeg(bot, botPos, stand, leftYd, &numbers))
         {
-            // The next ones would fail from here too: move a little (the caller's short walk) and try again then.
             failed(spot, "nopath " + numbers, false);
+            if (stay.keepBusy == 2)
+                continue;
+            // The next ones would fail from here too: move a little (the caller's short walk) and try again then.
             return false;
         }
         stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd, nowMs + N::SpotMs(leftYd, rand_norm_f()));
@@ -534,6 +539,26 @@ static void WanderOnEmptyPick(PlayerbotAI* ai, Player* bot)
         }
         return;
     }
+}
+
+// WanderOnEmptyPick runs after an empty search or a goal reset only, never while the searches wait out a block, and round 2's
+// bots stood idle in those minutes. Its checks and its 20 s stay, so this never adds to a walk or a try just made.
+void ai::NearStayStepIn(PlayerbotAI* ai, Player* bot)
+{
+    namespace N = TortoiseBots::NearStay;
+    N::Mark stay;
+    // Not in a town: without a spot to go to it would only wander.
+    if (bot->IsNonMeleeSpellCasted(false) || !ai->IsInCapitalCity() || bot->IsMoving() ||
+        !N::Service::Instance().FindLimit(bot->GetGUIDLow(), stay) || !stay.spots || stay.spots->empty())
+        return;
+    AiObjectContext* context = ai->GetAiObjectContext();
+    time_t const before = AI_VALUE2(time_t, "manual time", "empty pick wander at");
+    WanderOnEmptyPick(ai, bot);
+    if (AI_VALUE2(time_t, "manual time", "empty pick wander at") == before)
+        return; // it did not try
+    bool const held = N::Service::Instance().FindLimit(bot->GetGUIDLow(), stay) && stay.spot.id;
+    sPlayerbotAIConfig.logEvent(ai, "NearStayStepIn", held ? "spot" : bot->IsMoving() ? "wander" : "none",
+        held ? std::string(stay.spot.kind) + ":" + std::to_string(stay.spot.entry) : "-");
 }
 
 namespace

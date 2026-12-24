@@ -51,7 +51,8 @@ struct Mark
     uint32_t spotsSeen = 0;
 
     // LivingNearStayKeepBusy.
-    bool keepBusy = false;
+    int keepBusy = 0;               // 2: the city routine steps in too (MayStepIn)
+    bool stepIn = false;            // the director wants it to, the bot's next turn does it
     std::vector<Place> emptyPlaces; // had nothing for it, not gone to again
     uint32_t skipMs = 0;            // it last skipped a cooldown
     uint32_t skips = 0;
@@ -139,6 +140,22 @@ public:
         return skip;
     }
 
+    // Is the city routine to step in? Asked every turn of every bot, so without anyone waiting it is one atomic read.
+    bool TakeStepIn(uint32_t guid)
+    {
+        if (!m_stepIns.load(std::memory_order_relaxed))
+            return false;
+        bool due = false;
+        Change(guid, [&](Mark& mark)
+        {
+            due = mark.stepIn;
+            mark.stepIn = false;
+            if (due)
+                --m_stepIns;
+        });
+        return due;
+    }
+
     // A bot_events.csv row of this bot. Any turn writes them, a map or runner thread's too.
     void NoteEvent(uint32_t guid, std::string const& event, uint32_t nowMs)
     {
@@ -205,11 +222,12 @@ public:
         });
     }
     // No path there. That is often the place the bot stands at, not the spot: it is given up the second time only.
+    // LivingNearStayKeepBusy 2: the first time, the next spot is tried at once.
     void SpotNoPath(uint32_t guid, uint32_t spotId)
     {
         Change(guid, [spotId](Mark& mark)
         {
-            if (!mark.nopathSpots.insert(spotId).second)
+            if (mark.keepBusy == 2 || !mark.nopathSpots.insert(spotId).second)
                 mark.failedSpots.insert(spotId);
             mark.spot = Spot();
         });
@@ -219,7 +237,11 @@ public:
     void Set(uint32_t guid, Mark const& mark)
     {
         std::lock_guard<std::mutex> guard(m_mutex);
-        m_marks[guid] = mark;
+        Mark& held = m_marks[guid];
+        if (held.stepIn)
+            --m_stepIns;
+        held = mark;
+        held.stepIn = false;
         m_size.store(m_marks.size(), std::memory_order_relaxed);
     }
     bool Find(uint32_t guid, Mark& out) const
@@ -234,6 +256,15 @@ public:
     void SawGoal(uint32_t guid, uint32_t nowMs)
     {
         Change(guid, [nowMs](Mark& mark) { mark.lastGoalMs = nowMs; });
+    }
+    void StepIn(uint32_t guid)
+    {
+        Change(guid, [this](Mark& mark)
+        {
+            if (!mark.stepIn)
+                ++m_stepIns;
+            mark.stepIn = true;
+        });
     }
     void Moved(uint32_t guid, Step const& step)
     {
@@ -266,6 +297,8 @@ public:
         auto const it = m_marks.find(guid);
         if (it == m_marks.end())
             return false;
+        if (it->second.stepIn)
+            --m_stepIns;
         out = std::move(it->second);
         m_marks.erase(it);
         m_size.store(m_marks.size(), std::memory_order_relaxed);
@@ -293,6 +326,7 @@ private:
     mutable std::mutex m_mutex;
     std::unordered_map<uint32_t, Mark> m_marks; // guidLow
     std::atomic<size_t> m_size{0};
+    std::atomic<size_t> m_stepIns{0}; // marks with stepIn, changed under m_mutex
 };
 } // namespace NearStay
 } // namespace TortoiseBots

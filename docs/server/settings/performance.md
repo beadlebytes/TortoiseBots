@@ -255,7 +255,7 @@ Applies to random-pool bots only, not a party bot under a real player. When a tu
 
 After 3 stopped turns in a row, the next turn runs without a deadline, so a bot with a long route still gets through. A turn that stopped or ran past the deadline gets no follow-up step that tick.
 
-With `AiPlayerbot.BotPerfHost = 1`, the 30 s report adds a `BOTPERF turnDeadline` line (`cappedTurns=`, `abortedTurns=`, `deadlineAborts=<route>/<pick>/<move>`, `deadlineGraceTurns=`, `overrunTurns=`, `overrunNoFollowUp=`).
+With `AiPlayerbot.BotPerfHost = 1`, the 30 s report adds a `BOTPERF turnDeadline` line (`cappedTurns=`, `abortedTurns=`, `deadlineAborts=<route>/<pick>/<move>`, `deadlineGraceTurns=`, `overrunTurns=`, `overrunNoFollowUp=`, `rpgStops=`). `rpgStops=` counts the rpg target lists that `AiPlayerbot.RpgTargetYield = 1` cut short because the turn was past `BotTurnDeadlineMs`; it is not an abort, and it prints 0 with the setting off.
 
 The 20 ms default comes from the R158 A-B test: world ticks of 200 ms or more fell from 12 to 1 and the worst went from 286 to 201 ms, with no deadline reason in any failure.
 

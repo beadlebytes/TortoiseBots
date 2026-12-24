@@ -212,8 +212,13 @@ AnchorSet const& ReadAnchors()
             TestAnchor::List list = TestAnchor::ParseList(listText);
             if (list.error.empty())
             {
+                std::string own;
+                for (TestAnchor::Entry const& entry : list.entries)
+                    if (entry.hopMin)
+                        own += (own.empty() ? "" : ",") + entry.name + ":" + std::to_string(entry.hopMin);
                 TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.TestAnchorList: %u anchors (TestAnchor and "
-                    "TestAnchorHop are not used)", static_cast<uint32_t>(list.entries.size()));
+                    "TestAnchorHop are not used) ownHopMin=%s", static_cast<uint32_t>(list.entries.size()),
+                    own.empty() ? "-" : own.c_str());
                 read.anchors = std::move(list.entries);
                 read.listed = true;
                 for (size_t i = 0; i < read.anchors.size(); ++i)
@@ -608,7 +613,8 @@ void TestAnchorHopTick(uint32_t nowMs)
         for (uint32_t i = 0; i < count; ++i)
             TestAnchorZone(i); // every start line comes before the first hop
         for (uint32_t i = 0; i < count; ++i)
-            if (s_anchorClock[i].Due(nowMs, i, count, minutes, s_anchorAt[i].load(std::memory_order_relaxed) != 0))
+            if (s_anchorClock[i].Due(nowMs, i, count, minutes, s_anchorAt[i].load(std::memory_order_relaxed) != 0,
+                    set.anchors[i].hopMin))
                 HopTestAnchor(i);
         return;
     }
@@ -726,6 +732,7 @@ struct DirectorEnRoute
     uint32_t startMap = 0;        // where the bot stood at the steer (movedYd=; -1 on another map, e.g. a hearth)
     float startX = 0, startY = 0;
     std::string landNode;         // the travel node a woken bot landed at (node= on its stay's end line)
+    int landIndex = -1;           // the same as an index into flashNodes; -1: it was awake (LivingNearSpotRecord)
 };
 struct DirectorState
 {
@@ -766,6 +773,7 @@ struct DirectorState
         uint32_t ms = 0;
         std::optional<FarPark::Viewer> wokenFor;
         int anchor = -1; // the test anchor's index a near wake landed it for; -1: a real player, or no near wake
+        bool arrived = false; // its walk to the player or anchor ended there (for the anchor's minute line)
     };
     std::unordered_map<uint32_t, FlashWoken> flashWoken;
     TortoiseBots::TestAnchor::Tally anchorTally[TortoiseBots::TestAnchor::kMaxAnchors]; // since the minute line
@@ -774,6 +782,15 @@ struct DirectorState
     std::unordered_set<uint32_t> orderBots;           // with an unfinished guild order; empty unless farRepark
     std::unordered_set<uint32_t> awakeGuilds;         // a real player online or an unfinished order; empty unless farGuildAwake
     uint32_t orderBotsMs = 0;                         // when both were listed, 0: not yet
+    // LivingNearSpotRecord: how the landings at each travel node went. Read and written by the director's pass only.
+    TortoiseBots::FarPark::SpotRecord spotRecord;
+    struct Landing
+    {
+        uint32_t node = 0, landMs = 0, walkSec = 0;
+    };
+    std::unordered_map<uint32_t, Landing> landings;   // arrived less than kDeathMs after landing: not judged yet
+    // Its last walk to a player (or anchor) ended lost or over the limit, and it was not steered or parked since.
+    std::unordered_set<uint32_t> failedWalk;
 };
 DirectorState s_director; // world thread (the pool scan)
 constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the zone by then is let go
@@ -781,11 +798,11 @@ constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the
 // The level of the mobs around each node, for LivingNearDangerLevels: those that attack the Alliance and those that attack
 // the Horde apart, else every city full of its own guards would be too strong for a low bot. Not an event's, and not the
 // invisible triggers.
-void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes)
+void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes, float ringYd)
 {
     namespace F = TortoiseBots::FarPark;
     uint32_t const startMs = WorldTimer::getMSTime();
-    auto const cellOf = [](float v) { return static_cast<int32_t>(std::floor(v / F::kDangerYd)); };
+    auto const cellOf = [ringYd](float v) { return static_cast<int32_t>(std::floor(v / ringYd)); };
     std::map<std::tuple<uint32_t, int32_t, int32_t>, std::vector<uint32_t>> cells;
     for (uint32_t i = 0; i < nodes.size(); ++i)
         if (nodes[i].usable)
@@ -812,7 +829,7 @@ void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes)
                 if (cell == cells.end())
                     continue;
                 for (uint32_t const i : cell->second)
-                    if (TortoiseBots::Director::Dist2D(nodes[i].x, nodes[i].y, pos.getX(), pos.getY()) <= F::kDangerYd)
+                    if (F::InDangerRing(nodes[i], pos.getX(), pos.getY(), ringYd))
                         spots.push_back(i);
             }
         if (spots.empty() || ai::GuidPosition(spawn).GetGameEventId())
@@ -831,8 +848,46 @@ void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes)
         withA += (nodes[i].mobLevelA = F::MobLevel(std::move(levelsA[i]))) != 0;
         withH += (nodes[i].mobLevelH = F::MobLevel(std::move(levelsH[i]))) != 0;
     }
-    TB_LOG_BASIC("TortoiseBots: director mob levels nodes=%u alliance=%u horde=%u ms=%u", static_cast<uint32_t>(nodes.size()),
-        withA, withH, WorldTimer::getMSTimeDiff(startMs, WorldTimer::getMSTime()));
+    TB_LOG_BASIC("TortoiseBots: director mob levels nodes=%u alliance=%u horde=%u ms=%u yd=%.0f",
+        static_cast<uint32_t>(nodes.size()), withA, withH, WorldTimer::getMSTimeDiff(startMs, WorldTimer::getMSTime()), ringYd);
+}
+
+// AiPlayerbot.LivingNearDangerYd: how far around a landing spot its hostile mobs count (0: kDangerYd). Read once, when the
+// travel nodes are listed after a server start.
+float NearDangerYd()
+{
+    return TortoiseBots::FarPark::DangerRingYd(
+        std::atoi(ReadLivingSetting("LivingNearDangerYd", "AiPlayerbot.LivingNearDangerYd", "0").c_str()));
+}
+
+// TestAnchorList: the mob levels around the landing spots of every listed place, with the short and the long ring, once
+// after a server start. Shows which spots LivingNearDangerYd would close before any bot is sent.
+void LogAnchorSpotLevels(std::vector<TortoiseBots::FarPark::Node> const& nodes, std::vector<std::string> const& names)
+{
+    namespace F = TortoiseBots::FarPark;
+    constexpr uint32_t kSpotsLogged = 16; // the nearest ones; a wake picks among the first few that are open
+    std::vector<F::Node> narrow = nodes, wide = nodes;
+    FillMobLevels(narrow, 60.0f);
+    FillMobLevels(wide, 100.0f);
+    float const maxHeightYd = static_cast<float>(
+        std::atoi(ReadLivingSetting("LivingNearMaxHeight", "AiPlayerbot.LivingNearMaxHeight", "0").c_str()));
+    for (auto const& anchor : ReadAnchors().anchors)
+        for (uint32_t town = 0; town < 2; ++town)
+        {
+            auto const& at = anchor.spot[town];
+            std::vector<F::Spot> const spots = F::HiddenSpots(nodes,
+                F::Goals(nodes, at.map, at.x, at.y, LivingDirector().nearRadiusYd, at.z, maxHeightYd),
+                {F::Viewer{at.map, at.x, at.y}}, at.map, at.x, at.y, LivingDirector().hiddenYd, at.z, maxHeightYd);
+            for (uint32_t i = 0; i < spots.size() && i < kSpotsLogged; ++i)
+            {
+                uint32_t const n = spots[i].node;
+                TB_LOG_BASIC("TortoiseBots: near spot levels name=%s at=%s spot=%u of=%u node=%u zone=%u yd=%.0f a60=%u h60=%u "
+                    "a100=%u h100=%u nodeName=%s", anchor.name.c_str(), town ? "town" : "city", i + 1,
+                    static_cast<uint32_t>(spots.size()), n, nodes[n].zone,
+                    TortoiseBots::Director::Dist2D(nodes[n].x, nodes[n].y, at.x, at.y), narrow[n].mobLevelA,
+                    narrow[n].mobLevelH, wide[n].mobLevelA, wide[n].mobLevelH, names[n].c_str());
+            }
+        }
 }
 
 void DirectorBuildStep()
@@ -927,7 +982,7 @@ void DirectorBuildStep()
             d.flashPos.push_back(pos);
             d.flashNames.push_back(node->getName());
         }
-        FillMobLevels(d.flashNodes);
+        FillMobLevels(d.flashNodes, NearDangerYd());
         for (uint32_t i = 0; i < nodes.size(); ++i)
             for (auto const& link : *nodes[i]->getLinks())
             {
@@ -940,6 +995,8 @@ void DirectorBuildStep()
                 to.from.emplace_back(i, std::max(static_cast<float>(link.second->getDistance()),
                     TortoiseBots::Director::Dist2D(to.x, to.y, d.flashNodes[i].x, d.flashNodes[i].y)));
             }
+        if (ReadAnchors().listed)
+            LogAnchorSpotLevels(d.flashNodes, d.flashNames);
     }
     d.built = true;
     d.zoneOf.clear();
@@ -1072,15 +1129,18 @@ struct NearStayConf
     bool on = false;
     uint32_t minMin = 10, maxMin = 20;
     float yd = 250.0f;
-    bool keepBusy = false;
+    int keepBusy = 0; // 2: the city routine also steps in for a bot that stands without a goal
     // Not the stay's own, they hold for the way to the player too, with or without LivingNearStay.
     float maxHeightYd = 0.0f;
     uint32_t dangerLevels = 0;
+    bool spotRecord = false;
+    uint32_t tripMs = 0; // 0: kDirectorTripMs, and a bot that did not get there parks like any other
 };
 
 // AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
 // every stay. A stay keeps the size and length it began with. With them the three of the second city test, each default 0:
-// LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels.
+// LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels;
+// and of the third: LivingNearSpotRecord and LivingNearTripSec.
 NearStayConf const& NearStaySettings(uint32_t nowMs)
 {
     static NearStayConf s_nearStay;      // T4: world thread
@@ -1106,15 +1166,16 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
         s_nearStayAsked = asked;
 
         static int s_keepBusyAsked = -1, s_maxHeightAsked = -1, s_dangerAsked = -1; // T4: world thread
-        int const keepBusy = number("LivingNearStayKeepBusy", "AiPlayerbot.LivingNearStayKeepBusy", "0", 0, 1);
+        int const keepBusy = number("LivingNearStayKeepBusy", "AiPlayerbot.LivingNearStayKeepBusy", "0", 0, 2);
         int const maxHeight = number("LivingNearMaxHeight", "AiPlayerbot.LivingNearMaxHeight", "0", 0, 5000);
         int const danger = number("LivingNearDangerLevels", "AiPlayerbot.LivingNearDangerLevels", "0", 0, 60);
-        s_nearStay.keepBusy = keepBusy == 1;
+        s_nearStay.keepBusy = keepBusy;
         s_nearStay.maxHeightYd = static_cast<float>(maxHeight);
         s_nearStay.dangerLevels = static_cast<uint32_t>(danger);
         if (keepBusy != s_keepBusyAsked)
-            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearStayKeepBusy: %d (a bot on a near stay %s%s)", keepBusy,
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearStayKeepBusy: %d (a bot on a near stay %s%s%s)", keepBusy,
                 keepBusy ? "skips places that had nothing for it and waits out no cooldown" : "waits as any other",
+                keepBusy == 2 ? ", and in a city it goes to a city spot when it stands without a goal" : "",
                 keepBusy && !asked ? "; LivingNearStay is 0, so it does nothing" : "");
         if (maxHeight != s_maxHeightAsked)
             TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearMaxHeight: %d (yards above or below the player a bot "
@@ -1125,6 +1186,26 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
         s_keepBusyAsked = keepBusy;
         s_maxHeightAsked = maxHeight;
         s_dangerAsked = danger;
+
+        static int s_spotRecordAsked = -1, s_tripSecAsked = -1; // T4: world-thread
+        int const spotRecord = number("LivingNearSpotRecord", "AiPlayerbot.LivingNearSpotRecord", "0", 0, 1);
+        int const tripSec = number("LivingNearTripSec", "AiPlayerbot.LivingNearTripSec", "0", 0, 3600);
+        s_nearStay.spotRecord = spotRecord == 1;
+        s_nearStay.tripMs = static_cast<uint32_t>(tripSec) * 1000;
+        if (spotRecord != s_spotRecordAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearSpotRecord: %d (a landing spot where %u of the last %u "
+                "bots died or did not get to the player is %s)", spotRecord, TortoiseBots::FarPark::SpotRecord::kCloseAt,
+                TortoiseBots::FarPark::SpotRecord::kLandings, spotRecord ? "left out for an hour" : "used like any other");
+        if (tripSec != s_tripSecAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearTripSec: %d (seconds a bot sent to a player may be on "
+                "its way, and one that did not get there may park out of sight; 0: 20 min, and it parks like any other)", tripSec);
+        if (!s_nearStay.spotRecord)
+        {
+            s_director.spotRecord.Clear();
+            s_director.landings.clear();
+        }
+        s_spotRecordAsked = spotRecord;
+        s_tripSecAsked = tripSec;
     }
     return s_nearStay;
 }
@@ -1266,6 +1347,7 @@ ai::TravelTarget* DirectorTravelTarget(PlayerbotAI* ai)
         entry.travelOnce = true;
     }
     s_director.enRoute[guid] = entry;
+    s_director.failedWalk.erase(guid);
     Overrides::Service::Instance().Register(guid, bot->GetName(), Overrides::Owner::Director,
         entry.toPlayer ? "steer-near" : "steer", entry.sinceMs, kDirectorTripMs, false, entry.travelOnce);
     ++s_director.steered;
@@ -5468,7 +5550,8 @@ bool BotManager::TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const
     if (!FreeForRestore(bot, ai) || bot->GetTransport() || bot->GetGroupInvite() || bot->InBattleGroundQueue() ||
         (ai->GetMaster() && ai->GetMaster() != bot) || IsPlayerOwnedBot(ClassifyBot(it->second)) ||
         !ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT) ||
-        FarPark::NearestViewerYd(viewers, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY()) < FarPark::kParkFromYd)
+        FarPark::NearestViewerYd(viewers, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY()) <
+            FarParkFromYd(guidLow, nowMs))
         return false;
     {
         std::lock_guard<std::mutex> guard(s_lowbieHomeLock);
@@ -5533,6 +5616,14 @@ bool BotManager::TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const
     return true;
 }
 
+// How far the nearest viewer must be before this bot may park. LivingNearTripSec: one that did not get to its player only has
+// to be out of sight, as far as a landing is. The park and the log both ask here.
+float BotManager::FarParkFromYd(uint32_t guidLow, uint32_t nowMs) const
+{
+    return NearStaySettings(nowMs).tripMs && s_director.failedWalk.count(guidLow) ? LivingDirector().hiddenYd :
+        FarPark::kParkFromYd;
+}
+
 // Is this bot meant to stay awake wherever it is? The park, the claim wake and the log all ask here.
 FarPark::Always BotManager::FarAlwaysAwake(uint32_t guidLow) const
 {
@@ -5560,7 +5651,7 @@ FarPark::Awake BotManager::FarAwakeReason(uint32_t guidLow, std::vector<FarPark:
     Map* const map = bot->FindMap();
     FarPark::AwakeFacts facts;
     facts.viewerNear = FarPark::NearestViewerYd(viewers, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY()) <
-        FarPark::kParkFromYd;
+        FarParkFromYd(guidLow, WorldTimer::getMSTime());
     facts.always = FarAlwaysAwake(guidLow);
     facts.enRoute = s_director.enRoute.count(guidLow) != 0;
     facts.dead = !bot->IsAlive();
@@ -5705,7 +5796,7 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
         FarPark::HiddenSpots(d.flashNodes, goals, FlashViewers(), p.map, p.x, p.y, conf.hiddenYd, p.z, nearConf.maxHeightYd);
     FarPark::Spot const* const spot = FarPark::PickSpot(spots, d.flashNodes,
         [&](uint32_t zone) { return FlashSpotZoneOk(zone, level, horde, p.zone); }, urand(0, 1000000),
-        {level, horde, nearConf.dangerLevels});
+        {level, horde, nearConf.dangerLevels}, nearConf.spotRecord ? &d.spotRecord : nullptr);
     if (!spot)
     {
         ++d.flash.noSpot;
@@ -5718,13 +5809,15 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     trip.toPlayer = true;
     trip.player = playerGuid;
     trip.landNode = d.flashNames[spot->node];
+    trip.landIndex = static_cast<int>(spot->node);
     if (!DirectorSteer(bot, ai, guidLow, point, trip))
         return false;
     ++d.steerNear;
-    TB_LOG_DETAIL("TortoiseBots: director steer-near bot=%s player=%u fromYd=%.0f toNode=%s map=%u nodeYd=%.0f (%.0f %.0f) woken routeYd=%.0f",
+    TB_LOG_DETAIL("TortoiseBots: director steer-near bot=%s player=%u fromYd=%.0f toNode=%s map=%u nodeYd=%.0f (%.0f %.0f) woken routeYd=%.0f spot=%s",
         bot->GetName(), playerGuid, Director::Dist2D(bot->GetPositionX(), bot->GetPositionY(), p.x, p.y),
         d.flashNames[spot->goal].c_str(), point.getMapId(), Director::Dist2D(point.getX(), point.getY(), p.x, p.y),
-        point.getX(), point.getY(), spot->routeYd);
+        point.getX(), point.getY(), spot->routeYd,
+        nearConf.spotRecord ? FarPark::StateName(d.spotRecord.StateOf(spot->node)) : "-");
     return true;
 }
 
@@ -5925,14 +6018,24 @@ void BotManager::NearStayTick(uint32_t nowMs)
                 stays.AtSpot(guidLow, mark.spot.id))
                 sServerFacade.SetFacingTo(bot, bot->GetAngle(mark.spot.x, mark.spot.y));
             // Getting nearer to a goal or a city spot, at one, dead, fighting or at the auctioneer is not idle.
-            bool const busy = bot->IsAlive() && stays.LookAtGoal(guidLow, NearStay::OnSpot(mark.spot.id, mark.spotUntilMs, nowMs) ?
-                NearStaySeenSpot(bot, mark) : NearStaySeen(bot, DirectorTravelTarget(ai)), nowMs);
+            bool const onSpot = NearStay::OnSpot(mark.spot.id, mark.spotUntilMs, nowMs);
+            NearStay::GoalSeen const goal = NearStaySeen(bot, DirectorTravelTarget(ai));
+            bool const busy = bot->IsAlive() && stays.LookAtGoal(guidLow, onSpot ? NearStaySeenSpot(bot, mark) : goal, nowMs);
             if (busy || !bot->IsAlive() || bot->IsInCombat() || bound.trading)
                 stays.SawGoal(guidLow, nowMs);
             else
             {
                 facts.noGoalMs = WorldTimer::getMSTimeDiff(mark.lastGoalMs, nowMs);
                 facts.noWorkMs = NearStay::SinceMs(mark.lastWorkMs, nowMs);
+                NearStay::StepInFacts step;
+                step.keepBusy = mark.keepBusy;
+                step.idleMs = facts.noGoalMs;
+                step.phase = goal.phase;
+                step.cooldown = !std::strcmp(goal.status, "cooldown") || !std::strcmp(goal.status, "expired");
+                step.moving = bot->IsMoving();
+                step.atSpot = onSpot && mark.atSpot;
+                if (NearStay::MayStepIn(step))
+                    stays.StepIn(guidLow);
             }
         }
         NearStay::End const why = NearStay::EndReason(facts);
@@ -6072,6 +6175,7 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
         {
             ++parks;
             d.flashPass.running.Parked();
+            d.failedWalk.erase(guidLow);
             auto const woken = d.flashWoken.find(guidLow);
             if (woken != d.flashWoken.end())
             {
@@ -7104,6 +7208,38 @@ void BotManager::UpdateBots(uint32_t diff)
                 return nullptr;
             };
             std::set<uint32_t> const playerSet(playerZones.begin(), playerZones.end());
+            // LivingNearSpotRecord: one result for each landing, by travel node (names are not unique).
+            auto const noteLanding = [&](uint32_t node, FarPark::SpotRecord::End end, uint32_t walkSec)
+            {
+                if (nearConf.spotRecord && node < d.flashNames.size() && d.spotRecord.Note(node, end, walkSec, turnNowMs))
+                    TB_LOG_BASIC("TortoiseBots: near spot closed node=%u %s name=%s", node, d.spotRecord.Text(node).c_str(),
+                        d.flashNames[node].c_str());
+            };
+            for (uint32_t const node : d.spotRecord.Reopen(turnNowMs))
+                TB_LOG_BASIC("TortoiseBots: near spot open again node=%u %s name=%s", node, d.spotRecord.Text(node).c_str(),
+                    d.flashNames[node].c_str());
+            // Arrived within the first 2 minutes: the landing was good if the bot lives through them.
+            for (auto it = d.landings.begin(); it != d.landings.end();)
+            {
+                ::Player* const bot = sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, it->first));
+                bool const dead = bot && !bot->IsAlive();
+                bool const over = WorldTimer::getMSTimeDiff(it->second.landMs, turnNowMs) >= FarPark::SpotRecord::kDeathMs;
+                if (bot && !dead && !over)
+                {
+                    ++it;
+                    continue;
+                }
+                if (bot) // offline or parked says nothing about the spot
+                    noteLanding(it->second.node, dead ? FarPark::SpotRecord::End::Died : FarPark::SpotRecord::End::Arrived,
+                        it->second.walkSec);
+                it = d.landings.erase(it);
+            }
+            for (auto it = d.failedWalk.begin(); it != d.failedWalk.end();)
+            {
+                auto const bot = m_bots.find(*it);
+                it = bot == m_bots.end() || bot->second.record.lifecycle != BotLifecycle::InWorld || m_farParked.count(*it) ?
+                    d.failedWalk.erase(it) : std::next(it);
+            }
             // The trips: arrived, let go, or no longer the director's.
             for (auto it = d.enRoute.begin(); it != d.enRoute.end();)
             {
@@ -7119,6 +7255,18 @@ void BotManager::UpdateBots(uint32_t diff)
                     {it->second.point.getMapId(), it->second.point.getX(), it->second.point.getY()},
                     {nearTo->map, nearTo->x, nearTo->y}, radiusYd);
                 bool const died = bot && !bot->IsAlive();
+                uint32_t const tripMs = it->second.toPlayer && nearConf.tripMs ? nearConf.tripMs : kDirectorTripMs;
+                uint32_t const onWayMs = WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs);
+                // The player left, or the test anchor went to its other spot: neither the bot's nor the spot's failure.
+                bool const moved = it->second.toPlayer && (!nearTo || nearLost || playerMoved);
+                auto const walkFailed = [&](FarPark::SpotRecord::End end)
+                {
+                    if (!it->second.toPlayer || moved)
+                        return;
+                    d.failedWalk.insert(it->first);
+                    if (it->second.landIndex >= 0)
+                        noteLanding(static_cast<uint32_t>(it->second.landIndex), end, 0);
+                };
                 // LivingNearMaxHeight: on the mountain above the city is not at the player.
                 bool const arrivedHere = !it->second.toPlayer ? bot && bot->GetCachedZoneId() == it->second.to :
                     bot && !nearLost && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), nearTo->x, nearTo->y) <= radiusYd &&
@@ -7157,12 +7305,14 @@ void BotManager::UpdateBots(uint32_t diff)
                 // Between two maps (a boat, a portal): not offline. The trip waits for the bot, up to its longest time.
                 bool const betweenMaps = !bot &&
                     sObjectAccessor.FindPlayerNotInWorld(ObjectGuid(HIGHGUID_PLAYER, it->first)) != nullptr;
-                if (betweenMaps && WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) < kDirectorTripMs)
+                if (betweenMaps && onWayMs < tripMs)
                     ++it;
                 else if (!bot || !bot->IsInWorld() || !ai)
                 {
                     TB_LOG_DETAIL("TortoiseBots: director trip lost bot=%u why=%s near=%d", it->first,
                         betweenMaps ? "betweenMaps" : "offline", it->second.toPlayer ? 1 : 0);
+                    if (betweenMaps)
+                        walkFailed(FarPark::SpotRecord::End::Expired);
                     overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
                     it = d.enRoute.erase(it);
                 }
@@ -7171,6 +7321,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     // Dead is not there, even within the radius: its ghost may run off, and the count would hold a corpse.
                     TB_LOG_DETAIL("TortoiseBots: director trip lost bot=%s why=died near=%d movedYd=%.0f leftYd=%.0f",
                         bot->GetName(), it->second.toPlayer ? 1 : 0, movedYd(), leftYd());
+                    walkFailed(FarPark::SpotRecord::End::Died);
                     release();
                     overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
                     it = d.enRoute.erase(it);
@@ -7180,7 +7331,18 @@ void BotManager::UpdateBots(uint32_t diff)
                     // Per trip, so the near acceptance (share arrived within 10 min) reads off the log.
                     TB_LOG_DETAIL("TortoiseBots: director trip arrived bot=%s to=%u near=%d sec=%u movedYd=%.0f",
                         bot->GetName(), it->second.to, it->second.toPlayer ? 1 : 0,
-                        WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) / 1000, movedYd());
+                        onWayMs / 1000, movedYd());
+                    if (nearConf.spotRecord && it->second.landIndex >= 0)
+                    {
+                        uint32_t const node = static_cast<uint32_t>(it->second.landIndex);
+                        if (onWayMs >= FarPark::SpotRecord::kDeathMs)
+                            noteLanding(node, FarPark::SpotRecord::End::Arrived, onWayMs / 1000);
+                        else
+                            d.landings[it->first] = {node, it->second.sinceMs, onWayMs / 1000};
+                    }
+                    auto const woken = d.flashWoken.find(it->first);
+                    if (woken != d.flashWoken.end())
+                        woken->second.arrived = true;
                     // Before release(): the bot looks for its next goal about two seconds after it.
                     if (it->second.toPlayer && nearTo)
                         MarkNearStay(it->first, nearTo->map, nearTo->x, nearTo->y, it->second.landNode, turnNowMs);
@@ -7198,6 +7360,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         "movedYd=%.0f lastAction=%s", bot->GetName(), it->second.toPlayer ? 1 : 0,
                         target && target->IsForced() ? 1 : 0, target ? static_cast<int>(target->GetStatus()) : -1,
                         movedYd(), lastAction.empty() ? "-" : lastAction.c_str());
+                    walkFailed(FarPark::SpotRecord::End::Lost);
                     // With nothing else active, take back the "travel once" the steer added (StateGuard: also with
                     // another's target active, as long as that owner did not add its own).
                     if (it->second.travelOnce && target && (conf.stateGuard || !target->IsActive()) &&
@@ -7206,8 +7369,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     overrides.Release(it->first, O::Owner::Director, O::How::Exit, turnNowMs);
                     it = d.enRoute.erase(it);
                 }
-                else if (nearLost || playerMoved ||
-                    WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs) >= kDirectorTripMs)
+                else if (nearLost || playerMoved || onWayMs >= tripMs)
                 {
                     // leftYd: how far from the node it still was; movedYd: from where the steer started (0: it never
                     // walked). Both read before the release.
@@ -7216,6 +7378,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         "%slastAction=%s", bot->GetName(), it->second.to, leftYd(), movedYd(), nearLost ? 1 : 0,
                         playerMoved ? "why=playerMoved " : "",
                         lastAction.empty() ? "-" : lastAction.c_str());
+                    walkFailed(FarPark::SpotRecord::End::Expired);
                     release();
                     overrides.Release(it->first, O::Owner::Director, nearLost || playerMoved ? O::How::Exit : O::How::Timeout,
                         turnNowMs);
@@ -7786,6 +7949,45 @@ void BotManager::UpdateBots(uint32_t diff)
                 if (ReadAnchors().listed)
                 {
                     CountFarWoken(); // forgets the bots that left the world or parked, for lit=
+                    std::vector<TortoiseBots::TestAnchor::Awake> awake(TortoiseBots::TestAnchor::Count());
+                    std::vector<TortoiseBots::TestAnchor::Doing> doing(TortoiseBots::TestAnchor::Count());
+                    auto inWorld = [this](uint32_t guid) -> ::Player*
+                    {
+                        auto const it = m_bots.find(guid);
+                        return it == m_bots.end() ? nullptr : sObjectAccessor.FindPlayer(it->second.record.characterGuid);
+                    };
+                    auto within = [radiusYd = conf.nearRadiusYd](::Player* bot, uint32_t i)
+                    {
+                        TortoiseBots::TestAnchor::Spot const& at = TortoiseBots::TestAnchor::Get(i);
+                        return bot->GetMapId() == at.map &&
+                            TortoiseBots::Director::Dist2D(bot->GetPositionX(), bot->GetPositionY(), at.x, at.y) <= radiusYd;
+                    };
+                    for (auto const& kv : d.flashWoken)
+                    {
+                        ::Player* const bot = kv.second.anchor < 0 ? nullptr : inWorld(kv.first);
+                        if (bot && static_cast<size_t>(kv.second.anchor) < awake.size() && !within(bot, kv.second.anchor))
+                            TortoiseBots::TestAnchor::CountAwake(awake[kv.second.anchor], d.enRoute.count(kv.first) != 0,
+                                d.failedWalk.count(kv.first) != 0, kv.second.arrived);
+                    }
+                    for (auto const& kv : m_bots) // as the near count: every bot in the world
+                    {
+                        ::Player* const bot = kv.second.record.lifecycle == BotLifecycle::InWorld ? inWorld(kv.first) : nullptr;
+                        for (uint32_t i = 0; bot && i < doing.size(); ++i)
+                        {
+                            if (!within(bot, i))
+                                continue;
+                            NearStay::Mark mark;
+                            if (NearStay::Service::Instance().Find(kv.first, mark) && mark.spot.id)
+                                TortoiseBots::TestAnchor::CountDoing(doing[i], true, mark.spot.kind);
+                            else
+                            {
+                                NearStay::GoalSeen const seen = NearStaySeen(bot,
+                                    DirectorTravelTarget(kv.second.aiAdapter ? kv.second.aiAdapter->GetAI() : nullptr));
+                                TortoiseBots::TestAnchor::CountDoing(doing[i], seen.phase != NearStay::GoalPhase::None, seen.kind);
+                            }
+                            break; // the anchors stand apart
+                        }
+                    }
                     for (uint32_t i = 0; i < TortoiseBots::TestAnchor::Count(); ++i)
                     {
                         uint32_t const* bots = nullptr;
@@ -7796,7 +7998,8 @@ void BotManager::UpdateBots(uint32_t diff)
                         for (auto const& kv : d.flashWoken)
                             lit += kv.second.anchor == static_cast<int>(i);
                         TB_LOG_BASIC("TortoiseBots: %s", TortoiseBots::TestAnchor::MinuteLine(ReadAnchors().anchors[i].name,
-                            s_anchorAt[i].load(std::memory_order_relaxed) != 0, bots, lit, d.anchorTally[i]).c_str());
+                            s_anchorAt[i].load(std::memory_order_relaxed) != 0, bots, lit, d.anchorTally[i],
+                            awake[i], doing[i]).c_str());
                     }
                 }
                 for (TortoiseBots::TestAnchor::Tally& tally : d.anchorTally)

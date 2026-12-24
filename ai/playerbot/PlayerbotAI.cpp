@@ -43,6 +43,8 @@
 #include "runtime/CombatQueuePerf.h"
 #include "runtime/TestAnchor.h"
 #include "runtime/RunReleaseHold.h"
+#include "runtime/NearStay.h"
+#include "playerbot/strategy/actions/ChooseTravelTargetAction.h" // NearStayStepIn
 #include "../../runtime/WhyTrace.h"
 #include "../../runtime/BotActivityLease.h"
 #include "../../runtime/HireLifecycle.h"
@@ -3101,6 +3103,8 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
     SC_PHASE("UpdateAIInternal.DoNextAction", bot ? bot->GetName() : "(null)");
     m_c3Thought = true; // C3-0: this turn runs the engine (the trigger pass and the action walk)
 	DoNextAction(minimal);
+    if (TortoiseBots::NearStay::Service::Instance().TakeStepIn(bot->GetGUIDLow()))
+        ai::NearStayStepIn(this, bot);
     SC_PHASE("UpdateAIInternal.exit", bot ? bot->GetName() : "(null)");
 }
 

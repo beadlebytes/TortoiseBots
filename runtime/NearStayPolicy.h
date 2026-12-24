@@ -32,6 +32,8 @@ constexpr uint32_t kSpotMinMs = 2 * 60 * 1000, kSpotMaxMs = 4 * 60 * 1000; // at
 constexpr uint32_t kSpotBots = 3;        // bots on a stay at one spot
 constexpr float kSpotNearYd = 5.0f;      // this close to where it was going to stand: it is there
 constexpr float kLegYd = 200.0f;         // a longer way goes in legs: one walk order does not reach further
+constexpr float kMailboxYd = 1.5f;       // this far from its middle one is past a mailbox's model
+constexpr uint32_t kStepInMs = 20 * 1000; // LivingNearStayKeepBusy 2: idle this long the city routine steps in
 constexpr float kPlaceYd = 1.0f;         // LivingNearStayKeepBusy: this close is the same place
 constexpr size_t kPlaces = 64;           // ... and this many places with nothing are remembered
 constexpr uint32_t kSkipMs = 10 * 1000;  // ... and a cooldown is skipped once in this time, so no search every turn
@@ -129,6 +131,10 @@ inline uint32_t StayMs(uint32_t minMin, uint32_t maxMin, float roll)
     return lo + static_cast<uint32_t>((hi - lo) * static_cast<double>(std::min(1.0f, std::max(0.0f, roll))));
 }
 
+// What the director sees of the bot's travel target. Travel: on its way. Work: there. There: at a city spot.
+// Other: it has one and waits.
+enum class GoalPhase { None, Travel, Work, There, Other };
+
 // The city routine: in a capital, a bot on a stay that finds no goal walks to a service NPC or a mailbox near the centre,
 // stands there for a while and takes the next. Without it the bot stood still and the stay ended as idle.
 struct Spot
@@ -171,6 +177,34 @@ inline bool OnSpot(uint32_t spotId, uint32_t untilMs, uint32_t nowMs)
 {
     return spotId != 0 && untilMs - nowMs - 1 < 0x7fffffffu;
 }
+// Where a bot that stands at x, y has to see to: the spot, but for a mailbox a point in front of it. Its own model is
+// 2.0 to 3.5 yd high and stops every look at its middle (no stand was ever found at one: 183 of 183, 2026-12-23).
+inline void LookAt(Spot const& spot, float x, float y, float& lookX, float& lookY)
+{
+    lookX = spot.x;
+    lookY = spot.y;
+    float const dx = x - spot.x, dy = y - spot.y;
+    float const yd = std::sqrt(dx * dx + dy * dy);
+    if (std::string(spot.kind) != "mailbox" || yd <= kMailboxYd)
+        return;
+    lookX += dx / yd * kMailboxYd;
+    lookY += dy / yd * kMailboxYd;
+}
+// LivingNearStayKeepBusy 2: may the city routine step in for a bot no search of its own brings there? idleMs: the director
+// has not seen it busy for that long. atSpot: it stands at a spot that is still its own.
+struct StepInFacts
+{
+    int keepBusy = 0;
+    uint32_t idleMs = 0;
+    GoalPhase phase = GoalPhase::None;
+    bool cooldown = false; // that goal is over and only waits
+    bool alive = true, combat = false, moving = false, trading = false, atSpot = false;
+};
+inline bool MayStepIn(StepInFacts const& f)
+{
+    return f.keepBusy == 2 && f.idleMs >= kStepInMs && (f.phase == GoalPhase::None || f.cooldown) && f.alive && !f.combat &&
+        !f.moving && !f.trading && !f.atSpot;
+}
 // Is the next leg any nearer than the last one was? Both: the way left when the leg began.
 inline bool LegProgress(float beforeYd, float nowYd) { return beforeYd - nowYd >= kNearerYd; }
 
@@ -199,9 +233,6 @@ inline uint32_t SinceMs(uint32_t thenMs, uint32_t nowMs)
     return ms > 0x7fffffffu ? 0 : ms;
 }
 
-// What the director sees of the bot's travel target. Travel: on its way. Work: there. There: at a city spot.
-// Other: it has one and waits.
-enum class GoalPhase { None, Travel, Work, There, Other };
 struct GoalSeen
 {
     GoalPhase phase = GoalPhase::None;

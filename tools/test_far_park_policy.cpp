@@ -109,6 +109,79 @@ int main()
     CHECKF(F::PickSpot(spots, nodes, any, 0, {5, false, 0})->node == 1); // off
     nodes[2].mobLevelA = 9;
     CHECKF(!F::PickSpot(spots, nodes, any, 0, {5, false, 4}));
+    // The ring: 3 mobs 80 yd out are not seen at 60 (0 = as before), but at 100.
+    CHECKF(F::DangerRingYd(0) == 60.0f && F::DangerRingYd(-5) == 60.0f && F::DangerRingYd(100) == 100.0f);
+    {
+        auto const level = [&nodes](float ringYd)
+        {
+            std::vector<uint32_t> levels;
+            for (float const at : {80.0f, 85.0f, 100.0f, 101.0f})
+                if (F::InDangerRing(nodes[1], nodes[1].x + at, nodes[1].y, ringYd))
+                    levels.push_back(18);
+            return F::MobLevel(levels);
+        };
+        CHECKF(level(F::DangerRingYd(0)) == 0 && level(F::DangerRingYd(100)) == 18);
+        CHECKF(!F::Dangerous(level(60.0f), 5, 4) && F::Dangerous(level(100.0f), 5, 4));
+    }
+
+    // The record of a spot: 2 failures of 10 leave it open, the third closes it for an hour; on trial after that one more
+    // closes it again. What the caller does not note (the player left, the bot went offline) changes nothing.
+    {
+        using R = F::SpotRecord;
+        nodes[1].mobLevelA = nodes[2].mobLevelA = 0;
+        R rec;
+        CHECKF(F::PickSpot(spots, nodes, any, 0, {}, &rec)->node == 1 && F::PickSpot(spots, nodes, any, 1, {}, &rec)->node == 2);
+        for (int i = 0; i < 8; ++i)
+            CHECKF(!rec.Note(1, R::End::Arrived, 50, 1000));
+        CHECKF(!rec.Note(1, R::End::Lost, 0, 1000) && !rec.Note(1, R::End::Died, 0, 1000));
+        CHECKF(rec.StateOf(1) == R::State::Open && rec.Failures(1) == 2);
+        CHECKF(rec.Text(1) == "died=1 lost=1 expired=0 of=10 walkSec=50");
+        CHECKF(F::PickSpot(spots, nodes, any, 0, {}, &rec)->node == 1);
+        CHECKF(rec.Note(1, R::End::Expired, 0, 2000) && rec.StateOf(1) == R::State::Closed && rec.Failures(1) == 3);
+        for (uint32_t roll = 0; roll < 4; ++roll)
+            CHECKF(F::PickSpot(spots, nodes, any, roll, {}, &rec)->node == 2);
+        CHECKF(F::PickSpot(spots, nodes, any, 0, {})->node == 1); // the record off: as before
+        CHECKF(rec.Reopen(2000 + R::kCloseMs - 1).empty());
+        CHECKF(rec.Reopen(2000 + R::kCloseMs) == std::vector<uint32_t>{1} && rec.StateOf(1) == R::State::Open);
+        CHECKF(!rec.Note(1, R::End::Arrived, 50, 9000000));
+        CHECKF(rec.Note(1, R::End::Lost, 0, 9000000) && rec.StateOf(1) == R::State::Closed);
+
+        // All closed: the one that failed least, never nothing. But the danger rule still refuses, and so does the zone.
+        for (int i = 0; i < 5; ++i)
+            rec.Note(2, R::End::Lost, 0, 9000000);
+        CHECKF(rec.Failures(2) == 5 && F::PickSpot(spots, nodes, any, 1, {}, &rec)->node == 1);
+        nodes[1].mobLevelA = 9;
+        CHECKF(F::PickSpot(spots, nodes, any, 1, {5, false, 4}, &rec)->node == 2);
+        nodes[2].mobLevelA = 9;
+        CHECKF(!F::PickSpot(spots, nodes, any, 1, {5, false, 4}, &rec));
+        CHECKF(!F::PickSpot(spots, nodes, [](uint32_t) { return false; }, 1, {}, &rec));
+        nodes[1].mobLevelA = nodes[2].mobLevelA = 0;
+
+        // Old failures drop out of the last 10.
+        rec.Clear();
+        rec.Note(1, R::End::Lost, 0, 0);
+        rec.Note(1, R::End::Lost, 0, 0);
+        for (int i = 0; i < 9; ++i)
+            rec.Note(1, R::End::Arrived, 50, 0);
+        CHECKF(rec.Failures(1) == 1 && !rec.Note(1, R::End::Lost, 0, 0) && rec.StateOf(1) == R::State::Open);
+
+        // Slow: at least 5 walks with a middle one over 120 s; taken only when no other spot fits, before a closed one.
+        rec.Clear();
+        for (int i = 0; i < 4; ++i)
+            rec.Note(1, R::End::Arrived, 200, 0);
+        CHECKF(rec.StateOf(1) == R::State::Open);
+        rec.Note(1, R::End::Arrived, 121, 0);
+        CHECKF(rec.StateOf(1) == R::State::Slow && F::StateName(rec.StateOf(1)) == std::string("slow"));
+        for (uint32_t roll = 0; roll < 4; ++roll)
+            CHECKF(F::PickSpot(spots, nodes, any, roll, {}, &rec)->node == 2);
+        for (int i = 0; i < 3; ++i)
+            rec.Note(2, R::End::Lost, 0, 0);
+        CHECKF(rec.StateOf(2) == R::State::Closed && F::PickSpot(spots, nodes, any, 1, {}, &rec)->node == 1);
+        rec.Clear();
+        for (int i = 0; i < 5; ++i)
+            rec.Note(1, R::End::Arrived, 120, 0);
+        CHECKF(rec.StateOf(1) == R::State::Open);
+    }
     nodes[1].mobLevelA = nodes[2].mobLevelA = 0;
     nodes[2].z = 0;
 
