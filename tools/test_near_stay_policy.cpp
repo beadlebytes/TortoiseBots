@@ -639,6 +639,43 @@ int main()
         CHECKF(!N::MayTakePoint(s, {10.5f, 0.0f, 0.0f}) && N::MayTakePoint(s, {11.5f, 0.0f, 0.0f}), "1 yd apart");
     }
     {
+        // The spot a ring point must have a path to: the failed ones in turn, not the one near by.
+        std::vector<int> const failed = {11, 12, 13}, others = {21, 22, 23, 24};
+        auto const any = [](int) { return true; };
+        auto const is = [](int const* target, int id) { return target && *target == id; };
+        CHECKF(is(N::HopTarget(failed, others, 0, any), 11) && is(N::HopTarget(failed, others, 1, any), 12) &&
+            is(N::HopTarget(failed, others, 2, any), 13) && is(N::HopTarget(failed, others, 3, any), 11), "in turn");
+        auto const not12 = [](int id) { return id != 12; };
+        CHECKF(is(N::HopTarget(failed, others, 1, not12), 13) && is(N::HopTarget(failed, others, 2, not12), 13),
+            "no place to stand: the next failed one, not another spot");
+        CHECKF(is(N::HopTarget(failed, others, 1, [](int id) { return id > 21; }), 22), "none of them has one: another spot");
+        int asked = 0;
+        auto const nobody = [&](int) { ++asked; return false; };
+        CHECKF(!N::HopTarget(failed, others, 7, nobody) && asked == 6, "three of each are asked, then none: %d", asked);
+        std::vector<int> const empty;
+        CHECKF(is(N::HopTarget(empty, others, 5, any), 21) && !N::HopTarget(empty, empty, 5, any), "nothing failed, nothing there");
+        std::vector<int> const five = {1, 2, 3, 4, 5};
+        asked = 0;
+        CHECKF(!N::HopTarget(five, empty, 4, nobody) && asked == 3, "five failed: still three");
+
+        // The finding on 11a684904: the near points reach only the spot on the same cut-off ground (21). Not a way out.
+        N::Stuck s;
+        s.NoPath(0, 0.0f, 0.0f, 0.0f, 11);
+        s.Begin();
+        auto const flat = [](uint32_t i, N::RingPoint& p) { N::RingXY(i, 0.0f, 0.0f, p.x, p.y); return true; };
+        auto const ok = [](N::RingPoint const&) { return N::Unseen::Ok; };
+        auto const path = [&](N::RingPoint const& p)
+        {
+            int const* target = N::HopTarget(failed, others, s.searches, any);
+            bool const outside = std::hypot(p.x, p.y) > 10.0f;
+            return target && (*target == 21 || (outside && *target != 12)); // 12 is out of reach from everywhere
+        };
+        for (int turn = 0; s.step == N::StuckStep::Search && turn < 100; ++turn)
+            N::SearchRing(s, 1000, flat, ok, path, [] { return false; });
+        CHECKF(s.step == N::StuckStep::Hop && std::fabs(std::hypot(s.hop.x, s.hop.y) - 12.0f) < 0.01f && s.searches <= 26,
+            "off the cut-off ground: %.1f yd after %u", std::hypot(s.hop.x, s.hop.y), s.searches);
+    }
+    {
         // The search. A flat floor; the rule and the path are the case's own.
         auto const flat = [](uint32_t i, N::RingPoint& p) { N::RingXY(i, 0.0f, 0.0f, p.x, p.y); return true; };
         auto const never = [] { return false; };

@@ -706,7 +706,7 @@ bool ai::NearStayTakesTrap(PlayerbotAI* ai, Player* bot)
 }
 
 // A bot whose place has no path to any city spot. The order (planner, 2026-12-24): hop to the nearest point that has a path
-// and that no viewer sees, else wait for the viewer to look away; the visible rescue only when no point has a path. Both
+// to a spot the bot failed to reach and that no viewer sees, else wait for the viewer to look away; the visible rescue only when no point has a path. Both
 // ends pass the rule: no viewer within 25 yd and none with a clear line. A check that can't be made counts as seen.
 void ai::NearStayStuck(PlayerbotAI* ai, Player* bot)
 {
@@ -803,37 +803,41 @@ void ai::NearStayStuck(PlayerbotAI* ai, Player* bot)
                 p.z = height;
                 return true;
             };
-            // To the city spot nearest to the point. One stand point per spot and turn.
+            // To a spot it failed to reach from here (N::HopTarget). One stand point per spot and turn.
+            std::vector<N::Spot const*> failed, others;
+            for (N::Spot const& spot : *stay.spots)
+            {
+                if (spot.map != botPos.GetMapId())
+                    continue;
+                if (stuck.spots.count(spot.id))
+                    failed.push_back(&spot);
+                else if (!stay.failedSpots.count(spot.id))
+                    others.push_back(&spot);
+            }
+            auto const spotYd = [&](N::Spot const* spot)
+            {
+                return botPos.distance(WorldPosition(spot->map, spot->x, spot->y, spot->z));
+            };
+            std::sort(others.begin(), others.end(), [&](N::Spot const* a, N::Spot const* b) { return spotYd(a) < spotYd(b); });
             std::map<uint32, std::pair<bool, WorldPosition>> stands;
+            auto const hasStand = [&](N::Spot const* spot)
+            {
+                auto const [it, fresh] = stands.try_emplace(spot->id);
+                N::PointRefusals refused;
+                if (fresh)
+                    it->second.first = FindSpotStand(bot, *spot, stay.keepBusy, it->second.second, refused);
+                return it->second.first;
+            };
             auto const path = [&](N::RingPoint const& p)
             {
                 uint64 const startUs = turndeadline::NowUs();
                 WorldPosition const from(botPos.GetMapId(), p.x, p.y, p.z);
-                N::Spot const* nearest = nullptr;
-                float nearestYd = 0.0f;
-                for (N::Spot const& spot : *stay.spots)
-                {
-                    if (spot.map != from.GetMapId() || stay.failedSpots.count(spot.id))
-                        continue;
-                    float const yd = from.distance(WorldPosition(spot.map, spot.x, spot.y, spot.z));
-                    if (!nearest || yd < nearestYd)
-                    {
-                        nearest = &spot;
-                        nearestYd = yd;
-                    }
-                }
                 bool found = false;
-                if (nearest)
+                if (N::Spot const* const* target = N::HopTarget(failed, others, stuck.searches, hasStand))
                 {
-                    auto const [it, fresh] = stands.try_emplace(nearest->id);
-                    N::PointRefusals refused;
-                    if (fresh)
-                        it->second.first = FindSpotStand(bot, *nearest, stay.keepBusy, it->second.second, refused);
-                    if (it->second.first)
-                    {
-                        std::vector<WorldPosition> const way = from.GetPathTo(it->second.second, bot);
-                        found = way.size() >= 2 && it->second.second.isPathTo(way, 3.0f);
-                    }
+                    WorldPosition const& stand = stands[(*target)->id].second;
+                    std::vector<WorldPosition> const way = from.GetPathTo(stand, bot);
+                    found = way.size() >= 2 && stand.isPathTo(way, 3.0f);
                 }
                 stuck.searchUs += static_cast<uint32>(turndeadline::NowUs() - startUs);
                 return found;

@@ -39,7 +39,7 @@ namespace ai
     void NearStayStepIn(PlayerbotAI* ai, Player* bot);
 
     // LivingNearStayStranded: one turn of the cure for a bot with no path to any city spot from where it stands: hop to a
-    // point near by that has one, when no viewer sees it (runtime/NearStayStuck.h). On the bot's own turn.
+    // point near by with a path to a spot it failed to reach, when no viewer sees it (runtime/NearStayStuck.h). On the bot's own turn.
     void NearStayStuck(PlayerbotAI* ai, Player* bot);
     // The NOPATH count is full and city spots failed from this place too: the cure above has it, not the visible rescue.
     bool NearStayTakesTrap(PlayerbotAI* ai, Player* bot);

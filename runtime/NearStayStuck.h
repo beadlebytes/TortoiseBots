@@ -1,8 +1,8 @@
 #pragma once
 
 // LivingNearStayStranded, a bot in the capital with no path to any city spot from the place it stands at.
-// The cure: a hop nobody sees to the nearest floor point around it that has a path to a city spot; if no point has one,
-// the old rescue. Pure rules: no game objects here, the caller passes floor, sight and path in. Tests: test_near_stay_policy.
+// The cure: a hop nobody sees to the nearest floor point around it that has a path to a spot the bot just failed to reach
+// (another spot can lie on the same cut-off ground, so a path to it proves nothing); if no point has one, the old rescue. Pure rules: no game objects here, the caller passes floor, sight and path in. Tests: test_near_stay_policy.
 
 #include "NearStayPolicy.h"
 
@@ -28,6 +28,7 @@ constexpr uint32_t kRingSearches = 60;   // path searches per ring search
 constexpr uint32_t kRingTurnSearches = 4; // ... and per bot turn
 constexpr uint32_t kRingTurnPoints = 15; // points looked at per bot turn
 constexpr size_t kRingKept = 8;          // points with a path kept for when the viewer is gone
+constexpr size_t kTargetTries = 3;       // spots asked for a stand point, per point
 
 // --- who sees it ---
 
@@ -168,6 +169,24 @@ inline bool MayTakePoint(Stuck const& s, RingPoint const& p)
         if (std::hypot(p.x - other.x, p.y - other.y) < kRingApartYd && std::fabs(p.z - other.z) < 2.0f)
             return false;
     return true;
+}
+// The spot the turn-th point of a ring needs a path to: a spot the bot failed to reach from here, a different one for each
+// point, because one spot alone may be out of reach from everywhere. A spot without a stand point is passed over. Only when
+// none of the failed ones has a stand point: one of the others, in the order given. At most kTargetTries of each are asked.
+// Null when none of those has one. stand(target): does it have a place to stand?
+template <class Target, class Stand>
+Target const* HopTarget(std::vector<Target> const& failed, std::vector<Target> const& others, uint32_t turn, Stand&& stand)
+{
+    for (size_t i = 0; i < failed.size() && i < kTargetTries; ++i)
+    {
+        Target const& target = failed[(turn + i) % failed.size()];
+        if (stand(target))
+            return &target;
+    }
+    for (size_t i = 0; i < others.size() && i < kTargetTries; ++i)
+        if (stand(others[i]))
+            return &others[i];
+    return nullptr;
 }
 // The first kept point nobody sees, else wait. No path searches.
 template <class Rule>
