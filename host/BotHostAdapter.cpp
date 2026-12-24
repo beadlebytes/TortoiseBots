@@ -19,6 +19,7 @@
 #include "../runtime/ObservabilityEmitter.h"
 #include "../runtime/DashboardLauncher.h"
 #include "../runtime/CombatMonitorService.h"
+#include "../runtime/PassingBuffsService.h"
 #include "../runtime/RunTrace.h"
 #include "../runtime/WhyTrace.h"
 #include "../runtime/DecisionCapture.h"
@@ -334,6 +335,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     {
         ReloadTurnCapKeys();
         TortoiseBots::ReloadCadenceConf(); // R-cad: bots pick a new value up within 5 s
+        PassingBuffsService::Instance().ReloadConfig(); // PassingBuffChance, PauseSeconds, RetrySeconds
     }
     // C0a "BOTPERF slow": diff is the last world tick's length, so the kept parts of that tick are printed now, under
     // its number.

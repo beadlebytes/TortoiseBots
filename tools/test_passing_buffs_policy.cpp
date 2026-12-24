@@ -57,10 +57,10 @@ static void TestBlessingChoice()
 static void TestChanceGates()
 {
     // 1 in 5 buff: rolls 0, 5, 10 win; 1-4 lose.
-    CHECK(PassingRollWon(0, kPassingBuffChanceDivisor));
-    CHECK(!PassingRollWon(1, kPassingBuffChanceDivisor));
-    CHECK(!PassingRollWon(4, kPassingBuffChanceDivisor));
-    CHECK(PassingRollWon(5, kPassingBuffChanceDivisor));
+    CHECK(PassingRollWon(0, 5));
+    CHECK(!PassingRollWon(1, 5));
+    CHECK(!PassingRollWon(4, 5));
+    CHECK(PassingRollWon(5, 5));
     // 1 in 2 heal: even rolls win.
     CHECK(PassingRollWon(0, kPassingHealChanceDivisor));
     CHECK(!PassingRollWon(1, kPassingHealChanceDivisor));
@@ -80,6 +80,28 @@ static void TestCooldowns()
     CHECK(!PassingCooldownReady(1000, 1000 + kPassingHealCooldownSec - 1, kPassingHealCooldownSec));
     CHECK(PassingCooldownReady(1000, 1000 + kPassingHealCooldownSec, kPassingHealCooldownSec));
     std::printf("  [PASS] cooldowns\n");
+}
+
+static void TestSettings()
+{
+    // Chance: the default wins 20 of 100 rolls, as 1 in 5 did.
+    int won = 0;
+    for (std::uint32_t roll = 0; roll < 100; ++roll)
+        won += PassingChanceWon(roll, kPassingBuffChanceDefaultPct) ? 1 : 0;
+    CHECK(won == 20);
+    CHECK(!PassingChanceWon(0, 0));
+    CHECK(PassingChanceWon(99, 100));
+    // Retry: 0 never waits; above 0 waits out the time since the last try.
+    CHECK(PassingRetryReady(1000, 1000, 0));
+    CHECK(PassingRetryReady(0, 1000, 60));
+    CHECK(!PassingRetryReady(1000, 1059, 60));
+    CHECK(PassingRetryReady(1000, 1060, 60));
+    // Skip reason: GM mode counts whether or not the GM is visible.
+    CHECK(PassingPlayerSkipReason(false, false) == nullptr);
+    CHECK(std::string(PassingPlayerSkipReason(true, false)) == "GM mode");
+    CHECK(std::string(PassingPlayerSkipReason(true, true)) == "GM mode");
+    CHECK(std::string(PassingPlayerSkipReason(false, true)) == "invisible");
+    std::printf("  [PASS] settings and skip reason\n");
 }
 
 static void TestHealBand()
@@ -110,6 +132,7 @@ int main()
     TestBlessingChoice();
     TestChanceGates();
     TestCooldowns();
+    TestSettings();
     TestHealBand();
     TestMeeting();
     std::printf("All passing-buffs policy tests passed (%d checks).\n", checks);
