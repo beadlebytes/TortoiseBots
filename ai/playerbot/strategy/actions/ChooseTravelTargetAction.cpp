@@ -470,6 +470,7 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
     // LivingNearStayKeepBusy: a way to a spot can lead through a zone that is not the city's. It walks on there, and does
     // not wander off (WanderOnEmptyPick).
     uint32 const nowMs = WorldTimer::getMSTime();
+    // By area, so some terraces of a city count as outside (their area carries no capital flag).
     bool const inCity = ai->IsInCapitalCity();
     if (!N::MayRunRoutine(inCity, N::OnSpot(stay.spot.id, stay.spotUntilMs, nowMs), stay.keepBusy, stay.stranded, stay.noWayIn))
     {
@@ -477,14 +478,14 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
         return false;
     }
     // LivingNearStayStranded: a bot that landed outside walks in, or wanders when there is no way.
-    auto const logOutside = [&](N::OutsideAct act, std::string const& why)
+    auto const logOutside = [&](N::OutsideAct act, std::string const& why, char const* noStep = nullptr)
     {
         if (act != N::OutsideAct::None)
             stays.Outside(guid, act, nowMs);
         char place[64];
         std::snprintf(place, sizeof(place), "%.0f,%.0f,%.1f ", botPos.getX(), botPos.getY(), botPos.getZ());
         sPlayerbotAIConfig.logEvent(ai, "NearStayOutside",
-            act == N::OutsideAct::None ? "none" : N::OutsideName(act), place + why);
+            noStep ? noStep : N::OutsideName(act), place + why);
     };
 
     auto const failed = [&](N::Spot const& spot, std::string const& why, bool giveUp = true)
@@ -592,7 +593,17 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
         return true;
     }
     if (!inCity && tries)
-        logOutside(N::OutsideAct::None, "spots=" + std::to_string(tries) + " nopoint=" + std::to_string(noPoint));
+    {
+        // No step taken: no spot had a place to stand, or a first leg was refused. Once a minute for each of the two.
+        char const* const noStep = noPoint == tries ? "nopoint" : "noleg";
+        AiObjectContext* context = ai->GetAiObjectContext();
+        std::string const throttleKey = std::string("near stay outside log::") + noStep;
+        if (AI_VALUE2(time_t, "manual time", throttleKey) <= time(0))
+        {
+            SET_AI_VALUE2(time_t, "manual time", throttleKey, time(0) + MINUTE);
+            logOutside(N::OutsideAct::None, "spots=" + std::to_string(tries) + " nopoint=" + std::to_string(noPoint), noStep);
+        }
+    }
     stays.Quieted(guid, tries ? N::Quiet::SpotFails : N::Quiet::NoSpot);
     return false;
 }
