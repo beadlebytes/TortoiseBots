@@ -228,6 +228,38 @@ int main()
     plan = F::PlanWakes(players, donors, fits, [](size_t, F::Donor const& d) { return d.guid == 3 ? 0 : 1; }, 9);
     CHECKF(plan.moves.size() == 2 && plan.moves[0].guid == 5 && plan.noSpot == 1);
 
+    // LivingNearCityMin 0: the wake plan is move for move the one LivingNearMin/Max alone gives, in a capital too.
+    // Set, only the capital's share grows.
+    {
+        std::vector<F::Donor> many;
+        for (uint32_t guid = 1; guid <= 200; ++guid)
+            many.push_back({guid, 10 + guid % 12, guid % 5 == 0, guid * 7 % 100});
+        auto const isCapital = [](uint32_t zone) { return zone == 1519; };
+        D::NearBand const village{12, 15};
+        auto const planWith = [&](std::function<D::NearBand(uint32_t zone)> const& bandOf, uint32_t inCity, uint32_t budget)
+        {
+            std::vector<D::NearPlayer> at = {player(7, 1519, D::NearShort(inCity, 0, bandOf(1519))),
+                player(8, 12, D::NearShort(9, 0, bandOf(12)))};
+            std::vector<std::pair<uint32_t, size_t>> moves;
+            F::WakePlan const wakes = F::PlanWakes(at, many, fits, spotYes, budget);
+            for (F::WakeMove const& move : wakes.moves)
+                moves.push_back({move.guid, move.playerIndex});
+            return moves;
+        };
+        auto const before = [&](uint32_t) { return village; };
+        D::CityCrowd const off = D::ReadCityCrowd(0, 110, "1519", isCapital);
+        auto const withOff = [&](uint32_t zone) { return D::BandFor(zone, isCapital(zone), village, off); };
+        for (uint32_t inCity : {0u, 5u, 10u, 11u, 12u, 15u, 40u})
+            for (uint32_t budget : {0u, 1u, 10u, 200u})
+                CHECKF(planWith(withOff, inCity, budget) == planWith(before, inCity, budget));
+        CHECKF(planWith(before, 5, 200).size() == 7 + 3);
+        D::CityCrowd const on = D::ReadCityCrowd(100, 110, "1519", isCapital);
+        auto const withOn = [&](uint32_t zone) { return D::BandFor(zone, isCapital(zone), village, on); };
+        auto const moves = planWith(withOn, 5, 200);
+        CHECKF(std::count_if(moves.begin(), moves.end(), [](auto const& m) { return m.second == 0; }) == 95);
+        CHECKF(std::count_if(moves.begin(), moves.end(), [](auto const& m) { return m.second == 1; }) == 3);
+    }
+
     // Claims: oldest first; one that cannot land takes no wake and waits, and the rest go on meanwhile.
     {
         using R = F::ClaimQueue::Result;

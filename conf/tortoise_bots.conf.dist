@@ -195,6 +195,17 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # of hidden bots): read and logged only, not built yet.
 # AiPlayerbot.LivingNearMin = 10
 # AiPlayerbot.LivingNearMax = 15
+# A crowd in the capitals (LivingNearCityMin: default 0 = off, else 1-200 bots; try 100 with a Max of 110). A player or test
+# anchor in a capital gets this band instead of LivingNearMin/Max; anywhere else nothing changes. A Max below Min counts as
+# Min. Read again about every 10 s. Bots already there are not sent away when it goes down: they leave as their stays end.
+# Log: a "run switch" line on every change, and the band in use per player in "near=" on the director's minute line.
+# AiPlayerbot.LivingNearCityMin = 0
+# AiPlayerbot.LivingNearCityMax = 0
+# Only these capitals, as zone ids with commas (default empty = every capital). Temporary: for a test of one city beside the
+# others. Stormwind 1519, Ironforge 1537, Darnassus 1657, Orgrimmar 1637, Thunder Bluff 1638, Undercity 1497,
+# Alah'Thalas 2040. An entry that is no capital is left out and named in the run switch line; a list with no capital in it
+# holds nowhere.
+# AiPlayerbot.LivingNearCityZones =
 # AiPlayerbot.LivingNearRadiusYd = 200
 # Near donors: never a bot farther than this from the player (it would walk too long, always active while it
 # travels); N2 relocates those.

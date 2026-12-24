@@ -93,6 +93,43 @@ int main()
     CHECKD(D::NearShort(2, 0, D::NearBand{12, 12}) == 10);
     CHECKD(D::NearShort(0, 0, D::NearBand{20, 15}) == 15); // a min above max never pulls past max
 
+    // A capital's own band (LivingNearCityMin/Max/Zones). Stormwind 1519 and Ironforge 1537 are capitals, Elwynn 12 is not.
+    auto const isCapital = [](uint32_t zone) { return zone == 1519 || zone == 1537; };
+    D::NearBand const village{12, 15};
+    auto const bandIs = [&](uint32_t zone, D::CityCrowd const& city, uint32_t min, uint32_t max)
+    {
+        D::NearBand const got = D::BandFor(zone, isCapital(zone), village, city);
+        return got.min == min && got.max == max;
+    };
+    // Min 0 is off, whatever the other two say; so is a build with no setting at all.
+    for (D::CityCrowd const& off : {D::CityCrowd(), D::ReadCityCrowd(0, 0, "", isCapital),
+             D::ReadCityCrowd(0, 110, "1519", isCapital)})
+        CHECKD(bandIs(1519, off, 12, 15) && bandIs(1537, off, 12, 15) && bandIs(12, off, 12, 15) && bandIs(0, off, 12, 15));
+    // No list: every capital, never a village.
+    D::CityCrowd const every = D::ReadCityCrowd(100, 110, "", isCapital);
+    CHECKD(bandIs(1519, every, 100, 110) && bandIs(1537, every, 100, 110) && bandIs(12, every, 12, 15));
+    CHECKD(D::NearShort(15, 0, D::BandFor(1519, true, village, every)) == 85);
+    CHECKD(D::NearShort(15, 0, D::BandFor(12, false, village, every)) == 0);
+    CHECKD(D::NearShort(11, 0, D::BandFor(12, false, village, every)) == 1);
+    // A listed city changes, one that is not listed does not.
+    D::CityCrowd const one = D::ReadCityCrowd(100, 110, "1519", isCapital);
+    CHECKD(bandIs(1519, one, 100, 110) && bandIs(1537, one, 12, 15) && bandIs(12, one, 12, 15));
+    D::CityCrowd const two = D::ReadCityCrowd(100, 110, " \"1537, 1519,\" ", isCapital);
+    CHECKD(bandIs(1519, two, 100, 110) && bandIs(1537, two, 100, 110) && two.leftOut.empty());
+    // A max below the min is raised to it.
+    CHECKD(bandIs(1519, D::ReadCityCrowd(100, 0, "", isCapital), 100, 100));
+    CHECKD(bandIs(1519, D::ReadCityCrowd(100, 99, "", isCapital), 100, 100));
+    // Entries that are no capital are left out and named; a list of only those never means every capital.
+    D::CityCrowd const bad = D::ReadCityCrowd(100, 110, "12,Stormwind,99999999999,-1519", isCapital);
+    CHECKD(bandIs(1519, bad, 12, 15) && bandIs(12, bad, 12, 15) && bad.leftOut == "12,Stormwind,99999999999,-1519");
+    // The run-switch line's text.
+    CHECKD(D::CityCrowdText(D::ReadCityCrowd(0, 110, "1519", isCapital), village) ==
+        "0 (off: a player in a capital gets 12-15 bots like anywhere else)");
+    CHECKD(D::CityCrowdText(every, village) == "100-110 in every capital (bots near a player there; 12-15 elsewhere)");
+    CHECKD(D::CityCrowdText(two, village) == "100-110 in zone 1519,1537 (bots near a player there; 12-15 elsewhere)");
+    CHECKD(D::CityCrowdText(D::ReadCityCrowd(100, 110, "12", isCapital), village) ==
+        "100-110 in no capital (bots near a player there; 12-15 elsewhere; not a capital's zone id, left out: 12)");
+
     // PlanNear: nearest first, by guid on ties; skips bots within the radius, on other maps, or that do not fit.
     auto fitsAll = [](uint32_t, uint32_t level, bool) -> bool { return level != 99; };
     std::vector<D::NearPlayer> np = {{7, 0, 0, 0, 33, 2}};
@@ -189,10 +226,12 @@ int main()
     CHECKD(D::NearNodes(nodes, 1000, 0, 200.0f, false).empty()); // no fallback (flashlight)
     CHECKD(D::NearNodes({}, 0, 0, 200.0f).empty());
 
-    std::string const nearLine = D::NearPart({{7, 12}, {0, 3}}, band, 4, 0);
+    std::string const nearLine = D::NearPart({{7, 12, band}, {0, 3, band}}, 4, 0);
     std::printf("%s\n", nearLine.c_str());
     CHECKD(nearLine == " near=7:12/10-15,0:3/10-15 steerNear=4 relocated=0");
-    CHECKD(D::NearPart({}, band, 0, 0) == " near=- steerNear=0 relocated=0");
+    CHECKD(D::NearPart({}, 0, 0) == " near=- steerNear=0 relocated=0");
+    // Each player's own band.
+    CHECKD(D::NearPart({{7, 98, {100, 110}}, {0, 13, village}}, 0, 0) == " near=7:98/100-110,0:13/12-15 steerNear=0 relocated=0");
     std::printf(g_fail ? "test_population_director: FAILED %d\n" : "test_population_director: passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

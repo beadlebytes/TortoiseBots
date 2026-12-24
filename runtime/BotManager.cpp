@@ -754,7 +754,7 @@ struct DirectorState
     uint32_t steered = 0, arrived = 0, expired = 0, left = 0, stayed = 0;
     std::map<uint32_t, uint32_t> lastDemand, lastHave;
     uint32_t steerNear = 0, relocated = 0;                  // N1/N2, since the minute line
-    std::vector<std::pair<uint32_t, uint32_t>> lastNear;    // player guidLow -> bots within the radius (last pass)
+    std::vector<TortoiseBots::Director::NearCount> lastNear; // per player: bots within the radius and its band (last pass)
     // (player guidLow, zone) -> why pool bots were not steered to it, since the minute line (log only)
     std::map<std::pair<uint32_t, uint32_t>, TortoiseBots::Director::DonorTally> donors;
     TortoiseBots::Overrides::GuardCounts guard;             // O2 (StateGuard)
@@ -1161,6 +1161,12 @@ bool FarLodOn(uint32_t nowMs)
     return s_farLodAsked == 1 && LivingDirector().on;
 }
 
+bool IsCapitalZone(uint32_t zone)
+{
+    AreaTableEntry const* const entry = AreaEntry::GetById(zone);
+    return entry && (entry->Flags & AREA_FLAG_CAPITAL);
+}
+
 struct NearStayConf
 {
     bool on = false;
@@ -1174,13 +1180,15 @@ struct NearStayConf
     bool spotRecord = false;
     uint32_t tripMs = 0; // 0: kDirectorTripMs, and a bot that did not get there parks like any other
     float sightYd = 0.0f; // 0: no landing nearer than LivingHiddenYd
+    TortoiseBots::Director::CityCrowd cityCrowd; // the band near a player in a capital
 };
 
 // AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
 // every stay. A stay keeps the size and length it began with. With them the three of the second city test, each default 0:
 // LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels;
 // of the third: LivingNearSpotRecord and LivingNearTripSec; and of the fourth: LivingNearStayStranded (kept like KeepBusy)
-// and LivingNearSightYd.
+// and LivingNearSightYd. And the crowd in a capital: LivingNearCityMin (default 0: off), LivingNearCityMax and
+// LivingNearCityZones (temporary, to test one city beside the others; empty: every capital).
 NearStayConf const& NearStaySettings(uint32_t nowMs)
 {
     static NearStayConf s_nearStay;      // T4: world thread
@@ -1266,6 +1274,16 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
                     "LivingHiddenYd" : "no nearer than LivingHiddenYd to any player",
                 sightYd && sightYd >= LivingDirector().hiddenYd ? "; LivingHiddenYd is not more, so it does nothing" : "");
         s_sightYdAsked = sightYd;
+
+        static std::string s_cityCrowdSaid; // T4: world-thread
+        s_nearStay.cityCrowd = TortoiseBots::Director::ReadCityCrowd(
+            number("LivingNearCityMin", "AiPlayerbot.LivingNearCityMin", "0", 0, 200),
+            number("LivingNearCityMax", "AiPlayerbot.LivingNearCityMax", "0", 0, 200),
+            ReadLivingSetting("LivingNearCityZones", "AiPlayerbot.LivingNearCityZones", ""), IsCapitalZone);
+        std::string const cityCrowd = TortoiseBots::Director::CityCrowdText(s_nearStay.cityCrowd, LivingDirector().nearBand);
+        if (cityCrowd != s_cityCrowdSaid)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearCityMin/Max/Zones: %s", cityCrowd.c_str());
+        s_cityCrowdSaid = cityCrowd;
     }
     return s_nearStay;
 }
@@ -7666,7 +7684,8 @@ void BotManager::UpdateBots(uint32_t diff)
                         nearPlayers[i].x, nearPlayers[i].y) <= radiusYd)
                         ++nearCount[i];
             }
-            // Near demand: min - near - (steers on their way to that player); none at or above max.
+            // Near demand: min - near - (steers on their way to that player); none at or above max. A capital may have a
+            // band of its own (LivingNearCityMin).
             d.lastNear.clear();
             bool anyNearShort = false;
             for (size_t i = 0; i < nearPlayers.size(); ++i)
@@ -7675,10 +7694,12 @@ void BotManager::UpdateBots(uint32_t diff)
                 for (auto const& trip : d.enRoute)
                     if (trip.second.toPlayer && trip.second.player == nearPlayers[i].guid)
                         ++enRouteNear;
-                nearPlayers[i].shortBy = D::NearShort(nearCount[i], enRouteNear, conf.nearBand);
+                D::NearBand const band = D::BandFor(nearPlayers[i].zone, IsCapitalZone(nearPlayers[i].zone), conf.nearBand,
+                    nearConf.cityCrowd);
+                nearPlayers[i].shortBy = D::NearShort(nearCount[i], enRouteNear, band);
                 anyNearShort = anyNearShort || nearPlayers[i].shortBy;
-                nearFull[i] = nearCount[i] + enRouteNear >= conf.nearBand.max;
-                d.lastNear.emplace_back(nearPlayers[i].guid, nearCount[i]);
+                nearFull[i] = nearCount[i] + enRouteNear >= band.max;
+                d.lastNear.push_back({nearPlayers[i].guid, nearCount[i], band});
             }
             if (farLod)
             {
@@ -8006,7 +8027,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 }
                 TB_LOG_BASIC("TortoiseBots: %s%s travelOnce=%u travelOnceOut=%u%s%s", TortoiseBots::Director::Line(
                     d.lastDemand, d.lastHave, d.steered, d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size()),
-                    d.left, d.stayed).c_str(), TortoiseBots::Director::NearPart(d.lastNear, conf.nearBand, d.steerNear,
+                    d.left, d.stayed).c_str(), TortoiseBots::Director::NearPart(d.lastNear, d.steerNear,
                     d.relocated).c_str(), travelOnceNow, travelOnceOut, Overrides::LinePart(overrides.Count(),
                     orphans, forcedLeftover).c_str(),
                     conf.stateGuard ? Overrides::GuardPart(d.guard).c_str() : "");
@@ -8076,9 +8097,9 @@ void BotManager::UpdateBots(uint32_t diff)
                     for (uint32_t i = 0; i < TortoiseBots::TestAnchor::Count(); ++i)
                     {
                         uint32_t const* bots = nullptr;
-                        for (auto const& kv : d.lastNear)
-                            if (kv.first == TortoiseBots::TestAnchor::DirectorId(i))
-                                bots = &kv.second;
+                        for (TortoiseBots::Director::NearCount const& seen : d.lastNear)
+                            if (seen.guid == TortoiseBots::TestAnchor::DirectorId(i))
+                                bots = &seen.bots;
                         uint32_t lit = 0;
                         for (auto const& kv : d.flashWoken)
                             lit += kv.second.anchor == static_cast<int>(i);

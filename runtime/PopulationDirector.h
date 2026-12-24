@@ -198,6 +198,59 @@ inline uint32_t NearShort(uint32_t nearNow, uint32_t enRouteNear, NearBand band)
     return std::min(band.min - have, band.max > have ? band.max - have : 0u);
 }
 
+// A capital's own band (AiPlayerbot.LivingNearCityMin/Max/Zones): a village stays at LivingNearMin/Max.
+struct CityCrowd
+{
+    NearBand band{0, 0};       // min 0: off, a capital is like any other place
+    bool all = true;           // no list: every capital
+    std::set<uint32_t> zones;  // the listed capitals (all: empty)
+    std::string leftOut;       // list entries that are no capital's zone id, "," between them
+};
+
+// zones: zone ids with "," or a space between them. A list with nothing usable in it holds for no capital, not for all.
+inline CityCrowd ReadCityCrowd(uint32_t min, uint32_t max, std::string const& zones,
+    std::function<bool(uint32_t zone)> const& isCapital)
+{
+    CityCrowd city;
+    city.band.min = min;
+    city.band.max = std::max(min, max);
+    char const* const between = ", \t\r\n\"";
+    for (size_t at = zones.find_first_not_of(between); at != std::string::npos;)
+    {
+        size_t const end = std::min(zones.find_first_of(between, at), zones.size());
+        std::string const entry = zones.substr(at, end - at);
+        at = zones.find_first_not_of(between, end);
+        city.all = false;
+        bool const number = entry.size() <= 9 && entry.find_first_not_of("0123456789") == std::string::npos;
+        uint32_t const zone = number ? static_cast<uint32_t>(std::stoul(entry)) : 0;
+        if (zone && isCapital(zone))
+            city.zones.insert(zone);
+        else
+            city.leftOut += (city.leftOut.empty() ? "" : ",") + entry;
+    }
+    return city;
+}
+
+// The band a player (or test anchor) in this zone gets.
+inline NearBand BandFor(uint32_t zone, bool capital, NearBand village, CityCrowd const& city)
+{
+    return city.band.min && capital && (city.all || city.zones.count(zone)) ? city.band : village;
+}
+
+// The run-switch line's text: "0 (...)" when off, else "<min>-<max> in <every capital|zone ids|no capital> (...)".
+inline std::string CityCrowdText(CityCrowd const& city, NearBand village)
+{
+    std::string const rest = std::to_string(village.min) + "-" + std::to_string(village.max);
+    if (!city.band.min)
+        return "0 (off: a player in a capital gets " + rest + " bots like anywhere else)";
+    std::string in;
+    for (uint32_t const zone : city.zones)
+        in += (in.empty() ? "zone " : ",") + std::to_string(zone);
+    return std::to_string(city.band.min) + "-" + std::to_string(city.band.max) + " in " +
+        (city.all ? "every capital" : in.empty() ? "no capital" : in) + " (bots near a player there; " + rest + " elsewhere" +
+        (city.leftOut.empty() ? "" : "; not a capital's zone id, left out: " + city.leftOut) + ")";
+}
+
 struct NearPlayer
 {
     uint32_t guid = 0; // guidLow (0: the test anchor)
@@ -422,16 +475,23 @@ inline std::vector<size_t> NearNodes(std::vector<std::pair<float, float>> const&
     return pick;
 }
 
-// The minute line's near part: " near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n>".
-inline std::string NearPart(std::vector<std::pair<uint32_t, uint32_t>> const& counts, NearBand band, uint32_t steerNear,
-    uint32_t relocated)
+// One player at the last pass: how many bots are near, and the band that held there.
+struct NearCount
+{
+    uint32_t guid = 0; // NearPlayer::guid
+    uint32_t bots = 0;
+    NearBand band;
+};
+
+// The minute line's near part: " near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n>"; near=- with no player.
+inline std::string NearPart(std::vector<NearCount> const& counts, uint32_t steerNear, uint32_t relocated)
 {
     std::string s = " near=";
     bool first = true;
-    for (auto const& kv : counts)
+    for (NearCount const& c : counts)
     {
-        s += (first ? "" : ",") + std::to_string(kv.first) + ":" + std::to_string(kv.second) + "/" +
-            std::to_string(band.min) + "-" + std::to_string(band.max);
+        s += (first ? "" : ",") + std::to_string(c.guid) + ":" + std::to_string(c.bots) + "/" +
+            std::to_string(c.band.min) + "-" + std::to_string(c.band.max);
         first = false;
     }
     if (first)
