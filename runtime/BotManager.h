@@ -111,6 +111,10 @@ struct BotEntry
     // No real player within PoolPassiveWakeYd at this pass's scan: the bot
     // may be scheduled as passive (read by the turn that follows the scan)
     bool passiveAllowed = false;
+    // The wake wait (Cadence.h StampWake, WorldTimer ms, 0 = none pending), and whether the last scan or turn left
+    // the bot attacked or in combat (a scan that finds it newly so stamps a wake).
+    uint32_t wakeSeenMs = 0;
+    bool scanAttacked = false;
     BotEntry() = default;
     ~BotEntry();
     BotEntry(BotEntry&&) = default;

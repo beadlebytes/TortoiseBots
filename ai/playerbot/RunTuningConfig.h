@@ -6,6 +6,7 @@
 // genome may not.
 
 #include "playerbot/PlayerbotAIConfig.h"
+#include "runtime/Cadence.h"
 #include "runtime/RunTuning.h"
 #include "runtime/RunTuningRegistry.h"
 
@@ -107,27 +108,33 @@ inline std::uint32_t RunTuningConfUInt(char const* key, std::uint32_t def)
     return v > 0 ? static_cast<std::uint32_t>(v) : 0u;
 }
 
-// R-cad C-1: AiPlayerbot.CadenceCombatMs, CadenceRunMs, CadenceTravelMs, CadenceIdleMs, CadenceJitterPct (default 0 =
-// today's cadence), read once. Pool bots read these; a run's genome (cad* fields) overrides them for its members.
-struct CadenceConf
+// R-cad C-1 and LOD: AiPlayerbot.CadenceCombatMs, CadenceRunMs, CadenceTravelMs, CadenceIdleMs, CadenceJitterPct,
+// CadenceMidMs, CadenceFarMs (default 0 = today's cadence). Read at load and again on `.reload config` (BotHostAdapter,
+// world thread); bot turns only read the atomics in Cadence.h. Logged at load and when a value changed.
+inline void ReloadCadenceConf()
 {
-    std::uint32_t combatMs, runMs, travelMs, idleMs, jitterPct;
-    std::uint32_t midMs, farMs; // LOD (AiPlayerbot.CadenceMidMs, CadenceFarMs)
-};
-inline CadenceConf const& CadenceFromConfig()
-{
-    static CadenceConf const conf = []()  // T4: read-only (magic static)
-    {
-        CadenceConf c{RunTuningConfUInt("CadenceCombatMs", 0), RunTuningConfUInt("CadenceRunMs", 0),
-            RunTuningConfUInt("CadenceTravelMs", 0), RunTuningConfUInt("CadenceIdleMs", 0),
-            RunTuningConfUInt("CadenceJitterPct", 0), RunTuningConfUInt("CadenceMidMs", 0),
-            RunTuningConfUInt("CadenceFarMs", 0)};
+    TortoiseBots::Cadence::Tiers t;
+    t.combatMs = RunTuningConfUInt("CadenceCombatMs", 0);
+    t.runMs = RunTuningConfUInt("CadenceRunMs", 0);
+    t.travelMs = RunTuningConfUInt("CadenceTravelMs", 0);
+    t.idleMs = RunTuningConfUInt("CadenceIdleMs", 0);
+    t.jitterPct = RunTuningConfUInt("CadenceJitterPct", 0);
+    t.midMs = RunTuningConfUInt("CadenceMidMs", 0);
+    t.farMs = RunTuningConfUInt("CadenceFarMs", 0);
+    static std::atomic<bool> first{true};  // T4: locked (atomics only)
+    bool const changed = TortoiseBots::Cadence::SetLive(t);
+    if (first.exchange(false) || changed)
         sLog.outString("TortoiseBots: run switch AiPlayerbot.Cadence*: combat %u run %u travel %u idle %u ms, jitter %u%%, "
-            "LOD mid %u far %u ms (R-cad C-1; 0 = today's cadence)", c.combatMs, c.runMs, c.travelMs, c.idleMs,
-            c.jitterPct, c.midMs, c.farMs);
-        return c;
-    }();
-    return conf;
+            "LOD mid %u far %u ms (R-cad C-1; 0 = today's cadence)", t.combatMs, t.runMs, t.travelMs, t.idleMs,
+            t.jitterPct, t.midMs, t.farMs);
+}
+
+// The live tiers. Pool bots read these; a run's genome (cad* fields) overrides them for its members.
+inline TortoiseBots::Cadence::Tiers CadenceFromConfig()
+{
+    static bool const loaded = (ReloadCadenceConf(), true);  // T4: read-only (magic static)
+    (void)loaded;
+    return TortoiseBots::Cadence::Live();
 }
 
 inline RunTuning RunTuningFromConfig()
@@ -154,7 +161,7 @@ inline RunTuning RunTuningFromConfig()
     t.estimateSummons = EstimateSummonsFromConfig();
     t.pullClockByHeadway = PullClockByHeadwayFromConfig();
     t.patrolHoldNearPull = PatrolHoldNearPullFromConfig();
-    CadenceConf const& cad = CadenceFromConfig();
+    TortoiseBots::Cadence::Tiers const cad = CadenceFromConfig();
     t.cadCombatMs = cad.combatMs;
     t.cadRunMs = cad.runMs;
     t.cadTravelMs = cad.travelMs;
