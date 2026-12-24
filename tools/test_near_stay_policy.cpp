@@ -267,7 +267,7 @@ int main()
     CHECKF(N::EndLine("Bob", 12, 40, N::End::Idle, detail) ==
         "near stay end bot=Bob level=12 zone=40 end=idle sec=95 goals=3 farYd=212 lastWork=- lastGoal=- spots=0 spotFails=0 "
         "goalKind=- goalStatus=- goalSec=-1 goalLeftYd=-1 goalWorked=0 "
-        "pos=0,0,0 movedYd=0 bestYd=-1 skips=0 empties=0 node=-", "end line");
+        "pos=0,0,0 movedYd=0 bestYd=-1 skips=0 empties=0 node=- quiet=- outside=-", "end line");
     detail.farYd = FLT_MAX;
     detail.work = "SellAction";
     detail.workMs = 41900;
@@ -285,13 +285,18 @@ int main()
     detail.skips = 4;
     detail.empties = 2;
     detail.node = "Ironforge innkeeper";
+    detail.quiet.Add(N::Quiet::Moving);
+    detail.quiet.Add(N::Quiet::Outside);
+    detail.quiet.Add(N::Quiet::Outside);
+    detail.outside = N::OutsideAct::Wander;
     detail.moves.Add({1000, 0, 0.0f, 0.0f, 0.0f});
     detail.moves.Add({11000, 0, 30.0f, 40.0f, 500.0f});
     detail.moves.Add({21000, 0, 30.0f, 52.0f, 501.6f});
     CHECKF(N::EndLine("Bob", 12, 40, N::End::Run, detail) == "near stay end bot=Bob level=12 zone=40 end=run sec=95 goals=3 "
         "farYd=-1 lastWork=SellAction:41 lastGoal=trainer_class:empty spots=4 spotFails=1 "
         "goalKind=Gather_Fishing goalStatus=work goalSec=65 goalLeftYd=12 goalWorked=1 "
-        "pos=30,52,502 movedYd=62 bestYd=8 skips=4 empties=2 node=Ironforge_innkeeper lease=dungeon", "all of it");
+        "pos=30,52,502 movedYd=62 bestYd=8 skips=4 empties=2 node=Ironforge_innkeeper "
+        "quiet=outside:2,moving:1 outside=wander:-1 lease=dungeon", "all of it");
 
     // The last kIdleMs of its way: older checks go, a change of map counts nothing.
     {
@@ -496,6 +501,74 @@ int main()
     idle.keepBusy = 2;
     idle.idleMs = N::kStepInMs;
     CHECKF(N::MayStepIn(idle), "idle 20 s without a goal");
+    // Why it may not: a reason exactly when it has been idle for long enough, may not step in and is at no spot.
+    CHECKF(N::StepInQuiet(idle) == N::Quiet::None, "it may");
+    int quietWrong = 0;
+    for (int bits = 0; bits < 512; ++bits)
+    {
+        N::StepInFacts f;
+        f.keepBusy = bits & 1 ? 2 : 1;
+        f.idleMs = bits & 2 ? N::kStepInMs : N::kStepInMs - 1;
+        f.phase = bits & 4 ? N::GoalPhase::None : N::GoalPhase::Travel;
+        f.cooldown = bits & 8;
+        f.alive = bits & 16;
+        f.combat = bits & 32;
+        f.moving = bits & 64;
+        f.trading = bits & 128;
+        f.atSpot = bits & 256;
+        bool const due = f.idleMs >= N::kStepInMs && !f.atSpot;
+        quietWrong += (N::StepInQuiet(f) != N::Quiet::None) != (due && !N::MayStepIn(f));
+        quietWrong += N::StepInQuiet(f) == N::Quiet::Other;
+    }
+    CHECKF(!quietWrong, "%d of 512 cases without the right reason", quietWrong);
+    auto const quiet = [&idle](auto change) { N::StepInFacts f = idle; change(f); return N::StepInQuiet(f); };
+    CHECKF(quiet([](auto& f) { f.keepBusy = 1; }) == N::Quiet::Off, "off");
+    CHECKF(quiet([](auto& f) { f.phase = N::GoalPhase::Travel; }) == N::Quiet::Goal, "a goal");
+    CHECKF(quiet([](auto& f) { f.trading = true; }) == N::Quiet::Busy, "trading");
+    CHECKF(quiet([](auto& f) { f.moving = true; }) == N::Quiet::Moving, "moving");
+    N::QuietCount count;
+    CHECKF(count.Text() == "-", "nothing yet");
+    count.Add(N::Quiet::None);
+    CHECKF(count.Text() == "-", "none is no reason");
+    count.Add(N::Quiet::Moving);
+    count.Add(N::Quiet::NoTurn);
+    count.Add(N::Quiet::NoTurn);
+    CHECKF(count.Text() == "noturn:2,moving:1", "the most frequent first: %s", count.Text().c_str());
+    CHECKF(std::string(N::QuietName(N::Quiet::Other)) == "other" && std::string(N::QuietName(N::Quiet::Outside)) == "outside",
+        "names in order");
+
+    // Outside the capital (LivingNearStayStranded): without it only a bot on its way to a spot goes on, as before.
+    for (int bits = 0; bits < 16; ++bits)
+    {
+        bool const inCity = bits & 1, held = bits & 2, noWayIn = bits & 4;
+        int const keepBusy = bits & 8 ? 2 : 0;
+        CHECKF(N::MayRunRoutine(inCity, held, keepBusy, false, noWayIn) == (inCity || (keepBusy && held)), "switch 0, %d", bits);
+        CHECKF(N::MaySeekSpot(inCity, false, noWayIn) == inCity, "switch 0, a new spot, %d", bits);
+    }
+    CHECKF(N::MayRunRoutine(false, false, 2, true, false) && N::MaySeekSpot(false, true, false), "it walks in");
+    CHECKF(!N::MayRunRoutine(false, false, 2, true, true) && !N::MaySeekSpot(false, true, true), "no way in: one search only");
+    CHECKF(N::MaySeekSpot(true, true, true), "back in the city it works again");
+    {
+        N::Service out;
+        N::Mark got;
+        out.Set(50, N::Mark());
+        out.Quieted(50, N::Quiet::Outside);
+        out.InCity(50, 900);
+        CHECKF(out.Find(50, got) && got.outside == N::OutsideAct::None && got.citySec == -1 && !got.noWayIn, "never outside");
+        CHECKF(got.quiet.Text() == "outside:1", "counted");
+        out.SawGoal(50, 1000);
+        CHECKF(out.Find(50, got) && got.quiet.Text() == "-", "busy again: from the start");
+        out.Outside(50, N::OutsideAct::WalkIn, 1000);
+        out.Outside(50, N::OutsideAct::Wander, 5000);
+        CHECKF(out.Find(50, got) && got.outside == N::OutsideAct::Wander && got.noWayIn && got.outsideMs == 1000, "wanders");
+        out.InCity(50, 31000);
+        out.InCity(50, 99000);
+        CHECKF(out.Find(50, got) && got.citySec == 30, "in the city 30 s after the first: %d", got.citySec);
+    }
+    N::PointRefusals refused;
+    refused.snap = 5;
+    refused.sight = 3;
+    CHECKF(refused.Text() == "snap=5 water=0 dist=0 sight=3 guards=0", "%s", refused.Text().c_str());
     auto const may = [&idle](auto change) { N::StepInFacts f = idle; change(f); return N::MayStepIn(f); };
     CHECKF(!may([](auto& f) { f.keepBusy = 1; }) && !may([](auto& f) { f.keepBusy = 0; }), "round 2 behaviour");
     CHECKF(!may([](auto& f) { f.idleMs = N::kStepInMs - 1; }), "too soon");

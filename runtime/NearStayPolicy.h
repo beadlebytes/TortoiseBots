@@ -205,6 +205,99 @@ inline bool MayStepIn(StepInFacts const& f)
     return f.keepBusy == 2 && f.idleMs >= kStepInMs && (f.phase == GoalPhase::None || f.cooldown) && f.alive && !f.combat &&
         !f.moving && !f.trading && !f.atSpot;
 }
+
+// Why the city routine did nothing for a bot that is not busy. Each time counts, until the bot is busy again.
+enum class Quiet : uint8_t
+{
+    None,      // it did something, or was not due yet
+    Off,       // LivingNearStayKeepBusy is not 2
+    Goal,      // the bot has a goal that is not over
+    Moving,
+    Busy,      // casting, trading, fighting or dead
+    Ride,      // on a flight, a transport, the tram or a lift
+    Owner,     // with a player, not a free bot, or in a battleground
+    Waiting,   // its last try was less than 20 s ago
+    NoTurn,    // the director asked, the bot had no turn since
+    NoMesh,    // the walk map is not loaded there
+    Outside,   // not in the capital's area
+    NoList,    // no city spot in reach of the centre
+    NoSpot,    // all of them given up, full or the last one
+    SpotFails, // it tried up to three, each refused (NearStaySpotFailed)
+    NoWalk,    // ... and found no short walk either
+    Other,
+    Count
+};
+inline char const* QuietName(Quiet why)
+{
+    static char const* const names[] = {"none", "off", "goal", "moving", "busy", "ride", "owner", "waiting", "noturn", "nomesh",
+        "outside", "nolist", "nospot", "spotfails", "nowalk", "other"};
+    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Quiet::Count), "a name for each");
+    return names[static_cast<size_t>(why)];
+}
+// Why MayStepIn says no; None when it says yes, at a spot, and before the bot has been idle for long enough.
+inline Quiet StepInQuiet(StepInFacts const& f)
+{
+    if (MayStepIn(f) || f.idleMs < kStepInMs || f.atSpot)
+        return Quiet::None;
+    if (f.keepBusy != 2)
+        return Quiet::Off;
+    if (f.phase != GoalPhase::None && !f.cooldown)
+        return Quiet::Goal;
+    if (!f.alive || f.combat || f.trading)
+        return Quiet::Busy;
+    return f.moving ? Quiet::Moving : Quiet::Other;
+}
+struct QuietCount
+{
+    uint16_t times[static_cast<size_t>(Quiet::Count)] = {};
+    void Add(Quiet why)
+    {
+        uint16_t& n = times[static_cast<size_t>(why)];
+        if (why != Quiet::None && n < UINT16_MAX)
+            ++n;
+    }
+    // "outside:4,moving:2", the most frequent first; "-" for none.
+    std::string Text() const
+    {
+        std::vector<size_t> order;
+        for (size_t i = 0; i < static_cast<size_t>(Quiet::Count); ++i)
+            if (times[i])
+                order.push_back(i);
+        std::stable_sort(order.begin(), order.end(), [this](size_t a, size_t b) { return times[a] > times[b]; });
+        std::string text;
+        for (size_t const i : order)
+            text += (text.empty() ? "" : ",") + std::string(QuietName(static_cast<Quiet>(i))) + ":" + std::to_string(times[i]);
+        return text.empty() ? "-" : text;
+    }
+};
+
+// LivingNearStayStranded: what the routine last did for a bot that stood outside the capital.
+enum class OutsideAct : uint8_t { None, WalkIn, Wander };
+inline char const* OutsideName(OutsideAct act)
+{
+    return act == OutsideAct::WalkIn ? "walkin" : act == OutsideAct::Wander ? "wander" : "-";
+}
+// May the routine look for a city spot from here? held: it is on its way to one. noWayIn: one had no path from outside.
+inline bool MaySeekSpot(bool inCity, bool stranded, bool noWayIn)
+{
+    return inCity || (stranded && !noWayIn);
+}
+inline bool MayRunRoutine(bool inCity, bool held, int keepBusy, bool stranded, bool noWayIn)
+{
+    return MaySeekSpot(inCity, stranded, noWayIn) || (keepBusy && held);
+}
+
+// Which check refused the 8 points around a city spot: each point counts once, for the first that did.
+struct PointRefusals
+{
+    uint32_t snap = 0, water = 0, dist = 0, sight = 0, guards = 0;
+    std::string Text() const
+    {
+        char buf[96];
+        std::snprintf(buf, sizeof(buf), "snap=%u water=%u dist=%u sight=%u guards=%u", snap, water, dist, sight, guards);
+        return buf;
+    }
+};
 // Is the next leg any nearer than the last one was? Both: the way left when the leg began.
 inline bool LegProgress(float beforeYd, float nowYd) { return beforeYd - nowYd >= kNearerYd; }
 
@@ -434,6 +527,9 @@ struct EndDetail
     std::string node;       // the travel node it landed at, "" for a bot that was awake
     uint32_t skips = 0;     // LivingNearStayKeepBusy: cooldowns it did not wait out
     uint32_t empties = 0;   // ... and places it will not go back to
+    QuietCount quiet;       // why the city routine did nothing since it was last busy
+    OutsideAct outside = OutsideAct::None;
+    int32_t citySec = -1;   // from the first of those until it stood in the capital, -1: it did not
 };
 inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End end, EndDetail const& d)
 {
@@ -451,7 +547,9 @@ inline std::string EndLine(char const* bot, uint32_t level, uint32_t zone, End e
     Step const last = d.moves.steps.empty() ? Step() : d.moves.steps.back();
     std::snprintf(buf, sizeof(buf), " pos=%.0f,%.0f,%.0f movedYd=%.0f bestYd=%.0f skips=%u empties=%u node=", last.x, last.y, last.z, d.moves.Yd(),
         d.seen.bestYd >= FLT_MAX ? -1.0f : d.seen.bestYd, d.skips, d.empties);
-    line += buf + Word(d.node);
+    line += buf + Word(d.node) + " quiet=" + d.quiet.Text() + " outside=" + OutsideName(d.outside);
+    if (d.outside != OutsideAct::None)
+        line += ":" + std::to_string(d.citySec);
     if (end == End::Run)
         line += std::string(" lease=") + d.lease;
     return line;

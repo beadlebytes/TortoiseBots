@@ -227,6 +227,13 @@ inline bool PlayerMoved(bool on, Viewer const& goal, Viewer const& player, float
         Director::Dist2D(goal.x, goal.y, player.x, player.y) > std::max(kGoalMovedYd, 2.0f * ringYd));
 }
 
+// A walk to a player that did not end there: does it count against the bot and its landing spot? Not when the player left
+// (playerThere, nearLost: gone, or on another map than the bot) or moved on, as a test anchor does on its hop.
+inline bool WalkCountsAsFailed(bool toPlayer, bool playerThere, bool nearLost, bool playerMoved)
+{
+    return toPlayer && playerThere && !nearLost && !playerMoved;
+}
+
 // Which bot lands, and the setting it is judged by. The default lands anywhere.
 struct Lander
 {

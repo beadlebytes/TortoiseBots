@@ -420,14 +420,30 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
     N::Service& stays = N::Service::Instance();
     uint32 const guid = bot->GetGUIDLow();
     N::Mark stay;
-    if (!stays.FindLimit(guid, stay) || !stay.spots || stay.spots->empty())
+    if (!stays.FindLimit(guid, stay))
         return false;
+    if (!stay.spots || stay.spots->empty())
+    {
+        stays.Quieted(guid, N::Quiet::NoList);
+        return false;
+    }
     // LivingNearStayKeepBusy: a way to a spot can lead through a zone that is not the city's. It walks on there, and does
     // not wander off (WanderOnEmptyPick).
     uint32 const nowMs = WorldTimer::getMSTime();
     bool const inCity = ai->IsInCapitalCity();
-    if (!inCity && !(stay.keepBusy && N::OnSpot(stay.spot.id, stay.spotUntilMs, nowMs)))
+    if (!N::MayRunRoutine(inCity, N::OnSpot(stay.spot.id, stay.spotUntilMs, nowMs), stay.keepBusy, stay.stranded, stay.noWayIn))
+    {
+        stays.Quieted(guid, N::Quiet::Outside);
         return false;
+    }
+    // LivingNearStayStranded: a bot that landed outside walks in, or wanders when there is no way.
+    auto const logOutside = [&](N::OutsideAct act, std::string const& why)
+    {
+        stays.Outside(guid, act, nowMs);
+        char place[64];
+        std::snprintf(place, sizeof(place), "%.0f,%.0f,%.1f ", botPos.getX(), botPos.getY(), botPos.getZ());
+        sPlayerbotAIConfig.logEvent(ai, "NearStayOutside", N::OutsideName(act), place + why);
+    };
 
     auto const failed = [&](N::Spot const& spot, std::string const& why, bool giveUp = true)
     {
@@ -449,50 +465,90 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             return true;
         }
         failed(stay.spot, "stuck");
-        if (!inCity)
+        if (!N::MaySeekSpot(inCity, stay.stranded, stay.noWayIn))
+        {
+            stays.Quieted(guid, N::Quiet::Outside);
             return false;
+        }
     }
 
     N::Spot spot;
-    for (int tries = 0; tries < 3 && stays.TakeSpot(guid, urand(0, 0xffff), spot); ++tries)
+    int tries = 0;
+    for (; tries < 3 && stays.TakeSpot(guid, urand(0, 0xffff), spot); ++tries)
     {
         // In front of it, else on any side, 3 to 8 yd off, in sight.
         WorldPosition const service(spot.map, spot.x, spot.y, spot.z);
         WorldPosition stand;
         bool found = false;
+        N::PointRefusals refused;
         for (int point = 0; point < 8 && !found; ++point)
         {
             float const angle = spot.o + (point < 4 ? rand_norm_f() - 0.5f : point - 4 + rand_norm_f()) * M_PI_F / 2;
             float const reach = 4.0f + rand_norm_f() * 3.0f;
             stand = WorldPosition(spot.map, spot.x + cos(angle) * reach, spot.y + sin(angle) * reach, spot.z);
-            if (!stand.ClosestCorrectPoint(3.0f, 5.0f, bot->GetInstanceId()) || stand.isInWater())
+            if (!stand.ClosestCorrectPoint(3.0f, 5.0f, bot->GetInstanceId()))
+            {
+                ++refused.snap;
                 continue;
+            }
+            if (stand.isInWater())
+            {
+                ++refused.water;
+                continue;
+            }
             float const yd = stand.distance(service);
             WorldPosition look = service;
             if (stay.keepBusy == 2)
                 N::LookAt(spot, stand.getX(), stand.getY(), look.x, look.y);
-            found = yd >= 3.0f && yd <= 8.0f && stand.IsInLineOfSight(look, 2.0f) && !stand.IsGuardedHostileTownFor(bot);
+            if (!(yd >= 3.0f && yd <= 8.0f))
+                ++refused.dist;
+            else if (!stand.IsInLineOfSight(look, 2.0f))
+                ++refused.sight;
+            else if (stand.IsGuardedHostileTownFor(bot))
+                ++refused.guards;
+            else
+                found = true;
         }
         if (!found)
         {
-            failed(spot, "nopoint");
+            failed(spot, "nopoint " + refused.Text());
             continue;
         }
         std::string numbers;
         if (!WalkSpotLeg(bot, botPos, stand, leftYd, &numbers))
         {
             failed(spot, "nopath " + numbers, false);
+            if (!inCity)
+            {
+                // The other spots lie behind the same gate: one search, then short walks as long as it is out here.
+                logOutside(N::OutsideAct::Wander, numbers);
+                stays.Quieted(guid, N::Quiet::Outside);
+                return false;
+            }
             if (stay.keepBusy == 2)
                 continue;
             // The next ones would fail from here too: move a little (the caller's short walk) and try again then.
+            stays.Quieted(guid, N::Quiet::SpotFails);
             return false;
         }
         stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd, nowMs + N::SpotMs(leftYd, rand_norm_f()));
         sPlayerbotAIConfig.logEvent(ai, "NearStaySpot", std::string(spot.kind) + ":" + std::to_string(spot.entry),
             std::to_string((int32)leftYd));
+        if (!inCity)
+            logOutside(N::OutsideAct::WalkIn, numbers);
         return true;
     }
+    stays.Quieted(guid, tries ? N::Quiet::SpotFails : N::Quiet::NoSpot);
     return false;
+}
+
+// A lift ride (MoveToTravelTargetAction) sets the transport flag without a transport; a walk would pull the bot off the
+// car. Behind LivingNearStayStranded, so only for a bot on a stay.
+static bool OnLiftRide(Player* bot)
+{
+    TortoiseBots::NearStay::Mark stay;
+    return bot->m_movementInfo.HasMovementFlag(MOVEFLAG_ONTRANSPORT) &&
+        TortoiseBots::NearStay::Service::Instance().FindLimit(bot->GetGUIDLow(), stay) && stay.stranded;
 }
 
 // A masterless pool bot whose every search came back empty stood where it was
@@ -501,24 +557,32 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
 // idle state wanders instead (NewRpgBaseAction::MoveRandomNear): a short walk
 // to a random reachable spot brings new mobs into sight and the next search
 // starts from somewhere else.
-static void WanderOnEmptyPick(PlayerbotAI* ai, Player* bot)
+// Returns why it did not try, None when it did.
+static TortoiseBots::NearStay::Quiet WanderOnEmptyPick(PlayerbotAI* ai, Player* bot)
 {
+    using TortoiseBots::NearStay::Quiet;
     AiObjectContext* context = ai->GetAiObjectContext();
-    if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot) || bot->InBattleGround() ||
-        bot->IsInCombat() || !bot->IsAlive() || bot->IsTaxiFlying() || bot->GetTransport() || bot->IsMoving() ||
-        AI_VALUE2(time_t, "manual time", "empty pick wander at") + 20 > time(0))
-        return;
+    if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot) || bot->InBattleGround())
+        return Quiet::Owner;
+    if (bot->IsInCombat() || !bot->IsAlive())
+        return Quiet::Busy;
+    if (bot->IsTaxiFlying() || bot->GetTransport() || OnLiftRide(bot))
+        return Quiet::Ride;
+    if (bot->IsMoving())
+        return Quiet::Moving;
+    if (AI_VALUE2(time_t, "manual time", "empty pick wander at") + 20 > time(0))
+        return Quiet::Waiting;
 
     WorldPosition const botPos(bot);
     if (LeaveDeeprunTram(ai, bot, botPos))
-        return;
+        return Quiet::Ride;
 
     if (!ai::MmapLoadedAt(botPos, bot->GetInstanceId(), ai::MmapGateSite::WanderOnEmptyPick))
-        return;
+        return Quiet::NoMesh;
 
     SET_AI_VALUE2(time_t, "manual time", "empty pick wander at", time(0));
     if (NearStayCityRoutine(ai, bot, botPos))
-        return;
+        return Quiet::None;
     for (int attempt = 0; attempt < 4; ++attempt)
     {
         float const angle = rand_norm_f() * 2 * M_PI_F;
@@ -537,8 +601,10 @@ static void WanderOnEmptyPick(PlayerbotAI* ai, Player* bot)
             SET_AI_VALUE2(time_t, "manual time", "empty pick wander log", time(0) + 5 * MINUTE);
             sPlayerbotAIConfig.logEvent(ai, "EmptyPickWander", std::to_string((int32)botPos.distance(spot)), "");
         }
-        return;
+        return Quiet::None;
     }
+    TortoiseBots::NearStay::Service::Instance().Quieted(bot->GetGUIDLow(), Quiet::NoWalk);
+    return Quiet::None;
 }
 
 // WanderOnEmptyPick runs after an empty search or a goal reset only, never while the searches wait out a block, and round 2's
@@ -546,17 +612,26 @@ static void WanderOnEmptyPick(PlayerbotAI* ai, Player* bot)
 void ai::NearStayStepIn(PlayerbotAI* ai, Player* bot)
 {
     namespace N = TortoiseBots::NearStay;
+    N::Service& stays = N::Service::Instance();
+    uint32 const guid = bot->GetGUIDLow();
     N::Mark stay;
-    // Not in a town: without a spot to go to it would only wander.
-    if (bot->IsNonMeleeSpellCasted(false) || !ai->IsInCapitalCity() || bot->IsMoving() ||
-        !N::Service::Instance().FindLimit(bot->GetGUIDLow(), stay) || !stay.spots || stay.spots->empty())
+    if (!stays.FindLimit(guid, stay))
         return;
-    AiObjectContext* context = ai->GetAiObjectContext();
-    time_t const before = AI_VALUE2(time_t, "manual time", "empty pick wander at");
-    WanderOnEmptyPick(ai, bot);
-    if (AI_VALUE2(time_t, "manual time", "empty pick wander at") == before)
+    N::Quiet why = N::Quiet::None;
+    if (!stay.spots || stay.spots->empty())
+        why = N::Quiet::NoList;
+    else if (!stay.stranded && !ai->IsInCapitalCity())
+        why = N::Quiet::Outside; // not in a town, and no word to walk in: it would only wander
+    else if (bot->IsNonMeleeSpellCasted(false))
+        why = N::Quiet::Busy;
+    else
+        why = WanderOnEmptyPick(ai, bot);
+    if (why != N::Quiet::None)
+    {
+        stays.Quieted(guid, why);
         return; // it did not try
-    bool const held = N::Service::Instance().FindLimit(bot->GetGUIDLow(), stay) && stay.spot.id;
+    }
+    bool const held = stays.FindLimit(guid, stay) && stay.spot.id;
     sPlayerbotAIConfig.logEvent(ai, "NearStayStepIn", held ? "spot" : bot->IsMoving() ? "wander" : "none",
         held ? std::string(stay.spot.kind) + ":" + std::to_string(stay.spot.entry) : "-");
 }

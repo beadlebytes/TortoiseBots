@@ -82,6 +82,13 @@ int main()
     // A wide ring takes goals farther out, a narrow one changes nothing.
     CHECKF(!F::PlayerMoved(true, {0, 900, 0}, {0, 0, 0}, 500.0f) && F::PlayerMoved(true, {0, 401, 0}, {0, 0, 0}, 50.0f));
 
+    // A walk that did not get there counts against the bot and the spot only while the player stayed.
+    CHECKF(F::WalkCountsAsFailed(true, true, false, false));
+    CHECKF(!F::WalkCountsAsFailed(true, false, false, false) && !F::WalkCountsAsFailed(true, false, true, false)); // left
+    CHECKF(!F::WalkCountsAsFailed(true, true, true, false));     // on another map
+    CHECKF(!F::WalkCountsAsFailed(true, true, false, true));     // moved on, or the anchor hopped
+    CHECKF(!F::WalkCountsAsFailed(false, true, false, false));   // not sent to a player
+
     // The pick takes only spots whose zone fits, and spreads over them.
     nodes[1].zone = 40;
     F::Spot const* pick = F::PickSpot(spots, nodes, [](uint32_t zone) { return zone == 12; }, 7);

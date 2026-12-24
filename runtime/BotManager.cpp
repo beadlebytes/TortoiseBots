@@ -1130,6 +1130,7 @@ struct NearStayConf
     uint32_t minMin = 10, maxMin = 20;
     float yd = 250.0f;
     int keepBusy = 0; // 2: the city routine also steps in for a bot that stands without a goal
+    bool stranded = false; // ... and for one outside the capital
     // Not the stay's own, they hold for the way to the player too, with or without LivingNearStay.
     float maxHeightYd = 0.0f;
     uint32_t dangerLevels = 0;
@@ -1140,7 +1141,7 @@ struct NearStayConf
 // AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
 // every stay. A stay keeps the size and length it began with. With them the three of the second city test, each default 0:
 // LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels;
-// and of the third: LivingNearSpotRecord and LivingNearTripSec.
+// of the third: LivingNearSpotRecord and LivingNearTripSec; and of the fourth: LivingNearStayStranded (kept like KeepBusy).
 NearStayConf const& NearStaySettings(uint32_t nowMs)
 {
     static NearStayConf s_nearStay;      // T4: world thread
@@ -1206,6 +1207,16 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
         }
         s_spotRecordAsked = spotRecord;
         s_tripSecAsked = tripSec;
+
+        static int s_strandedAsked = -1; // T4: world-thread
+        int const stranded = number("LivingNearStayStranded", "AiPlayerbot.LivingNearStayStranded", "0", 0, 1);
+        s_nearStay.stranded = stranded == 1;
+        if (stranded != s_strandedAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearStayStranded: %d (a bot on a near stay that stands "
+                "outside the capital without a goal %s%s)", stranded, stranded ? "walks in to a city spot, or wanders when there "
+                "is no way" : "is left there", stranded && (!asked || keepBusy != 2) ?
+                "; it needs LivingNearStay 1 and LivingNearStayKeepBusy 2" : "");
+        s_strandedAsked = stranded;
     }
     return s_nearStay;
 }
@@ -5875,6 +5886,9 @@ void EndNearStay(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai, NearStay::End
     detail.skips = mark.skips;
     detail.empties = uint32(mark.emptyPlaces.size());
     detail.node = mark.landNode;
+    detail.quiet = mark.quiet;
+    detail.outside = mark.outside;
+    detail.citySec = mark.citySec;
     TB_LOG_BASIC("TortoiseBots: %s", NearStay::EndLine(mark.name.c_str(), bot ? bot->GetLevel() : 0,
         bot ? bot->GetCachedZoneId() : 0, why, detail).c_str());
     if (!ai)
@@ -5973,6 +5987,7 @@ void BotManager::MarkNearStay(uint32_t guidLow, uint32_t map, float x, float y, 
     mark.startMs = mark.lastGoalMs = mark.lastWorkMs = nowMs;
     mark.stayMs = NearStay::StayMs(conf.minMin, conf.maxMin, rand_norm_f());
     mark.keepBusy = conf.keepBusy;
+    mark.stranded = conf.stranded && conf.keepBusy == 2;
     mark.landNode = landNode;
     mark.moves.Add({nowMs, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()});
     mark.spots = std::make_shared<std::vector<NearStay::Spot> const>(
@@ -6017,6 +6032,8 @@ void BotManager::NearStayTick(uint32_t nowMs)
                 bot->GetDistance3dToCenter(mark.standX, mark.standY, mark.standZ) <= NearStay::kSpotNearYd &&
                 stays.AtSpot(guidLow, mark.spot.id))
                 sServerFacade.SetFacingTo(bot, bot->GetAngle(mark.spot.x, mark.spot.y));
+            if (mark.outside != NearStay::OutsideAct::None && mark.citySec < 0 && ai->IsInCapitalCity())
+                stays.InCity(guidLow, nowMs);
             // Getting nearer to a goal or a city spot, at one, dead, fighting or at the auctioneer is not idle.
             bool const onSpot = NearStay::OnSpot(mark.spot.id, mark.spotUntilMs, nowMs);
             NearStay::GoalSeen const goal = NearStaySeen(bot, DirectorTravelTarget(ai));
@@ -6034,8 +6051,13 @@ void BotManager::NearStayTick(uint32_t nowMs)
                 step.cooldown = !std::strcmp(goal.status, "cooldown") || !std::strcmp(goal.status, "expired");
                 step.moving = bot->IsMoving();
                 step.atSpot = onSpot && mark.atSpot;
+                stays.Quieted(guidLow, NearStay::StepInQuiet(step));
                 if (NearStay::MayStepIn(step))
+                {
+                    if (mark.stepIn)
+                        stays.Quieted(guidLow, NearStay::Quiet::NoTurn);
                     stays.StepIn(guidLow);
+                }
             }
         }
         NearStay::End const why = NearStay::EndReason(facts);
@@ -7257,11 +7279,10 @@ void BotManager::UpdateBots(uint32_t diff)
                 bool const died = bot && !bot->IsAlive();
                 uint32_t const tripMs = it->second.toPlayer && nearConf.tripMs ? nearConf.tripMs : kDirectorTripMs;
                 uint32_t const onWayMs = WorldTimer::getMSTimeDiff(it->second.sinceMs, turnNowMs);
-                // The player left, or the test anchor went to its other spot: neither the bot's nor the spot's failure.
-                bool const moved = it->second.toPlayer && (!nearTo || nearLost || playerMoved);
+                bool const countsAsFailed = FarPark::WalkCountsAsFailed(it->second.toPlayer, nearTo != nullptr, nearLost, playerMoved);
                 auto const walkFailed = [&](FarPark::SpotRecord::End end)
                 {
-                    if (!it->second.toPlayer || moved)
+                    if (!countsAsFailed)
                         return;
                     d.failedWalk.insert(it->first);
                     if (it->second.landIndex >= 0)

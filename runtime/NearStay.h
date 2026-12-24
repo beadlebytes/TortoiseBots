@@ -57,7 +57,15 @@ struct Mark
     uint32_t skipMs = 0;            // it last skipped a cooldown
     uint32_t skips = 0;
 
+    // LivingNearStayStranded.
+    bool stranded = false;          // the routine also helps a bot outside the capital
+    bool noWayIn = false;           // no path to a city spot from outside: it only wanders there
+    OutsideAct outside = OutsideAct::None;
+    uint32_t outsideMs = 0;         // when it first did
+    int32_t citySec = -1;           // ... and how long after that it stood in the capital
+
     // For the end line.
+    QuietCount quiet;
     std::string landNode;           // the travel node it landed at
     Moves moves;
 
@@ -233,6 +241,24 @@ public:
         });
     }
 
+    // Why the city routine did nothing. Also the director's.
+    void Quieted(uint32_t guid, Quiet why)
+    {
+        if (why != Quiet::None)
+            Change(guid, [why](Mark& mark) { mark.quiet.Add(why); });
+    }
+    void Outside(uint32_t guid, OutsideAct act, uint32_t nowMs)
+    {
+        Change(guid, [act, nowMs](Mark& mark)
+        {
+            if (mark.outside == OutsideAct::None)
+                mark.outsideMs = nowMs;
+            mark.outside = act;
+            if (act == OutsideAct::Wander)
+                mark.noWayIn = true;
+        });
+    }
+
     // --- the director, world thread ---
     void Set(uint32_t guid, Mark const& mark)
     {
@@ -255,7 +281,19 @@ public:
     }
     void SawGoal(uint32_t guid, uint32_t nowMs)
     {
-        Change(guid, [nowMs](Mark& mark) { mark.lastGoalMs = nowMs; });
+        Change(guid, [nowMs](Mark& mark)
+        {
+            mark.lastGoalMs = nowMs;
+            mark.quiet = QuietCount();
+        });
+    }
+    void InCity(uint32_t guid, uint32_t nowMs)
+    {
+        Change(guid, [nowMs](Mark& mark)
+        {
+            if (mark.outside != OutsideAct::None && mark.citySec < 0)
+                mark.citySec = static_cast<int32_t>(SinceMs(mark.outsideMs, nowMs) / 1000);
+        });
     }
     void StepIn(uint32_t guid)
     {
