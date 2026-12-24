@@ -222,7 +222,8 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # Flashlight (default 0 = off; needs LivingWorld 1): free pool bots with no player within 600 yd leave the world and wait
 # on paper, without turns. Up to LivingFarWakesPerTick a tick are woken when a player has fewer than LivingNearMin bots
 # nearby, or when something claims them. A woken bot lands at least LivingHiddenYd from every player and walks in. While this is 1 the director steers no bots
-# to zones, only to players. Read again about every 10 s; back to 0 wakes every parked bot, at most 2 a tick.
+# to zones, only to players. Read again about every 10 s; back to 0 wakes every parked bot, at most
+# LivingFarWakesPerTick a tick.
 # Log: "flash ..." once a minute, "flash wake" for each wake (docs/server/settings/logging.md).
 # AiPlayerbot.LivingFarLod = 0
 # Parked bots woken in one server tick at most (default 1, 1-5; needs LivingFarLod 1). Each wake looks for a landing spot,
@@ -241,6 +242,25 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # orders reach every member. After a login the parked members wake at most LivingFarWakesPerTick a tick (never more than 2): an order in the first seconds can
 # still be refused. Costs one awake bot per far guild member. Read again about every 10 s. Log: "always=guild:<n>".
 # AiPlayerbot.LivingFarGuildAwake = 0
+# Arrivals by gryphon (default 0 = off; needs LivingWorld 1 and LivingFarLod 1). 1: some of the parked bots woken for a player
+# near a flight master come in on a taxi route: they enter the world on the route, at least LivingHiddenYd from every player,
+# fly the rest, land at the flight master and walk on to the player. When that is not possible the bot lands on the ground as
+# with 0. It wakes no more bots than before. These six are read again about every 10 s; a flight that has begun goes on.
+# Log: "run switch" on every change, "air routes" at the start, "flash wake ... how=air" and "air landed" for each flight and
+# "air arrivals" once a minute (docs/server/settings/logging.md).
+# AiPlayerbot.LivingAirArrive = 0
+# How many of those wakes come by air, in percent (default 25, 0-100). Gaps and players near the route make it fewer.
+# AiPlayerbot.LivingAirPct = 25
+# Yards of the route left when the bot appears (default 1500, 100-5000). A gryphon flies 32 yd/s, so 1500 is about 47 s. A
+# shorter route is flown from its beginning.
+# AiPlayerbot.LivingAirStartYd = 1500
+# Seconds between two planned landings at one flight master at least (default 60, 0-3600; 0: no gap).
+# AiPlayerbot.LivingAirGapSec = 60
+# How near the flight master the player must be, in yards (default 300, 10-2000).
+# AiPlayerbot.LivingAirHubYd = 300
+# Only these flight masters, by taxi node number, e.g. "2,6,23" for Stormwind, Ironforge and Orgrimmar (default empty = all).
+# The "air routes" lines at the start list the numbers.
+# AiPlayerbot.LivingAirHubs =
 # Near stay (default 0 = off; needs LivingWorld 1). 1: a bot the director sent to a player picks its own goals within
 # LivingNearStayYd (50-5000) of where the player stood when it arrived, for a random LivingNearStayMin to LivingNearStayMax
 # minutes (1-240). It ends early when the bot has got no nearer to a goal and done no work for 90 s, the player or the bot is more

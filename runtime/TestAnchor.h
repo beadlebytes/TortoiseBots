@@ -28,11 +28,11 @@ inline uint32_t DirectorId(uint32_t index) { return index ? SpotId(index) : 0; }
 inline bool IsAnchorId(uint32_t id) { return !id || id > kGuidLow - kMaxAnchors; }
 inline uint32_t IndexOf(uint32_t anchorId) { return anchorId ? kGuidLow - anchorId : 0; } // of an IsAnchorId() id
 
-// The index of the test anchor a far-parked bot was woken for, -1 for a real player or nobody. Only a near wake is for
-// someone: the others (claimed, switched off) pass player 0 too, which is also the first anchor's DirectorId.
+// The index of the test anchor a far-parked bot was woken for, -1 for a real player or nobody. Only a wake for a player
+// (near, air) is for someone: the others (claimed, switched off) pass player 0 too, which is also the first anchor's DirectorId.
 inline int OfWake(std::string const& how, uint32_t playerId)
 {
-    return how == "near" && IsAnchorId(playerId) ? static_cast<int>(IndexOf(playerId)) : -1;
+    return (how == "near" || how == "air") && IsAnchorId(playerId) ? static_cast<int>(IndexOf(playerId)) : -1;
 }
 
 struct Spot

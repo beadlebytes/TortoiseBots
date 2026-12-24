@@ -71,8 +71,9 @@ int main()
         for (uint32_t j = 0; j < i; ++j)
             CHECKA(A::DirectorId(i) != A::DirectorId(j) && A::SpotId(i) != A::SpotId(j));
     }
-    // A wake for nobody (player 0, not "near") or for a real player is no anchor's.
+    // A wake for nobody (player 0, not "near" or "air") or for a real player is no anchor's.
     CHECKA(A::OfWake("near", 0) == 0 && A::OfWake("near", A::DirectorId(5)) == 5 && A::OfWake("near", 3000000) == -1);
+    CHECKA(A::OfWake("air", 0) == 0 && A::OfWake("air", A::DirectorId(5)) == 5 && A::OfWake("air", 3000000) == -1);
     CHECKA(A::OfWake("claimed", 0) == -1 && A::OfWake("off", 0) == -1);
     CHECKA(!A::IsAnchorId(1) && !A::IsAnchorId(3000000) && !A::IsAnchorId(A::kGuidLow - A::kMaxAnchors));
 

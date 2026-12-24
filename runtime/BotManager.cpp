@@ -41,6 +41,7 @@
 #include "TestAnchor.h"
 #include "TravelHostileTown.h"
 #include "../ai/playerbot/TravelNode.h"
+#include "../ai/playerbot/TaxiRouteGuard.h"
 #include "Cadence.h"
 #include "../ai/playerbot/RunTuningConfig.h"
 #include <cstring>
@@ -96,6 +97,7 @@
 #include "Objects/Corpse.h"
 #include "Pet.h"
 #include "Database/DatabaseEnv.h"
+#include "Database/DBCStores.h"
 #include "../host/ModuleLog.h"
 
 #include <algorithm>
@@ -116,6 +118,7 @@
 #include "DeathRecapGlue.h"
 #include "BotParkPolicy.h"
 #include "FarParkPolicy.h"
+#include "AirArrivalPolicy.h"
 #include "NearStay.h"
 #include "JumpFloor.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
@@ -726,6 +729,7 @@ struct DirectorEnRoute
     float startX = 0, startY = 0;
     std::string landNode;         // the travel node a woken bot landed at (node= on its stay's end line)
     int landIndex = -1;           // the same as an index into flashNodes; -1: it was awake (LivingNearSpotRecord)
+    bool air = false;             // it came by gryphon (LivingAirArrive): not there before it is down
 };
 struct DirectorState
 {
@@ -785,9 +789,86 @@ struct DirectorState
     std::unordered_map<uint32_t, Landing> landings;   // arrived less than kDeathMs after landing: not judged yet
     // Its last walk to a player (or anchor) ended lost or over the limit, and it was not steered or parked since.
     std::unordered_set<uint32_t> failedWalk;
+    // LivingAirArrive: the flight masters with the routes into them, and the bots in the air (guidLow).
+    std::vector<TortoiseBots::AirArrive::Hub> airHubs;
+    std::unordered_map<uint32_t, TortoiseBots::AirArrive::Flight> airFlights;
+    TortoiseBots::AirArrive::Counts air; // since the minute line
+    uint32_t airUsed = 0;                // flights started, for the route used longest ago
 };
 DirectorState s_director; // world thread (the pool scan)
 constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the zone by then is let go
+
+// The routes into each flight master, for LivingAirArrive: once, whatever the switch says, as it can go on at any time.
+void BuildAirHubs(std::vector<TortoiseBots::AirArrive::Hub>& hubs)
+{
+    namespace A = TortoiseBots::AirArrive;
+    uint64_t const startUs = TortoiseBots::HostPerf::NowUs();
+    uint32_t faults[static_cast<size_t>(A::RouteFault::Count)] = {};
+    uint32_t noSide = 0, routes = 0;
+    hubs.clear();
+    for (uint32 i = 0; i < sTaxiPathStore.GetNumRows(); ++i)
+    {
+        TaxiPathEntry const* const entry = sTaxiPathStore.LookupEntry(i);
+        TaxiNodesEntry const* const from = entry ? sObjectMgr.GetTaxiNodeEntry(entry->from) : nullptr;
+        TaxiNodesEntry const* const to = entry ? sObjectMgr.GetTaxiNodeEntry(entry->to) : nullptr;
+        if (!from || !to)
+            continue;
+        A::Route route;
+        route.path = entry->ID;
+        route.from = entry->from;
+        route.horde = from->MountCreatureID[0] && to->MountCreatureID[0];
+        route.alliance = from->MountCreatureID[1] && to->MountCreatureID[1];
+        if (!route.horde && !route.alliance) // boats, zeppelins, quest and spell flights
+        {
+            ++noSide;
+            continue;
+        }
+        // First: the points of a route the guard refuses can be missing, and reading a missing one crashes.
+        if (!ai::TaxiPathAllowed(entry->ID, sPlayerbotAIConfig.allowRepairedTaxiPaths) ||
+            !ai::BotTaxiRouteAllowed({entry->from, entry->to}))
+        {
+            ++faults[static_cast<size_t>(A::RouteFault::Guard)];
+            continue;
+        }
+        if (entry->ID < sTaxiPathNodesByPath.size())
+        {
+            TaxiPathNodeList const& list = sTaxiPathNodesByPath[entry->ID];
+            for (size_t n = 0; n < list.size(); ++n)
+            {
+                TaxiPathNodeEntry const& point = list[n];
+                route.points.push_back({point.mapid, point.x, point.y, point.z});
+            }
+        }
+        A::Point const at{to->map_id, to->x, to->y, to->z};
+        A::RouteFault const fault = A::FaultOf(route.points, at);
+        if (fault != A::RouteFault::None)
+        {
+            ++faults[static_cast<size_t>(fault)];
+            continue;
+        }
+        auto hub = std::find_if(hubs.begin(), hubs.end(), [&](A::Hub const& known) { return known.node == entry->to; });
+        if (hub == hubs.end())
+        {
+            AreaTableEntry const* const area = ai::WorldPosition(at.map, at.x, at.y, at.z).GetArea();
+            A::Hub added;
+            added.node = entry->to;
+            added.name = to->name[0];
+            added.zone = area ? (area->ZoneId ? area->ZoneId : area->Id) : 0;
+            added.at = at;
+            hub = hubs.insert(hubs.end(), std::move(added));
+        }
+        hub->routes.push_back(std::move(route));
+        ++routes;
+    }
+    std::sort(hubs.begin(), hubs.end(), [](A::Hub const& a, A::Hub const& b) { return a.node < b.node; });
+    auto const count = [&](A::RouteFault fault) { return faults[static_cast<size_t>(fault)]; };
+    TB_LOG_BASIC("TortoiseBots: air routes hubs=%u routes=%u noSide=%u points=%u maps=%u end=%u hole=%u guard=%u us=%llu",
+        static_cast<uint32_t>(hubs.size()), routes, noSide, count(A::RouteFault::Points), count(A::RouteFault::Maps),
+        count(A::RouteFault::End), count(A::RouteFault::Hole), count(A::RouteFault::Guard),
+        static_cast<unsigned long long>(TortoiseBots::HostPerf::NowUs() - startUs));
+    TB_LOG_BASIC("TortoiseBots: air routes alliance %s", A::HubsText(hubs, false).c_str());
+    TB_LOG_BASIC("TortoiseBots: air routes horde %s", A::HubsText(hubs, true).c_str());
+}
 
 // The level of the mobs around each node, for LivingNearDangerLevels: those that attack the Alliance and those that attack
 // the Horde apart, else every city full of its own guards would be too strong for a low bot. Not an event's, and not the
@@ -995,6 +1076,7 @@ void DirectorBuildStep()
     d.built = true;
     d.zoneOf.clear();
     d.nodes.clear();
+    BuildAirHubs(d.airHubs);
     TB_LOG_BASIC("TortoiseBots: director adjacency zones=%u links=%u crossings=%u nodes=%u steps=%u maxStepUs=%llu",
         static_cast<uint32_t>(d.adjacency.size()), TortoiseBots::Director::PairCount(d.adjacency), crossings,
         static_cast<uint32_t>(nodes.size()), d.buildSteps, static_cast<unsigned long long>(d.buildMaxStepUs));
@@ -1176,6 +1258,7 @@ struct NearStayConf
     TortoiseBots::Director::CityCrowd cityCrowd; // ... and near one in a capital
     double movesPerSec = 1.0; // the director's budget: how fast a place fills
     uint32_t wakesPerTick = TortoiseBots::FarPark::kWakesPerTick;
+    TortoiseBots::AirArrive::Conf air; // arrivals by gryphon
 };
 
 // AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
@@ -1186,7 +1269,8 @@ struct NearStayConf
 // LivingNearCityZones (temporary, to test one city beside the others; empty: every capital).
 // And the numbers with a value of their own at no setting: LivingNearMin (10) and LivingNearMax (15), LivingMovesPerSecond
 // (1), LivingFarWakesPerTick (1), and for the city routine LivingNearStaySpotBots (3), LivingNearStaySpotMinSec (120) and
-// LivingNearStaySpotMaxSec (240).
+// LivingNearStaySpotMaxSec (240), LivingAirArrive (default 0: off), LivingAirPct (25), LivingAirStartYd (1500),
+// LivingAirGapSec (60), LivingAirHubYd (300) and LivingAirHubs (empty: all).
 NearStayConf const& NearStaySettings(uint32_t nowMs)
 {
     static NearStayConf s_nearStay;      // T4: world thread
@@ -1327,6 +1411,19 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
         if (cityCrowd != s_cityCrowdSaid)
             TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearCityMin/Max/Zones: %s", cityCrowd.c_str());
         s_cityCrowdSaid = cityCrowd;
+
+        static std::string s_airSaid; // T4: world-thread
+        s_nearStay.air = TortoiseBots::AirArrive::ReadConf(
+            number("LivingAirArrive", "AiPlayerbot.LivingAirArrive", "0", 0, 1),
+            number("LivingAirPct", "AiPlayerbot.LivingAirPct", "25", 0, 100),
+            number("LivingAirStartYd", "AiPlayerbot.LivingAirStartYd", "1500", 100, 5000),
+            number("LivingAirGapSec", "AiPlayerbot.LivingAirGapSec", "60", 0, 3600),
+            number("LivingAirHubYd", "AiPlayerbot.LivingAirHubYd", "300", 10, 2000),
+            ReadLivingSetting("LivingAirHubs", "AiPlayerbot.LivingAirHubs", ""));
+        std::string const air = TortoiseBots::AirArrive::ConfText(s_nearStay.air);
+        if (air != s_airSaid)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingAirArrive: %s", air.c_str());
+        s_airSaid = air;
 
         uint64_t const readUs = TortoiseBots::HostPerf::NowUs() - readStartUs;
         if (readUs > 5 * 1000)
@@ -5880,6 +5977,209 @@ bool BotManager::LandFarParked(uint32_t guidLow, uint32_t node, char const* how,
     return bot->IsInWorld();
 }
 
+// For a player near a flight master: into the world on a taxi route, LivingAirStartYd before its end and out of sight, and
+// the flight starts in the same call, or the bot falls. False: nothing was touched, it lands on the ground as usual. True:
+// it is in the world, also when no flight began (it then goes back to its paper spot, "FAILED" in the log).
+bool BotManager::WakeFarParkedByAir(uint32_t guidLow, Director::NearPlayer const& p, std::vector<uint32_t> const& goals,
+    std::vector<FarPark::Viewer> const& viewers, uint32_t nowMs)
+{
+    DirectorState& d = s_director;
+    AirArrive::Conf const& conf = NearStaySettings(nowMs).air;
+    auto const it = m_bots.find(guidLow);
+    auto const mark = m_farParked.find(guidLow);
+    if (it == m_bots.end() || mark == m_farParked.end() || goals.empty())
+        return false;
+    ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid);
+    PlayerbotAI* const ai = it->second.aiAdapter ? it->second.aiAdapter->GetAI() : nullptr;
+    if (!bot || !ai || bot->IsInWorld() || !bot->IsBeingTeleportedFar())
+        return false;
+    bool const horde = bot->GetTeam() == HORDE;
+    AirArrive::Hub* const hub = AirArrive::HubNear(d.airHubs, conf, horde, p.map, p.x, p.y);
+    if (!hub)
+    {
+        d.air.Refused(AirArrive::Refusal::NoHub);
+        return false;
+    }
+    ++d.air.due;
+    if (static_cast<int>(urand(0, 99)) >= conf.pct)
+        return false;
+    ++d.air.tried;
+    if (!FlashSpotZoneOk(hub->zone, bot->GetLevel(), horde, p.zone))
+    {
+        d.air.Refused(AirArrive::Refusal::Zone);
+        return false;
+    }
+    if (!bot->IsAlive() || bot->GetSession()->isLogingOut() || bot->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_DISABLE_MOVE))
+    {
+        d.air.Refused(AirArrive::Refusal::Unfit);
+        return false;
+    }
+    AirArrive::Choice const choice = AirArrive::PickRoute(*hub, conf, horde, viewers, LivingDirector().hiddenYd, nowMs,
+        urand(0, 1000000));
+    if (!choice.route)
+    {
+        d.air.Refused(choice.why);
+        return false;
+    }
+    uint32 const mount = sObjectMgr.GetTaxiMountDisplayId(choice.route->from, bot->GetTeam());
+    if (!mount)
+    {
+        d.air.Refused(AirArrive::Refusal::Unfit);
+        return false;
+    }
+
+    AirArrive::Point const& at = choice.start.at;
+    float const landYd = FarPark::NearestViewerYd(viewers, at.map, at.x, at.y);
+    std::optional<FarPark::Viewer> const wokenFor = FarPark::NearestViewer(viewers, at.map, at.x, at.y);
+    uint32_t const heldSec = WorldTimer::getMSTimeDiff(mark->second.sinceMs, nowMs) / 1000;
+    WorldLocation& to = bot->GetTeleportDest();
+    WorldLocation const paper = to;
+    to.mapId = at.map;
+    to.x = at.x;
+    to.y = at.y;
+    to.z = at.z;
+    m_farParked.erase(mark);
+    d.claims.Forget(guidLow);
+    uint64_t const startUs = TortoiseBots::HostPerf::NowUs();
+    ai->HandleTeleportAck();
+    if (!bot->IsBeingTeleported())
+        T5::NoteTeleportAckDone(guidLow);
+    ++it->second.teleportAcks;
+    // From here to SendDoFlight nothing may leave: the bot hangs in the air until its flight begins.
+    bool const there = bot->IsInWorld() && bot->GetMapId() == at.map &&
+        AirArrive::Dist3D({at.map, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()}, at) <= 5.0f;
+    if (there)
+    {
+        // What Player::ActivateTaxiPathTo clears before a flight.
+        bot->RemoveSpellsCausingAura(SPELL_AURA_MOUNTED);
+        if (bot->IsInDisallowedMountForm())
+            bot->RemoveSpellsCausingAura(SPELL_AURA_MOD_SHAPESHIFT);
+        bot->InterruptSpell(CURRENT_GENERIC_SPELL, false);
+        bot->InterruptSpell(CURRENT_AUTOREPEAT_SPELL, false);
+        bot->InterruptSpell(CURRENT_CHANNELED_SPELL, true);
+        bot->CombatStop();
+        bot->TradeCancel(true);
+        // One leg only: from the route's first flight master to this one, started on the way.
+        bot->GetTaxi().ClearTaxiDestinations();
+        bot->GetTaxi().AddTaxiDestination(choice.route->from);
+        bot->GetTaxi().AddTaxiDestination(hub->node);
+        bot->GetSession()->SendDoFlight(mount, choice.route->path, choice.start.segment);
+    }
+    bool const flying = there && bot->IsTaxiFlying();
+    char const* failed = "";
+    if (!bot->IsInWorld())
+    {
+        bot->GetTeleportDest() = paper; // its own turn goes on with the teleport: to the ground, not up here
+        failed = " FAILED: not in the world, its own turn goes on to its paper spot";
+    }
+    else if (!flying)
+    {
+        if (there)
+        {
+            bot->GetTaxi().ClearTaxiDestinations();
+            bot->CleanupFlagsOnTaxiPathFinished();
+            bot->GetMotionMaster()->MovementExpired();
+        }
+        failed = bot->TeleportTo(paper.mapId, paper.x, paper.y, paper.z, bot->GetOrientation()) ?
+            " FAILED: no flight began, sent to its paper spot" : " FAILED: no flight began and no teleport to its paper spot";
+    }
+    uint64_t const us = TortoiseBots::HostPerf::NowUs() - startUs;
+    BotActivityLeaseManager::Instance().Release(guidLow, BotActivity::Parked);
+    d.flash.Woke(us);
+    int const anchor = TestAnchor::OfWake("air", p.guid);
+    d.flashWoken[guidLow] = {nowMs, wokenFor, anchor};
+    if (anchor >= 0)
+        ++d.anchorTally[anchor].wakes;
+    it->second.turnSituation = TurnSituation::Normal;
+    it->second.turnDueMs = nowMs;
+    TB_LOG_BASIC("TortoiseBots: flash wake bot=%s level=%u player=%u how=air landYd=%.0f map=%u node=%s path=%u hub=%u from=%u "
+        "heightYd=%.0f leftYd=%.0f planSec=%u heldSec=%u us=%llu%s", bot->GetName(), bot->GetLevel(), p.guid, landYd, at.map,
+        hub->name.c_str(), choice.route->path, hub->node, choice.route->from, at.z - hub->at.z, choice.start.leftYd,
+        choice.flightMs / 1000, heldSec, static_cast<unsigned long long>(us), failed);
+    if (!flying)
+    {
+        ++d.air.failed;
+        return true;
+    }
+    hub->planned = true;
+    hub->landMs = nowMs + choice.flightMs;
+    choice.route->used = ++d.airUsed;
+    ++d.air.started;
+    AirArrive::Flight flight;
+    flight.hub = hub->name;
+    flight.at = hub->at;
+    flight.path = choice.route->path;
+    flight.startMs = nowMs;
+    flight.plannedMs = choice.flightMs;
+    d.airFlights[guidLow] = flight;
+
+    // From the flight master it walks to the node near the player that is nearest to it.
+    auto const hubYd = [&](uint32_t node)
+    {
+        ai::WorldPosition const& pos = d.flashPos[node];
+        return AirArrive::Dist3D({pos.getMapId(), pos.getX(), pos.getY(), pos.getZ()}, hub->at);
+    };
+    uint32_t const goal = *std::min_element(goals.begin(), goals.end(),
+        [&](uint32_t a, uint32_t b) { return hubYd(a) < hubYd(b); });
+    ai::WorldPosition const point = d.flashPos[goal];
+    DirectorEnRoute trip{p.zone, nowMs ? nowMs : 1, point};
+    trip.toPlayer = true;
+    trip.player = p.guid;
+    trip.landNode = hub->name;
+    trip.air = true; // landIndex stays -1: no spot's record
+    if (!DirectorSteer(bot, ai, guidLow, point, trip))
+        return true;
+    ++d.steerNear;
+    TB_LOG_DETAIL("TortoiseBots: director steer-near bot=%s player=%u fromYd=%.0f toNode=%s map=%u nodeYd=%.0f (%.0f %.0f) "
+        "woken routeYd=%.0f spot=-", bot->GetName(), p.guid, Director::Dist2D(bot->GetPositionX(), bot->GetPositionY(), p.x, p.y),
+        d.flashNames[goal].c_str(), point.getMapId(), Director::Dist2D(point.getX(), point.getY(), p.x, p.y),
+        point.getX(), point.getY(), choice.start.leftYd);
+    return true;
+}
+
+// The flights WakeFarParkedByAir started: one log line when the bot is down, or gone before that.
+void BotManager::AirFlightsTick(uint32_t nowMs)
+{
+    DirectorState& d = s_director;
+    for (auto it = d.airFlights.begin(); it != d.airFlights.end();)
+    {
+        AirArrive::Flight& flight = it->second;
+        uint32_t const flownMs = WorldTimer::getMSTimeDiff(flight.startMs, nowMs);
+        auto const known = m_bots.find(it->first);
+        ::Player* const bot = known != m_bots.end() ? sObjectAccessor.FindPlayer(known->second.record.characterGuid) : nullptr;
+        if (!bot || !bot->IsInWorld())
+        {
+            TB_LOG_BASIC("TortoiseBots: air gone bot=%u hub=%s path=%u sec=%u planSec=%u", it->first, flight.hub.c_str(),
+                flight.path, flownMs / 1000, flight.plannedMs / 1000);
+            ++d.air.lost;
+            it = d.airFlights.erase(it);
+            continue;
+        }
+        bool const flying = bot->IsTaxiFlying();
+        if (!flying && !flight.downMs)
+            flight.downMs = nowMs ? nowMs : 1;
+        if (flying || bot->IsBeingTeleported())
+        {
+            if (!flight.overdue && flownMs > flight.plannedMs + AirArrive::kOverdueMs)
+            {
+                flight.overdue = true;
+                TB_LOG_BASIC("TortoiseBots: air overdue bot=%s hub=%s path=%u sec=%u planSec=%u flying=%u at=%.0f,%.0f,%.0f",
+                    bot->GetName(), flight.hub.c_str(), flight.path, flownMs / 1000, flight.plannedMs / 1000, flying ? 1u : 0u,
+                    bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+            }
+            ++it;
+            continue;
+        }
+        bool const sameMap = bot->GetMapId() == flight.at.map;
+        TB_LOG_BASIC("TortoiseBots: air landed bot=%s hub=%s path=%u sec=%u planSec=%u hubYd=%.1f dz=%s", bot->GetName(),
+            flight.hub.c_str(), flight.path, WorldTimer::getMSTimeDiff(flight.startMs, flight.downMs) / 1000,
+            flight.plannedMs / 1000, sameMap ? Director::Dist2D(bot->GetPositionX(), bot->GetPositionY(), flight.at.x,
+                flight.at.y) : -1.0f, sameMap ? std::to_string(std::lround(bot->GetPositionZ() - flight.at.z)).c_str() : "-");
+        ++d.air.landed;
+        it = d.airFlights.erase(it);
+    }
+}
+
 // For a player short of bots: land out of sight with a walk in, then steer. False: it stays parked.
 bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32_t nowMs)
 {
@@ -5924,6 +6224,8 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     }
     std::vector<FarPark::Viewer> const viewers = FlashViewers();
     float const hiddenYd = conf.hiddenYd;
+    if (nearConf.air.on && WakeFarParkedByAir(guidLow, p, goals, viewers, nowMs))
+        return true;
     std::optional<FarPark::SightCheck> sight; // LivingNearSightYd: nearer spots too, if nobody can see them
     if (map && nearConf.sightYd > 0.0f && nearConf.sightYd < hiddenYd)
         sight.emplace(LandingSight(*map, viewers, hiddenYd, nowMs));
@@ -6219,6 +6521,7 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
     DirectorState& d = s_director;
     bool const on = FarLodOn(nowMs);
     bool const repark = FarReparkOn(nowMs) && on;
+    AirFlightsTick(nowMs); // before any return: a flight goes on when the switches go off
     bool const guildAwake = FarGuildAwakeOn(nowMs) && on;
     if (!on)
         d.flashPass.Stop();
@@ -7418,9 +7721,11 @@ void BotManager::UpdateBots(uint32_t diff)
                     if (it->second.landIndex >= 0)
                         noteLanding(static_cast<uint32_t>(it->second.landIndex), end, 0);
                 };
-                // LivingNearMaxHeight: on the mountain above the city is not at the player.
+                // LivingNearMaxHeight: on the mountain above the city is not at the player. Nor is a bot still
+                // in the air (LivingAirArrive), whose route can pass low over them.
                 bool const arrivedHere = !it->second.toPlayer ? bot && bot->GetCachedZoneId() == it->second.to :
-                    bot && !nearLost && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), nearTo->x, nearTo->y) <= radiusYd &&
+                    bot && !nearLost && !(it->second.air && bot->IsTaxiFlying()) &&
+                        D::Dist2D(bot->GetPositionX(), bot->GetPositionY(), nearTo->x, nearTo->y) <= radiusYd &&
                         FarPark::HeightOk(bot->GetPositionZ(), nearTo->z, nearConf.maxHeightYd);
                 // movedYd/leftYd: -1 when the bot is on another map than the steer start / the node.
                 auto movedYd = [&]() -> float
@@ -7726,8 +8031,10 @@ void BotManager::UpdateBots(uint32_t diff)
                     if (PlayerbotAI* const ai = botPair.second.aiAdapter ? botPair.second.aiAdapter->GetAI() : nullptr)
                         ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
                 }
-                // N1: near count, 2D on the player's map (every bot in the world, as the zone count).
-                for (size_t i = 0; i < nearPlayers.size(); ++i)
+                // N1: near count, 2D on the player's map (every bot in the world, as the zone count). One on
+                // its way in by gryphon (LivingAirArrive) is counted by its trip, if by anything, until it is down.
+                bool const inAir = bot->IsTaxiFlying() && d.airFlights.count(botPair.first);
+                for (size_t i = 0; !inAir && i < nearPlayers.size(); ++i)
                     if (bot->GetMapId() == nearPlayers[i].map && D::Dist2D(bot->GetPositionX(), bot->GetPositionY(),
                         nearPlayers[i].x, nearPlayers[i].y) <= radiusYd)
                         ++nearCount[i];
@@ -8101,6 +8408,10 @@ void BotManager::UpdateBots(uint32_t diff)
                         static_cast<uint32_t>(NearStay::Service::Instance().Size())).c_str());
                 }
                 d.flash = FarPark::Counts();
+                if (NearStaySettings(turnNowMs).air.on || !d.airFlights.empty() || d.air.started || d.air.landed ||
+                    d.air.lost || d.air.failed)
+                    TB_LOG_BASIC("TortoiseBots: %s", AirArrive::Line(d.air, static_cast<uint32_t>(d.airFlights.size())).c_str());
+                d.air = AirArrive::Counts();
                 if (ReadAnchors().listed)
                 {
                     CountFarWoken(); // forgets the bots that left the world or parked, for lit=

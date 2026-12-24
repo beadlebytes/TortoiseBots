@@ -39,6 +39,7 @@ class PlayerbotAI;
 namespace TortoiseBots {
 namespace FarPark { struct Viewer; struct Woken; enum class Awake; enum class Always; }
 namespace NearStay { struct MarkFacts; }
+namespace Director { struct NearPlayer; }
 
 bool NormalizeHeadlessGmPresentation(::Player* bot);
 
@@ -281,7 +282,7 @@ private:
     std::unordered_map<uint32_t, FarParkedBot> m_farParked;
     std::vector<uint32_t> m_farSweep;  // marks still to look at this sweep
     size_t m_farParkNext = 0;          // the park scan's place in the pool
-    // Parks, wakes (at most kWakesPerTick) and the sweep of the marks; after the director's pass.
+    // Parks, wakes (at most LivingFarWakesPerTick) and the sweep of the marks; after the director's pass.
     void FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t nowMs);
     void MarkNearStay(uint32_t guidLow, uint32_t map, float x, float y, std::string const& landNode, uint32_t nowMs);
     void NearStayTick(uint32_t nowMs);
@@ -292,6 +293,10 @@ private:
     FarPark::Awake FarAwakeReason(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers); // log only
     FarPark::Woken CountFarWoken(); // log only
     bool WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32_t nowMs);
+    // ... by gryphon instead (LivingAirArrive). False: nothing was touched, it lands on the ground.
+    bool WakeFarParkedByAir(uint32_t guidLow, Director::NearPlayer const& p, std::vector<uint32_t> const& goals,
+        std::vector<FarPark::Viewer> const& viewers, uint32_t nowMs);
+    void AirFlightsTick(uint32_t nowMs); // the bots it put in the air: down, gone or overdue
     bool WakeFarParkedAtPaper(uint32_t guidLow, char const* how, uint32_t nowMs);
     bool LandFarParked(uint32_t guidLow, uint32_t node, char const* how, uint32_t playerGuid, uint32_t nowMs,
         float const* placeZ = nullptr, // the player's height, for dz= on the log line
