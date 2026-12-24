@@ -1696,7 +1696,7 @@ TortoiseBots::ArrivalSpots::Drop TryArrivalPoint(TortoiseBots::ArrivalSpots::Pla
         for (HostileSpawn const& mob : d.hostiles)
         {
             if (mob.spawn.getMapId() != n.map || !F::InDangerRing(n, mob.spawn.getX(), mob.spawn.getY(), ringYd) ||
-                mob.spawn.GetGameEventId())
+                ai::GuidPosition(mob.spawn).GetGameEventId())
                 continue;
             if (mob.alliance)
                 levelsA.push_back(mob.level);
@@ -1790,6 +1790,26 @@ bool CrowdUnderHalf(uint32_t playerGuid)
         if (count.guid == playerGuid)
             return count.bots * 2 < count.band.min;
     return false;
+}
+
+// AiPlayerbot.LivingSpotExtra: no more wakes for a place than its waits let land before the next plan, so that the rest of
+// the budget goes to the other places. A place not listed yet counts by itself; nothing is listed here.
+TortoiseBots::FarPark::WakeRoom ArrivalWakeRoom(std::vector<TortoiseBots::Director::NearPlayer> const& players,
+    TortoiseBots::ArrivalSpots::Conf const& conf, uint32_t passMs)
+{
+    TortoiseBots::FarPark::WakeRoom room;
+    if (!conf.on)
+        return room;
+    std::vector<TortoiseBots::ArrivalSpots::Place> const& places = s_director.spotPlaces;
+    for (size_t i = 0; i < players.size(); ++i)
+    {
+        size_t const at = TortoiseBots::ArrivalSpots::PlaceAt(places, players[i].map, players[i].x, players[i].y);
+        size_t const place = at < places.size() ? at : places.size() + i;
+        room.placeOf.push_back(place);
+        uint32_t& left = room.left[place];
+        left = std::max(left, TortoiseBots::ArrivalSpots::LandingsIn(conf, passMs, CrowdUnderHalf(players[i].guid)));
+    }
+    return room;
 }
 
 // AiPlayerbot.LivingFarRepark (default 0; needs LivingFarLod 1), read again every 10 s. Nothing to undo at 0: a bot it
@@ -8601,7 +8621,8 @@ void BotManager::UpdateBots(uint32_t diff)
                             {donor.level, donor.horde, nearConf.dangerLevels}) ? 1 : 0;
                     };
                     FarPark::WakePlan const plan =
-                        FarPark::PlanWakes(rest, parkedDonors, DirectorNearFits, spotFor, budget - nearSteered);
+                        FarPark::PlanWakes(rest, parkedDonors, DirectorNearFits, spotFor, budget - nearSteered,
+                            ArrivalWakeRoom(rest, nearConf.spots, conf.sec * 1000));
                     d.flash.noGoal += plan.noGoal;
                     d.flash.noSpot += plan.noSpot;
                     for (FarPark::WakeMove const& wake : plan.moves)

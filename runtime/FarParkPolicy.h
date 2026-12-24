@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <deque>
 #include <functional>
+#include <map>
 #include <optional>
 #include <queue>
 #include <string>
@@ -563,12 +564,26 @@ struct WakePlan
     uint32_t noGoal = 0, noSpot = 0; // players short with no goal node; donors with no spot whose zone takes them
 };
 
+// How many wakes each place still takes in one plan (AiPlayerbot.LivingSpotExtra: the wait after a landing). Players at
+// one place share its room. Empty: no limit.
+struct WakeRoom
+{
+    std::vector<size_t> placeOf;            // by player
+    std::map<size_t, uint32_t> left;        // by place
+    bool Has(size_t playerIndex) const { return placeOf.empty() || left.at(placeOf[playerIndex]) > 0; }
+    void Take(size_t playerIndex)
+    {
+        if (!placeOf.empty())
+            --left.at(placeOf[playerIndex]);
+    }
+};
+
 // Parked bots for what the lit ones left short (players[i].shortBy is the rest). Largest shortfall first, longest parked first.
 // Where a bot is parked does not matter; its level and faction must fit the player's zone. The spots here only tell
 // whether a wake can work: the wake itself looks again with the viewers of that moment.
 inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std::vector<Donor> donors,
     std::function<bool(uint32_t zone, uint32_t level, bool horde)> const& fits,
-    std::function<int(size_t playerIndex, Donor const&)> const& spotFor /* 1 yes, 0 no spot, -1 no goal */, uint32_t budget)
+    std::function<int(size_t playerIndex, Donor const&)> const& spotFor /* 1 yes, 0 no spot, -1 no goal */, uint32_t budget, WakeRoom room = {})
 {
     WakePlan plan;
     std::stable_sort(donors.begin(), donors.end(), [](Donor const& a, Donor const& b)
@@ -583,7 +598,8 @@ inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std:
     for (size_t const pi : order)
     {
         uint32_t taken = 0;
-        for (size_t i = 0; i < donors.size() && taken < players[pi].shortBy && plan.moves.size() < budget; ++i)
+        for (size_t i = 0; i < donors.size() && taken < players[pi].shortBy && plan.moves.size() < budget &&
+            room.Has(pi); ++i)
         {
             if (used[i] || !fits(players[pi].zone, donors[i].level, donors[i].horde))
                 continue;
@@ -600,6 +616,7 @@ inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std:
             }
             used[i] = true;
             plan.moves.push_back({donors[i].guid, pi});
+            room.Take(pi);
             ++taken;
         }
     }

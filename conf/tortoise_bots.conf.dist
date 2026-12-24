@@ -287,7 +287,7 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingSpotRingMaxYd = 150
 # The gap between two landings at one place: at random between these two, in milliseconds (defaults 500 and 3500, 0-60000;
 # both 0: no gap). Half as long while the crowd there is under half its minimum. LivingMovesPerSecond stays the limit for the
-# whole server.
+# whole server, and a place is sent no more bots per director pass than fit its gaps.
 # AiPlayerbot.LivingSpotGapMinMs = 500
 # AiPlayerbot.LivingSpotGapMaxMs = 3500
 # Near stay (default 0 = off; needs LivingWorld 1). 1: a bot the director sent to a player picks its own goals within

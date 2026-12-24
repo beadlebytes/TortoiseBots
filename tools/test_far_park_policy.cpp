@@ -228,6 +228,24 @@ int main()
     plan = F::PlanWakes(players, donors, fits, [](size_t, F::Donor const& d) { return d.guid == 3 ? 0 : 1; }, 9);
     CHECKF(plan.moves.size() == 2 && plan.moves[0].guid == 5 && plan.noSpot == 1);
 
+    // A place takes no more than its room, players at one place share it, and what it leaves goes to the next place.
+    {
+        std::vector<F::Donor> ten;
+        for (uint32_t guid = 1; guid <= 20; ++guid)
+            ten.push_back({guid, 10, false, 100});
+        std::vector<D::NearPlayer> const at = {player(7, 12, 50), player(8, 12, 40), player(9, 12, 3)};
+        auto const countOf = [&](F::WakeRoom const& room)
+        {
+            std::vector<uint32_t> got(3);
+            for (F::WakeMove const& move : F::PlanWakes(at, ten, fits, spotYes, 10, room).moves)
+                ++got[move.playerIndex];
+            return got;
+        };
+        CHECKF((countOf({}) == std::vector<uint32_t>{10, 0, 0}));
+        CHECKF((countOf({{0, 1, 2}, {{0, 6}, {1, 1}, {2, 6}}}) == std::vector<uint32_t>{6, 1, 3}));
+        CHECKF((countOf({{0, 0, 2}, {{0, 6}, {2, 6}}}) == std::vector<uint32_t>{6, 0, 3}));
+    }
+
     // LivingNearCityMin 0: the wake plan is move for move the one LivingNearMin/Max alone gives, in a capital too.
     // Set, only the capital's share grows.
     {

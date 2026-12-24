@@ -124,6 +124,15 @@ inline uint32_t GapMs(Conf const& conf, uint32_t roll, bool underHalf)
     return underHalf ? gap / 2 : gap;
 }
 
+// How many landings fit in ms at one place with that wait, on average: the wakes worth planning for it.
+inline uint32_t LandingsIn(Conf const& conf, uint32_t ms, bool underHalf)
+{
+    uint64_t const twoGaps = uint64_t(conf.gapMinMs) + conf.gapMaxMs;
+    if (!conf.on || !twoGaps)
+        return UINT32_MAX;
+    return static_cast<uint32_t>(uint64_t(ms) * (underHalf ? 4 : 2) / twoGaps) + 1;
+}
+
 // Why a point is left out, in the order asked.
 enum class Drop : uint8_t { None, Mesh, Moved, Water, Floor, Wall, Close, Zone, NoNode, Path, Count };
 constexpr std::array<char const*, static_cast<size_t>(Drop::Count)> kDropNames{
@@ -134,7 +143,6 @@ struct Candidate
     Kind kind = Kind::None;
     float x = 0, y = 0, z = 0, o = 0;   // the service
     uint32_t tries = 0;                 // stand points tried so far
-    Drop last = Drop::None;             // why the last one was left out
 };
 
 struct Tally

@@ -47,6 +47,15 @@ int main()
     CHECKR(S::GapMs(conf, 3000, true) == 1750 && S::GapMs(wrong, 77, false) == 3500);
     CHECKR(S::GapMs(S::ReadConf(1, "", 250, 400, 100, 12, 60, 150, 0, 0), 77, false) == 0);
 
+    // Wakes worth planning for 10 s: 2 s a landing on average, 1 s under half; no limit without a gap or at 0.
+    {
+        S::Conf const on = S::ReadConf(1, "", 250, 400, 100, 12, 60, 150, 500, 3500);
+        CHECKR(S::LandingsIn(on, 10000, false) == 6 && S::LandingsIn(on, 10000, true) == 11);
+        CHECKR(S::LandingsIn(S::ReadConf(1, "", 250, 400, 100, 12, 60, 150, 60000, 60000), 10000, false) == 1);
+        CHECKR(S::LandingsIn(S::ReadConf(1, "", 250, 400, 100, 12, 60, 150, 0, 0), 10000, false) == UINT32_MAX);
+        CHECKR(S::LandingsIn(S::ReadConf(0, "", 250, 400, 100, 12, 60, 150, 500, 3500), 10000, false) == UINT32_MAX);
+    }
+
     // Places: the nearest within kPlaceYd on that map; the wait ends by itself, also over the clock's wrap.
     std::vector<S::Place> places(2);
     places[1].x = 150;
