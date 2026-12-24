@@ -58,6 +58,7 @@
 #include "../ai/playerbot/TravelAreaLevelFreeze.h"
 #include "../ai/playerbot/strategy/actions/ChooseTravelTargetAction.h"
 #include "../ai/playerbot/strategy/actions/MovementActions.h"
+#include "../ai/playerbot/strategy/actions/TravelJump.h"
 #include "../ai/playerbot/RandomBotFacade.h"
 #include "../ai/playerbot/policy/rpg/ZoneMigratePolicy.h"
 #include "../ai/playerbot/PlayerbotFactory.h"
@@ -7289,6 +7290,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 }
                 if (followUpRefused)
                     ai::turndeadline::TheStats().overrunNoFollowUp.fetch_add(1, std::memory_order_relaxed);
+                // R7: a jump burst holds the engine with a long AI delay; its turns come at each landing and jump.
+                aiDelayMs = ai::TravelJumpTurnWaitMs(stepAi, aiDelayMs);
                 ::Player* const turnBot = sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid);
                 entry.turnSituation = TurnSituationOf(turnBot, stepAi, entry.passiveAllowed);
                 // A fight this turn started is not a wake (wakeWait).

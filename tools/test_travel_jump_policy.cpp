@@ -161,6 +161,46 @@ static void TestConfig()
     CHECK(!c.on.load());
 }
 
+static void TestTurnWait()
+{
+    BurstState s;
+    // no burst: the AI delay stands, in the air or not
+    CHECK(TurnWaitMs(s, 1000, false, 3000) == 3000);
+    CHECK(TurnWaitMs(s, 1000, true, 3000) == 3000);
+
+    StartBurst(s, 1000, false, 4000);
+    // the first jump just left the ground: its landing time is not known yet
+    CHECK(TurnWaitMs(s, 1000, true, 4000) == kTurnPollMs);
+    // known: back 1 ms after it (the landing step lands once the time is past)
+    s.landAtMs = 1900;
+    CHECK(TurnWaitMs(s, 1050, true, 3950) == 851);
+    CHECK(TurnWaitMs(s, 1900, true, 3100) == 1);
+    // past, still in the air (a fall set a new time): look again soon
+    CHECK(TurnWaitMs(s, 1950, true, 3050) == kTurnPollMs);
+
+    // running between two jumps: back for the next one, not at the burst's end
+    s.landAtMs = 0;
+    s.nextJumpAtMs = 2200;
+    CHECK(TurnWaitMs(s, 1901, false, 3099) == 299);
+    CHECK(TurnWaitMs(s, 2200, false, 2800) == kTurnPollMs);
+    // the burst ends before the next jump
+    s.nextJumpAtMs = 5300;
+    CHECK(TurnWaitMs(s, 4900, false, 1000) == 100);
+    // never longer than the AI delay
+    CHECK(TurnWaitMs(s, 3000, false, 0) == 0);
+    CHECK(TurnWaitMs(s, 3000, false, 70) == 70);
+
+    // across the clock's wrap
+    StartBurst(s, 0xFFFFFF00u, false, 4000);
+    s.landAtMs = 0x00000100u;
+    CHECK(TurnWaitMs(s, 0xFFFFFF00u, true, 4000) == 513);
+
+    // ended: nothing left to wait for
+    EndBurst(s, 5000);
+    CHECK(s.landAtMs == 0);
+    CHECK(TurnWaitMs(s, 5000, true, 700) == 700);
+}
+
 static void TestHistAndLine()
 {
     Stats s;
@@ -178,12 +218,12 @@ static void TestHistAndLine()
     CHECK(line.find("TRAVELJUMP bursts 2 (foot 1, mounted 1) jumps 1") == 0);
     CHECK(line.find("water 1,") != std::string::npos);
     CHECK(line.find("idleJumps 1") != std::string::npos);
-    CHECK(line.find("p50/p95 50/50 ms (mounted)") != std::string::npos);
-    CHECK(line.find("resume gap p50/p95 2010/2010 ms") != std::string::npos);
+    CHECK(line.find("p50/p95/max 50/50/900 ms (mounted)") != std::string::npos);
+    CHECK(line.find("resume gap p50/p95/max 2010/2010/5000 ms") != std::string::npos);
     // taken: the next line is all zeros
     std::string const empty = TakeLine(s);
     CHECK(empty.find("bursts 0 (foot 0, mounted 0) jumps 0") != std::string::npos);
-    CHECK(empty.find("p50/p95 0/0 ms (mounted)") != std::string::npos);
+    CHECK(empty.find("p50/p95/max 0/0/0 ms (mounted)") != std::string::npos);
 
     std::uint32_t c[Hist::kBuckets] = {};
     c[0] = 50;
@@ -200,6 +240,7 @@ int main()
     TestGate();
     TestClock();
     TestConfig();
+    TestTurnWait();
     TestHistAndLine();
     std::printf("test_travel_jump_policy: %d checks passed\n", checks);
     return 0;

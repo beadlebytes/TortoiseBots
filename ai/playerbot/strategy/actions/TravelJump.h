@@ -57,7 +57,13 @@ namespace ai
     // landing step just landed a normal jump; landAtMs: the jump time it landed.
     // Returns the engine delay to set: the burst's time left while one runs (the
     // engine waits it out), 0 when it just ended, -1 when none runs (leave it).
+    // That delay holds the engine only: TravelJumpTurnWaitMs sets the next turn.
     int32 TravelJumpDrive(PlayerbotAI* ai, bool landedNow, uint32 landAtMs);
+
+    // The wait until the bot's next turn, from the AI delay its turn left: shorter
+    // while a burst runs, so the bot is back for the landing and the next jump.
+    // Called by BotManager right after the bot's own turn. delayMs when off.
+    uint32 TravelJumpTurnWaitMs(PlayerbotAI* ai, uint32 delayMs);
 
     // Re-reads AiPlayerbot.TravelJump* (startup and `.reload config`).
     void TravelJumpReloadConfig();

@@ -165,6 +165,7 @@ namespace ai::TravelJumpPolicy
         bool mounted = false;
         std::uint32_t burstEndMs = 0;
         std::uint32_t nextJumpAtMs = 0;
+        std::uint32_t landAtMs = 0;    // when the jump in the air lands (0 = not known yet)
         std::uint32_t jumps = 0;
         // the travel path kept across the jump
         bool pathSaved = false;
@@ -203,6 +204,7 @@ namespace ai::TravelJumpPolicy
         s.mounted = mounted;
         s.burstEndMs = nowMs + burstMs;
         s.nextJumpAtMs = nowMs;
+        s.landAtMs = 0;
         s.jumps = 0;
         s.openMs = 0;
         s.dueAfterMs = 0; // the caller picks the next one
@@ -212,10 +214,34 @@ namespace ai::TravelJumpPolicy
     inline void EndBurst(BurstState& s, std::uint32_t nowMs)
     {
         s.inBurst = false;
+        s.landAtMs = 0;
         s.pathSaved = false;
         s.points.clear();
         s.lastOpenMs = 0;
         s.recentUntilMs = nowMs + kRecentAfterBurstMs;
+    }
+
+    // How soon the bot looks again when the moment is due now, or not known yet.
+    constexpr std::uint32_t kTurnPollMs = 50;
+
+    // The wait until the bot's next turn. The engine is held to the end of the
+    // burst through the AI delay (delayMs), but the bot itself must be back for
+    // the landing, the next jump and the burst's end: waiting out delayMs left it
+    // standing about 2 s after each jump. Only ever shortens delayMs.
+    inline std::uint32_t TurnWaitMs(BurstState const& s, std::uint32_t nowMs, bool airborne, std::uint32_t delayMs)
+    {
+        if (!s.inBurst)
+            return delayMs;
+        std::uint32_t wait = 0;
+        if (airborne)
+        {
+            // The landing step lands once the jump time is past, not on it.
+            if (s.landAtMs)
+                wait = Until(nowMs, s.landAtMs + 1);
+        }
+        else
+            wait = std::min(Until(nowMs, s.nextJumpAtMs), Until(nowMs, s.burstEndMs));
+        return std::min(delayMs, wait ? wait : kTurnPollMs);
     }
 
     // ---- config (re-read live on `.reload config`) -------------------------
@@ -276,12 +302,13 @@ namespace ai::TravelJumpPolicy
 
     // ---- minute counters ----------------------------------------------------
 
-    // 10 ms buckets to 2 s, then one overflow bucket.
+    // 10 ms buckets to 2 s, then one overflow bucket, and the real longest value.
     struct Hist
     {
         static constexpr std::uint32_t kStepMs = 10;
         static constexpr std::uint32_t kBuckets = 201;
         std::atomic<std::uint32_t> b[kBuckets];
+        std::atomic<std::uint32_t> maxMs{0};
 
         Hist()
         {
@@ -291,18 +318,25 @@ namespace ai::TravelJumpPolicy
 
         void Add(std::uint32_t ms)
         {
+            std::uint32_t seen = maxMs.load(std::memory_order_relaxed);
+            while (seen < ms && !maxMs.compare_exchange_weak(seen, ms, std::memory_order_relaxed))
+            {
+            }
             std::uint32_t const i = std::min(ms / kStepMs, kBuckets - 1);
             b[i].fetch_add(1, std::memory_order_relaxed);
         }
 
-        // Takes the counts and clears them (the minute line's window).
-        void Take(std::uint32_t (&out)[kBuckets])
+        // Takes the counts and clears them (the minute line's window). Returns the
+        // longest value added in the window, 0 when there was none.
+        std::uint32_t Take(std::uint32_t (&out)[kBuckets])
         {
             for (std::uint32_t i = 0; i < kBuckets; ++i)
                 out[i] = b[i].exchange(0, std::memory_order_relaxed);
+            return maxMs.exchange(0, std::memory_order_relaxed);
         }
 
-        // The bucket's upper edge at percentile p (0-100); 0 when empty.
+        // The bucket's upper edge at percentile p (0-100); 0 when empty. 2010 means
+        // "2 s or more": the line's max says how long it really was.
         static std::uint32_t Percentile(std::uint32_t const (&c)[kBuckets], std::uint32_t p)
         {
             std::uint64_t total = 0;
@@ -366,18 +400,18 @@ namespace ai::TravelJumpPolicy
         std::uint32_t const repaths = s.repaths.exchange(0, std::memory_order_relaxed);
         std::uint32_t land[Hist::kBuckets];
         std::uint32_t gap[Hist::kBuckets];
-        s.landToNext.Take(land);
-        s.resumeGap.Take(gap);
+        std::uint32_t const landMax = s.landToNext.Take(land);
+        std::uint32_t const gapMax = s.resumeGap.Take(gap);
 
-        char buf[512];
+        char buf[640];
         std::snprintf(buf, sizeof(buf),
             "TRAVELJUMP bursts %u (foot %u, mounted %u) jumps %u | ended early: water %u, combat %u, noPlayer %u, "
-            "notMoving %u, transport %u, other %u | corner skips %u | idleJumps %u | landing->next jump p50/p95 %u/%u ms "
-            "(mounted) | resume gap p50/p95 %u/%u ms, repaths %u",
+            "notMoving %u, transport %u, other %u | corner skips %u | idleJumps %u | landing->next jump p50/p95/max %u/%u/%u ms "
+            "(mounted) | resume gap p50/p95/max %u/%u/%u ms, repaths %u",
             foot + mounted, foot, mounted, jumps, stops[StopWater], stops[StopCombat], stops[StopNoPlayer],
             stops[StopNotMoving], stops[StopTransport], stops[StopOther], corners, idle,
-            Hist::Percentile(land, 50), Hist::Percentile(land, 95), Hist::Percentile(gap, 50),
-            Hist::Percentile(gap, 95), repaths);
+            Hist::Percentile(land, 50), Hist::Percentile(land, 95), landMax, Hist::Percentile(gap, 50),
+            Hist::Percentile(gap, 95), gapMax, repaths);
         return buf;
     }
 }
