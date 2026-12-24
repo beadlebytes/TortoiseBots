@@ -1272,6 +1272,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         ai::turnprof::SectionScope profPart(profPartSlot, "turn reaction update");
         reactionInProgress = UpdateAIReaction(elapsed, doMinimalReaction, bot->IsTaxiFlying());
     }
+    // The wake wait (Cadence.h): what this turn comes to; TurnThought below, just before the engine runs.
+    TortoiseBots::Cadence::TheTurn() = reactionInProgress || isCasting || isWaiting
+        ? TortoiseBots::Cadence::TurnBusy : TortoiseBots::Cadence::TurnNone;
     if(!reactionInProgress && CanUpdateAIInternal())
     {
         // Update the delay with the spell cast time
@@ -1283,10 +1286,12 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
             // Cancel the update if the new delay increased
             if (!CanUpdateAIInternal())
             {
+                TortoiseBots::Cadence::TheTurn() = TortoiseBots::Cadence::TurnBusy;
                 return;
             }
         }
 
+        TortoiseBots::Cadence::TheTurn() = TortoiseBots::Cadence::TurnThought;
         profUpdateAi.Stop();
         SC_PHASE("UpdateAI.UpdateAIInternal", bot ? bot->GetName() : "(null)");
         // Planner diag (the long-stuck wave): a turn whose engine really runs (past the reaction and the AI delay

@@ -1,5 +1,6 @@
 // R-cad C-0/C-1 (runtime/Cadence.h): the floor rule and the window line. Standalone:
 // cl /std:c++17 /EHsc /I. tools\test_cadence.cpp
+#include "runtime/BotTurnScheduler.h"
 #include "runtime/Cadence.h"
 #include <cstdio>
 #include <thread>
@@ -12,6 +13,7 @@ int main()
 {
     namespace C = TortoiseBots::Cadence;
     namespace TK = TortoiseBots::TurnKinds;
+    using namespace TortoiseBots;
 
     C::Tiers off;
     CHECKC(!off.On());
@@ -89,6 +91,70 @@ int main()
     std::printf("%s\n", line.c_str());
     CHECKC(line == "wake=combat:1000,groupfight:0,rest:0,damage:0,aggro:0,targetdied:1,command:0,near:0 delayAvg c/r/i/b/o=100/1000/5000/1500/400 lod n/m/f=0/0/0");
     CHECKC(C::TakeWindow() == "wake=combat:0,groupfight:0,rest:0,damage:0,aggro:0,targetdied:0,command:0,near:0 delayAvg c/r/i/b/o=0/0/0/0/0 lod n/m/f=0/0/0");
+
+    // `.reload config`: Live() gives the new values at once, and SetLive says whether one changed.
+    CHECKC(!C::Live().On());
+    CHECKC(!C::SetLive(off));
+    C::Tiers idleOnly;
+    idleOnly.idleMs = 3000; idleOnly.jitterPct = 20;
+    CHECKC(C::SetLive(idleOnly));
+    CHECKC(!C::SetLive(idleOnly));
+    CHECKC(C::Live().idleMs == 3000 && C::Live().jitterPct == 20 && C::Live().midMs == 0);
+    CHECKC(C::BandFloorMs(C::Live(), TK::Idle, C::BandNear) == 3000);
+    // Idle alone turns the wake-ups on (the near wake asked for a mid / far value before).
+    CHECKC(C::Live().On());
+    C::Tiers seven;
+    seven.combatMs = 1; seven.runMs = 2; seven.travelMs = 3; seven.idleMs = 4; seven.jitterPct = 5; seven.midMs = 6;
+    seven.farMs = 7;
+    CHECKC(C::SetLive(seven));
+    C::Tiers const got = C::Live();
+    CHECKC(got.combatMs == 1 && got.runMs == 2 && got.travelMs == 3 && got.idleMs == 4 && got.jitterPct == 5 &&
+        got.midMs == 6 && got.farMs == 7);
+    CHECKC(C::SetLive(off));
+    CHECKC(!C::Live().On());
+
+    // A wait longer than the setting is not shortened, with or without jitter.
+    CHECKC(C::Apply(10000, 3000, 0, 0.0) == 10000);
+    CHECKC(C::Apply(10000, 3000, 20, 1.0) == 10000);
+
+    // An idle bot under a 3 s setting is attacked 100 ms into its wait: the next pass finds its turn due.
+    for (TurnSituation idle : { TurnSituation::Normal, TurnSituation::Passive })
+    {
+        uint32_t const turnMs = 50000;
+        uint32_t due = TurnNextDueMs(turnMs, C::Apply(0, 3000, 0, 0.0), idle);
+        uint32_t const passMs = turnMs + 100;
+        CHECKC(!TurnIsDue(passMs, due));
+        CHECKC(TurnSituationChangeMakesDue(idle, TurnSituation::Combat));
+        if (TurnSituationChangeMakesDue(idle, TurnSituation::Combat))
+            due = passMs;
+        CHECKC(TurnIsDue(passMs, due));
+    }
+
+    // The wake wait: 0 window, average and longest, the first wake keeps the stamp, a visit that does not think keeps
+    // it waiting, busy is set aside, and the window resets.
+    CHECKC(C::TakeWakeWait() == " wakeWait n/avg/max/busy=0/0/0/0");
+    uint32_t seen = 0;
+    C::AnswerWake(seen, 900, C::TurnThought); // no wake pending
+    C::StampWake(seen, 1000);
+    C::StampWake(seen, 1200);
+    CHECKC(seen == 1000);
+    C::AnswerWake(seen, 1300, C::TurnNone);
+    CHECKC(seen == 1000);
+    C::AnswerWake(seen, 4000, C::TurnThought); // a late turn shows
+    CHECKC(seen == 0);
+    C::StampWake(seen, 5000);
+    C::AnswerWake(seen, 5000, C::TurnThought);
+    C::StampWake(seen, 6000);
+    C::AnswerWake(seen, 9000, C::TurnBusy);
+    CHECKC(seen == 0);
+    CHECKC(C::TakeWakeWait() == " wakeWait n/avg/max/busy=2/1500/3000/1");
+    CHECKC(C::TakeWakeWait() == " wakeWait n/avg/max/busy=0/0/0/0");
+    C::StampWake(seen, 0xFFFFFFF0u); // across the timer's wrap
+    C::AnswerWake(seen, 0x10u, C::TurnThought);
+    CHECKC(C::TakeWakeWait() == " wakeWait n/avg/max/busy=1/32/32/0");
+    C::TheTurn() = C::TurnThought;
+    std::thread([] { CHECKC(C::TheTurn() == C::TurnNone); }).join(); // each thread its own
+    C::TheTurn() = C::TurnNone;
 
     std::printf("test_cadence: %s\n", g_fail ? "FAILED" : "passed");
     return g_fail ? 1 : 0;

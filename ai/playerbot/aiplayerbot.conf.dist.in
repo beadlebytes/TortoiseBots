@@ -4330,7 +4330,8 @@ AiPlayerbot.TargetWorldTickMs = 100
 # The R of the P1 interior test, in yd (100-533; default 533, the core's clamp).
 # AiPlayerbot.ParallelWorldReach = 533
 
-# R-cad C-1, the think cadence (read at load; default 0 = today's cadence: ReactDelay or the GCD in combat,
+# R-cad C-1, the think cadence (read at load and on `.reload config`, bots follow within 5 s once their current wait
+# ends; default 0 = today's cadence: ReactDelay or the GCD in combat,
 # PassiveDelay when inactive). A nonzero value is the floor of a bot's next-think delay in that state, in ms, plus a
 # random 0..CadenceJitterPct% of it. States: combat; run (a dungeon-run member out of combat); travel (moving or on a
 # taxi, no run); idle (nothing to do, and the passive sleep's turns). A master's companion standing still keeps
@@ -4338,6 +4339,10 @@ AiPlayerbot.TargetWorldTickMs = 100
 # override them for its members. With any of the four on, the bot also wakes early on damage taken, a new attacker,
 # its target dying and a queued command. The BOTPERF host line shows "wake=<reason>:<n>,..." (wake-ups that cut a
 # wait; damage/aggro/targetdied/command are counted even when off) and "delayAvg c/r/i/b/o=<ms>/..." per bucket.
+# "wakeWait n/avg/max/busy=" follows: how long pool bots took to think after the scheduler saw them attacked, called
+# (command, invite, trade, summon) or, with any Cadence value on, approached: turns that answered, average and longest
+# wait in ms, and wakes set aside because a cast, a reaction or a `wait` order held the bot. 0/0/0/0 = none in the
+# window. Counted with all values 0 too. Not in it: damage or a target's death inside a fight.
 # AiPlayerbot.CadenceCombatMs = 0
 # AiPlayerbot.CadenceRunMs = 0
 # AiPlayerbot.CadenceTravelMs = 0

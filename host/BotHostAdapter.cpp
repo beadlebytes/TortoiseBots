@@ -116,7 +116,7 @@ static std::atomic<bool> s_dungeonRunKeysDue{false};
 static std::atomic<bool> s_realtimeKeysDue{false};
 // R7 travel jumps (AiPlayerbot.TravelJump*): read on the first tick and on `.reload config`.
 static std::atomic<bool> s_travelJumpKeysDue{true};
-// Bot turn caps (AiPlayerbot.BotPerfSlowMs and the turn deadline keys): read on the first tick and on `.reload config`.
+// Bot turn caps (AiPlayerbot.BotPerfSlowMs, the turn deadline keys and Cadence*): read on the first tick and on `.reload config`.
 static std::atomic<bool> s_turnCapKeysDue{true};
 
 // One aiplayerbot.conf key, read live: the module's conf first, then the core's (sConfig) as the fallback, then
@@ -303,7 +303,10 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     if (s_travelJumpKeysDue.exchange(false))
         ai::TravelJumpReloadConfig();
     if (s_turnCapKeysDue.exchange(false))
+    {
         ReloadTurnCapKeys();
+        TortoiseBots::ReloadCadenceConf(); // R-cad: bots pick a new value up within 5 s
+    }
     // C0a "BOTPERF slow": diff is the last world tick's length, so the kept parts of that tick are printed now, under
     // its number.
     if (HostPerf::SlowOn())
@@ -444,8 +447,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             SpellEpoch::Window const spellEpoch = SpellEpoch::TakeWindow();
             // W-b: serial-only actions a parallel phase deferred to a serial turn (AiPlayerbot.SerialOnlyActions).
             auto const serialDeferred = ai::SerialOnly::TakeWindow();
-            // R-cad C-0: wake-ups that cut a wait, by reason, and the average next-think delay per cadence bucket.
-            std::string const cadence = TortoiseBots::Cadence::TakeWindow();
+            // R-cad C-0: wake-ups that cut a wait, by reason, and the average next-think delay per cadence bucket; then
+            // the wait from a wake the scheduler saw to the turn that answered it.
+            std::string const cadence = TortoiseBots::Cadence::TakeWindow() + TortoiseBots::Cadence::TakeWakeWait();
             // P7: the core's group map (ObjectMgr::m_GroupMap; RemoveMember at <= 2 members disbands but never deletes):
             // its size and its empty and one-member groups, read here on the world thread between turns.
             uint32 groups = 0, groupsEmpty = 0, groupsSolo = 0;

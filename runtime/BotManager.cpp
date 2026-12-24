@@ -7066,13 +7066,17 @@ void BotManager::UpdateBots(uint32_t diff)
     for (auto& kv : m_bots)
     {
         if (kv.second.record.lifecycle != BotLifecycle::InWorld)
+        {
+            kv.second.wakeSeenMs = 0;
             continue;
+        }
 
         PlayerBotClassificationInputs const classification = ClassifyBot(kv.second);
         if (IsPlayerOwnedBot(classification))
         {
             // Out of the pool: never carry a passive verdict from its last pool scan.
             kv.second.passiveAllowed = false;
+            kv.second.wakeSeenMs = 0;
             if (kv.second.aiAdapter)
                 if (PlayerbotAI* ownedAi = kv.second.aiAdapter->GetAI())
                     ownedAi->SetPoolSleepAllowed(false);
@@ -7213,7 +7217,9 @@ void BotManager::UpdateBots(uint32_t diff)
                 ai::turndeadline::GraceScope graceTurn(deadlineMs != 0 && !deadlineCapped); // "grace=1" on a slow turn line
                 static uint16_t turnSlot = 0;
                 ai::turnprof::SectionScope profile(turnSlot, "turn");
+                TortoiseBots::Cadence::TheTurn() = TortoiseBots::Cadence::TurnNone;
                 entry.aiAdapter->Update(elapsed);
+                TortoiseBots::Cadence::AnswerWake(entry.wakeSeenMs, nowMs, TortoiseBots::Cadence::TheTurn());
                 deadlineAborted = deadlineTurn.Finish().aborted;
             }
             uint64_t const turnUs = timeTurn ? TortoiseBots::HostPerf::NowUs() - turnStartUs : 0;
@@ -7278,7 +7284,10 @@ void BotManager::UpdateBots(uint32_t diff)
                 }
                 if (followUpRefused)
                     ai::turndeadline::TheStats().overrunNoFollowUp.fetch_add(1, std::memory_order_relaxed);
-                entry.turnSituation = TurnSituationOf(sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid), stepAi, entry.passiveAllowed);
+                ::Player* const turnBot = sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid);
+                entry.turnSituation = TurnSituationOf(turnBot, stepAi, entry.passiveAllowed);
+                // A fight this turn started is not a wake (wakeWait).
+                entry.scanAttacked = turnBot && (turnBot->IsInCombat() || !turnBot->GetAttackers().empty());
                 entry.turnDueMs = TurnNextDueMs(WorldTimer::getMSTime(), aiDelayMs, entry.turnSituation);
             }
 
@@ -7581,7 +7590,10 @@ void BotManager::UpdateBots(uint32_t diff)
         if (it == m_bots.end() || it->second.record.lifecycle != BotLifecycle::InWorld)
             continue;
         if (m_farParked.count(guidLow))
+        {
+            it->second.wakeSeenMs = 0;
             continue; // on paper (LivingFarLod): no turn, no count
+        }
         BotEntry& entry = it->second;
         ::Player* poolBot = sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid);
         PlayerbotAI* poolAi = entry.aiAdapter ? entry.aiAdapter->GetAI() : nullptr;
@@ -7608,20 +7620,27 @@ void BotManager::UpdateBots(uint32_t diff)
         // LOD: the bot's distance band for its cadence floor (Cadence.h); the floors are 0 unless CadenceMid/FarMs are set.
         uint8_t const lodBand = CadenceBandOf(poolBot, mnearSq);
         // LOD ring wake (planner 2026-12-19): SetCadenceBand's near wake resets only the AI's own delay; a turn the
-        // scheduler holds for later under a mid/far floor would still wait the floor out in view. On the far/mid ->
-        // near edge, with the bot's LOD floors on (CadenceMidMs/FarMs, its run's or the conf's), the turn is due now.
+        // scheduler holds for later under a floor would still wait it out in view. On the far/mid -> near edge, with any
+        // of the bot's floors on (Cadence*, its run's or the conf's; the same rule as the AI's own wake), the turn is
+        // due now.
         bool ringPromote = false;
-        if (poolAi && poolBot && lodBand == TortoiseBots::Cadence::BandNear && !TurnIsDue(turnNowMs, entry.turnDueMs))
+        if (poolAi && poolBot && lodBand == TortoiseBots::Cadence::BandNear)
         {
             // Cadence::BandName's strings (pinned by tools/test_cadence.cpp; the AI's band is not public otherwise).
             char const* const before = poolAi->CadenceBandName();
             if (before && (!std::strcmp(before, "mid") || !std::strcmp(before, "far")))
             {
                 TortoiseBots::RunTuning const tuning = TortoiseBots::RunTuningFor(poolBot->GetObjectGuid().GetRawValue());
-                if (tuning.cadMidMs || tuning.cadFarMs)
+                TortoiseBots::Cadence::Tiers const tiers{tuning.cadCombatMs, tuning.cadRunMs, tuning.cadTravelMs,
+                    tuning.cadIdleMs, tuning.cadJitterPct, tuning.cadMidMs, tuning.cadFarMs};
+                if (tiers.On())
                 {
-                    entry.turnDueMs = turnNowMs;
-                    ringPromote = true;
+                    TortoiseBots::Cadence::StampWake(entry.wakeSeenMs, turnNowMs);
+                    if (!TurnIsDue(turnNowMs, entry.turnDueMs))
+                    {
+                        entry.turnDueMs = turnNowMs;
+                        ringPromote = true;
+                    }
                 }
             }
         }
@@ -7705,11 +7724,22 @@ void BotManager::UpdateBots(uint32_t diff)
         // A chat order or a request (invite, trade, duel, resurrection,
         // summon) wakes a sleeping bot. Consumed every pass, so one to a bot
         // that was due anyway leaves nothing behind.
-        if (poolAi && poolAi->ConsumeTurnWake() && !TurnIsDue(turnNowMs, entry.turnDueMs))
+        if (poolAi && poolAi->ConsumeTurnWake())
         {
-            entry.turnDueMs = turnNowMs;
-            ++m_perfWakeRequests;
+            TortoiseBots::Cadence::StampWake(entry.wakeSeenMs, turnNowMs);
+            if (!TurnIsDue(turnNowMs, entry.turnDueMs))
+            {
+                entry.turnDueMs = turnNowMs;
+                ++m_perfWakeRequests;
+            }
         }
+        // The wake wait's own look at the fight, apart from the situation above, so it shows a turn that comes late.
+        bool const attackedNow = poolBot && (poolBot->IsInCombat() || !poolBot->GetAttackers().empty());
+        if (attackedNow && !entry.scanAttacked)
+            TortoiseBots::Cadence::StampWake(entry.wakeSeenMs, turnNowMs);
+        entry.scanAttacked = attackedNow;
+        if (situation == TurnSituation::Dead || situation == TurnSituation::Teleport)
+            entry.wakeSeenMs = 0; // no think to wait for
         // BOTINST: the dungeon copy this bot is in, counted every pass.
         uint64_t instanceKey = 0;
         if (sPlayerbotAIConfig.turnProfile && poolBot && poolBot->IsInWorld())
@@ -7780,6 +7810,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 if (verdict == BotPark::Verdict::Hold)
                 {
                     ++parkIt->second.held;
+                    entry.wakeSeenMs = 0; // held on purpose
                     if (TortoiseBots::HostPerf::On())
                         ++s_turnKinds.parkHolds;
                     if (TurnIsDue(turnNowMs, entry.turnDueMs))
