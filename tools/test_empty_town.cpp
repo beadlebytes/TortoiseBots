@@ -50,10 +50,12 @@ bool Same(std::vector<F::Spot> const& a, std::vector<F::Spot> const& b)
         { return s.node == t.node && s.goal == t.goal && s.routeYd == t.routeYd && s.viewerYd == t.viewerYd; });
 }
 
-E::Via Ask(E::Town const& town, Place const& place, bool askNearer = true, bool air = false, int* airAsked = nullptr,
+bool ZoneOne(uint32_t zone) { return zone == 1; }
+
+E::Via Ask(E::Town const& town, Place const& place, bool paused = false, bool air = false, int* airAsked = nullptr,
     F::Lander const& who = {})
 {
-    return E::ViaFor(town, place.nodes, [](uint32_t zone) { return zone == 1; }, who, askNearer, [&]()
+    return E::ViaFor(town, place.nodes, ZoneOne, who, paused, [&]()
     {
         if (airAsked)
             ++*airAsked;
@@ -93,7 +95,7 @@ int main()
         E::Town const town = p.Look(conf);
         int airAsked = 0;
         CHECKR(!town.empty && Same(today, town.normal) && town.wide.empty() && town.nearer.empty());
-        CHECKR(Ask(town, p, true, true, &airAsked) == E::Via::Normal && airAsked == 0);
+        CHECKR(Ask(town, p, false, true, &airAsked) == E::Via::Normal && airAsked == 0);
     }
 
     // Nothing there at all, and no goal: not a town for this.
@@ -112,7 +114,7 @@ int main()
         E::Town const town = p.Look(conf);
         int airAsked = 0;
         CHECKR(town.empty && town.normal.empty() && town.wide.size() == 1 && town.wide[0].node == 1);
-        CHECKR(Ask(town, p, true, true, &airAsked) == E::Via::Wide && airAsked == 0);
+        CHECKR(Ask(town, p, false, true, &airAsked) == E::Via::Wide && airAsked == 0);
         CHECKR(p.Look(E::ReadConf(1, 62, 900, 1500, 45)).wide.empty());
         // Without a sight check the wide spots stay and there are no nearer ones.
         CHECKR(p.Look(conf, 0).wide.size() == 1 && p.Look(conf, 0).nearer.empty());
@@ -143,16 +145,19 @@ int main()
         E::Town const town = p.Look(conf);
         CHECKR(town.empty && town.wide.empty() && town.nearer.size() == 1 && town.nearer[0].node == 1);
         CHECKR(Ask(town, p) == E::Via::Nearer);
-        CHECKR(Ask(town, p, false) == E::Via::None && Ask(town, p, false, true) == E::Via::Air);
+        CHECKR(Ask(town, p, true) == E::Via::None && Ask(town, p, true, true) == E::Via::Air);
         CHECKR(p.Look(conf, 0).nearer.empty() && p.Look(conf, kHidden).nearer.empty());
         // A spot between mobs far above the bot is none.
         p.nodes[1].mobLevelA = 60;
         F::Lander low;
         low.level = 10;
         low.dangerLevels = 5;
-        CHECKR(Ask(town, p, true, false, nullptr, low) == E::Via::None);
+        CHECKR(Ask(town, p, false, false, nullptr, low) == E::Via::None);
+        CHECKR(!E::TryNearer(town, p.nodes, ZoneOne, low, false)); // so its wake starts no pause
         low.horde = true;
-        CHECKR(Ask(town, p, true, false, nullptr, low) == E::Via::Nearer);
+        CHECKR(Ask(town, p, false, false, nullptr, low) == E::Via::Nearer);
+        CHECKR(E::TryNearer(town, p.nodes, ZoneOne, low, false) && !E::TryNearer(town, p.nodes, ZoneOne, low, true));
+        CHECKR(!E::TryNearer(town, p.nodes, [](uint32_t) { return false; }, low, false));
     }
 
     // Both: the wide one first.
@@ -176,8 +181,8 @@ int main()
     {
         Place const p;
         int airAsked = 0;
-        CHECKR(Ask(p.Look(conf), p, true, true, &airAsked) == E::Via::Air && airAsked == 1);
-        CHECKR(Ask(p.Look(conf), p, true, false, &airAsked) == E::Via::None && airAsked == 2);
+        CHECKR(Ask(p.Look(conf), p, false, true, &airAsked) == E::Via::Air && airAsked == 1);
+        CHECKR(Ask(p.Look(conf), p, false, false, &airAsked) == E::Via::None && airAsked == 2);
     }
 
     // The planner's count: 0 is a "no spot", -2 is one that was counted already. Neither ends the search for this player.
@@ -191,6 +196,25 @@ int main()
         F::WakePlan const plan = F::PlanWakes({player}, donors, fits,
             [](size_t, F::Donor const& d) { return d.guid == 1 ? 0 : d.guid == 2 ? -2 : 1; }, 5);
         CHECKR(plan.noSpot == 1 && plan.noGoal == 0 && plan.moves.size() == 1 && plan.moves[0].guid == 3);
+    }
+
+    // A pause ends on time although wakes keep failing (a gryphon was planned and did not fly): what the wake does each 10 s.
+    {
+        Place p;
+        p.Add(MakeNode(100, 0), 120);
+        E::Town const town = p.Look(conf);
+        E::Pauses pauses;
+        int looked = 0;
+        for (uint32_t ms = 1000; ms <= 91000; ms += 10000)
+            if (E::TryNearer(town, p.nodes, ZoneOne, {}, pauses.Paused(7, false, 0, 0, 0, ms, 45000)))
+            {
+                ++looked;
+                pauses.Fail(7, false, 0, 0, 0, ms);
+            }
+        CHECKR(looked == 2); // at 1 s and 51 s
+        // A town with a normal spot never asks.
+        p.Add(MakeNode(300, 0), 320);
+        CHECKR(!E::TryNearer(p.Look(conf), p.nodes, ZoneOne, {}, false));
     }
 
     // Pauses: per player and side, until the time is up or the player has moved.

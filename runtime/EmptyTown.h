@@ -118,22 +118,31 @@ bool Fits(std::vector<FarPark::Spot> const& spots, std::vector<FarPark::Node> co
     });
 }
 
-// The planner's answer for one bot. askNearer: false while the player's nearer spots pause (Pauses). airOk is asked last.
+// May a nearer spot be tried for this bot? The planner and the wake both ask. paused: Pauses::Paused. Only a wake that got a
+// yes here and still found no spot starts a pause: a pause must not renew itself, nor start over a bot nothing suits.
+template <typename ZoneOk>
+bool TryNearer(Town const& town, std::vector<FarPark::Node> const& nodes, ZoneOk const& zoneOk, FarPark::Lander const& who,
+    bool paused)
+{
+    return town.empty && !paused && Fits(town.nearer, nodes, zoneOk, who);
+}
+
+// The planner's answer for one bot. airOk is asked last.
 template <typename ZoneOk, typename AirOk>
 Via ViaFor(Town const& town, std::vector<FarPark::Node> const& nodes, ZoneOk const& zoneOk, FarPark::Lander const& who,
-    bool askNearer, AirOk&& airOk)
+    bool paused, AirOk&& airOk)
 {
     if (!town.empty)
         return Via::Normal;
     if (FarPark::PickSpot(town.wide, nodes, zoneOk, 0, who))
         return Via::Wide;
-    if (askNearer && Fits(town.nearer, nodes, zoneOk, who))
+    if (TryNearer(town, nodes, zoneOk, who, paused))
         return Via::Nearer;
     return airOk() ? Via::Air : Via::None;
 }
 
-// A wake that found every nearer spot in view would find the same a second later. The player's nearer spots pause for that
-// faction until the time is up or the player has moved; wide spots and gryphons go on.
+// A wake that found every nearer spot in view or taken would find the same a second later. The player's nearer spots pause
+// for that faction until the time is up or the player has moved; wide spots and gryphons go on.
 class Pauses
 {
 public:

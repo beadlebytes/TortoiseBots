@@ -6648,11 +6648,14 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     };
     EmptyTown::Via via = EmptyTown::Via::Normal;
     FarPark::Spot const* spot = nullptr;
+    // The planner may have meant a gryphon, so the pause and the bot are asked again here.
+    bool const tryNearer = EmptyTown::TryNearer(town, d.flashNodes, zoneOk, who,
+        d.emptyPauses.Paused(playerGuid, horde, p.map, p.x, p.y, nowMs, nearConf.empty.retryMs));
     if (!town.empty)
         spot = pickFrom(spots);
-    else if ((spot = pickFrom(town.wide)) != nullptr) // LivingHiddenYd from every viewer: the sight check has nothing to ask
+    else if (!town.wide.empty() && (spot = pickFrom(town.wide)) != nullptr) // LivingHiddenYd off: no sight check needed
         via = EmptyTown::Via::Wide;
-    else if ((spot = pickFrom(town.nearer)) != nullptr) // none without a sight check
+    else if (tryNearer && (spot = pickFrom(town.nearer)) != nullptr) // none without a sight check
         via = EmptyTown::Via::Nearer;
     uint64_t const sightUs = sight ? TortoiseBots::HostPerf::NowUs() - sightStartUs : 0;
     if (sight)
@@ -6663,7 +6666,7 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
         ++d.flash.noSpot;
         if (anchor >= 0)
             ++d.anchorTally[anchor].viaNone;
-        if (town.empty && !town.nearer.empty())
+        if (tryNearer)
             d.emptyPauses.Fail(playerGuid, horde, p.map, p.x, p.y, nowMs);
         return false;
     }
@@ -8780,7 +8783,7 @@ void BotManager::UpdateBots(uint32_t diff)
                             return ask.route[side] == 1;
                         };
                         EmptyTown::Via const via = EmptyTown::ViaFor(ask.town, d.flashNodes, zoneOk,
-                            {donor.level, donor.horde, nearConf.dangerLevels}, !paused, airOk);
+                            {donor.level, donor.horde, nearConf.dangerLevels}, paused, airOk);
                         if (via == EmptyTown::Via::Air)
                             ask.airPlanned = true; // one a pass: LivingAirPct and the gap still decide
                         if (via != EmptyTown::Via::None)

@@ -333,8 +333,8 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # longer than a bot runs in LivingNearTripSec is never used.
 # AiPlayerbot.LivingEmptyTownYd = 900
 # AiPlayerbot.LivingEmptyTownRouteYd = 1500
-# After no nearer spot was out of sight: the wait before nearer spots are tried again for that player, in seconds (default 45,
-# 0-3600). It ends early when the player moves 100 yd.
+# After no nearer spot was out of sight and free: the wait before nearer spots are tried again for that player, in seconds
+# (default 45, 0-3600). It ends early when the player moves 100 yd.
 # AiPlayerbot.LivingEmptyTownRetrySec = 45
 # Near stay (default 0 = off; needs LivingWorld 1). 1: a bot the director sent to a player picks its own goals within
 # LivingNearStayYd (50-5000) of where the player stood when it arrived, for a random LivingNearStayMin to LivingNearStayMax
