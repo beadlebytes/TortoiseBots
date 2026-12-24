@@ -1388,8 +1388,8 @@ class RunLeaderWiringTest(unittest.TestCase):
         self.assertLess(init.index('enabled = config.GetBoolDefault("AiPlayerbot.Enabled", true);'),
                         init.index("LoadDungeonRunKeys();"))
         self.assertIn("if (!enabled)\n        return false;", reload)
-        self.assertIn("if (!config.Reload())", reload)
-        self.assertLess(reload.index("if (!config.Reload())"), reload.index("LoadDungeonRunKeys();"))
+        self.assertIn("if (!ListConfigKeys(config, config.Reload()))", reload)
+        self.assertLess(reload.index("if (!ListConfigKeys(config, config.Reload()))"), reload.index("LoadDungeonRunKeys();"))
         self.assertIn("void LoadDungeonRunKeys();", header)
         self.assertIn("bool ReloadDungeonRunKeys();", header)
         on_load = body(host, "void BotHostAdapter::OnAfterConfigLoad(bool reload)\n{", "\n}\n")

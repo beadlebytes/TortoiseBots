@@ -243,7 +243,7 @@ class ObservedRaidsWiringTest(unittest.TestCase):
         config = strip_comments(CONFIG_CPP)
         reload = body(config, "bool PlayerbotAIConfig::ReloadDungeonRunKeys()\n{", "\n}\n")
         self.assertIn("LoadObservabilityRaids();", reload)
-        self.assertLess(reload.index("if (!config.Reload())"), reload.index("LoadObservabilityRaids();"),
+        self.assertLess(reload.index("if (!ListConfigKeys(config, config.Reload()))"), reload.index("LoadObservabilityRaids();"),
                         "the keys are read from the file reloaded above")
         key = body(config, "void PlayerbotAIConfig::LoadObservabilityRaids()\n{", "\n}\n")
         self.assertIn('GetBoolDefault("AiPlayerbot.ObservabilityRaids", false)', key)

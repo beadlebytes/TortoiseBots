@@ -26,6 +26,9 @@
 #include "../../runtime/GossipOrderPolicy.h"
 #include <cerrno>
 #include <cstring>
+#include <map>
+#include <memory>
+#include <mutex>
 #include <thread>
 #include <zlib.h>
 #include "BotLog.h"
@@ -62,6 +65,73 @@
 
 // Defined in Helpers.cpp.
 std::string& trim(std::string& s);
+
+namespace
+{
+// The key names of the bot config file for FindConfigEntries, sorted. Names only: a value is read from the config each time.
+// Config::GetKeys asks for the ~4,400 keys one by one, by number, and about 20 settings are read again every 10 s, in one
+// tick: 50-70 ms. So the list is made once for each time the file is read (ListConfigKeys), by the thread that reads it,
+// and the names a filter matches are kept until then. FindConfigEntries can also run in a bot turn, so both have a lock.
+struct ConfigKeyName
+{
+    std::string key;
+    std::string lower;
+    bool secret = false;
+};
+using ConfigKeyNames = std::vector<ConfigKeyName>;
+std::mutex s_configKeysLock;
+ConfigKeyNames s_configKeys; // under s_configKeysLock; none before the file is read
+std::map<std::string, std::shared_ptr<ConfigKeyNames const>> s_configMatches; // under s_configKeysLock; lower-case filter -> names
+constexpr size_t MAX_CONFIG_MATCHES = 1000; // the settings read again are far fewer; the config search command takes any text
+
+std::string LowerText(std::string text)
+{
+    for (char& c : text)
+        c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
+    return text;
+}
+
+// Goes around every SetSource and Reload and hands back what they said. After one that failed there is no config to ask
+// (GetKeys would crash), so there are no keys.
+bool ListConfigKeys(Config& config, bool read)
+{
+    std::vector<std::string> keys;
+    if (read)
+        config.GetKeys("AiPlayerbotConf", keys);
+    std::sort(keys.begin(), keys.end());
+    ConfigKeyNames names;
+    names.reserve(keys.size());
+    for (std::string& key : keys)
+    {
+        ConfigKeyName name;
+        name.lower = LowerText(key);
+        for (char const* const word : { "apikey", "llmapi", "password", "secret", "token" })
+            name.secret = name.secret || name.lower.find(word) != std::string::npos;
+        name.key = std::move(key);
+        names.push_back(std::move(name));
+    }
+    std::lock_guard<std::mutex> const guard(s_configKeysLock);
+    s_configKeys = std::move(names);
+    s_configMatches.clear();
+    return read;
+}
+
+std::shared_ptr<ConfigKeyNames const> MatchConfigKeys(std::string const& filter)
+{
+    std::string const wanted = LowerText(filter);
+    std::lock_guard<std::mutex> const guard(s_configKeysLock);
+    auto const kept = s_configMatches.find(wanted);
+    if (kept != s_configMatches.end())
+        return kept->second;
+    auto matches = std::make_shared<ConfigKeyNames>();
+    for (ConfigKeyName const& name : s_configKeys)
+        if (wanted.empty() || name.lower.find(wanted) != std::string::npos)
+            matches->push_back(name);
+    if (s_configMatches.size() < MAX_CONFIG_MATCHES)
+        s_configMatches.emplace(wanted, matches);
+    return matches;
+}
+}
 
 std::vector<std::string> ConfigAccess::GetValues(const std::string& name) const
 {
@@ -300,7 +370,7 @@ bool PlayerbotAIConfig::ReloadDungeonRunKeys()
 {
     if (!enabled)
         return false;
-    if (!config.Reload())
+    if (!ListConfigKeys(config, config.Reload()))
     {
         sLog.outError("TortoiseBots: config reload: %s could not be read again; the reloaded keys keep their values.",
             config.GetFilename().c_str());
@@ -365,7 +435,7 @@ bool PlayerbotAIConfig::ReloadAhBotConfig()
 {
     if (!enabled)
         return false;
-    if (!config.Reload())
+    if (!ListConfigKeys(config, config.Reload()))
     {
         sLog.outError("TortoiseBots: AH bot config reload: %s could not be read again.",
             config.GetFilename().c_str());
@@ -380,27 +450,10 @@ bool PlayerbotAIConfig::ReloadAhBotConfig()
 
 std::vector<std::pair<std::string, std::string>> PlayerbotAIConfig::FindConfigEntries(std::string const& filter)
 {
-    auto lower = [](std::string text)
-    {
-        for (char& c : text)
-            c = static_cast<char>(tolower(static_cast<unsigned char>(c)));
-        return text;
-    };
-    std::string const wanted = lower(filter);
-    std::vector<std::string> keys;
-    config.GetKeys("AiPlayerbotConf", keys);
-    std::sort(keys.begin(), keys.end());
+    std::shared_ptr<ConfigKeyNames const> const names = MatchConfigKeys(filter);
     std::vector<std::pair<std::string, std::string>> out;
-    for (std::string const& key : keys)
-    {
-        std::string const name = lower(key);
-        if (!wanted.empty() && name.find(wanted) == std::string::npos)
-            continue;
-        bool const secret = name.find("apikey") != std::string::npos || name.find("llmapi") != std::string::npos ||
-            name.find("password") != std::string::npos || name.find("secret") != std::string::npos ||
-            name.find("token") != std::string::npos;
-        out.emplace_back(key, secret ? "***" : config.GetStringDefault(key.c_str(), ""));
-    }
+    for (ConfigKeyName const& name : *names)
+        out.emplace_back(name.key, name.secret ? "***" : config.GetStringDefault(name.key.c_str(), ""));
     return out;
 }
 
@@ -670,9 +723,9 @@ bool PlayerbotAIConfig::Initialize()
             botConfigFile = mainConfig.substr(0, slash + 1) + "aiplayerbot.conf";
     }
 
-    if (botConfigFile.empty() || !config.SetSource(botConfigFile.c_str()))
+    if (botConfigFile.empty() || !ListConfigKeys(config, config.SetSource(botConfigFile.c_str())))
     {
-        if (!config.SetSource(_D_AIPLAYERBOT_CONFIG.c_str()))
+        if (!ListConfigKeys(config, config.SetSource(_D_AIPLAYERBOT_CONFIG.c_str())))
         {
             sLog.outString("AI Playerbot is Disabled. No configuration file at %s%s%s.",
                 botConfigFile.empty() ? "" : botConfigFile.c_str(),

@@ -603,6 +603,8 @@ These numbers are read again about every 10 seconds. Each has a line of its own,
 - `TortoiseBots: run switch AiPlayerbot.LivingFarWakesPerTick: 1 (parked bots woken in one tick at most)`
 - `TortoiseBots: run switch AiPlayerbot.LivingNearStaySpotBots/MinSec/MaxSec: 3 bots at one city spot at most, 120-240 s at each`, and `; LivingNearStay is 0, so it does nothing` when that is off.
 
+`TortoiseBots: near stay settings read again slowly us=<n>` is one of those reads, of these and the other near stay settings together, that took more than 5 ms (`us` is microseconds, all in one tick). No line: every read was quicker. The first read after a start counts too.
+
 `TortoiseBots: run switch AiPlayerbot.LivingNearCityMin/Max/Zones: <text>` is printed at the director's first pass and again when one of the three, or the band elsewhere, changes. Off: `0 (off: a player in a capital gets 12-15 bots like anywhere else)`. On: `100-110 in zone 1519 (bots near a player there; 12-15 elsewhere)`, with `in every capital` when the list is empty and `in no capital` when nothing in it is a capital's zone id. Entries left out stand at the end: `; not a capital's zone id, left out: <entries>`.
 
 `TestAnchorList` is `"<name>|<city: map x y z>|<town: map x y z>[|<minutes between hops>];..."`. The last part (1-1440) replaces `TestAnchorListHop` for that anchor. The start line `run switch AiPlayerbot.TestAnchorList: <n> anchors ... ownHopMin=<name>:<n>,...` shows those that have one, `-` if none does. The first hop of each anchor keeps its shared offset.

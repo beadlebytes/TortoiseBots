@@ -1195,6 +1195,7 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
     if (s_nearStayAsked < 0 || WorldTimer::getMSTimeDiff(s_nearStayReadMs, nowMs) >= 10 * 1000)
     {
         s_nearStayReadMs = nowMs;
+        uint64_t const readStartUs = TortoiseBots::HostPerf::NowUs();
         auto const number = [](char const* key, char const* confKey, char const* def, int low, int high)
         {
             return std::min(high, std::max(low, std::atoi(ReadLivingSetting(key, confKey, def).c_str())));
@@ -1326,6 +1327,10 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
         if (cityCrowd != s_cityCrowdSaid)
             TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearCityMin/Max/Zones: %s", cityCrowd.c_str());
         s_cityCrowdSaid = cityCrowd;
+
+        uint64_t const readUs = TortoiseBots::HostPerf::NowUs() - readStartUs;
+        if (readUs > 5 * 1000)
+            TB_LOG_BASIC("TortoiseBots: near stay settings read again slowly us=%llu", static_cast<unsigned long long>(readUs));
     }
     return s_nearStay;
 }
