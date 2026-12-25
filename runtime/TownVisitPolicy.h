@@ -183,6 +183,17 @@ inline void StepPoint(float standYd, float angle, int i, float& dx, float& dy)
     dx = std::cos(angle) * want;
     dy = std::sin(angle) * want;
 }
+// What a bot on such a point has to see: not the middle, since an object's own model stops every look at it (NearStay::LookAt
+// has the same rule for mailboxes), but the point this far out on the bot's side. dx, dy: the bot as seen from the middle,
+// then the point to look at. Nearer than that it stays the middle.
+constexpr float kStepLookYd = 1.5f;
+inline void StepLook(float& dx, float& dy)
+{
+    float const yd = std::sqrt(dx * dx + dy * dy);
+    float const part = yd > kStepLookYd ? kStepLookYd / yd : 0.0f;
+    dx *= part;
+    dy *= part;
+}
 // What became of the step. None: none was needed. Unseen: it set out, and the visit ended before the bot's next turn.
 // Moving: it still walked when its pause was over. Cast to Walk: it stayed, and why; Snap to Walk are in the order of the
 // check and the furthest one any try reached is kept.

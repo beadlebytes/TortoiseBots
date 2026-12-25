@@ -86,6 +86,20 @@ int main()
     CHECKR(!V::StepsOut(0.0f, true, true, 0.0f) && !V::StepsOut(2.0f, false, true, 0.0f) && !V::StepsOut(2.0f, true, false, 0.0f));
     CHECKR(V::StepsOut(9.0f, true, true, 3.7f) && !V::StepsOut(9.0f, true, true, 3.8f));
     CHECKR(V::StepFits(2.0f, 1.8f) && !V::StepFits(2.0f, 1.7f) && V::StepFits(2.0f, 4.5f) && !V::StepFits(2.0f, 4.6f));
+    // It looks at a point 1.5 yards out on its own side, never at the middle, wherever a step may end.
+    for (float yd : {1.75f, 2.0f, 4.5f})
+        for (int i = 0; i < 16; ++i)
+        {
+            float const angle = float(i) * 0.392699f, cx = std::cos(angle), cy = std::sin(angle);
+            float lx = cx * yd, ly = cy * yd;
+            CHECKR(V::StepFits(2.0f, yd));
+            V::StepLook(lx, ly);
+            CHECKR(std::fabs(lx - cx * 1.5f) < 0.001f && std::fabs(ly - cy * 1.5f) < 0.001f);
+        }
+    float mx = 0.0f, my = 0.0f, nx = 1.5f, ny = 0.0f;
+    V::StepLook(mx, my);
+    V::StepLook(nx, ny);
+    CHECKR(mx == 0.0f && my == 0.0f && nx == 0.0f && ny == 0.0f);
     for (int i = 0; i < V::kStepTries; ++i)
     {
         float px = 0.3f, py = 0.4f, qx = 0.0f, qy = 0.0f;

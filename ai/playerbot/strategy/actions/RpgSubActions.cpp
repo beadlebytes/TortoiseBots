@@ -128,7 +128,10 @@ static TortoiseBots::TownVisit::Step StepOutOf(PlayerbotAI* ai, Player* bot, Gui
                 return TV::Step::Height;
             if (stand.isInWater())
                 return TV::Step::Water;
-            if (!stand.IsInLineOfSight(middle, 2.0f))
+            float lookX = stand.getX() - middle.getX(), lookY = stand.getY() - middle.getY();
+            TV::StepLook(lookX, lookY);
+            WorldPosition const look(middle.getMapId(), middle.getX() + lookX, middle.getY() + lookY, middle.getZ());
+            if (!stand.IsInLineOfSight(look, 2.0f))
                 return TV::Step::Sight;
             std::vector<WorldPosition> const path = botPos.GetPathTo(stand, bot);
             if (path.size() < 2 || !stand.isPathTo(path, 0.5f) ||
