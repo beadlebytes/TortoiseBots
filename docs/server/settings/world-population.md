@@ -60,6 +60,8 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.PassingBuffRetrySeconds`](#aiplayerbotpassingbuffchance--passingbuffpauseseconds--passingbuffretryseconds) | `0` | Seconds between two tries of the same bot on the same player. |
 | [`AiPlayerbot.TownDuels`](#aiplayerbottownduels) | `0` | Now and then two free pool bots walk to a marked spot outside a city and duel each other. |
 | [`AiPlayerbot.OpenGroupQuest`](#aiplayerbotopengroupquest) | `0` | Two free pool bots near a player that have the same open quest do it together. |
+| [`AiPlayerbot.OpenGroupArea`](#aiplayerbotopengroupquest) | `0` | The same for bots that grind in the same place. |
+| [`AiPlayerbot.OpenGroupChatMinutes`](#aiplayerbotopengroupquest) | `0` | A free bot asks in General chat for company for a quest the player near it has too. |
 | [`AiPlayerbot.EventHelpers`](#aiplayerboteventhelpers) | `0` | Free pool bots help at timed events that ask for them. |
 | [`AiPlayerbot.RandomBotShowHelmet` / `RandomBotShowCloak`](#aiplayerbotrandombotshowhelmet--randombotshowcloak) | `1` / `1` | Helmet/cloak visibility for pool bots; `0` hides them on the bots' next login. |
 | [`AiPlayerbot.PoolBotTradeMode`](#aiplayerbotpoolbottrademode) | `0` | Governs whether masterless pool bots accept trade requests from players. |
@@ -666,7 +668,7 @@ Two free pool bots near a player that need the same creatures or drops for a que
 | :--- | :--- | :--- |
 | `AiPlayerbot.OpenGroupMaxNear` | `2` | Pairs around one player at the same time (0-20). A pair sent off from there still counts. |
 | `AiPlayerbot.OpenGroupNearPct` | `33` | At most this part, in percent, of the free bots in the field around the player is in a pair, rounded (0-100). |
-| `AiPlayerbot.OpenGroupMaxBots` | `24` | Bots in pairs on the whole server (0-200). |
+| `AiPlayerbot.OpenGroupMaxBots` | `24` | Bots in these groups on the whole server (0-200). |
 | `AiPlayerbot.OpenGroupLevels` | `3` | How many levels the two may be apart (0-10). |
 | `AiPlayerbot.OpenGroupPartnerYards` | `100` | How far apart the two may stand when they are picked (10-300). |
 | `AiPlayerbot.OpenGroupTargetYards` | `500` | How far the quest target may be from both (50-2000). |
@@ -677,6 +679,15 @@ Two free pool bots near a player that need the same creatures or drops for a que
 | `AiPlayerbot.OpenGroupStallMinutes` | `5` | They part this long after the last kill; before the first one, after they got there or, if they never do, after the start (1-60). |
 | `AiPlayerbot.OpenGroupTownYards` | `150` | A bot this near an innkeeper or flight master is in a town and is not picked (0-1000; `0`: only inns and capitals count as town). |
 | `AiPlayerbot.OpenGroupControlPct` | `0` | For a test: this part of the matches, in percent, is only watched and forms no pair (0-100). |
+| `AiPlayerbot.OpenGroupArea` | `0` | Bots that grind in the same place, without a shared quest: `0` off, `1` count only, `2` form pairs. It works with `OpenGroupQuest` on or off. |
+| `AiPlayerbot.OpenGroupAreaLevels` | `2` | How many levels bots of an area group may be apart (0-10). |
+| `AiPlayerbot.OpenGroupAreaMinutes` | `10` | An area group parts after this long at the latest (1-120). |
+| `AiPlayerbot.OpenGroupSizeMax` | `3` | Bots in one group of either kind (2-3). |
+| `AiPlayerbot.OpenGroupChatMinutes` | `0` | At most this often a player gets a line in General chat from a free bot that looks for company (0-1440; `0` never, a good start is `10`). |
+
+All other limits hold for both kinds of group together.
+
+Set `AiPlayerbot.ReapEmptyGroups = 1` before the server starts when you form groups here: every party that ends leaves an empty group in memory, and only that setting frees it. It is read once, so a reload is not enough.
 
 "Around a player" is `AiPlayerbot.LivingNearRadiusYd` (200 yd). A test anchor counts as a player.
 
@@ -687,7 +698,13 @@ Every 5 seconds the free pool bots around each player are looked at: alive, awak
 
 The target is a creature that is not elite, for an objective both still need, at the spawn point nearest the player. The bot nearer to it leads and walks there, the other one follows. Loot is free for all; a quest item still goes to one of them only. After 90 seconds without a kill the leader goes on to the next spawn point. When one of the two is finished with the quest, they go on until the other one is too. As long as the pair lasts, neither chooses a trip of its own, and both keep away from elites like a bot alone. A pair never invites a player.
 
-Only the parties made here are counted, limited and ended. Raids, players' groups and dungeon crews are left alone, and so is a bot of a pair that turns up in one. When a player of the same side invites one of the two, the pair ends first and the invite goes through; the bot answers it as always. A party with a player in it, or one that a commander's `cmd` binding took over, is no pair any more and goes on as theirs.
+An area pair is looked for only when no quest pair was made. One of the two has to be on a grinding trip: it leads and keeps that trip. The other one is on such a trip too or fights nearby. Two that share a quest are left for a quest pair while `OpenGroupQuest` is on. After 90 seconds without a kill the leader goes on to another spawn point of the same creatures.
+
+A third one joins a pair around the same player by the rule that made the pair, measured against the leader. It counts toward `OpenGroupNearPct` and `OpenGroupMaxBots`, not toward `OpenGroupMaxNear`. When one of three is lost, dead too long, taken, invited, offline or has an errand, only that one leaves; if it led, another one takes over. Of two, both part.
+
+The chat line is said by the nearest free bot of the player's side, within `OpenGroupLevels`, that needs something for a quest the player has not finished either: "Anyone up for ...?". The bot stays without a group for the next 3 minutes, so an invite finds it free. Everybody on that channel reads it. Without anybody on it nothing is said, and a test anchor gets no line.
+
+Only the parties made here are counted, limited and ended. Raids, players' groups and dungeon crews are left alone, and so is a bot of a pair that turns up in one. When a player of the same side invites one of the two, the pair ends first and the invite goes through; the bot answers it as always. A party with a player in it, or one that a commander's `cmd` binding took over, is no pair any more and goes on as theirs; its loot goes back from free for all to what it was before.
 
 The server log has one line per step, and `bot_events.csv` an `OpenGroup` row:
 
@@ -695,10 +712,13 @@ The server log has one line per step, and `bot_events.csv` an `OpenGroup` row:
 TortoiseBots: open group matched id=7 kind=real reason=quest quest=33 objective=1 target=299 a=Anna aLevel=5 aSide=alliance b=Bert bLevel=6 bSide=alliance playerYards=80 yards=42 targetYards=130
 TortoiseBots: open group formed id=7 kind=real ... (the same fields)
 TortoiseBots: open group ended id=7 kind=real ... playerYards=95 end=done seconds=412 arrivedSec=31 firstKillSec=12 kills=9 deaths=0 togetherPct=93 inSightPct=100 points=2 deadMaxSec=0 aKills=5 aDeaths=0 aQuest=2/8/8 aEliteFights=0 aEliteKills=0 bKills=4 bDeaths=0 bQuest=1/8/8 bEliteFights=0 bEliteKills=0 strategies=same
-TortoiseBots: open groups mode=2 real=1 watched=0 oldestSec=96 matched=1 formed=1 joinFailed=0 mixedRefused=0 noGoal=0 capped=8 busy=0 | ended off=0 ... | near players free=1 gone=0 ...
+TortoiseBots: open groups mode=2 area=0 real=1 watched=0 oldestSec=96 matched=1 formed=1 joinFailed=0 mixedRefused=0 noGoal=0 capped=8 busy=0 joined=0 left=0 chat=0 noChannel=0 | ended off=0 ... | near players free=1 gone=0 ...
 ```
 
 - `kind=watched` is a match that was only watched (`OpenGroupQuest` 1, or `OpenGroupControlPct`): the same bots, limits and fields, but no party. It ends only with `off`, `offline`, `gone`, `taken`, `done` or `time`.
+- `reason` is `quest` or `area`; an area group has `quest=0 objective=0`. A third bot has the fields `c`, `cLevel` and so on.
+- `open group joined` (the third one came: `seconds` since the group's start, `yards` from the leader) and `open group left` (one of three went: the head names the two that stay, `left` the one that went, with its own `end`, `seconds` and counts). `kills` and `deaths` at the end are those of the bots still in the group.
+- `open group chat id=0 bot=Cleo level=13 side=alliance quest=33 playerYards=60` is a line said in General. `noChannel` in the minute line counts those not said because nobody is on the channel.
 - `a` is the leader. `aQuest` is how much of the quest it had at the start, at the end, and needs, over all objectives together.
 - `end` is `done` (neither needs anything of the quest any more), `time`, `stall` (at the target, `OpenGroupStallMinutes` without a kill), `notArrived` (never got to the target in that time), `dead`, `lost`, `errand` (full bags or broken gear), `noTarget` (no spawn point left in reach), `goalLost` (the leader's trip was taken away over and over), `taken` (claimed, hired, queued or in another group), `player` (a player is in the party), `invited` (a player invited one of the two), `gone` (between maps, in a dungeon or on a flight for 30 seconds), `offline` or `off` (the setting).
 - `arrivedSec` counts from the start, `firstKillSec` from the arrival. `-1` in any field: it never happened, or there was nothing to measure.

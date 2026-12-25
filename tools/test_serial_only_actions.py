@@ -188,6 +188,7 @@ HELPER_SITES = {
     "ReleaseBinding", "HandleInvite", "HandleUninvite", "MakeRemove",                       # commands/
     "DeleteEmptyRelistMail", "TakeRelistValue", "TakeOrderMail", "MailServiceStackBack", "RelistSurplus",  # actions
     "MailGiverSurplus", "MailStacks", "RefundBidder", "SendBidderRefund", "TeleportMisplacedBot",          # runtime/
+    "GeneralOf",  # runtime/OpenGroupService: world thread only (OpenGroupService::Update)
     "ReleaseReplacedItem",  # PlayerbotFactory (factory_mailers): in a turn only from the table's actions and the ammo
                             # upkeep in PlayerbotAI::UpdateAI (DeferInPhase, pinned below); else world-thread runtime/
                             # (login, BotGearService, BotOrderService, HireProvisionService) and commands/

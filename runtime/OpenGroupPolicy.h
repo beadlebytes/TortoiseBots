@@ -1,7 +1,8 @@
 #pragma once
-// Bots that share an open quest pair up near a player (AiPlayerbot.OpenGroupQuest): the settings' limits, who may be
-// paired with whom, the caps, what ends a pair, and the texts of the log lines and bot_events.csv rows. Pure: no core
-// includes (test: tools/test_open_group_policy.cpp). The service: OpenGroupService.h.
+// Bots near a player that share an open quest (AiPlayerbot.OpenGroupQuest) or a grinding spot (OpenGroupArea) team up in
+// twos and threes, and one without a group asks in chat (OpenGroupChatMinutes): the settings' limits, who may be grouped
+// with whom, the caps, what ends a group, and the texts of the log lines and bot_events.csv rows. "Pair" in the names is a
+// group of two or three. Pure: no core includes (test: tools/test_open_group_policy.cpp). The service: OpenGroupService.h.
 
 #include "TownDuelPolicy.h"
 
@@ -9,6 +10,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -21,17 +23,23 @@ constexpr uint32_t kMatchMs = 5000;        // between two looks for partners
 constexpr uint32_t kMaxAverageTickMs = 45; // no new pair above it: the server is busy
 constexpr uint32_t kLeaseMs = 60 * 1000;   // the claim, renewed every second
 constexpr uint32_t kGoneMs = 30 * 1000;    // between two maps or to the graveyard: not gone yet
-constexpr uint32_t kRestMs = 3 * 60 * 1000; // after a pair, before the bot is picked again
+constexpr uint32_t kRestMs = 3 * 60 * 1000; // after a pair or a chat line, before the bot is picked again
 constexpr uint32_t kNextPointMs = 90 * 1000; // no kill at a spawn point for so long: the next one
 constexpr uint32_t kMaxGoalSets = 5;       // the leader lost its goal so often without a kill in between: give up
 constexpr float kArriveYards = 60.0f;      // the leader is this near a spawn point of the target: there
 constexpr float kTogetherYards = 60.0f;    // counted as together in the rows
 
 enum class Mode : uint8_t { Off, Count, Form };
+enum class Reason : uint8_t { Quest, Area };
 
 struct Settings
 {
-    Mode mode = Mode::Off;
+    Mode mode = Mode::Off; // quest
+    Mode area = Mode::Off;
+    uint32_t sizeMax = 3;
+    uint32_t areaLevels = 2;
+    uint32_t areaMinutes = 10;
+    uint32_t chatMinutes = 0; // 0: no chat line
     uint32_t maxNear = 2;
     uint32_t nearPct = 33;
     uint32_t maxBots = 24;
@@ -46,6 +54,9 @@ struct Settings
     uint32_t townYards = 150;
     uint32_t controlPct = 0;
     uint32_t playerYards = 200; // AiPlayerbot.LivingNearRadiusYd
+
+    Mode ModeOf(Reason reason) const { return reason == Reason::Area ? area : mode; }
+    bool On() const { return mode != Mode::Off || area != Mode::Off || chatMinutes; }
 };
 
 // get(name): the setting's text, empty when it is not set.
@@ -56,6 +67,11 @@ Settings ReadSettings(Get const& get)
     auto const number = [&get](char const* name, uint32_t fallback, uint32_t low, uint32_t high)
     { return TownDuel::ReadNumber(get(name), fallback, low, high); };
     s.mode = static_cast<Mode>(number("AiPlayerbot.OpenGroupQuest", 0, 0, 2));
+    s.area = static_cast<Mode>(number("AiPlayerbot.OpenGroupArea", 0, 0, 2));
+    s.sizeMax = number("AiPlayerbot.OpenGroupSizeMax", s.sizeMax, 2, 3);
+    s.areaLevels = number("AiPlayerbot.OpenGroupAreaLevels", s.areaLevels, 0, 10);
+    s.areaMinutes = number("AiPlayerbot.OpenGroupAreaMinutes", s.areaMinutes, 1, 120);
+    s.chatMinutes = number("AiPlayerbot.OpenGroupChatMinutes", s.chatMinutes, 0, 1440);
     s.maxNear = number("AiPlayerbot.OpenGroupMaxNear", s.maxNear, 0, 20);
     s.nearPct = number("AiPlayerbot.OpenGroupNearPct", s.nearPct, 0, 100);
     s.maxBots = number("AiPlayerbot.OpenGroupMaxBots", s.maxBots, 0, 200);
@@ -81,11 +97,13 @@ inline std::string SettingsText(Settings const& s)
         n(s.nearPct) + " maxBots=" + n(s.maxBots) + " levels=" + n(s.levels) + " partnerYards=" + n(s.partnerYards) +
         " targetYards=" + n(s.targetYards) + " minutes=" + n(s.minutes) + " loseYards=" + n(s.loseYards) + " loseSeconds=" +
         n(s.loseSeconds) + " deadMinutes=" + n(s.deadMinutes) + " stallMinutes=" + n(s.stallMinutes) + " townYards=" +
-        n(s.townYards) + " controlPct=" + n(s.controlPct) + " playerYards=" + n(s.playerYards) + ")";
+        n(s.townYards) + " controlPct=" + n(s.controlPct) + " playerYards=" + n(s.playerYards) + " sizeMax=" +
+        n(s.sizeMax) + ") area: " + n(static_cast<uint32_t>(s.area)) + " (levels=" + n(s.areaLevels) + " minutes=" +
+        n(s.areaMinutes) + ") chatMinutes: " + n(s.chatMinutes);
 }
 
 // Half of the pairs only watched, for a test. Counting: all of them. roll: 0 to 99.
-inline bool OnlyWatched(Settings const& s, uint32_t roll) { return s.mode != Mode::Form || roll < s.controlPct; }
+inline bool OnlyWatched(Mode mode, Settings const& s, uint32_t roll) { return mode != Mode::Form || roll < s.controlPct; }
 
 // Why a bot near a player is not looked at as a partner. The first that holds; the ones up to Town are no free field bots.
 enum class Skip : uint8_t { None, Gone, Grouped, Owned, Town, Fighting, Trip, NoTravel, Errand, Rested, NoQuest, Count };
@@ -131,6 +149,13 @@ inline Skip SkipOf(Facts const& f)
         return Skip::Rested;
     return f.quest ? Skip::None : Skip::NoQuest;
 }
+// For the same area: one in a fight may join, and it needs no quest. Everything else holds as for a quest.
+inline bool FreeForArea(Facts f)
+{
+    f.fighting = false;
+    f.quest = true;
+    return SkipOf(f) == Skip::None;
+}
 // A free bot in the field, whether it can be paired now or not: the third is taken of these.
 inline bool IsThere(Skip skip)
 {
@@ -145,9 +170,18 @@ struct Crowd
     uint32_t pairs = 0;  // around this player, or sent off from there
     uint32_t paired = 0; // of the bots there
 };
+inline bool MayAdd(Crowd const& crowd, uint32_t bots, uint32_t pairedOnServer, Settings const& s)
+{
+    return crowd.paired + bots <= Share(crowd.there, s.nearPct) && pairedOnServer + bots <= s.maxBots;
+}
 inline bool MayAddPair(Crowd const& crowd, uint32_t pairedOnServer, Settings const& s)
 {
-    return crowd.pairs < s.maxNear && crowd.paired + 2 <= Share(crowd.there, s.nearPct) && pairedOnServer + 2 <= s.maxBots;
+    return crowd.pairs < s.maxNear && MayAdd(crowd, 2, pairedOnServer, s);
+}
+// One more for a group that is there already.
+inline bool MayAddThird(Crowd const& crowd, size_t size, uint32_t pairedOnServer, Settings const& s)
+{
+    return size >= 2 && size < s.sizeMax && MayAdd(crowd, 1, pairedOnServer, s);
 }
 
 enum class Side : uint8_t { None, Alliance, Horde };
@@ -166,6 +200,9 @@ struct Candidate
     uint32_t map = 0;
     float x = 0.0f, y = 0.0f;
     std::vector<uint32_t> needs; // ObjectiveKey of every open kill or drop objective, ascending
+    bool free = true;      // SkipOf is None: for a quest and for the chat line
+    bool area = false;     // FreeForArea, and it grinds or fights
+    bool grinds = false;   // on a grinding trip: may lead a group of the same area
 };
 inline uint32_t ObjectiveKey(uint32_t quest, uint32_t objective) { return quest * 4 + objective; }
 inline uint32_t QuestOf(uint32_t key) { return key / 4; }
@@ -178,9 +215,29 @@ struct Match
     bool rolesDiffer = false;
     float yards = 0.0f;
 };
+// Two that stand together: the same side and map, near in level and place.
+inline bool Beside(Candidate const& a, Candidate const& b, uint32_t levels, Settings const& s)
+{
+    return a.guid != b.guid && SameSide(a.side, b.side) && a.map == b.map &&
+        std::max(a.level, b.level) - std::min(a.level, b.level) <= levels &&
+        TownDuel::Distance2d(a.x, a.y, b.x, b.y) <= static_cast<float>(s.partnerYards);
+}
+inline std::vector<uint32_t> Shared(Candidate const& a, Candidate const& b)
+{
+    std::vector<uint32_t> shared;
+    std::set_intersection(a.needs.begin(), a.needs.end(), b.needs.begin(), b.needs.end(), std::back_inserter(shared));
+    return shared;
+}
+// May the two work the same area? Never two that share a quest while the quest groups are on: that group comes first, as soon
+// as both are free for it.
+inline bool SameArea(Candidate const& leader, Candidate const& other, Settings const& s)
+{
+    return leader.area && leader.grinds && other.area && Beside(leader, other, s.areaLevels, s) &&
+        (s.mode == Mode::Off || Shared(leader, other).empty());
+}
 // Every possible pair, the best first: two roles before two alike, then the nearest. The sides are parted before any two
-// bots are compared, so two of different sides are never even looked at together.
-inline std::vector<Match> Matches(std::vector<Candidate> const& all, Settings const& s)
+// bots are compared, so two of different sides are never even looked at together. For an area the one that grinds is a.
+inline std::vector<Match> Matches(std::vector<Candidate> const& all, Settings const& s, Reason reason = Reason::Quest)
 {
     std::vector<Match> found;
     for (Side const side : { Side::Alliance, Side::Horde })
@@ -192,19 +249,27 @@ inline std::vector<Match> Matches(std::vector<Candidate> const& all, Settings co
         for (size_t i = 0; i < own.size(); ++i)
             for (size_t j = i + 1; j < own.size(); ++j)
             {
-                Candidate const& a = all[own[i]];
-                Candidate const& b = all[own[j]];
-                if (a.guid == b.guid || a.map != b.map || std::max(a.level, b.level) - std::min(a.level, b.level) > s.levels)
-                    continue;
                 Match m;
-                m.yards = TownDuel::Distance2d(a.x, a.y, b.x, b.y);
-                if (m.yards > static_cast<float>(s.partnerYards))
-                    continue;
-                std::set_intersection(a.needs.begin(), a.needs.end(), b.needs.begin(), b.needs.end(), std::back_inserter(m.shared));
-                if (m.shared.empty())
-                    continue;
                 m.a = own[i];
                 m.b = own[j];
+                if (reason == Reason::Area && !all[m.a].grinds)
+                    std::swap(m.a, m.b);
+                Candidate const& a = all[m.a];
+                Candidate const& b = all[m.b];
+                if (reason == Reason::Area)
+                {
+                    if (!SameArea(a, b, s))
+                        continue;
+                }
+                else
+                {
+                    if (!a.free || !b.free || !Beside(a, b, s.levels, s))
+                        continue;
+                    m.shared = Shared(a, b);
+                    if (m.shared.empty())
+                        continue;
+                }
+                m.yards = TownDuel::Distance2d(a.x, a.y, b.x, b.y);
                 m.rolesDiffer = a.role != b.role;
                 found.push_back(std::move(m));
             }
@@ -220,6 +285,66 @@ inline std::vector<Match> Matches(std::vector<Candidate> const& all, Settings co
     return found;
 }
 
+// The third one for a group, by the rule that made it, measured against its leader: a role the leader lacks first, then the
+// nearest. leader.needs: those of the group's quest only; for an area group all
+// of them, with leader.grinds and leader.area set.
+inline std::optional<size_t> ThirdOf(Candidate const& leader, std::vector<Candidate> const& all, Settings const& s, Reason reason)
+{
+    std::optional<size_t> best;
+    float bestYards = 0.0f;
+    for (size_t i = 0; i < all.size(); ++i)
+    {
+        Candidate const& c = all[i];
+        if (reason == Reason::Area ? !SameArea(leader, c, s) :
+            (!c.free || !Beside(leader, c, s.levels, s) || Shared(leader, c).empty()))
+            continue;
+        float const yards = TownDuel::Distance2d(leader.x, leader.y, c.x, c.y);
+        bool const other = c.role != leader.role, bestOther = best && all[*best].role != leader.role;
+        if (best && (other != bestOther ? !other : yards >= bestYards))
+            continue;
+        best = i;
+        bestYards = yards;
+    }
+    return best;
+}
+
+// The chat line: a bot without a group asks a player near it for a quest both have open. It never invites.
+struct ChatPick
+{
+    size_t bot = 0; // place in the candidates
+    uint32_t quest = 0;
+};
+inline bool ChatDue(bool saidBefore, uint32_t sinceMs, Settings const& s)
+{
+    return s.chatMinutes && (!saidBefore || sinceMs >= s.chatMinutes * 60000);
+}
+// player: its side, level, map and place. open: the quests it has not finished, ascending. The nearest bot.
+inline std::optional<ChatPick> PickChat(Candidate const& player, std::vector<uint32_t> const& open,
+    std::vector<Candidate> const& all, Settings const& s)
+{
+    std::optional<ChatPick> best;
+    float bestYards = 0.0f;
+    for (size_t i = 0; i < all.size(); ++i)
+    {
+        Candidate const& c = all[i];
+        if (!c.free || !SameSide(c.side, player.side) || c.map != player.map ||
+            std::max(c.level, player.level) - std::min(c.level, player.level) > s.levels)
+            continue;
+        float const yards = TownDuel::Distance2d(player.x, player.y, c.x, c.y);
+        if (best && yards >= bestYards)
+            continue;
+        for (uint32_t const key : c.needs)
+            if (std::binary_search(open.begin(), open.end(), QuestOf(key)))
+            {
+                best = ChatPick{ i, QuestOf(key) };
+                bestYards = yards;
+                break;
+            }
+    }
+    return best;
+}
+inline std::string ChatLine(std::string const& title) { return "Anyone up for " + title + "?"; }
+
 enum class End : uint8_t { None, Off, Offline, Gone, Player, Taken, Done, Time, Errand, Dead, Lost, NoTarget, GoalLost, NotArrived,
     Stall, Invited, Count };
 inline char const* EndName(End end)
@@ -231,6 +356,7 @@ inline char const* EndName(End end)
 }
 struct EndFacts
 {
+    Reason reason = Reason::Quest;
     bool real = true;      // false: only watched
     bool off = false;      // the switch
     bool offline = false;  // one of them
@@ -262,7 +388,7 @@ inline End EndOf(EndFacts const& f, Settings const& s)
         return End::Taken;
     if (f.done)
         return End::Done;
-    if (f.ageMs >= s.minutes * 60000)
+    if (f.ageMs >= (f.reason == Reason::Area ? s.areaMinutes : s.minutes) * 60000)
         return End::Time;
     if (!f.real)
         return End::None;
@@ -280,6 +406,8 @@ inline End EndOf(EndFacts const& f, Settings const& s)
         return End::None;
     return f.arrived ? End::Stall : End::NotArrived; // no kill there, or never got there
 }
+// A three goes on without one of them, a pair does not.
+inline bool GoesOnWithout(size_t size) { return size > 2; }
 // Jeff's rule: the service touches only parties it made. A pair that is over leaves its own party; a bot that turned up in
 // another group (a raid, a crew), or whose party is another's by now (a real player is in it, or a commander bound it), only
 // loses the claim.
@@ -327,18 +455,22 @@ struct PairText
 {
     uint32_t id = 0;
     bool real = true;
-    uint32_t quest = 0, objective = 0;
+    Reason reason = Reason::Quest;
+    uint32_t quest = 0, objective = 0; // an area group has none: both 0 in the text
     int32_t target = 0;       // the creature's entry
-    BotText bot[2];           // 0: the leader
+    std::vector<BotText> bot; // 0: the leader
     int playerYards = -1;     // the nearest player or test anchor
 };
+inline char const* ReasonName(Reason reason) { return reason == Reason::Area ? "area" : "quest"; }
+inline std::string Letter(size_t i) { return std::string(" ") + static_cast<char>('a' + i); }
 inline std::string HeadText(PairText const& p)
 {
-    std::string text = "id=" + std::to_string(p.id) + " kind=" + (p.real ? "real" : "watched") + " reason=quest quest=" +
-        std::to_string(p.quest) + " objective=" + std::to_string(p.objective + 1) + " target=" + std::to_string(p.target);
-    for (int i = 0; i < 2; ++i)
+    std::string text = "id=" + std::to_string(p.id) + " kind=" + (p.real ? "real" : "watched") + " reason=" +
+        ReasonName(p.reason) + " quest=" + std::to_string(p.quest) + " objective=" +
+        std::to_string(p.reason == Reason::Quest ? p.objective + 1 : 0) + " target=" + std::to_string(p.target);
+    for (size_t i = 0; i < p.bot.size(); ++i)
     {
-        std::string const which = i ? " b" : " a";
+        std::string const which = Letter(i);
         text += which + "=" + p.bot[i].name + which + "Level=" + std::to_string(p.bot[i].level) + which + "Side=" +
             SideName(p.bot[i].side);
     }
@@ -366,21 +498,43 @@ struct Life
     char const* strategies = "-";        // same, changed; - for a watched pair or a bot that is gone
 };
 inline int Pct(uint32_t part, uint32_t all) { return all ? static_cast<int>((part * 100ull + all / 2) / all) : -1; }
+inline std::string OwnText(BotText const& b, std::string const& which)
+{
+    return which + "Kills=" + std::to_string(b.kills) + which + "Deaths=" + std::to_string(b.deaths) + which + "Quest=" +
+        std::to_string(b.progressFrom) + "/" + std::to_string(b.progressTo) + "/" + std::to_string(b.progressNeed) + which +
+        "EliteFights=" + std::to_string(b.eliteFights) + which + "EliteKills=" + std::to_string(b.eliteKills);
+}
+// One came to the group (the last in the head), or left it while the others go on (the head: those that stay).
+inline std::string JoinedText(PairText const& p, uint32_t seconds, int yards)
+{
+    return HeadText(p) + " seconds=" + std::to_string(seconds) + " yards=" + std::to_string(yards);
+}
+inline std::string LeftText(PairText const& stay, BotText const& bot, End end, uint32_t seconds, char const* strategies)
+{
+    return HeadText(stay) + " left=" + bot.name + " end=" + EndName(end) + " seconds=" + std::to_string(seconds) +
+        OwnText(bot, " left") + " strategies=" + strategies;
+}
+inline std::string ChatText(BotText const& bot, uint32_t quest, int playerYards)
+{
+    return "bot=" + bot.name + " level=" + std::to_string(bot.level) + " side=" + SideName(bot.side) + " quest=" +
+        std::to_string(quest) + " playerYards=" + std::to_string(playerYards);
+}
+// The kills and deaths are those of the bots still in it.
 inline std::string EndedText(PairText const& p, End end, Life const& l)
 {
+    uint32_t kills = 0, deaths = 0;
+    for (BotText const& b : p.bot)
+    {
+        kills += b.kills;
+        deaths += b.deaths;
+    }
     std::string text = HeadText(p) + " end=" + EndName(end) + " seconds=" + std::to_string(l.seconds) + " arrivedSec=" +
         std::to_string(l.arrivedSec) + " firstKillSec=" + std::to_string(l.firstKillSec) + " kills=" +
-        std::to_string(p.bot[0].kills + p.bot[1].kills) + " deaths=" + std::to_string(p.bot[0].deaths + p.bot[1].deaths) +
+        std::to_string(kills) + " deaths=" + std::to_string(deaths) +
         " togetherPct=" + std::to_string(Pct(l.together, l.atTarget)) + " inSightPct=" + std::to_string(Pct(l.inSight, l.looks)) +
         " points=" + std::to_string(l.points) + " deadMaxSec=" + std::to_string(l.deadMaxSec);
-    for (int i = 0; i < 2; ++i)
-    {
-        BotText const& b = p.bot[i];
-        std::string const which = i ? " b" : " a";
-        text += which + "Kills=" + std::to_string(b.kills) + which + "Deaths=" + std::to_string(b.deaths) + which + "Quest=" +
-            std::to_string(b.progressFrom) + "/" + std::to_string(b.progressTo) + "/" + std::to_string(b.progressNeed) + which +
-            "EliteFights=" + std::to_string(b.eliteFights) + which + "EliteKills=" + std::to_string(b.eliteKills);
-    }
+    for (size_t i = 0; i < p.bot.size(); ++i)
+        text += OwnText(p.bot[i], Letter(i));
     return text + " strategies=" + l.strategies;
 }
 
@@ -392,16 +546,21 @@ struct Minute
     uint32_t noGoal = 0;       // a match without a target both may go to
     uint32_t capped = 0;       // looks at a player whose caps were full
     uint32_t busy = 0;         // looks skipped above kMaxAverageTickMs
+    uint32_t joined = 0, left = 0; // a third one
+    uint32_t chat = 0, noChannel = 0; // lines said; lines not said because nobody is on the zone's General channel
     uint32_t ended[static_cast<size_t>(End::Count)] = {};
     uint32_t skipped[static_cast<size_t>(Skip::Count)] = {}; // of the last look
 };
-inline std::string MinuteLine(Mode mode, uint32_t real, uint32_t watched, uint32_t oldestSec, Minute const& m)
+inline std::string MinuteLine(Settings const& s, uint32_t real, uint32_t watched, uint32_t oldestSec, Minute const& m)
 {
-    std::string text = "TortoiseBots: open groups mode=" + std::to_string(static_cast<uint32_t>(mode)) + " real=" +
+    std::string text = "TortoiseBots: open groups mode=" + std::to_string(static_cast<uint32_t>(s.mode)) +
+        " area=" + std::to_string(static_cast<uint32_t>(s.area)) + " real=" +
         std::to_string(real) + " watched=" + std::to_string(watched) + " oldestSec=" + std::to_string(oldestSec) + " matched=" +
         std::to_string(m.matched) + " formed=" + std::to_string(m.formed) + " joinFailed=" + std::to_string(m.joinFailed) +
         " mixedRefused=" + std::to_string(m.mixedRefused) + " noGoal=" + std::to_string(m.noGoal) + " capped=" +
-        std::to_string(m.capped) + " busy=" + std::to_string(m.busy) + " | ended";
+        std::to_string(m.capped) + " busy=" + std::to_string(m.busy) + " joined=" +
+        std::to_string(m.joined) + " left=" + std::to_string(m.left) + " chat=" + std::to_string(m.chat) + " noChannel=" +
+        std::to_string(m.noChannel) + " | ended";
     for (size_t i = 1; i < static_cast<size_t>(End::Count); ++i)
         text += std::string(" ") + EndName(static_cast<End>(i)) + "=" + std::to_string(m.ended[i]);
     text += " | near players";

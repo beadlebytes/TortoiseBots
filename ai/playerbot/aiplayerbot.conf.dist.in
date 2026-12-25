@@ -3281,7 +3281,9 @@ AiPlayerbot.PassingBuffs = 1
 # (LivingNearRadiusYd) that need the same creatures or drops for a quest form a
 # party and do it together: the same side, in the field, on no errand, never for
 # elites. 1 only counts and logs the matches, 2 forms the pairs. All OpenGroup
-# settings are read again within 10 s of .reload config.
+# settings are read again within 10 s of .reload config. Set ReapEmptyGroups = 1
+# with it (read once, at the start): every party that ends leaves an empty group
+# in memory, and only that setting frees it.
 #AiPlayerbot.OpenGroupQuest = 0
 
 # Pairs around one player at the same time (0-20)
@@ -3291,7 +3293,7 @@ AiPlayerbot.PassingBuffs = 1
 # pair, in percent (0-100)
 #AiPlayerbot.OpenGroupNearPct = 33
 
-# Bots in pairs on the whole server (0-200)
+# Bots in these groups on the whole server (0-200)
 #AiPlayerbot.OpenGroupMaxBots = 24
 
 # How many levels the two may be apart (0-10)
@@ -3324,6 +3326,27 @@ AiPlayerbot.PassingBuffs = 1
 
 # For a test: this part of the matches is only watched, in percent
 #AiPlayerbot.OpenGroupControlPct = 0
+
+# The same for bots that only grind in the same place (default 0): one of the
+# two is on a grinding trip and leads, the other one grinds or fights nearby.
+# 1 only counts and logs, 2 forms the pairs. A shared quest comes first. All
+# limits above hold for both kinds together, except levels and minutes below.
+#AiPlayerbot.OpenGroupArea = 0
+
+# How many levels bots of an area group may be apart (0-10)
+#AiPlayerbot.OpenGroupAreaLevels = 2
+
+# An area group parts after this many minutes at the latest
+#AiPlayerbot.OpenGroupAreaMinutes = 10
+
+# How many bots a group of either kind may have (2-3): 3 lets one more of the
+# same side join later
+#AiPlayerbot.OpenGroupSizeMax = 3
+
+# At most this often, in minutes, a free bot near a player asks in the zone's
+# General chat for company for a quest both have open (default 0 = never; try
+# 10). It never invites; the player may.
+#AiPlayerbot.OpenGroupChatMinutes = 0
 
 # Bots that help at timed events (default 0). An event module (mod-world-events)
 # asks for a number of bots of one side and level range; free pool bots are
