@@ -22,6 +22,8 @@ enum class BotActivity : uint8_t
     Dungeon,
     // Off the world on paper (LivingFarLod, FarParkPolicy.h): nothing takes it for the background; a wake or a claim ends it.
     Parked,
+    // One of a duel pair outside a city (TownDuelService): nothing takes it for the background; a claim ends the pair.
+    Duel,
 };
 
 inline char const* BotActivityName(BotActivity activity)
@@ -36,6 +38,7 @@ inline char const* BotActivityName(BotActivity activity)
         case BotActivity::PlayerMaster: return "PlayerMaster";
         case BotActivity::Dungeon: return "Dungeon";
         case BotActivity::Parked: return "Parked";
+        case BotActivity::Duel: return "Duel";
     }
     return "Unknown";
 }

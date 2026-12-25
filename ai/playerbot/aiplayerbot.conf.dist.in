@@ -3234,6 +3234,32 @@ AiPlayerbot.PassingBuffs = 1
 # 0 = no wait: a bot in range tries at every check (every 2.5 s).
 # AiPlayerbot.PassingBuffRetrySeconds = 0
 
+# Duel pairs outside the cities (default 0). With a player near a marked spot,
+# now and then two free pool bots walk there and duel each other: level 10 up,
+# at most 3 levels apart, the same side, healthy, in no group and on no errand.
+# A duel longer than 3 minutes is called off. The capitals allow no duels. All
+# TownDuel settings are read again within 10 s of .reload config.
+#AiPlayerbot.TownDuels = 0
+
+# Average pause between two duels at one spot, in seconds (each pause is half
+# to one and a half times this)
+#AiPlayerbot.TownDuelEverySeconds = 300
+
+# Pairs at the same time at one spot (1-5)
+#AiPlayerbot.TownDuelMaxPairs = 1
+
+# How near a player has to be to the spot, in yards. A test anchor counts as a
+# player; the city anchors stand 270 to 420 yd from the two gate spots.
+#AiPlayerbot.TownDuelPlayerYards = 100
+
+# How far from the spot the two bots may be picked, in yards
+#AiPlayerbot.TownDuelPickYards = 200
+
+# The marked spots: name|map x y z;name|map x y z (at most 16; with one bad
+# entry none is used). Walkable outdoor ground beside the road where duels are
+# allowed.
+#AiPlayerbot.TownDuelSpots = stormwind-gate|0 -9120 330 93.22;goldshire|0 -9422 89 57.22;orgrimmar-gate|1 1355 -4370 26.22
+
 # Chance (0-1) that a bot in combat plays an attack emote
 #AiPlayerbot.AttackEmoteChance = 0.0
 

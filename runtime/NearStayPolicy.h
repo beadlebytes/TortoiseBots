@@ -95,7 +95,8 @@ inline void AddLease(MarkFacts& f, BotActivity lease)
         case BotActivity::BgQueued: f.battleground = true; break;
         case BotActivity::PlayerMaster: f.owned = true; break;
         case BotActivity::Dungeon:
-        case BotActivity::Parked: f.run = true; break;
+        case BotActivity::Parked:
+        case BotActivity::Duel: f.run = true; break;
     }
 }
 // Who took it, None: nobody. The most telling first: a battleground, the finder and a run bring a group along.

@@ -18,6 +18,7 @@
 #include "AltBotService.h"
 #include "DowntimeService.h"
 #include "PassingBuffsService.h"
+#include "TownDuelService.h"
 #include "PlayerbotAIAdapter.h"
 #include "PlayerbotAIStorage.h"
 #include "RandomBotAccountRegistry.h"
@@ -10275,6 +10276,7 @@ void BotManager::OnWorldUpdate(uint32_t diff)
     { HP::Scope timer(HP::AltBot); AltBotService::Instance().Update(); }
     { HP::Scope timer(HP::Downtime); TortoiseBots::DowntimeService::Instance().Update(); }
     { HP::Scope timer(HP::PassingBuffs); TortoiseBots::PassingBuffsService::Instance().Update(diff); }
+    { HP::Scope timer(HP::TownDuels); TortoiseBots::TownDuelService::Instance().Update(diff); }
     std::optional<HP::Scope> botsLoopTimer(std::in_place, HP::BotsLoop);
     // Core owns Headless session lifecycle (queue, LoginPlayer dispatch, reclaim).
     // Module only tracks BotRecord and polls adapter state. No pending promotion.
