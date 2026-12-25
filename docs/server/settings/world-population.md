@@ -628,7 +628,7 @@ Now and then two free pool bots walk to a marked spot outside a city and duel ea
 <details>
 <summary>How it works in detail</summary>
 
-Picked are pool bots of level 10 and up, at most 3 levels apart and on the same side, with 90% health or more, awake, standing, in no group, fight, queue, hire or run, and on no errand. They walk to the spot, stop 10 yards apart, and one asks the other. A pair is called off when one logs out, dies, teleports, is claimed, joins a group or is attacked on the way, and when the duel lasts longer than 3 minutes. Either way both go back to their own routine. The capitals allow no duels, so the spots are outside the gates: `stormwind-gate`, `goldshire` and `orgrimmar-gate`. The pause runs on without a player, so a spot nobody has been near for a while has its first duel soon after someone comes.
+Picked are pool bots of level 10 and up, at most 3 levels apart and on the same side, with 90% health or more, awake, standing, in no group, fight, queue, hire or run. A bot on a guild order, a forced trip or one just choosing its next trip is left alone; any other trip gives way to the duel and is not put back, the bot chooses a new one afterwards. They walk to the spot, stop 10 yards apart, and one asks the other. A pair is called off when one logs out, dies, teleports, is claimed, joins a group or is attacked on the way, and when the duel lasts longer than 3 minutes. Either way both go back to their own routine. The capitals allow no duels, so the spots are outside the gates: `stormwind-gate`, `goldshire` and `orgrimmar-gate`. The pause runs on without a player, so a spot nobody has been near for a while has its first duel soon after someone comes.
 
 The server log has one line per step, and `bot_events.csv` a `TownDuel` row:
 
@@ -638,19 +638,19 @@ TortoiseBots: town duel asked id=7 spot=goldshire by=Anna to=Bert walkSeconds=21
 TortoiseBots: town duel started id=7 spot=goldshire by=Anna to=Bert waitSeconds=4
 TortoiseBots: town duel ended id=7 spot=goldshire winner=Bert loser=Anna how=won seconds=38 petDebuffs=0
 TortoiseBots: town duel debuffs id=7 spot=goldshire petDebuffs=1
-TortoiseBots: town duel cancelled id=8 spot=goldshire a=Cara b=Dirk reason=combat who=Dirk phase=walk seconds=12
+TortoiseBots: town duel cancelled id=8 spot=goldshire a=Cara b=Dirk reason=combat who=Dirk phase=walk seconds=12 accepted=0
 TortoiseBots: town duel death id=7 spot=goldshire bot=Anna phase=after killer=creature name="Mangy Wolf"
 TortoiseBots: town duel after id=7 spot=goldshire bot=Bert state=alive movedYards=143 goal=1 combat=0 duel=0 health=100
-TortoiseBots: town duel no pair spot=goldshire free=1 gone=0 fighting=2 grouped=0 busy=3 errand=0 noDuel=0 level=4 health=1 rested=2
+TortoiseBots: town duel no pair spot=goldshire free=1 gone=0 fighting=2 grouped=0 busy=3 noTrip=0 forced=1 choosing=0 order=0 noDuel=0 level=4 health=1 rested=2
 ```
 
 - `ended` is a duel with a winner (`how=fled`: the loser left the area or gave up). `cancelled` with `phase=fight` is a duel that had started. Once no pair is open, `started` = `ended` + `cancelled phase=fight`, and `asked` = `started` + `cancelled phase=asked`.
 - `petDebuffs` on `ended` is how many debuffs of the partner's pet were taken off the two when the duel ended, `0` when there were none. The core takes off only the partner's own, and a pet's poison would kill a loser left with 1 health.
 - `debuffs` is the same for those no `ended` line counts: found in the seconds after it, or left by a duel that was called off. It is written only when there was one.
-- `reason` is `switchedOff`, `offline`, `died`, `teleported`, `claimed`, `grouped`, `combat`, `tripLost`, `walkTimeout`, `lowHealth`, `noDuelArea`, `otherDuel`, `refused`, `notAccepted`, `declined`, `tooLong` or `interrupted`. `who=-`: no one bot is the cause.
+- `reason` is `switchedOff`, `offline`, `died`, `teleported`, `claimed`, `grouped`, `combat`, `tripLost`, `walkTimeout`, `lowHealth`, `noDuelArea`, `otherDuel`, `refused`, `notAccepted`, `declined`, `tooLong` or `interrupted`. `who=-`: no one bot is the cause. `accepted=1`: the other bot had said yes to the challenge (always so with `phase=fight`); `0` it had not, or was not asked yet.
 - `death` is a real death of one of the two, from the pick until 2 minutes after the duel. `killer` is `partner`, `player`, `creature`, `self` or `none`; `name="-"` when nobody did it.
 - `after` comes 2 minutes after the end of a duel that had started, one per bot; its last five fields are `-` for a bot that is `offline` or `dead`.
-- `no pair` counts the pool bots in reach by why they were not picked (`free`: nothing against it, but no partner), at most every 5 minutes per spot.
+- `no pair` counts the pool bots in reach by why they were not picked (`free`: nothing against it, but no partner), at most every 5 minutes per spot. A trip holds one back as `noTrip` (it has no travel target), `forced` (sent by a command or another service), `choosing` (a search for the next trip is running) or `order` (a leg of a guild order or meeting).
 
 </details>
 

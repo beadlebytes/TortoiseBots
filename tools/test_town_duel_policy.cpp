@@ -72,7 +72,8 @@ static void Picking()
     Facts f = Free(); f.fighting = true; CHECK(SkipOf(f, 10) == Skip::Fighting);
     f = Free(); f.grouped = true; CHECK(SkipOf(f, 10) == Skip::Grouped);
     f = Free(); f.owned = true; CHECK(SkipOf(f, 10) == Skip::Busy);
-    f = Free(); f.errand = true; CHECK(SkipOf(f, 10) == Skip::Errand);
+    f = Free(); f.trip = Skip::Order; CHECK(SkipOf(f, 10) == Skip::Order);
+    f = Free(); f.owned = true; f.trip = Skip::Order; CHECK(SkipOf(f, 10) == Skip::Busy);
     f = Free(); f.duels = false; CHECK(SkipOf(f, 10) == Skip::NoDuel);
     f = Free(); f.level = 9; CHECK(SkipOf(f, 1) == Skip::Level);
     f = Free(); CHECK(SkipOf(f, 13) == Skip::Level);
@@ -93,6 +94,31 @@ static void Picking()
     std::vector<Candidate> const crowd = { { 1, 30, 1, 5.0f }, { 2, 12, 1, 50.0f }, { 3, 13, 1, 90.0f }, { 4, 14, 1, 20.0f } };
     CHECK(ChoosePair(crowd, 0, a, b) && a.guid == 2 && b.guid == 4); // 1 has no partner; of those that fit, the nearest
     CHECK(ChoosePair(crowd, 2, a, b) && a.guid == 3 && b.guid == 4);
+}
+
+static void Trips()
+{
+    Trip t;
+    CHECK(SkipOfTrip(t) == Skip::NoTrip);
+    t.found = true;
+    CHECK(SkipOfTrip(t) == Skip::None);
+    // Why the normal choice picked a trip is no reason to stay on it.
+    for (char const* const why : { "should travel named::city", "should travel named::quest", "need quest objective::8,0", "should sell" })
+    {
+        t.conditions = { why };
+        CHECK(SkipOfTrip(t) == Skip::None);
+    }
+    for (char const* const order : { "has guild travel order", "has guild order delivery", "should travel named::order focus",
+             "should travel named::guild meeting" })
+    {
+        t.conditions = { order };
+        CHECK(SkipOfTrip(t) == Skip::Order);
+        t.conditions = { "should sell", order };
+        CHECK(SkipOfTrip(t) == Skip::Order);
+    }
+    t.conditions = { "should travel named::city" };
+    t.choosing = true; CHECK(SkipOfTrip(t) == Skip::Choosing);
+    t.forced = true; CHECK(SkipOfTrip(t) == Skip::Forced);
 }
 
 static void Cancels()
@@ -138,9 +164,10 @@ static void Lines()
         "TortoiseBots: town duel ended id=7 spot=goldshire winner=Bert loser=Anna how=won seconds=38 petDebuffs=2");
     CHECK(EndedLine(7, "g", "B", "A", true, 5, 0).find(" how=fled seconds=5 petDebuffs=0") != std::string::npos);
     CHECK(DebuffsLine(7, "goldshire", 1) == "TortoiseBots: town duel debuffs id=7 spot=goldshire petDebuffs=1");
-    CHECK(CancelledLine(8, "goldshire", "Cara", "Dirk", Cancel::Combat, "Dirk", Phase::Walk, 12) ==
-        "TortoiseBots: town duel cancelled id=8 spot=goldshire a=Cara b=Dirk reason=combat who=Dirk phase=walk seconds=12");
-    CHECK(CancelledLine(8, "g", "C", "D", Cancel::TooLong, "", Phase::Fight, 180).find(" who=- phase=fight ") != std::string::npos);
+    CHECK(CancelledLine(8, "goldshire", "Cara", "Dirk", Cancel::Combat, "Dirk", Phase::Walk, 12, false) ==
+        "TortoiseBots: town duel cancelled id=8 spot=goldshire a=Cara b=Dirk reason=combat who=Dirk phase=walk seconds=12 accepted=0");
+    CHECK(CancelledLine(8, "g", "C", "D", Cancel::TooLong, "", Phase::Fight, 180, true).find(" who=- phase=fight seconds=180 accepted=1") !=
+        std::string::npos);
     CHECK(DeathLine(7, "goldshire", "Anna", Phase::After, Killer::Creature, "Mangy Wolf") ==
         "TortoiseBots: town duel death id=7 spot=goldshire bot=Anna phase=after killer=creature name=\"Mangy Wolf\"");
     CHECK(DeathLine(7, "g", "A", Phase::Fight, Killer::None, "").find("killer=none name=\"-\"") != std::string::npos);
@@ -152,9 +179,9 @@ static void Lines()
     f.healthPct = 100;
     CHECK(AfterLine(7, "goldshire", "Bert", f) ==
         "TortoiseBots: town duel after id=7 spot=goldshire bot=Bert state=alive movedYards=143 goal=1 combat=0 duel=0 health=100");
-    uint32_t const skipped[static_cast<size_t>(Skip::Count)] = { 1, 0, 2, 0, 3, 0, 0, 4, 1, 2 };
+    uint32_t const skipped[static_cast<size_t>(Skip::Count)] = { 1, 0, 2, 0, 3, 1, 5, 6, 7, 0, 4, 1, 2 };
     CHECK(NoPairLine("goldshire", skipped) == "TortoiseBots: town duel no pair spot=goldshire free=1 gone=0 fighting=2 "
-        "grouped=0 busy=3 errand=0 noDuel=0 level=4 health=1 rested=2");
+        "grouped=0 busy=3 noTrip=1 forced=5 choosing=6 order=7 noDuel=0 level=4 health=1 rested=2");
 }
 
 int main()
@@ -162,6 +189,7 @@ int main()
     Spots();
     Numbers();
     Picking();
+    Trips();
     Cancels();
     PetDebuffs();
     Lines();

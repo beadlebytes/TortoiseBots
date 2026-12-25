@@ -51,6 +51,7 @@ struct EndNote
     uint32_t winner = 0, loser = 0, type = 0;
     std::time_t duelStart = 0; // 0: it had not begun
     uint32_t petDebuffs = 0;   // taken off at once
+    bool accepted = false;
 };
 struct DeathNote
 {
@@ -203,6 +204,12 @@ bool InDuel(::Player const* bot, uint32_t partner)
     return bot->m_duel && !bot->m_duel->finished && bot->m_duel->opponent.GetCounter() == partner;
 }
 
+// The other one has said yes: the countdown runs, or the fight. Also of a duel that is just ending.
+bool Accepted(::Player const* bot)
+{
+    return bot->m_duel && (bot->m_duel->startTimer || bot->m_duel->startTime);
+}
+
 bool TakenByOthers(::Player* bot)
 {
     return HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || sRandomBotFacade.IsPinnedBot(bot->GetGUIDLow()) ||
@@ -225,7 +232,15 @@ Facts FactsOf(::Player* bot, ::PlayerbotAI* ai)
     if (f.fighting || f.grouped || f.owned)
         return f;
     ai::TravelTarget* const target = TargetOf(ai);
-    f.errand = !target || target->IsForced() || !target->GetConditions().empty();
+    Trip trip;
+    trip.found = target != nullptr;
+    if (target)
+    {
+        trip.forced = target->IsForced();
+        trip.choosing = target->GetStatus() == ai::TravelStatus::TRAVEL_STATUS_PREPARE;
+        trip.conditions = target->GetConditions();
+    }
+    f.trip = SkipOfTrip(trip);
     f.duels = !bot->m_duel && !bot->IsHardcore() && ai->HasStrategy("duel", BotState::BOT_STATE_NON_COMBAT) &&
         ai->HasStrategy("travel", BotState::BOT_STATE_NON_COMBAT);
     f.standing = bot->GetStandState() == UNIT_STAND_STATE_STAND;
@@ -302,6 +317,7 @@ void TownDuelService::NoteDuelEnd(::Player* winner, ::Player* loser, uint32_t ty
     // Here and not only in Update: the core's 2 s without damage begin now, and one slow tick could outlast them.
     // On two maps the other one is another thread's; Update looks at both again.
     note.duelStart = loser->m_duel ? loser->m_duel->startTime : 0;
+    note.accepted = Accepted(loser);
     if (winner->IsInWorld() && loser->IsInWorld() && winner->GetMap() == loser->GetMap())
         note.petDebuffs = DropPetDebuffs(winner, loser->GetObjectGuid(), note.duelStart) +
             DropPetDebuffs(loser, winner->GetObjectGuid(), note.duelStart);
@@ -477,7 +493,8 @@ void TownDuelService::TryStart(Place const& place, uint32_t nowMs)
     m_pairs.push_back(std::move(pair));
 }
 
-// The walk: a forced trip like the director's and GoAction's, so the bot goes there the way it goes anywhere.
+// The walk: a forced trip like the director's and GoAction's, so the bot goes there the way it goes anywhere. It replaces
+// the bot's own trip, which is not put back: the bot chooses anew after the duel.
 bool TownDuelService::Send(Bot& bot, ::Player* player, uint32_t nowMs)
 {
     ::PlayerbotAI* const ai = PlayerbotAIStorage::Instance().GetAI(player);
@@ -487,6 +504,8 @@ bool TownDuelService::Send(Bot& bot, ::Player* player, uint32_t nowMs)
     auto* const destination = new ai::TemporaryTravelDestination(ai::WorldPosition(bot.point.map, bot.point.x, bot.point.y, bot.point.z));
     target->SetTarget(destination, destination->getPosition()); // owns it from here
     target->SetForced(true);
+    target->SetConditions({}); // SetTarget keeps the old trip's: one that turns false, or its group member, would end the walk
+    target->SetGroupCopy(ai::GuidPosition());
     ForgetTripFlags(ai);
     bot.trip = true;
     KeepActive(ai, bot.travelOnce);
@@ -549,7 +568,10 @@ bool TownDuelService::CallOff(Pair& pair, Cancel reason, std::string const& who,
     ::Player* const players[2] = { FindBot(pair.bot[0].guid), FindBot(pair.bot[1].guid) };
     for (int i = 0; i < 2; ++i)
         if (players[i] && InDuel(players[i], pair.bot[1 - i].guid))
+        {
+            pair.accepted = pair.accepted || Accepted(players[i]);
             players[i]->DuelComplete(DUEL_INTERRUPTED); // ends it for both
+        }
     if (std::optional<EndNote> const end = TakeEnd(pair.bot[0].guid, pair.bot[1].guid)) // of that
         pair.petDebuffs += end->petDebuffs;
     if (pair.phase == Phase::Fight)
@@ -560,7 +582,7 @@ bool TownDuelService::CallOff(Pair& pair, Cancel reason, std::string const& who,
         Sweep(pair, players);
     }
     Say(CancelledLine(pair.id, pair.place.name, pair.bot[0].name, pair.bot[1].name, reason, who, pair.phase,
-        WorldTimer::getMSTimeDiff(pair.phaseMs, nowMs) / 1000), players[0] ? players[0] : players[1], "cancelled", pair.id,
+        WorldTimer::getMSTimeDiff(pair.phaseMs, nowMs) / 1000, pair.accepted), players[0] ? players[0] : players[1], "cancelled", pair.id,
         pair.place.name, std::string(CancelName(reason)) + " " + PhaseName(pair.phase));
     SayDebuffs(pair, players);
     return Finish(pair, nowMs);
@@ -574,6 +596,7 @@ void TownDuelService::Started(Pair& pair, ::Player* const (&players)[2], uint32_
         players[pair.asker], "started", pair.id, pair.place.name, to);
     if (::Player* const asker = players[pair.asker]; asker && InDuel(asker, pair.bot[1 - pair.asker].guid) && asker->m_duel->startTime)
         pair.duelStart = asker->m_duel->startTime; // else the end's note has brought it
+    pair.accepted = true;
     pair.phase = Phase::Fight;
     pair.phaseMs = nowMs;
 }
@@ -656,6 +679,7 @@ bool TownDuelService::Step(Pair& pair, uint32_t nowMs)
         if (end->duelStart)
             pair.duelStart = end->duelStart;
         pair.petDebuffs += end->petDebuffs;
+        pair.accepted = pair.accepted || end->accepted;
     }
     // Beaten is beaten, whatever has happened to either since. It may have started and ended between two looks.
     if (end && end->type == DUEL_WON)

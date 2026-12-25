@@ -6,6 +6,7 @@
 //
 // The numbers here are limits and stay in code; what may be tuned is in Settings (aiplayerbot.conf).
 
+#include "FarParkPolicy.h"
 #include "TestAnchor.h"
 
 #include <algorithm>
@@ -149,12 +150,34 @@ inline TestAnchor::Spot StandPoint(TestAnchor::Spot const& spot, float turn, int
 }
 
 // Why a pool bot in reach of the spot is not picked, the first that holds.
-enum class Skip : uint8_t { None, Gone, Fighting, Grouped, Busy, Errand, NoDuel, Level, Health, Rested, Count };
+enum class Skip : uint8_t { None, Gone, Fighting, Grouped, Busy, NoTrip, Forced, Choosing, Order, NoDuel, Level, Health, Rested, Count };
 inline char const* SkipName(Skip skip)
 {
     static char const* const names[] =
-        { "free", "gone", "fighting", "grouped", "busy", "errand", "noDuel", "level", "health", "rested" };
+        { "free", "gone", "fighting", "grouped", "busy", "noTrip", "forced", "choosing", "order", "noDuel", "level", "health",
+          "rested" };
     return skip < Skip::Count ? names[static_cast<size_t>(skip)] : "?";
+}
+
+// Does its trip hold a bot back? Only one that matters: forced, or a leg of a guild order or meeting. Any other condition is
+// just why the trip was chosen (nearly every trip has one): a duel may replace it, and the bot picks a new trip afterwards.
+// Not while a search for the next one runs: its answer would replace the walk to the spot.
+struct Trip
+{
+    bool found = false;    // it has a travel target at all
+    bool forced = false;
+    bool choosing = false; // TRAVEL_STATUS_PREPARE
+    std::vector<std::string> conditions;
+};
+inline Skip SkipOfTrip(Trip const& trip)
+{
+    if (!trip.found)
+        return Skip::NoTrip;
+    if (trip.forced)
+        return Skip::Forced;
+    if (trip.choosing)
+        return Skip::Choosing;
+    return std::any_of(trip.conditions.begin(), trip.conditions.end(), FarPark::IsOrderCondition) ? Skip::Order : Skip::None;
 }
 
 struct Facts
@@ -163,7 +186,7 @@ struct Facts
     bool fighting = false;
     bool grouped = false;  // a group or an invite to one
     bool owned = false;    // hired, held by a run or a command, queued, trading, on a downtime errand
-    bool errand = false;   // a forced trip, or a trip with conditions of its own
+    Skip trip = Skip::None; // SkipOfTrip
     bool standing = false; // not eating, drinking or resting
     bool duels = false;    // plays along with duels ("duel" strategy, travels) and is in none; not hardcore
     bool rested = true;    // not in a duel pair in the last minutes
@@ -182,8 +205,8 @@ inline Skip SkipOf(Facts const& f, uint32_t minLevel)
         return Skip::Grouped;
     if (f.owned)
         return Skip::Busy;
-    if (f.errand)
-        return Skip::Errand;
+    if (f.trip != Skip::None)
+        return f.trip;
     if (!f.duels)
         return Skip::NoDuel;
     if (f.level < std::max(minLevel, kMinLevel))
@@ -339,11 +362,13 @@ inline std::string DebuffsLine(uint32_t id, std::string const& spot, uint32_t pe
 {
     return Line("debuffs", id, spot) + " petDebuffs=" + std::to_string(petDebuffs);
 }
+// accepted: the other one had said yes, whether or not the countdown was over.
 inline std::string CancelledLine(uint32_t id, std::string const& spot, std::string const& a, std::string const& b,
-    Cancel reason, std::string const& who, Phase phase, uint32_t seconds)
+    Cancel reason, std::string const& who, Phase phase, uint32_t seconds, bool accepted)
 {
     return Line("cancelled", id, spot) + " a=" + a + " b=" + b + " reason=" + CancelName(reason) + " who=" +
-        (who.empty() ? "-" : who) + " phase=" + PhaseName(phase) + " seconds=" + std::to_string(seconds);
+        (who.empty() ? "-" : who) + " phase=" + PhaseName(phase) + " seconds=" + std::to_string(seconds) +
+        " accepted=" + (accepted ? "1" : "0");
 }
 // killerName "-": nobody (a fall, drowning).
 inline std::string DeathLine(uint32_t id, std::string const& spot, std::string const& bot, Phase phase, Killer killer, std::string const& killerName)

@@ -37,7 +37,7 @@ A pool bot passing a real player in the world casts a class buff on them and kee
 
 With `AiPlayerbot.TownDuels` on, two free pool bots now and then walk to a marked spot outside a city (the Stormwind gate, Goldshire, the Orgrimmar gate) while a player is near, and duel each other. Afterwards both go back to their own routine.
 
-- **Who duels:** pool bots of level 10 and up, at most 3 levels apart, on the same side, healthy, in no group and on no errand.
+- **Who duels:** pool bots of level 10 and up, at most 3 levels apart, on the same side, healthy, in no group, and not on a guild order or a trip they were sent on. Any other trip gives way.
 - **Setting:** [`AiPlayerbot.TownDuels`](../server/settings/world-population.md#aiplayerbottownduels) (off by default).
 
 ## Grouping & party invites

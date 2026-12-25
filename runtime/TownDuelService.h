@@ -54,6 +54,7 @@ private:
         TownDuel::Phase phase = TownDuel::Phase::Walk;
         uint32_t phaseMs = 0; // when it began
         int asker = 0;
+        bool accepted = false;      // the challenge
         std::time_t duelStart = 0;  // the core's own, to tell the duel's debuffs from older ones
         uint32_t petDebuffs = 0;    // taken off and not logged yet
         bool sweep = false;         // Phase::After: look for late ones again

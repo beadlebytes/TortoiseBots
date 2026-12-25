@@ -1,5 +1,6 @@
 # Changelog
 
+- Fixed: `AiPlayerbot.TownDuels` found almost no pairs, because any trip with a condition held a bot back and nearly every trip has one. Only a guild order, a forced trip or a trip still being chosen does now; the bot chooses a new trip after the duel. The `no pair` line splits `errand=` into `noTrip=`, `forced=`, `choosing=` and `order=`, and `cancelled` ends with `accepted=`.
 - New: `AiPlayerbot.LivingNearEliteLevels` (default 0 = off) counts an elite, rare elite or boss that many levels higher when `LivingNearDangerLevels` judges a landing spot, so bots no longer land in an elite camp of their own level. The `director mob levels` line ends with `eliteLevels=`, `elite=` and `raised=`.
 - Changed: a town that `AiPlayerbot.LivingEmptyTown` serves no longer uses a landing spot that `LivingNearSpotRecord` closed; it tries the next way in instead.
 - Changed: the town visit times (`AiPlayerbot.LivingVisit*Sec`), `LivingSpotHold`, `LivingObjectStandYd` and `LivingIdleStandShare` now go for every bot instead of only even character ids. `AiPlayerbot.LivingVisitHalfOnly` 1 (default 0) keeps them to even ids, to compare two halves.
