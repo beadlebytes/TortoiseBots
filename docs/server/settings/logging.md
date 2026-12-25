@@ -658,7 +658,7 @@ Each test anchor, once a minute: `TortoiseBots: test anchor minute name=<name> a
 
 `lit` is the bots woken for this anchor, at either of its two places, that are still awake. Those of them outside `LivingNearRadiusYd` when the line is written are split up: `walkIn` is on its way, `failedWalk` did not get there (died, lost or over the time limit), `leftAgain` got there and went off again, `otherAwake` is none of the three. The `do` counts cover every bot within the radius, woken for this anchor or not, by its goal or city spot: bank, auctioneer, mailbox, trainer, inn, quest, anything else, or none. The `near` count can be one director pass older, so the `do` counts need not add up to it. All of these print 0 when there is nothing to count.
 
-The population director's minute line ends its own counts with ` near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n>`: for each real player and test anchor (each anchor has a number of its own, the first one 0) the bots within `LivingNearRadiusYd` at the last pass and the band it had there. The band is `LivingNearMin`-`LivingNearMax`, or in a capital `LivingNearCityMin`-`LivingNearCityMax` when that is on. `near=-` means no player and no anchor.
+The population director's minute line ends its own counts with ` near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n>`: for each real player and test anchor (each anchor has a number of its own, the first one 0) the bots within `LivingNearRadiusYd` at the last pass and the band it had there. The band is `LivingNearMin`-`LivingNearMax`, times the multiplier of the town when `LivingNearTowns` is filled, or, when it is empty, in a capital `LivingNearCityMin`-`LivingNearCityMax` when that is on. `near=-` means no player and no anchor.
 
 These numbers are read again about every 10 seconds. Each has a line of its own, printed at the director's first pass and on every change, with the values in use after the limits in the conf file:
 
@@ -672,6 +672,15 @@ These numbers are read again about every 10 seconds. Each has a line of its own,
 `TortoiseBots: near stay settings read again slowly us=<n>` is one of those reads, of these and the other near stay settings together, that took more than 5 ms (`us` is microseconds, all in one tick). No line: every read was quicker. The first read after a start counts too.
 
 `TortoiseBots: run switch AiPlayerbot.LivingNearCityMin/Max/Zones: <text>` is printed at the director's first pass and again when one of the three, or the band elsewhere, changes. Off: `0 (off: a player in a capital gets 12-15 bots like anywhere else)`. On: `100-110 in zone 1519 (bots near a player there; 12-15 elsewhere)`, with `in every capital` when the list is empty and `in no capital` when nothing in it is a capital's zone id. Entries left out stand at the end: `; not a capital's zone id, left out: <entries>`.
+
+`TortoiseBots: run switch AiPlayerbot.LivingNearTowns: <text>` is printed at the director's first pass and when anything in it changes. Empty: `0 towns (empty: LivingNearCityMin/Max/Zones decide)`. Filled, several lines, each with that start: `<n> towns, <n> left out (...)`, which also says when the old city settings are set but not read; then ten towns a line, `towns: <name> = <id> <the server's own name for it>[ + <id> <name>...] x<multiplier> <A|H|N>; ...` (`N`: both sides), to check the ids by eye; then one line for each bad entry, `left out: <entry> (<why>)`. While it is filled the `LivingNearCityMin/Max/Zones` line is not printed.
+
+- `TortoiseBots: run switch AiPlayerbot.LivingNearTownHoldYd: 200 (...)`
+- `TortoiseBots: run switch AiPlayerbot.LivingNearTownAnchors: Stormwind,BootyBay (...)`, `none` or `all`. Names no anchor has stand at the end: `; no anchor of that name, left out: <names>`.
+
+Both end with `LivingNearTowns is empty, so it does nothing` when they were read with an empty list.
+
+`TortoiseBots: near town player=<guidLow> area=<id> name=<town> x=<multiplier> band=<min>-<max> side=<A|H|N> hold=<0|1>` is written for a real player, never an anchor, when the town that counts, its numbers or `hold` change. `hold=1`: outside the town, which still counts (`LivingNearTownHoldYd`). In no listed town: `name=- x=1 side=-`. `name` can hold spaces and ends at ` x=`. Nothing is written for a player who has not been in a listed town since login.
 
 `TestAnchorList` is `"<name>|<city: map x y z>|<town: map x y z>[|<minutes between hops>];..."`. The last part (1-1440) replaces `TestAnchorListHop` for that anchor. The start line `run switch AiPlayerbot.TestAnchorList: <n> anchors ... ownHopMin=<name>:<n>,...` shows those that have one, `-` if none does. The first hop of each anchor keeps its shared offset.
 

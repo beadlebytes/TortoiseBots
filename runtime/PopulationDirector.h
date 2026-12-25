@@ -271,7 +271,17 @@ struct NearPlayer
     uint32_t zone = 0;
     uint32_t shortBy = 0; // NearShort
     float z = 0;
+    uint32_t ofMin = 0; // the minimum it is short of, to serve by the share missing (LivingNearTowns); 0: by the number
 };
+
+// Who is served first: the larger number missing, or with a town list the larger share of its minimum. (A crowd of 120
+// that lacks 20 would otherwise go before one of 12 that lacks them all.)
+inline bool ServedFirst(NearPlayer const& a, NearPlayer const& b)
+{
+    if (a.ofMin && b.ofMin)
+        return static_cast<uint64_t>(a.shortBy) * b.ofMin > static_cast<uint64_t>(b.shortBy) * a.ofMin;
+    return a.shortBy > b.shortBy;
+}
 
 struct NearBot
 {
@@ -401,7 +411,7 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
         if (players[i].shortBy)
             order.push_back(i);
     std::stable_sort(order.begin(), order.end(),
-        [&players](size_t a, size_t b) { return players[a].shortBy > players[b].shortBy; });
+        [&players](size_t a, size_t b) { return ServedFirst(players[a], players[b]); });
     std::set<uint32_t> used;
     for (size_t const pi : order)
     {

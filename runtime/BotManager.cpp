@@ -39,6 +39,7 @@
 #include "NearPerf.h"
 #include "PopulationCensus.h"
 #include "PopulationDirector.h"
+#include "TownCrowd.h"
 #include "TestAnchor.h"
 #include "TravelHostileTown.h"
 #include "../ai/playerbot/TravelNode.h"
@@ -563,6 +564,7 @@ uint32_t LivingCensusLogMinutes()
 }
 // The test anchors' zones (TestAnchor.h), per spot, read from the position on first use (world thread); 0 = not yet.
 uint32_t s_anchorZones[TortoiseBots::TestAnchor::kMaxAnchors][2] = {};
+uint32_t s_anchorAreas[TortoiseBots::TestAnchor::kMaxAnchors][2] = {}; // T4: world-thread (set with the zones)
 uint32_t TestAnchorZone(uint32_t index)
 {
     AnchorSet const& set = ReadAnchors();
@@ -575,6 +577,7 @@ uint32_t TestAnchorZone(uint32_t index)
     {
         AreaTableEntry const* const area = ai::WorldPosition(anchor.map, anchor.x, anchor.y, anchor.z).GetArea();
         s_anchorZone = area ? (area->ZoneId ? area->ZoneId : area->Id) : 0;
+        s_anchorAreas[index][at] = area ? area->Id : 0;
         // Cells: the anchor is no object on the map, so it keeps no cells active the way a real player does
         // (CellUpdateReach); bots standing near it are players and keep their own (planner's condition 1, logged).
         // A listed anchor has one start line, for its city; the hop line gives the town's zone.
@@ -586,6 +589,11 @@ uint32_t TestAnchorZone(uint32_t index)
             s_anchorZone = 0xFFFFFFFFu; // no area there: logged once, no zone (no director demand)
     }
     return s_anchorZone == 0xFFFFFFFFu ? 0 : s_anchorZone;
+}
+// The area it stands in, 0: none (world thread).
+uint32_t TestAnchorArea(uint32_t index)
+{
+    return TestAnchorZone(index) ? s_anchorAreas[index][s_anchorAt[index].load(std::memory_order_relaxed) & 1u] : 0;
 }
 // The anchor moves to its other spot (world thread).
 void HopTestAnchor(uint32_t index)
@@ -820,6 +828,13 @@ struct DirectorState
     float mobRingYd = TortoiseBots::FarPark::kDangerYd; // LivingNearDangerYd and LivingNearEliteLevels as the mob levels of
     uint32_t eliteLevels = 0;                           // flashNodes were worked out with
     float guardYd = 0;                                  // LivingNearGuardYd, as flashNodes are marked now; 0: none is
+    // LivingNearTowns: the real players' last towns (guidLow), and what the log last said of each.
+    struct TownOf
+    {
+        TortoiseBots::TownCrowd::Hold hold;
+        std::string said;
+    };
+    std::unordered_map<uint32_t, TownOf> townOf;
 };
 DirectorState s_director; // world thread (the pool scan)
 constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the zone by then is let go
@@ -1525,7 +1540,10 @@ struct NearStayConf
     uint32_t tripMs = 0; // 0: kDirectorTripMs, and a bot that did not get there parks like any other
     float sightYd = 0.0f; // 0: no landing nearer than LivingHiddenYd
     TortoiseBots::Director::NearBand nearBand;   // how many bots near a player
-    TortoiseBots::Director::CityCrowd cityCrowd; // ... and near one in a capital
+    TortoiseBots::Director::CityCrowd cityCrowd; // ... and near one in a capital (only while `towns` is empty)
+    TortoiseBots::TownCrowd::List towns;         // ... and near one in a listed town
+    TortoiseBots::TownCrowd::Anchors townAnchors;
+    float townHoldYd = 0.0f;
     double movesPerSec = 1.0; // the director's budget: how fast a place fills
     uint32_t wakesPerTick = TortoiseBots::FarPark::kWakesPerTick;
     TortoiseBots::AirArrive::Conf air; // arrivals by gryphon
@@ -1539,7 +1557,8 @@ struct NearStayConf
 // LivingNearEliteLevels, default 0); LivingNearGuardYd (default 0: off), which holds for walking bots too;
 // of the third: LivingNearSpotRecord and LivingNearTripSec; and of the fourth: LivingNearStayStranded (kept like KeepBusy)
 // and LivingNearSightYd. And the crowd in a capital: LivingNearCityMin (default 0: off), LivingNearCityMax and
-// LivingNearCityZones (temporary, to test one city beside the others; empty: every capital).
+// LivingNearCityZones (temporary, to test one city beside the others; empty: every capital). LivingNearTowns (empty: off)
+// takes their place, with LivingNearTownHoldYd (200) and LivingNearTownAnchors (empty: none).
 // And the numbers with a value of their own at no setting: LivingNearMin (10) and LivingNearMax (15), LivingMovesPerSecond
 // (1), LivingFarWakesPerTick (1), and for the city routine LivingNearStaySpotBots (3), LivingNearStaySpotMinSec (120) and
 // LivingNearStaySpotMaxSec (240), LivingAirArrive (default 0: off), LivingAirPct (25), LivingAirStartYd (1500),
@@ -1549,6 +1568,49 @@ struct NearStayConf
 // LivingSpotRingMaxYd (150), LivingSpotGapMinMs (500) and LivingSpotGapMaxMs (3500).
 // Towns without a normal landing spot: LivingEmptyTown (0), LivingEmptyTownHeight (80), LivingEmptyTownYd (900),
 // LivingEmptyTownRouteYd (1500) and LivingEmptyTownRetrySec (45).
+// The town list and its two companions (runtime/TownCrowd.h), read with the near stay's settings.
+void ReadTownCrowdSettings(NearStayConf& conf)
+{
+    namespace T = TortoiseBots::TownCrowd;
+    static std::vector<std::string> s_townsSaid; // T4: world-thread
+    static std::string s_townAnchorsSaid;        // T4: world-thread
+    static int s_townHoldAsked = -1;             // T4: world-thread
+    conf.towns = T::ReadList(ReadLivingSetting("LivingNearTowns", "AiPlayerbot.LivingNearTowns", ""),
+        [](uint32_t id) { return AreaEntry::GetById(id) != nullptr; });
+    bool const citySet =
+        std::atoi(ReadLivingSetting("LivingNearCityMin", "AiPlayerbot.LivingNearCityMin", "0").c_str()) > 0;
+    std::vector<std::string> const towns = T::ListText(conf.towns, citySet, [](uint32_t id)
+    {
+        AreaTableEntry const* const area = AreaEntry::GetById(id);
+        return std::string(area && area->Name ? area->Name : "?");
+    });
+    if (towns != s_townsSaid)
+        for (std::string const& line : towns)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearTowns: %s", line.c_str());
+    s_townsSaid = towns;
+    char const* const idle = conf.towns.on ? "" : "; LivingNearTowns is empty, so it does nothing";
+
+    int const holdYd = std::min(5000, std::max(0,
+        std::atoi(ReadLivingSetting("LivingNearTownHoldYd", "AiPlayerbot.LivingNearTownHoldYd", "200").c_str())));
+    conf.townHoldYd = static_cast<float>(holdYd);
+    if (holdYd != s_townHoldAsked)
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearTownHoldYd: %d (a town's number holds until a player is "
+            "this many yards from where he was last in it; 0: it ends at the edge%s)", holdYd, idle);
+    s_townHoldAsked = holdYd;
+
+    AnchorSet const& set = ReadAnchors();
+    std::vector<std::string> names;
+    if (set.listed)
+        for (TortoiseBots::TestAnchor::Entry const& anchor : set.anchors)
+            names.push_back(anchor.name);
+    conf.townAnchors =
+        T::ReadAnchors(ReadLivingSetting("LivingNearTownAnchors", "AiPlayerbot.LivingNearTownAnchors", ""), names);
+    std::string const anchors = T::AnchorsText(conf.townAnchors);
+    if (anchors != s_townAnchorsSaid)
+        TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearTownAnchors: %s%s", anchors.c_str(), idle);
+    s_townAnchorsSaid = anchors;
+}
+
 NearStayConf const& NearStaySettings(uint32_t nowMs)
 {
     static NearStayConf s_nearStay;      // T4: world thread
@@ -1695,15 +1757,25 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
 
         ReadTownVisitRules();
 
+        ReadTownCrowdSettings(s_nearStay);
+
         static std::string s_cityCrowdSaid; // T4: world-thread
-        s_nearStay.cityCrowd = TortoiseBots::Director::ReadCityCrowd(
-            number("LivingNearCityMin", "AiPlayerbot.LivingNearCityMin", "0", 0, 200),
-            number("LivingNearCityMax", "AiPlayerbot.LivingNearCityMax", "0", 0, 200),
-            ReadLivingSetting("LivingNearCityZones", "AiPlayerbot.LivingNearCityZones", ""), IsCapitalZone);
-        std::string const cityCrowd = TortoiseBots::Director::CityCrowdText(s_nearStay.cityCrowd, nearBand);
-        if (cityCrowd != s_cityCrowdSaid)
-            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearCityMin/Max/Zones: %s", cityCrowd.c_str());
-        s_cityCrowdSaid = cityCrowd;
+        if (s_nearStay.towns.on)
+        {
+            s_nearStay.cityCrowd = TortoiseBots::Director::CityCrowd(); // LivingNearTowns decides
+            s_cityCrowdSaid.clear(); // said again when they count again
+        }
+        else
+        {
+            s_nearStay.cityCrowd = TortoiseBots::Director::ReadCityCrowd(
+                number("LivingNearCityMin", "AiPlayerbot.LivingNearCityMin", "0", 0, 200),
+                number("LivingNearCityMax", "AiPlayerbot.LivingNearCityMax", "0", 0, 200),
+                ReadLivingSetting("LivingNearCityZones", "AiPlayerbot.LivingNearCityZones", ""), IsCapitalZone);
+            std::string const cityCrowd = TortoiseBots::Director::CityCrowdText(s_nearStay.cityCrowd, nearBand);
+            if (cityCrowd != s_cityCrowdSaid)
+                TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearCityMin/Max/Zones: %s", cityCrowd.c_str());
+            s_cityCrowdSaid = cityCrowd;
+        }
 
         static std::string s_airSaid; // T4: world-thread
         s_nearStay.air = TortoiseBots::AirArrive::ReadConf(
@@ -8416,6 +8488,7 @@ void BotManager::UpdateBots(uint32_t diff)
             // The real players' open-world zones.
             std::vector<uint32_t> playerZones;
             std::vector<D::NearPlayer> nearPlayers; // N1: the same players, with their positions
+            std::vector<TownCrowd::Where> nearWhere; // ... and where they are, for LivingNearTowns
             for (auto const& sessionPair : sWorld.GetAllSessions())
             {
                 ::WorldSession* const session = sessionPair.second;
@@ -8426,6 +8499,8 @@ void BotManager::UpdateBots(uint32_t diff)
                     playerZones.push_back(player->GetCachedZoneId());
                     nearPlayers.push_back({player->GetGUIDLow(), player->GetMapId(), player->GetPositionX(),
                         player->GetPositionY(), player->GetCachedZoneId(), 0, player->GetPositionZ()});
+                    nearWhere.push_back({player->GetCachedAreaId(), player->GetCachedZoneId(), player->GetMapId(),
+                        player->GetPositionX(), player->GetPositionY(), player->IsTaxiFlying()});
                 }
             }
             for (uint32_t i = 0; i < TortoiseBots::TestAnchor::Count(); ++i)
@@ -8435,6 +8510,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(i);
                     nearPlayers.push_back({TortoiseBots::TestAnchor::DirectorId(i), anchor.map, anchor.x, anchor.y,
                         anchorZone, 0, anchor.z});
+                    nearWhere.push_back({TestAnchorArea(i), anchorZone, anchor.map, anchor.x, anchor.y, false});
                 }
             float const radiusYd = conf.nearRadiusYd;
             NearStayConf const& nearConf = NearStaySettings(turnNowMs);
@@ -8825,8 +8901,31 @@ void BotManager::UpdateBots(uint32_t diff)
                         nearPlayers[i].x, nearPlayers[i].y) <= radiusYd)
                         ++nearCount[i];
             }
-            // Near demand: min - near - (steers on their way to that player); none at or above max. A capital may have a
-            // band of its own (LivingNearCityMin).
+            // LivingNearTowns: the town that counts for each player. One who logged out loses his hold.
+            for (auto it = d.townOf.begin(); it != d.townOf.end();)
+                it = nearConf.towns.on && nearPlayerOf(it->first) ? std::next(it) : d.townOf.erase(it);
+            auto const townBand = [&](size_t i) -> D::NearBand
+            {
+                uint32_t const guid = nearPlayers[i].guid;
+                if (TortoiseBots::TestAnchor::IsAnchorId(guid))
+                {
+                    TownCrowd::Hold none; // an anchor hops, it does not walk out of a town
+                    return nearConf.townAnchors.Has(ReadAnchors().anchors[TortoiseBots::TestAnchor::IndexOf(guid)].name) ?
+                        TownCrowd::TownFor(nearConf.towns, nearWhere[i], none, 0.0f).Band(nearConf.nearBand) :
+                        nearConf.nearBand;
+                }
+                DirectorState::TownOf& his = d.townOf[guid];
+                TownCrowd::Answer const answer =
+                    TownCrowd::TownFor(nearConf.towns, nearWhere[i], his.hold, nearConf.townHoldYd);
+                std::string const now = TownCrowd::TownLine(guid, 0, answer, nearConf.nearBand); // his area alone is no change
+                if (now != his.said && (answer.town || !his.said.empty()))
+                    TB_LOG_BASIC("TortoiseBots: %s",
+                        TownCrowd::TownLine(guid, nearWhere[i].area, answer, nearConf.nearBand).c_str());
+                his.said = now;
+                return answer.Band(nearConf.nearBand);
+            };
+            // Near demand: min - near - (steers on their way to that player); none at or above max. A listed town has a
+            // multiplier (LivingNearTowns); with no list a capital may have a band of its own (LivingNearCityMin).
             d.lastNear.clear();
             bool anyNearShort = false;
             for (size_t i = 0; i < nearPlayers.size(); ++i)
@@ -8835,8 +8934,9 @@ void BotManager::UpdateBots(uint32_t diff)
                 for (auto const& trip : d.enRoute)
                     if (trip.second.toPlayer && trip.second.player == nearPlayers[i].guid)
                         ++enRouteNear;
-                D::NearBand const band = D::BandFor(nearPlayers[i].zone, IsCapitalZone(nearPlayers[i].zone),
-                    nearConf.nearBand, nearConf.cityCrowd);
+                D::NearBand const band = nearConf.towns.on ? townBand(i) : D::BandFor(nearPlayers[i].zone,
+                    IsCapitalZone(nearPlayers[i].zone), nearConf.nearBand, nearConf.cityCrowd);
+                nearPlayers[i].ofMin = nearConf.towns.on ? band.min : 0;
                 nearPlayers[i].shortBy = D::NearShort(nearCount[i], enRouteNear, band);
                 anyNearShort = anyNearShort || nearPlayers[i].shortBy;
                 nearFull[i] = nearCount[i] + enRouteNear >= band.max;

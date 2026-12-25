@@ -640,7 +640,7 @@ struct WakeRoom
     }
 };
 
-// Parked bots for what the lit ones left short (players[i].shortBy is the rest). Largest shortfall first, longest parked first.
+// Parked bots for what the lit ones left short (players[i].shortBy is the rest). Director::ServedFirst, longest parked first.
 // Where a bot is parked does not matter; its level and faction must fit the player's zone. The spots here only tell
 // whether a wake can work: the wake itself looks again with the viewers of that moment.
 inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std::vector<Donor> donors,
@@ -656,7 +656,7 @@ inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std:
         if (players[i].shortBy)
             order.push_back(i);
     std::stable_sort(order.begin(), order.end(),
-        [&players](size_t a, size_t b) { return players[a].shortBy > players[b].shortBy; });
+        [&players](size_t a, size_t b) { return Director::ServedFirst(players[a], players[b]); });
     std::vector<bool> used(donors.size(), false);
     for (size_t const pi : order)
     {

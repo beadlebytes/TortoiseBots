@@ -1,0 +1,50 @@
+"""AiPlayerbot.LivingNearTowns: where BotManager uses the rules of runtime/TownCrowd.h (tested in test_town_crowd.cpp)."""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+KEYS = ("LivingNearTowns", "LivingNearTownHoldYd", "LivingNearTownAnchors")
+
+
+def read(path):
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+CODE = read("runtime/BotManager.cpp")
+CONF = read("conf/tortoise_bots.conf.dist")
+
+
+class NearTownsWiringTest(unittest.TestCase):
+    def test_an_empty_list_leaves_the_old_way(self):
+        self.assertRegex(CODE, r"nearConf\.towns\.on \? townBand\(i\) : D::BandFor\(")
+        self.assertIn("ofMin = nearConf.towns.on ? band.min : 0;", CODE)
+        self.assertIn('"AiPlayerbot.LivingNearTowns", "")', CODE)
+        self.assertIn('"AiPlayerbot.LivingNearTownAnchors", "")', CODE)
+        # A filled one: the old three are not read.
+        begin = CODE.index("if (s_nearStay.towns.on)")
+        self.assertLess(begin, CODE.index("ReadCityCrowd(", begin))
+        self.assertIn("else", CODE[begin:CODE.index("ReadCityCrowd(", begin)])
+
+    def test_every_player_has_a_place(self):
+        self.assertEqual(CODE.count("nearPlayers.push_back("), CODE.count("nearWhere.push_back("))
+
+    def test_both_planners_use_one_order(self):
+        for path in ("runtime/PopulationDirector.h", "runtime/FarParkPolicy.h"):
+            self.assertEqual(len(re.findall(r"ServedFirst\(players\[a\], players\[b\]\)", read(path))), 1, path)
+
+    def test_settings_are_documented_and_off(self):
+        logging = read("docs/server/settings/logging.md")
+        for key in KEYS:
+            self.assertIn("AiPlayerbot." + key, CONF)
+            self.assertIn("AiPlayerbot." + key, logging)
+            self.assertNotRegex(CONF, r"(?m)^AiPlayerbot\." + key + r"\s*=")
+
+    def test_no_town_in_the_code(self):
+        rules = read("runtime/TownCrowd.h")
+        for name in ("Stormwind", "Goldshire", "Booty", "1519"):
+            self.assertNotIn(name, rules)
+
+
+if __name__ == "__main__":
+    unittest.main()
