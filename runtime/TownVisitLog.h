@@ -6,6 +6,7 @@
 
 #include "TownVisit.h"
 #include "playerbot/GuidPosition.h"
+#include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
 
 #include <cmath>
