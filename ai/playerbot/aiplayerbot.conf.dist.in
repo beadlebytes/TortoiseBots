@@ -337,12 +337,13 @@ AiPlayerbot.UnstuckHearthMinDistance = 300
 # old behaviour). Default 1.
 AiPlayerbot.StuckTravelTeleport = 1
 
-# A bot that stands still while its travel moves report success: seconds within 2 yd that count as one failed move (at
-# most 60). Six failures give the target up (StuckTravelTeleport above, else dropped and that kind of trip left for 5
+# A bot that stands still while its travel moves report success: seconds within 2 yd that count as one failed move (2 to
+# 60). Six failures give the target up (StuckTravelTeleport above, else dropped and that kind of trip left for 5
 # minutes), so a standing bot gives up after about six times this. Failures only come off again when the bot walks. A bot
 # a player can see takes one small step toward its goal instead; the next time at that place it drops the target. The
-# teleport also needs every player out of sight range (Visibility.Distance.Continents) of both ends, not only out of
-# ReactDistance. 0 = the old way: 5 seconds, but any other move takes the failure off again, so a standing bot hardly
+# teleport also needs every player out of sight range of both ends (Visibility.Distance.Continents + 15 yd, whatever the
+# height between them), not only out of ReactDistance.
+# 0 = the old way: 5 seconds, but any other move takes the failure off again, so a standing bot hardly
 # ever gives up. Live on `.reload config`. Line every five minutes: "travel stands ...".
 # AiPlayerbot.TravelStandCountSec = 0
 

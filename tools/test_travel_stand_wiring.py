@@ -34,15 +34,21 @@ class TravelStandWiringTest(unittest.TestCase):
             code = body(name)
             before = code[:code.index("bot->TeleportTo(")]
             for place in places:
-                self.assertIn("HasPlayerNearby(%s, sightYd)" % place, before, name)
+                self.assertIn("RescueSeen(%s)" % place, before, name)
             self.assertNotIn("reactDistance", code, name)
         step = body("TryStepTowardTarget")
-        self.assertIn("HasPlayerNearby(botPos, RescueSightYd())", step)
-        self.assertIn("HasPlayerNearby(hop, RescueSightYd())", step)
+        self.assertIn("!RescueSeen(botPos)", step)
+        self.assertIn("!RescueSeen(hop)", step)
+
+    def test_sight_is_flat_and_the_old_check_is_not(self):
+        self.assertIn("ai::PlayerInFlatSight(bot, pos, ", CODE)
+        code = read(BOT / "PlayerbotAI.cpp")
+        self.assertEqual(code.count("return AnyPlayerWithin(bot, pos, range, false);"), 1)
+        self.assertEqual(code.count("return AnyPlayerWithin(bot, pos, range, true);"), 1)
 
     def test_both_landings_are_checked(self):
         code = body("TryRescueStuckTravel")
-        self.assertEqual(len(re.findall(r"HasPlayerNearby\(landing, sightYd\)", code)), 2)
+        self.assertEqual(len(re.findall(r"RescueSeen\(landing\)", code)), 2)
 
     def test_watched_step_is_asked_and_remembered(self):
         code = body("TryRescueStuckTravel")

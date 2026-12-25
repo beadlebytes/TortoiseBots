@@ -81,8 +81,8 @@ namespace ai
         // transport leg stand still by design (Exempt). The rules, and what
         // takes a failure off: TravelStandPolicy.h.
         ai::TravelStand::Move CheckTravelStand(uint32 countSec);
-        // Out of this distance from every player a rescue may teleport.
-        static float RescueSightYd();
+        // Would a player see a rescue teleport from or to this point? At 0 of TravelStandCountSec the old reactDistance.
+        bool RescueSeen(WorldPosition const& pos) const;
         // True when the current walk leg's spline is nearly finished and the
         // next leg may be dispatched in the same Execute. Pure walk only:
         // refuses combat, flight, mounts, swimming, transports, dungeons and

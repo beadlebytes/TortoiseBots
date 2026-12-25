@@ -46,6 +46,10 @@ namespace ai
     // The eyes HasPlayerNearby counts, on the bot's map (PlayerbotAI.cpp).
     std::vector<WorldPosition> NearStayViewers(Player* bot);
 
+    // HasPlayerNearby (the same players, their far-sight camera and the test anchors) by flat distance, the way the core
+    // decides what a player sees: a player far above or below counts too. Defined in PlayerbotAI.cpp.
+    bool PlayerInFlatSight(Player* bot, WorldPosition const& pos, float range);
+
     // Decide-once flight plan (#426): evaluates fly-or-walk for a freshly
     // set travel target and stores the verdict on manual values. Defined in
     // MoveToTravelTargetAction.cpp (owns the boarding helper); called from

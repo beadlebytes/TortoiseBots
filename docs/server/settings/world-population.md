@@ -848,7 +848,7 @@ Setting this to `0` causes the bot to abandon the destination and pick a new tar
 
 ### `AiPlayerbot.TravelStandCountSec`
 How many seconds a bot may stand still on a trip before it counts as one failed move. Six failures give the target up.
-**Default:** `0` (the old count) · **Values:** `0` to `60` · **Restart:** not needed, `.reload config`
+**Default:** `0` (the old count) · **Values:** `0`, or `2` to `60` · **Restart:** not needed, `.reload config`
 
 <details>
 <summary>How it works in detail</summary>
@@ -856,11 +856,11 @@ How many seconds a bot may stand still on a trip before it counts as one failed 
 A move can report success while the bot does not take a step, for example when the walking map only gives part of the way and the bot already stands at its end. With `0`, 5 seconds within 2 yd count as one failure, but every other move takes one off again, so the count hardly ever reaches six and the bot can stand for many minutes.
 
 Above `0` a failure only comes off when the bot has walked out of the 2 yd circle. A bot that stands gives up after about six times the setting:
-- It teleports to its goal (`StuckTravelTeleport`), when no player is within sight range of either end or the landing. Sight range is `Visibility.Distance.Continents`, or `ReactDistance` when that is more.
+- It teleports to its goal (`StuckTravelTeleport`), when no player is within sight range of either end or the landing. Sight range is `Visibility.Distance.Continents` plus 15 yd, or `ReactDistance` when that is more. The height between player and bot does not matter.
 - Otherwise it drops the target and leaves that kind of trip for 5 minutes.
 - When a player can see it, it takes one small step toward the goal first. The next time at that place it drops the target.
 
-Waiting for a boat, a lift or a group member does not count. The `travel stands` line (see [Logging](logging.md)) is written with either value.
+Waiting for a boat, a lift or a group member does not count. A trip whose route holds a boat never counts, not even on the walk to the dock. The `travel stands` line (see [Logging](logging.md)) is written with either value.
 
 </details>
 

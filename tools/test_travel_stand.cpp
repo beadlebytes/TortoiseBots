@@ -72,10 +72,14 @@ int main()
 {
     // The setting and the sight range.
     CHECK(CountSec().load() == 0);
-    CHECK(ClampCountSec(0) == 0 && ClampCountSec(5) == 5 && ClampCountSec(1000) == kMaxCountSec);
-    CHECK(SightYd(0, 150, 250) == 150);
-    CHECK(SightYd(5, 150, 250) == 250);
-    CHECK(SightYd(5, 300, 250) == 300);
+    CHECK(ClampCountSec(0) == 0 && ClampCountSec(1) == 2 && ClampCountSec(5) == 5 && ClampCountSec(1000) == kMaxCountSec);
+    CHECK(SightYd(150, 250) == 265);
+    CHECK(SightYd(300, 250) == 300);
+    // A player far above or below still sees the bot: only the flat distance counts, unlike the old check.
+    CHECK(Within(200, 0, 0, 265, true) && Within(200, 0, 0, 265, false));
+    CHECK(Within(200, 0, 200, 265, true) && !Within(200, 0, 200, 265, false));
+    CHECK(Within(0, 0, -700, 265, true) && !Within(0, 0, -700, 265, false));
+    CHECK(!Within(200, 200, 0, 265, true) && !Within(265, 0, 0, 265, true));
 
     // At 0 every check and every count is the old one: walk, stand, pause, small steps, disarm.
     {
@@ -189,6 +193,13 @@ int main()
         bot.stands.End();
         bot.stands.GaveUp(s, bot.ms);
         CHECK(s.gaveUp == 0);
+        // Nor is the drop of a later trip whose moves were all refused.
+        bot.count = 0;
+        CHECK(!bot.Go(12000, 0));
+        bot.stands.GaveUp(s, bot.ms + 30000);
+        CHECK(s.gaveUp == 0);
+        bot.stands.GaveUp(s, bot.ms + 5000);
+        CHECK(s.gaveUp == 1);
     }
 
     // A watched bot gets one step per place and goal; at 0 always.

@@ -337,8 +337,7 @@ bool MoveToTravelTargetAction::TryRescueServiceTrip(TravelTarget* target, std::s
     if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot))
         return false;
     WorldPosition const botPos(bot);
-    float const sightYd = RescueSightYd();
-    if (ai->HasPlayerNearby(botPos, sightYd) || ai->HasPlayerNearby(location, sightYd))
+    if (RescueSeen(botPos) || RescueSeen(location))
         return false;
 
     AiObjectContext* context = ai->GetAiObjectContext();
@@ -350,7 +349,7 @@ bool MoveToTravelTargetAction::TryRescueServiceTrip(TravelTarget* target, std::s
     if (!FindRescueLanding(bot, location, landing))
         return false;
     // The landing can be 30 yd off the checked point.
-    if (ai::TravelStand::CountSec().load(std::memory_order_relaxed) && ai->HasPlayerNearby(landing, sightYd))
+    if (ai::TravelStand::CountSec().load(std::memory_order_relaxed) && RescueSeen(landing))
         return false;
     location = landing;
 
@@ -401,8 +400,7 @@ bool MoveToTravelTargetAction::TryRescueStuckTravel(TravelTarget* target, std::s
         TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid()))
         return false;
     WorldPosition const botPos(bot);
-    float const sightYd = RescueSightYd();
-    bool const watched = ai->HasPlayerNearby(botPos, sightYd) || ai->HasPlayerNearby(location, sightYd);
+    bool const watched = RescueSeen(botPos) || RescueSeen(location);
     if (ai::WatchedRescueMayStep(watched, target->IsForced()))
     {
         // A watched rescue refuses the teleport but the walk is unwatched:
@@ -441,11 +439,11 @@ bool MoveToTravelTargetAction::TryRescueStuckTravel(TravelTarget* target, std::s
             found = true;
             break;
         }
-        if (!found || ai->HasPlayerNearby(landing, sightYd))
+        if (!found || RescueSeen(landing))
             return false;
         landedOn = "node";
     }
-    else if (ai::TravelStand::CountSec().load(std::memory_order_relaxed) && ai->HasPlayerNearby(landing, sightYd))
+    else if (ai::TravelStand::CountSec().load(std::memory_order_relaxed) && RescueSeen(landing))
         return false;
 
     if (!bot->TeleportTo(landing.GetMapId(), landing.getX(), landing.getY(), landing.getZ(), botPos.GetAngleTo(landing)))
@@ -617,10 +615,11 @@ ai::TravelStand::Move MoveToTravelTargetAction::CheckTravelStand(uint32 countSec
     return standWatch.Check(bot->GetPositionX(), bot->GetPositionY(), static_cast<int64_t>(now), countSec);
 }
 
-float MoveToTravelTargetAction::RescueSightYd()
+bool MoveToTravelTargetAction::RescueSeen(WorldPosition const& pos) const
 {
-    return ai::TravelStand::SightYd(ai::TravelStand::CountSec().load(std::memory_order_relaxed), sPlayerbotAIConfig.reactDistance,
-        World::GetMaxVisibleDistanceOnContinents());
+    if (!ai::TravelStand::CountSec().load(std::memory_order_relaxed))
+        return ai->HasPlayerNearby(pos, sPlayerbotAIConfig.reactDistance);
+    return ai::PlayerInFlatSight(bot, pos, ai::TravelStand::SightYd(sPlayerbotAIConfig.reactDistance, World::GetMaxVisibleDistanceOnContinents()));
 }
 
 // Flight plan: decided ONCE per travel target (item 5) in
@@ -838,8 +837,8 @@ bool MoveToTravelTargetAction::TryStepTowardTarget(WorldPosition const& location
         if (context->HasValue("manual time", hopKey) && context->GetValue<time_t>("manual time", hopKey)->Get() > now - 30)
             return false;
         WorldPosition hop = botPos;
-        if (hop.ClosestCorrectPoint(15.0f, 10.0f, bot->GetInstanceId()) && !ai->HasPlayerNearby(botPos, RescueSightYd()) &&
-            (!ai::TravelStand::CountSec().load(std::memory_order_relaxed) || !ai->HasPlayerNearby(hop, RescueSightYd())) &&
+        if (hop.ClosestCorrectPoint(15.0f, 10.0f, bot->GetInstanceId()) && !RescueSeen(botPos) &&
+            (!ai::TravelStand::CountSec().load(std::memory_order_relaxed) || !RescueSeen(hop)) &&
             bot->TeleportTo(hop.GetMapId(), hop.getX(), hop.getY(), hop.getZ(), bot->GetOrientation()))
         {
             context->GetValue<time_t>("manual time", hopKey)->Set(now);

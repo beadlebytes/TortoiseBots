@@ -129,6 +129,7 @@ uint64_t TakeAmmoThrownSkips() { return s_ammoThrownSkips.exchange(0, std::memor
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/PublicWhisperPolicy.h"
 #include "PlayerbotAI.h"
+#include "playerbot/policy/travel/TravelStandPolicy.h"
 #include "BotAreaTriggers.h"
 #include "playerbot/InterruptCastingPolicy.h"
 #include "playerbot/strategy/values/MountValues.h"
@@ -5579,12 +5580,13 @@ std::vector<WorldPosition> NearStayViewers(Player* bot)
 }
 }
 
-bool PlayerbotAI::HasPlayerNearby(WorldPosition pos, float range)
+// flat: leave the height out.
+static bool AnyPlayerWithin(Player* bot, WorldPosition const& pos, float range, bool flat)
 {
-    if (!range)
-        range = pos.getVisibilityDistance();
-
-    float sqRange = range * range;
+    auto const within = [&](WorldPosition const& eye)
+    {
+        return ai::TravelStand::Within(pos.getX() - eye.getX(), pos.getY() - eye.getY(), pos.getZ() - eye.getZ(), range, flat);
+    };
     bool nearPlayer = false;
     // Each test anchor (AiPlayerbot.TestAnchor or TestAnchorList) stands in for a real player at its spot on its
     // continent map.
@@ -5592,7 +5594,7 @@ bool PlayerbotAI::HasPlayerNearby(WorldPosition pos, float range)
     {
         TortoiseBots::TestAnchor::Spot const& anchor = TortoiseBots::TestAnchor::Get(i);
         if (anchor.map == bot->GetMapId() &&
-            pos.sqDistance(WorldPosition(anchor.map, anchor.x, anchor.y, anchor.z)) < sqRange)
+            within(WorldPosition(anchor.map, anchor.x, anchor.y, anchor.z)))
             return true;
     }
     for (ObjectGuid const& guid : RealPlayerGuids())
@@ -5607,7 +5609,7 @@ bool PlayerbotAI::HasPlayerNearby(WorldPosition pos, float range)
             if (player->GetMapId() != bot->GetMapId())
                 continue;
 
-            if (pos.sqDistance(WorldPosition(player)) < sqRange)
+            if (within(WorldPosition(player)))
                 nearPlayer = true;
 
             // if player is far check farsight/cinematic camera
@@ -5615,13 +5617,28 @@ bool PlayerbotAI::HasPlayerNearby(WorldPosition pos, float range)
             WorldObject* viewObj = viewPoint.GetBody();
             if (viewObj && viewObj != player && viewObj->IsInWorld())
             {
-                if (pos.sqDistance(WorldPosition(viewObj)) < sqRange)
+                if (within(WorldPosition(viewObj)))
                     nearPlayer = true;
             }
         }
     }
 
     return nearPlayer;
+}
+
+bool PlayerbotAI::HasPlayerNearby(WorldPosition pos, float range)
+{
+    if (!range)
+        range = pos.getVisibilityDistance();
+    return AnyPlayerWithin(bot, pos, range, false);
+}
+
+namespace ai
+{
+bool PlayerInFlatSight(Player* bot, WorldPosition const& pos, float range)
+{
+    return AnyPlayerWithin(bot, pos, range, true);
+}
 }
 
 bool PlayerbotAI::HasPlayerNearby(float range)

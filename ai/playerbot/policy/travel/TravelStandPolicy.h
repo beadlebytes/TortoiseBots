@@ -23,6 +23,7 @@ namespace TravelStand
 {
     constexpr float kCircleYd = 2.0f;         // a walking bot covers this in about a second
     constexpr std::uint32_t kOldCountSec = 5; // the window at 0
+    constexpr std::uint32_t kMinCountSec = 2; // six of 1 s would drop a trip during a 10 s teleport cast
     constexpr std::uint32_t kMaxCountSec = 60;
 
     // ---- the setting --------------------------------------------------------
@@ -33,12 +34,21 @@ namespace TravelStand
         return sec;
     }
 
-    inline std::uint32_t ClampCountSec(std::uint32_t sec) { return std::min(sec, kMaxCountSec); }
-
-    // How far a player sees a bot vanish or appear: a give-up may teleport only outside of it. At 0 the old distance.
-    inline float SightYd(std::uint32_t countSec, float reactYd, float visibleYd)
+    inline std::uint32_t ClampCountSec(std::uint32_t sec) 
     {
-        return countSec ? std::max(reactYd, visibleYd) : reactYd;
+        return sec ? std::clamp(sec, kMinCountSec, kMaxCountSec) : 0;
+    }
+
+    // Above 0 a give-up teleports only out of every player's sight, the way the core shows a unit to a player: by flat
+    // distance, whatever the height between them. The margin: the grey distance, the size of both, and the 10 yd a player
+    // may move before the core looks again (Visibility.RelocationLowerLimit).
+    constexpr float kSightMarginYd = 15.0f;
+
+    inline float SightYd(float reactYd, float visibleYd) { return std::max(reactYd, visibleYd + kSightMarginYd); }
+
+    inline bool Within(float dx, float dy, float dz, float yd, bool flat)
+    {
+        return dx * dx + dy * dy + (flat ? 0.0f : dz * dz) < yd * yd;
     }
 
     // ---- the watchdog -------------------------------------------------------
@@ -169,7 +179,8 @@ namespace TravelStand
         // The target was dropped, or the bot teleported to it. Only a counted stand gives up.
         void GaveUp(Stats& s, std::uint32_t nowMs)
         {
-            if (!open || !counted)
+            // The last good move long ago: a later trip was refused, this stand was over.
+            if (!open || !counted || nowMs - lastMs > kGapMs)
                 return;
             s.gaveUp.fetch_add(1, std::memory_order_relaxed);
             hasGivenUp = true;
