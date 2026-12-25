@@ -2505,6 +2505,9 @@ void PlayerbotAI::NotePvpKill(Player* victim)
 {
     if (!bot || !victim || bot->InBattleGround() || !sPlayerbotAIConfig.worldPvpSeek)
         return;
+    // A kill ends the meeting for both. The old odds keep their two minutes.
+    if (TortoiseBots::WorldPvpOdds().sameLevel.load() >= 0)
+        TortoiseBots::WorldPvpMeetingEnds(worldPvpGapDecisions_, kWorldPvpGapDecisions, victim->GetGUIDLow());
     if (!HasStrategy("world pvp", BotState::BOT_STATE_COMBAT) &&
         !HasStrategy("world pvp", BotState::BOT_STATE_NON_COMBAT))
         return;
@@ -2522,6 +2525,8 @@ void PlayerbotAI::NotePvpDeath(Player* killer)
 {
     if (!bot || !killer || bot->InBattleGround() || !sPlayerbotAIConfig.worldPvpSeek)
         return;
+    if (TortoiseBots::WorldPvpOdds().sameLevel.load() >= 0)
+        TortoiseBots::WorldPvpMeetingEnds(worldPvpGapDecisions_, kWorldPvpGapDecisions, killer->GetGUIDLow());
 
     worldPvpPursuitGuidLow_ = 0;
     worldPvpPursuitStartMs_ = 0;

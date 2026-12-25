@@ -561,7 +561,7 @@ In a `TravelMoveFailed` row a refused special step has its own name: `special-he
 
 ### PvP roll lines (while `AiPlayerbot.WorldPvpOddsSameLevel` is 0 or more)
 
-`TortoiseBots: pvp roll bot=<name> botLevel=<n> target=<name> targetLevel=<n> real=<0/1> gap=<n> odds=<n> yes=<0/1> why=<own|assist>` is written each time a seeking bot decides whether to attack someone it could attack now, once per meeting.
+`TortoiseBots: pvp roll bot=<name> botLevel=<n> target=<name> targetLevel=<n> real=<0/1> gap=<n> odds=<n> yes=<0/1> why=<own|assist>` is written each time a seeking bot decides whether to attack someone it could attack now, once per meeting. A kill between the two ends the meeting (`WorldPvpKill` and `WorldPvpDeath` rows in `bot_events.csv`), so a new roll can follow it.
 - `real`: 1 when the target is a real player, 0 for a bot.
 - `gap`: the target's level minus the bot's. `odds`: the percent chance used.
 - `why`: `assist` when a friend's fight brought the bot to the target, else `own`.

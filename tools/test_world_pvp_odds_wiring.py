@@ -44,6 +44,15 @@ class WorldPvpOddsWiringTest(unittest.TestCase):
     def test_looking_at_the_target_changes_nothing_on_it(self):
         self.assertNotIn("= target->GetPet()", CHECKS)
 
+    def test_a_kill_ends_the_meeting_on_both_sides(self):
+        ai = read(BOT / "PlayerbotAI.cpp")
+        kill = ai[ai.index("void PlayerbotAI::NotePvpKill("):ai.index("void PlayerbotAI::NotePvpDeath(")]
+        death = ai[ai.index("void PlayerbotAI::NotePvpDeath("):ai.index("bool PlayerbotAI::WorldPvpGapAccepted(")]
+        for part, other in ((kill, "victim"), (death, "killer")):
+            ends = part.index("WorldPvpMeetingEnds(worldPvpGapDecisions_, kWorldPvpGapDecisions, %s->GetGUIDLow())" % other)
+            self.assertLess(part.index("WorldPvpOdds().sameLevel.load() >= 0"), ends)
+        self.assertLess(kill.index("WorldPvpMeetingEnds("), kill.index('HasStrategy("world pvp"'))
+
     def test_only_the_assist_says_assist(self):
         assist = CHECKS[ASSIST_AT:]
         self.assertEqual(assist.count("IsSeekTarget(ai, bot, enemy, true)"), 2)

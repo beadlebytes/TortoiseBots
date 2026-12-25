@@ -454,7 +454,7 @@ Percent chance that a seeking bot attacks a target of its own level.
 
 With `60`, `10` per level and a floor of `5`, the chance is 60 at the same level, 50 one level apart, then 40, 30, and 20 at four; for lower targets 10 at five and 5 from six on. A target 5 or more levels above is never attacked, whatever these settings say.
 
-The bot rolls once per meeting, when it first could attack the target, and keeps the answer (see `AiPlayerbot.WorldPvpOddsKeepMinutes`). A new value counts for the next rolls; answers already given stay. Helping a friend uses the same answer. A bot that the target (or its pet) attacks, or has damaged in the last 10 seconds, fights back without a roll.
+The bot rolls once per meeting, when it first could attack the target, and keeps the answer (see `AiPlayerbot.WorldPvpOddsKeepMinutes`). When one of the two kills the other, the meeting is over: a bot forgets its answer about the other one and rolls anew the next time. A new value counts for the next rolls; answers already given stay. Helping a friend uses the same answer. A bot that the target (or its pet) attacks, or has damaged in the last 10 seconds, fights back without a roll.
 
 `-1` keeps the old odds: 100 percent up to 1 level apart, 75 at 2, 50 at 3, 25 at 4 and for all lower targets, rolled again every 2 minutes. `0` alone still leaves the floor for lower targets.
 

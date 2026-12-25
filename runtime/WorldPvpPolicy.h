@@ -113,6 +113,15 @@ void WorldPvpMeetingSeen(Slot* slots, std::size_t count, std::uint32_t target, s
         slot->lastSeenSec = nowSec;
 }
 
+// One of the two killed the other: the meeting is over, whatever the answer was.
+template <class Slot>
+void WorldPvpMeetingEnds(Slot* slots, std::size_t count, std::uint32_t target)
+{
+    for (std::size_t i = 0; i < count; ++i)
+        if (target && slots[i].targetGuidLow == target)
+            slots[i] = Slot{};
+}
+
 // Stores an answer in the target's own slot, else a free one, else the one not seen for longest. True when that
 // dropped an answer that still held, so its target would be rolled again too early.
 template <class Slot>
@@ -121,7 +130,10 @@ bool WorldPvpStoreAnswer(Slot* slots, std::size_t count, std::uint32_t target, s
 {
     Slot* use = nullptr;
     for (std::size_t i = 0; i < count && !use; ++i)
-        if (slots[i].targetGuidLow == target || slots[i].targetGuidLow == 0)
+        if (slots[i].targetGuidLow == target)
+            use = &slots[i];
+    for (std::size_t i = 0; i < count && !use; ++i) // a kill can free one in front of the target's own
+        if (slots[i].targetGuidLow == 0)
             use = &slots[i];
     bool dropped = false;
     if (!use)

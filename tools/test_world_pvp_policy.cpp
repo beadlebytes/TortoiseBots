@@ -137,6 +137,31 @@ static void TestChase()
     CHECK(!never.accept && !never.rolled && bot.slots[1].targetGuidLow == 0);
 }
 
+static void TestKill()
+{
+    // Yes, kill, peace over: a new roll, and only for the one killed.
+    Bot bot;
+    CHECK(bot.Ask(6, 1000).accept && bot.Ask(7, 1000).accept && bot.Ask(8, 1000).accept);
+    CHECK(!bot.Ask(7, 1050).rolled);
+    WorldPvpMeetingEnds(bot.slots, 16, 7);
+    WorldPvpMeetingSeen(bot.slots, 16, 7, 1055, KEEP); // the corpse in sight brings nothing back
+    bot.next = 99;
+    WorldPvpAnswer const after = bot.Ask(7, 1200);
+    CHECK(after.rolled && !after.accept && !after.dropped);
+    CHECK(!bot.Ask(6, 1200).rolled && !bot.Ask(8, 1200).rolled);
+    // A no ends too.
+    WorldPvpMeetingEnds(bot.slots, 16, 7);
+    bot.next = 0;
+    CHECK(bot.Ask(7, 1300).accept);
+    // A freed slot in front: a target rolled again after 10 minutes keeps its own, so it never stands there twice.
+    WorldPvpMeetingEnds(bot.slots, 16, 6);
+    CHECK(bot.Ask(8, 5000).rolled && bot.slots[0].targetGuidLow == 0 && bot.slots[2].lastSeenSec == 5000);
+    // Nothing stored: nothing happens.
+    WorldPvpMeetingEnds(bot.slots, 16, 99);
+    WorldPvpMeetingEnds(bot.slots, 16, 0);
+    CHECK(!bot.Ask(8, 5001).rolled);
+}
+
 static void TestDrops()
 {
     Bot bot;
@@ -202,6 +227,7 @@ int main()
 
     TestCurve();
     TestMeeting();
+    TestKill();
     TestChase();
     TestDrops();
     TestLine();
