@@ -55,6 +55,7 @@
 #include "Guild/GuildMgr.h"
 #include <iomanip>
 #include <mutex>
+#include <shared_mutex>
 #include "playerbot/MmapGate.h"
 
 using namespace ai;
@@ -409,7 +410,7 @@ inline void LogTravelSearchEmpty(PlayerbotAI* ai, Player* bot, std::string const
 // One leg of the way to a spot of the city routine. leftYd: the whole way from here. false: no way there on foot;
 // why, if asked for, then gets the numbers, and hasPath whether there is a way and only its first leg was refused.
 static bool WalkSpotLeg(Player* bot, WorldPosition const& botPos, WorldPosition const& stand, float& leftYd,
-    std::string* why = nullptr, bool* hasPath = nullptr)
+    std::string* why = nullptr, bool* hasPath = nullptr, float maxYd = 0.0f)
 {
     std::vector<WorldPosition> const path = botPos.GetPathTo(stand, bot);
     if (why)
@@ -424,6 +425,8 @@ static bool WalkSpotLeg(Player* bot, WorldPosition const& botPos, WorldPosition 
     if (hasPath)
         *hasPath = true;
     leftYd = botPos.GetPathLength(path);
+    if (maxYd > 0.0f && leftYd > maxYd)
+        return false;
     size_t end = 1;
     for (float yd = path[0].distance(path[1]); end + 1 < path.size(); ++end)
     {
@@ -466,6 +469,136 @@ static bool FindSpotStand(Player* bot, TortoiseBots::NearStay::Spot const& spot,
             ++refused.guards;
         else
             return true;
+    }
+    return false;
+}
+
+// The walking lines of the travel graph within reach of an idle stand, as x1, y1, x2, y2. false: the graph is locked.
+static bool WalkingLinesNear(WorldPosition const& botPos, std::vector<std::array<float, 4>>& lines)
+{
+    constexpr float kNodeYd = 300.0f; // a line that passes here has a node within this
+    constexpr float kLineYd = 56.0f;  // the farthest stand (50 yd) and the room it keeps (5 yd)
+    T4_SERIAL();
+    std::shared_lock<std::shared_timed_mutex> lock(sTravelNodeMap.m_nMapMtx, std::try_to_lock);
+    if (!lock.owns_lock())
+        return false;
+    for (TravelNode* node : sTravelNodeMap.getNodes())
+    {
+        if (node->getMapId() != botPos.getMapId() || node->getPosition()->sqDistance2d(botPos) > kNodeYd * kNodeYd)
+            continue;
+        for (auto const& link : *node->getLinks())
+        {
+            if (link.second->getPathType() != TravelNodePathType::walk)
+                continue;
+            std::vector<WorldPosition> const path = link.second->getPath();
+            for (size_t i = 1; i < path.size(); ++i)
+                if (TortoiseBots::TownVisit::SegmentYd(botPos.getX(), botPos.getY(), path[i - 1].getX(), path[i - 1].getY(),
+                        path[i].getX(), path[i].getY()) <= kLineYd)
+                    lines.push_back({ path[i - 1].getX(), path[i - 1].getY(), path[i].getX(), path[i].getY() });
+        }
+    }
+    return true;
+}
+
+// An idle stand (LivingIdleStandShare): an open place 20 to 50 yd away, outdoors, off the walking lines, 4 yd free all
+// round and 3 yd from everybody. Four tries. true: the stay holds the spot and the bot walks; SpotStart must follow.
+static bool FindIdleStand(PlayerbotAI* ai, Player* bot, WorldPosition const& botPos,
+    TortoiseBots::NearStay::Mark const& stay, TortoiseBots::NearStay::Spot& spot, float& leftYd,
+    TortoiseBots::NearStay::IdleRefusals& refused)
+{
+    namespace N = TortoiseBots::NearStay;
+    constexpr float kMinYd = 20.0f, kMaxYd = 50.0f, kRoadYd = 5.0f, kFreeYd = 4.0f, kWalkYd = 100.0f;
+    std::vector<std::array<float, 4>> lines;
+    if (!WalkingLinesNear(botPos, lines))
+    {
+        refused.busy = 1;
+        return false;
+    }
+    N::Service& stays = N::Service::Instance();
+    uint32 const guid = bot->GetGUIDLow();
+    AiObjectContext* context = ai->GetAiObjectContext();
+    std::list<ObjectGuid> const players = AI_VALUE(std::list<ObjectGuid>, "nearest friendly players");
+    for (int i = 0; i < 4; ++i)
+    {
+        float const angle = rand_norm_f() * 2.0f * M_PI_F;
+        float const reach = kMinYd + rand_norm_f() * (kMaxYd - kMinYd);
+        WorldPosition stand(botPos.getMapId(), botPos.getX() + std::cos(angle) * reach,
+            botPos.getY() + std::sin(angle) * reach, botPos.getZ());
+        if (!stand.ClosestCorrectPoint(10.0f, 20.0f, bot->GetInstanceId()))
+        {
+            ++refused.snap;
+            continue;
+        }
+        // The point it gives back can lie outside the box it searched.
+        float const x = stand.getX(), y = stand.getY(), sq = stand.sqDistance2d(botPos);
+        if (sq < kMinYd * kMinYd || sq > kMaxYd * kMaxYd || !N::Allowed(stay.centre, stay.radiusYd, stand.getMapId(), x, y))
+        {
+            ++refused.dist;
+            continue;
+        }
+        if (stand.isInWater())
+        {
+            ++refused.water;
+            continue;
+        }
+        TerrainInfo const* terrain = bot->GetTerrain();
+        if (!terrain || !terrain->IsOutdoors(x, y, stand.getZ()))
+        {
+            ++refused.indoors;
+            continue;
+        }
+        if (std::any_of(lines.begin(), lines.end(), [&](std::array<float, 4> const& line)
+            { return TortoiseBots::TownVisit::SegmentYd(x, y, line[0], line[1], line[2], line[3]) < kRoadYd; }))
+        {
+            ++refused.road;
+            continue;
+        }
+        if (std::any_of(players.begin(), players.end(), [&](ObjectGuid const& other)
+            {
+                Unit* const unit = other == bot->GetObjectGuid() ? nullptr : ai->GetUnit(other);
+                return unit && unit->GetDistance2d(x, y) < N::kIdleApartYd;
+            }))
+        {
+            ++refused.crowd;
+            continue;
+        }
+        bool open = true;
+        for (int side = 0; open && side < 8; ++side)
+        {
+            float const way = side * M_PI_F / 4.0f;
+            open = stand.IsInLineOfSight(WorldPosition(stand.getMapId(), x + std::cos(way) * kFreeYd,
+                y + std::sin(way) * kFreeYd, stand.getZ()), 1.0f);
+        }
+        if (!open)
+        {
+            ++refused.tight;
+            continue;
+        }
+        if (stand.IsGuardedHostileTownFor(bot))
+        {
+            ++refused.guards;
+            continue;
+        }
+        spot = N::Spot();
+        spot.id = N::kIdleSpotId;
+        spot.kind = "idle";
+        spot.map = stand.getMapId();
+        spot.x = x;
+        spot.y = y;
+        spot.z = stand.getZ();
+        spot.o = rand_norm_f() * 2.0f * M_PI_F;
+        if (!stays.TakeIdle(guid, spot))
+        {
+            ++refused.crowd;
+            continue;
+        }
+        if (!WalkSpotLeg(bot, botPos, stand, leftYd, nullptr, nullptr, kWalkYd))
+        {
+            stays.SpotFailed(guid, N::kIdleSpotId);
+            ++refused.path;
+            continue;
+        }
+        return true;
     }
     return false;
 }
@@ -553,6 +686,43 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             sPlayerbotAIConfig.logEvent(ai, "NearStayStranded", "result",
                 std::string(path ? "path=1" : "path=0") + " sec=" + std::to_string(sec));
     };
+
+    {
+        namespace TV = TortoiseBots::TownVisit;
+        TV::Service& visits = TV::Service::Instance();
+        TV::Rules const rules = visits.GetRules();
+        if (TV::WantsIdle(rules, TV::TestHalf(guid), inCity, stay.lastSpot == N::kIdleSpotId, rand_norm_f()))
+        {
+            N::Spot stand;
+            N::IdleRefusals refused;
+            if (FindIdleStand(ai, bot, botPos, stay, stand, leftYd, refused))
+            {
+                logHop(true);
+                char what[64];
+                std::snprintf(what, sizeof(what), "idle:%.0f/%.0f/%.1f", stand.x, stand.y, stand.z);
+                TV::Visit visit;
+                visit.target = stand.id;
+                visit.what = what;
+                visit.map = stand.map;
+                visit.x = stand.x;
+                visit.y = stand.y;
+                visit.nearStay = true;
+                visit.held.spotId = stand.id;
+                visit.held.pickMs = nowMs;
+                visit.held.standMs = TV::Draw(rules.idle, rand_norm_f());
+                visit.held.idle = true;
+                // Time for a slow walk; the stand itself is counted from the arrival (SpotUntil).
+                uint32 const untilMs = nowMs + uint32(leftYd / 2.5f * 1000.0f) + visit.held.standMs;
+                TV::Closed const old = visits.OpenSpot(guid, std::move(visit));
+                TV::LogEnd(ai, old, old && old->startMs ? TV::End::Done : TV::End::NoWay, nowMs);
+                stays.SpotStart(guid, stand.x, stand.y, stand.z, leftYd, untilMs);
+                sPlayerbotAIConfig.logEvent(ai, "NearStaySpot", what, std::to_string((int32)leftYd));
+                return true;
+            }
+            // A normal spot instead.
+            sPlayerbotAIConfig.logEvent(ai, "NearStaySpotFailed", "idle:0", "nopoint " + refused.Text());
+        }
+    }
 
     N::Spot spot;
     int tries = 0, noPoint = 0;

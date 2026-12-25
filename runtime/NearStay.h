@@ -217,6 +217,32 @@ public:
         });
         return taken;
     }
+    // An idle stand instead of a spot from the list. false: within 3 yd of where another bot stands or walks to; the bot
+    // then has no spot. SpotStart or SpotFailed must follow a true one, as after TakeSpot.
+    bool TakeIdle(uint32_t guid, Spot const& spot)
+    {
+        bool taken = false;
+        Change(guid, [&](Mark& mark)
+        {
+            mark.spot = Spot();
+            for (auto const& [other, theirs] : m_marks)
+            {
+                if (other == guid || !theirs.spot.id || theirs.spot.map != spot.map)
+                    continue;
+                float const dx = theirs.standX - spot.x, dy = theirs.standY - spot.y;
+                if (dx * dx + dy * dy < kIdleApartYd * kIdleApartYd)
+                    return;
+            }
+            mark.spot = spot;
+            mark.standX = spot.x;
+            mark.standY = spot.y;
+            mark.standZ = spot.z;
+            mark.spotUntilMs = 0;
+            mark.atSpot = false;
+            taken = true;
+        });
+        return taken;
+    }
     // A copy: for SpotMs, right before SpotStart.
     SpotRules Rules() const
     {
@@ -244,7 +270,8 @@ public:
     {
         Change(guid, [spotId](Mark& mark)
         {
-            mark.failedSpots.insert(spotId);
+            if (spotId != kIdleSpotId)
+                mark.failedSpots.insert(spotId);
             mark.spot = Spot();
         });
     }
@@ -254,7 +281,7 @@ public:
     {
         Change(guid, [spotId](Mark& mark)
         {
-            if (mark.keepBusy == 2 || !mark.nopathSpots.insert(spotId).second)
+            if (spotId != kIdleSpotId && (mark.keepBusy == 2 || !mark.nopathSpots.insert(spotId).second))
                 mark.failedSpots.insert(spotId);
             mark.spot = Spot();
         });
@@ -401,6 +428,15 @@ public:
             ++mark.spotsSeen;
         });
         return there;
+    }
+    // The director, when a bot arrives at its idle stand: how long it lasts is counted from there.
+    void SpotUntil(uint32_t guid, uint32_t spotId, uint32_t untilMs)
+    {
+        Change(guid, [&](Mark& mark)
+        {
+            if (mark.spot.id == spotId)
+                mark.spotUntilMs = untilMs;
+        });
     }
     // Takes the mark away and hands it over as it was at that moment.
     bool Take(uint32_t guid, Mark& out)

@@ -1304,15 +1304,21 @@ void ReadTownVisitRules()
     rules.holdMaxMs = static_cast<uint32_t>(holdMax) * 1000;
     rules.objectStandYd = std::clamp(static_cast<float>(std::atof(ReadLivingSetting("LivingObjectStandYd",
         "AiPlayerbot.LivingObjectStandYd", "0").c_str())), 0.0f, TownVisit::kMaxStandYd);
-    char tail[96];
-    std::snprintf(tail, sizeof(tail), "hold=%d holdMaxSec=%d objectStandYd=%.1f", int(rules.hold), holdMax, rules.objectStandYd);
+    rules.idleShare = std::clamp(static_cast<float>(std::atof(ReadLivingSetting("LivingIdleStandShare",
+        "AiPlayerbot.LivingIdleStandShare", "0").c_str())), 0.0f, 1.0f);
+    int const idleMin = seconds("AiPlayerbot.LivingIdleStandMinSec", "15", 0, 600);
+    int const idleMax = std::max(idleMin, seconds("AiPlayerbot.LivingIdleStandMaxSec", "60", 0, 600));
+    rules.idle = TownVisit::ReadRange(idleMin, idleMax);
+    char tail[160];
+    std::snprintf(tail, sizeof(tail), "hold=%d holdMaxSec=%d objectStandYd=%.1f idleShare=%.2f idleSec=%d-%d",
+        int(rules.hold), holdMax, rules.objectStandYd, rules.idleShare, idleMin, idleMax);
     said += tail;
     static std::string s_said; // T4: world-thread
     if (said == s_said)
         return;
     s_said = said;
     TownVisit::Service::Instance().SetRules(rules);
-    TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingVisit*Sec/LivingSpotHold/LivingObjectStandYd: %s (seconds at a town "
+    TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingVisit*Sec/LivingSpotHold/LivingObjectStandYd/LivingIdleStand*: %s (seconds at a town "
         "place, 0-0: as before; even character ids only)", said.c_str());
 }
 
@@ -1360,7 +1366,8 @@ public:
         TV::Seen seen;
         seen.level = bot->GetLevel();
         seen.moving = bot->IsMoving();
-        seen.atPlace = atVisit || atSpot;
+        seen.idle = atSpot && !atVisit && spot->second.held.idle;
+        seen.atPlace = (atVisit || atSpot) && !seen.idle;
         if (seen.moving)
         {
             seen.outdoors = bot->GetTerrain()->IsOutdoors(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
@@ -7052,8 +7059,12 @@ void BotManager::NearStayTick(uint32_t nowMs)
                 bot->GetDistance3dToCenter(mark.standX, mark.standY, mark.standZ) <= NearStay::kSpotNearYd &&
                 stays.AtSpot(guidLow, mark.spot.id))
             {
-                sServerFacade.SetFacingTo(bot, bot->GetAngle(mark.spot.x, mark.spot.y));
-                TownVisit::Service::Instance().Arrive(guidLow, mark.spot.id, nowMs, bot->GetDistance2d(mark.spot.x, mark.spot.y));
+                sServerFacade.SetFacingTo(bot, mark.spot.id == NearStay::kIdleSpotId ? mark.spot.o :
+                    bot->GetAngle(mark.spot.x, mark.spot.y));
+                uint32_t const idleMs = TownVisit::Service::Instance().Arrive(guidLow, mark.spot.id, nowMs,
+                    bot->GetDistance2d(mark.spot.x, mark.spot.y));
+                if (idleMs)
+                    stays.SpotUntil(guidLow, mark.spot.id, nowMs + idleMs);
             }
             if (mark.outside != NearStay::OutsideAct::None && mark.citySec < 0 && ai->IsInCapitalCity())
                 stays.InCity(guidLow, nowMs);
@@ -7074,6 +7085,9 @@ void BotManager::NearStayTick(uint32_t nowMs)
                 NearStay::StepInFacts step;
                 step.keepBusy = mark.keepBusy;
                 step.idleMs = facts.noGoalMs;
+                // An idle stand that is over: the next pick at once, not after 20 s idle.
+                if (mark.spot.id == NearStay::kIdleSpotId && mark.atSpot && !onSpot)
+                    step.idleMs = std::max<uint32_t>(facts.noGoalMs, NearStay::kStepInMs);
                 step.phase = goal.phase;
                 step.cooldown = !std::strcmp(goal.status, "cooldown") || !std::strcmp(goal.status, "expired");
                 step.moving = bot->IsMoving();

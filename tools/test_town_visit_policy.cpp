@@ -81,6 +81,43 @@ int main()
     dx = dy = 0.0f;
     CHECKR(V::StandOff(9.0f, 1.0f, dx, dy) && std::fabs(std::sqrt(dx * dx + dy * dy) - V::kMaxStandYd) < 0.001f);
 
+    // Idle stands: held with the spot hold off, for the time drawn, never past the longest hold.
+    {
+        V::Rules idle;
+        idle.holdMaxMs = 180000;
+        V::Held h;
+        h.spotId = 9;
+        h.pickMs = 1000;
+        h.standMs = 20000;
+        CHECKR(!V::Holds(idle, true, h, 2000)); // a city spot, hold off
+        h.idle = true;
+        CHECKR(V::Holds(idle, true, h, 2000) && !V::Holds(idle, false, h, 2000));
+        h.arrivedMs = 11000;
+        CHECKR(V::Holds(idle, true, h, 30999) && !V::Holds(idle, true, h, 31000));
+        h.standMs = 600000;
+        CHECKR(V::Holds(idle, true, h, 180999) && !V::Holds(idle, true, h, 181000));
+
+        CHECKR(!V::WantsIdle(idle, true, true, false, 0.0f)); // share 0: off, whatever the roll
+        idle.idle = V::ReadRange(15, 60);
+        CHECKR(!V::WantsIdle(idle, true, true, false, 0.0f));
+        idle.idleShare = 0.15f;
+        CHECKR(V::WantsIdle(idle, true, true, false, 0.14f) && !V::WantsIdle(idle, true, true, false, 0.15f));
+        CHECKR(!V::WantsIdle(idle, false, true, false, 0.0f)); // odd ids
+        CHECKR(!V::WantsIdle(idle, true, false, false, 0.0f)); // outside the city
+        CHECKR(!V::WantsIdle(idle, true, true, true, 0.0f));   // two in a row
+        idle.idle = V::ReadRange(0, 0);
+        CHECKR(!V::WantsIdle(idle, true, true, false, 0.0f)); // no time to stand
+
+        CHECKR(std::fabs(V::SegmentYd(5, 3, 0, 0, 10, 0) - 3.0f) < 0.001f);  // beside it
+        CHECKR(std::fabs(V::SegmentYd(13, 4, 0, 0, 10, 0) - 5.0f) < 0.001f); // past the end
+        CHECKR(std::fabs(V::SegmentYd(3, 4, 0, 0, 0, 0) - 5.0f) < 0.001f);   // no length
+        V::Stand one;
+        V::Seen seen{60, false, false, true, true, false};
+        seen.idle = true;
+        one.Add(seen);
+        CHECKR(one.Text().find("bots=1 place=0 idle=1 elsewhere=0 moving=0 standPct=100") == 0);
+    }
+
     // The minute line: standing splits by place, moving by indoors, mount and level; a rider to a spot is no walker.
     CHECKR(V::LevelGroup(17) == 0 && V::LevelGroup(18) == 1 && V::LevelGroup(39) == 1 && V::LevelGroup(40) == 2);
     V::Stand stand;
@@ -91,7 +128,7 @@ int main()
     stand.Add({39, true, false, true, false, false});
     stand.Add({60, true, false, true, true, true});
     stand.Add({60, true, true, false, false, true}); // indoors
-    CHECKR(stand.Text() == "bots=6 place=1 elsewhere=1 moving=4 standPct=33 outdoors foot/ride/footToSpot lvl1-17=1/0/1 "
+    CHECKR(stand.Text() == "bots=6 place=1 idle=0 elsewhere=1 moving=4 standPct=33 outdoors foot/ride/footToSpot lvl1-17=1/0/1 "
         "lvl18-39=1/0/0 lvl40+=0/1/0");
     CHECKR(!std::strcmp(V::EndName(V::End::Away), "away") && !std::strcmp(V::EndName(V::End::NoWay), "noway"));
 

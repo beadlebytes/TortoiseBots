@@ -146,6 +146,10 @@ struct Spot
     uint32_t map = 0;
     float x = 0.0f, y = 0.0f, z = 0.0f, o = 0.0f;
 };
+// An idle stand (LivingIdleStandShare): not from the list. x, y, z: the stand itself, o: where the bot looks.
+constexpr uint32_t kIdleSpotId = 0xFFFFFFFF;
+constexpr float kIdleApartYd = 3.0f; // from every other bot's stand
+
 inline std::vector<Spot> SpotsNear(std::vector<Spot> const& all, Centre const& centre, float radiusYd)
 {
     std::vector<Spot> found;
@@ -307,6 +311,20 @@ struct PointRefusals
     {
         char buf[96];
         std::snprintf(buf, sizeof(buf), "snap=%u water=%u dist=%u sight=%u guards=%u", snap, water, dist, sight, guards);
+        return buf;
+    }
+};
+// Why no idle stand was found: each of the tries counts once, for the first check that refused it. busy=1: the travel
+// graph was locked and nothing was tried.
+struct IdleRefusals
+{
+    uint32_t snap = 0, dist = 0, water = 0, indoors = 0, road = 0, crowd = 0, tight = 0, guards = 0, path = 0, busy = 0;
+    std::string Text() const
+    {
+        char buf[192];
+        std::snprintf(buf, sizeof(buf),
+            "snap=%u dist=%u water=%u indoors=%u road=%u crowd=%u tight=%u guards=%u path=%u busy=%u",
+            snap, dist, water, indoors, road, crowd, tight, guards, path, busy);
         return buf;
     }
 };

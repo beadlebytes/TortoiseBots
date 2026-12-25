@@ -455,6 +455,40 @@ int main()
     got.nopathSpots.clear();
     stays.Set(23, got);
     CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 1, "the place it left is free");
+    // Idle stands: 3 yd from the others, and never remembered as a spot that does not work.
+    {
+        stays.SpotStart(23, 50.0f, 50.0f, 0.0f, 10.0f, 5000);
+        N::Spot idle;
+        idle.id = N::kIdleSpotId;
+        idle.map = spot.map;
+        idle.x = 52.0f;
+        idle.y = 50.0f;
+        CHECKF(!stays.TakeIdle(22, idle) && stays.Find(22, got) && !got.spot.id, "too near to another's stand");
+        idle.x = 53.5f;
+        CHECKF(stays.TakeIdle(22, idle) && stays.Find(22, got) && got.spot.id == N::kIdleSpotId && got.standX == 53.5f,
+            "far enough");
+        stays.SpotFailed(22, N::kIdleSpotId);
+        CHECKF(stays.Find(22, got) && !got.spot.id && !got.failedSpots.count(N::kIdleSpotId), "failed: not remembered");
+        for (int i = 0; i < 2; ++i)
+        {
+            CHECKF(stays.TakeIdle(22, idle), "free again");
+            stays.SpotNoPath(22, N::kIdleSpotId);
+        }
+        CHECKF(stays.Find(22, got) && !got.failedSpots.count(N::kIdleSpotId) && !got.nopathSpots.count(N::kIdleSpotId),
+            "no path: not remembered");
+        CHECKF(stays.TakeIdle(22, idle), "taken");
+        stays.SpotStart(22, idle.x, idle.y, idle.z, 40.0f, 9000);
+        CHECKF(stays.Find(22, got) && got.lastSpot == N::kIdleSpotId && got.spotUntilMs == 9000, "the last one was idle");
+        stays.SpotUntil(22, 1, 7000);
+        CHECKF(stays.Find(22, got) && got.spotUntilMs == 9000, "not this spot");
+        stays.SpotUntil(22, N::kIdleSpotId, 7000);
+        CHECKF(stays.Find(22, got) && got.spotUntilMs == 7000, "counted from the arrival");
+        CHECKF(stays.TakeSpot(22, 0, spot) && spot.id != N::kIdleSpotId, "a spot from the list again");
+        N::IdleRefusals refused;
+        refused.road = 3;
+        refused.path = 1;
+        CHECKF(refused.Text() == "snap=0 dist=0 water=0 indoors=0 road=3 crowd=0 tight=0 guards=0 path=1 busy=0", "why");
+    }
     stays.NoteGoal(21, 0, 100.0f, 200.0f);
     CHECKF(stays.Find(21, got) && got.spot.id == 0, "a goal gives the spot back");
     for (uint32_t guid = 20; guid < 24; ++guid)

@@ -37,7 +37,7 @@ struct Visit
 {
     uint64_t target = 0;      // the rpg target's guid; the spot id for a city spot
     Place place = Place::Other;
-    std::string what;         // kind:entry
+    std::string what;         // kind:entry; idle:x/y/z for an idle stand
     uint32_t map = 0;
     float x = 0.0f, y = 0.0f; // the target's middle
     uint32_t startMs = 0;     // the first pause there; for a city spot the arrival, 0 while the bot walks
@@ -64,7 +64,7 @@ public:
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         m_rules = rules;
-        m_hold.store(rules.hold, std::memory_order_relaxed);
+        m_hold.store(rules.hold || rules.idleShare > 0.0f, std::memory_order_relaxed);
     }
     Rules GetRules() const
     {
@@ -109,14 +109,16 @@ public:
         std::lock_guard<std::mutex> lock(m_mutex);
         return Put(m_spots, guid, std::move(spot));
     }
-    void Arrive(uint32_t guid, uint32_t spotId, uint32_t nowMs, float yd)
+    // Gives back how long an idle stand lasts from now on; 0: this is none, or it was there already.
+    uint32_t Arrive(uint32_t guid, uint32_t spotId, uint32_t nowMs, float yd)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto const it = m_spots.find(guid);
         if (it == m_spots.end() || it->second.held.spotId != spotId || it->second.startMs)
-            return;
+            return 0;
         it->second.startMs = it->second.held.arrivedMs = nowMs ? nowMs : 1;
         it->second.yd = yd;
+        return it->second.held.idle ? it->second.held.standMs : 0;
     }
     Closed CloseSpot(uint32_t guid) { return MayHave(guid) ? Remove(m_spots, guid) : std::nullopt; }
 

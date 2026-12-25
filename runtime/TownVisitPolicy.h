@@ -64,8 +64,10 @@ struct Rules
 {
     Range stay[kPlaces];
     bool hold = false;         // LivingSpotHold
-    uint32_t holdMaxMs = 0;    // LivingSpotHoldMaxSec, only read with hold on
+    uint32_t holdMaxMs = 0;    // LivingSpotHoldMaxSec, read with hold on and for idle stands
     float objectStandYd = 0.0f; // LivingObjectStandYd
+    float idleShare = 0.0f;     // LivingIdleStandShare
+    Range idle;                 // LivingIdleStandMinSec/MaxSec
     Range const& Of(Place place) const { return stay[static_cast<size_t>(place)]; }
 };
 inline bool TestHalf(uint32_t guidLow) { return guidLow % 2 == 0; }
@@ -113,13 +115,28 @@ struct Held
     uint32_t pickMs = 0;    // when it picked the spot
     uint32_t arrivedMs = 0; // 0: still walking
     uint32_t standMs = 0;   // drawn at the pick, from the range of the spot's kind
+    bool idle = false;      // an idle stand: held with LivingSpotHold off too
 };
 // Differences, not sums: the clock wraps.
 inline bool Holds(Rules const& rules, bool testHalf, Held const& h, uint32_t nowMs)
 {
-    if (!rules.hold || !testHalf || !h.spotId || nowMs - h.pickMs >= rules.holdMaxMs)
+    if ((!rules.hold && !h.idle) || !testHalf || !h.spotId || nowMs - h.pickMs >= rules.holdMaxMs)
         return false;
     return !h.arrivedMs || nowMs - h.arrivedMs < h.standMs;
+}
+
+// The next pick of the city routine is an idle stand instead of a spot; never twice in a row. roll: 0 to 1.
+inline bool WantsIdle(Rules const& rules, bool testHalf, bool inCity, bool lastWasIdle, float roll)
+{
+    return rules.idleShare > 0.0f && rules.idle.On() && testHalf && inCity && !lastWasIdle && roll < rules.idleShare;
+}
+// From the point p to the line between a and b, in yards on the map.
+inline float SegmentYd(float px, float py, float ax, float ay, float bx, float by)
+{
+    float const dx = bx - ax, dy = by - ay, sq = dx * dx + dy * dy;
+    float const t = sq > 0.0f ? std::clamp(((px - ax) * dx + (py - ay) * dy) / sq, 0.0f, 1.0f) : 0.0f;
+    float const ex = px - ax - t * dx, ey = py - ay - t * dy;
+    return std::sqrt(ex * ex + ey * ey);
 }
 
 // LivingObjectStandYd: a stand nearer to the object's middle than this moves out on the same line. dx, dy: the stand as seen
@@ -153,17 +170,18 @@ struct Seen // one bot in one sample: near a player, alive, not fighting, not gr
     bool outdoors = false; // these three are only read for a moving bot
     bool mounted = false;
     bool toSpot = false;   // walking to a city spot
+    bool idle = false;     // on a planned idle stand, so not at a place
 };
 struct Stand
 {
-    uint32_t bots = 0, place = 0, elsewhere = 0, moving = 0;
+    uint32_t bots = 0, place = 0, idle = 0, elsewhere = 0, moving = 0;
     uint32_t foot[kLevelGroups] = {}, ride[kLevelGroups] = {}, footToSpot[kLevelGroups] = {}; // moving, outdoors
     void Add(Seen const& s)
     {
         ++bots;
         if (!s.moving)
         {
-            ++(s.atPlace ? place : elsewhere);
+            ++(s.atPlace ? place : s.idle ? idle : elsewhere);
             return;
         }
         ++moving;
@@ -177,9 +195,9 @@ struct Stand
     std::string Text() const
     {
         static char const* const groups[kLevelGroups] = {"lvl1-17", "lvl18-39", "lvl40+"};
-        std::string text = "bots=" + std::to_string(bots) + " place=" + std::to_string(place) + " elsewhere=" +
+        std::string text = "bots=" + std::to_string(bots) + " place=" + std::to_string(place) + " idle=" + std::to_string(idle) + " elsewhere=" +
             std::to_string(elsewhere) + " moving=" + std::to_string(moving) + " standPct=" +
-            (bots ? std::to_string((place + elsewhere) * 100 / bots) : std::string("-1")) + " outdoors foot/ride/footToSpot";
+            (bots ? std::to_string((place + idle + elsewhere) * 100 / bots) : std::string("-1")) + " outdoors foot/ride/footToSpot";
         for (size_t i = 0; i < kLevelGroups; ++i)
             text += std::string(" ") + groups[i] + "=" + std::to_string(foot[i]) + "/" + std::to_string(ride[i]) + "/" +
                 std::to_string(footToSpot[i]);
