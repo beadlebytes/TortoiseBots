@@ -177,6 +177,53 @@ int main()
         CHECKR(town.empty && town.wide.empty() && town.nearer.size() == 1 && Ask(town, p) == E::Via::Nearer);
     }
 
+    // An extra point that is wide counts too, but only while nothing is paused: a wake that cannot take it would come back.
+    {
+        Place p;
+        p.Add(MakeNode(700, 0, 0, 1), 800);
+        E::Town const town = p.Look(conf, 0, kTripMs, true); // no sight check: no nearer list that holds it as well
+        CHECKR(town.empty && town.wide.size() == 1 && town.nearer.empty());
+        CHECKR(Ask(town, p) == E::Via::Wide && Ask(town, p, true) == E::Via::None);
+        CHECKR(E::TryWideExtra(town, p.nodes, ZoneOne, {}, false) && !E::TryWideExtra(town, p.nodes, ZoneOne, {}, true));
+        CHECKR(p.Look(conf, 0).wide.empty());
+        p.Add(MakeNode(710, 0), 810); // a travel node there does not pause
+        CHECKR(Ask(p.Look(conf, 0, kTripMs, true), p, true) == E::Via::Wide);
+    }
+
+    // The wake asks its own search first. It says "normal" exactly when Look does.
+    {
+        struct { float x, z; uint8_t extra; bool normal; } const cases[] = {
+            {300, 0, 0, true}, {200, 0, 0, true}, {300, 0, 1, false}, {199, 0, 0, false}, {300, 61, 0, false}, {700, 0, 0, false}};
+        for (auto const& c : cases)
+            for (float const sightYd : {0.0f, kSight})
+                for (bool const extras : {false, true})
+                {
+                    Place p;
+                    p.Add(MakeNode(100, 0), 120); // in view, but the wake's search holds it
+                    p.Add(MakeNode(c.x, 0, c.z, c.extra), 350);
+                    std::vector<F::Spot> const spots = F::HiddenSpots(p.nodes, {0}, {F::Viewer{0, 0, 0}}, 0, 0, 0,
+                        sightYd > 0 ? sightYd : kHidden, 0, kHeight, extras);
+                    CHECKR(E::HasNormal(spots, p.nodes, kHidden) == c.normal);
+                    CHECKR(p.Look(conf, sightYd, kTripMs, extras).empty == !c.normal);
+                }
+    }
+
+    // One answer per side and level, however many bots are parked, and one gryphon a pass.
+    {
+        E::Answers answers;
+        int asked = 0;
+        auto const none = [&]() { ++asked; return E::Via::None; };
+        for (int bot = 0; bot < 500; ++bot)
+            CHECKR(answers.For(false, 10 + bot % 5, none) == E::Via::None);
+        CHECKR(asked == 5);
+        CHECKR(answers.For(true, 10, [&]() { ++asked; return E::Via::Wide; }) == E::Via::Wide && asked == 6);
+        CHECKR(answers.For(true, 10, none) == E::Via::Wide && asked == 6);
+        auto const air = [&]() { ++asked; return E::Via::Air; };
+        CHECKR(answers.For(false, 20, air) == E::Via::Air && answers.For(false, 20, air) == E::Via::None);
+        CHECKR(answers.For(false, 21, air) == E::Via::None && answers.For(true, 20, air) == E::Via::None && asked == 9);
+        CHECKR(answers.For(true, 10, none) == E::Via::Wide);
+    }
+
     // Air only: asked once, after everything else.
     {
         Place const p;

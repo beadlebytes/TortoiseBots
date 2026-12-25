@@ -82,6 +82,14 @@ struct Town
     std::vector<FarPark::Spot> nearer; // LivingNearSightYd from every viewer: only good if nobody sees them
 };
 
+// Does the wake's own search hold a normal spot? It may look nearer (LivingNearSightYd) and at the extra points, neither of
+// which makes a town normal. Yes is the same answer as !Look().empty, without a second search.
+inline bool HasNormal(std::vector<FarPark::Spot> const& spots, std::vector<FarPark::Node> const& nodes, float hiddenYd)
+{
+    return std::any_of(spots.begin(), spots.end(),
+        [&](FarPark::Spot const& s) { return !nodes[s.node].extra && s.viewerYd >= hiddenYd; });
+}
+
 // sightYd: LivingNearSightYd, 0 = the wake does not look, so there are no nearer spots.
 inline Town Look(std::vector<FarPark::Node> const& nodes, std::vector<uint32_t> const& goals,
     std::vector<FarPark::Viewer> const& viewers, uint32_t map, float x, float y, float z, float hiddenYd, float sightYd,
@@ -118,13 +126,20 @@ bool Fits(std::vector<FarPark::Spot> const& spots, std::vector<FarPark::Node> co
     });
 }
 
-// May a nearer spot be tried for this bot? The planner and the wake both ask. paused: Pauses::Paused. Only a wake that got a
-// yes here and still found no spot starts a pause: a pause must not renew itself, nor start over a bot nothing suits.
+// May a nearer spot be tried for this bot? The planner and the wake both ask. paused: Pauses::Paused.
 template <typename ZoneOk>
 bool TryNearer(Town const& town, std::vector<FarPark::Node> const& nodes, ZoneOk const& zoneOk, FarPark::Lander const& who,
     bool paused)
 {
     return town.empty && !paused && Fits(town.nearer, nodes, zoneOk, who);
+}
+
+// A wide spot that is an extra point can be taken or out of LivingSpotPickYd at the wake, so it pauses like a nearer one.
+template <typename ZoneOk>
+bool TryWideExtra(Town const& town, std::vector<FarPark::Node> const& nodes, ZoneOk const& zoneOk, FarPark::Lander const& who,
+    bool paused)
+{
+    return town.empty && !paused && Fits(town.wide, nodes, zoneOk, who);
 }
 
 // The planner's answer for one bot. airOk is asked last.
@@ -134,15 +149,41 @@ Via ViaFor(Town const& town, std::vector<FarPark::Node> const& nodes, ZoneOk con
 {
     if (!town.empty)
         return Via::Normal;
-    if (FarPark::PickSpot(town.wide, nodes, zoneOk, 0, who))
+    if (FarPark::PickSpot(town.wide, nodes, zoneOk, 0, who) || TryWideExtra(town, nodes, zoneOk, who, paused))
         return Via::Wide;
     if (TryNearer(town, nodes, zoneOk, who, paused))
         return Via::Nearer;
     return airOk() ? Via::Air : Via::None;
 }
 
+// The planner's answers for one town in one pass. Bots of the same side and level get the same one, so each is worked out
+// once however many are parked. One gryphon a pass: after it, Air is None.
+class Answers
+{
+public:
+    // ask: ViaFor, with an airOk that does not look at gryphons planned before.
+    template <typename Ask>
+    Via For(bool horde, uint32_t level, Ask&& ask)
+    {
+        auto it = m_via.find({horde, level});
+        if (it == m_via.end())
+            it = m_via.emplace(std::make_pair(horde, level), ask()).first;
+        if (it->second != Via::Air)
+            return it->second;
+        bool const first = !m_airPlanned;
+        m_airPlanned = true;
+        return first ? Via::Air : Via::None;
+    }
+
+private:
+    std::map<std::pair<bool, uint32_t>, Via> m_via;
+    bool m_airPlanned = false;
+};
+
 // A wake that found every nearer spot in view or taken would find the same a second later. The player's nearer spots pause
-// for that faction until the time is up or the player has moved; wide spots and gryphons go on.
+// for that faction until the time is up or the player has moved; wide spots and gryphons go on. Only a wake that got a yes
+// from TryNearer or TryWideExtra and still found no spot starts a pause: it must not renew itself, nor start over a bot
+// nothing suits.
 class Pauses
 {
 public:

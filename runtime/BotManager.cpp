@@ -1101,6 +1101,7 @@ void DirectorBuildStep()
     d.nodes.clear();
     BuildAirHubs(d.airHubs);
     LogEmptyTowns(WorldTimer::getMSTime());
+    d.buildMaxStepUs = std::max(d.buildMaxStepUs, TortoiseBots::HostPerf::NowUs() - stepStartUs); // the last step in full
     TB_LOG_BASIC("TortoiseBots: director adjacency zones=%u links=%u crossings=%u nodes=%u steps=%u maxStepUs=%llu",
         static_cast<uint32_t>(d.adjacency.size()), TortoiseBots::Director::PairCount(d.adjacency), crossings,
         static_cast<uint32_t>(nodes.size()), d.buildSteps, static_cast<unsigned long long>(d.buildMaxStepUs));
@@ -6767,15 +6768,13 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     std::optional<FarPark::SightCheck> sight; // LivingNearSightYd: nearer spots too, if nobody can see them
     if (map && nearConf.sightYd > 0.0f && nearConf.sightYd < hiddenYd)
         sight.emplace(LandingSight(*map, viewers, hiddenYd, nowMs));
+    std::vector<FarPark::Spot> const spots = FarPark::HiddenSpots(d.flashNodes, goals, viewers, p.map, p.x, p.y,
+        sight ? nearConf.sightYd : hiddenYd, p.z, nearConf.maxHeightYd, nearConf.spots.on);
     // LivingEmptyTown: asks as the planner did. A town with a normal spot goes on as without the switch.
     EmptyTown::Town town;
-    if (nearConf.empty.on)
+    if (nearConf.empty.on && !EmptyTown::HasNormal(spots, d.flashNodes, hiddenYd))
         town = EmptyTown::Look(d.flashNodes, goals, viewers, p.map, p.x, p.y, p.z, hiddenYd, sight ? nearConf.sightYd : 0.0f,
             nearConf.maxHeightYd, nearConf.empty, nearConf.tripMs, nearConf.spots.on);
-    std::vector<FarPark::Spot> spots;
-    if (!town.empty)
-        spots = FarPark::HiddenSpots(d.flashNodes, goals, viewers, p.map, p.x, p.y,
-            sight ? nearConf.sightYd : hiddenYd, p.z, nearConf.maxHeightYd, nearConf.spots.on);
     uint64_t const sightStartUs = TortoiseBots::HostPerf::NowUs();
     auto const zoneOk = [&](uint32_t zone) { return FlashSpotZoneOk(zone, level, horde, p.zone); };
     FarPark::Lander const who{level, horde, nearConf.dangerLevels};
@@ -6794,8 +6793,8 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     EmptyTown::Via via = EmptyTown::Via::Normal;
     FarPark::Spot const* spot = nullptr;
     // The planner may have meant a gryphon, so the pause and the bot are asked again here.
-    bool const tryNearer = EmptyTown::TryNearer(town, d.flashNodes, zoneOk, who,
-        d.emptyPauses.Paused(playerGuid, horde, p.map, p.x, p.y, nowMs, nearConf.empty.retryMs));
+    bool const paused = d.emptyPauses.Paused(playerGuid, horde, p.map, p.x, p.y, nowMs, nearConf.empty.retryMs);
+    bool const tryNearer = EmptyTown::TryNearer(town, d.flashNodes, zoneOk, who, paused);
     if (!town.empty)
         spot = pickFrom(spots);
     else if (!town.wide.empty() && (spot = pickFrom(town.wide)) != nullptr) // LivingHiddenYd off: no sight check needed
@@ -6811,7 +6810,7 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
         ++d.flash.noSpot;
         if (anchor >= 0)
             ++d.anchorTally[anchor].viaNone;
-        if (tryNearer)
+        if (tryNearer || EmptyTown::TryWideExtra(town, d.flashNodes, zoneOk, who, paused))
             d.emptyPauses.Fail(playerGuid, horde, p.map, p.x, p.y, nowMs);
         return false;
     }
@@ -8919,7 +8918,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         EmptyTown::Town town;
                         bool refused[2] = {false, false}; // counted already: Alliance, Horde
                         int route[2] = {-1, -1};          // a gryphon route out of view: -1 not asked
-                        bool airPlanned = false;
+                        EmptyTown::Answers answers;       // one a side and level; LivingAirPct and the gap still decide on Air
                     };
                     std::map<size_t, EmptyAsk> emptyOf;
                     auto const emptySpotFor = [&](size_t playerIndex, FarPark::Donor const& donor) -> int
@@ -8943,7 +8942,7 @@ void BotManager::UpdateBots(uint32_t diff)
                             d.emptyPauses.Paused(p.guid, donor.horde, p.map, p.x, p.y, turnNowMs, nearConf.empty.retryMs);
                         auto const airOk = [&]()
                         {
-                            if (!nearConf.air.on || ask.airPlanned)
+                            if (!nearConf.air.on)
                                 return false;
                             AirArrive::Hub* const hub =
                                 AirArrive::HubNear(d.airHubs, nearConf.air, donor.horde, p.map, p.x, p.y);
@@ -8954,10 +8953,11 @@ void BotManager::UpdateBots(uint32_t diff)
                                     turnNowMs, 0).route ? 1 : 0;
                             return ask.route[side] == 1;
                         };
-                        EmptyTown::Via const via = EmptyTown::ViaFor(ask.town, d.flashNodes, zoneOk,
-                            {donor.level, donor.horde, nearConf.dangerLevels}, paused, airOk);
-                        if (via == EmptyTown::Via::Air)
-                            ask.airPlanned = true; // one a pass: LivingAirPct and the gap still decide
+                        EmptyTown::Via const via = ask.answers.For(donor.horde, donor.level, [&]()
+                        {
+                            return EmptyTown::ViaFor(ask.town, d.flashNodes, zoneOk,
+                                {donor.level, donor.horde, nearConf.dangerLevels}, paused, airOk);
+                        });
                         if (via != EmptyTown::Via::None)
                             return 1;
                         if (paused || ask.refused[side])
