@@ -515,6 +515,17 @@ A turn in which the bot tried to jump ends with `jump <n> (<ms>, slowest <kind> 
 
 `TortoiseBots: flee searches (<s> s, FleeStepCap <0|1>): moved <n>, no spot <n>, <n> turns stopped by the cap in <n> searches (then moved <n>, no spot <n>), headings skipped <n>, <n> ms in all, longest turn <n> ms` is written about every five minutes while bots without a real player search for a place to flee to. A search that the cap stopped counts once, as `moved` or `no spot`, when it ends; one that never ends (the attacker died, or 10 s went by) is only in the stopped searches. `moved` / (`moved` + `no spot`) is how often a search got the bot away. The times leave out the run to a group member.
 
+### Jump searches line (no setting)
+
+`TortoiseBots: jump searches (<s> s, JumpSearchSpots <n>): tries <n>, short walk <n>, no spot <n> (stopped by the limit <n>), walking faster <n>, went <n>, move refused <n>, jump tests <n>, <n> ms in all, longest <n> ms` is written every five minutes, also when no bot searched. A try is one search for a place to jump from towards a target, a master or a battleground spot; a player's jump command and a target out of sight distance or on another map are not counted. `tries` is the sum of the five ends:
+- `short walk`: not searched, a walk of 20 yd or less leads there. Always 0 with `JumpSearchSpots` 0.
+- `no spot`: nowhere to jump from. `stopped by the limit` are those in which the random spots, the random points or the path tests ran out; with `JumpSearchSpots` 0 that is the old limit of 99 spots or 499 points.
+- `walking faster`: a spot was found, but the jump would not save enough.
+- `went`: the bot walked to the spot or jumped.
+- `move refused`: the jump was worth it, but the walk or the jump did not start.
+
+The times are the walk check and the search, without the move after it. After a `.reload config` the next line covers both values of the setting.
+
 ### Director donor line (no setting)
 
 With `LivingWorld = 1` the director's minute line is followed by one line for each player and zone that wanted more bots nearby:

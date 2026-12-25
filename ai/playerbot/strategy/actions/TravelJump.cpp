@@ -5,6 +5,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/JumpPolicy.h"
 #include "Config/Config.h"
+#include "../../../../runtime/policy/movement/JumpSearchPolicy.h"
 #include "Movement/MotionMaster.h"
 #include "Movement/spline/MoveSplineInit.h"
 #include "Movement/spline/MoveSpline.h"
@@ -402,6 +403,18 @@ void ai::TravelJumpReloadConfig()
             value = kDefaults[i];
         TJ::ApplyKey(TJ::Cfg(), kSuffixes[i], value);
     }
+}
+
+void ai::JumpSearchReloadConfig()
+{
+    std::string const key = "AiPlayerbot.JumpSearchSpots";
+    std::string value;
+    for (auto const& e : sPlayerbotAIConfig.FindConfigEntries("JumpSearchSpots"))
+        if (e.first == key)
+            value = e.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(key.c_str(), "0");
+    JumpSearchPolicy::Spots().store(JumpSearchPolicy::ParseSpots(value), std::memory_order_relaxed);
 }
 
 void TravelJumpNoteRepath(PlayerbotAI* ai)

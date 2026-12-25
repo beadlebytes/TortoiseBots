@@ -50,6 +50,7 @@
 #include "../ai/playerbot/PlayerbotAIConfig.h"
 #include "../ai/playerbot/BotActionLog.h"
 #include "../ai/playerbot/strategy/actions/TravelJump.h"
+#include "../runtime/policy/movement/JumpSearchPolicy.h"
 #include "Config/Config.h"
 #include "ObjectMgr.h"
 #include "World.h"
@@ -121,7 +122,7 @@ BotHostAdapter::BotHostAdapter()
 static std::atomic<bool> s_dungeonRunKeysDue{false};
 // The same for the dashboard's live stream keys: read on the world thread.
 static std::atomic<bool> s_realtimeKeysDue{false};
-// R7 travel jumps (AiPlayerbot.TravelJump*): read on the first tick and on `.reload config`.
+// R7 travel jumps (AiPlayerbot.TravelJump*) and JumpSearchSpots: read on the first tick and on `.reload config`.
 static std::atomic<bool> s_travelJumpKeysDue{true};
 // Bot turn caps (AiPlayerbot.BotPerfSlowMs, the turn deadline keys and Cadence*): read on the first tick and on `.reload config`.
 static std::atomic<bool> s_turnCapKeysDue{true};
@@ -331,7 +332,10 @@ void BotHostAdapter::OnUpdate(uint32 diff)
         ObservabilityEmitter::Instance().ReloadRealtimeKeys();
     // R7 travel jumps: the keys, live; and the "TRAVELJUMP bursts" minute line while on.
     if (s_travelJumpKeysDue.exchange(false))
+    {
         ai::TravelJumpReloadConfig();
+        ai::JumpSearchReloadConfig();
+    }
     if (s_turnCapKeysDue.exchange(false))
     {
         ReloadTurnCapKeys();
@@ -373,6 +377,23 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             s_travelJumpLineMs = nowMs ? nowMs : 1;
             std::string const line = ai::TravelJumpPolicy::TakeLine(ai::TravelJumpPolicy::Counters());
             TB_LOG_BASIC("%s", line.c_str());
+        }
+    }
+    // The "jump searches" line every five minutes, whatever JumpSearchSpots says and also without a search.
+    if (sPlayerbotAIConfig.enabled)
+    {
+        static uint32 s_jumpSearchLineMs = 0;
+        uint32 const nowMs = WorldTimer::getMSTime();
+        uint32 const sinceMs = s_jumpSearchLineMs ? WorldTimer::getMSTimeDiff(s_jumpSearchLineMs, nowMs) : 0;
+        if (!s_jumpSearchLineMs || sinceMs >= 300000)
+        {
+            if (s_jumpSearchLineMs)
+            {
+                namespace JS = ai::JumpSearchPolicy;
+                std::string const line = JS::TakeLine(JS::Counters(), sinceMs / 1000, JS::Spots().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
+            }
+            s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }
     }
 

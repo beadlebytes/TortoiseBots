@@ -5017,6 +5017,13 @@ AiPlayerbot.ForceRebuffOnReadyCheck = 0
 AiPlayerbot.JumpFollow = 1
 # Use jump if can not find a proper path to enemy, if possible
 AiPlayerbot.JumpChase = 1
+# How many spots a bot tries per turn when it looks for a place to jump from
+# (JumpFollow, JumpChase, battlegrounds); fewer = shorter turns, more = finds a
+# jump sooner. Above 0 it also does not look when a walk of 20 yd or less leads
+# to the target. 0 = the old search, up to 99 spots. At most 99. A player's jump
+# command keeps the old search. Live on `.reload config`.
+# Line every five minutes: "jump searches ...".
+#AiPlayerbot.JumpSearchSpots = 0
 
 # Allow knockbacks work on bots
 AiPlayerbot.UseKnockback = 1

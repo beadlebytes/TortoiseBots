@@ -73,6 +73,9 @@ namespace ai
 
     // Re-reads AiPlayerbot.TravelJump* (startup and `.reload config`).
     void TravelJumpReloadConfig();
+
+    // The same for AiPlayerbot.JumpSearchSpots (runtime/policy/movement/JumpSearchPolicy.h).
+    void JumpSearchReloadConfig();
 }
 
 // Counters fed from MovementActions.cpp (cheap no-ops while the switch is off).

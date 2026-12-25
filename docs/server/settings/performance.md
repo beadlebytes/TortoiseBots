@@ -39,6 +39,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.ThinkThreads`](#aiplayerbotthinkthreads) | `0` | Worker threads for bot think work off the world tick (travel destination searches first). |
 | [`AiPlayerbot.TravelRouteCheckNodesOnly`](#aiplayerbottravelroutechecknodesonly) | `0` | The travel pick's route-safety check plans only the node route, without navmesh walks. |
 | [`AiPlayerbot.FleeStepCap`](#aiplayerbotfleestepcap) | `0` | A bot's flee search stops after 8 ms of a turn and goes on in the next one. |
+| [`AiPlayerbot.JumpSearchSpots`](#aiplayerbotjumpsearchspots) | `0` | How many spots a bot tries per turn when it looks for a place to jump from. |
 | [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick builds its rpg trigger list once per pick, not once per candidate. |
 | [`AiPlayerbot.CheapLookups`](#aiplayerbotcheaplookups) | `0` | Three lookups that grow with the crowd give the same answers with less work. |
 | [`AiPlayerbot.RpgTargetsSkipPlayers`](#aiplayerbotrpgtargetsskipplayers) | `0` | A travel target without an entry no longer makes every nearby player an rpg target. |
@@ -417,6 +418,27 @@ With `1`:
 One walk check or one move is never cut short, so a turn can still take 8 ms plus one of each. A bot led by a real player, and a flee from a real player, use another search that this setting does not touch.
 
 The `flee searches` line and the flee part of the slow turn line (see [Logging](logging.md)) are written with either value.
+
+</details>
+
+### `AiPlayerbot.JumpSearchSpots`
+Limits how many spots a bot tries in one turn when it looks for a place to jump from. Read from `aiplayerbot.conf`.
+**Default:** `0` (the old search) · **Values:** `0` to `99` · **Restart:** not needed, `.reload config`
+
+<details>
+<summary>How it works in detail</summary>
+
+A bot that chases a target, follows its master or heads for a battleground spot may look for a place to jump from (`JumpChase`, `JumpFollow`). It tests jumps from where it stands, then from up to 99 random spots around it, then along the walk path. Each jump test looks in about nine directions, and a search that found nothing took 50 to 61 ms of one turn.
+
+Above `0`:
+- The bot asks for the walk to the target first. If there is one of 20 yd or less it does not search, because such a jump is refused after the search anyway.
+- It tries at most this many random spots, and asks for at most five times as many random points to find them.
+- Along the walk path it makes at most this many jump tests.
+- The tests from where it stands stay. The bot looks again a few seconds later, at other random spots.
+
+A player's jump command (`tome`) keeps the old search. Fewer spots make shorter turns, more find a jump sooner.
+
+The `jump searches` line (see [Logging](logging.md)) is written with either value.
 
 </details>
 
