@@ -220,6 +220,8 @@ public:
     // Snapshot of every live module-owned bot for legacy holder adapters and
     // diagnostics. Ownership remains entirely inside BotManager.
     std::vector<Player*> GetAllBots() const;
+    // The pool bots on paper (IsFarParked). They are not in the world. World thread.
+    std::vector<Player*> GetFarParkedBots() const;
     uint32_t GetBotCount() const { return static_cast<uint32_t>(m_bots.size()); }
     // Diagnostics: AI updates so far and ms since the last one (0, 0 when unknown).
     void GetAiVisitInfo(uint32_t guidLow, uint32_t& visits, uint32_t& ageMs) const;

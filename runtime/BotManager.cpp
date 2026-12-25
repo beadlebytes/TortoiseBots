@@ -20,6 +20,7 @@
 #include "PassingBuffsService.h"
 #include "TownDuelService.h"
 #include "OpenGroupService.h"
+#include "EventHelpService.h"
 #include "PlayerbotAIAdapter.h"
 #include "PlayerbotAIStorage.h"
 #include "RandomBotAccountRegistry.h"
@@ -6278,6 +6279,21 @@ std::vector<::Player*> BotManager::GetAllBots() const
     return result;
 }
 
+std::vector<::Player*> BotManager::GetFarParkedBots() const
+{
+    std::vector<::Player*> result;
+    result.reserve(m_farParked.size());
+    for (auto const& parked : m_farParked)
+    {
+        auto const it = m_bots.find(parked.first);
+        ::Player* const bot = it != m_bots.end() && it->second.record.lifecycle == BotLifecycle::InWorld ?
+            sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
+        if (bot && !bot->IsInWorld())
+            result.push_back(bot);
+    }
+    return result;
+}
+
 bool BotManager::IsLiveHeadlessBot(BotEntry const& entry, ::Player* player) const
 {
     if (!player || entry.record.lifecycle != BotLifecycle::InWorld || !player->IsInWorld())
@@ -10697,6 +10713,7 @@ void BotManager::OnWorldUpdate(uint32_t diff)
     { HP::Scope timer(HP::PassingBuffs); TortoiseBots::PassingBuffsService::Instance().Update(diff); }
     { HP::Scope timer(HP::TownDuels); TortoiseBots::TownDuelService::Instance().Update(diff); }
     { HP::Scope timer(HP::OpenGroups); TortoiseBots::OpenGroupService::Instance().Update(diff); }
+    { HP::Scope timer(HP::EventHelp); TortoiseBots::EventHelpService::Instance().Update(diff); }
     std::optional<HP::Scope> botsLoopTimer(std::in_place, HP::BotsLoop);
     // Core owns Headless session lifecycle (queue, LoginPlayer dispatch, reclaim).
     // Module only tracks BotRecord and polls adapter state. No pending promotion.

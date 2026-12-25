@@ -1,0 +1,310 @@
+#pragma once
+// Pool bots that help at a timed event (AiPlayerbot.EventHelpers): the settings' limits, who is picked for which role, how
+// many, what counts as there, and the texts of the log lines. Pure: no core includes (test:
+// tools/test_event_help_policy.cpp). The service: EventHelpService.h. The event's side of it is the help request in the
+// core's WorldEventShared.h; Request holds the part of it that the rules need.
+
+#include "OpenGroupPolicy.h"
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace TortoiseBots
+{
+namespace EventHelp
+{
+
+using OpenGroup::Role;
+using OpenGroup::SameSide;
+using OpenGroup::Side;
+using OpenGroup::SideName;
+
+constexpr uint32_t kPickMs = 5000;          // between two looks for helpers while some are missing
+constexpr uint32_t kMaxCrew = 5;            // a party
+constexpr int64_t kWorthSeconds = 3 * 60;   // with less time left nobody sets out any more
+constexpr float kThereYards = 60.0f;        // of the gather point or the place: there (the request's own rule)
+constexpr float kWalkYardsPerSecond = 4.0f; // straight line, on foot, with bends and a fight on the way
+constexpr int64_t kMinWalkSeconds = 75;     // a bot this near is taken, however soon the event starts
+constexpr int64_t kMaxWalkSeconds = 10 * 60;
+
+struct Settings
+{
+    bool on = false;
+    uint32_t max = 10;
+    uint32_t landMinYards = 100;
+    uint32_t landMaxYards = 300;
+};
+
+// get(name): the setting's text, empty when it is not set.
+template <class Get>
+Settings ReadSettings(Get const& get)
+{
+    Settings s;
+    s.on = TownDuel::ReadNumber(get("AiPlayerbot.EventHelpers"), 0, 0, 1) != 0;
+    s.max = TownDuel::ReadNumber(get("AiPlayerbot.EventHelpersMax"), s.max, 0, 50);
+    s.landMinYards = TownDuel::ReadNumber(get("AiPlayerbot.EventHelperLandMinYards"), s.landMinYards, 0, 1000);
+    s.landMaxYards = TownDuel::ReadNumber(get("AiPlayerbot.EventHelperLandMaxYards"), s.landMaxYards, 50, 2000);
+    s.landMaxYards = std::max(s.landMaxYards, s.landMinYards);
+    return s;
+}
+
+inline std::string SettingsText(Settings const& s)
+{
+    return "AiPlayerbot.EventHelpers: " + std::to_string(s.on ? 1 : 0) + " (max=" + std::to_string(s.max) + " landMinYards=" +
+        std::to_string(s.landMinYards) + " landMaxYards=" + std::to_string(s.landMaxYards) + ")";
+}
+
+struct Point
+{
+    float x = 0.0f, y = 0.0f, z = 0.0f;
+};
+
+struct Request
+{
+    std::string name;     // module:row, for the log
+    uint32_t number = 0;  // a new one for each turn of the event
+    uint32_t map = 0, zone = 0;
+    Point place, gather;
+    Side side = Side::None;
+    uint32_t levelFrom = 0, levelTo = 0;
+    uint32_t wanted = 0, atLeast = 0;
+    int64_t start = 0, end = 0;
+    bool running = false; // the fight may begin
+    bool playerNear = false;
+    std::vector<uint64_t> enemies;
+};
+
+inline bool IsOpen(Request const& r, int64_t now) { return r.number && r.side != Side::None && r.end > now; }
+
+// ---- who can be picked ----------------------------------------------------
+
+// Why a pool bot of the right side and level is not picked. The first that holds.
+enum class Skip : uint8_t { None, Gone, Elsewhere, Far, Grouped, Owned, Fighting, Trip, NoTravel, Errand, Count };
+inline char const* SkipName(Skip skip)
+{
+    static char const* const names[] = { "free", "gone", "elsewhere", "far", "grouped", "busy", "fighting", "trip", "noTravel",
+        "errand" };
+    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Skip::Count), "a name for every Skip");
+    return skip < Skip::Count ? names[static_cast<size_t>(skip)] : "?";
+}
+struct Facts
+{
+    bool parked = false;
+    bool present = false; // alive; awake: in the open world, not between maps, on a flight or a boat. Parked: still on paper
+    bool inZone = false;  // awake ones only
+    float yards = 0.0f;   // awake ones only: to the gather point
+    bool grouped = false;
+    bool owned = false;   // hired, claimed, held by a run, in a queue, on a downtime errand
+    bool fighting = false;
+    bool trip = false;    // a forced trip, a guild order, or a search for the next trip is running
+    bool travels = false; // has the strategy to walk to a place
+    bool errand = false;  // full bags or broken gear
+};
+
+// How far an awake bot may have to walk. Until the start there is so much time; once it runs, only the near ones help.
+inline float WalkLimitYards(Request const& r, int64_t now)
+{
+    int64_t const seconds = std::min(kMaxWalkSeconds, std::max(kMinWalkSeconds, r.running ? 0 : r.start - now));
+    return static_cast<float>(seconds) * kWalkYardsPerSecond;
+}
+
+inline Skip SkipOf(Facts const& f, float limitYards)
+{
+    if (!f.present)
+        return Skip::Gone;
+    if (!f.parked && !f.inZone)
+        return Skip::Elsewhere;
+    if (!f.parked && f.yards > limitYards)
+        return Skip::Far;
+    if (f.grouped)
+        return Skip::Grouped;
+    if (f.owned)
+        return Skip::Owned;
+    if (f.fighting)
+        return Skip::Fighting;
+    if (f.trip)
+        return Skip::Trip;
+    if (!f.travels)
+        return Skip::NoTravel;
+    return f.errand ? Skip::Errand : Skip::None;
+}
+
+inline bool Fits(Request const& r, Side side, uint32_t level)
+{
+    return SameSide(r.side, side) && level >= r.levelFrom && level <= r.levelTo;
+}
+
+// ---- how many -------------------------------------------------------------
+
+struct Have
+{
+    uint32_t count = 0;
+    bool tank = false, heal = false;
+};
+
+// Why nobody new is picked for a request that is short of helpers. Full: AiPlayerbot.EventHelpersMax.
+enum class Refuse : uint8_t { None, Late, Busy, Full, TooFew, Count };
+inline char const* RefuseName(Refuse why)
+{
+    static char const* const names[] = { "-", "late", "busy", "full", "tooFew" };
+    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Refuse::Count), "a name for every Refuse");
+    return why < Refuse::Count ? names[static_cast<size_t>(why)] : "?";
+}
+
+inline uint32_t Wanted(Request const& r) { return std::min(r.wanted, kMaxCrew); }
+
+// used: helpers on the whole server.
+inline uint32_t Missing(Request const& r, uint32_t have, uint32_t used, Settings const& s)
+{
+    uint32_t const wanted = Wanted(r);
+    return std::min(wanted > have ? wanted - have : 0, s.max > used ? s.max - used : 0);
+}
+
+// Asked before the bots are looked at. have < Wanted(r).
+inline Refuse RefuseOf(Request const& r, uint32_t have, uint32_t used, int64_t now, uint32_t averageTickMs, Settings const& s)
+{
+    if (r.end - now < kWorthSeconds)
+        return Refuse::Late;
+    if (averageTickMs > OpenGroup::kMaxAverageTickMs)
+        return Refuse::Busy;
+    uint32_t const missing = Missing(r, have, used, s);
+    if (!missing)
+        return Refuse::Full;
+    return have + missing < r.atLeast ? Refuse::TooFew : Refuse::None; // too few for the event: nobody walks there in vain
+}
+
+// ---- who --------------------------------------------------------------------
+
+struct Candidate
+{
+    uint32_t guid = 0;
+    Side side = Side::None;
+    uint32_t level = 0;
+    bool tank = false, heal = false; // can do it with its talents and gear (the dungeon finder's role check)
+    bool parked = false;
+    float order = 0.0f; // awake: yards to walk; parked: any number, the lowest first
+};
+struct Picked
+{
+    size_t at = 0; // place in the candidates
+    Role role = Role::Damage;
+};
+
+// Up to count helpers: one who can tank and one who can heal if the group has none yet, the rest damage, a bot that can
+// only do damage before one that could do more. In each role awake ones first, then the nearest. A role nobody can fill
+// goes to a damage dealer. Side and level are checked here for every one of them.
+inline std::vector<Picked> Pick(std::vector<Candidate> const& all, Request const& r, Have const& have, uint32_t count)
+{
+    std::vector<size_t> own;
+    for (size_t i = 0; i < all.size(); ++i)
+        if (Fits(r, all[i].side, all[i].level))
+            own.push_back(i);
+    std::stable_sort(own.begin(), own.end(), [&all](size_t l, size_t m)
+    {
+        if (all[l].parked != all[m].parked)
+            return !all[l].parked;
+        return all[l].order < all[m].order;
+    });
+    std::vector<Picked> picked;
+    auto const take = [&](Role role, auto const& can)
+    {
+        if (picked.size() >= count)
+            return false;
+        auto const it = std::find_if(own.begin(), own.end(), [&](size_t i) { return can(all[i]); });
+        if (it == own.end())
+            return false;
+        picked.push_back({ *it, role });
+        own.erase(it);
+        return true;
+    };
+    if (!have.tank)
+        take(Role::Tank, [](Candidate const& c) { return c.tank; });
+    if (!have.heal)
+        take(Role::Heal, [](Candidate const& c) { return c.heal; });
+    while (take(Role::Damage, [](Candidate const& c) { return !c.tank && !c.heal; }))
+        ;
+    while (take(Role::Damage, [](Candidate const&) { return true; }))
+        ;
+    if (have.count + picked.size() < r.atLeast)
+        picked.clear();
+    return picked;
+}
+
+inline bool IsThere(bool alive, float yardsToGather, float yardsToPlace)
+{
+    return alive && std::min(yardsToGather, yardsToPlace) <= kThereYards;
+}
+
+// ---- the end --------------------------------------------------------------
+
+enum class End : uint8_t { None, SwitchedOff, Over, TimeUp, Count };
+inline char const* EndName(End end)
+{
+    static char const* const names[] = { "-", "off", "over", "timeUp" };
+    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(End::Count), "a name for every End");
+    return end < End::Count ? names[static_cast<size_t>(end)] : "?";
+}
+// open: the request still stands under the crew's own number (null: it does not).
+inline End EndOf(bool on, Request const* open, int64_t now)
+{
+    if (!on)
+        return End::SwitchedOff;
+    if (!open)
+        return End::Over;
+    return open->end <= now ? End::TimeUp : End::None;
+}
+
+// Why one helper is not counted on any more.
+enum class Lost : uint8_t { None, Offline, Taken, Count };
+inline char const* LostName(Lost lost)
+{
+    static char const* const names[] = { "-", "offline", "taken" };
+    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Lost::Count), "a name for every Lost");
+    return lost < Lost::Count ? names[static_cast<size_t>(lost)] : "?";
+}
+struct HelperFacts
+{
+    bool parked = false; // still waits on paper
+    bool found = false;  // in the world, with its AI
+    uint32_t goneMs = 0; // not found for so long
+    bool ours = false;   // parked: still parked. Awake: still holds our claim, and nobody else has one
+};
+inline Lost LostOf(HelperFacts const& f)
+{
+    if (f.parked)
+        return f.ours ? Lost::None : Lost::Taken;
+    if (!f.found)
+        return f.goneMs >= OpenGroup::kGoneMs ? Lost::Offline : Lost::None; // between two maps
+    return f.ours ? Lost::None : Lost::Taken;
+}
+
+// ---- the log ----------------------------------------------------------------
+
+inline char const* RoleName(Role role) { return role == Role::Tank ? "tank" : role == Role::Heal ? "heal" : "damage"; }
+
+inline std::string RequestText(Request const& r)
+{
+    return "event=" + r.name + " number=" + std::to_string(r.number) + " side=" + SideName(r.side) + " levels=" +
+        std::to_string(r.levelFrom) + "-" + std::to_string(r.levelTo) + " wanted=" + std::to_string(r.wanted) + " atLeast=" +
+        std::to_string(r.atLeast);
+}
+
+// One look for helpers: skipped counts the pool bots of the right side and level by the first reason they were not picked.
+struct LookCount
+{
+    uint32_t skipped[static_cast<size_t>(Skip::Count)] = {}; // free: could be picked
+    uint32_t canTank = 0, canHeal = 0;                       // of the free ones
+};
+inline std::string LookText(LookCount const& look)
+{
+    std::string text;
+    for (size_t i = 0; i < static_cast<size_t>(Skip::Count); ++i)
+        text += std::string(i ? " " : "") + SkipName(static_cast<Skip>(i)) + "=" + std::to_string(look.skipped[i]);
+    return text + " canTank=" + std::to_string(look.canTank) + " canHeal=" + std::to_string(look.canHeal);
+}
+
+} // namespace EventHelp
+} // namespace TortoiseBots

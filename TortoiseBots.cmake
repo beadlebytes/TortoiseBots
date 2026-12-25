@@ -247,6 +247,7 @@ if(TORTOISE_MODULE_CMAKE_PHASE STREQUAL "DISCOVERY")
     "${TORTOISEBOTS_ROOT}/runtime/PassingBuffsService.cpp"
     "${TORTOISEBOTS_ROOT}/runtime/TownDuelService.cpp"
     "${TORTOISEBOTS_ROOT}/runtime/OpenGroupService.cpp"
+    "${TORTOISEBOTS_ROOT}/runtime/EventHelpService.cpp"
     "${TORTOISEBOTS_ROOT}/runtime/LftBotFillService.cpp"
     "${TORTOISEBOTS_ROOT}/runtime/BotLfgService.cpp"
     "${TORTOISEBOTS_ROOT}/runtime/BotGearService.cpp"
