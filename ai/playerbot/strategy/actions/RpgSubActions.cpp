@@ -156,7 +156,6 @@ static uint32 TownVisitPause(PlayerbotAI* ai, Player* bot, GuidPosition target, 
     uint32 const guid = bot->GetGUIDLow();
     char const* const band = ai->CadenceBandName();
     TV::Who who;
-    who.testHalf = TV::TestHalf(guid);
     who.alone = true;
     who.nearStay = TortoiseBots::NearStay::Service::Instance().Has(guid);
     who.nearBand = band && !std::strcmp(band, "near");
@@ -188,10 +187,11 @@ static uint32 TownVisitPause(PlayerbotAI* ai, Player* bot, GuidPosition target, 
     visit.nearStay = who.nearStay;
     uint32 const nowMs = WorldTimer::getMSTime();
     TV::Rules const rules = visits.GetRules();
+    who.uses = TV::Uses(rules, guid);
     uint32 const pause = TV::PauseMs(rules, who, visit.place, true, today, rand_norm_f());
     visit.startMs = nowMs ? nowMs : 1;
     visit.longMs = pause > today ? pause : 0;
-    if (TV::StepsOut(rules.objectStandYd, who.testHalf, target.IsGameObject(), visit.yd))
+    if (TV::StepsOut(rules.objectStandYd, who.uses, target.IsGameObject(), visit.yd))
     {
         visit.fromYd = visit.yd;
         visit.stepMaxMs = pause;

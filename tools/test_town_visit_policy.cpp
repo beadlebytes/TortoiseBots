@@ -39,6 +39,11 @@ int main()
     CHECKR(V::Applies({true, true, true, false}) && V::Applies({true, true, false, true}));
     CHECKR(!V::Applies({false, true, true, true}) && !V::Applies({true, false, true, true}) && !V::Applies({true, true, false, false}));
     CHECKR(V::TestHalf(4) && !V::TestHalf(5));
+    // Every bot gets the settings, unless only the test half is asked for.
+    V::Rules halves;
+    CHECKR(V::Uses(halves, 4) && V::Uses(halves, 5));
+    halves.halfOnly = true;
+    CHECKR(V::Uses(halves, 4) && !V::Uses(halves, 5));
 
     // Places: one that offers several, and the city spots' own names.
     V::Offers inn;
@@ -81,7 +86,7 @@ int main()
     dx = dy = 0.0f;
     CHECKR(V::StandOff(9.0f, 1.0f, dx, dy) && std::fabs(std::sqrt(dx * dx + dy * dy) - V::kMaxStandYd) < 0.001f);
 
-    // The step at the start of a visit: only from too near, only at objects, only even ids, never with the setting at 0.
+    // The step at the start of a visit: only from too near, only at objects, only for a bot that gets the settings, never at 0.
     CHECKR(V::StepsOut(2.0f, true, true, 0.0f) && V::StepsOut(2.0f, true, true, 1.7f) && !V::StepsOut(2.0f, true, true, 1.8f));
     CHECKR(!V::StepsOut(0.0f, true, true, 0.0f) && !V::StepsOut(2.0f, false, true, 0.0f) && !V::StepsOut(2.0f, true, false, 0.0f));
     CHECKR(V::StepsOut(9.0f, true, true, 3.7f) && !V::StepsOut(9.0f, true, true, 3.8f));

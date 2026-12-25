@@ -1275,7 +1275,8 @@ bool IsCapitalZone(uint32_t zone)
 }
 
 // Town visits (runtime/TownVisitPolicy.h): how long a bot near a player stays at a town place, and where it stands at a
-// mailbox. Even character ids get the settings, odd ones never. Read with the near stay's settings, about every 10 s.
+// mailbox. For every bot, or only the even character ids (LivingVisitHalfOnly). Read with the near stay's settings, about
+// every 10 s.
 void ReadTownVisitRules()
 {
     static char const* const keys[TownVisit::kPlaces][2] = { // in the order of TownVisit::Place
@@ -1312,9 +1313,10 @@ void ReadTownVisitRules()
     int const idleMin = seconds("AiPlayerbot.LivingIdleStandMinSec", "15", 0, 600);
     int const idleMax = std::max(idleMin, seconds("AiPlayerbot.LivingIdleStandMaxSec", "60", 0, 600));
     rules.idle = TownVisit::ReadRange(idleMin, idleMax);
+    rules.halfOnly = seconds("AiPlayerbot.LivingVisitHalfOnly", "0", 0, 1) == 1;
     char tail[160];
-    std::snprintf(tail, sizeof(tail), "hold=%d holdMaxSec=%d objectStandYd=%.1f idleShare=%.2f idleSec=%d-%d",
-        int(rules.hold), holdMax, rules.objectStandYd, rules.idleShare, idleMin, idleMax);
+    std::snprintf(tail, sizeof(tail), "hold=%d holdMaxSec=%d objectStandYd=%.1f idleShare=%.2f idleSec=%d-%d halfOnly=%d",
+        int(rules.hold), holdMax, rules.objectStandYd, rules.idleShare, idleMin, idleMax, int(rules.halfOnly));
     said += tail;
     static std::string s_said; // T4: world-thread
     if (said == s_said)
@@ -1322,7 +1324,7 @@ void ReadTownVisitRules()
     s_said = said;
     TownVisit::Service::Instance().SetRules(rules);
     TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingVisit*Sec/LivingSpotHold/LivingObjectStandYd/LivingIdleStand*: %s (seconds at a town "
-        "place, 0-0: as before; even character ids only)", said.c_str());
+        "place, 0-0: as before; halfOnly=1: even character ids only)", said.c_str());
 }
 
 ai::TravelTarget* DirectorTravelTarget(PlayerbotAI* ai);

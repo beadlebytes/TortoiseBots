@@ -696,7 +696,7 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
         namespace TV = TortoiseBots::TownVisit;
         TV::Service& visits = TV::Service::Instance();
         TV::Rules const rules = visits.GetRules();
-        if (TV::WantsIdle(rules, TV::TestHalf(guid), inCity, stay.lastSpot == N::kIdleSpotId, rand_norm_f()))
+        if (TV::WantsIdle(rules, TV::Uses(rules, guid), inCity, stay.lastSpot == N::kIdleSpotId, rand_norm_f()))
         {
             N::Spot stand;
             N::IdleRefusals refused;
@@ -796,7 +796,7 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             visit.held.spotId = spot.id;
             visit.held.pickMs = nowMs;
             TV::Range const range = rules.Of(visit.place);
-            if (rules.hold && TV::TestHalf(guid) && range.On())
+            if (rules.hold && TV::Uses(rules, guid) && range.On())
             {
                 visit.held.standMs = TV::Draw(range, rand_norm_f());
                 spotMs = std::max<uint32>(spotMs, uint32(leftYd / 7.0f * 1000.0f) + visit.held.standMs);

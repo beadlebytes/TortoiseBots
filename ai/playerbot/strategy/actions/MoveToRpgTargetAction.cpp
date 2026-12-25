@@ -183,11 +183,12 @@ bool MoveToRpgTargetAction::Execute(Event& event)
     float dy = sin(angle) * INTERACTION_DISTANCE * distance;
     if (guidP.IsGameObject())
     {
-        // Not inside the mailbox (AiPlayerbot.LivingObjectStandYd, even ids), and where it aimed goes on the visit's line.
+        // Not inside the mailbox (AiPlayerbot.LivingObjectStandYd), and where it aimed goes on the visit's line.
         namespace TV = TortoiseBots::TownVisit;
         TV::Service& visits = TV::Service::Instance();
-        if (TV::TestHalf(bot->GetGUIDLow()))
-            TV::StandOff(visits.GetRules().objectStandYd, angle, dx, dy);
+        TV::Rules const rules = visits.GetRules();
+        if (TV::Uses(rules, bot->GetGUIDLow()))
+            TV::StandOff(rules.objectStandYd, angle, dx, dy);
         TV::Aim aim;
         aim.target = guidP.GetRawValue();
         aim.yd = std::sqrt(dx * dx + dy * dy);

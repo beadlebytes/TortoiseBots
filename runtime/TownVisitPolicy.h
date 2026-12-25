@@ -3,7 +3,8 @@
 
 // Town visits: how long a bot stays at a bank, an auction house, a mailbox or another place, and how long it keeps the city
 // spot it walks to. Pure rules, no game types (tools/test_town_visit_policy.cpp); the store is runtime/TownVisit.h.
-// Every setting at 0 is the old behaviour. Bots with an even id get the settings, odd ids stay as they were (the A/B halves).
+// Every setting at 0 is the old behaviour. Every bot gets the settings; with LivingVisitHalfOnly only the even ids do, and odd
+// ids stay as they were (the A/B halves).
 
 #include <algorithm>
 #include <cmath>
@@ -68,16 +69,19 @@ struct Rules
     float objectStandYd = 0.0f; // LivingObjectStandYd
     float idleShare = 0.0f;     // LivingIdleStandShare
     Range idle;                 // LivingIdleStandMinSec/MaxSec
+    bool halfOnly = false;      // LivingVisitHalfOnly
     Range const& Of(Place place) const { return stay[static_cast<size_t>(place)]; }
 };
 inline bool TestHalf(uint32_t guidLow) { return guidLow % 2 == 0; }
+// Does this bot get the settings above? `uses` below is this answer.
+inline bool Uses(Rules const& rules, uint32_t guidLow) { return !rules.halfOnly || TestHalf(guidLow); }
 
 // Who gets a longer first pause: a free bot alone, on a near stay or in the near band of a player (a test anchor is one).
 struct Who
 {
-    bool testHalf = false, alone = false, nearStay = false, nearBand = false;
+    bool uses = false, alone = false, nearStay = false, nearBand = false;
 };
-inline bool Applies(Who const& w) { return w.testHalf && w.alone && (w.nearStay || w.nearBand); }
+inline bool Applies(Who const& w) { return w.uses && w.alone && (w.nearStay || w.nearBand); }
 
 // The pause for one step at a target. first: the bot's first pause there. todayMs: what the old rule gives (2 s, or 10 s
 // with real business), which a visit never cuts short.
@@ -118,17 +122,17 @@ struct Held
     bool idle = false;      // an idle stand: held with LivingSpotHold off too
 };
 // Differences, not sums: the clock wraps.
-inline bool Holds(Rules const& rules, bool testHalf, Held const& h, uint32_t nowMs)
+inline bool Holds(Rules const& rules, bool uses, Held const& h, uint32_t nowMs)
 {
-    if ((!rules.hold && !h.idle) || !testHalf || !h.spotId || nowMs - h.pickMs >= rules.holdMaxMs)
+    if ((!rules.hold && !h.idle) || !uses || !h.spotId || nowMs - h.pickMs >= rules.holdMaxMs)
         return false;
     return !h.arrivedMs || nowMs - h.arrivedMs < h.standMs;
 }
 
 // The next pick of the city routine is an idle stand instead of a spot; never twice in a row. roll: 0 to 1.
-inline bool WantsIdle(Rules const& rules, bool testHalf, bool inCity, bool lastWasIdle, float roll)
+inline bool WantsIdle(Rules const& rules, bool uses, bool inCity, bool lastWasIdle, float roll)
 {
-    return rules.idleShare > 0.0f && rules.idle.On() && testHalf && inCity && !lastWasIdle && roll < rules.idleShare;
+    return rules.idleShare > 0.0f && rules.idle.On() && uses && inCity && !lastWasIdle && roll < rules.idleShare;
 }
 // From the point p to the line between a and b, in yards on the map.
 inline float SegmentYd(float px, float py, float ax, float ay, float bx, float by)
@@ -162,9 +166,9 @@ inline bool StandOff(float standYd, float angle, float& dx, float& dy)
 // The same setting on the first pause at an object, however the bot got there: it walks out of the middle first. A bot
 // less than kStepSlackYd short of the distance stays, so nobody takes a step of a few inches.
 constexpr float kStepSlackYd = 0.25f;
-inline bool StepsOut(float standYd, bool testHalf, bool object, float yd)
+inline bool StepsOut(float standYd, bool uses, bool object, float yd)
 {
-    return testHalf && object && yd < std::min(standYd, kMaxStandYd) - kStepSlackYd;
+    return uses && object && yd < std::min(standYd, kMaxStandYd) - kStepSlackYd;
 }
 // Where a point near the wanted one may end up once it is put on the ground.
 inline bool StepFits(float standYd, float yd)

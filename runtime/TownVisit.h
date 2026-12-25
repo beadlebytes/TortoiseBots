@@ -149,11 +149,11 @@ public:
     // LivingSpotHold: no leisure trip now. arrived: it stands at its spot already.
     bool Holding(uint32_t guid, uint32_t nowMs, bool* arrived = nullptr) const
     {
-        if (!m_hold.load(std::memory_order_relaxed) || !TestHalf(guid) || !MayHave(guid))
+        if (!m_hold.load(std::memory_order_relaxed) || !MayHave(guid))
             return false;
         std::lock_guard<std::mutex> lock(m_mutex);
         auto const it = m_spots.find(guid);
-        if (it == m_spots.end() || !Holds(m_rules, true, it->second.held, nowMs))
+        if (it == m_spots.end() || !Holds(m_rules, Uses(m_rules, guid), it->second.held, nowMs))
             return false;
         if (arrived)
             *arrived = it->second.held.arrivedMs != 0;
