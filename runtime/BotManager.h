@@ -222,6 +222,9 @@ public:
     std::vector<Player*> GetAllBots() const;
     // The pool bots on paper (IsFarParked). They are not in the world. World thread.
     std::vector<Player*> GetFarParkedBots() const;
+    // Brings one of them into the world for an event (EventHelpService): minYd to maxYd from the point, out of every
+    // player's sight, with a walk to it. False: it stays on paper. The caller claims it at once and gives it its trip.
+    bool LandFarParkedAround(uint32_t guidLow, uint32_t map, float x, float y, float z, float minYd, float maxYd, uint32_t nowMs);
     uint32_t GetBotCount() const { return static_cast<uint32_t>(m_bots.size()); }
     // Diagnostics: AI updates so far and ms since the last one (0, 0 when unknown).
     void GetAiVisitInfo(uint32_t guidLow, uint32_t& visits, uint32_t& ageMs) const;

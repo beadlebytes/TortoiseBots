@@ -79,7 +79,7 @@ struct Notes
     std::vector<Note> seen;
 };
 Notes s_notes; // T4: own mutex
-std::atomic<uint32_t> s_realPairs{0}; // counted from before the join until after the parting
+std::atomic<uint32_t> s_holds{0}; // CountOpenGroup: a pair from before the join until after the parting, an event helper
 
 void Watch(uint32_t a, uint32_t b, bool on)
 {
@@ -345,8 +345,13 @@ Facts FactsOf(::Player* bot, ::PlayerbotAI* ai, uint32_t townYards)
 
 bool InOpenGroup(uint32_t guidLow)
 {
-    return s_realPairs.load(std::memory_order_acquire) != 0 &&
+    return s_holds.load(std::memory_order_acquire) != 0 &&
         BotActivityLeaseManager::Instance().GetActivity(guidLow) == BotActivity::OpenGroup;
+}
+
+void CountOpenGroup(int change)
+{
+    s_holds.fetch_add(static_cast<uint32_t>(change), std::memory_order_acq_rel);
 }
 
 bool HasStrongParty(::Player const* bot)
@@ -464,7 +469,7 @@ void OpenGroupService::Update(uint32_t diff)
 
 void OpenGroupService::OnPlayerInvite(::Player* player, WorldPacket const& packet)
 {
-    if (!player || !s_realPairs.load(std::memory_order_acquire))
+    if (!player || !s_holds.load(std::memory_order_acquire))
         return;
     WorldPacket copy(packet);
     copy.rpos(0);
@@ -664,7 +669,7 @@ void OpenGroupService::Start(Near const& player, Two const& bots, uint32_t quest
     Say(bots[0], "matched", pair.id, line);
     if (pair.real)
     {
-        s_realPairs.fetch_add(1, std::memory_order_acq_rel);
+        CountOpenGroup(1);
         if (!Join(pair, bots))
         {
             ++m_minute.joinFailed;
@@ -673,7 +678,7 @@ void OpenGroupService::Start(Near const& player, Two const& bots, uint32_t quest
                 LetGo(pair, i, nowMs);
                 m_restSince[pair.bot[i].guid] = nowMs;
             }
-            s_realPairs.fetch_sub(1, std::memory_order_acq_rel);
+            CountOpenGroup(-1);
             Say(bots[0], "joinFailed", pair.id, line);
             return;
         }
@@ -956,7 +961,7 @@ void OpenGroupService::Finish(Pair& pair, End end, std::vector<Near> const& play
         m_restSince[pair.bot[i].guid] = nowMs;
     }
     if (pair.real)
-        s_realPairs.fetch_sub(1, std::memory_order_acq_rel);
+        CountOpenGroup(-1);
     ::PlayerbotAI* const ai[2] = { AiOf(bots[0]), AiOf(bots[1]) };
     if (pair.real && ai[0] && ai[1])
         pair.life.strategies = StrategiesOf(ai[0]) == pair.bot[0].strategies && StrategiesOf(ai[1]) == pair.bot[1].strategies ?

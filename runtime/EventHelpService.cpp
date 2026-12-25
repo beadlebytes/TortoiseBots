@@ -3,11 +3,13 @@
 
 #include "BotActivityLease.h"
 #include "BotManager.h"
+#include "BotOverrides.h"
 #include "DowntimeService.h"
 #include "GuildOrderPoolPolicy.h"
 #include "GuildOrderStore.h"
 #include "LftBotFillService.h"
 #include "OpenGroupBots.h"
+#include "OpenGroupQuery.h"
 #include "policy/hire/LftRoleKitPolicy.h"
 
 #include "../ai/playerbot/playerbot.h"
@@ -50,6 +52,7 @@ namespace
 
 // Free parked bots asked for their role in one look, in random order: there can be many hundred, and it reads the talents.
 constexpr uint32_t kMaxParkedLooks = 60;
+constexpr char const* kReason = "event-help";
 
 #ifdef TORTOISE_WORLD_EVENT_SHARED
 Point PointOf(WorldEventShared::Spot const& spot) { return { spot.x, spot.y, spot.z }; }
@@ -147,6 +150,14 @@ Facts ParkedFacts(::Player* bot, ::PlayerbotAI* ai)
     return f;
 }
 
+// Is the bot's trip still our walk?
+bool IsWalking(ai::TravelTarget* target, Request const& r)
+{
+    auto* const temp = target && target->IsForced() ? dynamic_cast<ai::TemporaryTravelDestination*>(target->GetDestination()) : nullptr;
+    ai::WorldPosition const* const p = temp ? temp->getPosition() : nullptr;
+    return p && p->getMapId() == r.map && p->getX() == r.gather.x && p->getY() == r.gather.y;
+}
+
 } // namespace
 
 EventHelpService& EventHelpService::Instance()
@@ -193,7 +204,8 @@ void EventHelpService::Update(uint32_t diff)
         return;
     uint32_t const passedMs = m_sinceMs;
     m_sinceMs = 0;
-    ReadSwitch(WorldTimer::getMSTime());
+    uint32_t const nowMs = WorldTimer::getMSTime();
+    ReadSwitch(nowMs);
     if (!m_settings.on && m_crews.empty())
         return;
 
@@ -213,8 +225,8 @@ void EventHelpService::Update(uint32_t diff)
         }
         TB_LOG_BASIC("TortoiseBots: event help ended %s end=%s coming=%u there=%u", RequestText(crew.request).c_str(), EndName(end),
             static_cast<uint32_t>(crew.helpers.size()), crew.there);
-        for (Helper const& helper : crew.helpers)
-            Release(helper);
+        for (Helper& helper : crew.helpers)
+            LetGo(crew, helper, EndName(end), nowMs);
         m_crews.erase(m_crews.begin() + static_cast<std::ptrdiff_t>(i));
     }
     for (Request const& r : requests)
@@ -227,9 +239,11 @@ void EventHelpService::Update(uint32_t diff)
         crew.request = r;
         m_crews.push_back(std::move(crew));
     }
+    Bring(passedMs, nowMs);
     for (Crew& crew : m_crews)
     {
-        KeepHelpers(crew, passedMs);
+        KeepHelpers(crew, passedMs, nowMs);
+        crew.noLandMs -= std::min(crew.noLandMs, passedMs);
         crew.pickMs += passedMs;
         if (crew.helpers.size() < Wanted(crew.request) && (!crew.looked || crew.pickMs >= kPickMs))
         {
@@ -237,13 +251,18 @@ void EventHelpService::Update(uint32_t diff)
             crew.pickMs = 0;
             Look(crew, now);
         }
+        bool const waits = !MayFight(crew.request); // from then on only the late ones still walk there
+        for (Helper& helper : crew.helpers)
+            if (helper.claimed && (waits || !helper.arrived))
+                Move(crew, helper, now, nowMs);
+        Gather(crew, now);
         crew.there = CountThere(crew);
         SendAnswer(crew.request.number, static_cast<uint32_t>(crew.helpers.size()), crew.there);
     }
 }
 
 // Renews the claims and lets go of who is gone or taken.
-void EventHelpService::KeepHelpers(Crew& crew, uint32_t passedMs)
+void EventHelpService::KeepHelpers(Crew& crew, uint32_t passedMs, uint32_t nowMs)
 {
     BotActivityLeaseManager& leases = BotActivityLeaseManager::Instance();
     for (size_t i = 0; i < crew.helpers.size();)
@@ -262,33 +281,257 @@ void EventHelpService::KeepHelpers(Crew& crew, uint32_t passedMs)
         f.goneMs = helper.goneMs;
         f.ours = helper.parked ?
             BotManager::Instance().IsFarParked(helper.guid) && leases.GetActivity(helper.guid) == BotActivity::Parked :
-            leases.GetActivity(helper.guid) == BotActivity::OpenGroup && (!found || (!OpenGroup::TakenByOthers(bot) && !bot->GetGroup()));
+            leases.GetActivity(helper.guid) == BotActivity::OpenGroup && (!found || (!OpenGroup::TakenByOthers(bot) &&
+                (!bot->GetGroup() || bot->GetGroup()->GetId() == crew.groupId)));
+        f.landMs = helper.landMs;
+        helper.farMs = !found ? 0 : FarMs(helper.farMs, passedMs, helper.arrived, Yards(bot, crew.request.map, crew.request.gather),
+            bot->IsAlive() && !sServerFacade.IsInCombat(bot));
+        f.farMs = helper.farMs;
         Lost const lost = LostOf(f);
         if (lost == Lost::None)
         {
             if (!helper.parked)
-                Claim(helper);
+                Claim(helper); // renews it
             ++i;
             continue;
         }
-        TB_LOG_BASIC("TortoiseBots: event help lost event=%s number=%u bot=%s role=%s why=%s", crew.request.name.c_str(),
-            crew.request.number, helper.name.c_str(), RoleName(helper.role), LostName(lost));
-        Release(helper);
+        if (lost == Lost::NoLanding)
+            crew.noLandMs = kNoLandMs;
+        LetGo(crew, helper, LostName(lost), nowMs);
         crew.helpers.erase(crew.helpers.begin() + static_cast<std::ptrdiff_t>(i));
     }
 }
 
-bool EventHelpService::Claim(Helper const& helper) const
+bool EventHelpService::Claim(Helper& helper) const
 {
-    return BotActivityLeaseManager::Instance().TryAcquire(helper.guid, BotActivity::OpenGroup, OpenGroup::kLeaseMs);
+    ::PlayerbotAI* const ai = helper.claimed ? nullptr : OpenGroup::AiOf(OpenGroup::FindBot(helper.guid));
+    if (!helper.claimed && !ai)
+        return false;
+    if (!BotActivityLeaseManager::Instance().TryAcquire(helper.guid, BotActivity::OpenGroup, OpenGroup::kLeaseMs))
+        return false;
+    if (!helper.claimed)
+    {
+        helper.claimed = true;
+        helper.strategies = OpenGroup::StrategiesOf(ai);
+        CountOpenGroup(1);
+    }
+    return true;
 }
 
-// A parked one keeps the claim of its parking.
-void EventHelpService::Release(Helper const& helper) const
+// Takes back what this service left on the bot, and only that. A parked one keeps the claim of its parking.
+void EventHelpService::LetGo(Crew const& crew, Helper& helper, char const* why, uint32_t nowMs)
 {
-    BotActivityLeaseManager& leases = BotActivityLeaseManager::Instance();
-    if (!helper.parked && leases.GetActivity(helper.guid) == BotActivity::OpenGroup)
-        leases.Release(helper.guid, BotActivity::OpenGroup);
+    ::Player* const bot = helper.claimed ? OpenGroup::FindBot(helper.guid) : nullptr;
+    ::PlayerbotAI* const ai = OpenGroup::AiOf(bot);
+    char const* strategies = "-";
+    if (helper.claimed)
+    {
+        if (::Group* const group = bot ? bot->GetGroup() : nullptr;
+            group && OpenGroup::LeavesParty(crew.groupId, group->GetId(), OpenGroup::WithRealPlayer(bot) || BotCommands::IsBotBound(bot)))
+            group->RemoveMember(bot->GetObjectGuid(), 0);
+        EndWalk(helper, ai, nowMs);
+        BotActivityLeaseManager& leases = BotActivityLeaseManager::Instance();
+        if (leases.GetActivity(helper.guid) == BotActivity::OpenGroup)
+        {
+            if (ai)
+                ServiceTrip::Wake(ai);
+            leases.Release(helper.guid, BotActivity::OpenGroup);
+        }
+        if (ai)
+            strategies = OpenGroup::StrategiesOf(ai) == helper.strategies ? "same" : "changed";
+        CountOpenGroup(-1);
+        helper.claimed = false;
+    }
+    TB_LOG_BASIC("TortoiseBots: event help left event=%s number=%u bot=%s role=%s why=%s arrived=%d strategies=%s",
+        crew.request.name.c_str(), crew.request.number, helper.name.c_str(), RoleName(helper.role), why, helper.arrived ? 1 : 0, strategies);
+}
+
+// ---- the walk ---------------------------------------------------------------
+
+// A forced trip to the gather point, like the town duels': the bot goes there the way it goes anywhere.
+bool EventHelpService::Walk(Crew const& crew, Helper& helper, ::Player* bot, int64_t now, uint32_t nowMs)
+{
+    ::PlayerbotAI* const ai = OpenGroup::AiOf(bot);
+    ai::TravelTarget* const target = ServiceTrip::TargetOf(ai);
+    if (!target)
+        return false;
+    Request const& r = crew.request;
+    auto* const destination = new ai::TemporaryTravelDestination(ai::WorldPosition(r.map, r.gather.x, r.gather.y, r.gather.z));
+    target->SetTarget(destination, destination->getPosition()); // owns it from here
+    target->SetForced(true);
+    ServiceTrip::DropOld(ai, target);
+    ServiceTrip::ForgetFlags(ai);
+    ai::AiObjectContext* const context = ai->GetAiObjectContext();
+    context->GetValue<ai::GuidPosition>("rpg target")->Reset();
+    context->GetValue<ObjectGuid>("attack target")->Set(ObjectGuid());
+    helper.trip = true;
+    if (!ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT)) // keeps it fully active, near a player or not
+    {
+        ai->ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT);
+        helper.travelOnce = true;
+    }
+    int64_t const leftMs = std::max<int64_t>(0, r.end - now) * 1000 + OpenGroup::kLeaseMs;
+    if (Overrides::Service::Instance().Register(helper.guid, bot->GetName(), Overrides::Owner::Go, kReason, nowMs,
+        static_cast<uint32_t>(std::min<int64_t>(leftMs, Overrides::kGoMaxMs)), false, helper.travelOnce))
+        helper.travelOnce = true; // the owner before us had added it; taking it back is ours now
+    ServiceTrip::Wake(ai);
+    return true;
+}
+
+void EventHelpService::EndWalk(Helper& helper, ::PlayerbotAI* ai, uint32_t nowMs)
+{
+    Overrides::Record record;
+    bool const recorded = Overrides::Service::Instance().Find(helper.guid, record);
+    bool const ours = recorded && record.owner == Overrides::Owner::Go && std::string(record.reason) == kReason;
+    if (ai && helper.trip && (ours || !recorded))
+        if (ai::TravelTarget* const target = ServiceTrip::TargetOf(ai);
+            target && target->IsForced() && dynamic_cast<ai::TemporaryTravelDestination*>(target->GetDestination()))
+            ServiceTrip::Clear(ai, target);
+    // An owner since then that wants "travel once" keeps it and takes it back itself.
+    if (ai && helper.travelOnce && !(recorded && !ours && record.travelOnce) &&
+        ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
+        ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
+    if (ours)
+        Overrides::Service::Instance().Release(helper.guid, Overrides::Owner::Go, Overrides::How::Exit, nowMs);
+    helper.trip = helper.travelOnce = false;
+}
+
+// The one that was tried least often. A landing is a search with sight checks, so one a second.
+void EventHelpService::Bring(uint32_t passedMs, uint32_t nowMs)
+{
+    Crew* crew = nullptr;
+    Helper* next = nullptr;
+    for (Crew& c : m_crews)
+        for (Helper& helper : c.helpers)
+            if (helper.parked)
+            {
+                helper.landMs += passedMs;
+                if (!next || helper.landTries < next->landTries)
+                {
+                    crew = &c;
+                    next = &helper;
+                }
+            }
+    if (!next)
+        return;
+    ++next->landTries;
+    Request const& r = crew->request;
+    if (!BotManager::Instance().LandFarParkedAround(next->guid, r.map, r.gather.x, r.gather.y, r.gather.z,
+        static_cast<float>(m_settings.landMinYards), static_cast<float>(m_settings.landMaxYards), nowMs))
+        return;
+    ::Player* const bot = OpenGroup::FindBot(next->guid);
+    if (!bot || !Claim(*next)) // KeepHelpers lets it go
+        return;
+    next->parked = false;
+    TB_LOG_BASIC("TortoiseBots: event help landed event=%s number=%u bot=%s yards=%d tries=%u", r.name.c_str(), r.number,
+        next->name.c_str(), static_cast<int>(Yards(bot, r.map, r.gather)), next->landTries);
+}
+
+// Walks there, then waits there. If something attacks it, it fights back, and then goes on.
+void EventHelpService::Move(Crew& crew, Helper& helper, int64_t now, uint32_t nowMs)
+{
+    ::Player* const bot = OpenGroup::FindBot(helper.guid);
+    ::PlayerbotAI* const ai = OpenGroup::AiOf(bot);
+    if (!ai)
+        return;
+    Request const& r = crew.request;
+    StepFacts f;
+    f.free = OpenGroup::Present(bot) && bot->IsAlive() && !sServerFacade.IsInCombat(bot);
+    if (!f.free)
+    {
+        if (helper.held && bot->IsInWorld())
+            ServiceTrip::Wake(ai); // not a moment later than without the hold
+        helper.held = false;
+        return;
+    }
+    f.arrived = helper.arrived;
+    f.walking = helper.trip && IsWalking(ServiceTrip::TargetOf(ai), r);
+    f.rested = bot->GetHealthPercent() >= kRestedPct && (bot->GetPowerType() != POWER_MANA || bot->GetPowerPercent(POWER_MANA) >= kRestedPct);
+    f.yards = Yards(bot, r.map, r.gather);
+    f.arriveYards = ArriveYards(helper.place);
+    Step const step = StepOf(f);
+    helper.held = step == Step::Hold;
+    switch (step)
+    {
+        case Step::None:
+            break;
+        case Step::Walk:
+            Walk(crew, helper, bot, now, nowMs);
+            break;
+        case Step::Arrive: // the travel code never sees a temporary trip arrive
+            EndWalk(helper, ai, nowMs);
+            ai->Unmount();
+            bot->StopMoving();
+            if (!helper.arrived)
+                TB_LOG_BASIC("TortoiseBots: event help arrived event=%s number=%u bot=%s role=%s startsInSec=%d", r.name.c_str(),
+                    r.number, helper.name.c_str(), RoleName(helper.role), static_cast<int>(r.start - now));
+            helper.arrived = true;
+            break;
+        case Step::Hold:
+            bot->StopMoving();
+            ai->SetActionDuration(kHoldMs);
+            break;
+    }
+}
+
+// The party: those who wait there, once they are two. The tank leads as soon as it is there.
+void EventHelpService::Gather(Crew& crew, int64_t now)
+{
+    std::vector<::Player*> bots;
+    std::vector<Member> members;
+    ::Group* group = nullptr;
+    for (Helper const& helper : crew.helpers)
+    {
+        ::Player* const bot = helper.claimed ? OpenGroup::FindBot(helper.guid) : nullptr;
+        ::Group* const own = bot ? bot->GetGroup() : nullptr;
+        if (own && crew.groupId && own->GetId() == crew.groupId)
+            group = own;
+        Member m;
+        m.there = bot && helper.arrived && OpenGroup::Present(bot) && bot->IsAlive() && !sServerFacade.IsInCombat(bot) &&
+            Yards(bot, crew.request.map, crew.request.gather) <= kThereYards;
+        m.tank = helper.role == Role::Tank;
+        m.leads = own && group == own && own->IsLeader(bot->GetObjectGuid());
+        bots.push_back(bot);
+        members.push_back(m);
+    }
+    if (!group)
+        crew.groupId = 0;
+    else if (std::any_of(bots.begin(), bots.end(), [group](::Player* bot) { return bot && bot->GetGroup() == group && OpenGroup::WithRealPlayer(bot); }))
+        return; // a player has joined: who leads and who comes in is his business
+    int const leader = LeaderOf(members, IsSoon(crew.request, now));
+    if (leader < 0)
+        return;
+    ::Player* const wanted = bots[static_cast<size_t>(leader)];
+    ::Player* const head = group ? OpenGroup::FindBot(group->GetLeaderGuid().GetCounter()) : wanted; // who can invite
+    if (!wanted || !head)
+        return;
+    uint32_t joined = 0;
+    for (size_t i = 0; i < bots.size(); ++i)
+    {
+        ::Player* const bot = bots[i];
+        if (!members[i].there || bot == head || bot->GetGroup())
+            continue;
+        // Asked again, right before the join.
+        bool const ok = OpenGroup::SameSide(OpenGroup::SideOf(head), OpenGroup::SideOf(bot)) &&
+            BotCommands::JoinBotToLeadGroup(head, bot);
+        joined += ok;
+        if (!ok && !crew.joinFailed)
+        {
+            crew.joinFailed = true;
+            TB_LOG_BASIC("TortoiseBots: event help joinFailed event=%s number=%u leader=%s bot=%s", crew.request.name.c_str(),
+                crew.request.number, head->GetName(), bot->GetName());
+        }
+    }
+    group = head->GetGroup();
+    if (!group)
+        return;
+    crew.groupId = group->GetId();
+    bool const change = wanted != head && wanted->GetGroup() == group;
+    if (change)
+        group->ChangeLeader(wanted->GetObjectGuid());
+    if (joined || change)
+        TB_LOG_BASIC("TortoiseBots: event help party event=%s number=%u leader=%s members=%u", crew.request.name.c_str(),
+            crew.request.number, (change ? wanted : head)->GetName(), group->GetMembersCount());
 }
 
 uint32_t EventHelpService::CountThere(Crew const& crew) const
@@ -353,7 +596,7 @@ void EventHelpService::Look(Crew& crew, int64_t now)
             add(bot, false, f.yards);
     }
     std::vector<::Player*> parked;
-    for (::Player* const bot : manager.GetFarParkedBots())
+    for (::Player* const bot : crew.noLandMs ? std::vector<::Player*>() : manager.GetFarParkedBots())
         if (Fits(r, OpenGroup::SideOf(bot), bot->GetLevel()) && !IsHelper(bot->GetGUIDLow()))
             parked.push_back(bot);
     uint32_t parkedLooks = 0;
@@ -403,6 +646,7 @@ void EventHelpService::Look(Crew& crew, int64_t now)
         helper.level = c.level;
         helper.role = pick.role;
         helper.parked = c.parked;
+        helper.place = crew.places++ % kMaxCrew;
         if (!helper.parked && !Claim(helper))
             continue;
         TB_LOG_BASIC("TortoiseBots: event help picked event=%s number=%u bot=%s level=%u side=%s class=%u role=%s from=%s yards=%d",

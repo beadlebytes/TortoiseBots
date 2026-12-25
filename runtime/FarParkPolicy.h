@@ -273,6 +273,18 @@ inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector
     return spots; // popped in route order
 }
 
+// Those between minYd and maxYd from a place.
+inline std::vector<Spot> SpotsInRing(std::vector<Spot> spots, std::vector<Node> const& nodes, float x, float y, float minYd, float maxYd)
+{
+    auto const outside = [&](Spot const& s)
+    {
+        float const yd = Director::Dist2D(nodes[s.node].x, nodes[s.node].y, x, y);
+        return yd < minYd || yd > maxYd;
+    };
+    spots.erase(std::remove_if(spots.begin(), spots.end(), outside), spots.end());
+    return spots;
+}
+
 // What the wake plan finds at one place for the bots of one side.
 struct SideView
 {
