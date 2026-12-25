@@ -99,6 +99,51 @@ void RpgHelper::resetFacing(GuidPosition guidPosition)
     }
 }
 
+// LivingObjectStandYd: walk out of the object the bot stands in. Unseen: it set out (PlayerbotAI::CadenceEvents looks where
+// it got to), else why it stayed.
+static TortoiseBots::TownVisit::Step StepOutOf(PlayerbotAI* ai, Player* bot, GuidPosition const& object, float standYd)
+{
+    namespace TV = TortoiseBots::TownVisit;
+    if (bot->IsNonMeleeSpellCasted(true))
+        return TV::Step::Cast;
+    if (!ai->CanMove())
+        return TV::Step::Held;
+    WorldPosition const botPos(bot);
+    WorldPosition const middle(object.getMapId(), object.getX(), object.getY(), object.getZ());
+    float const angle = rand_norm_f() * 2.0f * M_PI_F;
+    TV::Step refused = TV::Step::Snap;
+    for (int i = 0; i < TV::kStepTries; ++i)
+    {
+        float dx = botPos.getX() - middle.getX(), dy = botPos.getY() - middle.getY();
+        TV::StepPoint(standYd, angle, i, dx, dy);
+        WorldPosition stand(middle.getMapId(), middle.getX() + dx, middle.getY() + dy, botPos.getZ());
+        auto const check = [&]
+        {
+            // The point it finds can lie outside the box, so its own distance and height count.
+            if (!stand.ClosestCorrectPoint(1.0f, 2.0f, bot->GetInstanceId()))
+                return TV::Step::Snap;
+            if (!TV::StepFits(standYd, std::sqrt(stand.sqDistance2d(middle))))
+                return TV::Step::Dist;
+            if (std::fabs(stand.getZ() - botPos.getZ()) > 1.5f)
+                return TV::Step::Height;
+            if (stand.isInWater())
+                return TV::Step::Water;
+            if (!stand.IsInLineOfSight(middle, 2.0f))
+                return TV::Step::Sight;
+            std::vector<WorldPosition> const path = botPos.GetPathTo(stand, bot);
+            if (path.size() < 2 || !stand.isPathTo(path, 0.5f) ||
+                botPos.GetPathLength(path) > 2.0f * botPos.distance(stand) + 1.0f)
+                return TV::Step::Path;
+            return MovementAction::LaunchLandWalk(bot, stand) ? TV::Step::Unseen : TV::Step::Walk;
+        };
+        TV::Step const result = check();
+        if (result == TV::Step::Unseen)
+            return result;
+        refused = std::max(refused, result);
+    }
+    return refused;
+}
+
 // Town visits (runtime/TownVisitPolicy.h): the first pause at a new target can be longer, and starts the visit's line.
 static uint32 TownVisitPause(PlayerbotAI* ai, Player* bot, GuidPosition target, uint32 today, bool poolSolo)
 {
@@ -137,9 +182,16 @@ static uint32 TownVisitPause(PlayerbotAI* ai, Player* bot, GuidPosition target, 
     visit.yd = std::sqrt(target.sqDistance2d(bot));
     visit.nearStay = who.nearStay;
     uint32 const nowMs = WorldTimer::getMSTime();
-    uint32 const pause = TV::PauseMs(visits.GetRules(), who, visit.place, true, today, rand_norm_f());
+    TV::Rules const rules = visits.GetRules();
+    uint32 const pause = TV::PauseMs(rules, who, visit.place, true, today, rand_norm_f());
     visit.startMs = nowMs ? nowMs : 1;
     visit.longMs = pause > today ? pause : 0;
+    if (TV::StepsOut(rules.objectStandYd, who.testHalf, target.IsGameObject(), visit.yd))
+    {
+        visit.fromYd = visit.yd;
+        visit.stepMaxMs = pause;
+        visit.step = StepOutOf(ai, bot, target, rules.objectStandYd);
+    }
     TV::LogEnd(ai, visits.Open(guid, std::move(visit)), TV::End::Trip, nowMs);
     return pause;
 }

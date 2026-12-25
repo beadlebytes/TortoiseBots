@@ -81,6 +81,29 @@ int main()
     dx = dy = 0.0f;
     CHECKR(V::StandOff(9.0f, 1.0f, dx, dy) && std::fabs(std::sqrt(dx * dx + dy * dy) - V::kMaxStandYd) < 0.001f);
 
+    // The step at the start of a visit: only from too near, only at objects, only even ids, never with the setting at 0.
+    CHECKR(V::StepsOut(2.0f, true, true, 0.0f) && V::StepsOut(2.0f, true, true, 1.7f) && !V::StepsOut(2.0f, true, true, 1.8f));
+    CHECKR(!V::StepsOut(0.0f, true, true, 0.0f) && !V::StepsOut(2.0f, false, true, 0.0f) && !V::StepsOut(2.0f, true, false, 0.0f));
+    CHECKR(V::StepsOut(9.0f, true, true, 3.7f) && !V::StepsOut(9.0f, true, true, 3.8f));
+    CHECKR(V::StepFits(2.0f, 1.8f) && !V::StepFits(2.0f, 1.7f) && V::StepFits(2.0f, 4.5f) && !V::StepFits(2.0f, 4.6f));
+    for (int i = 0; i < V::kStepTries; ++i)
+    {
+        float px = 0.3f, py = 0.4f, qx = 0.0f, qy = 0.0f;
+        V::StepPoint(2.0f, 9.0f, i, px, py);
+        V::StepPoint(2.0f, 0.0f, i, qx, qy);
+        CHECKR(std::fabs(std::sqrt(px * px + py * py) - 2.0f) < 0.001f && std::fabs(std::sqrt(qx * qx + qy * qy) - 2.0f) < 0.001f);
+        if (!i)
+            CHECKR(std::fabs(px - 1.2f) < 0.001f && std::fabs(py - 1.6f) < 0.001f && std::fabs(qx - 2.0f) < 0.001f);
+        for (int j = 0; j < i; ++j) // eight different points
+        {
+            float ox = 0.0f, oy = 0.0f;
+            V::StepPoint(2.0f, 0.0f, j, ox, oy);
+            CHECKR(std::fabs(ox - qx) + std::fabs(oy - qy) > 0.5f);
+        }
+    }
+    CHECKR(!std::strcmp(V::StepName(V::Step::None), "-") && !std::strcmp(V::StepName(V::Step::Walk), "walk") &&
+        !std::strcmp(V::StepName(V::Step::Ok), "ok"));
+
     // Idle stands: held with the spot hold off, for the time drawn, never past the longest hold.
     {
         V::Rules idle;

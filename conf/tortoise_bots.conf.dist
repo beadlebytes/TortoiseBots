@@ -387,7 +387,8 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingSpotHoldMaxSec = 180
 # How far from the middle of a mailbox or another object a bot stands at least, in yards (default 0: as before, now and then
 # inside it; up to 4, so that it can still use it; even ids only). To try: 2. Read again about every 10 s.
-# Log: "yd=" and "aim=" on the "TownVisit" row.
+# A bot that stops nearer than that anyway walks out to it at the start of its visit.
+# Log: "yd=", "aim=" and "step=" on the "TownVisit" row.
 # AiPlayerbot.LivingObjectStandYd = 0
 # Idle stands (default 0; needs LivingNearStay 1; even ids only). With this chance (0 to 1) the next stop of a near stay in a
 # capital is no city spot but an open place 20 to 50 yards away: outdoors, off the walking lines, 4 yards free all round, 3

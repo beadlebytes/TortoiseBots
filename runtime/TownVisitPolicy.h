@@ -159,6 +159,42 @@ inline bool StandOff(float standYd, float angle, float& dx, float& dy)
     return true;
 }
 
+// The same setting on the first pause at an object, however the bot got there: it walks out of the middle first. A bot
+// less than kStepSlackYd short of the distance stays, so nobody takes a step of a few inches.
+constexpr float kStepSlackYd = 0.25f;
+inline bool StepsOut(float standYd, bool testHalf, bool object, float yd)
+{
+    return testHalf && object && yd < std::min(standYd, kMaxStandYd) - kStepSlackYd;
+}
+// Where a point near the wanted one may end up once it is put on the ground.
+inline bool StepFits(float standYd, float yd)
+{
+    return yd >= std::min(standYd, kMaxStandYd) - kStepSlackYd && yd <= kMaxStandYd + 0.5f;
+}
+// The point for try number i (0 to kStepTries - 1), as seen from the middle: the bot's own side first, then further and
+// further round to both sides. dx, dy: the bot as seen from the middle; angle: used when it stands on the middle.
+constexpr int kStepTries = 8;
+inline void StepPoint(float standYd, float angle, int i, float& dx, float& dy)
+{
+    if (dx * dx + dy * dy >= 0.0001f)
+        angle = std::atan2(dy, dx);
+    angle += (i % 2 ? 1 : -1) * ((i + 1) / 2) * 0.785398f;
+    float const want = std::min(standYd, kMaxStandYd);
+    dx = std::cos(angle) * want;
+    dy = std::sin(angle) * want;
+}
+// What became of the step. None: none was needed. Unseen: it set out, and the visit ended before the bot's next turn.
+// Moving: it still walked when its pause was over. Cast to Walk: it stayed, and why; Snap to Walk are in the order of the
+// check and the furthest one any try reached is kept.
+enum class Step : uint8_t { None, Unseen, Ok, Moving, Cast, Held, Snap, Dist, Height, Water, Sight, Path, Walk, Count };
+inline char const* StepName(Step step)
+{
+    static char const* const names[] = {"-", "unseen", "ok", "moving", "cast", "held", "snap", "dist", "height", "water",
+        "sight", "path", "walk"};
+    static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Step::Count), "a name for each");
+    return names[static_cast<size_t>(step)];
+}
+
 // TOWNSTAND: what the near bots of one city and one test half do, summed over the samples of a minute.
 constexpr size_t kLevelGroups = 3;
 inline size_t LevelGroup(uint32_t level) { return level < 18 ? 0 : level < 40 ? 1 : 2; }

@@ -668,7 +668,7 @@ Town visits. `TownVisit` in `bot_events.csv` is one stop of a bot at a place in 
 | `<kind>:<entry>` | `auction`, `bank`, `mail`, `vendor` (also repair), `trainer`, `inn` or `other` with the entry of the NPC or object. For a city spot the kind is that of `NearStaySpot` (`mailbox`, `auctioneer`, `banker`...). `idle:<x>/<y>/<z>` is an idle stand and where it is; it counts as a city spot below |
 | seconds | from its first pause there to the end; for a city spot from its arrival. -1: it never arrived |
 | end | why it is over, see the next table |
-| `yd=` | its distance from the middle of the place, in yards, when the visit began; -1.0 if it never arrived |
+| `yd=` | its distance from the middle of the place, in yards, when the visit began; -1.0 if it never arrived. With `step=ok` it is measured after that step |
 | `aim=` | how far from the middle it meant to stand, `LivingObjectStandYd` included; -1.0 for an NPC, a city spot, or when the walk was not seen |
 | `way=` | how that point was picked: `close` (it was within 5 yards already), `side` (the side it came from), `circle` (a place on a circle around it), `-` with `aim=-1.0` |
 | `stay=` | 1 on a near stay |
@@ -676,6 +676,8 @@ Town visits. `TownVisit` in `bot_events.csv` is one stop of a bot at a place in 
 | `pauseSec=` | the longer pause drawn from `LivingVisit*Sec`; 0 if it got none |
 | `standSec=` | the time `LivingSpotHold` drew for this spot, or the length of the idle stand; 0 if none. An idle stand that ends `done` can last longer than this: up to 5 seconds, and until the next turn of the bot. Without `LivingNearStayKeepBusy = 2` it can stand on until it finds a goal |
 | `walkSec=` | seconds from the pick of the city spot to its arrival, or to the end when it never arrived; -1 if it is not a city spot |
+| `step=` | the walk out of an object (`LivingObjectStandYd`, even ids): a bot whose first pause begins more than 0.25 yards short of that distance walks out to it. `-` none was needed, or the setting is 0; `ok` it did, and `yd=` was measured at its next turn, standing still; `unseen` it set out, but the visit ended before that turn; `moving` it still walked when its pause was over. With every other value it stayed where it was: `cast` (it was casting), `held` (it could not move), or the furthest check that any of the 8 points around the object reached: `snap` (no floor there), `dist` (the floor was too near or too far), `height` (over 1.5 yards up or down), `water`, `sight` (no clear view of the object), `path` (no short way there), `walk` (the walk was refused). Except with `ok`, `yd=` is the distance before the step |
+| `fromYd=` | the distance from the middle before that step; -1.0 with `step=-` |
 
 | End | Meaning |
 |---|---|

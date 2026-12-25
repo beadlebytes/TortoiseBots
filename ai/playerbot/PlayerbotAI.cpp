@@ -1384,6 +1384,19 @@ void PlayerbotAI::CadenceEvents(bool isCasting)
     uint32 const guidLow = bot->GetGUIDLow();
     if (!isCasting && TV::Service::Instance().MayHave(guidLow))
     {
+        // It walked out of a mailbox: note where it stands now, and look at the box again.
+        if (std::optional<TV::Visit> const visit = TV::Service::Instance().StepRuns(guidLow))
+        {
+            if (!bot->IsMoving() && bot->GetMapId() == visit->map)
+            {
+                float const dx = bot->GetPositionX() - visit->x, dy = bot->GetPositionY() - visit->y;
+                TV::Service::Instance().StepEnd(guidLow, TV::Step::Ok, std::sqrt(dx * dx + dy * dy));
+                if (bot->IsAlive() && !bot->IsInCombat())
+                    sServerFacade.SetFacingTo(bot, bot->GetAngle(visit->x, visit->y));
+            }
+            else if (nowMs - visit->startMs >= visit->stepMaxMs)
+                TV::Service::Instance().StepEnd(guidLow, TV::Step::Moving, visit->yd);
+        }
         TV::Now now;
         now.dead = !bot->IsAlive();
         now.hurt = wake == C::WakeDamage || wake == C::WakeAggro;

@@ -45,6 +45,9 @@ struct Visit
     float yd = -1.0f;         // from the middle, at startMs
     bool nearStay = false;
     Aim aim;
+    Step step = Step::None;   // the walk out of the object's middle
+    float fromYd = -1.0f;     // yd before that walk
+    uint32_t stepMaxMs = 0;   // how long it may take: the first pause
     Held held;                // city spots only
 
     bool LongPauseRuns(uint32_t nowMs) const { return longMs && nowMs - startMs < longMs; }
@@ -100,6 +103,22 @@ public:
             m_aims.erase(aim);
         }
         return Put(m_visits, guid, std::move(visit));
+    }
+    // The visit of a bot that walks out of an object, until StepEnd.
+    std::optional<Visit> StepRuns(uint32_t guid) const
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto const it = m_visits.find(guid);
+        return it != m_visits.end() && it->second.step == Step::Unseen ? std::optional<Visit>(it->second) : std::nullopt;
+    }
+    void StepEnd(uint32_t guid, Step step, float yd)
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        auto const it = m_visits.find(guid);
+        if (it == m_visits.end())
+            return;
+        it->second.step = step;
+        it->second.yd = yd;
     }
     Closed Close(uint32_t guid) { return MayHave(guid) ? Remove(m_visits, guid) : std::nullopt; }
 
