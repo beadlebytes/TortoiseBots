@@ -2,6 +2,7 @@
 // What the services that make parties of free pool bots ask about a bot (OpenGroupService, EventHelpService). World thread.
 // For their .cpp files only: it brings in the bots' own headers.
 
+#include "CommandedGroupQuery.h"
 #include "HireLifecycle.h"
 #include "OpenGroupPolicy.h"
 #include "PlayerbotAIStorage.h"

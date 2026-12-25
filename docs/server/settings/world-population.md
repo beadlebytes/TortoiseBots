@@ -727,6 +727,8 @@ It needs a core with `WorldEventShared.h` and an event module that asks, such as
 
 A parked helper comes into the world between the two distances above, at a point no real player can see (the same check as for a bot that lands near a player), and walks in. If no such point is found for a minute, it is let go, and only awake bots are looked for during the next minute. Every helper is on a forced trip to the meeting place and stands still there; hurt ones eat and drink first. As soon as two are there they make a party. One that can tank leads it: the others wait for it until 30 seconds before the start, and it takes over the lead if it comes later. A helper chooses no trip of its own and counts for elites as a bot alone. They do not start the event: they wait until it runs, its enemies are known and a real player is near. If something attacks them on the way, they fight back.
 
+In the fight the tank opens on the boss, and the others follow once it fights (at once without a tank). Damage dealers go for the boss first and for the other enemies after it, but take whatever attacks the healer. The healer stays near and heals its party; a player outside the party gets no heals from it. Only for these helpers, only for the enemies the event names and only while its fight is on, the rules that keep a bot alone away from elites do not hold; any other elite stays forbidden. A helper never loots the event's enemies, also not in the 10 minutes after it was let go. One that dies runs back and joins in again while at least 3 minutes are left; later it is let go. At the end each helper leaves as soon as it is out of its fight, after a minute at the latest.
+
 Nobody is picked with less than 3 minutes of the event left (`late`), while the average server tick is above 45 ms (`busy`), at the cap (`full`), or when the cap leaves too few for the event (`tooFew`).
 
 ```text
@@ -736,15 +738,18 @@ TortoiseBots: event help look event=world-events:stitches number=3 have=0 picked
 TortoiseBots: event help landed event=world-events:stitches number=3 bot=Berta yards=180 tries=1
 TortoiseBots: event help arrived event=world-events:stitches number=3 bot=Anna role=tank startsInSec=150
 TortoiseBots: event help party event=world-events:stitches number=3 leader=Anna members=5
-TortoiseBots: event help ended event=world-events:stitches ... end=over coming=5 there=5
+TortoiseBots: event help fights event=world-events:stitches number=3 bot=Anna enemy=412 enemies=1
+TortoiseBots: event help ended event=world-events:stitches ... end=over coming=5 there=5 thereAtStart=5 dead=1 result=won
 ```
 
 - `number` is new for each turn of the event. `yards=-1`: the bot was parked. `startsInSec` is below 0 when the event runs already.
 - `look` comes for the first look, for each one that finds somebody, and once a minute while nobody is found. Its counts are the bots of the right side and level by the first reason they were not picked (`free`: none). Of the parked ones up to 60 free ones are looked at, in random order.
-- `refused` gives the reason once, when it changes. `left` comes for each helper that is let go: at the end of the event (`why` is the `end`), or before it, and then its place is filled again: `offline` for 30 seconds, `taken` by something else, `noLanding`, or `strayed` (it had arrived and was more than 150 yards away for a minute).
+- `refused` gives the reason once, when it changes. `left` comes for each helper that is let go: at the end of the event (`why` is the `end`), or before it, and then its place is filled again: `offline` for 30 seconds, `taken` by something else, `noLanding`, `strayed` (it had arrived and was more than 150 yards away for a minute), or `dead` (with too little time left to come back).
 - `strategies=same` on `left`: the bot has the strategies it had before. `-`: it was still parked, or is offline.
 - `joinFailed` (once per event): a helper could not get into the party; it is tried again every second.
-- `end` is `over` (the request is gone), `timeUp` or `off` (the setting).
+- `end` is `over` (the request is gone), `timeUp` or `off` (the setting). `thereAtStart` is how many were there when the event began (`-1`: it did not begin), `dead` counts deaths of helpers. `result` is `won` (the helpers saw the boss, or every enemy, dead), `lost` (they fought, but not that) or `noFight` (they never attacked).
+- `fights` comes once, with the first attack. `enemy` is the creature entry.
+- `bot_events.csv` gets a row `EventHelp` for each helper when it is `picked`, has `arrived` the first time and has `left`: event, number, bot, level, side, class, role, from (`awake` or `parked`), seconds from the pick to the arrival (`-1`: not arrived), deaths, and end (the `why` of `left`; `-` until then).
 
 </details>
 

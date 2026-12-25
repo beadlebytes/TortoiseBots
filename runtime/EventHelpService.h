@@ -42,6 +42,14 @@ private:
         uint32_t goneMs = 0, farMs = 0, landMs = 0;
         uint32_t landTries = 0;
         size_t place = 0; // EventHelp::ArriveYards
+        uint32_t cls = 0;
+        bool fromPaper = false; // it was parked when it was picked
+        uint32_t pickedMs = 0;  // server time
+        int seconds = -1;       // from the pick to the arrival
+        uint32_t deaths = 0;
+        bool dead = false;
+        uint64_t target = 0;    // ordered last ...
+        uint32_t orderMs = 0;   // ... at this server time
     };
     struct Crew
     {
@@ -56,6 +64,13 @@ private:
         uint32_t noLandMs = 0; // no parked ones are picked for so long
         size_t places = 0;
         bool joinFailed = false; // said in the log already
+        bool fighting = false;
+        bool fought = false;
+        bool won = false;        // EventHelp::IsWon
+        int thereAtStart = -1;   // -1: it has not started
+        uint32_t deaths = 0;
+        EventHelp::End ending = EventHelp::End::None; // it is over; who is still in its fight finishes that
+        uint32_t endedMs = 0;
     };
 
     void ReadSwitch(uint32_t nowMs);
@@ -66,6 +81,10 @@ private:
     bool Walk(Crew const& crew, Helper& helper, ::Player* bot, int64_t now, uint32_t nowMs);
     void EndWalk(Helper& helper, ::PlayerbotAI* ai, uint32_t nowMs);
     void Gather(Crew& crew, int64_t now);
+    std::vector<EventHelp::Enemy> LookAtEnemies(Crew& crew, ::Map* map, ::Player const* healer) const;
+    void Fight(Crew& crew, uint32_t nowMs);
+    void Row(Crew const& crew, Helper const& helper, char const* what, char const* end) const;
+    bool Finish(Crew& crew, uint32_t passedMs, uint32_t nowMs); // true: nobody is left
     bool Claim(Helper& helper) const; // or renews it
     void LetGo(Crew const& crew, Helper& helper, char const* why, uint32_t nowMs);
     uint32_t CountThere(Crew const& crew) const;
