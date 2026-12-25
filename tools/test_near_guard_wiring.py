@@ -53,6 +53,11 @@ class NearGuardWiringTest(unittest.TestCase):
         self.assertRegex(CODE, r"d\.guardYd > 0\.0f \? clearGoals\[\{move\.playerIndex, move\.guid\}\] :\s+"
                          r"goals\.pick\[move\.horde \? 1 : 0\]")
 
+    def test_a_place_nobody_can_land_at_does_not_stay_short(self):
+        self.assertIn("d.noLanding.Holds(nearPlayers[playerIndex])", CODE)
+        self.assertIn("d.noLanding.Judge(rest, plan);", CODE)
+        self.assertRegex(CODE, r"if \(WakeFarParkedNear\(wake\.first, wake\.second, nowMs\)\)\s+d\.noLanding\.Clear")
+
     def test_the_zone_plan_asks_too(self):
         self.assertIn("FarPark::Closed(d.flashNodes[zoneIt->second.index[n]], side)", CODE)
 

@@ -252,7 +252,7 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # or until he is in another listed town, on a flight path, on another map or logged out.
 # AiPlayerbot.LivingNearTownHoldYd = 200
 # The test anchors that get their town's number: names of TestAnchorList with commas, or all. Default empty: none, they count
-# as a place that is not listed.
+# as a place that is not listed. For their number only: LivingNearNeutralSplit goes by the town at every anchor, named or not.
 # AiPlayerbot.LivingNearTownAnchors =
 # Whose bots come (default 0 = off: whoever waited longest; try 50): the percent Alliance, 1 to 100, of the bots near a player
 # in a neutral town and in contested land. The next bot comes from the side below its share, those near him and on the way

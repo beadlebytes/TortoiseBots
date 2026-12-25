@@ -822,6 +822,7 @@ struct DirectorState
     // LivingSpotExtra: the places looked at for more landing points; the points themselves are at the end of flashNodes.
     std::vector<TortoiseBots::ArrivalSpots::Place> spotPlaces;
     TortoiseBots::EmptyTown::Pauses emptyPauses; // LivingEmptyTown: players whose nearer spots were all in view
+    TortoiseBots::FarPark::NoLanding noLanding;  // LivingNearNeutralSplit: players no parked bot could land near
     TortoiseBots::ArrivalSpots::Counts spots; // since the minute line
     size_t spotPoints = 0;
     std::vector<HostileSpawn> hostiles; // listed with the travel nodes, for the mob levels of a point found later
@@ -7485,6 +7486,7 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
     });
     while (woke < wakesPerTick && !d.wakes.empty())
     {
+        Map* map = nullptr;
         size_t const next = NextWake(NearStaySettings(nowMs).spots, nowMs);
         if (next >= d.wakes.size())
             break;
@@ -7492,7 +7494,11 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
         d.wakes.erase(d.wakes.begin() + next);
         if (!m_farParked.count(wake.first))
             continue;
-        WakeFarParkedNear(wake.first, wake.second, nowMs);
+        // The plan only guessed that it can land: here it is known.
+        if (WakeFarParkedNear(wake.first, wake.second, nowMs))
+            d.noLanding.Clear(wake.second);
+        else if (Director::NearPlayer p; NearPlayerNow(wake.second, p, map))
+            d.noLanding.Set(p);
         ++woke;
     }
     if (ArrivalSpots::Conf const& spots = NearStaySettings(nowMs).spots; spots.on)
@@ -9234,10 +9240,11 @@ void BotManager::UpdateBots(uint32_t diff)
                         }
                         return !goals.any || !clear.empty();
                     };
-                    // LivingNearNeutralSplit: walking bots of the other side wait while a parked one of the wanted side fits.
+                    // LivingNearNeutralSplit: walking bots of the other side wait while a parked one of the wanted side fits,
+                    // but not where none could land the last time.
                     auto const otherOk = [&](size_t playerIndex, bool wantedHorde)
                     {
-                        return !farLod || !sideOk(playerIndex, wantedHorde) ||
+                        return !farLod || !sideOk(playerIndex, wantedHorde) || d.noLanding.Holds(nearPlayers[playerIndex]) ||
                             std::none_of(parkedDonors.begin(), parkedDonors.end(), [&](FarPark::Donor const& donor)
                                 { return donor.horde == wantedHorde &&
                                     DirectorNearFits(nearPlayers[playerIndex].zone, donor.level, donor.horde); });
@@ -9280,15 +9287,16 @@ void BotManager::UpdateBots(uint32_t diff)
                 // LivingFarLod: parked bots for what the lit ones in walking range left short; FarParkTick wakes them.
                 if (farLod)
                     d.flash.donors = static_cast<uint32_t>(parkedDonors.size());
+                std::vector<D::NearPlayer> rest = nearPlayers;
+                for (size_t i = 0; i < rest.size(); ++i)
+                {
+                    rest[i].shortBy -= std::min(rest[i].shortBy, steeredOf[i]);
+                    rest[i].wish.have[0] += steeredOf[i] - steeredHorde[i];
+                    rest[i].wish.have[1] += steeredHorde[i];
+                }
+                FarPark::WakePlan plan;
                 if (farLod && !parkedDonors.empty() && nearSteered < budget)
                 {
-                    std::vector<D::NearPlayer> rest = nearPlayers;
-                    for (size_t i = 0; i < rest.size(); ++i)
-                    {
-                        rest[i].shortBy -= std::min(rest[i].shortBy, steeredOf[i]);
-                        rest[i].wish.have[0] += steeredOf[i] - steeredHorde[i];
-                        rest[i].wish.have[1] += steeredHorde[i];
-                    }
                     std::vector<FarPark::Viewer> const viewers = FlashViewers();
                     // Each player's goals and hidden spots, by side. LivingNearGuardYd 0: one search for both sides, as before.
                     std::map<std::pair<size_t, FarPark::Side>, FarPark::SideView> viewOf;
@@ -9352,6 +9360,8 @@ void BotManager::UpdateBots(uint32_t diff)
                             ++d.anchorTally[TestAnchor::IndexOf(p.guid)].viaNone;
                         return 0;
                     };
+                    // A normal spot depends on the player, the side and the level only: looked for once a pass, not once a bot.
+                    std::map<std::tuple<size_t, bool, uint32_t>, std::pair<int, D::Refusal>> normalSpot;
                     auto const spotFor = [&](size_t playerIndex, FarPark::Donor const& donor) -> int
                     {
                         D::NearPlayer const& p = rest[playerIndex];
@@ -9368,15 +9378,22 @@ void BotManager::UpdateBots(uint32_t diff)
                             answer = emptySpotFor(playerIndex, donor, view.goals);
                         else
                         {
-                            auto const spotUnder = [&](uint32_t dangerLevels)
+                            auto const [known, first] = normalSpot.try_emplace(
+                                std::make_tuple(playerIndex, donor.horde, donor.level), 0, D::RefusedSpot);
+                            if (first)
                             {
-                                return FarPark::PickSpot(view.spots, d.flashNodes, [&](uint32_t zone)
-                                    { return FlashSpotZoneOk(zone, donor.level, donor.horde, p.zone); }, 0,
-                                    {donor.level, donor.horde, dangerLevels}) != nullptr;
-                            };
-                            answer = spotUnder(nearConf.dangerLevels) ? 1 : 0;
-                            if (!answer && nearConf.dangerLevels && tallies[playerIndex].bySide && spotUnder(0))
-                                why = D::RefusedDanger;
+                                auto const spotUnder = [&](uint32_t dangerLevels)
+                                {
+                                    return FarPark::PickSpot(view.spots, d.flashNodes, [&](uint32_t zone)
+                                        { return FlashSpotZoneOk(zone, donor.level, donor.horde, p.zone); }, 0,
+                                        {donor.level, donor.horde, dangerLevels}) != nullptr;
+                                };
+                                known->second.first = spotUnder(nearConf.dangerLevels) ? 1 : 0;
+                                if (!known->second.first && nearConf.dangerLevels && tallies[playerIndex].bySide && spotUnder(0))
+                                    known->second.second = D::RefusedDanger;
+                            }
+                            answer = known->second.first;
+                            why = known->second.second;
                         }
                         if (answer != 1 && answer != -1)
                             tallies[playerIndex].Refuse(donor.horde, view.guarded ? D::RefusedGuards : why);
@@ -9388,9 +9405,8 @@ void BotManager::UpdateBots(uint32_t diff)
                             tallies[playerIndex].Refuse(donor.horde,
                                 D::RefusalOf(DirectorNearFitCheck(rest[playerIndex].zone, donor.level, donor.horde)));
                     };
-                    FarPark::WakePlan const plan =
-                        FarPark::PlanWakes(rest, parkedDonors, DirectorNearFits, spotFor, budget - nearSteered,
-                            ArrivalWakeRoom(rest, nearConf.spots, conf.sec * 1000), unfit);
+                    plan = FarPark::PlanWakes(rest, parkedDonors, DirectorNearFits, spotFor, budget - nearSteered,
+                        ArrivalWakeRoom(rest, nearConf.spots, conf.sec * 1000), unfit);
                     d.flash.noGoal += plan.noGoal;
                     d.flash.noSpot += plan.noSpot;
                     for (FarPark::WakeMove const& wake : plan.moves)
@@ -9400,6 +9416,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         ++wakesPlanned;
                     }
                 }
+                d.noLanding.Judge(rest, plan);
                 for (size_t i = 0; i < nearPlayers.size(); ++i)
                     if (TortoiseBots::TestAnchor::IsAnchorId(nearPlayers[i].guid) && TortoiseBots::TestAnchor::Starved(
                         nearPlayers[i].shortBy, steeredOf[i] + wakesOf[i], nearSteered + wakesPlanned, budget))

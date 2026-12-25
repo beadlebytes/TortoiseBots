@@ -633,6 +633,46 @@ struct WakePlan
 {
     std::vector<WakeMove> moves;
     uint32_t noGoal = 0, noSpot = 0; // players short with no goal node; donors with no spot whose zone takes them
+    std::vector<size_t> nobody;      // players with a wish that get no wake at all, though budget and room were left
+};
+
+// LivingNearNeutralSplit: the players no parked bot of either side could land near when last tried. Until one can, or the
+// player has moved on, walking bots of the other side need not wait for a parked one of the wanted side.
+class NoLanding
+{
+public:
+    static constexpr float kMovedYd = 100.0f;
+
+    void Set(Director::NearPlayer const& p) { m_at[p.guid] = {p.map, p.x, p.y}; }
+    void Clear(uint32_t guid) { m_at.erase(guid); }
+    bool Holds(Director::NearPlayer const& p) const
+    {
+        auto const it = m_at.find(p.guid);
+        return it != m_at.end() && it->second.map == p.map && Director::Dist2D(it->second.x, it->second.y, p.x, p.y) <= kMovedYd;
+    }
+    // After a pass; players: with shortBy as PlanWakes got it. One it did not ask (budget or room spent) stays as he was.
+    void Judge(std::vector<Director::NearPlayer> const& players, WakePlan const& plan)
+    {
+        for (auto it = m_at.begin(); it != m_at.end();)
+        {
+            auto const p = std::find_if(players.begin(), players.end(),
+                [&it](Director::NearPlayer const& one) { return one.guid == it->first; });
+            it = p == players.end() || !p->shortBy ? m_at.erase(it) : std::next(it);
+        }
+        for (WakeMove const& move : plan.moves)
+            Clear(players[move.playerIndex].guid);
+        for (size_t const pi : plan.nobody)
+            Set(players[pi]);
+    }
+    size_t Size() const { return m_at.size(); }
+
+private:
+    struct Place
+    {
+        uint32_t map = 0;
+        float x = 0, y = 0;
+    };
+    std::map<uint32_t, Place> m_at;
 };
 
 // How many wakes each place still takes in one plan (AiPlayerbot.LivingSpotExtra: the wait after a landing). Players at
@@ -721,6 +761,8 @@ inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std:
             if (!got && wish.rule != Rule::None && wish.rule != Rule::Own)
                 got = take(false, !horde);
         }
+        if (wish.rule != Rule::None && !taken && plan.moves.size() < budget && room.Has(pi))
+            plan.nobody.push_back(pi);
     }
     return plan;
 }

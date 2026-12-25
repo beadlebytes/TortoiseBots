@@ -592,7 +592,7 @@ Every pool bot counts once per pass, at the first check it fails, so the counts 
 | `capital`, `closed`, `enemy`, `level`, `unknown` | does not fit the player's zone (`unknown`: the zone has no travel node or no known level) |
 | `guards` | fits, but guards close every goal near the player to its side, or every straight way there (`LivingNearGuardYd`) |
 | `far` | is farther than `LivingNearPullMaxYd` |
-| `side` | fits, but only bots of the other side were wanted (`LivingNearNeutralSplit`) |
+| `side` | fits, but only bots of the other side were wanted (`LivingNearNeutralSplit`), or parked ones of that side are asked first. Where none of them could land, it may come from the next pass on |
 | `enough`, `budget` | fits, but nearer bots covered the shortage, or the pass had no moves left |
 | `noGoal`, `steerNull` | was picked, but there was no travel node on the map, or it could not be steered |
 | `ok` | was steered |
@@ -602,7 +602,7 @@ With `AiPlayerbot.LivingNearGuardYd` above 0, or where `AiPlayerbot.LivingNearNe
 | Reason | The bot |
 |---|---|
 | `level`, `home` | has not the zone's level; is in the other side's home zone there |
-| `danger` | would land where the mobs are too strong for it (`LivingNearDangerLevels`); without that check it had a spot |
+| `danger` | would land where the mobs are too strong for it (`LivingNearDangerLevels`); without that check it had a spot. A town that `LivingEmptyTown` serves counts this as `spot` |
 | `closed` | the zone takes no bots, or is not known |
 | `guards` | `guards` in the table above; parked: guards leave its side no goal, or no normal landing spot and no other way in was found |
 | `spot` | parked: there was no landing spot for it, for another reason |
@@ -685,7 +685,7 @@ These numbers are read again about every 10 seconds. Each has a line of its own,
 `TortoiseBots: run switch AiPlayerbot.LivingNearTowns: <text>` is printed at the director's first pass and when anything in it changes. Empty: `0 towns (empty: LivingNearCityMin/Max/Zones decide)`. Filled, several lines, each with that start: `<n> towns, <n> left out (...)`, which also says when the old city settings are set but not read; then ten towns a line, `towns: <name> = <id> <the server's own name for it>[ + <id> <name>...] x<multiplier> <A|H|N>; ...` (`N`: both sides), to check the ids by eye; then one line for each bad entry, `left out: <entry> (<why>)`. While it is filled the `LivingNearCityMin/Max/Zones` line is not printed.
 
 - `TortoiseBots: run switch AiPlayerbot.LivingNearTownHoldYd: 200 (...)`
-- `TortoiseBots: run switch AiPlayerbot.LivingNearTownAnchors: Stormwind,BootyBay (...)`, `none` or `all`. Names no anchor has stand at the end: `; no anchor of that name, left out: <names>`.
+- `TortoiseBots: run switch AiPlayerbot.LivingNearTownAnchors: Stormwind,BootyBay (...)`, `none` or `all`. It is about their number of bots only: `LivingNearNeutralSplit` goes by the town at every anchor, named or not. Names no anchor has stand at the end: `; no anchor of that name, left out: <names>`.
 
 - `TortoiseBots: run switch AiPlayerbot.LivingNearNeutralSplit: 50 (...)`: the percent Alliance, 0 is off.
 

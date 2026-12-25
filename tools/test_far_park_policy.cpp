@@ -700,6 +700,40 @@ int main()
         CHECKF(picks(Rule::OwnFirst, true, 0, 0, 2, 9, noHorde) == Guids({21, 22}));
         CHECKF(picks(Rule::OwnFirst, true, 0, 0, 22, 99, spotYes).size() == 22);
         CHECKF(picks(Rule::Split, false, 0, 0, 3, 9, [](size_t, F::Donor const&) { return -1; }).empty());
+        // Parked bots of both sides fit, but none can land: from the second pass the walking Horde come.
+        {
+            F::NoLanding none;
+            std::vector<D::NearPlayer> one = {player(7, 12, 2)};
+            one[0].wish.rule = Rule::Split;
+            std::vector<D::NearBot> const walking = {{101, one[0].map, one[0].x + 300, one[0].y, 40, true},
+                {102, one[0].map, one[0].x + 310, one[0].y, 40, true}};
+            auto const pass = [&](std::function<int(size_t, F::Donor const&)> const& spotFor, uint32_t budget)
+            {
+                size_t const walks = D::PlanNear(one, walking, 200.0f, anyone, 9, 5000.0f, nullptr, {}, {}, {},
+                    [&](size_t pi, bool) { return none.Holds(one[pi]); }).size();
+                std::vector<D::NearPlayer> rest = one;
+                rest[0].shortBy -= static_cast<uint32_t>(walks);
+                none.Judge(rest, F::PlanWakes(rest, queue, anyone, spotFor, budget));
+                return walks;
+            };
+            auto const spotNo = [](size_t, F::Donor const&) { return 0; };
+            CHECKF(pass(spotNo, 0) == 0 && !none.Holds(one[0])); // no budget: nobody was asked
+            CHECKF(pass(spotNo, 9) == 0 && none.Holds(one[0]));
+            CHECKF(pass(spotNo, 9) == 2 && !none.Holds(one[0])); // full: the next shortage asks the parked ones first again
+            CHECKF(pass(spotNo, 9) == 0 && none.Holds(one[0]));
+            D::NearPlayer moved = one[0];
+            moved.x += 150;
+            CHECKF(!none.Holds(moved));
+            one[0].shortBy = 5; // the two walking are too few
+            CHECKF(pass(spotNo, 9) == 2 && none.Holds(one[0]));
+            CHECKF(pass(spotYes, 9) == 2 && !none.Holds(one[0])); // a parked one can land again
+            CHECKF(pass(spotYes, 9) == 0);
+            none.Set(one[0]);
+            none.Judge({}, {}); // logged out
+            CHECKF(none.Size() == 0);
+            one[0].wish.rule = Rule::None;
+            CHECKF(F::PlanWakes(one, queue, anyone, spotNo, 9).nobody.empty());
+        }
         // Who does not fit is told once per player, for the count.
         uint32_t unfit = 0;
         F::PlanWakes({player(7, 12, 99)}, queue, [](uint32_t, uint32_t, bool horde) { return !horde; }, spotYes, 99, {},
