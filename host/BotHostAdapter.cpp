@@ -37,6 +37,7 @@
 #include "../runtime/SafeSpotStats.h"
 #include "../runtime/SpellEpochStats.h"
 #include "../runtime/Cadence.h"
+#include "../runtime/WorldPvpPolicy.h"
 #include "../ai/playerbot/strategy/SerialOnlyActions.h"
 #include "../ai/playerbot/WorldPosition.h"
 #include "../ai/playerbot/RunTuningConfig.h"
@@ -146,6 +147,39 @@ static uint32 ReadLiveConfUint(char const* shortName, char const* fullName, uint
     return number > 0 ? static_cast<uint32>(number) : 0;
 }
 
+// The same for a key whose 0 is a value of its own: unset gives defaultValue, below 0 gives -1.
+static int32 ReadLiveConfInt(char const* shortName, char const* fullName, int32 defaultValue)
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortName))
+        if (entry.first == fullName)
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(fullName, "");
+    if (value.empty())
+        return defaultValue;
+    long const number = std::atol(value.c_str());
+    return number < 0 ? -1 : number > 1000000 ? 1000000 : static_cast<int32>(number);
+}
+
+// Whom a bot with the seek role attacks (AiPlayerbot.WorldPvpOdds*).
+static void ReloadWorldPvpOddsKeys()
+{
+    using namespace TortoiseBots;
+    WorldPvpOddsConfig& conf = WorldPvpOdds();
+    int32 const same = WorldPvpClampSameLevel(ReadLiveConfInt("WorldPvpOddsSameLevel", "AiPlayerbot.WorldPvpOddsSameLevel", -1));
+    int32 const perLevel = WorldPvpClampPoints(ReadLiveConfInt("WorldPvpOddsPerLevel", "AiPlayerbot.WorldPvpOddsPerLevel", 10));
+    int32 const floor = WorldPvpClampPoints(ReadLiveConfInt("WorldPvpOddsFloor", "AiPlayerbot.WorldPvpOddsFloor", 5));
+    int32 const keep = WorldPvpClampKeepMinutes(ReadLiveConfInt("WorldPvpOddsKeepMinutes", "AiPlayerbot.WorldPvpOddsKeepMinutes", 10));
+    bool changed = perLevel != conf.perLevel.exchange(perLevel);
+    changed |= floor != conf.floor.exchange(floor);
+    changed |= keep != conf.keepMinutes.exchange(keep);
+    changed |= same != conf.sameLevel.exchange(same);
+    if (changed)
+        TB_LOG_BASIC("TortoiseBots: pvp odds (AiPlayerbot.WorldPvpOdds*): same level %d%s, %d less per level, at least %d for lower targets, "
+            "answer kept %d min", same, same < 0 ? " (off, the old odds)" : "", perLevel, floor, keep);
+}
+
 static void ReloadTurnCapKeys()
 {
     uint32 const slowMs = ReadLiveConfUint("BotPerfSlowMs", "AiPlayerbot.BotPerfSlowMs");
@@ -187,6 +221,7 @@ static void ReloadTurnCapKeys()
         TB_LOG_BASIC("TortoiseBots: a travel target without an entry lets no players into the rpg targets "
             "(AiPlayerbot.RpgTargetsSkipPlayers): %u", skipPlayers);
     ai::ReloadTravelRouteCheckKeys();
+    ReloadWorldPvpOddsKeys();
 }
 
 void BotHostAdapter::OnAfterConfigLoad(bool reload)
@@ -386,6 +421,20 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             s_travelJumpLineMs = nowMs ? nowMs : 1;
             std::string const line = ai::TravelJumpPolicy::TakeLine(ai::TravelJumpPolicy::Counters());
             TB_LOG_BASIC("%s", line.c_str());
+        }
+    }
+    // The "pvp minute" line while AiPlayerbot.WorldPvpOddsSameLevel is set, also when all 0.
+    if (sPlayerbotAIConfig.enabled && TortoiseBots::WorldPvpOdds().sameLevel.load(std::memory_order_relaxed) >= 0)
+    {
+        static uint32 s_pvpLineMs = 0;
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (!s_pvpLineMs)
+            s_pvpLineMs = nowMs ? nowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(s_pvpLineMs, nowMs) >= 60000)
+        {
+            s_pvpLineMs = nowMs ? nowMs : 1;
+            std::string const line = TortoiseBots::WorldPvpTakeLine(TortoiseBots::WorldPvpCounts(), TortoiseBots::WorldPvpOdds());
+            TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
     // The "jump searches", "elite step away" and "travel stands" lines every five minutes, whatever their settings say and

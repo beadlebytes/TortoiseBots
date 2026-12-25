@@ -12,6 +12,7 @@
 #include "playerbot/strategy/values/WorldPvpSeekChecks.h"
 #include "playerbot/strategy/values/WorldPvpSeekLog.h"
 #include "../../../../runtime/policy/pvp/WorldPvpFightPolicy.h"
+#include "../../../../runtime/WorldPvpPolicy.h"
 #include <map>
 
 bool DpsAssistAction::isUseful()
@@ -451,6 +452,8 @@ bool AttackEnemyPlayerAction::Execute(Event& event)
             ai->worldPvpPursuitGuidLow_ = targetLow;
             ai->worldPvpPursuitStartMs_ = nowMs;
             WorldPvpSeekLog::LogEngagement(ai, bot, target);
+            if (TortoiseBots::WorldPvpOdds().sameLevel.load(std::memory_order_relaxed) >= 0)
+                ++TortoiseBots::WorldPvpCounts().engaged;
         }
     }
 

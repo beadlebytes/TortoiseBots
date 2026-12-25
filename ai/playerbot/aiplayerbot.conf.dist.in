@@ -4898,6 +4898,21 @@ AiPlayerbot.WorldPvpSeek = 2
 # Minutes between re-rolls of the seek role (with jitter), never while the bot is in combat.
 #AiPlayerbot.WorldPvpSeekRerollMinutes = 30
 
+# Percent chance (0-100) that a seeking bot attacks a target of its own level, rolled once per meeting.
+# -1 = off: the old odds (100 to 1 level apart, 75 at 2, 50 at 3, 25 beyond), rolled again every 2 minutes.
+# A target 5 or more levels above is never attacked, and a bot that is attacked fights back without a roll.
+# These four are live on .reload config; the other three only count while this one is 0 or more.
+#AiPlayerbot.WorldPvpOddsSameLevel = -1
+
+# Points less per level of difference, up or down.
+#AiPlayerbot.WorldPvpOddsPerLevel = 10
+
+# Never less than this percent for a target below the bot, however far.
+#AiPlayerbot.WorldPvpOddsFloor = 5
+
+# Minutes the bot keeps its yes or no after it last saw the target (1-1440).
+#AiPlayerbot.WorldPvpOddsKeepMinutes = 10
+
 # Spells every random bot will learn on randomize. Keep this list limited to
 # spells present in the Vanilla/Tortoise data set. Empty by default (disabled);
 # a value is a comma separated spell id list, e.g. 3273,8386.

@@ -1061,6 +1061,11 @@ public:
     // came before the run tick that logs the death (R119: 160 of the run death lines said "killed by unknown"); the
     // copy taken there lives until the bot is alive again.
     const LastKillerInfo& GetDeathKiller() const { return lastKiller_.time ? lastKiller_ : deathKiller_; }
+    // True when that unit was the last to damage the bot, at most `withinMs` ago (melee, ranged or spell).
+    bool DamagedLatelyBy(uint64 guid, uint32 nowMs, uint32 withinMs) const
+    {
+        return guid && lastDamager_.guid == guid && nowMs - lastDamager_.time <= withinMs;
+    }
     void ClearLastKiller() { lastKiller_ = LastKillerInfo(); lastDamager_ = LastKillerInfo(); }
     // Last non-self damager, fed by the UNITHOOK_ON_DAMAGE hook: the death
     // hook alone cannot name the killer when the core self-kills (Spirit of
@@ -1087,8 +1092,10 @@ public:
     // Open-world PvP seek: the level-gap decision per (bot, target) pair stays
     // stable for about two minutes (WorldPvpPolicy.h), keyed on the target's
     // low guid. Small bounded table: the proximity list it filters is bounded
-    // too, and stale entries are dropped when a new one arrives.
-    struct WorldPvpGapDecision { uint32 targetGuidLow = 0; uint32 decidedAtSec = 0; bool accept = false; };
+    // too, and stale entries are dropped when a new one arrives. With
+    // AiPlayerbot.WorldPvpOddsSameLevel set, an answer holds for the whole
+    // meeting instead (lastSeenSec, WorldPvpAskMeeting).
+    struct WorldPvpGapDecision { uint32 targetGuidLow = 0; uint32 decidedAtSec = 0; bool accept = false; uint32 lastSeenSec = 0; };
     static constexpr uint32 kWorldPvpGapDecisions = 16;
     WorldPvpGapDecision worldPvpGapDecisions_[kWorldPvpGapDecisions] = {};
     bool WorldPvpGapAccepted(uint32 targetGuidLow, uint32 nowSec, bool& known) const;

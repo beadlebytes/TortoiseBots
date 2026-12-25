@@ -7,6 +7,7 @@
 #include "PossibleTargetsValue.h"
 #include "../../../runtime/WorldPvpPolicy.h"
 #include "../../../runtime/policy/pvp/WorldPvpFightPolicy.h"
+#include "host/ModuleLog.h"
 
 using namespace ai;
 
@@ -46,7 +47,55 @@ bool WorldPvpSeekChecks::IsSeeking(PlayerbotAI* ai, Player* bot)
         ai->HasStrategy("world pvp", BotState::BOT_STATE_COMBAT);
 }
 
-bool WorldPvpSeekChecks::IsSeekTarget(PlayerbotAI* ai, Player* bot, Player* target)
+// The target (or its pet) is fighting the bot or its pet. A caster is nobody's
+// melee attacker, so the last damage counts too.
+static bool FightsBot(PlayerbotAI* ai, Player* bot, Player* target, uint32 nowMs)
+{
+    static constexpr uint32 kLastHitMs = 10 * IN_MILLISECONDS;
+    Pet* const botPet = bot->GetPet();
+    auto const attacks = [&](Unit* unit)
+    {
+        Unit* const victim = unit->GetVictim();
+        return (victim && (victim == bot || victim == botPet)) ||
+            ai->DamagedLatelyBy(unit->GetObjectGuid().GetRawValue(), nowMs, kLastHitMs);
+    };
+    Pet* const targetPet = target->GetPet();
+    return attacks(target) || (targetPet && attacks(targetPet));
+}
+
+// AiPlayerbot.WorldPvpOdds*: one roll per meeting, asked after every other check.
+static bool AskMeeting(PlayerbotAI* ai, Player* bot, Player* target, uint32 nowMs, uint32 keepSec, bool assist)
+{
+    TortoiseBots::WorldPvpOddsConfig const& conf = TortoiseBots::WorldPvpOdds();
+    std::int32_t const gap = std::int32_t(target->GetLevel()) - std::int32_t(bot->GetLevel());
+    // Fighting back is no choice to start a fight: no roll, and no answer kept.
+    if (gap < TortoiseBots::kWorldPvpNeverAbove && FightsBot(ai, bot, target, nowMs))
+        return true;
+
+    std::uint32_t const odds = TortoiseBots::WorldPvpCurveOdds(gap, std::max(0, conf.sameLevel.load()),
+        conf.perLevel.load(), conf.floor.load());
+    uint32 const targetLow = target->GetGUIDLow();
+    bool const chasing = ai->worldPvpPursuitGuidLow_ == targetLow && ai->worldPvpPursuitStartMs_;
+    TortoiseBots::WorldPvpAnswer const answer = TortoiseBots::WorldPvpAskMeeting(ai->worldPvpGapDecisions_,
+        PlayerbotAI::kWorldPvpGapDecisions, targetLow, nowMs / 1000, keepSec, gap, odds, chasing,
+        [] { return urand(0, 99); });
+
+    TortoiseBots::WorldPvpMinute& counts = TortoiseBots::WorldPvpCounts();
+    if (answer.dropped)
+        ++counts.dropped;
+    if (answer.rolled)
+    {
+        ++counts.rolls;
+        if (answer.accept)
+            ++counts.yes;
+        TB_LOG_BASIC("TortoiseBots: pvp roll bot=%s botLevel=%u target=%s targetLevel=%u real=%d gap=%d odds=%u yes=%d why=%s",
+            bot->GetName(), bot->GetLevel(), target->GetName(), target->GetLevel(),
+            PlayerbotAIStorage::Instance().GetAI(target) ? 0 : 1, gap, odds, answer.accept ? 1 : 0, assist ? "assist" : "own");
+    }
+    return answer.accept;
+}
+
+bool WorldPvpSeekChecks::IsSeekTarget(PlayerbotAI* ai, Player* bot, Player* target, bool assist)
 {
     if (!ai || !bot || !target || target == bot)
         return false;
@@ -56,6 +105,14 @@ bool WorldPvpSeekChecks::IsSeekTarget(PlayerbotAI* ai, Player* bot, Player* targ
         return false;
     if (sPlayerbotAIConfig.worldPvpSeek < 2 && PlayerbotAIStorage::Instance().GetAI(target))
         return false;
+
+    // One answer per meeting: seeing the target keeps the answer, also while a check below refuses it.
+    bool const oncePerMeeting = TortoiseBots::WorldPvpOdds().sameLevel.load() >= 0;
+    uint32 const keepSec = uint32(TortoiseBots::WorldPvpOdds().keepMinutes.load()) * MINUTE;
+    if (oncePerMeeting && target->IsInWorld() && target->GetMapId() == bot->GetMapId())
+        TortoiseBots::WorldPvpMeetingSeen(ai->worldPvpGapDecisions_, PlayerbotAI::kWorldPvpGapDecisions,
+            target->GetGUIDLow(), WorldTimer::getMSTime() / 1000, keepSec);
+
     if (!target->IsPvP())
         return false;
     if (target->IsGameMaster() && !target->IsGMVisible())
@@ -85,6 +142,9 @@ bool WorldPvpSeekChecks::IsSeekTarget(PlayerbotAI* ai, Player* bot, Player* targ
         return false;
     if (!bot->IsWithinLOSInMap(target, true))
         return false;
+
+    if (oncePerMeeting)
+        return AskMeeting(ai, bot, target, nowMs, keepSec, assist);
 
     std::int32_t const gap = std::int32_t(target->GetLevel()) - std::int32_t(bot->GetLevel());
     std::uint32_t const odds = TortoiseBots::WorldPvpLevelGapOdds(gap);
@@ -131,7 +191,7 @@ Unit* WorldPvpSeekChecks::FindAssistTarget(PlayerbotAI* ai, Player* bot)
             if (Player* enemy = dynamic_cast<Player*>(victimTarget))
             {
                 if (!sServerFacade.IsFriendlyTo(enemy, bot) &&
-                    EnemyPlayersValue::IsValid(enemy, bot) && IsSeekTarget(ai, bot, enemy))
+                    EnemyPlayersValue::IsValid(enemy, bot) && IsSeekTarget(ai, bot, enemy, true))
                     return enemy;
             }
         }
@@ -142,7 +202,7 @@ Unit* WorldPvpSeekChecks::FindAssistTarget(PlayerbotAI* ai, Player* bot)
                 continue;
             if (sServerFacade.IsFriendlyTo(enemy, bot))
                 continue;
-            if (EnemyPlayersValue::IsValid(enemy, bot) && IsSeekTarget(ai, bot, enemy))
+            if (EnemyPlayersValue::IsValid(enemy, bot) && IsSeekTarget(ai, bot, enemy, true))
                 return enemy;
         }
     }

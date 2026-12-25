@@ -1,0 +1,58 @@
+"""AiPlayerbot.WorldPvpOdds*: unset keeps the old roll, set asks once per meeting and never rolls to fight back.
+
+The curve, the meeting and the line are tested in test_world_pvp_policy.cpp; this checks where they are used."""
+import pathlib
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+BOT = ROOT / "ai" / "playerbot"
+KEYS = {"SameLevel": "-1", "PerLevel": "10", "Floor": "5", "KeepMinutes": "10"}
+
+
+def read(path):
+    return path.read_text(encoding="utf-8")
+
+
+CHECKS = read(BOT / "strategy/values/WorldPvpSeekChecks.cpp")
+SEEK_AT = CHECKS.index("bool WorldPvpSeekChecks::IsSeekTarget(")
+ASSIST_AT = CHECKS.index("Unit* WorldPvpSeekChecks::FindAssistTarget(")
+SEEK = CHECKS[SEEK_AT:ASSIST_AT]
+
+
+class WorldPvpOddsWiringTest(unittest.TestCase):
+    def test_the_old_roll_is_whole_behind_the_switch(self):
+        old = SEEK[SEEK.index("if (oncePerMeeting)\n        return AskMeeting("):]
+        for part in ("WorldPvpLevelGapOdds(gap)", "if (odds >= 100)\n        return true;", "WorldPvpGapAccepted(",
+                     "WorldPvpNoteGapDecision(targetLow, nowSec, accept)"):
+            self.assertIn(part, old)
+
+    def test_the_roll_comes_after_every_other_check(self):
+        ask = SEEK.index("return AskMeeting(")
+        for check in ("IsPvP()", "IsInPvpProhibitedZone", "WorldPvpIgnoreFresh", "aggroDistance)", "NearGraveyard(target)",
+                      "IsWithinLOSInMap"):
+            self.assertLess(SEEK.index(check), ask, check)
+        self.assertLess(SEEK.index("WorldPvpMeetingSeen("), SEEK.index("IsPvP()"))
+
+    def test_fighting_back_comes_before_the_roll(self):
+        ask = CHECKS[CHECKS.index("static bool AskMeeting("):SEEK_AT]
+        self.assertLess(ask.index("FightsBot("), ask.index("WorldPvpAskMeeting("))
+
+    def test_only_the_assist_says_assist(self):
+        assist = CHECKS[ASSIST_AT:]
+        self.assertEqual(assist.count("IsSeekTarget(ai, bot, enemy, true)"), 2)
+        self.assertEqual(assist.count("IsSeekTarget("), 2)
+
+    def test_settings_are_read_live_and_documented(self):
+        host = read(ROOT / "host/BotHostAdapter.cpp")
+        conf = read(BOT / "aiplayerbot.conf.dist.in")
+        docs = read(ROOT / "docs/server/settings/combat.md")
+        for name, default in KEYS.items():
+            key = "AiPlayerbot.WorldPvpOdds" + name
+            self.assertIn('ReadLiveConfInt("WorldPvpOdds%s", "%s", %s)' % (name, key, default), host)
+            self.assertIn("#%s = %s\n" % (key, default), conf)
+            self.assertIn("### `%s`" % key, docs)
+        self.assertIn("    ReloadWorldPvpOddsKeys();\n}", host)
+
+
+if __name__ == "__main__":
+    unittest.main()

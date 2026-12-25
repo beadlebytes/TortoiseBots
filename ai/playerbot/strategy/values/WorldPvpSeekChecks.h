@@ -21,7 +21,8 @@ namespace ai
         // caller via IsValid), PvP flagged, not in a prohibited zone, in
         // engage range with line of sight, level-gap odds (stable per pair),
         // no challenge mode except War Mode, never an invisible GM.
-        static bool IsSeekTarget(PlayerbotAI* ai, Player* bot, Player* target);
+        // `assist` only names the reason in the "pvp roll" line.
+        static bool IsSeekTarget(PlayerbotAI* ai, Player* bot, Player* target, bool assist = false);
 
         // Assist: a same-faction player or bot in a PvP fight within ~30 yd
         // whose attacker is a valid seek target. Returns the attacker.

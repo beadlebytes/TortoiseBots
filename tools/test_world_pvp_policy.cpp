@@ -2,6 +2,9 @@
 // above the bot, 25 % at 4 apart or 5+ below, 50 % at 3, 75 % at 2,
 // always closer, with the per-pair decision stable for about two minutes.
 //
+// Those are the odds with AiPlayerbot.WorldPvpOddsSameLevel unset. The second part
+// tests the settings' curve and its one answer per meeting.
+//
 // Build and run:
 //   g++ -std=c++17 -Wall -Wextra tools/test_world_pvp_policy.cpp -o /tmp/test_world_pvp_policy
 //   /tmp/test_world_pvp_policy
@@ -10,6 +13,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <random>
 
 using namespace TortoiseBots;
 
@@ -22,8 +26,147 @@ static int checks = 0;
     } \
 } while (0)
 
+struct Slot
+{
+    std::uint32_t targetGuidLow = 0;
+    std::uint32_t decidedAtSec = 0;
+    bool accept = false;
+    std::uint32_t lastSeenSec = 0;
+};
+
+static constexpr std::uint32_t KEEP = 600;
+
+// One bot with 16 answers; `next` is what the next roll gives.
+struct Bot
+{
+    Slot slots[16];
+    int next = 0;
+    int asked = 0;
+
+    WorldPvpAnswer Ask(std::uint32_t target, std::uint32_t now, std::int32_t gap = 0, std::uint32_t odds = 60, bool chasing = false)
+    {
+        return WorldPvpAskMeeting(slots, 16, target, now, KEEP, gap, odds, chasing, [this] { ++asked; return next; });
+    }
+};
+
+static void TestCurve()
+{
+    struct { std::int32_t gap; std::uint32_t odds; } const table[] = {
+        {60, 0}, {6, 0}, {5, 0}, {4, 20}, {3, 30}, {2, 40}, {1, 50}, {0, 60},
+        {-1, 50}, {-2, 40}, {-3, 30}, {-4, 20}, {-5, 10}, {-6, 5}, {-7, 5}, {-59, 5}};
+    std::mt19937 rng(20261225);
+    std::uniform_int_distribution<int> d100(0, 99);
+    for (auto const& line : table)
+    {
+        std::uint32_t const odds = WorldPvpCurveOdds(line.gap, 60, 10, 5);
+        CHECK(odds == line.odds);
+        int yes = 0;
+        for (int i = 0; i < 10000; ++i)
+        {
+            Bot bot;
+            yes += WorldPvpAskMeeting(bot.slots, 16, 7, 5000, KEEP, line.gap, odds, false, [&] { return d100(rng); }).accept;
+        }
+        CHECK(std::abs(yes - int(line.odds) * 100) <= 200);
+        if (line.odds == 0)
+            CHECK(yes == 0);
+    }
+
+    // The floor is for lower targets only and never lifts "5 or more above".
+    CHECK(WorldPvpCurveOdds(5, 100, 0, 100) == 0);
+    CHECK(WorldPvpCurveOdds(4, 10, 10, 50) == 0);
+    CHECK(WorldPvpCurveOdds(-4, 10, 10, 50) == 50);
+    CHECK(WorldPvpCurveOdds(0, 0, 10, 5) == 0);
+    CHECK(WorldPvpCurveOdds(0, 100, 10, 5) == 100);
+    CHECK(WorldPvpCurveOdds(-59, 100, 100, 0) == 0);
+
+    // Unset is off; 0 is a value.
+    CHECK(WorldPvpOddsConfig().sameLevel.load() == -1);
+    CHECK(WorldPvpClampSameLevel(-1) == -1 && WorldPvpClampSameLevel(-7) == -1);
+    CHECK(WorldPvpClampSameLevel(0) == 0 && WorldPvpClampSameLevel(250) == 100);
+    CHECK(WorldPvpClampPoints(-1) == 0 && WorldPvpClampPoints(101) == 100);
+    CHECK(WorldPvpClampKeepMinutes(0) == 1 && WorldPvpClampKeepMinutes(10) == 10 && WorldPvpClampKeepMinutes(9999) == 1440);
+}
+
+static void TestMeeting()
+{
+    // A no holds for an hour in sight, whatever the next roll would give.
+    Bot bot;
+    bot.next = 99;
+    WorldPvpAnswer const first = bot.Ask(7, 1000);
+    CHECK(first.rolled && !first.accept && !first.dropped);
+    bot.next = 0;
+    std::uint32_t now = 1000;
+    for (; now <= 1000 + 3600; now += 3)
+    {
+        WorldPvpAnswer const again = bot.Ask(7, now);
+        CHECK(!again.rolled && !again.accept);
+    }
+    CHECK(bot.asked == 1);
+    // Seen without being attackable (out of reach, no line of sight) keeps it too.
+    for (; now <= 9000; now += 300)
+        WorldPvpMeetingSeen(bot.slots, 16, 7, now, KEEP);
+    std::uint32_t const last = bot.slots[0].lastSeenSec;
+    CHECK(last > 8000);
+    CHECK(!bot.Ask(7, last + KEEP - 1).rolled);
+    // 10 minutes after the last sight it is a new meeting; seeing the target first does not bring the old one back.
+    std::uint32_t const later = last + KEEP - 1 + KEEP;
+    WorldPvpMeetingSeen(bot.slots, 16, 7, later, KEEP);
+    WorldPvpAnswer const second = bot.Ask(7, later);
+    CHECK(second.rolled && second.accept && !second.dropped);
+    CHECK(bot.asked == 2);
+    CHECK(bot.slots[1].targetGuidLow == 0); // the same slot again
+    // A yes holds the same way, also at other odds.
+    bot.next = 99;
+    CHECK(!bot.Ask(7, later + 60, 0, 5).rolled);
+    CHECK(bot.Ask(7, later + 60, 0, 5).accept);
+    // Not even a yes attacks a target that is now 5 above.
+    CHECK(!bot.Ask(7, later + 61, 5, 0).accept);
+}
+
+static void TestChase()
+{
+    // A running chase stays a yes with no answer stored, at any odds, and that is not a roll.
+    Bot bot;
+    bot.next = 99;
+    WorldPvpAnswer const chase = bot.Ask(7, 1000, 0, 0, true);
+    CHECK(chase.accept && !chase.rolled && bot.asked == 0);
+    CHECK(bot.Ask(7, 1010).accept);
+    CHECK(!bot.Ask(8, 1000, 5, 0, true).accept);
+    // Odds 0: no roll and nothing stored.
+    WorldPvpAnswer const never = bot.Ask(9, 1000, 0, 0);
+    CHECK(!never.accept && !never.rolled && bot.slots[1].targetGuidLow == 0);
+}
+
+static void TestDrops()
+{
+    Bot bot;
+    for (std::uint32_t t = 1; t <= 16; ++t)
+        CHECK(!bot.Ask(t, 1000 + t).dropped);
+    // Target 1 was answered first but seen last: 2 is the one not seen for longest.
+    WorldPvpMeetingSeen(bot.slots, 16, 1, 1100, KEEP);
+    CHECK(bot.Ask(17, 1101).dropped);
+    CHECK(!bot.Ask(1, 1102).rolled);
+    CHECK(bot.Ask(2, 1103).rolled);
+    // An answer that had run out is no loss.
+    CHECK(!bot.Ask(50, 9000).dropped);
+}
+
+static void TestLine()
+{
+    WorldPvpMinute counts;
+    WorldPvpOddsConfig conf;
+    conf.sameLevel = 60;
+    counts.rolls = 5;
+    counts.yes = 3;
+    counts.engaged = 2;
+    counts.dropped = 1;
+    CHECK(WorldPvpTakeLine(counts, conf) == "pvp minute rolls=5 yes=3 engaged=2 dropped=1 sameLevel=60 perLevel=10 floor=5 keepMin=10");
+    CHECK(WorldPvpTakeLine(counts, conf).find("rolls=0 yes=0 engaged=0 dropped=0") != std::string::npos);
+}
+
 int main()
 {
+    // AiPlayerbot.WorldPvpOddsSameLevel unset: the old numbers.
     // Never at 5 or more levels above the bot.
     CHECK(WorldPvpLevelGapOdds(5) == 0);
     CHECK(WorldPvpLevelGapOdds(6) == 0);
@@ -56,6 +199,12 @@ int main()
     CHECK(!WorldPvpLevelGapDecisionFresh(1000, 1120));
     CHECK(!WorldPvpLevelGapDecisionFresh(1000, 5000));
     CHECK(WorldPvpLevelGapDecisionFresh(2000, 1000));
+
+    TestCurve();
+    TestMeeting();
+    TestChase();
+    TestDrops();
+    TestLine();
 
     std::printf("test_world_pvp_policy: %d checks passed\n", checks);
     return 0;

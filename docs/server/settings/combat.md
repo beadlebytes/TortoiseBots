@@ -47,6 +47,10 @@ These settings configure health and mana trigger percentages, engagement ranges,
 | [`AiPlayerbot.WorldPvpSeek`](#aiplayerbotworldpvpseek) | `2` | Free pool bots seek flagged enemy players (`1`) or players and bots (`2`); `0` off. |
 | [`AiPlayerbot.WorldPvpSeekBotPercent`](#aiplayerbotworldpvpseekbotpercent) | `25` | Share of flagged free pool bots holding the `world pvp` seek role. |
 | [`AiPlayerbot.WorldPvpSeekRerollMinutes`](#aiplayerbotworldpvpseekrerollminutes) | `30` | Minutes between seek-role re-rolls, never while the bot is in combat. |
+| [`AiPlayerbot.WorldPvpOddsSameLevel`](#aiplayerbotworldpvpoddssamelevel) | `-1` (built in) | Percent chance that a seeker attacks a target of its own level, once per meeting; `-1` the old odds. |
+| [`AiPlayerbot.WorldPvpOddsPerLevel`](#aiplayerbotworldpvpoddsperlevel) | `10` (built in) | Points less per level of difference. |
+| [`AiPlayerbot.WorldPvpOddsFloor`](#aiplayerbotworldpvpoddsfloor) | `5` (built in) | Never less than this percent for a target below the bot. |
+| [`AiPlayerbot.WorldPvpOddsKeepMinutes`](#aiplayerbotworldpvpoddskeepminutes) | `10` (built in) | Minutes a seeker keeps its yes or no after it last saw the target. |
 ## Settings
 
 ### `AiPlayerbot.AlmostFullHealth`
@@ -409,7 +413,7 @@ A seeking bot attacks an enemy player only when every item below holds:
 - target is within 20 yards (sight range when the bot has more health)
 - height difference is under 30 yards
 - neither stands within 80 yards of a graveyard (either faction's)
-- level-gap odds allow it (never 5+ levels above; closer targets always)
+- level-gap odds allow it (never 5+ levels above; see `AiPlayerbot.WorldPvpOddsSameLevel`)
 
 Unflagged players, challenge-mode characters (except War Mode) and GMs with visibility off are never attacked. Owned and hired bots and bots grouped with a real player never seek. Battlegrounds keep their own logic.
 
@@ -438,5 +442,43 @@ Minutes between re-rolls of the `world pvp` seek role.
 <summary>How it works in detail</summary>
 
 Each re-roll carries a few minutes of jitter so the pool does not swap roles in lockstep, and a bot in combat keeps its role until the fight ends.
+
+</details>
+
+### `AiPlayerbot.WorldPvpOddsSameLevel`
+Percent chance that a seeking bot attacks a target of its own level.
+**Default:** `-1` (the old odds) · **Values:** `-1`, `0` to `100` percent · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+With `60`, `10` per level and a floor of `5`, the chance is 60 at the same level, 50 one level apart, then 40, 30, and 20 at four; for lower targets 10 at five and 5 from six on. A target 5 or more levels above is never attacked, whatever these settings say.
+
+The bot rolls once per meeting, when it first could attack the target, and keeps the answer (see `AiPlayerbot.WorldPvpOddsKeepMinutes`). A new value counts for the next rolls; answers already given stay. Helping a friend uses the same answer. A bot that the target (or its pet) attacks, or has damaged in the last 10 seconds, fights back without a roll.
+
+`-1` keeps the old odds: 100 percent up to 1 level apart, 75 at 2, 50 at 3, 25 at 4 and for all lower targets, rolled again every 2 minutes. `0` alone still leaves the floor for lower targets.
+
+</details>
+
+### `AiPlayerbot.WorldPvpOddsPerLevel`
+Points taken off the chance per level of difference, up or down.
+**Default:** `10` · **Values:** `0` to `100` · **Restart:** not needed (`.reload config`)
+
+Only counts while `AiPlayerbot.WorldPvpOddsSameLevel` is `0` or more.
+
+### `AiPlayerbot.WorldPvpOddsFloor`
+The chance for a target below the bot never falls under this percent.
+**Default:** `5` · **Values:** `0` to `100` · **Restart:** not needed (`.reload config`)
+
+Only counts while `AiPlayerbot.WorldPvpOddsSameLevel` is `0` or more. It never applies to targets above the bot.
+
+### `AiPlayerbot.WorldPvpOddsKeepMinutes`
+Minutes a seeking bot keeps its yes or no after it last saw the target.
+**Default:** `10` · **Values:** `1` to `1440` minutes · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+Only counts while `AiPlayerbot.WorldPvpOddsSameLevel` is `0` or more. The bot sees a target while it looks for enemies and the target is in its sight range; a bot busy with a fight does not look. Each bot remembers 16 answers; when a new one needs room, the target not seen for longest is forgotten.
 
 </details>

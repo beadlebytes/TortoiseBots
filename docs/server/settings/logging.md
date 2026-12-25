@@ -546,6 +546,19 @@ The times are the walk check and the search, without the move after it. After a 
 
 After a `.reload config` the next line covers both values of the setting.
 
+### PvP roll lines (while `AiPlayerbot.WorldPvpOddsSameLevel` is 0 or more)
+
+`TortoiseBots: pvp roll bot=<name> botLevel=<n> target=<name> targetLevel=<n> real=<0/1> gap=<n> odds=<n> yes=<0/1> why=<own|assist>` is written each time a seeking bot decides whether to attack someone it could attack now, once per meeting.
+- `real`: 1 when the target is a real player, 0 for a bot.
+- `gap`: the target's level minus the bot's. `odds`: the percent chance used.
+- `why`: `assist` when a friend's fight brought the bot to the target, else `own`.
+
+No line is written when the chance is 0, when the bot fights back, or when a running chase goes on after its answer was forgotten.
+
+`TortoiseBots: pvp minute rolls=<n> yes=<n> engaged=<n> dropped=<n> sameLevel=<n> perLevel=<n> floor=<n> keepMin=<n>` follows every minute, also when all are 0.
+- `engaged`: fights seeking bots began, or took up when attacked. It can be above `yes`, because one yes covers every fight of a meeting.
+- `dropped`: answers forgotten too early because the bot met more than 16 targets. Such a target can be rolled again within the meeting.
+
 ### Director donor line (no setting)
 
 With `LivingWorld = 1` the director's minute line is followed by one line for each player and zone that wanted more bots nearby:
