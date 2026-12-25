@@ -151,6 +151,19 @@ void ForgetTripFlags(::PlayerbotAI* ai)
     ai->GetAiObjectContext()->GetValue<bool>("travel target traveling")->Reset();
 }
 
+// What the bot's old trip leaves behind when another target takes its place; the walk would still act on it.
+void DropOldTrip(::PlayerbotAI* ai, ai::TravelTarget* target)
+{
+    // A condition that turns false, or a group member now in another group, ends the walk.
+    target->SetConditions({});
+    target->SetGroupCopy(ai::GuidPosition());
+    // A flight plan sends it to the flight master, and a service purpose stops it up to 10 yd short of the point.
+    ai::AiObjectContext* const context = ai->GetAiObjectContext();
+    context->GetValue<int32>("manual int", "flight from node")->Set(0);
+    context->GetValue<int32>("manual int", "flight to node")->Set(0);
+    context->GetValue<std::string>("manual string", "future travel purpose")->Reset();
+}
+
 // Is the bot's travel target still our walk to point?
 bool TripIsOurs(ai::TravelTarget* target, TestAnchor::Spot const& point)
 {
@@ -504,8 +517,7 @@ bool TownDuelService::Send(Bot& bot, ::Player* player, uint32_t nowMs)
     auto* const destination = new ai::TemporaryTravelDestination(ai::WorldPosition(bot.point.map, bot.point.x, bot.point.y, bot.point.z));
     target->SetTarget(destination, destination->getPosition()); // owns it from here
     target->SetForced(true);
-    target->SetConditions({}); // SetTarget keeps the old trip's: one that turns false, or its group member, would end the walk
-    target->SetGroupCopy(ai::GuidPosition());
+    DropOldTrip(ai, target);
     ForgetTripFlags(ai);
     bot.trip = true;
     KeepActive(ai, bot.travelOnce);
@@ -573,7 +585,10 @@ bool TownDuelService::CallOff(Pair& pair, Cancel reason, std::string const& who,
             players[i]->DuelComplete(DUEL_INTERRUPTED); // ends it for both
         }
     if (std::optional<EndNote> const end = TakeEnd(pair.bot[0].guid, pair.bot[1].guid)) // of that
+    {
         pair.petDebuffs += end->petDebuffs;
+        pair.accepted = pair.accepted || end->accepted;
+    }
     if (pair.phase == Phase::Fight)
     {
         for (::Player* const player : players)
