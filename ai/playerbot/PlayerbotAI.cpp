@@ -3131,9 +3131,14 @@ void PlayerbotAI::UpdateAIInternal(uint32 elapsed, bool minimal)
     SC_PHASE("UpdateAIInternal.DoNextAction", bot ? bot->GetName() : "(null)");
     m_c3Thought = true; // C3-0: this turn runs the engine (the trigger pass and the action walk)
 	DoNextAction(minimal);
-    if (TortoiseBots::NearStay::Service::Instance().TakeStepIn(bot->GetGUIDLow()))
+    // A bot just picked for a duel keeps its near stay until the director's next look: the stay may not move it then.
+    auto const duels = [&]
+    {
+        return TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) == TortoiseBots::BotActivity::Duel;
+    };
+    if (TortoiseBots::NearStay::Service::Instance().TakeStepIn(bot->GetGUIDLow()) && !duels())
         ai::NearStayStepIn(this, bot);
-    if (TortoiseBots::NearStay::Service::Instance().StuckDue(bot->GetGUIDLow(), WorldTimer::getMSTime()))
+    if (TortoiseBots::NearStay::Service::Instance().StuckDue(bot->GetGUIDLow(), WorldTimer::getMSTime()) && !duels())
         ai::NearStayStuck(this, bot);
     SC_PHASE("UpdateAIInternal.exit", bot ? bot->GetName() : "(null)");
 }
