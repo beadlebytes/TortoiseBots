@@ -680,7 +680,7 @@ Town visits. `TownVisit` in `bot_events.csv` is one stop of a bot at a place in 
 | `fromYd=` | the distance from the middle before that step; -1.0 with `step=-` |
 | `movedYd=` | only on `away` rows, like the next two: straight yards from where it stood when the visit began to where it was found; -1 on another map, or if it never arrived |
 | `act=` | the last three actions it ran, `newest>older>oldest`, with `_` for spaces; `-` for none. Read when it was found, up to 10 seconds after it left |
-| `npc=` | its rpg target then: `same` is still this place, `npc:<entry>`, `object:<entry>` or `player:0` another one, `-` none |
+| `npc=` | its rpg target then: `same` is still this place (never on a city spot, `spot=1`: there it is the entry even when it is the same one), `npc:<entry>`, `object:<entry>` or `player:0` another one, `-` none |
 
 | End | Meaning |
 |---|---|

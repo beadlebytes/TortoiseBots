@@ -1331,8 +1331,8 @@ public:
     // LOD: "near", "mid", "far" or "na" (the last pool pass's band), for the death and stuck rows.
     char const* CadenceBandName() const;
     // Planner diag, the long-stuck wave (UnstuckTrip row): the last 15 minutes' turns and positions (UpdateAI notes
-    // each turn whose engine runs, just before UpdateAIInternal) and the last 3 actions the engines ran (Engine notes each before it runs). Written and read only in
-    // this bot's own turn.
+    // each turn whose engine runs, just before UpdateAIInternal) and the last 3 actions the engines ran (Engine notes each before it runs). Written only in
+    // this bot's own turn; the action names are also read by the director on the world thread (BotManager, TownVisitLog.h).
     TortoiseBots::RecentWindow const& RecentTurns() const { return m_recentTurns; }
     void NoteActionRun(Action* action)
     {
