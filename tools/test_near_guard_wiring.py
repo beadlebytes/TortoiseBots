@@ -26,15 +26,20 @@ class NearGuardWiringTest(unittest.TestCase):
     def test_marks_are_made_with_the_nodes_and_again_on_a_change(self):
         build = body("void DirectorBuildStep()")
         self.assertLess(build.index("FillMobLevels("), build.index("MarkGuardedNodes(NearGuardYd())"))
+        self.assertLess(build.index("ListLinkWay("), build.index("MarkGuardedNodes(NearGuardYd())"))
         self.assertLess(build.index("MarkGuardedNodes(NearGuardYd())"), build.index("d.built = true"))
         settings = body("NearStayConf const& NearStaySettings(uint32_t nowMs)\n{")
         self.assertIn("s_director.built && guardYd != s_director.guardYd", settings)
         self.assertIn("MarkGuarded(n, d.guardYd);", CODE)  # an extra landing point found later
+        self.assertIn("MarkGuardedLink(d.linkWays.back(), d.guardYd);", CODE)  # ... and its way in
 
     def test_the_wake_uses_the_bots_side_everywhere(self):
         wake = body("bool BotManager::WakeFarParkedNear(")
         self.assertIn("FarPark::SideOf(horde)", wake)
         self.assertIn("nearConf.maxHeightYd, side);", wake)
+        paper = body("bool BotManager::WakeFarParkedAtPaper(")
+        self.assertEqual(paper.count("FarPark::SideOf(horde)"), 2)
+        self.assertIn("F::Closed(n, F::SideOf(horde))", body("bool FlashPaperNode("))
         self.assertIn("nearConf.spots.on, {}, side);", wake)
         self.assertIn("nearConf.spots.on, record, side);", wake)
 
@@ -44,8 +49,12 @@ class NearGuardWiringTest(unittest.TestCase):
                       re.sub(r"\s+", " ", CODE).replace("{ return", "return"))
 
     def test_walking_bots_ask_too(self):
-        self.assertIn("farLod ? DirectorNearFitCheck : DirectorFitCheck, sideOk);", CODE)
-        self.assertIn("goals.pick[move.horde ? 1 : 0]", CODE)
+        self.assertIn("farLod ? DirectorNearFitCheck : DirectorFitCheck, sideOk, wayOk, otherOk);", CODE)
+        self.assertRegex(CODE, r"d\.guardYd > 0\.0f \? clearGoals\[\{move\.playerIndex, move\.guid\}\] :\s+"
+                         r"goals\.pick\[move\.horde \? 1 : 0\]")
+
+    def test_the_zone_plan_asks_too(self):
+        self.assertIn("FarPark::Closed(d.flashNodes[zoneIt->second.index[n]], side)", CODE)
 
     def test_the_index_question_skips_neutral_bruisers(self):
         world = read("ai/playerbot/WorldPosition.cpp")

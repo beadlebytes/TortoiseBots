@@ -67,9 +67,9 @@ int main()
     CHECKF(F::HiddenSpots(nodes, goals, viewers, 0, 0, 0, 300.0f).size() == 2);
     CHECKF(F::HiddenSpots(nodes, {}, viewers, 0, 0, 0, 300.0f).empty());
     // A walk longer than the cap is no spot.
-    nodes[1].from[0].second = 900.0f;
+    nodes[1].from[0].yd = 900.0f;
     CHECKF(F::HiddenSpots(nodes, goals, viewers, 0, 0, 0, 300.0f).size() == 1);
-    nodes[1].from[0].second = 210.0f;
+    nodes[1].from[0].yd = 210.0f;
 
     CHECKF(F::NearestViewerYd({}, 0, 0, 0) == F::kNoViewerYd);
     CHECKF(F::NearestViewerYd({{0, 30, 40}, {1, 0, 0}}, 0, 0, 0) == 50.0f);
@@ -646,6 +646,13 @@ int main()
         CHECKF(F::ViewFor(town, eyes, 0, 5000, 0, 0, 200.0f, 300.0f, 0, F::Side::Horde).goals.empty() &&
             !F::ViewFor(town, eyes, 0, 5000, 0, 0, 200.0f, 300.0f, 0, F::Side::Horde).guarded);
 
+        // The way between two clear nodes passes a post: that link is not used by the side, and still is by the other.
+        town[1].closedH = town[5].closedH = town[0].closedH = false;
+        town[1].from[0].closedH = true; // 3 -> 1
+        CHECKF(nodesOf(view(F::Side::Horde).spots) == Ids({2, 6}) && nodesOf(view(F::Side::Alliance).spots) == Ids({2, 4, 6}));
+        town[1].from[0].closedH = false;
+        town[0].closedH = town[1].closedH = town[5].closedH = true;
+
         // The plan's trap: Horde bots parked longest must not end the search for the Alliance ones behind them.
         auto anyone = [](uint32_t, uint32_t, bool) { return true; };
         auto spotFor = [&](size_t, F::Donor const& d)
@@ -659,6 +666,45 @@ int main()
         CHECKF(!mixed.noGoal && !mixed.noSpot);
         // Only Horde left: nobody comes.
         CHECKF(F::PlanWakes({player(7, 10, 2)}, {queue[0], queue[1]}, anyone, spotFor, 9).moves.empty());
+    }
+    // LivingNearNeutralSplit: parked bots by side, the longest parked of that side first.
+    {
+        using Rule = D::SideWish::Rule;
+        std::vector<F::Donor> queue; // 1-20 Horde, parked first; 21-40 Alliance
+        for (uint32_t guid = 1; guid <= 40; ++guid)
+            queue.push_back({guid, 40, guid <= 20, 1000 - guid});
+        auto const anyone = [](uint32_t, uint32_t, bool) { return true; };
+        auto const picks = [&](Rule rule, bool horde, uint32_t haveA, uint32_t haveH, uint32_t room, uint32_t budget,
+            std::function<int(size_t, F::Donor const&)> const& spotFor)
+        {
+            std::vector<D::NearPlayer> one = {player(7, 12, room)};
+            one[0].wish.rule = rule;
+            one[0].wish.horde = horde;
+            one[0].wish.have[0] = haveA;
+            one[0].wish.have[1] = haveH;
+            std::vector<uint32_t> guids;
+            for (F::WakeMove const& m : F::PlanWakes(one, queue, anyone, spotFor, budget).moves)
+                guids.push_back(m.guid);
+            return guids;
+        };
+        auto const noAlliance = [](size_t, F::Donor const& d) { return d.horde ? 1 : 0; };
+        auto const noHorde = [](size_t, F::Donor const& d) { return d.horde ? -2 : 1; };
+        using Guids = std::vector<uint32_t>;
+        CHECKF(picks(Rule::None, false, 0, 0, 4, 9, spotYes) == Guids({1, 2, 3, 4}));
+        CHECKF(picks(Rule::Split, false, 0, 0, 4, 9, spotYes) == Guids({21, 1, 22, 2}));
+        CHECKF(picks(Rule::Split, false, 0, 10, 3, 9, spotYes) == Guids({21, 22, 23}));
+        CHECKF(picks(Rule::Split, false, 0, 10, 3, 1, spotYes) == Guids({21})); // budget spent: nobody extra
+        CHECKF(picks(Rule::Split, false, 0, 0, 3, 9, noAlliance) == Guids({1, 2, 3}));
+        CHECKF(picks(Rule::Own, true, 0, 0, 2, 9, spotYes) == Guids({1, 2}));
+        CHECKF(picks(Rule::Own, true, 0, 0, 2, 9, noHorde).empty());
+        CHECKF(picks(Rule::OwnFirst, true, 0, 0, 2, 9, noHorde) == Guids({21, 22}));
+        CHECKF(picks(Rule::OwnFirst, true, 0, 0, 22, 99, spotYes).size() == 22);
+        CHECKF(picks(Rule::Split, false, 0, 0, 3, 9, [](size_t, F::Donor const&) { return -1; }).empty());
+        // Who does not fit is told once per player, for the count.
+        uint32_t unfit = 0;
+        F::PlanWakes({player(7, 12, 99)}, queue, [](uint32_t, uint32_t, bool horde) { return !horde; }, spotYes, 99, {},
+            [&unfit](size_t, F::Donor const& d) { unfit += d.horde; });
+        CHECKF(unfit == 20);
     }
     std::printf(g_fail ? "test_far_park_policy: FAILED %d\n" : "test_far_park_policy: passed\n", g_fail);
     return g_fail ? 1 : 0;

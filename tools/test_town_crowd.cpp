@@ -168,6 +168,28 @@ int main()
         }
     }
 
+    // LivingNearNeutralSplit: whose bots come where.
+    {
+        using Rule = D::SideWish::Rule;
+        T::List const list = Read(kList);
+        auto const wish = [&list](uint32_t split, uint32_t area, uint32_t zone, bool ownLand, float outYd = 0)
+        {
+            T::Hold hold;
+            if (outYd > 0)
+                T::TownFor(list, {area, zone, 0, 0, 0, false}, hold, 200);
+            return T::WishFor(split, list.on, T::TownFor(list, {outYd > 0 ? 1u : area, zone, 0, outYd, 0, false}, hold, 200), ownLand);
+        };
+        CHECKT(wish(50, 35, 33, false).rule == Rule::Split && wish(50, 35, 33, false).alliancePct == 50); // Booty Bay
+        CHECKT(wish(50, 1, 33, false).rule == Rule::Split);     // contested land
+        CHECKT(wish(50, 69, 44, false).rule == Rule::Own && !wish(50, 69, 44, false).horde);        // Lakeshire
+        CHECKT(wish(50, 69, 44, false, 100).rule == Rule::OwnFirst && !wish(50, 69, 44, false, 100).horde);
+        CHECKT(wish(50, 2119, 85, false).rule == Rule::Own && wish(50, 2119, 85, false).horde);     // Brill
+        CHECKT(wish(50, 392, 17, true).rule == Rule::None && wish(50, 1519, 1519, true).rule == Rule::None); // Ratchet, a capital
+        CHECKT(wish(0, 35, 33, false).rule == Rule::None);
+        CHECKT(T::WishFor(50, false, {}, false).rule == Rule::None); // no list
+        CHECKT(wish(100, 35, 33, false).alliancePct == 100);
+    }
+
     // The log.
     {
         auto const name = [](uint32_t id) { return id == 35 ? std::string("Booty Bay") : "area" + std::to_string(id); };

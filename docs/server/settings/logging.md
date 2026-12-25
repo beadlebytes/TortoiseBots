@@ -590,15 +590,24 @@ Every pool bot counts once per pass, at the first check it fails, so the counts 
 | `routine`, `target` | has no travel strategy or is in downtime; has no travel target, or one it must keep |
 | `taken`, `band` | was given to another player this pass; is already near a player |
 | `capital`, `closed`, `enemy`, `level`, `unknown` | does not fit the player's zone (`unknown`: the zone has no travel node or no known level) |
-| `guards` | fits, but guards close every goal near the player to its side (`LivingNearGuardYd`) |
+| `guards` | fits, but guards close every goal near the player to its side, or every straight way there (`LivingNearGuardYd`) |
 | `far` | is farther than `LivingNearPullMaxYd` |
+| `side` | fits, but only bots of the other side were wanted (`LivingNearNeutralSplit`) |
 | `enough`, `budget` | fits, but nearer bots covered the shortage, or the pass had no moves left |
 | `noGoal`, `steerNull` | was picked, but there was no travel node on the map, or it could not be steered |
 | `ok` | was steered |
 
-With `AiPlayerbot.LivingNearGuardYd` above 0 the line ends with ` refusedA=guards:<n> refusedH=guards:<n>`: the Alliance and the Horde bots, walking (`guards` in the table) and parked, that were passed over for this place because of guards. A parked bot counts when guards leave its side no goal there, or a goal but no normal landing spot and no other way in was found. Summed over the passes like the rest, so one bot can count in every pass. `guards:0` means none was. With the setting at 0 the two fields are left out.
+With `AiPlayerbot.LivingNearGuardYd` above 0, or where `AiPlayerbot.LivingNearNeutralSplit` holds, the line ends with ` refusedA=level:<n>,home:<n>,danger:<n>,closed:<n>,guards:<n>,spot:<n> refusedH=...`: the Alliance and the Horde bots, walking and parked, that were passed over for this place, by reason. Summed over the passes like the rest, so one bot can count in every pass; `0` means none was. Only bots that were asked count: the search ends when the place is full or the pass has no moves left. Elsewhere the two fields are left out.
 
-`TortoiseBots: run switch AiPlayerbot.LivingNearGuardYd: <yd> (...) nodes=<n> closedA=<n> closedH=<n> ms=<n>` comes once after a server start, when the travel nodes are listed, and on every change: the travel nodes and the points of `LivingSpotExtra` found so far, how many of them are closed to the Alliance and to the Horde, and the time it took. With 0 both counts are 0.
+| Reason | The bot |
+|---|---|
+| `level`, `home` | has not the zone's level; is in the other side's home zone there |
+| `danger` | would land where the mobs are too strong for it (`LivingNearDangerLevels`); without that check it had a spot |
+| `closed` | the zone takes no bots, or is not known |
+| `guards` | `guards` in the table above; parked: guards leave its side no goal, or no normal landing spot and no other way in was found |
+| `spot` | parked: there was no landing spot for it, for another reason |
+
+`TortoiseBots: run switch AiPlayerbot.LivingNearGuardYd: <yd> (...) nodes=<n> closedA=<n> closedH=<n> links=<n> linksClosedA=<n> linksClosedH=<n> ms=<n>` comes once after a server start, when the travel nodes are listed, and on every change: the travel nodes and the points of `LivingSpotExtra` found so far, how many of them are closed to the Alliance and to the Horde, the same for the walk links between them (a link is closed when its way passes a post, looked at every 32 yd), and the time it took. With 0 the closed counts are 0.
 
 ### Flashlight lines (`LivingFarLod = 1`)
 
@@ -658,7 +667,7 @@ Each test anchor, once a minute: `TortoiseBots: test anchor minute name=<name> a
 
 `lit` is the bots woken for this anchor, at either of its two places, that are still awake. Those of them outside `LivingNearRadiusYd` when the line is written are split up: `walkIn` is on its way, `failedWalk` did not get there (died, lost or over the time limit), `leftAgain` got there and went off again, `otherAwake` is none of the three. The `do` counts cover every bot within the radius, woken for this anchor or not, by its goal or city spot: bank, auctioneer, mailbox, trainer, inn, quest, anything else, or none. The `near` count can be one director pass older, so the `do` counts need not add up to it. All of these print 0 when there is nothing to count.
 
-The population director's minute line ends its own counts with ` near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n>`: for each real player and test anchor (each anchor has a number of its own, the first one 0) the bots within `LivingNearRadiusYd` at the last pass and the band it had there. The band is `LivingNearMin`-`LivingNearMax`, times the multiplier of the town when `LivingNearTowns` is filled, or, when it is empty, in a capital `LivingNearCityMin`-`LivingNearCityMax` when that is on. `near=-` means no player and no anchor.
+The population director's minute line ends its own counts with ` near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n> nearA=<guidLow>:<n>,... nearH=<guidLow>:<n>,...`: for each real player and test anchor (each anchor has a number of its own, the first one 0) the bots within `LivingNearRadiusYd` at the last pass and the band it had there. The band is `LivingNearMin`-`LivingNearMax`, times the multiplier of the town when `LivingNearTowns` is filled, or, when it is empty, in a capital `LivingNearCityMin`-`LivingNearCityMax` when that is on. `nearA` and `nearH` are the same bots by side, Alliance and Horde. `near=-`, `nearA=-` and `nearH=-` mean no player and no anchor.
 
 These numbers are read again about every 10 seconds. Each has a line of its own, printed at the director's first pass and on every change, with the values in use after the limits in the conf file:
 
@@ -678,7 +687,9 @@ These numbers are read again about every 10 seconds. Each has a line of its own,
 - `TortoiseBots: run switch AiPlayerbot.LivingNearTownHoldYd: 200 (...)`
 - `TortoiseBots: run switch AiPlayerbot.LivingNearTownAnchors: Stormwind,BootyBay (...)`, `none` or `all`. Names no anchor has stand at the end: `; no anchor of that name, left out: <names>`.
 
-Both end with `LivingNearTowns is empty, so it does nothing` when they were read with an empty list.
+- `TortoiseBots: run switch AiPlayerbot.LivingNearNeutralSplit: 50 (...)`: the percent Alliance, 0 is off.
+
+All three end with `LivingNearTowns is empty, so it does nothing` when they were read with an empty list.
 
 `TortoiseBots: near town player=<guidLow> area=<id> name=<town> x=<multiplier> band=<min>-<max> side=<A|H|N> hold=<0|1>` is written for a real player, never an anchor, when the town that counts, its numbers or `hold` change. `hold=1`: outside the town, which still counts (`LivingNearTownHoldYd`). In no listed town: `name=- x=1 side=-`. `name` can hold spaces and ends at ` x=`. Nothing is written for a player who has not been in a listed town since login.
 

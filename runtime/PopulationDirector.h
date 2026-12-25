@@ -263,6 +263,29 @@ inline std::string CityCrowdText(CityCrowd const& city, NearBand village)
         (city.leftOut.empty() ? "" : "; not a capital's zone id, left out: " + city.leftOut) + ")";
 }
 
+// Whose bots a player gets next (AiPlayerbot.LivingNearNeutralSplit). None: whoever is next in the order, as without it.
+struct SideWish
+{
+    enum class Rule : uint8_t
+    {
+        None,
+        Split,   // the side below its share; the other one when none of it can be taken
+        Own,     // that side alone: inside a town of one side
+        OwnFirst // that side, and the other one when none of it can be taken: around such a town
+    };
+    Rule rule = Rule::None;
+    bool horde = false;        // Own, OwnFirst
+    uint32_t alliancePct = 50; // Split: the Alliance's share, 1 to 100
+    uint32_t have[2] = {};     // Alliance, Horde: near, on the way and picked in this pass
+    bool NextHorde() const
+    {
+        if (rule != Rule::Split)
+            return horde;
+        // The Alliance, unless one more of it would pass its share by more than half a bot.
+        return 200 * have[0] + 100 > 2 * alliancePct * (have[0] + have[1] + 1);
+    }
+};
+
 struct NearPlayer
 {
     uint32_t guid = 0; // guidLow (0: the test anchor)
@@ -272,6 +295,7 @@ struct NearPlayer
     uint32_t shortBy = 0; // NearShort
     float z = 0;
     uint32_t ofMin = 0; // the minimum it is short of, to serve by the share missing (LivingNearTowns); 0: by the number
+    SideWish wish;
 };
 
 // Who is served first: the larger number missing, or with a town list the larger share of its minimum. (A crowd of 120
@@ -307,6 +331,28 @@ inline float Dist2D(float ax, float ay, float bx, float by)
     return std::sqrt(dx * dx + dy * dy);
 }
 
+// A way as points at most stepYd apart, measured along it, with both its ends.
+inline std::vector<std::pair<float, float>> WaySamples(std::vector<std::pair<float, float>> const& way, float stepYd)
+{
+    std::vector<std::pair<float, float>> samples;
+    if (way.empty())
+        return samples;
+    samples.push_back(way.front());
+    float next = stepYd; // from way[i - 1] to the next sample
+    for (size_t i = 1; i < way.size(); ++i)
+    {
+        auto const& a = way[i - 1];
+        auto const& b = way[i];
+        float const yd = Dist2D(a.first, a.second, b.first, b.second);
+        for (; next < yd; next += stepYd)
+            samples.emplace_back(a.first + (b.first - a.first) * next / yd, a.second + (b.second - a.second) * next / yd);
+        next -= yd;
+    }
+    if (way.size() > 1)
+        samples.push_back(way.back());
+    return samples;
+}
+
 // Why a short player got no bot (FL-b commit 1, log only): each pool bot of a pass counts once per short player, at the
 // first check it fails, in the code's own order (the pass's scan, then PlanNear), so the counts add up to `checked`.
 enum DonorCheck : uint8_t
@@ -326,8 +372,9 @@ enum DonorCheck : uint8_t
     DonorEnemy,     // ... the other faction's home
     DonorLevel,     // ... does not fit the bot's level
     DonorUnknown,   // ... has no travel node or no known level
-    DonorGuards,    // guards close every goal near the player to its side (LivingNearGuardYd)
+    DonorGuards,    // guards close every goal near the player to its side, or its way there (LivingNearGuardYd)
     DonorFar,       // past the pull cap
+    DonorSide,      // fits, but only the other side's bots were asked for (LivingNearNeutralSplit)
     DonorEnough,    // fits, but nearer bots covered the shortage
     DonorBudget,    // fits, but the pass's moves were spent
     DonorNoGoal,    // picked, but no travel node on the player's map
@@ -339,9 +386,35 @@ enum DonorCheck : uint8_t
 inline char const* DonorCheckName(uint8_t check)
 {
     static char const* const names[DonorCheckCount] = {"offworld", "parked", "enroute", "state", "map", "lease", "routine",
-        "target", "taken", "band", "capital", "closed", "enemy", "level", "unknown", "guards", "far", "enough", "budget",
+        "target", "taken", "band", "capital", "closed", "enemy", "level", "unknown", "guards", "far", "side", "enough", "budget",
         "noGoal", "steerNull", "ok"};
     return check < DonorCheckCount ? names[check] : "?";
+}
+
+// Why bots of one side do not come to a place, walking or parked (log only).
+enum Refusal : uint8_t
+{
+    RefusedLevel,  // its level does not fit the zone
+    RefusedHome,   // the zone is the other side's home
+    RefusedDanger, // the mobs at every landing spot are too strong for it (LivingNearDangerLevels)
+    RefusedClosed, // the zone takes no bots, or is not known
+    RefusedGuards, // LivingNearGuardYd
+    RefusedSpot,   // no landing spot
+    RefusalCount
+};
+// RefusalCount: that check says nothing of a side.
+inline Refusal RefusalOf(DonorCheck check)
+{
+    switch (check)
+    {
+        case DonorLevel: return RefusedLevel;
+        case DonorEnemy: return RefusedHome;
+        case DonorCapital:
+        case DonorClosed:
+        case DonorUnknown: return RefusedClosed;
+        case DonorGuards: return RefusedGuards;
+        default: return RefusalCount;
+    }
 }
 
 struct DonorTally
@@ -349,9 +422,15 @@ struct DonorTally
     uint32_t counts[DonorCheckCount] = {};
     uint32_t passes = 0;   // passes counted
     uint32_t noBudget = 0; // passes with a shortage but no move to spend: no bot was looked at
-    uint32_t guards[2] = {}; // Alliance, Horde: bots, walking or parked, passed over because of guards (LivingNearGuardYd)
+    uint32_t refused[2][RefusalCount] = {}; // Alliance, Horde
+    bool bySide = false; // the guard rule or the split holds there: `refused` is written
 
     void Add(DonorCheck check) { ++counts[check]; }
+    void Refuse(bool horde, Refusal why)
+    {
+        if (why != RefusalCount)
+            ++refused[horde ? 1 : 0][why];
+    }
     // A picked bot that was not steered after all.
     void Recount(DonorCheck from, DonorCheck to)
     {
@@ -367,8 +446,10 @@ struct DonorTally
             counts[i] += other.counts[i];
         passes += other.passes;
         noBudget += other.noBudget;
-        guards[0] += other.guards[0];
-        guards[1] += other.guards[1];
+        for (size_t side = 0; side < 2; ++side)
+            for (uint8_t i = 0; i < RefusalCount; ++i)
+                refused[side][i] += other.refused[side][i];
+        bySide = bySide || other.bySide;
     }
     uint32_t Checked() const
     {
@@ -381,16 +462,21 @@ struct DonorTally
 
 // "director donors player=<guidLow> zone=<id> anchor=<0/1> passes=<n> noBudget=<n> checked=<n> offworld=<n> ... ok=<n>"
 // (anchor=1: a test anchor, TestAnchor::DirectorId). Summed over the minute's passes: divide by passes for one pass.
-// guardRule (LivingNearGuardYd is on): ends with " refusedA=guards:<n> refusedH=guards:<n>", DonorTally::guards.
-inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& tally, bool guardRule = false)
+// DonorTally::bySide: ends with " refusedA=level:<n>,home:<n>,danger:<n>,closed:<n>,guards:<n>,spot:<n> refusedH=...".
+inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& tally)
 {
     std::string line = "director donors player=" + std::to_string(player) + " zone=" + std::to_string(zone) +
         " anchor=" + (TestAnchor::IsAnchorId(player) ? "1" : "0") + " passes=" + std::to_string(tally.passes) + " noBudget=" +
         std::to_string(tally.noBudget) + " checked=" + std::to_string(tally.Checked());
     for (uint8_t i = 0; i < DonorCheckCount; ++i)
         line += std::string(" ") + DonorCheckName(i) + "=" + std::to_string(tally.counts[i]);
-    if (guardRule)
-        line += " refusedA=guards:" + std::to_string(tally.guards[0]) + " refusedH=guards:" + std::to_string(tally.guards[1]);
+    static char const* const refusals[RefusalCount] = {"level:", ",home:", ",danger:", ",closed:", ",guards:", ",spot:"};
+    for (size_t side = 0; tally.bySide && side < 2; ++side)
+    {
+        line += side ? " refusedH=" : " refusedA=";
+        for (uint8_t i = 0; i < RefusalCount; ++i)
+            line += refusals[i] + std::to_string(tally.refused[side][i]);
+    }
     return line;
 }
 
@@ -400,10 +486,14 @@ inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& t
 // (N2's relocation is for those); it also bounds how long a steered bot stays always-active ("travel once").
 // tallies (one per player, log only): counts each free bot on the player's map once; why() names the fit check that failed.
 // sideOk: false when guards leave that side no goal near that player (players' index, horde); only its bots are left out.
+// wayOk: false when guards stand on every way of that bot to its goals; asked last, of the nearest first.
+// otherOk: with NearPlayer::wish, may the other side walk in when none of the wanted one (horde) is left? False while a parked
+// bot of the wanted side could come: FarPark::PlanWakes asks those first.
 inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, std::vector<NearBot> const& free,
     float radiusYd, std::function<bool(uint32_t, uint32_t, bool)> const& fits, uint32_t budget, float pullMaxYd = 1e9f,
     std::vector<DonorTally>* tallies = nullptr, std::function<DonorCheck(uint32_t, uint32_t, bool)> const& why = {},
-    std::function<bool(size_t, bool)> const& sideOk = {})
+    std::function<bool(size_t, bool)> const& sideOk = {}, std::function<bool(size_t, NearBot const&)> const& wayOk = {},
+    std::function<bool(size_t, bool)> const& otherOk = {})
 {
     std::vector<NearMove> moves;
     std::vector<size_t> order;
@@ -421,6 +511,13 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
         {
             if (tally)
                 tally->Add(check);
+        };
+        auto const refuse = [tally](DonorCheck check, bool horde)
+        {
+            if (!tally)
+                return;
+            tally->Add(check);
+            tally->Refuse(horde, RefusalOf(check));
         };
         std::vector<std::pair<float, size_t>> cands; // distance, index in free
         for (size_t i = 0; i < free.size(); ++i)
@@ -449,12 +546,12 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
             if (!fits(p.zone, b.level, b.horde))
             {
                 if (tally)
-                    count(why ? why(p.zone, b.level, b.horde) : DonorLevel);
+                    refuse(why ? why(p.zone, b.level, b.horde) : DonorLevel, b.horde);
                 continue;
             }
             if (sideOk && !sideOk(pi, b.horde))
             {
-                count(DonorGuards);
+                refuse(DonorGuards, b.horde);
                 continue;
             }
             float const d = Dist2D(b.x, b.y, p.x, p.y);
@@ -468,20 +565,44 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
         std::sort(cands.begin(), cands.end(), [&free](auto const& a, auto const& b)
             { return a.first != b.first ? a.first < b.first : free[a.second].guid < free[b.second].guid; });
         uint32_t taken = 0;
-        for (auto const& c : cands)
+        SideWish wish = p.wish;
+        std::vector<bool> asked(cands.size(), false);
+        // Takes the nearest one left, of that side or (any) of either. False: there is none.
+        auto const take = [&](bool any, bool horde)
         {
-            if (taken >= p.shortBy || moves.size() >= budget)
+            for (size_t i = 0; i < cands.size(); ++i)
             {
-                if (!tally)
-                    break;
-                count(taken >= p.shortBy ? DonorEnough : DonorBudget);
-                continue;
+                NearBot const& b = free[cands[i].second];
+                if (asked[i] || (!any && b.horde != horde))
+                    continue;
+                asked[i] = true;
+                if (wayOk && !wayOk(pi, b))
+                {
+                    refuse(DonorGuards, b.horde);
+                    continue;
+                }
+                count(DonorOk);
+                used.insert(b.guid);
+                moves.push_back({b.guid, p.guid, pi, cands[i].first, b.horde});
+                ++wish.have[b.horde ? 1 : 0];
+                ++taken;
+                return true;
             }
-            count(DonorOk);
-            used.insert(free[c.second].guid);
-            moves.push_back({free[c.second].guid, p.guid, pi, c.first, free[c.second].horde});
-            ++taken;
+            return false;
+        };
+        for (bool more = true; more && taken < p.shortBy && moves.size() < budget;)
+        {
+            bool const horde = wish.NextHorde();
+            if (wish.rule == SideWish::Rule::None)
+                more = take(true, false);
+            else
+                more = take(false, horde) || (wish.rule != SideWish::Rule::Own && (!otherOk || otherOk(pi, horde)) &&
+                    take(false, !horde));
         }
+        if (tally)
+            for (bool const was : asked)
+                if (!was)
+                    count(taken >= p.shortBy ? DonorEnough : moves.size() >= budget ? DonorBudget : DonorSide);
         if (moves.size() >= budget && !tallies)
             break; // with tallies the players left are still counted; they get no move
     }
@@ -537,22 +658,28 @@ struct NearCount
     uint32_t guid = 0; // NearPlayer::guid
     uint32_t bots = 0;
     NearBand band;
+    uint32_t horde = 0; // of them
 };
 
-// The minute line's near part: " near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n>"; near=- with no player.
+// The minute line's near part: " near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n> nearA=<guidLow>:<n>,...
+// nearH=<guidLow>:<n>,..." (the same bots by side); near=-, nearA=- and nearH=- with no player.
 inline std::string NearPart(std::vector<NearCount> const& counts, uint32_t steerNear, uint32_t relocated)
 {
-    std::string s = " near=";
+    std::string s = " near=", alliance, horde;
     bool first = true;
     for (NearCount const& c : counts)
     {
         s += (first ? "" : ",") + std::to_string(c.guid) + ":" + std::to_string(c.bots) + "/" +
             std::to_string(c.band.min) + "-" + std::to_string(c.band.max);
+        std::string const who = (first ? "" : ",") + std::to_string(c.guid) + ":";
+        alliance += who + std::to_string(c.bots - std::min(c.bots, c.horde));
+        horde += who + std::to_string(c.horde);
         first = false;
     }
     if (first)
-        s += "-";
+        s += "-", alliance = horde = "-";
     s += " steerNear=" + std::to_string(steerNear) + " relocated=" + std::to_string(relocated);
+    s += " nearA=" + alliance + " nearH=" + horde;
     return s;
 }
 

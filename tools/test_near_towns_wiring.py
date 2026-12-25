@@ -4,7 +4,7 @@ import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-KEYS = ("LivingNearTowns", "LivingNearTownHoldYd", "LivingNearTownAnchors")
+KEYS = ("LivingNearTowns", "LivingNearTownHoldYd", "LivingNearTownAnchors", "LivingNearNeutralSplit")
 
 
 def read(path):

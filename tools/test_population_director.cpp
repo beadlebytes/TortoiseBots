@@ -223,15 +223,21 @@ int main()
         one.Add(D::DonorCapital);
         CHECKD(D::DonorLine(8832, 1519, one) == "director donors player=8832 zone=1519 anchor=0 passes=2 noBudget=1 "
             "checked=1 offworld=0 parked=0 enroute=0 state=0 map=0 lease=0 routine=0 target=0 taken=0 band=0 capital=1 closed=0 "
-            "enemy=0 level=0 unknown=0 guards=0 far=0 enough=0 budget=0 noGoal=0 steerNull=0 ok=0");
+            "enemy=0 level=0 unknown=0 guards=0 far=0 side=0 enough=0 budget=0 noGoal=0 steerNull=0 ok=0");
         // LivingNearGuardYd on: the bots of each side that guards kept away, at the end of the line.
-        one.guards[1] = 4;
+        one.Refuse(true, D::RefusalOf(D::DonorGuards));
+        one.Refuse(true, D::RefusedGuards);
+        one.Refuse(false, D::RefusalOf(D::DonorLevel));
+        one.Refuse(false, D::RefusalOf(D::DonorFar)); // says nothing of a side: not counted
+        one.bySide = true;
         D::DonorTally both;
         both.Merge(one);
         both.Merge(one);
-        std::string const guardLine = D::DonorLine(8832, 1519, both, true);
-        std::string const guardTail = " ok=0 refusedA=guards:0 refusedH=guards:8";
+        std::string const guardLine = D::DonorLine(8832, 1519, both);
+        std::string const guardTail = " ok=0 refusedA=level:2,home:0,danger:0,closed:0,guards:0,spot:0 "
+            "refusedH=level:0,home:0,danger:0,closed:0,guards:4,spot:0";
         CHECKD(guardLine.size() > guardTail.size() && guardLine.substr(guardLine.size() - guardTail.size()) == guardTail);
+        both.bySide = false;
         CHECKD(D::DonorLine(8832, 1519, both).find("refused") == std::string::npos);
         CHECKD(D::DonorLine(0, 33, {}).find("player=0 zone=33 anchor=1 ") != std::string::npos);
         CHECKD(D::DonorLine(TortoiseBots::TestAnchor::DirectorId(1), 33, {}).find("player=4294967294 zone=33 anchor=1 ") !=
@@ -270,14 +276,85 @@ int main()
             [](size_t, bool horde) { return !horde; });
         CHECKD(kept.size() == 1 && kept[0].guid == 2 && !kept[0].horde);
         CHECKD(why[0].counts[D::DonorGuards] == 1 && why[0].counts[D::DonorOk] == 1 && why[0].Checked() == 2);
+        CHECKD(why[0].refused[1][D::RefusedGuards] == 1 && why[0].refused[0][D::RefusedGuards] == 0);
+
+        // Guards on the nearer bot's own way: the next one comes, and nobody behind him is asked.
+        std::vector<uint32_t> askedWay;
+        std::vector<D::NearMove> const round = D::PlanNear(at, {{1, 0, 300, 0, 40, true}, {2, 0, 400, 0, 40, true},
+            {3, 0, 500, 0, 40, true}}, 200.0f, fitsAll, 10, 5000.0f, nullptr, {}, {},
+            [&askedWay](size_t, D::NearBot const& b) { askedWay.push_back(b.guid); return b.guid != 1; });
+        CHECKD(round.size() == 1 && round[0].guid == 2 && askedWay == std::vector<uint32_t>({1, 2}));
+    }
+    // A way as points: both ends, the long parts filled in, the short ones measured on.
+    {
+        using Way = std::vector<std::pair<float, float>>;
+        CHECKD(D::WaySamples({}, 10).empty() && D::WaySamples({{5, 5}}, 10) == Way({{5, 5}}));
+        CHECKD(D::WaySamples({{0, 0}, {25, 0}}, 10) == Way({{0, 0}, {10, 0}, {20, 0}, {25, 0}}));
+        CHECKD(D::WaySamples({{0, 0}, {6, 0}, {6, 8}}, 10) == Way({{0, 0}, {6, 4}, {6, 8}}));
+        CHECKD(D::WaySamples({{0, 0}, {0, 0}, {3, 0}}, 10) == Way({{0, 0}, {3, 0}}));
+    }
+    // LivingNearNeutralSplit, walking bots.
+    {
+        using Rule = D::SideWish::Rule;
+        auto const wish = [](Rule rule, uint32_t haveA, uint32_t haveH, bool horde = false, uint32_t pct = 50)
+        {
+            D::SideWish w;
+            w.rule = rule;
+            w.horde = horde;
+            w.alliancePct = pct;
+            w.have[0] = haveA;
+            w.have[1] = haveH;
+            return w;
+        };
+        CHECKD(!wish(Rule::Split, 0, 0).NextHorde() && wish(Rule::Split, 1, 0).NextHorde());
+        CHECKD(!wish(Rule::Split, 0, 10).NextHorde() && wish(Rule::Split, 10, 0).NextHorde());
+        CHECKD(!wish(Rule::Split, 40, 0, false, 100).NextHorde() && wish(Rule::Split, 0, 0, false, 1).NextHorde());
+        CHECKD(wish(Rule::Own, 0, 50, true).NextHorde() && !wish(Rule::OwnFirst, 50, 0).NextHorde());
+        for (uint32_t const pct : {25u, 50u, 80u}) // the share is kept over a whole crowd
+        {
+            D::SideWish w = wish(Rule::Split, 0, 0, false, pct);
+            for (int i = 0; i < 100; ++i)
+                ++w.have[w.NextHorde() ? 1 : 0];
+            CHECKD(w.have[0] == pct);
+        }
+
+        std::vector<D::NearBot> const mixed = {{1, 0, 300, 0, 40, true}, {2, 0, 310, 0, 40, true}, {3, 0, 320, 0, 40, true},
+            {4, 0, 400, 0, 40, false}, {5, 0, 410, 0, 40, false}, {6, 0, 420, 0, 40, false}};
+        auto const picks = [&](D::SideWish const& w, std::vector<D::NearBot> const& bots, uint32_t room, bool other = true)
+        {
+            std::vector<D::NearPlayer> one = {{1, 0, 0, 0, 33, room}};
+            one[0].wish = w;
+            std::vector<uint32_t> guids;
+            for (D::NearMove const& m : D::PlanNear(one, bots, 200.0f, fitsAll, 10, 5000.0f, nullptr, {}, {}, {},
+                [other](size_t, bool) { return other; }))
+                guids.push_back(m.guid);
+            return guids;
+        };
+        using Guids = std::vector<uint32_t>;
+        CHECKD(picks({}, mixed, 4) == Guids({1, 2, 3, 4})); // no wish: the nearest, as without the split
+        CHECKD(picks(wish(Rule::Split, 0, 0), mixed, 4) == Guids({4, 1, 5, 2})); // two of each
+        CHECKD(picks(wish(Rule::Split, 0, 10), mixed, 3) == Guids({4, 5, 6})); // ten Horde there or on the way
+        std::vector<D::NearBot> const hordeOnly(mixed.begin(), mixed.begin() + 3);
+        CHECKD(picks(wish(Rule::Split, 0, 0), hordeOnly, 2, false).empty()); // the parked Alliance bots come
+        CHECKD(picks(wish(Rule::Split, 0, 0), hordeOnly, 2) == Guids({1, 2})); // there are none
+        CHECKD(picks(wish(Rule::Own, 0, 0), hordeOnly, 2).empty());
+        CHECKD(picks(wish(Rule::OwnFirst, 0, 0), mixed, 5) == Guids({4, 5, 6, 1, 2}));
+
+        std::vector<D::NearPlayer> one = {{1, 0, 0, 0, 33, 2}};
+        one[0].wish = wish(Rule::Own, 0, 0);
+        std::vector<D::DonorTally> tally(1);
+        D::PlanNear(one, hordeOnly, 200.0f, fitsAll, 10, 5000.0f, &tally);
+        CHECKD(tally[0].counts[D::DonorSide] == 3 && tally[0].Checked() == 3);
     }
 
     std::string const nearLine = D::NearPart({{7, 12, band}, {0, 3, band}}, 4, 0);
     std::printf("%s\n", nearLine.c_str());
-    CHECKD(nearLine == " near=7:12/10-15,0:3/10-15 steerNear=4 relocated=0");
-    CHECKD(D::NearPart({}, 0, 0) == " near=- steerNear=0 relocated=0");
+    CHECKD(nearLine == " near=7:12/10-15,0:3/10-15 steerNear=4 relocated=0 nearA=7:12,0:3 nearH=7:0,0:0");
+    CHECKD(D::NearPart({}, 0, 0) == " near=- steerNear=0 relocated=0 nearA=- nearH=-");
+    CHECKD(D::NearPart({{7, 12, band, 5}}, 0, 0) == " near=7:12/10-15 steerNear=0 relocated=0 nearA=7:7 nearH=7:5");
     // Each player's own band.
-    CHECKD(D::NearPart({{7, 98, {100, 110}}, {0, 13, village}}, 0, 0) == " near=7:98/100-110,0:13/12-15 steerNear=0 relocated=0");
+    CHECKD(D::NearPart({{7, 98, {100, 110}}, {0, 13, village}}, 0, 0) == " near=7:98/100-110,0:13/12-15 steerNear=0 relocated=0 "
+        "nearA=7:98,0:13 nearH=7:0,0:0");
     std::printf(g_fail ? "test_population_director: FAILED %d\n" : "test_population_director: passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

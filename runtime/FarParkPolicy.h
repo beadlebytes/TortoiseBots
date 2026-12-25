@@ -115,23 +115,32 @@ inline bool PaperSpotOk(PaperKind kind, bool zoneFits, bool ownHomeZone)
 enum class Side : uint8_t { Alliance, Horde, Any };
 inline Side SideOf(bool horde) { return horde ? Side::Horde : Side::Alliance; }
 
+// A walk link into a node.
+struct Link
+{
+    uint32_t node = 0; // where it comes from
+    float yd = 0;      // its length
+    bool closedA = false, closedH = false; // LivingNearGuardYd: a guard post hostile to the Alliance, to the Horde, is near the way
+    Link(uint32_t from, float lengthYd) : node(from), yd(lengthYd) {}
+};
+
 struct Node
 {
     uint32_t map = 0;
     float x = 0, y = 0;
     uint32_t zone = 0;
     bool usable = false;                             // no portal, no transport
-    std::vector<std::pair<uint32_t, float>> from;    // nodes with a walk link to this one, and its length
+    std::vector<Link> from;                          // the walk links to this one
     float z = 0;
     uint32_t mobLevelA = 0, mobLevelH = 0;           // CampLevel of the mobs there hostile to the Alliance, to the Horde
     uint8_t extra = 0; // ArrivalSpots::Kind, a landing point only: no goal, no way through. 0: a travel node
     bool closedA = false, closedH = false; // LivingNearGuardYd: a guard post hostile to the Alliance, to the Horde, is near
 };
 
-// No goal, no landing spot and no way through for that side.
-inline bool Closed(Node const& node, Side side)
+// No goal, no landing spot and no way through for that side. A Node or a Link.
+template <typename Place> bool Closed(Place const& place, Side side)
 {
-    return side == Side::Alliance ? node.closedA : side == Side::Horde && node.closedH;
+    return side == Side::Alliance ? place.closedA : side == Side::Horde && place.closedH;
 }
 
 // AiPlayerbot.LivingNearMaxHeight: is a place at most maxYd above or below another? 0: any height will do.
@@ -219,7 +228,7 @@ struct SpotLimits
 
 // Every spot a bot could walk in from (at least hiddenYd from every viewer), shortest walk first: the walk links followed
 // backwards from the goals. maxHeightYd holds for the spot only: the way there may climb.
-// extras: the points of AiPlayerbot.LivingSpotExtra too. side: no spot at, and no way through, a node closed to it.
+// extras: the points of AiPlayerbot.LivingSpotExtra too. side: no spot at, and no way through, a node or a link closed to it.
 inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector<uint32_t> const& goals,
     std::vector<Viewer> const& viewers, uint32_t map, float x, float y, float hiddenYd, float z = 0, float maxHeightYd = 0, bool extras = false,
     SpotLimits const& limits = {}, Side side = Side::Any)
@@ -249,16 +258,16 @@ inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector
             spots.push_back({i, goalOf[i], route, viewerYd});
         for (auto const& link : n.from)
         {
-            if (link.first >= nodes.size())
+            if (link.node >= nodes.size() || Closed(link, side))
                 continue;
-            Node const& m = nodes[link.first];
-            float const next = route + link.second;
+            Node const& m = nodes[link.node];
+            float const next = route + link.yd;
             if (!m.usable || (m.extra && !extras) || Closed(m, side) || m.map != map || next > limits.routeYd || Director::Dist2D(m.x, m.y, x, y) > limits.searchYd ||
-                (best[link.first] >= 0.0f && best[link.first] <= next))
+                (best[link.node] >= 0.0f && best[link.node] <= next))
                 continue;
-            best[link.first] = next;
-            goalOf[link.first] = goalOf[i];
-            open.emplace(next, link.first);
+            best[link.node] = next;
+            goalOf[link.node] = goalOf[i];
+            open.emplace(next, link.node);
         }
     }
     return spots; // popped in route order
@@ -643,10 +652,14 @@ struct WakeRoom
 // Parked bots for what the lit ones left short (players[i].shortBy is the rest). Director::ServedFirst, longest parked first.
 // Where a bot is parked does not matter; its level and faction must fit the player's zone. The spots here only tell
 // whether a wake can work: the wake itself looks again with the viewers of that moment.
+// NearPlayer::wish: the wanted side first, asked anew after each pick; the other side only when none of it can be taken, and
+// never for SideWish::Rule::Own. A spent budget or room is no such reason: the next pass goes on.
+// unfit (log only): a donor `fits` refused for that player.
 inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std::vector<Donor> donors,
     std::function<bool(uint32_t zone, uint32_t level, bool horde)> const& fits,
     std::function<int(size_t playerIndex, Donor const&)> const& spotFor /* 1 yes, 0 no spot, -1 no goal for anyone: the player is
-        done, -2 not this bot, already counted (no spot, or guards close every goal to its side): the next one is asked */, uint32_t budget, WakeRoom room = {})
+        done, -2 not this bot, already counted (no spot, or guards close every goal to its side): the next one is asked */, uint32_t budget, WakeRoom room = {},
+    std::function<void(size_t playerIndex, Donor const&)> const& unfit = {})
 {
     WakePlan plan;
     std::stable_sort(donors.begin(), donors.end(), [](Donor const& a, Donor const& b)
@@ -661,28 +674,52 @@ inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std:
     for (size_t const pi : order)
     {
         uint32_t taken = 0;
-        for (size_t i = 0; i < donors.size() && taken < players[pi].shortBy && plan.moves.size() < budget &&
-            room.Has(pi); ++i)
+        Director::SideWish wish = players[pi].wish;
+        using Rule = Director::SideWish::Rule;
+        size_t next[2] = {0, 0}; // the first donor not asked yet: Alliance, Horde (no wish: [0], for both)
+        // Takes the longest parked one left, of that side or (any) of either. 1: done, 0: there is none, -1: no goal for anyone.
+        auto const take = [&](bool any, bool horde) -> int
         {
-            if (used[i] || !fits(players[pi].zone, donors[i].level, donors[i].horde))
-                continue;
-            int const spot = spotFor(pi, donors[i]);
-            if (spot == -2)
-                continue;
-            if (spot < 0)
+            for (size_t& i = next[!any && horde ? 1 : 0]; i < donors.size();)
             {
-                ++plan.noGoal;
-                break;
+                size_t const at = i++;
+                Donor const& donor = donors[at];
+                if (used[at] || (!any && donor.horde != horde))
+                    continue;
+                if (!fits(players[pi].zone, donor.level, donor.horde))
+                {
+                    if (unfit)
+                        unfit(pi, donor);
+                    continue;
+                }
+                int const spot = spotFor(pi, donor);
+                if (spot == -2)
+                    continue;
+                if (spot < 0)
+                {
+                    ++plan.noGoal;
+                    return -1;
+                }
+                if (!spot)
+                {
+                    ++plan.noSpot;
+                    continue;
+                }
+                used[at] = true;
+                plan.moves.push_back({donor.guid, pi});
+                room.Take(pi);
+                ++wish.have[donor.horde ? 1 : 0];
+                ++taken;
+                return 1;
             }
-            if (!spot)
-            {
-                ++plan.noSpot;
-                continue;
-            }
-            used[i] = true;
-            plan.moves.push_back({donors[i].guid, pi});
-            room.Take(pi);
-            ++taken;
+            return 0;
+        };
+        for (int got = 1; got > 0 && taken < players[pi].shortBy && plan.moves.size() < budget && room.Has(pi);)
+        {
+            bool const horde = wish.NextHorde();
+            got = wish.rule == Rule::None ? take(true, false) : take(false, horde);
+            if (!got && wish.rule != Rule::None && wish.rule != Rule::Own)
+                got = take(false, !horde);
         }
     }
     return plan;

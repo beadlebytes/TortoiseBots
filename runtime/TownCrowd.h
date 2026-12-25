@@ -216,6 +216,22 @@ inline Answer TownFor(List const& list, Where const& at, Hold& hold, float holdY
     return answer;
 }
 
+// AiPlayerbot.LivingNearNeutralSplit (percent Alliance, 0: off): whose bots come to a player. ownLand: a capital or one side's
+// home zone, where it is as without the split. Inside a town with a side that side alone, around it that side first, everywhere
+// else in contested land both by the split. Without a list nobody knows whose a town is: no rule.
+inline Director::SideWish WishFor(uint32_t split, bool listOn, Answer const& answer, bool ownLand)
+{
+    using Rule = Director::SideWish::Rule;
+    Director::SideWish wish;
+    if (!split || !listOn || ownLand)
+        return wish;
+    wish.alliancePct = std::min<uint32_t>(split, 100);
+    HubSide const side = answer.town ? answer.town->side : HubSide::Neutral;
+    wish.rule = side == HubSide::Neutral ? Rule::Split : answer.held ? Rule::OwnFirst : Rule::Own;
+    wish.horde = side == HubSide::Horde;
+    return wish;
+}
+
 // AiPlayerbot.LivingNearTownAnchors: which test anchors get their town's number too. Names of TestAnchorList with "," or a
 // space between them, or "all". Empty: none.
 struct Anchors
