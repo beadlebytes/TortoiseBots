@@ -26,6 +26,7 @@
 #include "../runtime/HostPerf.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "../ai/playerbot/policy/travel/EliteStepAwayPolicy.h"
+#include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
 #include "../ai/playerbot/policy/rpg/CheapLookupsPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteReachPolicy.h"
@@ -165,6 +166,9 @@ static void ReloadTurnCapKeys()
     if (eliteRetry != ai::EliteStepAway::RetrySec().exchange(eliteRetry))
         TB_LOG_BASIC("TortoiseBots: wait after a failed step away from an elite (AiPlayerbot.EliteAvoidRetrySec): %u s%s", eliteRetry,
             eliteRetry && !deadlineMs ? " (no stop within a turn while AiPlayerbot.BotTurnDeadlineMs is 0)" : "");
+    uint32 const standSec = ai::TravelStand::ClampCountSec(ReadLiveConfUint("TravelStandCountSec", "AiPlayerbot.TravelStandCountSec"));
+    if (standSec != ai::TravelStand::CountSec().exchange(standSec))
+        TB_LOG_BASIC("TortoiseBots: standing that counts as one failed travel move (AiPlayerbot.TravelStandCountSec): %u s", standSec);
     uint32 const reachKeep = ReadLiveConfUint("RouteReachKeep", "AiPlayerbot.RouteReachKeep") ? 1 : 0;
     if (reachKeep != ai::routereach::Keep().exchange(reachKeep))
         TB_LOG_BASIC("TortoiseBots: keep the reachable nodes of a failed route search (AiPlayerbot.RouteReachKeep): %u", reachKeep);
@@ -384,7 +388,8 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("%s", line.c_str());
         }
     }
-    // The "jump searches" and "elite step away" lines every five minutes, whatever their settings say and also at 0 tries.
+    // The "jump searches", "elite step away" and "travel stands" lines every five minutes, whatever their settings say and
+    // also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
         static uint32 s_jumpSearchLineMs = 0;
@@ -400,6 +405,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace SA = ai::EliteStepAway;
                 std::string const eliteLine = SA::TakeLine(SA::Counters(), sinceMs / 1000, SA::RetrySec().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", eliteLine.c_str());
+                namespace TS = ai::TravelStand;
+                std::string const standLine = TS::TakeLine(TS::Counters(), sinceMs / 1000, TS::CountSec().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", standLine.c_str());
             }
             s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }

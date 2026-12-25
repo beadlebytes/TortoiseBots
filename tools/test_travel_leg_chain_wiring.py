@@ -40,7 +40,7 @@ class LegChainTravelWiringTest(unittest.TestCase):
 
     def test_pure_walk_only(self):
         helper = TRAVEL[TRAVEL.index("bool MoveToTravelTargetAction::TravelLegChainDue("):]
-        helper = helper[:helper.index("bool MoveToTravelTargetAction::TravelMoveMadeNoProgress()")]
+        helper = helper[:helper.index("ai::TravelStand::Move MoveToTravelTargetAction::CheckTravelStand(")]
         for guard in ("IsInCombat()", "IsTaxiFlying()", "IsFlying()", "IsMounted()",
                       "IsBeingTeleported()", "GetTransport()", "InBattleGround()",
                       "IsInWater()", "IsUnderwater()", "MOVEFLAG_SWIMMING",
@@ -49,14 +49,14 @@ class LegChainTravelWiringTest(unittest.TestCase):
 
     def test_failure_handling_untouched(self):
         helper = TRAVEL[TRAVEL.index("bool MoveToTravelTargetAction::TravelLegChainDue("):]
-        helper = helper[:helper.index("bool MoveToTravelTargetAction::TravelMoveMadeNoProgress()")]
+        helper = helper[:helper.index("ai::TravelStand::Move MoveToTravelTargetAction::CheckTravelStand(")]
         self.assertIn("moveFailReason != MOVE_FAIL_NONE", helper)
         self.assertIn("GetPath().size() < 2", helper)
         self.assertIn("IsWalkable()", helper)
 
     def test_own_spline_only(self):
         helper = TRAVEL[TRAVEL.index("bool MoveToTravelTargetAction::TravelLegChainDue("):]
-        helper = helper[:helper.index("bool MoveToTravelTargetAction::TravelMoveMadeNoProgress()")]
+        helper = helper[:helper.index("ai::TravelStand::Move MoveToTravelTargetAction::CheckTravelStand(")]
         self.assertIn('"DispatchMovement"', helper)
         self.assertIn("TravelLegChainDecide", helper)
     def test_helper_declared(self):

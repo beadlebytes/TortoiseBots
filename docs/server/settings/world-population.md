@@ -74,6 +74,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.AbandonedInstanceGraceSec`](#aiplayerbotabandonedinstancegracesec) | `90` | Grace period in seconds before an abandoned random or autonomous bot inside a dungeon or raid returns to its homebind. |
 | [`AiPlayerbot.UnstuckHearthLevelFit`](#aiplayerbotunstuckhearthlevelfit) | `1` | Requires bot hearthstone bind point to be within 10 levels of bot level. |
 | [`AiPlayerbot.StuckTravelTeleport`](#aiplayerbotstucktravelteleport) | `1` | Teleports long-stuck masterless bots directly to their travel destinations. |
+| [`AiPlayerbot.TravelStandCountSec`](#aiplayerbottravelstandcountsec) | `0` | Seconds of standing still on a trip that count as one failed move; six give the target up. |
 | [`AiPlayerbot.UnstuckHearthMinDistance`](#aiplayerbotunstuckhearthmindistance) | `300` | Minimum distance from bind point before an unstuck bot casts hearthstone. |
 | [`AiPlayerbot.BotQuestLogUpkeep`](#aiplayerbotbotquestlogupkeep) | `1` | Enables autonomous quest log pruning, turn-in prioritization, and cleanup. |
 | [`AiPlayerbot.AutoDoQuests`](#aiplayerbotautodoquests) | `1` | Pool bots quest and travel on their own; off also disables guild orders. |
@@ -842,6 +843,24 @@ If a masterless pool bot's travel trip hits the stuck retry limit (about six fai
 Teleporting only functions on the same map, never fires while any human player is near either the bot or the destination, is rate-limited to once per 10 minutes per bot, and never applies to player-owned bots or hired companions (autonomous alts still qualify for the same-map recovery). This frees bots stranded swimming in ocean geometry.
 
 Setting this to `0` causes the bot to abandon the destination and pick a new target instead.
+
+</details>
+
+### `AiPlayerbot.TravelStandCountSec`
+How many seconds a bot may stand still on a trip before it counts as one failed move. Six failures give the target up.
+**Default:** `0` (the old count) · **Values:** `0` to `60` · **Restart:** not needed, `.reload config`
+
+<details>
+<summary>How it works in detail</summary>
+
+A move can report success while the bot does not take a step, for example when the walking map only gives part of the way and the bot already stands at its end. With `0`, 5 seconds within 2 yd count as one failure, but every other move takes one off again, so the count hardly ever reaches six and the bot can stand for many minutes.
+
+Above `0` a failure only comes off when the bot has walked out of the 2 yd circle. A bot that stands gives up after about six times the setting:
+- It teleports to its goal (`StuckTravelTeleport`), when no player is within sight range of either end or the landing. Sight range is `Visibility.Distance.Continents`, or `ReactDistance` when that is more.
+- Otherwise it drops the target and leaves that kind of trip for 5 minutes.
+- When a player can see it, it takes one small step toward the goal first. The next time at that place it drops the target.
+
+Waiting for a boat, a lift or a group member does not count. The `travel stands` line (see [Logging](logging.md)) is written with either value.
 
 </details>
 

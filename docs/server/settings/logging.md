@@ -535,6 +535,17 @@ The times are the walk check and the search, without the move after it. After a 
 
 `waits` counts the turns that did not look because of the wait; they are not tries. It is always 0 with `EliteAvoidRetrySec` 0. `longest` is the longest try. After a `.reload config` the next line covers both values of the setting.
 
+### Travel stands line (no setting)
+
+`TortoiseBots: travel stands (<s> s, TravelStandCountSec <n>): stands <n>, over 60 s <n>, longest <n> s, gave up <n>, again <n>` is written every five minutes, also when all are 0. A stand is a bot whose travel moves report success while it stays within 2 yd of one place, toward one goal. Ten seconds without a travel move end it.
+- `stands`: stands with at least one counted failure (`TravelStandCountSec` seconds of standing, 5 at 0). A failure on the very first move is the pause before it and does not make a stand.
+- `over 60 s`: stands that passed 60 seconds. It is counted when it happens, so one can appear in a later line than its stand.
+- `longest`: the longest stand so far, from its first move. A stand that goes on over several lines shows in each.
+- `gave up`: stands that ended with the target dropped or a teleport to the goal.
+- `again`: stands within 10 yd of the bot's own last give-up, at most 10 minutes after it.
+
+After a `.reload config` the next line covers both values of the setting.
+
 ### Director donor line (no setting)
 
 With `LivingWorld = 1` the director's minute line is followed by one line for each player and zone that wanted more bots nearby:

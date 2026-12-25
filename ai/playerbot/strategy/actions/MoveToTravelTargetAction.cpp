@@ -57,10 +57,12 @@ static constexpr int32 AUTO_HAND_IN_PARK = 30 * MINUTE;       // the quest's han
 // No-displacement watchdog: a move that reports success while the bot stands
 // still (spline into geometry, collapsed shortcut) must fill the same failure
 // budget a refused move does. Same anchor + window as the "move to loot"
-// watchdog (MovementActions.cpp): a walking bot covers this in about a
-// second, so only a bot that truly stands still ever trips it.
-static constexpr float TRAVEL_NO_PROGRESS_RADIUS = 2.0f;  // yards
-static constexpr time_t TRAVEL_NO_PROGRESS_TIMEOUT = 5;   // seconds
+// watchdog (MovementActions.cpp). Radius, window and what takes a failure off
+// again: TravelStandPolicy.h (AiPlayerbot.TravelStandCountSec).
+static ai::TravelStand::Spot StandSpot(WorldPosition const& pos)
+{
+    return { pos.GetMapId(), pos.getX(), pos.getY(), pos.getZ() };
+}
 
 // The hand-in destination a travel target is currently carrying, when it is a
 // taker trip a pool bot could hand in. nullptr for every other purpose.
@@ -335,7 +337,8 @@ bool MoveToTravelTargetAction::TryRescueServiceTrip(TravelTarget* target, std::s
     if (ai->HasRealPlayerMaster() || !sRandomBotFacade.IsFreeBot(bot))
         return false;
     WorldPosition const botPos(bot);
-    if (ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) || ai->HasPlayerNearby(location, sPlayerbotAIConfig.reactDistance))
+    float const sightYd = RescueSightYd();
+    if (ai->HasPlayerNearby(botPos, sightYd) || ai->HasPlayerNearby(location, sightYd))
         return false;
 
     AiObjectContext* context = ai->GetAiObjectContext();
@@ -346,6 +349,9 @@ bool MoveToTravelTargetAction::TryRescueServiceTrip(TravelTarget* target, std::s
     WorldPosition landing;
     if (!FindRescueLanding(bot, location, landing))
         return false;
+    // The landing can be 30 yd off the checked point.
+    if (ai::TravelStand::CountSec().load(std::memory_order_relaxed) && ai->HasPlayerNearby(landing, sightYd))
+        return false;
     location = landing;
 
     if (!bot->TeleportTo(location.GetMapId(), location.getX(), location.getY(), location.getZ(),
@@ -354,6 +360,7 @@ bool MoveToTravelTargetAction::TryRescueServiceTrip(TravelTarget* target, std::s
 
     SET_AI_VALUE2(time_t, "manual time", "service trip rescue", now);
     target->SetRetry(true, 0);
+    stands.GaveUp(ai::TravelStand::Counters(), WorldTimer::getMSTime());
     sPlayerbotAIConfig.logEvent(ai, "ServiceTripTeleport", purpose,
         std::to_string((int32)WorldPosition(bot).distance(location)));
     return true;
@@ -394,15 +401,20 @@ bool MoveToTravelTargetAction::TryRescueStuckTravel(TravelTarget* target, std::s
         TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid()))
         return false;
     WorldPosition const botPos(bot);
-    bool const watched = ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) ||
-        ai->HasPlayerNearby(location, sPlayerbotAIConfig.reactDistance);
+    float const sightYd = RescueSightYd();
+    bool const watched = ai->HasPlayerNearby(botPos, sightYd) || ai->HasPlayerNearby(location, sightYd);
     if (ai::WatchedRescueMayStep(watched, target->IsForced()))
     {
         // A watched rescue refuses the teleport but the walk is unwatched:
         // stepping toward the target instead of returning silently keeps
         // the bot progressing (and logging) instead of freezing in place.
-        if (TryStepTowardTarget(location))
+        // With TravelStandCountSec only once per place: a step that ends in
+        // the same stand again drops the target.
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (stands.MayStep(StandSpot(botPos), StandSpot(location), nowMs, ai::TravelStand::CountSec().load(std::memory_order_relaxed)) &&
+            TryStepTowardTarget(location))
         {
+            stands.Stepped(StandSpot(botPos), StandSpot(location), nowMs);
             target->SetRetry(true, 1);
             return true;
         }
@@ -429,17 +441,20 @@ bool MoveToTravelTargetAction::TryRescueStuckTravel(TravelTarget* target, std::s
             found = true;
             break;
         }
-        if (!found || ai->HasPlayerNearby(landing, sPlayerbotAIConfig.reactDistance))
+        if (!found || ai->HasPlayerNearby(landing, sightYd))
             return false;
         landedOn = "node";
     }
+    else if (ai::TravelStand::CountSec().load(std::memory_order_relaxed) && ai->HasPlayerNearby(landing, sightYd))
+        return false;
 
     if (!bot->TeleportTo(landing.GetMapId(), landing.getX(), landing.getY(), landing.getZ(), botPos.GetAngleTo(landing)))
         return false;
 
     SET_AI_VALUE2(time_t, "manual time", "stuck travel rescue", now);
     target->SetRetry(true, 0);
-    noProgressArmed = false;
+    standWatch.Disarm();
+    stands.GaveUp(ai::TravelStand::Counters(), WorldTimer::getMSTime());
     sPlayerbotAIConfig.logEvent(ai, "StuckTravelTeleport", purpose,
         std::to_string((int32)botPos.distance(landing)) + ":" + landedOn + ":" +
         std::to_string((int32)botPos.getZ()) + ">" + std::to_string((int32)location.getZ()));
@@ -584,7 +599,7 @@ bool MoveToTravelTargetAction::TravelLegChainDue(PlayerbotAI* ai, Player* bot)
         == TravelLegChainVerdict::Chain;
 }
 
-bool MoveToTravelTargetAction::TravelMoveMadeNoProgress()
+ai::TravelStand::Move MoveToTravelTargetAction::CheckTravelStand(uint32 countSec)
 {
     time_t const now = time(0);
     LastMovement& lastMove = AI_VALUE(LastMovement&, "last movement");
@@ -592,36 +607,20 @@ bool MoveToTravelTargetAction::TravelMoveMadeNoProgress()
     // A scheduled teleport-hop wait stands still by design: the bot jumped
     // forward and the next move goes out once the hop's travel time passes.
     if (lastMove.nextTeleport > now)
-        return false;
+        return ai::TravelStand::Move::Exempt;
 
     // A transport leg (boat/dock wait) stands still by design.
     for (PathNodePoint const& point : lastMove.lastPath.GetPath())
         if (point.type == PathNodeType::NODE_TRANSPORT)
-            return false;
+            return ai::TravelStand::Move::Exempt;
 
-    float const x = bot->GetPositionX();
-    float const y = bot->GetPositionY();
-    float const dx = x - noProgressX;
-    float const dy = y - noProgressY;
-    bool const anchored = noProgressArmed &&
-        dx * dx + dy * dy <= TRAVEL_NO_PROGRESS_RADIUS * TRAVEL_NO_PROGRESS_RADIUS;
-    if (!anchored)
-    {
-        noProgressArmed = true;
-        noProgressX = x;
-        noProgressY = y;
-        noProgressSince = now;
-        return false;
-    }
+    return standWatch.Check(bot->GetPositionX(), bot->GetPositionY(), static_cast<int64_t>(now), countSec);
+}
 
-    if (now - noProgressSince < TRAVEL_NO_PROGRESS_TIMEOUT)
-        return false;
-
-    // Stood inside the radius for the whole window while moves kept
-    // reporting success: count it and start a new window, so a continued
-    // stand keeps filling the failure budget below.
-    noProgressSince = now;
-    return true;
+float MoveToTravelTargetAction::RescueSightYd()
+{
+    return ai::TravelStand::SightYd(ai::TravelStand::CountSec().load(std::memory_order_relaxed), sPlayerbotAIConfig.reactDistance,
+        World::GetMaxVisibleDistanceOnContinents());
 }
 
 // Flight plan: decided ONCE per travel target (item 5) in
@@ -839,7 +838,8 @@ bool MoveToTravelTargetAction::TryStepTowardTarget(WorldPosition const& location
         if (context->HasValue("manual time", hopKey) && context->GetValue<time_t>("manual time", hopKey)->Get() > now - 30)
             return false;
         WorldPosition hop = botPos;
-        if (hop.ClosestCorrectPoint(15.0f, 10.0f, bot->GetInstanceId()) && !ai->HasPlayerNearby(botPos, sPlayerbotAIConfig.reactDistance) &&
+        if (hop.ClosestCorrectPoint(15.0f, 10.0f, bot->GetInstanceId()) && !ai->HasPlayerNearby(botPos, RescueSightYd()) &&
+            (!ai::TravelStand::CountSec().load(std::memory_order_relaxed) || !ai->HasPlayerNearby(hop, RescueSightYd())) &&
             bot->TeleportTo(hop.GetMapId(), hop.getX(), hop.getY(), hop.getZ(), bot->GetOrientation()))
         {
             context->GetValue<time_t>("manual time", hopKey)->Set(now);
@@ -911,7 +911,7 @@ bool MoveToTravelTargetAction::RegainLiftTopDoor(ai::LiftCar const* boarding)
         ai::LiftTopDoor const* const door = ai::LiftTopDoorFor(car.entry);
         if (&car == boarding || !door || !ai::OverLiftTopShaft(car, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
             continue;
-        noProgressArmed = false;
+        standWatch.Disarm();
         // Still on its way over the shaft (a step-off): let it finish.
         if (!bot->movespline->Finalized())
         {
@@ -986,7 +986,7 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
 
     // Stand at the shaft from here on, never walk on toward the goal: past
     // the shaft the mesh climbs the lift path in the air.
-    noProgressArmed = false;
+    standWatch.Disarm();
     // The server keeps a car at its spawn, up to 130 yd above or below.
     GameObject* carObject = bot->FindNearestGameObject(car.entry, 150.0f);
     if (!carObject && (!door || place == ai::LiftTopPlace::AtDoor))
@@ -1080,7 +1080,7 @@ bool MoveToTravelTargetAction::ContinueMesaLiftRide()
     bool const placeable = bot->IsInWorld() && !bot->IsBeingTeleported() && bot->GetMapId() == rideMapId;
     bool const abort = !onCar || !placeable || !bot->IsAlive();
 
-    noProgressArmed = false;
+    standWatch.Disarm();
     if (!arrived && !abort)
     {
         bot->GetMap()->PlayerRelocation(bot, car.x, car.y, carZ, bot->GetOrientation());
@@ -1323,7 +1323,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
             // Waiting for a group member stands still by design: disarm the
             // no-displacement watchdog so the first tick after the wait does
             // not read the wait itself as a stuck move.
-            noProgressArmed = false;
+            standWatch.Disarm();
 
             return true;
         }
@@ -1433,8 +1433,17 @@ bool MoveToTravelTargetAction::Execute(Event& event)
     // the 6-fail drop below never fired and the bot stood until the TRAVEL
     // timeout. The drop, the purpose park and the kind blacklist then engage
     // exactly as for a refused move; nothing is re-armed.
+    // AiPlayerbot.TravelStandCountSec: at 0 the other moves of a standing bot
+    // still take the failure off again (TravelStandPolicy.h).
     profTravel.Next(profProgressSlot, "travel move progress check");
-    bool const noProgress = canMove && TravelMoveMadeNoProgress();
+    namespace TS = ai::TravelStand;
+    uint32 const standSec = TS::CountSec().load(std::memory_order_relaxed);
+    TS::Move const standMove = canMove ? CheckTravelStand(standSec) : TS::Move::Failed;
+    bool const noProgress = canMove && standMove == TS::Move::Failed;
+    if (standMove == TS::Move::Exempt)
+        stands.End();
+    else if (canMove)
+        stands.Note(TS::Counters(), StandSpot(botLocation), StandSpot(location), WorldTimer::getMSTime(), noProgress);
 
     // A pool bot's hand-in trip keeps its move budget while it is getting
     // closer: 5 yd nearer the taker than ever before on this trip clears the
@@ -1611,6 +1620,8 @@ bool MoveToTravelTargetAction::Execute(Event& event)
             // active target would instead freeze ALL travel (IsActive stays
             // true, requests gate on it) for the whole window.
             sPlayerbotAIConfig.logEvent(ai, "TravelTargetDropped", purpose, std::to_string(target->GetRetryCount(true)));
+            if (!setAside)
+                stands.GaveUp(TS::Counters(), WorldTimer::getMSTime());
             // A workshop leg remembers its own point: the purpose park below
             // only delays the re-pick, which then offers the same forge
             // again. Inside smelt range the bot crafts from where it stands,
@@ -1643,7 +1654,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
                 SET_AI_VALUE2(bool, "manual bool", "trainer park needs money", false);
         }
     }
-    else
+    else if (TS::TakesFailureOff(standMove, standSec))
         target->DecRetry(true);
 
     profTravel.Next(profTailSlot, "travel move tail");

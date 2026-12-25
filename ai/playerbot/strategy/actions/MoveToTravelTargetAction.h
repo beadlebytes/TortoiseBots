@@ -1,6 +1,7 @@
 #pragma once
 #include "playerbot/policy/travel/MesaLiftPolicy.h"
 #include "playerbot/policy/travel/ServiceTripPolicy.h"
+#include "playerbot/policy/travel/TravelStandPolicy.h"
 #include "playerbot/PlayerbotAI.h"
 
 #include "playerbot/strategy/Action.h"
@@ -74,11 +75,14 @@ namespace ai
         // launched into geometry (or a collapsed shortcut) returns true while
         // the bot never displaces, and each phantom success decays the retry
         // budget, so the 6-fail drop never fires. Same anchor + window shape
-        // as MoveToLootAction::StuckOnApproach. Returns true when the bot has
-        // stood inside the radius for the whole window: the caller counts a
-        // failed move instead of decaying. A scheduled teleport-hop wait and
-        // a transport leg stand still by design and are skipped.
-        bool TravelMoveMadeNoProgress();
+        // as MoveToLootAction::StuckOnApproach. Failed when the bot has stood
+        // inside the radius for the whole window: the caller counts a failed
+        // move instead of decaying. A scheduled teleport-hop wait and a
+        // transport leg stand still by design (Exempt). The rules, and what
+        // takes a failure off: TravelStandPolicy.h.
+        ai::TravelStand::Move CheckTravelStand(uint32 countSec);
+        // Out of this distance from every player a rescue may teleport.
+        static float RescueSightYd();
         // True when the current walk leg's spline is nearly finished and the
         // next leg may be dispatched in the same Execute. Pure walk only:
         // refuses combat, flight, mounts, swimming, transports, dungeons and
@@ -91,10 +95,8 @@ namespace ai
         // door, unless it is there for `boarding` (AiPlayerbot.UndercityLiftTops). True when it acted.
         bool RegainLiftTopDoor(ai::LiftCar const* boarding);
 
-        float noProgressX = 0.0f;
-        float noProgressY = 0.0f;
-        time_t noProgressSince = 0;
-        bool noProgressArmed = false;
+        ai::TravelStand::Watch standWatch;
+        ai::TravelStand::Stands stands;
 
         // The lift car this bot stands on (MesaLiftPolicy.h), null when not riding.
         ai::MesaLift const* rideLift = nullptr;
