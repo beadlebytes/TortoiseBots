@@ -6,6 +6,7 @@
 #include "playerbot/BoundRunMapGuard.h"
 #include "../../../../runtime/CommandedGroupQuery.h"
 #include "playerbot/TravelNode.h"
+#include "host/ModuleLog.h"
 #include "runtime/T4ParallelAudit.h"
 
 using namespace ai;

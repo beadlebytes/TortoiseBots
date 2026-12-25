@@ -31,6 +31,7 @@
 #include <cstdlib>
 #include <iomanip>
 #include "playerbot/MmapGate.h"
+#include "host/ModuleLog.h"
 
 using namespace ai;
 
