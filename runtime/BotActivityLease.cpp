@@ -165,6 +165,7 @@ void BotActivityLeaseManager::GetActivityCounts(uint32_t& grinding, uint32_t& tr
             case BotActivity::Dungeon: break;
             case BotActivity::Parked: break;
             case BotActivity::Duel: break;
+            case BotActivity::OpenGroup: break;
             case BotActivity::Idle: break;
         }
     }
@@ -239,6 +240,7 @@ void BotActivityLeaseManager::EvictService(uint32_t guidLow, BotActivity evicted
         case BotActivity::Dungeon:
         case BotActivity::Parked:
         case BotActivity::Duel:
+        case BotActivity::OpenGroup:
             break;
     }
 }

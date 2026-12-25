@@ -1321,8 +1321,8 @@ void RandomBotService::RemoveExpiredBots(uint32_t diff)
             m_ageMs[i] = 0;
             continue;
         }
-        // A dungeon crew is not logged out under its run.
-        if (BotActivityLeaseManager::Instance().GetActivity(candidate.characterGuid.GetCounter()) == BotActivity::Dungeon)
+        // A dungeon crew is not logged out under its run, nor one of an open-world pair.
+        if (KeepsGroup(BotActivityLeaseManager::Instance().GetActivity(candidate.characterGuid.GetCounter())))
             continue;
         // An unfinished guild order keeps its bot online: order legs pay no
         // XP, so the timed logout below would park the order mid-farm.
@@ -2096,8 +2096,8 @@ void RandomBotService::Update(uint32_t diff)
             LineageStore::Instance().NoteLevel(candidate.characterGuid.GetCounter(), m_candidates[i].level, passTime);
 
         // A dungeon crew (another module holds the Dungeon lease) keeps its strategies and its
-        // corpse runs: no recovery revive, no strategy roulette, no timed gear seeding.
-        if (BotActivityLeaseManager::Instance().GetActivity(player->GetGUIDLow()) == BotActivity::Dungeon)
+        // corpse runs: no recovery revive, no strategy roulette, no timed gear seeding. So does an open-world pair.
+        if (KeepsGroup(BotActivityLeaseManager::Instance().GetActivity(player->GetGUIDLow())))
             continue;
 
         // Expired-value cleanup stays on the world thread. Each bot gets it

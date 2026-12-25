@@ -22,6 +22,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 LEAVE = (ROOT / "ai/playerbot/strategy/actions/LeaveGroupAction.cpp").read_text()
 INVITE_H = (ROOT / "ai/playerbot/strategy/actions/InviteToGroupAction.h").read_text()
 INVITE = (ROOT / "ai/playerbot/strategy/actions/InviteToGroupAction.cpp").read_text()
+LEASE = (ROOT / "runtime/BotActivityLease.h").read_text()
 ACTION = (ROOT / "ai/playerbot/strategy/actions/ReleaseSpiritAction.h").read_text()
 
 
@@ -31,9 +32,13 @@ def body(text, start, end):
 
 
 class DungeonCrewWiringTest(unittest.TestCase):
+    def test_keeps_group_means_a_crew_or_an_open_pair(self):
+        rule = body(LEASE, "inline bool KeepsGroup(", "}")
+        self.assertIn("activity == BotActivity::Dungeon || activity == BotActivity::OpenGroup", rule)
+
     def test_leave_far_away_refuses_dungeon_crew(self):
         fn = body(LEAVE, "bool LeaveFarAwayAction::isUseful()", "\n    }\n}")
-        self.assertIn("TortoiseBots::BotActivity::Dungeon", fn)
+        self.assertIn("TortoiseBots::KeepsGroup(", fn)
         guard = fn.index("ai::FarAwayLeaveAllowed(")
         self.assertLess(guard, fn.index("return true;"))
 
@@ -66,7 +71,7 @@ class DungeonCrewWiringTest(unittest.TestCase):
         rep = body(ACTION, "class RepopAction", "class SelfResurrectAction")
         ex = body(rep, "virtual bool Execute(Event& event) override", "virtual bool isUseful() override")
         guard = ex.index("ai::RepopLeavesGroup(")
-        self.assertIn("TortoiseBots::BotActivity::Dungeon", ex[guard:ex.index("RemoveMember(", guard)])
+        self.assertIn("TortoiseBots::KeepsGroup(", ex[guard:ex.index("RemoveMember(", guard)])
         self.assertLess(guard, ex.index("group->RemoveMember("))
         self.assertIn('#include "playerbot/policy/rpg/GroupHygienePolicy.h"', ACTION)
 

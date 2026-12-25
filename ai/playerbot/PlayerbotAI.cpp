@@ -4189,8 +4189,8 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
     // A bot leased to another module's dungeon crew keeps its master state as it is:
     // no strip, no adoption of the bot group leader. Both would rebuild the strategies
     // mid-fight and, through the BotManager (ClaimForMaster / ReleaseMaster), replace
-    // the Dungeon lease that keeps the random-bot services off the crew.
-    bool const dungeonCrew = TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) == TortoiseBots::BotActivity::Dungeon;
+    // the Dungeon lease that keeps the random-bot services off the crew. The same for a pair on an open-world quest.
+    bool const dungeonCrew = TortoiseBots::KeepsGroup(TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()));
     // A bot of a group a remote commander bound keeps its master and its group's leader as the binding has them: no
     // master strip below, no hand-over of the lead to a real player of the group and no adoption of a real player as
     // master (`.bot commander bind ... inparty` keeps players in the group; the lead bot leads it, and another player

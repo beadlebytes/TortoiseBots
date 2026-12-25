@@ -7,6 +7,7 @@
 #include "BudgetValues.h"
 #include "runtime/policy/provision/NearbyServicePolicy.h"
 #include "runtime/policy/ah/AhBuyerPolicy.h"
+#include "runtime/OpenGroupQuery.h"
 #include "playerbot/policy/gear/VendorTripPolicy.h"
 #include "playerbot/FollowUrgencyPolicy.h"
 
@@ -274,14 +275,14 @@ namespace ai
     {
     public:
         CanFightEliteValue(PlayerbotAI* ai) : BoolCalculatedValue(ai, "can fight elite", 2) {}
-        virtual bool Calculate() override { return bot->GetGroup() && AI_VALUE2(bool, "group and", "can fight equal") && AI_VALUE2(bool, "group and", "following party") && !ShouldSellValue::GroupMemberLeavingForVendor(ai); };
+        virtual bool Calculate() override { return TortoiseBots::HasStrongParty(bot) && AI_VALUE2(bool, "group and", "can fight equal") && AI_VALUE2(bool, "group and", "following party") && !ShouldSellValue::GroupMemberLeavingForVendor(ai); };
     };
 
     class CanFightBossValue : public BoolCalculatedValue
     {
     public:
         CanFightBossValue(PlayerbotAI* ai) : BoolCalculatedValue(ai, "can fight boss", 2) {}
-        virtual bool Calculate() override { return bot->GetGroup() && bot->GetGroup()->GetMembersCount() > 3 && AI_VALUE2(bool, "group and", "can fight equal") && AI_VALUE2(bool, "group and", "following party") && !ShouldSellValue::GroupMemberLeavingForVendor(ai); };
+        virtual bool Calculate() override { return TortoiseBots::HasStrongParty(bot) && bot->GetGroup()->GetMembersCount() > 3 && AI_VALUE2(bool, "group and", "can fight equal") && AI_VALUE2(bool, "group and", "following party") && !ShouldSellValue::GroupMemberLeavingForVendor(ai); };
     };
 
     // Set when a drink starts; cleared once mana reaches the stop line or a

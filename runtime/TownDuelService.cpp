@@ -19,6 +19,7 @@
 #include "../ai/playerbot/WorldPosition.h"
 #include "../ai/playerbot/strategy/values/TravelValues.h"
 #include "../host/ModuleLog.h"
+#include "ServiceTrip.h"
 
 #include "ObjectAccessor.h"
 #include "Player.h"
@@ -36,6 +37,9 @@ namespace TortoiseBots
 {
 
 using namespace TownDuel;
+using ServiceTrip::ReadSetting;
+using ServiceTrip::TargetOf;
+using ServiceTrip::Wake;
 
 namespace
 {
@@ -103,15 +107,6 @@ std::optional<EndNote> TakeEnd(uint32_t a, uint32_t b)
     return found;
 }
 
-std::string ReadSetting(std::vector<std::pair<std::string, std::string>> const& entries, char const* name, char const* fallback)
-{
-    std::string value;
-    for (auto const& entry : entries)
-        if (entry.first == name)
-            value = entry.second;
-    return value.empty() ? sConfig.GetStringDefault(name, fallback) : value;
-}
-
 ::Player* FindBot(uint32_t guid)
 {
     return sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, guid));
@@ -140,30 +135,6 @@ uint32_t DropPetDebuffs(::Player* player, ObjectGuid partner, std::time_t duelSt
     return static_cast<uint32_t>(found.size());
 }
 
-ai::TravelTarget* TargetOf(::PlayerbotAI* ai)
-{
-    return ai && ai->GetAiObjectContext() ? ai->GetAiObjectContext()->GetValue<ai::TravelTarget*>("travel target")->Get() : nullptr;
-}
-
-void ForgetTripFlags(::PlayerbotAI* ai)
-{
-    ai->GetAiObjectContext()->GetValue<bool>("travel target active")->Reset();
-    ai->GetAiObjectContext()->GetValue<bool>("travel target traveling")->Reset();
-}
-
-// What the bot's old trip leaves behind when another target takes its place; the walk would still act on it.
-void DropOldTrip(::PlayerbotAI* ai, ai::TravelTarget* target)
-{
-    // A condition that turns false, or a group member now in another group, ends the walk.
-    target->SetConditions({});
-    target->SetGroupCopy(ai::GuidPosition());
-    // A flight plan sends it to the flight master, and a service purpose stops it up to 10 yd short of the point.
-    ai::AiObjectContext* const context = ai->GetAiObjectContext();
-    context->GetValue<int32>("manual int", "flight from node")->Set(0);
-    context->GetValue<int32>("manual int", "flight to node")->Set(0);
-    context->GetValue<std::string>("manual string", "future travel purpose")->Reset();
-}
-
 // Is the bot's travel target still our walk to point?
 bool TripIsOurs(ai::TravelTarget* target, TestAnchor::Spot const& point)
 {
@@ -179,10 +150,7 @@ void EndTrip(::PlayerbotAI* ai, TestAnchor::Spot const& point)
     ai::TravelTarget* const target = TargetOf(ai);
     if (!TripIsOurs(target, point))
         return;
-    MaNGOS::Singleton<ai::TravelMgr>::Instance().SetNullTravelTarget(target);
-    target->SetForced(false);
-    target->SetConditions({});
-    ForgetTripFlags(ai);
+    ServiceTrip::Clear(ai, target);
 }
 
 // "travel once" keeps a bot fully active, near a player or not.
@@ -192,12 +160,6 @@ void KeepActive(::PlayerbotAI* ai, bool& added)
         return;
     ai->ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT);
     added = true;
-}
-
-void Wake(::PlayerbotAI* ai)
-{
-    ai->ClearActionClock();
-    ai->RequestTurnWake();
 }
 
 float YardsTo(::Player const* bot, TestAnchor::Spot const& spot)
@@ -517,8 +479,8 @@ bool TownDuelService::Send(Bot& bot, ::Player* player, uint32_t nowMs)
     auto* const destination = new ai::TemporaryTravelDestination(ai::WorldPosition(bot.point.map, bot.point.x, bot.point.y, bot.point.z));
     target->SetTarget(destination, destination->getPosition()); // owns it from here
     target->SetForced(true);
-    DropOldTrip(ai, target);
-    ForgetTripFlags(ai);
+    ServiceTrip::DropOld(ai, target);
+    ServiceTrip::ForgetFlags(ai);
     bot.trip = true;
     KeepActive(ai, bot.travelOnce);
     // True: the owner before us had added "travel once"; taking it back is ours now.

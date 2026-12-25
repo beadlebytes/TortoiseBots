@@ -3,6 +3,7 @@
 #include "../../runtime/policy/class/ShamanTankDetectionPolicy.h"
 #include "../../runtime/BotManager.h"
 #include "../../runtime/HireLifecycle.h"
+#include "../../runtime/OpenGroupQuery.h"
 #include "../../runtime/AltBotService.h"
 #include "../../runtime/policy/class/ShamanTankKitPolicy.h"
 #include "../../runtime/policy/class/ShamanTankLevelingPolicy.h"
@@ -1539,7 +1540,8 @@ void AiFactory::AddDefaultNonCombatStrategies(Player* player, PlayerbotAI* const
 
         RollWorldPvpSeek(player, facade);
 
-        if (!player->GetGroup() || facade->IsGroupLeader())
+        // One of an open-world pair keeps what a bot alone has, the leader and the other one.
+        if (!player->GetGroup() || facade->IsGroupLeader() || TortoiseBots::InOpenGroup(player->GetGUIDLow()))
         {
             // let 25% of random not grouped (or group leader) bots help other players
             if (!urand(0, 3))

@@ -233,8 +233,8 @@ namespace ai
             bool const keepsRunGroup = TortoiseBots::BotCommands::RunGroupKeepOn() &&
                 TortoiseBots::BotCommands::KeepsRunGroup(bot);
             if (ai::RepopLeavesGroup(ai->HasRealPlayerMaster(),
-                    TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) ==
-                        TortoiseBots::BotActivity::Dungeon || keepsRunGroup))
+                    TortoiseBots::KeepsGroup(TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow())) ||
+                        keepsRunGroup))
             {
                 if (Group* group = bot->GetGroup())
                 {

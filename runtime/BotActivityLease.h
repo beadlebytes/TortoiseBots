@@ -24,7 +24,12 @@ enum class BotActivity : uint8_t
     Parked,
     // One of a duel pair outside a city (TownDuelService): nothing takes it for the background; a claim ends the pair.
     Duel,
+    // One of a pair on an open-world quest (OpenGroupService): nothing takes it for the background; a claim ends the pair.
+    OpenGroup,
 };
+
+// The party belongs to a service: the bot's own rules neither leave it, nor hand it over, nor clean it up.
+inline bool KeepsGroup(BotActivity activity) { return activity == BotActivity::Dungeon || activity == BotActivity::OpenGroup; }
 
 inline char const* BotActivityName(BotActivity activity)
 {
@@ -39,6 +44,7 @@ inline char const* BotActivityName(BotActivity activity)
         case BotActivity::Dungeon: return "Dungeon";
         case BotActivity::Parked: return "Parked";
         case BotActivity::Duel: return "Duel";
+        case BotActivity::OpenGroup: return "OpenGroup";
     }
     return "Unknown";
 }

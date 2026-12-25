@@ -86,7 +86,7 @@ namespace ai
         if (!ai::FarAwayLeaveAllowed(
                 TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid()),
                 TortoiseBots::BotCommands::KeepsRunGroup(bot),
-                TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) == TortoiseBots::BotActivity::Dungeon))
+                TortoiseBots::KeepsGroup(TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()))))
             return false;
 
         Player* groupMaster = ai->GetGroupMaster();

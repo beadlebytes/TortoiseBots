@@ -19,6 +19,7 @@
 #include "DowntimeService.h"
 #include "PassingBuffsService.h"
 #include "TownDuelService.h"
+#include "OpenGroupService.h"
 #include "PlayerbotAIAdapter.h"
 #include "PlayerbotAIStorage.h"
 #include "RandomBotAccountRegistry.h"
@@ -2760,7 +2761,7 @@ bool T4MayLeaveGroup(::Player* bot)
 {
     return bot->GetGroup() && ::ai::FarAwayLeaveAllowed(
         HireLifecycle::Instance().IsHired(bot->GetObjectGuid()), BotCommands::KeepsRunGroup(bot),
-        BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) == BotActivity::Dungeon);
+        KeepsGroup(BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow())));
 }
 
 uint64_t T4BatchKey(::Player* bot, PlayerbotAI* ai)
@@ -4033,8 +4034,8 @@ bool MisplacedBotEligible(::Player* bot, int32& areaLevelOut, std::string* why =
         return no("has a master");
     if (sRandomBotFacade.IsPinnedBot(bot->GetGUIDLow()))
         return no("pinned bot");
-    if (BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) == BotActivity::Dungeon)
-        return no("dungeon crew");
+    if (KeepsGroup(BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow())))
+        return no("dungeon crew or open group");
 
     // Isolated custom starting zones (Alah'Thalas 2040, Thalassian Highlands 5225, Blackstone Island 5536)
     // lack walking paths/transports to the mainland; random bots here are always hopelessly misplaced.
@@ -4538,7 +4539,7 @@ bool BotManager::SendStrandedLowbieHome(::Player* bot)
         return false;
     if (sRandomBotFacade.IsPinnedBot(bot->GetGUIDLow()))
         return false;
-    if (BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) == BotActivity::Dungeon)
+    if (KeepsGroup(BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow())))
         return false;
     if (bot->GetLevel() >= ai::LOWBIE_GRAVEYARD_MAX_LEVEL)
         return false;
@@ -4907,7 +4908,7 @@ void BotManager::SweepOrphanedBotGroups(uint32_t diff)
         facts.hasMaster = !rec.masterGuid.IsEmpty();
         facts.hired = HireLifecycle::Instance().IsHired(rec.characterGuid);
         facts.pinned = sRandomBotFacade.IsPinnedBot(key);
-        facts.dungeonCrew = BotActivityLeaseManager::Instance().GetActivity(key) == BotActivity::Dungeon;
+        facts.dungeonCrew = KeepsGroup(BotActivityLeaseManager::Instance().GetActivity(key));
         facts.commandedGroup = p && BotCommands::KeepsRunGroup(p);
         facts.inGroup = group != nullptr;
         facts.groupHasRealPlayer = hasRealPlayer;
@@ -10695,6 +10696,7 @@ void BotManager::OnWorldUpdate(uint32_t diff)
     { HP::Scope timer(HP::Downtime); TortoiseBots::DowntimeService::Instance().Update(); }
     { HP::Scope timer(HP::PassingBuffs); TortoiseBots::PassingBuffsService::Instance().Update(diff); }
     { HP::Scope timer(HP::TownDuels); TortoiseBots::TownDuelService::Instance().Update(diff); }
+    { HP::Scope timer(HP::OpenGroups); TortoiseBots::OpenGroupService::Instance().Update(diff); }
     std::optional<HP::Scope> botsLoopTimer(std::in_place, HP::BotsLoop);
     // Core owns Headless session lifecycle (queue, LoginPlayer dispatch, reclaim).
     // Module only tracks BotRecord and polls adapter state. No pending promotion.

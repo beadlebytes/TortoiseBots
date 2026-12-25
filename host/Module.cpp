@@ -30,6 +30,7 @@
 // pi-lens-ignore: clang:pp_file_not_found
 #include "WorldBuffPvpAdapter.h"
 #include "TownDuelAdapter.h"
+#include "OpenGroupAdapter.h"
 // pi-lens-ignore: clang:pp_file_not_found
 #include "WorldBuffRaidAdapter.h"
 // pi-lens-ignore: clang:pp_file_not_found
@@ -68,6 +69,8 @@ void RegisterScripts()
     // AiPlayerbot.TownDuels: how a pair's duel ended, and who killed one of its bots.
     new TownDuelEndAdapter();
     new TownDuelDeathAdapter();
+    // AiPlayerbot.OpenGroupQuest: the kills and deaths of a pair's bots.
+    new OpenGroupDeathAdapter();
     // Issue #492: keep-buffs restore + Upper Kara strip.
     new WorldBuffRaidAdapter();
     // Issue #490 PR 2: hire-unlock boss kills, counters and contracts page.

@@ -59,6 +59,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.PassingBuffPauseSeconds`](#aiplayerbotpassingbuffchance--passingbuffpauseseconds--passingbuffretryseconds) | `600` | Seconds before the same bot buffs the same player again. |
 | [`AiPlayerbot.PassingBuffRetrySeconds`](#aiplayerbotpassingbuffchance--passingbuffpauseseconds--passingbuffretryseconds) | `0` | Seconds between two tries of the same bot on the same player. |
 | [`AiPlayerbot.TownDuels`](#aiplayerbottownduels) | `0` | Now and then two free pool bots walk to a marked spot outside a city and duel each other. |
+| [`AiPlayerbot.OpenGroupQuest`](#aiplayerbotopengroupquest) | `0` | Two free pool bots near a player that have the same open quest do it together. |
 | [`AiPlayerbot.RandomBotShowHelmet` / `RandomBotShowCloak`](#aiplayerbotrandombotshowhelmet--randombotshowcloak) | `1` / `1` | Helmet/cloak visibility for pool bots; `0` hides them on the bots' next login. |
 | [`AiPlayerbot.PoolBotTradeMode`](#aiplayerbotpoolbottrademode) | `0` | Governs whether masterless pool bots accept trade requests from players. |
 | [`AiPlayerbot.TradeActionExcludedPrefixes`](#aiplayerbottradeactionexcludedprefixes) | `RPLL_H_,DBMv4` | Chat prefixes ignored by bots so addons do not trigger trade windows. |
@@ -653,6 +654,58 @@ TortoiseBots: town duel no pair spot=goldshire free=1 gone=0 fighting=2 grouped=
 - `death` is a real death of one of the two, from the pick until 2 minutes after the duel. `killer` is `partner`, `player`, `creature`, `self` or `none`; `name="-"` when nobody did it.
 - `after` comes 2 minutes after the end of a duel that had started, one per bot; its last five fields are `-` for a bot that is `offline` or `dead`.
 - `no pair` counts the pool bots in reach by why they were not picked (`free`: nothing against it, but no partner), at most every 5 minutes per spot. A trip holds one back as `noTrip` (it has no travel target), `forced` (sent by a command or another service), `choosing` (a search for the next trip is running) or `order` (a leg of a guild order or meeting).
+
+</details>
+
+### `AiPlayerbot.OpenGroupQuest`
+Two free pool bots near a player that need the same creatures or drops for a quest form a party and do it together.
+**Default:** `0` · **Values:** `0` off, `1` count only (matches are logged, no party is made), `2` form pairs · **Restart:** not needed (read again within 10 s of `.reload config`, as are the settings below)
+
+| Setting | Default | Meaning |
+| :--- | :--- | :--- |
+| `AiPlayerbot.OpenGroupMaxNear` | `2` | Pairs around one player at the same time (0-20). A pair sent off from there still counts. |
+| `AiPlayerbot.OpenGroupNearPct` | `33` | At most this part, in percent, of the free bots in the field around the player is in a pair, rounded (0-100). |
+| `AiPlayerbot.OpenGroupMaxBots` | `24` | Bots in pairs on the whole server (0-200). |
+| `AiPlayerbot.OpenGroupLevels` | `3` | How many levels the two may be apart (0-10). |
+| `AiPlayerbot.OpenGroupPartnerYards` | `100` | How far apart the two may stand when they are picked (10-300). |
+| `AiPlayerbot.OpenGroupTargetYards` | `500` | How far the quest target may be from both (50-2000). |
+| `AiPlayerbot.OpenGroupMinutes` | `20` | A pair parts after this long at the latest (1-120). |
+| `AiPlayerbot.OpenGroupLoseYards` | `150` | Farther apart than this they have lost each other (60-1000) ... |
+| `AiPlayerbot.OpenGroupLoseSeconds` | `60` | ... and part after this long (5-600). The clock stands still while one is dead or fights. |
+| `AiPlayerbot.OpenGroupDeadMinutes` | `5` | They part when one is dead this long (1-60). |
+| `AiPlayerbot.OpenGroupStallMinutes` | `5` | They part this long after the last kill; before the first one, after they got there or, if they never do, after the start (1-60). |
+| `AiPlayerbot.OpenGroupTownYards` | `150` | A bot this near an innkeeper or flight master is in a town and is not picked (0-1000; `0`: only inns and capitals count as town). |
+| `AiPlayerbot.OpenGroupControlPct` | `0` | For a test: this part of the matches, in percent, is only watched and forms no pair (0-100). |
+
+"Around a player" is `AiPlayerbot.LivingNearRadiusYd` (200 yd). A test anchor counts as a player.
+
+<details>
+<summary>How it works in detail</summary>
+
+Every 5 seconds the free pool bots around each player are looked at: alive, awake, out of combat, out of towns and dungeons, in no group, queue, hire or run, not on a guild order or a forced trip, with room in their bags and whole gear. The two sides are parted before any two bots are compared, and the side is checked once more right before the party is made, so a party never has both. Of the possible pairs the first is one with two different roles (tank, healer, damage), then the nearest two. One new pair at most per player and look, and none while the average server tick is above 45 ms.
+
+The target is a creature that is not elite, for an objective both still need, at the spawn point nearest the player. The bot nearer to it leads and walks there, the other one follows. Loot is free for all; a quest item still goes to one of them only. After 90 seconds without a kill the leader goes on to the next spawn point. When one of the two is finished with the quest, they go on until the other one is too. As long as the pair lasts, neither chooses a trip of its own, and both keep away from elites like a bot alone. A pair never invites a player.
+
+Only the parties made here are counted, limited and ended. Raids, players' groups and dungeon crews are left alone, and so is a bot of a pair that turns up in one. When a player of the same side invites one of the two, the pair ends first and the invite goes through; the bot answers it as always. A party with a player in it is no pair any more and goes on as theirs.
+
+The server log has one line per step, and `bot_events.csv` an `OpenGroup` row:
+
+```text
+TortoiseBots: open group matched id=7 kind=real reason=quest quest=33 objective=1 target=299 a=Anna aLevel=5 aSide=alliance b=Bert bLevel=6 bSide=alliance playerYards=80 yards=42 targetYards=130
+TortoiseBots: open group formed id=7 kind=real ... (the same fields)
+TortoiseBots: open group ended id=7 kind=real ... playerYards=95 end=done seconds=412 arrivedSec=31 firstKillSec=12 kills=9 deaths=0 togetherPct=93 inSightPct=100 points=2 deadMaxSec=0 aKills=5 aDeaths=0 aQuest=2/8/8 aEliteFights=0 aEliteKills=0 bKills=4 bDeaths=0 bQuest=1/8/8 bEliteFights=0 bEliteKills=0 strategies=same
+TortoiseBots: open groups mode=2 real=1 watched=0 oldestSec=96 matched=1 formed=1 joinFailed=0 mixedRefused=0 noGoal=0 capped=8 busy=0 | ended off=0 ... | near players free=1 gone=0 ...
+```
+
+- `kind=watched` is a match that was only watched (`OpenGroupQuest` 1, or `OpenGroupControlPct`): the same bots, limits and fields, but no party. It ends only with `off`, `offline`, `gone`, `taken`, `done` or `time`.
+- `a` is the leader. `aQuest` is how much of the quest it had at the start, at the end, and needs, over all objectives together.
+- `end` is `done` (neither needs anything of the quest any more), `time`, `stall` (`OpenGroupStallMinutes`), `dead`, `lost`, `errand` (full bags or broken gear), `noTarget` (no spawn point left in reach), `goalLost` (the leader's trip was taken away over and over), `taken` (claimed, hired, queued or in another group), `player` (a player is in the party), `invited` (a player invited one of the two), `gone` (between maps, in a dungeon or on a flight for 30 seconds), `offline` or `off` (the setting).
+- `arrivedSec` counts from the start, `firstKillSec` from the arrival. `-1` in any field: it never happened, or there was nothing to measure.
+- `togetherPct` is the time within 60 yd of each other, after the arrival and with both alive. `inSightPct` is the time one of the two was within `LivingNearRadiusYd` of a player. `deadMaxSec` is the longest one of them lay dead.
+- `aEliteFights` counts the elites the bot fought, looked at once a second, whoever began the fight.
+- `strategies=changed`: a bot does not have the same strategies as before the party; `-` for a watched pair or a bot that is gone.
+- The last line comes once a minute while the setting is on or a pair is open. `mixedRefused` counts pairs of two sides stopped right before the join and has to stay `0`. `near players` counts the bots of the last look by the first reason they were not picked (`free`: none).
+- `joinFailed` instead of `formed`: the party could not be made; both bots go back to their own routine.
 
 </details>
 

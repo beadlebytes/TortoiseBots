@@ -1,6 +1,7 @@
 #include "host/ModuleLog.h"
 #include "runtime/BotOverrides.h"
 #include "runtime/NearStay.h"
+#include "runtime/OpenGroupQuery.h"
 #include "runtime/T4ParallelAudit.h"
 #include "runtime/T5Audit.h"
 #include "playerbot/GroupMembers.h"
@@ -1674,6 +1675,10 @@ bool ChooseTravelTargetAction::isUseful()
 
 bool ChooseTravelTargetAction::CanChooseTravel()
 {
+    // The pair's service sends the leader, and the other one follows (OpenGroupService).
+    if (TortoiseBots::InOpenGroup(bot->GetGUIDLow()))
+        return false;
+
     if (TravelBlockedInsideInstance(ai))
         return false;
 
@@ -3431,6 +3436,9 @@ bool RequestTravelTargetAction::Execute(Event& event)
 }
 
 bool RequestTravelTargetAction::isUseful() {
+    if (TortoiseBots::InOpenGroup(bot->GetGUIDLow())) // as in CanChooseTravel
+        return false;
+
     if (bot->InBattleGround())
         return false;
 

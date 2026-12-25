@@ -40,12 +40,19 @@ With `AiPlayerbot.TownDuels` on, two free pool bots now and then walk to a marke
 - **Who duels:** pool bots of level 10 and up, at most 3 levels apart, on the same side, healthy, in no group, and not on a guild order or a trip they were sent on. Any other trip gives way.
 - **Setting:** [`AiPlayerbot.TownDuels`](../server/settings/world-population.md#aiplayerbottownduels) (off by default).
 
+## Quest pairs in the open world
+
+With `AiPlayerbot.OpenGroupQuest` on, two free pool bots near a player that have the same open quest form a party, walk to the quest's creatures and do it together, then part again.
+
+- **Who pairs up:** pool bots in the field, on the same side, at most 3 levels apart, with an open kill or drop quest in common. Two pairs around one player at most, and never more than a third of the bots there. They keep away from elites, and they never invite you. Invite one of them and the pair makes way.
+- **Setting:** [`AiPlayerbot.OpenGroupQuest`](../server/settings/world-population.md#aiplayerbotopengroupquest) (off by default).
+
 ## Grouping & party invites
 
 | What happens | Details | Setting |
 | :--- | :--- | :--- |
 | **Bots invite you** | Some pool bots (the ones that like to lead groups) invite a nearby player who is not in a group, is within two levels of them and stands within about spell range. Set `/dnd` and they stop inviting you. | [`AiPlayerbot.RandomBotInvitePlayer`](../server/settings/world-population.md#aiplayerbotrandombotinviteplayer) (off) |
-| **Bots group with each other** | Off by default: pool bots quest alone, because bot leaders used to drag their followers around in useless follow chains. | [`AiPlayerbot.RandomBotGroupNearby`](../server/settings/world-population.md#aiplayerbotrandombotgroupnearby) (off) |
+| **Bots group with each other** | Off by default: pool bots quest alone, because bot leaders used to drag their followers around in useless follow chains. [Quest pairs](#quest-pairs-in-the-open-world) are the exception: two bots, for one quest. | [`AiPlayerbot.RandomBotGroupNearby`](../server/settings/world-population.md#aiplayerbotrandombotgroupnearby) (off) |
 | **Food and water** | A mage in your group conjures food and water and trades it to members who have none (water only to mana users). Sharing through the trade window is on by default; giving a conjured item needs the giver to have mana to spare. | On by default |
 
 A pool bot in your group stays with the fight: it only leaves an elite or boss pull when its bags are nearly full (over 80%) and it is about to walk to a vendor, and it never leaves a dungeon or raid to visit a vendor.

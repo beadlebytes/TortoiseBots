@@ -82,6 +82,7 @@ int main()
         {BotActivity::Trading, N::End::None, false}, {BotActivity::LftQueued, N::End::Lft, false},
         {BotActivity::BgQueued, N::End::Battleground, false}, {BotActivity::PlayerMaster, N::End::Owner, false},
         {BotActivity::Dungeon, N::End::Run, false}, {BotActivity::Parked, N::End::Run, false},
+        {BotActivity::Duel, N::End::Run, false}, {BotActivity::OpenGroup, N::End::None, false},
     };
     for (auto const& row : leases)
     {
@@ -90,6 +91,13 @@ int main()
         CHECKF(N::TakenBy(facts) == row.end && N::MayMark(facts) == row.mayMark, "lease %s",
             TortoiseBots::BotActivityName(row.lease));
     }
+
+    // One of an open-world pair keeps the stay it has: its party is ours. Anybody else who takes it ends the stay.
+    N::MarkFacts pair = trip;
+    pair.ownPair = pair.group = pair.invite = true;
+    CHECKF(N::TakenBy(pair) == N::End::None && !N::MayMark(pair), "a pair on a stay");
+    pair.owned = true;
+    CHECKF(N::TakenBy(pair) == N::End::Owner, "a claimed pair");
 
     // Leaving the zone: never on a stay, as set without one.
     CHECKF(!N::MayLeaveZone(true, true) && !N::MayLeaveZone(true, false), "on a stay");

@@ -25,6 +25,7 @@
 #include "playerbot/RandomBotFacade.h"
 #include "runtime/GuildOrderGiveUpPolicy.h"
 #include "runtime/NearStay.h"
+#include "runtime/OpenGroupQuery.h"
 #include "runtime/ThinkPool.h"
 #include "playerbot/TravelAreaLevelFreeze.h"
 #include <atomic>
@@ -62,7 +63,7 @@ PlayerTravelInfo::PlayerTravelInfo(Player* player)
 
     money = player->GetMoney();
 
-    if (player->GetGroup())
+    if (TortoiseBots::HasStrongParty(player))
         groupSize = player->GetGroup()->GetMembersCount();
 
     // Same scope as ShouldLeaveOutgrownZoneValue: autonomous random bots only.

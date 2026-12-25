@@ -11,8 +11,7 @@ namespace ai
 {
     static bool IsDungeonCrew(Player* bot)
     {
-        return bot && TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()) ==
-            TortoiseBots::BotActivity::Dungeon;
+        return bot && TortoiseBots::KeepsGroup(TortoiseBots::BotActivityLeaseManager::Instance().GetActivity(bot->GetGUIDLow()));
     }
 
     // A claimed guild bot belongs to its player's guild: it never sends

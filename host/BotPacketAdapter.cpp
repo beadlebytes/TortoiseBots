@@ -8,6 +8,7 @@
 #include "../runtime/BotManager.h"
 #include "../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include "../runtime/DeathRecapGlue.h"
+#include "../runtime/OpenGroupService.h"
 #include "../runtime/PlayerbotAIStorage.h"
 #include "../runtime/WorldThreadQueue.h"
 #include "../runtime/policy/infra/DeferredDeliveryPolicy.h"
@@ -423,6 +424,9 @@ bool BotPacketAdapter::CanPacketReceive(WorldSession* session, WorldPacket const
     DispatchMasterIncoming(session, packet);
     if (packet.getOpcode() == CMSG_USE_ITEM)
         MaybeSendMimicSummary(session->GetPlayer(), packet);
+    // The core handles this one on the world thread (PACKET_PROCESS_GROUP), where the pairs live.
+    if (packet.getOpcode() == CMSG_GROUP_INVITE && OnWorldThread())
+        OpenGroupService::Instance().OnPlayerInvite(session->GetPlayer(), packet);
     return true;
 }
 

@@ -19,6 +19,7 @@
 #include "playerbot/TurnProfile.h"
 #include "../../../../runtime/AltBotService.h"
 #include "../../../../runtime/AltBotPolicy.h"
+#include "../../../../runtime/OpenGroupQuery.h"
 #include "Maps/GridNotifiers.h"
 #include "Maps/GridNotifiersImpl.h"
 #include "Maps/CellImpl.h"
@@ -34,7 +35,7 @@ namespace
     bool EliteDangerApplies(PlayerbotAI* ai, Player* bot)
     {
         return ai::EliteCampDangerApplies(sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster(),
-            ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr, bot->GetLevel());
+            ai->HasRealPlayerMaster(), TortoiseBots::HasStrongParty(bot), bot->GetLevel());
     }
 
     bool IsEliteRank(Creature const* creature)
@@ -554,7 +555,7 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         bool const nearerThanBest = !result || newdistance < distance;
         if (nearerThanBest &&
             ai::EliteCampDangerApplies(sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster(),
-                ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr, bot->GetLevel()))
+                ai->HasRealPlayerMaster(), TortoiseBots::HasStrongParty(bot), bot->GetLevel()))
         {
             if (EliteCampBarsPick(bot, WorldPosition(unit), free))
             {
@@ -697,7 +698,7 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
         if (ai->IsDeathSpotAvoided(mobPos.GetMapId(), mobPos.getX(), mobPos.getY(), nowMs))
             return true;
         bool const eliteCampRule = ai::EliteCampDangerApplies(sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster(),
-            ai->HasRealPlayerMaster(), bot->GetGroup() != nullptr, bot->GetLevel());
+            ai->HasRealPlayerMaster(), TortoiseBots::HasStrongParty(bot), bot->GetLevel());
         uint32 const highestNear = mobPos.GetHighestHostileLevelNear(ai::POINT_DANGER_RADIUS_YD, bot->GetTeam(),
             ai::LevelRuleCountsElites(ai::EliteAvoidEarlyOn(), eliteCampRule));
         if (highestNear != 0 && ai::PointDangerous((int)highestNear, bot->GetLevel()))

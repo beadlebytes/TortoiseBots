@@ -3277,6 +3277,54 @@ AiPlayerbot.PassingBuffs = 1
 # allowed.
 #AiPlayerbot.TownDuelSpots = stormwind-gate|0 -9120 330 93.22;goldshire|0 -9422 89 57.22;orgrimmar-gate|1 1355 -4370 26.22
 
+# Quest pairs in the open world (default 0). Two free pool bots near a player
+# (LivingNearRadiusYd) that need the same creatures or drops for a quest form a
+# party and do it together: the same side, in the field, on no errand, never for
+# elites. 1 only counts and logs the matches, 2 forms the pairs. All OpenGroup
+# settings are read again within 10 s of .reload config.
+#AiPlayerbot.OpenGroupQuest = 0
+
+# Pairs around one player at the same time (0-20)
+#AiPlayerbot.OpenGroupMaxNear = 2
+
+# At most this part of the free bots in the field around the player is in a
+# pair, in percent (0-100)
+#AiPlayerbot.OpenGroupNearPct = 33
+
+# Bots in pairs on the whole server (0-200)
+#AiPlayerbot.OpenGroupMaxBots = 24
+
+# How many levels the two may be apart (0-10)
+#AiPlayerbot.OpenGroupLevels = 3
+
+# How far apart the two may stand when they are picked, in yards
+#AiPlayerbot.OpenGroupPartnerYards = 100
+
+# How far the quest target may be from both, in yards
+#AiPlayerbot.OpenGroupTargetYards = 500
+
+# A pair parts after this many minutes at the latest
+#AiPlayerbot.OpenGroupMinutes = 20
+
+# They part when they are farther apart than this many yards ...
+#AiPlayerbot.OpenGroupLoseYards = 150
+
+# ... for this many seconds
+#AiPlayerbot.OpenGroupLoseSeconds = 60
+
+# They part when one of them is dead for this many minutes
+#AiPlayerbot.OpenGroupDeadMinutes = 5
+
+# They part after this many minutes without a kill
+#AiPlayerbot.OpenGroupStallMinutes = 5
+
+# A bot this near an innkeeper or flight master is in a town and is not
+# picked, in yards
+#AiPlayerbot.OpenGroupTownYards = 150
+
+# For a test: this part of the matches is only watched, in percent
+#AiPlayerbot.OpenGroupControlPct = 0
+
 # Chance (0-1) that a bot in combat plays an attack emote
 #AiPlayerbot.AttackEmoteChance = 0.0
 

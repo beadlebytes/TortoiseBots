@@ -79,6 +79,7 @@ struct MarkFacts
     bool instance = false;
     bool owned = false;    // a master, a player's bot, hired
     bool run = false;      // held by a dungeon run
+    bool ownPair = false;  // one of an open-world pair: the group is that one
     bool group = false;
     bool invite = false;   // to a group
     bool order = false;    // carries an unfinished guild order
@@ -97,6 +98,7 @@ inline void AddLease(MarkFacts& f, BotActivity lease)
         case BotActivity::Dungeon:
         case BotActivity::Parked:
         case BotActivity::Duel: f.run = true; break;
+        case BotActivity::OpenGroup: f.ownPair = true; break;
     }
 }
 // Who took it, None: nobody. The most telling first: a battleground, the finder and a run bring a group along.
@@ -112,13 +114,15 @@ inline End TakenBy(MarkFacts const& f)
         return End::Owner;
     if (f.run)
         return End::Run;
+    if (f.ownPair) // its party is the pair, and the pair is near the player
+        return End::None;
     if (f.group)
         return End::Group;
     return f.invite ? End::Invite : End::None;
 }
 inline bool MayMark(MarkFacts const& f)
 {
-    return f.toPlayer && TakenBy(f) == End::None && !f.order && !f.trading;
+    return f.toPlayer && TakenBy(f) == End::None && !f.order && !f.trading && !f.ownPair;
 }
 
 // A bot on a stay is not sent out of its zone: not from a city, not from a zone it has outgrown, not after 2 minutes
