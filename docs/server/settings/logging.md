@@ -526,6 +526,15 @@ A turn in which the bot tried to jump ends with `jump <n> (<ms>, slowest <kind> 
 
 The times are the walk check and the search, without the move after it. After a `.reload config` the next line covers both values of the setting.
 
+### Elite step away line (no setting)
+
+`TortoiseBots: elite step away (<s> s, EliteAvoidRetrySec <n>): tries <n>, moved <n>, stopped at the limit <n>, all blocked <n>, waits <n>, longest <n> ms` is written every five minutes, also when no bot met an elite. A try is one turn in which a bot looked for a way in at least one direction. `tries` is the sum of the three ends:
+- `moved`: the bot stepped away.
+- `stopped at the limit`: a direction failed and the turn's time was spent; the next turn goes on with the next direction. Always 0 with `EliteAvoidRetrySec` 0 or `BotTurnDeadlineMs` 0.
+- `all blocked`: the last direction failed too. Above 0 the wait begins.
+
+`waits` counts the turns that did not look because of the wait; they are not tries. It is always 0 with `EliteAvoidRetrySec` 0. `longest` is the longest try. After a `.reload config` the next line covers both values of the setting.
+
 ### Director donor line (no setting)
 
 With `LivingWorld = 1` the director's minute line is followed by one line for each player and zone that wanted more bots nearby:

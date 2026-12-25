@@ -7940,17 +7940,50 @@ bool AvoidEliteAction::Execute(Event& event)
     WorldPosition const from(elite);
     float const away = from.getAngleTo(WorldPosition(bot));
     float const stepYd = early ? pick.stepYd : ai::ROAMING_ELITE_AVOID_YD + 15.0f;
-    for (float turn : { 0.0f, 0.6f, -0.6f, 1.2f, -1.2f })
+
+    // AiPlayerbot.EliteAvoidRetrySec (EliteStepAwayPolicy.h): stop at the turn's limit, and rest after a round of failures.
+    namespace SA = ai::EliteStepAway;
+    uint32 const retrySec = SA::RetrySec().load(std::memory_order_relaxed);
+    SA::Round& round = AI_VALUE(ai::EliteMeetings&, "elite meetings").stepAway;
+    SA::Place const place{ elite->GetObjectGuid().GetRawValue(), bot->GetDistance(elite), bot->GetMapId(),
+        bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ() };
+    uint32 const nowMs = WorldTimer::getMSTime();
+    int const first = round.Begin(place, nowMs, retrySec);
+    if (first == SA::Round::kWait)
     {
+        SA::NoteWait(SA::Counters());
+        return false;
+    }
+    uint64 const startUs = ai::turndeadline::NowUs();
+    uint64 const stopAtUs = SA::StopAtUs(retrySec, ai::turndeadline::DeadlineMs().load(std::memory_order_relaxed),
+        ai::turndeadline::Local().deadlineUs, ai::turndeadline::GraceNow(), startUs);
+
+    for (int i = first; i < SA::kDirections; ++i)
+    {
+        float const turn = SA::kTurns[i];
         float const x = from.getX() + stepYd * cos(away + turn);
         float const y = from.getY() + stepYd * sin(away + turn);
         float const z = bot->GetMap()->GetHeight(x, y, bot->GetPositionZ() + 5.0f);
         if (MoveTo(bot->GetMapId(), x, y, z, false, false, false, true))
         {
+            round.Moved();
+            SA::Note(SA::Counters(), SA::End::Moved, ai::turndeadline::NowUs() - startUs);
             ai::NoteEliteMeeting(ai, dynamic_cast<Creature*>(elite), ai::EliteMeetingRow::Moved);
             return true;
         }
+        uint64 const nowUs = ai::turndeadline::NowUs();
+        if (SA::StopAfter(i, stopAtUs, nowUs))
+        {
+            round.Stop(i + 1, place, nowMs);
+            SA::Note(SA::Counters(), SA::End::Stopped, nowUs - startUs);
+            // Not a failure. Out of combat the turn ends here, and the next one comes soon (an older move may have left a
+            // long duration). In a fight the bot fights on.
+            SetDuration(sPlayerbotAIConfig.reactDelay);
+            return !bot->IsInCombat() && ai->GetState() == BotState::BOT_STATE_NON_COMBAT;
+        }
     }
+    round.AllBlocked(place, nowMs);
+    SA::Note(SA::Counters(), SA::End::AllBlocked, ai::turndeadline::NowUs() - startUs);
     ai::NoteEliteMeeting(ai, dynamic_cast<Creature*>(elite), ai::EliteMeetingRow::Failed);
     return false;
 }

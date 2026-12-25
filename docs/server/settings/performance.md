@@ -40,6 +40,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.TravelRouteCheckNodesOnly`](#aiplayerbottravelroutechecknodesonly) | `0` | The travel pick's route-safety check plans only the node route, without navmesh walks. |
 | [`AiPlayerbot.FleeStepCap`](#aiplayerbotfleestepcap) | `0` | A bot's flee search stops after 8 ms of a turn and goes on in the next one. |
 | [`AiPlayerbot.JumpSearchSpots`](#aiplayerbotjumpsearchspots) | `0` | How many spots a bot tries per turn when it looks for a place to jump from. |
+| [`AiPlayerbot.EliteAvoidRetrySec`](#aiplayerboteliteavoidretrysec) | `0` | Seconds a bot waits after it found no way away from an elite; its search stops at the turn limit. |
 | [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick builds its rpg trigger list once per pick, not once per candidate. |
 | [`AiPlayerbot.CheapLookups`](#aiplayerbotcheaplookups) | `0` | Three lookups that grow with the crowd give the same answers with less work. |
 | [`AiPlayerbot.RpgTargetsSkipPlayers`](#aiplayerbotrpgtargetsskipplayers) | `0` | A travel target without an entry no longer makes every nearby player an rpg target. |
@@ -439,6 +440,24 @@ Above `0`:
 A player's jump command (`tome`) keeps the old search. Fewer spots make shorter turns, more find a jump sooner.
 
 The `jump searches` line (see [Logging](logging.md)) is written with either value.
+
+</details>
+
+### `AiPlayerbot.EliteAvoidRetrySec`
+How many seconds a bot waits after it found no way away from an elite, before it looks again. Read from `aiplayerbot.conf`.
+**Default:** `0` (looks again on its next turn) · **Values:** `0` to `600` · **Restart:** not needed, `.reload config`
+
+<details>
+<summary>How it works in detail</summary>
+
+A bot that steps away from a dangerous elite tries five directions: straight away, then to the sides. Each one is a full route plan of 10 to 55 ms. A bot in a cave with the elite behind the rock found no way in any of them and tried all five again about once a second, 53 to 70 ms each time.
+
+Above `0`:
+- After a failed direction the turn stops when it has used `BotTurnDeadlineMs` (at `0` it does not stop). The next turn goes on with the next direction, or starts over when it is another elite, the bot moved 5 yd or more than 10 seconds passed. The first direction of a turn is always tried, so one turn can still take as long as one route plan.
+- When all five failed, the bot does other things for this many seconds. The wait ends early when the bot moved 5 yd, when it is another elite, or when the elite came 5 yd nearer.
+- In a fight a stopped search lets the bot fight on in the same turn.
+
+The `elite step away` line (see [Logging](logging.md)) is written with either value.
 
 </details>
 

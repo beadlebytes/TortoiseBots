@@ -25,6 +25,7 @@
 #include "../runtime/DecisionCapture.h"
 #include "../runtime/HostPerf.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
+#include "../ai/playerbot/policy/travel/EliteStepAwayPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
 #include "../ai/playerbot/policy/rpg/CheapLookupsPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteReachPolicy.h"
@@ -160,6 +161,10 @@ static void ReloadTurnCapKeys()
     if (graceMs != ai::turndeadline::GraceMs().exchange(graceMs))
         TB_LOG_BASIC("TortoiseBots: limit of a bot's grace turn (AiPlayerbot.BotTurnGraceMs): %u ms%s", graceMs,
             graceMs && !deadlineMs ? " (no effect while AiPlayerbot.BotTurnDeadlineMs is 0)" : "");
+    uint32 const eliteRetry = ai::EliteStepAway::ClampRetrySec(ReadLiveConfUint("EliteAvoidRetrySec", "AiPlayerbot.EliteAvoidRetrySec"));
+    if (eliteRetry != ai::EliteStepAway::RetrySec().exchange(eliteRetry))
+        TB_LOG_BASIC("TortoiseBots: wait after a failed step away from an elite (AiPlayerbot.EliteAvoidRetrySec): %u s%s", eliteRetry,
+            eliteRetry && !deadlineMs ? " (no stop within a turn while AiPlayerbot.BotTurnDeadlineMs is 0)" : "");
     uint32 const reachKeep = ReadLiveConfUint("RouteReachKeep", "AiPlayerbot.RouteReachKeep") ? 1 : 0;
     if (reachKeep != ai::routereach::Keep().exchange(reachKeep))
         TB_LOG_BASIC("TortoiseBots: keep the reachable nodes of a failed route search (AiPlayerbot.RouteReachKeep): %u", reachKeep);
@@ -379,7 +384,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("%s", line.c_str());
         }
     }
-    // The "jump searches" line every five minutes, whatever JumpSearchSpots says and also without a search.
+    // The "jump searches" and "elite step away" lines every five minutes, whatever their settings say and also at 0 tries.
     if (sPlayerbotAIConfig.enabled)
     {
         static uint32 s_jumpSearchLineMs = 0;
@@ -392,6 +397,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace JS = ai::JumpSearchPolicy;
                 std::string const line = JS::TakeLine(JS::Counters(), sinceMs / 1000, JS::Spots().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
+                namespace SA = ai::EliteStepAway;
+                std::string const eliteLine = SA::TakeLine(SA::Counters(), sinceMs / 1000, SA::RetrySec().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", eliteLine.c_str());
             }
             s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }

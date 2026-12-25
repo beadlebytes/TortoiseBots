@@ -2,6 +2,8 @@
 
 #include <cstdint>
 
+#include "EliteStepAwayPolicy.h"
+
 namespace ai
 {
     // The elites a solo pool bot is meeting, for the EliteAvoid rows in bot_events.csv: each kind of row is
@@ -82,6 +84,7 @@ namespace ai
     {
     public:
         EliteSightHold sight;
+        EliteStepAway::Round stepAway; // AiPlayerbot.EliteAvoidRetrySec
 
         // True: a "campfree" row may be written now.
         bool NoteCampFree(std::uint32_t nowMs)
