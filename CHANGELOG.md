@@ -1,5 +1,6 @@
 # Changelog
 
+- Fixed: a command a bot gives itself (mounting up again on the way) no longer ends its visit to a town place or its walk to a city spot with `order`; only a command from someone else does.
 - New: behind `AiPlayerbot.TravelJumpTurnShare` (default 0, needs `AiPlayerbot.TravelJump`), that share of a travelling bot's jumps carries one full turn in the air, left or right, and lands facing the way it took off; the jump, its landing and the resumed path do not change. The `TRAVELJUMP` minute line ends with `air turns N (steps, unfinished, cut, landed off)`.
 - Fixed: a travel-jump burst (`AiPlayerbot.TravelJump`) checks its whole gate on each landing (water, dead, player gone; before: combat only) and whether the bot is still mounted; a try that finds no route waits one gap instead of trying again every 50 ms. The `TRAVELJUMP` minute line counts failed resumes (`failed N`) and splits route searches into those during a burst and those up to 10 s after it (`repaths N (after the burst N)`).
 - Fixed: a bot in a travel-jump burst (`AiPlayerbot.TravelJump`) takes its next turn when it lands and when its next jump is due, instead of up to 3 s later, so it runs on at the landing and one burst holds several jumps; the `TRAVELJUMP` minute line now also shows the real longest landing gaps (`p50/p95/max`).

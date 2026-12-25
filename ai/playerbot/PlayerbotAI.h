@@ -347,6 +347,7 @@ public:
     // out). Null when there is none or the sender is gone: HasOwner tells those apart.
     Player* GetOwner() const;
     bool HasOwner() const { return !ownerGuid.IsEmpty(); }
+    bool IsFrom(ObjectGuid guid) const { return ownerGuid == guid; }
     uint32 GetType() { return type; }
     time_t GetTime() { return time; }
     // S1 in the parallel phase: kept once for the serial turn because its auth needed an uncached owner row
@@ -382,6 +383,8 @@ public:
     void HandleCommands();
     // Chat commands waiting for the next reaction pass (HandleCommands drains them).
     size_t QueuedChatCommandCount() const { std::lock_guard<std::mutex> lock(chatCommandsMtx); return chatCommands.size(); }
+    // One of them is an order: it does not come from the bot itself (which queues "check mount state" when it mounts).
+    bool HasQueuedOrder() const;
     void QueueChatCommand(std::string const& command, Player* owner, time_t at) { PushChatCommand(ChatCommandHolder(command, owner, CHAT_MSG_WHISPER, at)); }
 private:
     void UpdateAIInternal(uint32 elapsed, bool minimal = false) override;

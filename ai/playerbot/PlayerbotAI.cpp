@@ -1326,6 +1326,19 @@ void PlayerbotAI::CadenceWake(uint8 reason)
     ResetAIInternalUpdateDelay();
 }
 
+bool PlayerbotAI::HasQueuedOrder() const
+{
+    std::queue<ChatCommandHolder> waiting;
+    {
+        std::lock_guard<std::mutex> lock(chatCommandsMtx);
+        waiting = chatCommands;
+    }
+    for (; !waiting.empty(); waiting.pop())
+        if (!waiting.front().IsFrom(bot->GetObjectGuid()))
+            return true;
+    return false;
+}
+
 // R-cad C-1's wake-ups: damage taken, a new attacker, the target died, a queued command. Counted for a waiting bot
 // whenever they happen (C-0); they cut the wait only with the bot's cadence tiers on, so the defaults change nothing.
 void PlayerbotAI::CadenceEvents(bool isCasting)
@@ -1376,7 +1389,7 @@ void PlayerbotAI::CadenceEvents(bool isCasting)
         now.hurt = wake == C::WakeDamage || wake == C::WakeAggro;
         now.fighting = bot->IsInCombat();
         now.grouped = bot->GetGroup() != nullptr;
-        now.ordered = wake == C::WakeCommand;
+        now.ordered = wake == C::WakeCommand && HasQueuedOrder();
         TV::End const end = TV::Interrupt(now);
         if (end != TV::End::None)
         {

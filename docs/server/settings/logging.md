@@ -683,7 +683,7 @@ Town visits. `TownVisit` in `bot_events.csv` is one stop of a bot at a place in 
 | `done` | it was finished there; for a city spot, it stood there and took the next one |
 | `noway` | no path to the city spot, or stuck on the way |
 | `stay` | its near stay ended |
-| `dead`, `fight`, `group`, `order` | it died, was hurt or fought, joined a group, or got an order. This ends a longer pause at once; the bot acts on its next turn. After a fight the near stay goes on and may pick the next spot |
+| `dead`, `fight`, `group`, `order` | it died, was hurt or fought, joined a group, or got an order (a command the bot gave itself, such as mounting up again, is none). This ends a longer pause at once; the bot acts on its next turn. After a fight the near stay goes on and may pick the next spot |
 | `away` | it was found more than 10 yards from where it should be, or out of the world, with none of the others seen. Checked every 10 seconds, so its seconds can be up to 10 too many |
 
 A bot whose character is no longer loaded when that is found gets no row. A visit is not `done` because its pause ran out: it lasts until the bot goes on.
