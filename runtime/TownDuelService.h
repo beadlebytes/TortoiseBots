@@ -7,6 +7,7 @@
 #include "TownDuelPolicy.h"
 
 #include <cstdint>
+#include <ctime>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -27,7 +28,8 @@ public:
     // TownDuelAdapter, from any map's thread: a duel's end, and a player's death. Watching() is false while no pair is
     // open (an atomic count); the notes are kept only for an open pair's bots, behind their own mutex.
     static bool Watching();
-    static void NoteDuelEnd(uint32_t winner, uint32_t loser, uint32_t type);
+    // The end of an open pair's duel also takes the pets' debuffs off both, right where the core takes the players' off.
+    static void NoteDuelEnd(::Player* winner, ::Player* loser, uint32_t type);
     static void NoteDeath(uint32_t victim, uint32_t killerPlayer, bool killerIsCreature, std::string const& killerName);
 
 private:
@@ -52,6 +54,9 @@ private:
         TownDuel::Phase phase = TownDuel::Phase::Walk;
         uint32_t phaseMs = 0; // when it began
         int asker = 0;
+        std::time_t duelStart = 0;  // the core's own, to tell the duel's debuffs from older ones
+        uint32_t petDebuffs = 0;    // taken off and not logged yet
+        bool sweep = false;         // Phase::After: look for late ones again
         Bot bot[2];
     };
     struct SpotClock
@@ -73,6 +78,8 @@ private:
     bool Ended(Pair& pair, ::Player* const (&players)[2], uint32_t winner, bool fled, uint32_t nowMs);
     bool CallOff(Pair& pair, TownDuel::Cancel reason, std::string const& who, uint32_t nowMs);
     bool Finish(Pair& pair, uint32_t nowMs);
+    void Sweep(Pair& pair, ::Player* const (&players)[2]);
+    void SayDebuffs(Pair& pair, ::Player* const (&players)[2]);
     void LogAfter(Pair const& pair, ::Player* const (&players)[2]);
     void LetGo(Bot& bot, uint32_t nowMs);
     void PauseSpot(std::string const& name, uint32_t nowMs);

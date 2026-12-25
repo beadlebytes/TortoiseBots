@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <ctime>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,7 @@ constexpr uint32_t kMaxWalkMs = 3 * 60 * 1000;    // both must stand there by th
 constexpr uint32_t kMaxAskMs = 20 * 1000;         // asked to started (the countdown is 3 s of it)
 constexpr uint32_t kPlaceMs = 8 * 1000;           // the last steps to its own side of the spot
 constexpr uint32_t kAfterMs = 2 * 60 * 1000;      // then what became of each bot is logged; not picked again before
+constexpr uint32_t kSweepMs = 4 * 1000;           // late pet debuffs are looked for this long (the core's guard is 2 s)
 constexpr uint32_t kRetryMs = 15 * 1000;          // no pair found: look again
 constexpr uint32_t kNoPairLogMs = 5 * 60 * 1000;  // and say so this often per spot
 constexpr uint32_t kLeaseMs = kMaxWalkMs + kPlaceMs + kMaxAskMs + kMaxFightMs + 60 * 1000; // backstop only
@@ -284,6 +286,19 @@ inline Cancel CancelOf(State const& h, bool fighting)
     return Cancel::None;
 }
 
+// The core takes the partner's own debuffs off when a duel ends, but not its pet's, and the loser stands there with 1
+// health: once the core's 2 s without damage are over, a pet's poison would kill it. A pet that is gone counts as the
+// partner's, since nothing tells any more; one that is still there and somebody else's does not.
+struct Debuff
+{
+    bool positive = false, byPet = false, othersPet = false;
+    std::time_t applied = 0;
+};
+inline bool IsDuelPetDebuff(Debuff const& d, std::time_t duelStart)
+{
+    return duelStart != 0 && !d.positive && d.byPet && !d.othersPet && d.applied >= duelStart;
+}
+
 // Who struck the blow a paired bot died of. Partner is the one that must never happen.
 enum class Killer : uint8_t { None, Partner, Player, Creature, Self, Count };
 inline char const* KillerName(Killer killer)
@@ -313,10 +328,16 @@ inline std::string StartedLine(uint32_t id, std::string const& spot, std::string
 {
     return Line("started", id, spot) + " by=" + by + " to=" + to + " waitSeconds=" + std::to_string(waitSec);
 }
-inline std::string EndedLine(uint32_t id, std::string const& spot, std::string const& winner, std::string const& loser, bool fled, uint32_t seconds)
+inline std::string EndedLine(uint32_t id, std::string const& spot, std::string const& winner, std::string const& loser, bool fled,
+    uint32_t seconds, uint32_t petDebuffs)
 {
     return Line("ended", id, spot) + " winner=" + winner + " loser=" + loser + " how=" + (fled ? "fled" : "won") +
-        " seconds=" + std::to_string(seconds);
+        " seconds=" + std::to_string(seconds) + " petDebuffs=" + std::to_string(petDebuffs);
+}
+// Pet debuffs taken off that no "ended" line counts: after it, or of a duel that was called off. Never with 0.
+inline std::string DebuffsLine(uint32_t id, std::string const& spot, uint32_t petDebuffs)
+{
+    return Line("debuffs", id, spot) + " petDebuffs=" + std::to_string(petDebuffs);
 }
 inline std::string CancelledLine(uint32_t id, std::string const& spot, std::string const& a, std::string const& b,
     Cancel reason, std::string const& who, Phase phase, uint32_t seconds)

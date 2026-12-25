@@ -17,7 +17,7 @@ TownDuelEndAdapter::TownDuelEndAdapter()
 void TownDuelEndAdapter::OnDuelEnd(Player* winner, Player* loser, uint32 type)
 {
     if (winner && loser && TownDuelService::Watching())
-        TownDuelService::NoteDuelEnd(winner->GetGUIDLow(), loser->GetGUIDLow(), type);
+        TownDuelService::NoteDuelEnd(winner, loser, type);
 }
 
 TownDuelDeathAdapter::TownDuelDeathAdapter()
