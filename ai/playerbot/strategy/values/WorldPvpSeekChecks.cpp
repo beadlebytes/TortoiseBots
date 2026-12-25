@@ -75,7 +75,9 @@ static bool AskMeeting(PlayerbotAI* ai, Player* bot, Player* target, uint32 nowM
     std::uint32_t const odds = TortoiseBots::WorldPvpCurveOdds(gap, std::max(0, conf.sameLevel.load()),
         conf.perLevel.load(), conf.floor.load());
     uint32 const targetLow = target->GetGUIDLow();
-    bool const chasing = ai->worldPvpPursuitGuidLow_ == targetLow && ai->worldPvpPursuitStartMs_;
+    // Only a chase within its time: the marks of one that just stopped stay until the bot looks at an enemy player again.
+    bool const chasing = ai->worldPvpPursuitGuidLow_ == targetLow &&
+        TortoiseBots::WorldPvpPursuitHolds(ai->worldPvpPursuitStartMs_, nowMs, true);
     TortoiseBots::WorldPvpAnswer const answer = TortoiseBots::WorldPvpAskMeeting(ai->worldPvpGapDecisions_,
         PlayerbotAI::kWorldPvpGapDecisions, targetLow, nowMs / 1000, keepSec, gap, odds, chasing,
         [] { return urand(0, 99); });

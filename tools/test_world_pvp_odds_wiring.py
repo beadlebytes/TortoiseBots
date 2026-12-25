@@ -53,6 +53,11 @@ class WorldPvpOddsWiringTest(unittest.TestCase):
             self.assertIn("### `%s`" % key, docs)
         self.assertIn("    ReloadWorldPvpOddsKeys();\n}", host)
 
+    def test_an_old_chase_is_no_answer(self):
+        checks = (ROOT / "ai/playerbot/strategy/values/WorldPvpSeekChecks.cpp").read_text(encoding="utf-8")
+        ask = checks[checks.index("static bool AskMeeting("):checks.index("bool WorldPvpSeekChecks::IsSeekTarget(")]
+        self.assertIn("WorldPvpPursuitHolds(ai->worldPvpPursuitStartMs_, nowMs, true)", ask)
+
 
 if __name__ == "__main__":
     unittest.main()
