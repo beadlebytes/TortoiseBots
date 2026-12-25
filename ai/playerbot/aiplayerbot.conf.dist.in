@@ -269,6 +269,14 @@ AiPlayerbot.LevelUpMounts = 1
 # 1 = any mount, including shop and raid-drop mounts (old behaviour).
 # Player alts are never gated. Default 0.
 AiPlayerbot.RandomBotShopMounts = 0
+# Percent (0-100) of the pool bots (hired companions too) of level 18 to 39 that ride one mount from
+# LowLevelMountList instead of the turtle. Who gets one, and which, follows from the bot's id, so it stays the same
+# after a restart; existing bots learn theirs the next time they mount. Just as slow as the turtle. From level 40 the
+# racial rule above applies. Live on .reload config. 0 = turtle only. Default 0.
+AiPlayerbot.LowLevelMountShare = 0
+# The mounts for LowLevelMountShare, as item:lowest bot level (1-39), comma separated. Items without a mount, loot
+# drops (raid mounts) and mounts with their own speed are left out and named in the log.
+AiPlayerbot.LowLevelMountList = 8630:18,12303:18,12325:18,12326:18,12327:18,50072:18,50073:18,50400:18,81251:30,81252:30,81253:30
 # Level-up gear top-up (opt-in): a masterless random pool bot that reaches a
 # new level (5 or higher) gets its empty equipment slots, and grey/white items
 # 6 or more item levels below it, filled with level- and spec-appropriate gear

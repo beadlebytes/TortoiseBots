@@ -6,12 +6,21 @@
 #include "BudgetValues.h"
 #include "SharedValueContext.h"
 #include "playerbot/policy/travel/MountShopPolicy.h"
+#include "playerbot/policy/travel/LowLevelMountPolicy.h"
+#include "playerbot/policy/travel/LowLevelMountKeys.h"
+#include "Config/Config.h"
+#include "Spells/SpellMgr.h"
+#include "host/ModuleLog.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "Database/SQLStorages.h"
 #include "SharedDefines.h"
 #include "playerbot/RandomBotFacade.h"
 #include "../../../runtime/PlayerbotAIStorage.h"
+#include <algorithm>
+#include <atomic>
+#include <cstdlib>
 #include <memory>
+#include <mutex>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -259,12 +268,101 @@ namespace
         PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot);
         return ai && sRandomBotFacade.IsRandomBot(bot);
     }
+
+    // Written by ReloadLowLevelMountKeys (world thread), read by bot turns on any thread. Share 0 costs one atomic
+    // read and no lock.
+    std::atomic<uint32> s_lowLevelMountShare{0};
+    std::mutex s_lowLevelMountLock;
+    std::vector<LowLevelMountPolicy::Entry> s_lowLevelMounts; // T4: locked (s_lowLevelMountLock)
+    std::string s_lowLevelMountText;                          // T4: locked (s_lowLevelMountLock)
+    bool s_lowLevelMountRead = false;                         // T4: locked (s_lowLevelMountLock)
+
+    // aiplayerbot.conf first, then mangosd.conf.
+    std::string ReadMountSetting(char const* shortKey, std::string const& defaultValue)
+    {
+        std::string const fullKey = std::string("AiPlayerbot.") + shortKey;
+        std::string value;
+        bool found = false;
+        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortKey))
+        {
+            if (entry.first == fullKey)
+            {
+                value = entry.second;
+                found = true;
+            }
+        }
+        return found ? value : sConfig.GetStringDefault(fullKey.c_str(), defaultValue.c_str());
+    }
+
+    // Why a listed item can not be used, or null. Below 40 a mount must be as slow as the turtle: one with its own
+    // speed ignores the rider's skill.
+    char const* LowLevelMountRefusal(uint32 itemId, uint32 spellId)
+    {
+        if (!spellId || !MountValue::IsMountSpell(spellId) ||
+            !SpellMgr::IsSpellValid(sSpellTemplate.LookupEntry<SpellEntry>(spellId), nullptr, false))
+            return "no mount";
+        if (LootMountItems().count(itemId))
+            return "loot drop";
+        constexpr uint32 probeSpeed = 9;
+        if (MountValue::GetDynamicMountSpeed(spellId, probeSpeed) != probeSpeed)
+            return "own speed";
+        return nullptr;
+    }
 }
 
 void ai::LoadMountData()
 {
     CollectionItemBySpell();
     LootMountItems();
+}
+
+void ai::ReloadLowLevelMountKeys()
+{
+    long const parsed = std::atol(ReadMountSetting("LowLevelMountShare",
+        std::to_string(LowLevelMountPolicy::DefaultShare)).c_str());
+    uint32 const share = uint32(std::clamp<long>(parsed, 0, 100));
+    std::string const text = ReadMountSetting("LowLevelMountList", LowLevelMountPolicy::DefaultList);
+
+    std::lock_guard<std::mutex> guard(s_lowLevelMountLock);
+    if (s_lowLevelMountRead && share == s_lowLevelMountShare.load(std::memory_order_relaxed) &&
+        text == s_lowLevelMountText)
+        return;
+
+    uint32 bad = 0;
+    std::string dropped;
+    std::vector<LowLevelMountPolicy::Entry> valid;
+    for (LowLevelMountPolicy::Entry entry : LowLevelMountPolicy::ParseList(text, &bad))
+    {
+        entry.spellId = MountValue::GetMountSpell(entry.itemId);
+        if (char const* reason = LowLevelMountRefusal(entry.itemId, entry.spellId))
+        {
+            dropped += (dropped.empty() ? "" : ", ") + std::to_string(entry.itemId) + " (" + reason + ")";
+            continue;
+        }
+        valid.push_back(entry);
+    }
+    s_lowLevelMountRead = true;
+    s_lowLevelMountText = text;
+    s_lowLevelMounts.swap(valid);
+    s_lowLevelMountShare.store(share, std::memory_order_release);
+    TB_LOG_BASIC("TortoiseBots: LOWLEVELMOUNT settings share=%u mounts=%u unreadable=%u dropped=%s", share,
+        uint32(s_lowLevelMounts.size()), bad, dropped.empty() ? "-" : dropped.c_str());
+}
+
+uint32 MountValue::GetLowLevelMountSpell(Player* bot)
+{
+    uint32 const share = s_lowLevelMountShare.load(std::memory_order_acquire);
+    if (!share || !bot || bot->GetLevel() >= LowLevelMountPolicy::EndLevel || !IsRacialMountGated(bot))
+        return 0;
+    std::lock_guard<std::mutex> guard(s_lowLevelMountLock);
+    LowLevelMountPolicy::Entry const* entry =
+        LowLevelMountPolicy::PickFor(s_lowLevelMounts, bot->GetGUIDLow(), bot->GetLevel(), share);
+    return entry ? entry->spellId : 0;
+}
+
+bool MountValue::LogsMounting(Player* bot)
+{
+    return s_lowLevelMountShare.load(std::memory_order_relaxed) && bot && IsRacialMountGated(bot);
 }
 
 uint32 MountValue::GetMountItem(uint32 spellId)
@@ -290,6 +388,10 @@ bool MountValue::IsAllowedFor(Player* bot) const
 
     // Swift Riding Turtle (spell 30174) stays for 18-39 and as fallback.
     if (spellId == MountShopPolicy::TurtleMountSpell)
+        return true;
+
+    // LowLevelMountShare: this bot's own listed mount, below 40 only. Share 0 = never.
+    if (spellId && spellId == GetLowLevelMountSpell(bot))
         return true;
 
     ItemPrototype const* itemProto = proto;

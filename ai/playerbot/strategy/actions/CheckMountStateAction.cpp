@@ -10,8 +10,22 @@
 #include "playerbot/strategy/values/MountValues.h"
 #include "Battlegrounds/BattleGroundWS.h"
 #include "playerbot/TravelMgr.h"
+#include "runtime/T4ParallelAudit.h"
+#include "host/ModuleLog.h"
 
 using namespace ai;
+
+namespace
+{
+    // The bot's own listed mount (LowLevelMountShare) goes before every other mount of the same speed; it is
+    // 0 from level 40 on, so the racial order is untouched.
+    int MountPreference(Player* bot, uint32 ownLowLevelSpell, MountValue const& mount)
+    {
+        if (ownLowLevelSpell && mount.GetSpellId() == ownLowLevelSpell)
+            return 3;
+        return MountShopPolicy::GetMountPreference(bot->GetRace(), bot->GetLevel(), mount.GetItemId(), mount.GetSpellId());
+    }
+}
 
 uint64 extractGuid(WorldPacket& packet);
 
@@ -453,6 +467,7 @@ float CheckMountStateAction::MountBreakEvenDistance() const
     uint32 bestSpeed = 0;
     uint32 bestSpell = 0;
     int bestPreference = -1;
+    uint32 const ownLowLevelSpell = MountValue::GetLowLevelMountSpell(bot);
     for (auto& mount : mounts)
     {
         if (!mount.IsValidLocation(bot))
@@ -462,7 +477,7 @@ float CheckMountStateAction::MountBreakEvenDistance() const
         if (!mount.IsItem() && !ai->HasSpell(mount.GetSpellId()))
             continue;
         uint32 speed = mount.GetSpeedFor(bot, riderSpeed);
-        int pref = MountShopPolicy::GetMountPreference(bot->GetRace(), bot->GetLevel(), mount.GetItemId(), mount.GetSpellId());
+        int pref = MountPreference(bot, ownLowLevelSpell, mount);
         if (speed > bestSpeed || (speed == bestSpeed && pref > bestPreference))
         {
             bestSpeed = speed;
@@ -522,6 +537,24 @@ bool CheckMountStateAction::Mount(Player* requester, bool limitSpeedToGroup)
         }
     }
 
+    // LowLevelMountShare: a bot of 18 to 39 learns its listed mount the first time it is about to mount, so bots that
+    // existed before the setting get theirs too. Learning runs script hooks, so in a parallel phase the bot asks for
+    // a serial turn and mounts then.
+    uint32 const ownLowLevelSpell = MountValue::GetLowLevelMountSpell(bot);
+    if (ownLowLevelSpell && !planOnly && !currentSpeed && !bot->HasSpell(ownLowLevelSpell))
+    {
+        if (TortoiseBots::T4::InParallelBotPhase())
+        {
+            TortoiseBots::T4::RequestSerialTurn(bot->GetGUIDLow(), "low level mount");
+            return false;
+        }
+        bot->LearnSpell(ownLowLevelSpell, false);
+        RESET_AI_VALUE(std::vector<MountValue>, "mount list");
+        TB_LOG_BASIC("TortoiseBots: LOWLEVELMOUNT learning bot=%s level=%u item=%u spell=%u %s", bot->GetName(),
+            uint32(bot->GetLevel()), MountValue::GetMountItem(ownLowLevelSpell), ownLowLevelSpell,
+            bot->HasSpell(ownLowLevelSpell) ? "result=learned" : "result=failed");
+    }
+
     std::vector<MountValue> mountList = AI_VALUE(std::vector<MountValue>, "mount list");
 
     // One SKILL_RIDING lookup per mount attempt; the sort must not probe
@@ -535,16 +568,14 @@ bool CheckMountStateAction::Mount(Player* requester, bool limitSpeedToGroup)
     // would put every bot on the same mount). std::sort is not stable, so
     // the tie-break is explicit and deterministic.
     uint32 const sortGuid = bot->GetGUIDLow();
-    uint8 const botRace = bot->GetRace();
-    uint8 const botLevel = bot->GetLevel();
-    std::sort(mountList.begin(), mountList.end(), [sortBot, riderSpeed, sortGuid, botRace, botLevel](MountValue const& i, MountValue const& j)
+    std::sort(mountList.begin(), mountList.end(), [sortBot, riderSpeed, sortGuid, ownLowLevelSpell](MountValue const& i, MountValue const& j)
         {
             uint32 const si = i.GetSpeedFor(sortBot, riderSpeed);
             uint32 const sj = j.GetSpeedFor(sortBot, riderSpeed);
             if (si != sj)
                 return si > sj;
-            int const pi = MountShopPolicy::GetMountPreference(botRace, botLevel, i.GetItemId(), i.GetSpellId());
-            int const pj = MountShopPolicy::GetMountPreference(botRace, botLevel, j.GetItemId(), j.GetSpellId());
+            int const pi = MountPreference(sortBot, ownLowLevelSpell, i);
+            int const pj = MountPreference(sortBot, ownLowLevelSpell, j);
             if (pi != pj)
                 return pi > pj;
             return ai::StableMountTieBreak(sortGuid, i.GetSpellId()) < ai::StableMountTieBreak(sortGuid, j.GetSpellId());
@@ -655,6 +686,12 @@ bool CheckMountStateAction::Mount(Player* requester, bool limitSpeedToGroup)
 
         if (didMount)
         {
+            // Which mounts players really see, by bot level (travel forms too, spell 783 and 2645). Near = within
+            // sight of a real player or a test anchor.
+            if (MountValue::LogsMounting(bot) && ai->HasPlayerNearby(0.0f))
+                TB_LOG_BASIC("TortoiseBots: LOWLEVELMOUNT mounting bot=%s guid=%u level=%u spell=%u item=%u listed=%u",
+                    bot->GetName(), bot->GetGUIDLow(), uint32(bot->GetLevel()), mount.GetSpellId(), mount.GetItemId(),
+                    uint32(ownLowLevelSpell && mount.GetSpellId() == ownLowLevelSpell));
             if (wasMoving)
             {
                 ai->HandleCommand(CHAT_MSG_WHISPER, "queue do check mount state", *bot);

@@ -138,6 +138,7 @@ New here? Read [Getting Started](getting-started.md) first.
 | Reputation and PvP items in their gear | No | [`AiPlayerbot.RandomGearAllowReputation`](../server/settings/world-population.md#aiplayerbotrandomgearallowreputation), [`AiPlayerbot.RandomGearAllowPvP`](../server/settings/world-population.md#aiplayerbotrandomgearallowpvp) | [Gear](../world/living-world.md#gear-evaluation--upgrades) |
 | Swift Riding Turtle at level 18 | Yes | [`AiPlayerbot.TurtleMountAtLevel`](../server/settings/world-population.md#aiplayerbotturtlemountatlevel) | [Mounts](../world/living-world.md#mount-rules) |
 | Racial mounts at levels 40 and 60 | Yes | [`AiPlayerbot.LevelUpMounts`](../server/settings/world-population.md#aiplayerbotlevelupmounts) | [Mounts](../world/living-world.md#mount-rules) |
+| Other slow mounts than the turtle at levels 18 to 39 | No | [`AiPlayerbot.LowLevelMountShare`](../server/settings/world-population.md#aiplayerbotlowlevelmountshare) | [Mounts](../world/living-world.md#mount-rules) |
 | Shop, other-race and raid-drop mounts too | No | [`AiPlayerbot.RandomBotShopMounts`](../server/settings/world-population.md#aiplayerbotrandombotshopmounts) | [Mounts](../world/living-world.md#mount-rules) |
 
 ### Death and getting unstuck

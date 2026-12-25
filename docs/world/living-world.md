@@ -214,6 +214,7 @@ Hired mercenary companions receive an hourly restock of class reagents, rations,
 - Fast epic mounts are strictly gated to level 60 characters.
 - When [`AiPlayerbot.LevelUpMounts`](../server/settings/world-population.md#aiplayerbotlevelupmounts) is enabled, bots earn level 40 and 60 mounts upon reaching the required level with riding-skill gating; otherwise mounts come only from seeding/hiring (no level-up award).
 - By default, pool bots never ride rare dungeon or raid loot-drop mounts.
+- Below level 40 pool bots ride the Swift Riding Turtle; [`AiPlayerbot.LowLevelMountShare`](../server/settings/world-population.md#aiplayerbotlowlevelmountshare) gives a share of them another slow mount.
 - Player-owned alts are not subject to these mount restrictions.
 
 ### Gear evaluation & upgrades
