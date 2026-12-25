@@ -1,6 +1,7 @@
 // The rules of the bots that help at timed events (runtime/EventHelpPolicy.h).
 // Build and run: cl /std:c++20 /EHsc /W4 tools\test_event_help_policy.cpp && test_event_help_policy.exe
 
+#include "../runtime/EventEnemies.h"
 #include "../runtime/EventHelpPolicy.h"
 
 #include <cstdio>
@@ -317,6 +318,60 @@ void Starting()
     CHECK(!MayFight(r));
 }
 
+void Fighting()
+{
+    CHECK(IsFighting(false, true, false) && !IsFighting(false, false, true)); // an attack on the way is not the event's fight
+    CHECK(IsFighting(true, false, true) && !IsFighting(true, false, false));  // the player is gone: they finish it
+    Enemy const boss{ 1, true, false, true }, add{ 2, true, false, true }, onHealer{ 3, true, true, true }, dead{ 4, false, false, false };
+    CHECK(TargetOf({}, Role::Tank) == -1 && TargetOf({ dead }, Role::Damage) == -1);
+    CHECK(TargetOf({ boss, add }, Role::Tank) == 0 && TargetOf({ boss, add }, Role::Damage) == 0);
+    CHECK(TargetOf({ boss, add, onHealer }, Role::Damage) == 2 && TargetOf({ boss, add, onHealer }, Role::Tank) == 0);
+    CHECK(TargetOf({ dead, add, onHealer }, Role::Tank) == 2 && TargetOf({ dead, add }, Role::Damage) == 1);
+    CHECK(MayStrike(Role::Tank, true, false) && !MayStrike(Role::Damage, true, false));
+    CHECK(MayStrike(Role::Damage, true, true) && MayStrike(Role::Damage, false, false));
+
+    CHECK(!IsWon(false, false, 0, 3) && !IsWon(false, false, 1, 2) && IsWon(false, true, 1, 2)); // the boss is enough
+    CHECK(IsWon(false, false, 3, 0) && IsWon(true, false, 0, 0) && !IsWon(true, false, 0, 1));   // a second wave
+    CHECK(ResultOf(false, false) == Result::NoFight && ResultOf(true, false) == Result::Lost && ResultOf(true, true) == Result::Won);
+    CHECK(StillFinishes(true, 0) && !StillFinishes(true, kFinishMs) && !StillFinishes(false, 0));
+
+    Request const r = Asked();
+    CHECK(MayRunBack(r, r.end - kWorthSeconds) && !MayRunBack(r, r.end - kWorthSeconds + 1));
+    HelperFacts f;
+    f.found = f.ours = true;
+    CHECK(LostOf(f) == Lost::None);
+    f.gaveUp = true;
+    CHECK(LostOf(f) == Lost::Dead);
+}
+
+// What the elite rules and the loot rule ask.
+void Enemies()
+{
+    using TortoiseBots::EventEnemies;
+    using Touch = EventEnemies::Touch;
+    EventEnemies e;
+    CHECK(e.Of(5, 100) == Touch::None && !e.NoLoot(5, 100));
+    e.Set(5, 1, { 100, 101 }, false);
+    CHECK(e.Of(5, 100) == Touch::Waiting && e.Of(5, 101) == Touch::Waiting);
+    CHECK(e.Of(5, 999) == Touch::None && !e.NoLoot(5, 999)); // another elite near stays forbidden
+    CHECK(e.Of(6, 100) == Touch::None);                      // and this one for every other bot
+    e.Set(5, 1, { 100 }, true);
+    CHECK(e.Of(5, 100) == Touch::Fighting && e.Of(5, 999) == Touch::None);
+    CHECK(e.NoLoot(5, 101)); // dead and off the list: still not its loot
+    e.LetGo(5, 1000);
+    CHECK(e.Of(5, 100) == Touch::None && e.NoLoot(5, 100));
+    e.DropOld(1000 + EventEnemies::kNoLootSeconds - 1);
+    CHECK(e.NoLoot(5, 100));
+    e.DropOld(1000 + EventEnemies::kNoLootSeconds);
+    CHECK(!e.NoLoot(5, 100));
+    e.Set(5, 1, { 100 }, true);
+    e.LetGo(5, 1000);
+    e.Set(5, 2, { 200 }, false); // the next event: nothing is left of the old one
+    CHECK(e.Of(5, 200) == Touch::Waiting && !e.NoLoot(5, 100));
+    e.DropOld(1000000);
+    CHECK(e.Of(5, 200) == Touch::Waiting); // it still helps
+}
+
 void Leading()
 {
     Member const away{}, tankAway{ false, true, false }, here{ true, false, false }, tankHere{ true, true, false };
@@ -337,6 +392,17 @@ void Leading()
 
 void Lines()
 {
+    RowFacts row;
+    row.event = "world-events:stitches";
+    row.bot = "Anna";
+    row.number = 3;
+    row.level = 35;
+    row.cls = 1;
+    row.side = Side::Alliance;
+    row.role = Role::Tank;
+    row.parked = true;
+    CHECK(RowText(row) == "event=world-events:stitches number=3 bot=Anna level=35 side=alliance class=1 role=tank from=parked "
+        "seconds=-1 deaths=0 end=-");
     CHECK(RequestText(Asked()) == "event=world-events:stitches number=3 side=alliance levels=33-38 wanted=5 atLeast=3");
     LookCount look;
     look.skipped[0] = 4;
@@ -356,6 +422,8 @@ int main()
     Away();
     Steps();
     Starting();
+    Fighting();
+    Enemies();
     Leading();
     Lines();
     std::printf("%s: %d checks, %d failed\n", g_fail ? "FAILED" : "passed", g_checks, g_fail);

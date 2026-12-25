@@ -5,6 +5,7 @@
 #include "BotManager.h"
 #include "BotOverrides.h"
 #include "DowntimeService.h"
+#include "EventEnemies.h"
 #include "GuildOrderPoolPolicy.h"
 #include "GuildOrderStore.h"
 #include "LftBotFillService.h"
@@ -20,6 +21,7 @@
 #include "../ai/playerbot/TravelMgr.h"
 #include "../ai/playerbot/WorldPosition.h"
 #include "../ai/playerbot/strategy/values/TravelValues.h"
+#include "../commands/BotCommandContext.h"
 #include "../host/ModuleLog.h"
 #include "ServiceTrip.h"
 
@@ -206,14 +208,23 @@ void EventHelpService::Update(uint32_t diff)
     m_sinceMs = 0;
     uint32_t const nowMs = WorldTimer::getMSTime();
     ReadSwitch(nowMs);
+    std::time_t const now = std::time(nullptr);
+    EventEnemies::Instance().DropOld(now);
     if (!m_settings.on && m_crews.empty())
         return;
 
-    std::time_t const now = std::time(nullptr);
     std::vector<Request> const requests = m_settings.on ? ReadRequests(now) : std::vector<Request>();
     for (size_t i = 0; i < m_crews.size();)
     {
         Crew& crew = m_crews[i];
+        if (crew.ending != End::None)
+        {
+            if (Finish(crew, passedMs, nowMs))
+                m_crews.erase(m_crews.begin() + static_cast<std::ptrdiff_t>(i));
+            else
+                ++i;
+            continue;
+        }
         auto const open = std::find_if(requests.begin(), requests.end(),
             [&crew](Request const& r) { return r.number == crew.request.number; });
         End const end = EndOf(m_settings.on, open == requests.end() ? nullptr : &*open, now);
@@ -223,11 +234,18 @@ void EventHelpService::Update(uint32_t diff)
             ++i;
             continue;
         }
-        TB_LOG_BASIC("TortoiseBots: event help ended %s end=%s coming=%u there=%u", RequestText(crew.request).c_str(), EndName(end),
-            static_cast<uint32_t>(crew.helpers.size()), crew.there);
-        for (Helper& helper : crew.helpers)
-            LetGo(crew, helper, EndName(end), nowMs);
-        m_crews.erase(m_crews.begin() + static_cast<std::ptrdiff_t>(i));
+        for (Helper const& helper : crew.helpers) // the event can end in the second its boss dies
+            if (::Player* const bot = crew.fought && helper.claimed ? OpenGroup::FindBot(helper.guid) : nullptr;
+                bot && OpenGroup::Present(bot) && bot->GetMapId() == crew.request.map)
+            {
+                LookAtEnemies(crew, bot->FindMap(), nullptr);
+                break;
+            }
+        TB_LOG_BASIC("TortoiseBots: event help ended %s end=%s coming=%u there=%u thereAtStart=%d dead=%u result=%s",
+            RequestText(crew.request).c_str(), EndName(end), static_cast<uint32_t>(crew.helpers.size()), crew.there,
+            crew.thereAtStart, crew.deaths, ResultName(ResultOf(crew.fought, crew.won)));
+        crew.ending = end; // Finish parts them in the next round
+        ++i;
     }
     for (Request const& r : requests)
     {
@@ -243,6 +261,8 @@ void EventHelpService::Update(uint32_t diff)
     for (Crew& crew : m_crews)
     {
         KeepHelpers(crew, passedMs, nowMs);
+        if (crew.ending != End::None)
+            continue;
         crew.noLandMs -= std::min(crew.noLandMs, passedMs);
         crew.pickMs += passedMs;
         if (crew.helpers.size() < Wanted(crew.request) && (!crew.looked || crew.pickMs >= kPickMs))
@@ -251,12 +271,25 @@ void EventHelpService::Update(uint32_t diff)
             crew.pickMs = 0;
             Look(crew, now);
         }
-        bool const waits = !MayFight(crew.request); // from then on only the late ones still walk there
+        bool inCombat = false;
+        for (Helper const& helper : crew.helpers)
+            if (::Player* const bot = helper.claimed && helper.arrived ? OpenGroup::FindBot(helper.guid) : nullptr)
+                inCombat |= bot->IsInWorld() && sServerFacade.IsInCombat(bot);
+        crew.fighting = IsFighting(crew.fighting, MayFight(crew.request), inCombat);
         for (Helper& helper : crew.helpers)
-            if (helper.claimed && (waits || !helper.arrived))
+        {
+            if (!helper.claimed)
+                continue;
+            EventEnemies::Instance().Set(helper.guid, crew.request.number, crew.request.enemies, crew.fighting);
+            if (!crew.fighting || !helper.arrived) // in the fight only the late ones still walk there
                 Move(crew, helper, now, nowMs);
+        }
         Gather(crew, now);
+        if (crew.fighting)
+            Fight(crew, nowMs);
         crew.there = CountThere(crew);
+        if (crew.request.running && crew.thereAtStart < 0)
+            crew.thereAtStart = static_cast<int>(crew.there);
         SendAnswer(crew.request.number, static_cast<uint32_t>(crew.helpers.size()), crew.there);
     }
 }
@@ -284,7 +317,19 @@ void EventHelpService::KeepHelpers(Crew& crew, uint32_t passedMs, uint32_t nowMs
             leases.GetActivity(helper.guid) == BotActivity::OpenGroup && (!found || (!OpenGroup::TakenByOthers(bot) &&
                 (!bot->GetGroup() || bot->GetGroup()->GetId() == crew.groupId)));
         f.landMs = helper.landMs;
-        helper.farMs = !found ? 0 : FarMs(helper.farMs, passedMs, helper.arrived, Yards(bot, crew.request.map, crew.request.gather),
+        bool const dead = found && !bot->IsAlive();
+        if (dead && !helper.dead)
+        {
+            ++helper.deaths;
+            ++crew.deaths;
+            EndWalk(helper, OpenGroup::AiOf(bot), nowMs); // alive again it sets out anew
+            helper.arrived = helper.held = false;
+        }
+        helper.dead = dead;
+        f.gaveUp = dead && !MayRunBack(crew.request, std::time(nullptr));
+        // The place moves with a boss that walks.
+        helper.farMs = !found ? 0 : FarMs(helper.farMs, passedMs, helper.arrived,
+            std::min(Yards(bot, crew.request.map, crew.request.gather), Yards(bot, crew.request.map, crew.request.place)),
             bot->IsAlive() && !sServerFacade.IsInCombat(bot));
         f.farMs = helper.farMs;
         Lost const lost = LostOf(f);
@@ -339,9 +384,17 @@ void EventHelpService::LetGo(Crew const& crew, Helper& helper, char const* why, 
         }
         if (ai)
             strategies = OpenGroup::StrategiesOf(ai) == helper.strategies ? "same" : "changed";
+        if (ai && helper.target)
+        {
+            auto* const ordered = ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target");
+            if (ordered->Get().GetRawValue() == helper.target)
+                ordered->Set(ObjectGuid());
+        }
+        EventEnemies::Instance().LetGo(helper.guid, std::time(nullptr));
         CountOpenGroup(-1);
         helper.claimed = false;
     }
+    Row(crew, helper, "left", why);
     TB_LOG_BASIC("TortoiseBots: event help left event=%s number=%u bot=%s role=%s why=%s arrived=%d strategies=%s",
         crew.request.name.c_str(), crew.request.number, helper.name.c_str(), RoleName(helper.role), why, helper.arrived ? 1 : 0, strategies);
 }
@@ -403,7 +456,7 @@ void EventHelpService::Bring(uint32_t passedMs, uint32_t nowMs)
     Helper* next = nullptr;
     for (Crew& c : m_crews)
         for (Helper& helper : c.helpers)
-            if (helper.parked)
+            if (helper.parked && c.ending == End::None)
             {
                 helper.landMs += passedMs;
                 if (!next || helper.landTries < next->landTries)
@@ -466,6 +519,11 @@ void EventHelpService::Move(Crew& crew, Helper& helper, int64_t now, uint32_t no
                 TB_LOG_BASIC("TortoiseBots: event help arrived event=%s number=%u bot=%s role=%s startsInSec=%d", r.name.c_str(),
                     r.number, helper.name.c_str(), RoleName(helper.role), static_cast<int>(r.start - now));
             helper.arrived = true;
+            if (helper.seconds < 0)
+            {
+                helper.seconds = static_cast<int>(WorldTimer::getMSTimeDiff(helper.pickedMs, nowMs) / 1000);
+                Row(crew, helper, "arrived", "-");
+            }
             break;
         case Step::Hold:
             bot->StopMoving();
@@ -532,6 +590,131 @@ void EventHelpService::Gather(Crew& crew, int64_t now)
     if (joined || change)
         TB_LOG_BASIC("TortoiseBots: event help party event=%s number=%u leader=%s members=%u", crew.request.name.c_str(),
             crew.request.number, (change ? wanted : head)->GetName(), group->GetMembersCount());
+}
+
+std::vector<Enemy> EventHelpService::LookAtEnemies(Crew& crew, ::Map* map, ::Player const* healer) const
+{
+    std::vector<Enemy> enemies;
+    bool firstDead = false;
+    uint32_t dead = 0, alive = 0;
+    for (uint64_t const guid : map ? crew.request.enemies : std::vector<uint64_t>())
+    {
+        ::Unit* const unit = map->GetUnit(ObjectGuid(guid));
+        Enemy e;
+        e.guid = guid;
+        e.alive = unit && unit->IsInWorld() && unit->IsAlive();
+        e.inCombat = e.alive && sServerFacade.IsInCombat(unit);
+        e.onHealer = e.alive && healer && unit->GetVictim() == healer;
+        firstDead |= enemies.empty() && unit && !unit->IsAlive();
+        dead += unit && !unit->IsAlive();
+        alive += e.alive;
+        enemies.push_back(e);
+    }
+    crew.won = IsWon(crew.won, firstDead, dead, alive);
+    return enemies;
+}
+
+// The boss first (EventHelp::TargetOf). The bots' own combat rules do the rest: the tank taunts what attacks somebody else, the
+// healer heals its party.
+void EventHelpService::Fight(Crew& crew, uint32_t nowMs)
+{
+    ::Player* healer = nullptr;
+    bool tankThere = false;
+    std::vector<std::pair<Helper*, ::Player*>> fighters;
+    for (Helper& helper : crew.helpers)
+    {
+        ::Player* const bot = helper.claimed && helper.arrived ? OpenGroup::FindBot(helper.guid) : nullptr;
+        if (!bot || !OpenGroup::Present(bot) || !bot->IsAlive() || !OpenGroup::AiOf(bot))
+            continue;
+        healer = helper.role == Role::Heal ? bot : healer;
+        tankThere |= helper.role == Role::Tank;
+        fighters.emplace_back(&helper, bot);
+    }
+    if (fighters.empty())
+        return;
+    ::Map* const map = fighters.front().second->FindMap();
+    if (!map)
+        return;
+    std::vector<Enemy> const enemies = LookAtEnemies(crew, map, healer);
+    for (auto const& [helper, bot] : fighters)
+    {
+        int const at = TargetOf(enemies, helper->role);
+        ::Unit* const unit = at >= 0 ? map->GetUnit(ObjectGuid(enemies[static_cast<size_t>(at)].guid)) : nullptr;
+        if (!unit)
+            continue;
+        ::PlayerbotAI* const ai = OpenGroup::AiOf(bot);
+        if (helper->role == Role::Heal)
+        {
+            // Out of the fight it would stay at the gather point: near enough to heal, then its own rules take over.
+            if (!sServerFacade.IsInCombat(bot) && enemies[static_cast<size_t>(at)].inCombat && !bot->IsNonMeleeSpellCasted(false) &&
+                bot->GetDistance(unit) > kHealYards)
+                bot->GetMotionMaster()->MovePoint(0, unit->GetPositionX(), unit->GetPositionY(), unit->GetPositionZ(),
+                    MOVE_PATHFINDING | MOVE_RUN_MODE);
+            continue;
+        }
+        if (!MayStrike(helper->role, tankThere, enemies[static_cast<size_t>(at)].inCombat))
+            continue;
+        uint64_t const guid = enemies[static_cast<size_t>(at)].guid;
+        bool const on = bot->GetVictim() == unit || ai->GetAiObjectContext()->GetValue<::Unit*>("current target")->Get() == unit;
+        if (on && helper->target == guid)
+            continue;
+        if (helper->target == guid && WorldTimer::getMSTimeDiff(helper->orderMs, nowMs) < kOrderMs)
+            continue;
+        helper->target = guid;
+        helper->orderMs = nowMs;
+        bot->SetSelectionGuid(unit->GetObjectGuid()); // the order attacks what its giver has selected
+        bool const taken = BotCommands::ExecuteQuietAction(ai, "attack my target", ai::Event("event help", "", bot));
+        ServiceTrip::Wake(ai);
+        if (taken && !crew.fought)
+        {
+            crew.fought = true;
+            TB_LOG_BASIC("TortoiseBots: event help fights event=%s number=%u bot=%s enemy=%u enemies=%u", crew.request.name.c_str(),
+                crew.request.number, helper->name.c_str(), unit->GetEntry(), static_cast<uint32_t>(enemies.size()));
+        }
+    }
+}
+
+// It is over: each one leaves as soon as it is out of its fight.
+bool EventHelpService::Finish(Crew& crew, uint32_t passedMs, uint32_t nowMs)
+{
+    crew.endedMs += passedMs;
+    for (size_t i = 0; i < crew.helpers.size();)
+    {
+        Helper& helper = crew.helpers[i];
+        ::Player* const bot = helper.claimed ? OpenGroup::FindBot(helper.guid) : nullptr;
+        if (StillFinishes(bot && bot->IsInWorld() && bot->IsAlive() && sServerFacade.IsInCombat(bot), crew.endedMs))
+        {
+            ++i;
+            continue;
+        }
+        LetGo(crew, helper, EndName(crew.ending), nowMs);
+        crew.helpers.erase(crew.helpers.begin() + static_cast<std::ptrdiff_t>(i));
+    }
+    return crew.helpers.empty();
+}
+
+void EventHelpService::Row(Crew const& crew, Helper const& helper, char const* what, char const* end) const
+{
+    if (!sPlayerbotAIConfig.hasLog("bot_events.csv"))
+        return;
+    ::Player* const bot = helper.parked ? sObjectAccessor.FindPlayerNotInWorld(ObjectGuid(HIGHGUID_PLAYER, helper.guid)) :
+        OpenGroup::FindBot(helper.guid);
+    ::PlayerbotAI* const ai = OpenGroup::AiOf(bot);
+    if (!ai)
+        return;
+    RowFacts f;
+    f.event = crew.request.name;
+    f.number = crew.request.number;
+    f.bot = helper.name;
+    f.level = helper.level;
+    f.cls = helper.cls;
+    f.side = crew.request.side;
+    f.role = helper.role;
+    f.parked = helper.fromPaper;
+    f.seconds = helper.seconds;
+    f.deaths = helper.deaths;
+    f.end = end;
+    sPlayerbotAIConfig.logEvent(ai, "EventHelp", std::string(what), RowText(f));
 }
 
 uint32_t EventHelpService::CountThere(Crew const& crew) const
@@ -645,13 +828,16 @@ void EventHelpService::Look(Crew& crew, int64_t now)
         helper.name = bot->GetName();
         helper.level = c.level;
         helper.role = pick.role;
-        helper.parked = c.parked;
+        helper.parked = helper.fromPaper = c.parked;
+        helper.cls = bot->GetClass();
+        helper.pickedMs = WorldTimer::getMSTime();
         helper.place = crew.places++ % kMaxCrew;
         if (!helper.parked && !Claim(helper))
             continue;
         TB_LOG_BASIC("TortoiseBots: event help picked event=%s number=%u bot=%s level=%u side=%s class=%u role=%s from=%s yards=%d",
             r.name.c_str(), r.number, helper.name.c_str(), helper.level, SideName(c.side), static_cast<uint32_t>(bot->GetClass()),
             RoleName(helper.role), c.parked ? "parked" : "awake", c.parked ? -1 : static_cast<int>(c.order));
+        Row(crew, helper, "picked", "-");
         crew.helpers.push_back(std::move(helper));
         ++picked;
     }

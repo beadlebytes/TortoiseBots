@@ -35,6 +35,9 @@ constexpr uint32_t kFarMs = 60 * 1000;      // ... for this long, and it is not 
 constexpr uint32_t kNoLandMs = 60 * 1000;   // no hidden place to land for so long: let go, and no parked ones for as long
 constexpr uint32_t kHoldMs = 2500;          // a waiting bot's turns are held this long, again every second
 constexpr float kRestedPct = 70.0f;         // below that (health or mana) it may eat, drink and heal while it waits
+constexpr uint32_t kFinishMs = 60 * 1000;   // at the end a fight may go on for so long before they part
+constexpr uint32_t kOrderMs = 3000;         // the same target is ordered again after so long, if the bot has another one
+constexpr float kHealYards = 25.0f;         // the healer stays this near to the enemy the others fight
 constexpr int64_t kTankWaitSeconds = 30;    // until then before the start the party waits for its tank to lead
 
 struct Settings
@@ -265,10 +268,10 @@ inline End EndOf(bool on, Request const* open, int64_t now)
 }
 
 // Why one helper is not counted on any more.
-enum class Lost : uint8_t { None, Offline, Taken, NoLanding, Strayed, Count };
+enum class Lost : uint8_t { None, Offline, Taken, NoLanding, Strayed, Dead, Count };
 inline char const* LostName(Lost lost)
 {
-    static char const* const names[] = { "-", "offline", "taken", "noLanding", "strayed" };
+    static char const* const names[] = { "-", "offline", "taken", "noLanding", "strayed", "dead" };
     static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Lost::Count), "a name for every Lost");
     return lost < Lost::Count ? names[static_cast<size_t>(lost)] : "?";
 }
@@ -280,6 +283,7 @@ struct HelperFacts
     bool ours = false;   // parked: still parked. Awake: still holds our claim, and nobody else has one
     uint32_t landMs = 0; // parked: looked for a place to land for so long
     uint32_t farMs = 0;  // FarMs
+    bool gaveUp = false; // MayRunBack said no
 };
 inline Lost LostOf(HelperFacts const& f)
 {
@@ -289,8 +293,10 @@ inline Lost LostOf(HelperFacts const& f)
         return f.goneMs >= OpenGroup::kGoneMs ? Lost::Offline : Lost::None; // between two maps
     if (!f.ours)
         return Lost::Taken;
-    return f.farMs >= kFarMs ? Lost::Strayed : Lost::None;
+    return f.gaveUp ? Lost::Dead : f.farMs >= kFarMs ? Lost::Strayed : Lost::None;
 }
+// A dead helper comes back while it is still worth it.
+inline bool MayRunBack(Request const& r, int64_t now) { return r.end - now >= kWorthSeconds; }
 // How long a helper is too far away. Only one that has been there: they land and walk in on any side. Stands still while it
 // is dead or fights.
 inline uint32_t FarMs(uint32_t farMs, uint32_t passedMs, bool arrived, float yards, bool free)
@@ -330,6 +336,48 @@ inline Step StepOf(StepFacts const& f)
 // May the helpers begin? They never start without a player: he is to win it with them.
 inline bool MayFight(Request const& r) { return r.running && r.playerNear && !r.enemies.empty(); }
 
+// Once begun they do not hold back; when it is over (the boss went home) they wait for a player again.
+inline bool IsFighting(bool before, bool mayFight, bool inCombat) { return mayFight || (before && inCombat); }
+
+struct Enemy
+{
+    uint64_t guid = 0;
+    bool alive = false;    // and found
+    bool onHealer = false; // attacks the party's healer
+    bool inCombat = false;
+};
+// Whom a helper attacks, or -1. enemies: as the event names them, the boss first. The boss first, but the damage dealers take
+// what attacks the healer; the tank keeps the boss.
+inline int TargetOf(std::vector<Enemy> const& enemies, Role role)
+{
+    int first = -1;
+    for (size_t i = 0; i < enemies.size(); ++i)
+    {
+        if (!enemies[i].alive)
+            continue;
+        if (first < 0)
+            first = static_cast<int>(i);
+        // first != 0: the boss is gone, so the tank helps the healer too.
+        if (enemies[i].onHealer && (role != Role::Tank || first != 0))
+            return static_cast<int>(i);
+    }
+    return first;
+}
+// The tank opens; the others come in once the enemy fights, or at once when there is no tank.
+inline bool MayStrike(Role role, bool tankThere, bool enemyInCombat) { return role == Role::Tank || !tankThere || enemyInCombat; }
+
+enum class Result : uint8_t { NoFight, Won, Lost };
+inline char const* ResultName(Result r) { return r == Result::Won ? "won" : r == Result::Lost ? "lost" : "noFight"; }
+inline Result ResultOf(bool fought, bool won) { return won ? Result::Won : fought ? Result::Lost : Result::NoFight; }
+// After each look at the enemies: the first one (the boss) is dead, or all are. Bodies that are gone change nothing.
+inline bool IsWon(bool before, bool firstDead, uint32_t dead, uint32_t alive)
+{
+    return firstDead || (dead && !alive) || (before && !alive);
+}
+
+// At the end: does this helper finish its fight first?
+inline bool StillFinishes(bool inCombat, uint32_t endedMs) { return inCombat && endedMs < kFinishMs; }
+
 struct Member
 {
     bool there = false; // waits at the gather point
@@ -365,6 +413,26 @@ inline bool IsSoon(Request const& r, int64_t now) { return r.running || r.start 
 // ---- the log ----------------------------------------------------------------
 
 inline char const* RoleName(Role role) { return role == Role::Tank ? "tank" : role == Role::Heal ? "heal" : "damage"; }
+
+// One row in bot_events.csv for a helper that is picked, arrives or is let go. seconds: from the pick to the arrival, -1 not
+// there yet. end: "-" while it helps.
+struct RowFacts
+{
+    std::string event, bot;
+    uint32_t number = 0, level = 0, cls = 0, deaths = 0;
+    Side side = Side::None;
+    Role role = Role::Damage;
+    bool parked = false;
+    int seconds = -1;
+    std::string end = "-";
+};
+inline std::string RowText(RowFacts const& f)
+{
+    return "event=" + f.event + " number=" + std::to_string(f.number) + " bot=" + f.bot + " level=" + std::to_string(f.level) +
+        " side=" + SideName(f.side) + " class=" + std::to_string(f.cls) + " role=" + RoleName(f.role) + " from=" +
+        (f.parked ? "parked" : "awake") + " seconds=" + std::to_string(f.seconds) + " deaths=" + std::to_string(f.deaths) +
+        " end=" + f.end;
+}
 
 inline std::string RequestText(Request const& r)
 {

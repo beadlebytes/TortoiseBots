@@ -10,6 +10,7 @@
 #include "playerbot/policy/loot/GameObjectPickupPolicy.h"
 #include "../../runtime/policy/provision/GatherToolPolicy.h"
 #include "../../runtime/CommandedGroupQuery.h"
+#include "../../runtime/EventEnemies.h"
 #include "../../runtime/HireLifecycle.h"
 #include "../../runtime/policy/hire/HireLootPolicy.h"
 #include "../../runtime/RemoteCommanderTasks.h"
@@ -696,6 +697,10 @@ bool LootObjectStack::Add(ObjectGuid guid, bool playerOrder)
 {
     if (!TortoiseBots::HireMayLoot(TortoiseBots::HireLifecycle::Instance().IsHired(bot->GetObjectGuid()),
             sPlayerbotAIConfig.hireLoot))
+        return false;
+
+    // What it killed as a helper at an event is the players' (EventHelpService).
+    if (!playerOrder && TortoiseBots::EventEnemies::Instance().NoLoot(bot->GetGUIDLow(), guid.GetRawValue()))
         return false;
 
     // A corpse we repeatedly failed to reach stays out of the stack until the

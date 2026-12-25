@@ -19,6 +19,7 @@
 #include "playerbot/TurnProfile.h"
 #include "../../../../runtime/AltBotService.h"
 #include "../../../../runtime/AltBotPolicy.h"
+#include "../../../../runtime/EventEnemies.h"
 #include "../../../../runtime/OpenGroupQuery.h"
 #include "Maps/GridNotifiers.h"
 #include "Maps/GridNotifiersImpl.h"
@@ -36,6 +37,12 @@ namespace
     {
         return ai::EliteCampDangerApplies(sRandomBotFacade.IsFreeBot(bot) && !ai->HasRealPlayerMaster(),
             ai->HasRealPlayerMaster(), TortoiseBots::HasStrongParty(bot), bot->GetLevel());
+    }
+
+    // Does the unit belong to the timed event this bot helps at?
+    TortoiseBots::EventEnemies::Touch EventTouch(Player* bot, Unit* unit)
+    {
+        return TortoiseBots::EventEnemies::Instance().Of(bot->GetGUIDLow(), unit->GetObjectGuid().GetRawValue());
     }
 
     bool IsEliteRank(Creature const* creature)
@@ -61,6 +68,8 @@ namespace
                 continue;
             if (!accept(creature) || !sServerFacade.IsHostileTo(creature, bot))
                 continue;
+            if (EventTouch(bot, creature) != TortoiseBots::EventEnemies::Touch::None)
+                continue; // it waits near these, and fights them
             float const dist = bot->GetDistance(creature);
             if (!closest || dist < closestDist)
             {
@@ -110,6 +119,8 @@ namespace
     // range the bot would step away from (it would walk back into it), or 30 yd for one that stands.
     bool EliteBarsPick(PlayerbotAI* ai, Player* bot, Unit* unit, PickBehindWall& free)
     {
+        if (EventTouch(bot, unit) == TortoiseBots::EventEnemies::Touch::Fighting)
+            return false; // elite or not
         if (!EliteDangerApplies(ai, bot))
             return false;
         Creature* creature = dynamic_cast<Creature*>(unit);
@@ -551,6 +562,11 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         // the index query); groups and real-player-mastered bots keep
         // today's behaviour. Self-defence (the attackers loop above) still
         // answers anything already fighting the bot.
+        if (EventTouch(bot, unit) == TortoiseBots::EventEnemies::Touch::Waiting)
+        {
+            logGrind(unit, "ignored (its event's fight is not on yet).");
+            continue;
+        }
         PickBehindWall free;
         bool const nearerThanBest = !result || newdistance < distance;
         if (nearerThanBest &&
@@ -730,6 +746,8 @@ Unit* GrindTargetValue::FindIdleFallbackTarget()
         Creature* creature = dynamic_cast<Creature*>(unit);
         if (!creature)
             continue;
+        if (EventTouch(bot, unit) == TortoiseBots::EventEnemies::Touch::Waiting)
+            continue;
 
         if (creature->IsEvadeBecauseTargetNotReachable())
             continue;
@@ -876,7 +894,8 @@ std::list<ObjectGuid> HostileElitesValue::Calculate()
     {
         Creature* creature = dynamic_cast<Creature*>(ai->GetUnit(guid));
         if (creature && creature->IsAlive() && IsEliteRank(creature) &&
-            (validated || PossibleTargetsValue::IsValid(creature, bot)) && sServerFacade.IsHostileTo(creature, bot))
+            (validated || PossibleTargetsValue::IsValid(creature, bot)) && sServerFacade.IsHostileTo(creature, bot) &&
+            EventTouch(bot, creature) == TortoiseBots::EventEnemies::Touch::None)
             elites.push_back(guid);
     }
     return elites;
