@@ -376,7 +376,7 @@ int main()
     stays.NoteSearch(7, "quest", "empty");
     N::Spot spot;
     CHECKF(!stays.TakeSpot(7, 0, spot) && !stays.AtSpot(7, 0), "no spot without a mark");
-    stays.SpotStart(7, 0.0f, 0.0f, 0.0f, 1.0f, 1);
+    stays.SpotStart(7, 0.0f, 0.0f, 0.0f, 1.0f, 1, 700);
     stays.SpotFailed(7, 1);
     CHECKF(!stays.Size() && !stays.Has(7), "a note on no mark makes none");
     mark.name = "Bob";
@@ -429,12 +429,12 @@ int main()
     stays.SetRules(N::SpotRules());
     stays.Set(23, city);
     CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 2, "and three again");
-    stays.SpotStart(20, 1.0f, 2.0f, 3.0f, 60.0f, 5000);
-    CHECKF(stays.Find(20, got) && got.lastSpot == 1 && got.standY == 2.0f && got.leftYd == 60.0f && got.spotUntilMs == 5000 &&
+    stays.SpotStart(20, 1.0f, 2.0f, 3.0f, 60.0f, 5000, 700);
+    CHECKF(stays.Find(20, got) && got.lastSpot == 1 && got.standY == 2.0f && got.leftYd == 60.0f && got.legMs == 700 && got.spotUntilMs == 5000 &&
         !got.atSpot, "set out");
-    stays.SpotLeg(20, 30.0f);
+    stays.SpotLeg(20, 30.0f, 900);
     CHECKF(!stays.AtSpot(20, 2) && stays.AtSpot(20, 1) && !stays.AtSpot(20, 1), "there, once");
-    CHECKF(stays.Find(20, got) && got.leftYd == 30.0f && got.atSpot && got.spotsSeen == 1, "seen one");
+    CHECKF(stays.Find(20, got) && got.leftYd == 30.0f && got.legMs == 900 && got.atSpot && got.spotsSeen == 1, "seen one");
     CHECKF(stays.TakeSpot(20, 0, spot) && spot.id == 2 && stays.Find(20, got) && !got.atSpot && got.spotUntilMs == 0,
         "the next is not the last one");
     stays.SpotFailed(20, 2);
@@ -457,7 +457,7 @@ int main()
     CHECKF(stays.TakeSpot(23, 0, spot) && spot.id == 1, "the place it left is free");
     // Idle stands: 3 yd from the others, and never remembered as a spot that does not work.
     {
-        stays.SpotStart(23, 50.0f, 50.0f, 0.0f, 10.0f, 5000);
+        stays.SpotStart(23, 50.0f, 50.0f, 0.0f, 10.0f, 5000, 700);
         N::Spot idle;
         idle.id = N::kIdleSpotId;
         idle.map = spot.map;
@@ -477,7 +477,7 @@ int main()
         CHECKF(stays.Find(22, got) && !got.failedSpots.count(N::kIdleSpotId) && !got.nopathSpots.count(N::kIdleSpotId),
             "no path: not remembered");
         CHECKF(stays.TakeIdle(22, idle), "taken");
-        stays.SpotStart(22, idle.x, idle.y, idle.z, 40.0f, 9000);
+        stays.SpotStart(22, idle.x, idle.y, idle.z, 40.0f, 9000, 700);
         CHECKF(stays.Find(22, got) && got.lastSpot == N::kIdleSpotId && got.spotUntilMs == 9000, "the last one was idle");
         stays.SpotUntil(22, 1, 7000);
         CHECKF(stays.Find(22, got) && got.spotUntilMs == 9000, "not this spot");

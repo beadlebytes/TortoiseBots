@@ -146,13 +146,15 @@ int main()
     V::Stand stand;
     CHECKR(stand.Text().find("standPct=-1") != std::string::npos);
     stand.Add({10, false, true, true, true, true});
-    stand.Add({10, false, false});
+    V::Seen waits{10, false, false};
+    waits.still = V::Still::NoGoal;
+    stand.Add(waits);
     stand.Add({17, true, false, true, false, true});
     stand.Add({39, true, false, true, false, false});
     stand.Add({60, true, false, true, true, true});
     stand.Add({60, true, true, false, false, true}); // indoors
     CHECKR(stand.Text() == "bots=6 place=1 idle=0 elsewhere=1 moving=4 standPct=33 outdoors foot/ride/footToSpot lvl1-17=1/0/1 "
-        "lvl18-39=1/0/0 lvl40+=0/1/0");
+        "lvl18-39=1/0/0 lvl40+=0/1/0 stopped=0 noGoal=1 goalStill=0 atGoal=0 other=0");
     CHECKR(!std::strcmp(V::EndName(V::End::Away), "away") && !std::strcmp(V::EndName(V::End::NoWay), "noway"));
 
     std::printf(g_fail ? "%d failed\n" : "town visit policy: passed\n", g_fail);

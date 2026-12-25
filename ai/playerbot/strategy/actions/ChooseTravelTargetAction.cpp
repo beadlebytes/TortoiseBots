@@ -652,12 +652,17 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
         WorldPosition const stand(stay.spot.map, stay.standX, stay.standY, stay.standZ);
         if (stay.atSpot || botPos.distance(stand) <= N::kSpotNearYd)
             return true;
-        if (WalkSpotLeg(bot, botPos, stand, leftYd) && N::LegProgress(stay.leftYd, leftYd))
+        bool hasPath = false;
+        bool const walks = WalkSpotLeg(bot, botPos, stand, leftYd, nullptr, &hasPath);
+        if (walks && N::LegProgress(stay.leftYd, leftYd))
         {
-            stays.SpotLeg(guid, leftYd);
+            stays.SpotLeg(guid, leftYd, nowMs);
             return true;
         }
-        failed(stay.spot, "stuck");
+        char numbers[96];
+        std::snprintf(numbers, sizeof(numbers), "stuck leftWas=%.0f left=%.0f path=%d walk=%d legSec=%u", stay.leftYd,
+            hasPath ? leftYd : -1.0f, int(hasPath), int(walks), WorldTimer::getMSTimeDiff(stay.legMs, nowMs) / 1000);
+        failed(stay.spot, numbers);
         TortoiseBots::TownVisit::LogEnd(ai, TortoiseBots::TownVisit::Service::Instance().CloseSpot(guid),
             TortoiseBots::TownVisit::End::NoWay, nowMs);
         if (!N::MaySeekSpot(inCity, stay.stranded, stay.noWayIn))
@@ -715,7 +720,7 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
                 uint32 const untilMs = nowMs + uint32(leftYd / 2.5f * 1000.0f) + visit.held.standMs;
                 TV::Closed const old = visits.OpenSpot(guid, std::move(visit));
                 TV::LogEnd(ai, old, old && old->startMs ? TV::End::Done : TV::End::NoWay, nowMs);
-                stays.SpotStart(guid, stand.x, stand.y, stand.z, leftYd, untilMs);
+                stays.SpotStart(guid, stand.x, stand.y, stand.z, leftYd, untilMs, nowMs);
                 sPlayerbotAIConfig.logEvent(ai, "NearStaySpot", what, std::to_string((int32)leftYd));
                 return true;
             }
@@ -799,7 +804,7 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             TV::Closed const old = visits.OpenSpot(guid, std::move(visit));
             TV::LogEnd(ai, old, old && old->startMs ? TV::End::Done : TV::End::NoWay, nowMs);
         }
-        stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd, nowMs + spotMs);
+        stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd, nowMs + spotMs, nowMs);
         sPlayerbotAIConfig.logEvent(ai, "NearStaySpot", std::string(spot.kind) + ":" + std::to_string(spot.entry),
             std::to_string((int32)leftYd));
         if (!inCity)

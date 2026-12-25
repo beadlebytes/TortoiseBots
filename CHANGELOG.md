@@ -1,5 +1,6 @@
 # Changelog
 
+- New (log only): a city spot given up as `stuck` says how far it still was, whether there was a path and a walk, and how long ago its last leg began (`NearStaySpotFailed`); a `TownVisit` that ends `away` says how far the bot moved, its last actions and its rpg target; `TOWNSTAND` splits `elsewhere` into `stopped`, `noGoal`, `goalStill`, `atGoal` and `other`.
 - New: with `AiPlayerbot.LivingObjectStandYd` above 0 (default 0, even ids only), a bot that begins a visit to a mailbox or another object nearer than that to its middle walks out to that distance first, however it got there, and turns back to it. `TownVisit` rows end with `step=` and `fromYd=`, and `yd=` is then measured after the step.
 - Fixed: a command a bot gives itself (mounting up again on the way) no longer ends its visit to a town place or its walk to a city spot with `order`; only a command from someone else does.
 - New: behind `AiPlayerbot.TravelJumpTurnShare` (default 0, needs `AiPlayerbot.TravelJump`), that share of a travelling bot's jumps carries one full turn in the air, left or right, and lands facing the way it took off; the jump, its landing and the resumed path do not change. The `TRAVELJUMP` minute line ends with `air turns N (steps, unfinished, cut, landed off)`.

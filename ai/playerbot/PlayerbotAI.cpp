@@ -1390,12 +1390,13 @@ void PlayerbotAI::CadenceEvents(bool isCasting)
             if (!bot->IsMoving() && bot->GetMapId() == visit->map)
             {
                 float const dx = bot->GetPositionX() - visit->x, dy = bot->GetPositionY() - visit->y;
-                TV::Service::Instance().StepEnd(guidLow, TV::Step::Ok, std::sqrt(dx * dx + dy * dy));
+                TV::Service::Instance().StepEnd(guidLow, TV::Step::Ok, std::sqrt(dx * dx + dy * dy),
+                    bot->GetPositionX(), bot->GetPositionY());
                 if (bot->IsAlive() && !bot->IsInCombat())
                     sServerFacade.SetFacingTo(bot, bot->GetAngle(visit->x, visit->y));
             }
             else if (nowMs - visit->startMs >= visit->stepMaxMs)
-                TV::Service::Instance().StepEnd(guidLow, TV::Step::Moving, visit->yd);
+                TV::Service::Instance().StepEnd(guidLow, TV::Step::Moving, visit->yd, visit->atX, visit->atY);
         }
         TV::Now now;
         now.dead = !bot->IsAlive();

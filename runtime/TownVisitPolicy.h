@@ -198,6 +198,10 @@ inline char const* StepName(Step step)
 // TOWNSTAND: what the near bots of one city and one test half do, summed over the samples of a minute.
 constexpr size_t kLevelGroups = 3;
 inline size_t LevelGroup(uint32_t level) { return level < 18 ? 0 : level < 40 ? 1 : 2; }
+// Diagnostic (round 2 of the town visits): why a bot stands somewhere else. Stopped: on its way to a city spot. NoGoal: it
+// waits for a new one. GoalStill: it has one to go to and does not move. AtGoal: at one it reached. Other: no goal to read.
+enum class Still : uint8_t { Stopped, NoGoal, GoalStill, AtGoal, Other, Count };
+constexpr size_t kStills = static_cast<size_t>(Still::Count);
 struct Seen // one bot in one sample: near a player, alive, not fighting, not grouped
 {
     uint32_t level = 1;
@@ -207,17 +211,21 @@ struct Seen // one bot in one sample: near a player, alive, not fighting, not gr
     bool mounted = false;
     bool toSpot = false;   // walking to a city spot
     bool idle = false;     // on a planned idle stand, so not at a place
+    Still still = Still::Other; // only read for one that stands elsewhere
 };
 struct Stand
 {
     uint32_t bots = 0, place = 0, idle = 0, elsewhere = 0, moving = 0;
     uint32_t foot[kLevelGroups] = {}, ride[kLevelGroups] = {}, footToSpot[kLevelGroups] = {}; // moving, outdoors
+    uint32_t stills[kStills] = {}; // elsewhere, by reason
     void Add(Seen const& s)
     {
         ++bots;
         if (!s.moving)
         {
             ++(s.atPlace ? place : s.idle ? idle : elsewhere);
+            if (!s.atPlace && !s.idle)
+                ++stills[static_cast<size_t>(s.still)];
             return;
         }
         ++moving;
@@ -237,6 +245,10 @@ struct Stand
         for (size_t i = 0; i < kLevelGroups; ++i)
             text += std::string(" ") + groups[i] + "=" + std::to_string(foot[i]) + "/" + std::to_string(ride[i]) + "/" +
                 std::to_string(footToSpot[i]);
+        static char const* const reasons[] = {"stopped", "noGoal", "goalStill", "atGoal", "other"};
+        static_assert(sizeof(reasons) / sizeof(reasons[0]) == kStills, "a name for each");
+        for (size_t i = 0; i < kStills; ++i)
+            text += std::string(" ") + reasons[i] + "=" + std::to_string(stills[i]);
         return text;
     }
 };

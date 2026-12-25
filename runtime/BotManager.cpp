@@ -1325,6 +1325,8 @@ void ReadTownVisitRules()
         "place, 0-0: as before; even character ids only)", said.c_str());
 }
 
+ai::TravelTarget* DirectorTravelTarget(PlayerbotAI* ai);
+
 // TOWNSTAND: every 10 s what the bots near a player do in each capital, a line a minute for each city and half. The same
 // look closes the visits a bot left without a word (parked, logged off, walked away). World thread, the pool pass.
 class TownStand
@@ -1371,6 +1373,8 @@ public:
         seen.moving = bot->IsMoving();
         seen.idle = atSpot && !atVisit && spot->second.held.idle;
         seen.atPlace = (atVisit || atSpot) && !seen.idle;
+        if (!seen.moving && !seen.atPlace && !seen.idle)
+            seen.still = StillFor(ai, hasSpot && !spot->second.startMs);
         if (seen.moving)
         {
             seen.outdoors = bot->GetTerrain()->IsOutdoors(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
@@ -1403,6 +1407,30 @@ public:
     }
 
 private:
+    static TownVisit::Still StillFor(PlayerbotAI* ai, bool toSpot)
+    {
+        using TownVisit::Still;
+        if (toSpot)
+            return Still::Stopped;
+        ai::TravelTarget* const goal = DirectorTravelTarget(ai);
+        if (!goal)
+            return Still::Other;
+        switch (goal->GetStatus())
+        {
+            case ai::TravelStatus::TRAVEL_STATUS_READY:
+            case ai::TravelStatus::TRAVEL_STATUS_TRAVEL:
+                return Still::GoalStill;
+            case ai::TravelStatus::TRAVEL_STATUS_WORK:
+                return Still::AtGoal;
+            case ai::TravelStatus::TRAVEL_STATUS_NONE:
+            case ai::TravelStatus::TRAVEL_STATUS_PREPARE:
+            case ai::TravelStatus::TRAVEL_STATUS_COOLDOWN:
+            case ai::TravelStatus::TRAVEL_STATUS_EXPIRED:
+                return Still::NoGoal;
+            default:
+                return Still::Other;
+        }
+    }
     static bool Left(::Player* bot, TownVisit::Visit const& visit)
     {
         return bot->GetMapId() != visit.map ||
@@ -7063,7 +7091,7 @@ void BotManager::NearStayTick(uint32_t nowMs)
                 sServerFacade.SetFacingTo(bot, mark.spot.id == NearStay::kIdleSpotId ? mark.spot.o :
                     bot->GetAngle(mark.spot.x, mark.spot.y));
                 uint32_t const idleMs = TownVisit::Service::Instance().Arrive(guidLow, mark.spot.id, nowMs,
-                    bot->GetDistance2d(mark.spot.x, mark.spot.y));
+                    bot->GetDistance2d(mark.spot.x, mark.spot.y), bot->GetPositionX(), bot->GetPositionY());
                 if (idleMs)
                     stays.SpotUntil(guidLow, mark.spot.id, nowMs + idleMs);
             }

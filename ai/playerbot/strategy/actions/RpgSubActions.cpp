@@ -180,6 +180,8 @@ static uint32 TownVisitPause(PlayerbotAI* ai, Player* bot, GuidPosition target, 
     visit.x = target.getX();
     visit.y = target.getY();
     visit.yd = std::sqrt(target.sqDistance2d(bot));
+    visit.atX = bot->GetPositionX();
+    visit.atY = bot->GetPositionY();
     visit.nearStay = who.nearStay;
     uint32 const nowMs = WorldTimer::getMSTime();
     TV::Rules const rules = visits.GetRules();

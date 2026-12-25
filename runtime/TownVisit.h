@@ -40,6 +40,7 @@ struct Visit
     std::string what;         // kind:entry; idle:x/y/z for an idle stand
     uint32_t map = 0;
     float x = 0.0f, y = 0.0f; // the target's middle
+    float atX = 0.0f, atY = 0.0f; // where the bot stood when it began, or after its step
     uint32_t startMs = 0;     // the first pause there; for a city spot the arrival, 0 while the bot walks
     uint32_t longMs = 0;      // the first pause when a setting made it longer, else 0
     float yd = -1.0f;         // from the middle, at startMs
@@ -111,7 +112,7 @@ public:
         auto const it = m_visits.find(guid);
         return it != m_visits.end() && it->second.step == Step::Unseen ? std::optional<Visit>(it->second) : std::nullopt;
     }
-    void StepEnd(uint32_t guid, Step step, float yd)
+    void StepEnd(uint32_t guid, Step step, float yd, float atX, float atY)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto const it = m_visits.find(guid);
@@ -119,6 +120,8 @@ public:
             return;
         it->second.step = step;
         it->second.yd = yd;
+        it->second.atX = atX;
+        it->second.atY = atY;
     }
     Closed Close(uint32_t guid) { return MayHave(guid) ? Remove(m_visits, guid) : std::nullopt; }
 
@@ -129,7 +132,7 @@ public:
         return Put(m_spots, guid, std::move(spot));
     }
     // Gives back how long an idle stand lasts from now on; 0: this is none, or it was there already.
-    uint32_t Arrive(uint32_t guid, uint32_t spotId, uint32_t nowMs, float yd)
+    uint32_t Arrive(uint32_t guid, uint32_t spotId, uint32_t nowMs, float yd, float atX, float atY)
     {
         std::lock_guard<std::mutex> lock(m_mutex);
         auto const it = m_spots.find(guid);
@@ -137,6 +140,8 @@ public:
             return 0;
         it->second.startMs = it->second.held.arrivedMs = nowMs ? nowMs : 1;
         it->second.yd = yd;
+        it->second.atX = atX;
+        it->second.atY = atY;
         return it->second.held.idle ? it->second.held.standMs : 0;
     }
     Closed CloseSpot(uint32_t guid) { return MayHave(guid) ? Remove(m_spots, guid) : std::nullopt; }

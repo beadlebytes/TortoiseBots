@@ -45,6 +45,7 @@ struct Mark
     Spot spot;                      // the one it holds, id 0 for none
     float standX = 0.0f, standY = 0.0f, standZ = 0.0f; // where it stands there
     float leftYd = 0.0f;            // the way left when its last leg began
+    uint32_t legMs = 0;             // when that was
     uint32_t spotUntilMs = 0;
     bool atSpot = false;
     uint32_t lastSpot = 0;          // the last one it set out for
@@ -250,7 +251,7 @@ public:
         return m_spotRules;
     }
     // It set out for the spot it took, to stand at x, y, z.
-    void SpotStart(uint32_t guid, float x, float y, float z, float leftYd, uint32_t untilMs)
+    void SpotStart(uint32_t guid, float x, float y, float z, float leftYd, uint32_t untilMs, uint32_t nowMs)
     {
         Change(guid, [=](Mark& mark)
         {
@@ -259,12 +260,13 @@ public:
             mark.standY = y;
             mark.standZ = z;
             mark.leftYd = leftYd;
+            mark.legMs = nowMs;
             mark.spotUntilMs = untilMs;
         });
     }
-    void SpotLeg(uint32_t guid, float leftYd)
+    void SpotLeg(uint32_t guid, float leftYd, uint32_t nowMs)
     {
-        Change(guid, [leftYd](Mark& mark) { mark.leftYd = leftYd; });
+        Change(guid, [=](Mark& mark) { mark.leftYd = leftYd; mark.legMs = nowMs; });
     }
     void SpotFailed(uint32_t guid, uint32_t spotId)
     {
