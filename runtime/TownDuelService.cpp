@@ -27,6 +27,7 @@
 #include "WorldSession.h"
 
 #include <atomic>
+#include <ctime>
 #include <mutex>
 #include <optional>
 #include <utility>
@@ -48,6 +49,8 @@ constexpr char const* kReason = "town-duel";
 struct EndNote
 {
     uint32_t winner = 0, loser = 0, type = 0;
+    std::time_t duelStart = 0; // 0: it had not begun
+    uint32_t petDebuffs = 0;   // taken off at once
 };
 struct DeathNote
 {
@@ -111,6 +114,29 @@ std::string ReadSetting(std::vector<std::pair<std::string, std::string>> const& 
 ::Player* FindBot(uint32_t guid)
 {
     return sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, guid));
+}
+
+// Takes off what the partner's pet left on it in the duel; how many. By caster too: another's same spell stays.
+uint32_t DropPetDebuffs(::Player* player, ObjectGuid partner, std::time_t duelStart)
+{
+    std::vector<std::pair<uint32, ObjectGuid>> found;
+    for (auto const& entry : player->GetSpellAuraHolderMap())
+    {
+        SpellAuraHolder* const holder = entry.second;
+        Debuff d;
+        d.positive = holder->IsPositive();
+        d.byPet = holder->GetCasterGuid().IsPet();
+        d.applied = holder->GetAuraApplyTime();
+        if (!IsDuelPetDebuff(d, duelStart))
+            continue;
+        ::Unit* const pet = holder->GetCaster();
+        d.othersPet = pet && pet->GetOwnerGuid() != partner;
+        if (IsDuelPetDebuff(d, duelStart))
+            found.emplace_back(holder->GetId(), holder->GetCasterGuid());
+    }
+    for (auto const& debuff : found)
+        player->RemoveAurasByCasterSpell(debuff.first, debuff.second);
+    return static_cast<uint32_t>(found.size());
 }
 
 ai::TravelTarget* TargetOf(::PlayerbotAI* ai)
@@ -264,12 +290,23 @@ bool TownDuelService::Watching()
     return s_notes.size.load(std::memory_order_acquire) != 0;
 }
 
-void TownDuelService::NoteDuelEnd(uint32_t winner, uint32_t loser, uint32_t type)
+void TownDuelService::NoteDuelEnd(::Player* winner, ::Player* loser, uint32_t type)
 {
+    EndNote note{ winner->GetGUIDLow(), loser->GetGUIDLow(), type };
+    {
+        std::lock_guard<std::mutex> guard(s_notes.lock);
+        auto const it = s_notes.partner.find(note.winner);
+        if (it == s_notes.partner.end() || it->second != note.loser)
+            return;
+    }
+    // Here and not only in Update: the core's 2 s without damage begin now, and one slow tick could outlast them.
+    // On two maps the other one is another thread's; Update looks at both again.
+    note.duelStart = loser->m_duel ? loser->m_duel->startTime : 0;
+    if (winner->IsInWorld() && loser->IsInWorld() && winner->GetMap() == loser->GetMap())
+        note.petDebuffs = DropPetDebuffs(winner, loser->GetObjectGuid(), note.duelStart) +
+            DropPetDebuffs(loser, winner->GetObjectGuid(), note.duelStart);
     std::lock_guard<std::mutex> guard(s_notes.lock);
-    auto const it = s_notes.partner.find(winner);
-    if (it != s_notes.partner.end() && it->second == loser)
-        s_notes.ends.push_back({ winner, loser, type });
+    s_notes.ends.push_back(note);
 }
 
 void TownDuelService::NoteDeath(uint32_t victim, uint32_t killerPlayer, bool killerIsCreature, std::string const& killerName)
@@ -503,6 +540,7 @@ bool TownDuelService::Finish(Pair& pair, uint32_t nowMs)
     }
     pair.phase = Phase::After;
     pair.phaseMs = nowMs;
+    pair.sweep = true;
     return true;
 }
 
@@ -512,13 +550,19 @@ bool TownDuelService::CallOff(Pair& pair, Cancel reason, std::string const& who,
     for (int i = 0; i < 2; ++i)
         if (players[i] && InDuel(players[i], pair.bot[1 - i].guid))
             players[i]->DuelComplete(DUEL_INTERRUPTED); // ends it for both
+    if (std::optional<EndNote> const end = TakeEnd(pair.bot[0].guid, pair.bot[1].guid)) // of that
+        pair.petDebuffs += end->petDebuffs;
     if (pair.phase == Phase::Fight)
+    {
         for (::Player* const player : players)
             if (player && player->IsInWorld())
                 player->CombatStopWithPets(true);
+        Sweep(pair, players);
+    }
     Say(CancelledLine(pair.id, pair.place.name, pair.bot[0].name, pair.bot[1].name, reason, who, pair.phase,
         WorldTimer::getMSTimeDiff(pair.phaseMs, nowMs) / 1000), players[0] ? players[0] : players[1], "cancelled", pair.id,
         pair.place.name, std::string(CancelName(reason)) + " " + PhaseName(pair.phase));
+    SayDebuffs(pair, players);
     return Finish(pair, nowMs);
 }
 
@@ -528,6 +572,8 @@ void TownDuelService::Started(Pair& pair, ::Player* const (&players)[2], uint32_
     std::string const& to = pair.bot[1 - pair.asker].name;
     Say(StartedLine(pair.id, pair.place.name, by, to, WorldTimer::getMSTimeDiff(pair.phaseMs, nowMs) / 1000),
         players[pair.asker], "started", pair.id, pair.place.name, to);
+    if (::Player* const asker = players[pair.asker]; asker && InDuel(asker, pair.bot[1 - pair.asker].guid) && asker->m_duel->startTime)
+        pair.duelStart = asker->m_duel->startTime; // else the end's note has brought it
     pair.phase = Phase::Fight;
     pair.phaseMs = nowMs;
 }
@@ -536,13 +582,31 @@ bool TownDuelService::Ended(Pair& pair, ::Player* const (&players)[2], uint32_t 
 {
     int const won = winner == pair.bot[0].guid ? 0 : 1;
     uint32_t const seconds = WorldTimer::getMSTimeDiff(pair.phaseMs, nowMs) / 1000;
-    Say(EndedLine(pair.id, pair.place.name, pair.bot[won].name, pair.bot[1 - won].name, fled, seconds), players[won], "ended",
-        pair.id, pair.place.name, std::to_string(seconds));
     if (fled) // the core stops the fight itself when one is beaten
         for (::Player* const player : players)
             if (player && player->IsInWorld())
                 player->CombatStopWithPets(true);
+    Sweep(pair, players);
+    Say(EndedLine(pair.id, pair.place.name, pair.bot[won].name, pair.bot[1 - won].name, fled, seconds, pair.petDebuffs),
+        players[won], "ended", pair.id, pair.place.name, std::to_string(seconds));
+    pair.petDebuffs = 0;
     return Finish(pair, nowMs);
+}
+
+void TownDuelService::Sweep(Pair& pair, ::Player* const (&players)[2])
+{
+    for (int i = 0; i < 2; ++i)
+        if (players[i] && players[i]->IsInWorld())
+            pair.petDebuffs += DropPetDebuffs(players[i], ObjectGuid(HIGHGUID_PLAYER, pair.bot[1 - i].guid), pair.duelStart);
+}
+
+void TownDuelService::SayDebuffs(Pair& pair, ::Player* const (&players)[2])
+{
+    if (!pair.petDebuffs)
+        return;
+    Say(DebuffsLine(pair.id, pair.place.name, pair.petDebuffs), players[0] ? players[0] : players[1], "debuffs", pair.id,
+        pair.place.name, std::to_string(pair.petDebuffs));
+    pair.petDebuffs = 0;
 }
 
 void TownDuelService::LogAfter(Pair const& pair, ::Player* const (&players)[2])
@@ -572,6 +636,12 @@ bool TownDuelService::Step(Pair& pair, uint32_t nowMs)
     uint32_t const inPhaseMs = WorldTimer::getMSTimeDiff(pair.phaseMs, nowMs);
     if (pair.phase == Phase::After)
     {
+        if (pair.sweep) // at least once, however long the tick was
+        {
+            Sweep(pair, players);
+            SayDebuffs(pair, players);
+            pair.sweep = inPhaseMs < kSweepMs;
+        }
         if (inPhaseMs < kAfterMs)
             return true;
         LogAfter(pair, players);
@@ -581,6 +651,12 @@ bool TownDuelService::Step(Pair& pair, uint32_t nowMs)
     }
 
     std::optional<EndNote> const end = TakeEnd(pair.bot[0].guid, pair.bot[1].guid);
+    if (end)
+    {
+        if (end->duelStart)
+            pair.duelStart = end->duelStart;
+        pair.petDebuffs += end->petDebuffs;
+    }
     // Beaten is beaten, whatever has happened to either since. It may have started and ended between two looks.
     if (end && end->type == DUEL_WON)
     {

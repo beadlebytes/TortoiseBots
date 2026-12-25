@@ -616,7 +616,8 @@ The server log has one line per step, and `bot_events.csv` a `TownDuel` row:
 TortoiseBots: town duel picked id=7 spot=goldshire a=Anna b=Bert levels=12/14 yards=80/35
 TortoiseBots: town duel asked id=7 spot=goldshire by=Anna to=Bert walkSeconds=21
 TortoiseBots: town duel started id=7 spot=goldshire by=Anna to=Bert waitSeconds=4
-TortoiseBots: town duel ended id=7 spot=goldshire winner=Bert loser=Anna how=won seconds=38
+TortoiseBots: town duel ended id=7 spot=goldshire winner=Bert loser=Anna how=won seconds=38 petDebuffs=0
+TortoiseBots: town duel debuffs id=7 spot=goldshire petDebuffs=1
 TortoiseBots: town duel cancelled id=8 spot=goldshire a=Cara b=Dirk reason=combat who=Dirk phase=walk seconds=12
 TortoiseBots: town duel death id=7 spot=goldshire bot=Anna phase=after killer=creature name="Mangy Wolf"
 TortoiseBots: town duel after id=7 spot=goldshire bot=Bert state=alive movedYards=143 goal=1 combat=0 duel=0 health=100
@@ -624,6 +625,8 @@ TortoiseBots: town duel no pair spot=goldshire free=1 gone=0 fighting=2 grouped=
 ```
 
 - `ended` is a duel with a winner (`how=fled`: the loser left the area or gave up). `cancelled` with `phase=fight` is a duel that had started. Once no pair is open, `started` = `ended` + `cancelled phase=fight`, and `asked` = `started` + `cancelled phase=asked`.
+- `petDebuffs` on `ended` is how many debuffs of the partner's pet were taken off the two when the duel ended, `0` when there were none. The core takes off only the partner's own, and a pet's poison would kill a loser left with 1 health.
+- `debuffs` is the same for those no `ended` line counts: found in the seconds after it, or left by a duel that was called off. It is written only when there was one.
 - `reason` is `switchedOff`, `offline`, `died`, `teleported`, `claimed`, `grouped`, `combat`, `tripLost`, `walkTimeout`, `lowHealth`, `noDuelArea`, `otherDuel`, `refused`, `notAccepted`, `declined`, `tooLong` or `interrupted`. `who=-`: no one bot is the cause.
 - `death` is a real death of one of the two, from the pick until 2 minutes after the duel. `killer` is `partner`, `player`, `creature`, `self` or `none`; `name="-"` when nobody did it.
 - `after` comes 2 minutes after the end of a duel that had started, one per bot; its last five fields are `-` for a bot that is `offline` or `dead`.

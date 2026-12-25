@@ -112,6 +112,20 @@ static void Cancels()
     CHECK(std::string(PhaseName(Phase::After)) == "after");
 }
 
+static void PetDebuffs()
+{
+    Debuff d;
+    d.byPet = true;
+    d.applied = 1000;
+    CHECK(IsDuelPetDebuff(d, 1000) && IsDuelPetDebuff(d, 990)); // in the duel's first second, and later
+    CHECK(!IsDuelPetDebuff(d, 1001));                           // from before the duel
+    CHECK(!IsDuelPetDebuff(d, 0));                              // the duel never started
+    Debuff other = d; other.othersPet = true; CHECK(!IsDuelPetDebuff(other, 990));
+    Debuff good = d; good.positive = true; CHECK(!IsDuelPetDebuff(good, 990));
+    Debuff noPet = d; noPet.byPet = false; CHECK(!IsDuelPetDebuff(noPet, 990));
+    CHECK(kSweepMs >= 2000 + 1000 && kSweepMs < kAfterMs); // the core's guard and one look more
+}
+
 static void Lines()
 {
     CHECK(PickedLine(7, "goldshire", "Anna", 12, "Bert", 14, 80, 35) ==
@@ -120,8 +134,10 @@ static void Lines()
         "TortoiseBots: town duel asked id=7 spot=goldshire by=Anna to=Bert walkSeconds=21");
     CHECK(StartedLine(7, "goldshire", "Anna", "Bert", 4) ==
         "TortoiseBots: town duel started id=7 spot=goldshire by=Anna to=Bert waitSeconds=4");
-    CHECK(EndedLine(7, "goldshire", "Bert", "Anna", false, 38) ==
-        "TortoiseBots: town duel ended id=7 spot=goldshire winner=Bert loser=Anna how=won seconds=38");
+    CHECK(EndedLine(7, "goldshire", "Bert", "Anna", false, 38, 2) ==
+        "TortoiseBots: town duel ended id=7 spot=goldshire winner=Bert loser=Anna how=won seconds=38 petDebuffs=2");
+    CHECK(EndedLine(7, "g", "B", "A", true, 5, 0).find(" how=fled seconds=5 petDebuffs=0") != std::string::npos);
+    CHECK(DebuffsLine(7, "goldshire", 1) == "TortoiseBots: town duel debuffs id=7 spot=goldshire petDebuffs=1");
     CHECK(CancelledLine(8, "goldshire", "Cara", "Dirk", Cancel::Combat, "Dirk", Phase::Walk, 12) ==
         "TortoiseBots: town duel cancelled id=8 spot=goldshire a=Cara b=Dirk reason=combat who=Dirk phase=walk seconds=12");
     CHECK(CancelledLine(8, "g", "C", "D", Cancel::TooLong, "", Phase::Fight, 180).find(" who=- phase=fight ") != std::string::npos);
@@ -147,6 +163,7 @@ int main()
     Numbers();
     Picking();
     Cancels();
+    PetDebuffs();
     Lines();
     std::printf("%s: %d checks, %d failed\n", g_fail ? "FAILED" : "passed", g_checks, g_fail);
     return g_fail ? 1 : 0;
