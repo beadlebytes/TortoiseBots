@@ -1,6 +1,7 @@
 // Arrival spots (runtime/ArrivalSpots.h): settings, gaps, places, point rules and the even pick. Standalone:
 // cl /std:c++17 /EHsc /I. tools\test_arrival_spots.cpp
 #include "runtime/ArrivalSpots.h"
+#include "runtime/EmptyTown.h"
 
 #include <cstdio>
 #include <map>
@@ -204,6 +205,46 @@ int main()
         [](F::Point const&, F::Point const& to) { return to; }, ask.taken);
     ask.sight = &distant;
     CHECKR(pick(conf) > 0 && counts.unseen == 0);
+
+    // An empty town (LivingEmptyTown): the wake finds what the planner answered, also when spots are closed.
+    {
+        namespace E = TortoiseBots::EmptyTown;
+        std::vector<F::Node> townNodes{MakeNode(0, 0), MakeNode(100, 0), MakeNode(700, 0), MakeNode(110, 0, S::Kind::Ring),
+            MakeNode(300, 0)};
+        townNodes[0].from = {{1, 120.0f}, {2, 800.0f}, {3, 130.0f}};
+        S::Counts tally;
+        for (int const normal : {0, 1}) // 1: the town has a normal spot, node 4
+        {
+            if (normal)
+                townNodes[0].from.push_back({4, 320.0f});
+            for (uint32_t shut = 0; shut < 16; ++shut) // which of the nodes 1 to 4 are closed
+            {
+                F::SpotRecord closed;
+                for (uint32_t node = 1; node <= 4; ++node)
+                    for (uint32_t i = 0; (shut & (1u << (node - 1))) && i < F::SpotRecord::kCloseAt; ++i)
+                        closed.Note(node, End::Died, 0, 1);
+                E::Town const t = E::Look(townNodes, {0}, {F::Viewer{0, 0, 0}}, 0, 0, 0, 0, 200, 60, 60,
+                    E::ReadConf(1, 80, 900, 1500, 45), 300 * 1000, true, &closed);
+                E::Via const via = E::ViaFor(t, townNodes, anyZone, {}, false, []() { return false; });
+                S::Ask wake;
+                wake.zoneOk = anyZone;
+                wake.taken = [](uint32_t) { return false; };
+                wake.roll = [](uint32_t) { return 0u; };
+                wake.record = &closed;
+                auto const from = [&](std::vector<F::Spot> const& list) // as WakeFarParkedNear does
+                {
+                    F::Spot const* const s = S::PickEven(list, townNodes, conf, wake, tally);
+                    return s ? s : F::PickSpot(list, townNodes, anyZone, 0, {}, &closed);
+                };
+                F::Spot const* const spot = via == E::Via::Normal ? from(t.normal) : via == E::Via::Wide ? from(t.wide) :
+                    via == E::Via::Nearer ? from(t.nearer) : nullptr;
+                CHECKR(via == (normal ? E::Via::Normal : !(shut & 2) ? E::Via::Wide : (shut & 5) != 5 ? E::Via::Nearer :
+                    E::Via::None));
+                CHECKR((spot != nullptr) == (via != E::Via::None));
+                CHECKR(!spot || normal || closed.StateOf(spot->node) != F::SpotRecord::State::Closed);
+            }
+        }
+    }
 
     // The minute line.
     S::Counts line;

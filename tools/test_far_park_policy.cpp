@@ -131,6 +131,33 @@ int main()
         CHECKF(!F::Dangerous(level(60.0f), 5, 4) && F::Dangerous(level(100.0f), 5, 4));
     }
 
+    // LivingNearEliteLevels. Sandsorrow Watch: 8 elites of 43 and 2 normal mobs of 42.
+    {
+        std::vector<F::CampMob> camp(8, F::CampMob{43, true});
+        camp.insert(camp.end(), 2, F::CampMob{42, false});
+        CHECKF(F::CampLevel(camp, 0) == 43 && F::CampLevel(camp, 12) == 55);
+        for (uint32_t const bot : {40u, 45u, 50u, 51u})
+            CHECKF(F::Dangerous(F::CampLevel(camp, 12), bot, 4));
+        CHECKF(!F::Dangerous(F::CampLevel(camp, 12), 52, 4) && !F::Dangerous(F::CampLevel(camp, 12), 60, 4));
+        CHECKF(!F::Dangerous(F::CampLevel(camp, 0), 40, 4) && !F::Dangerous(F::CampLevel(camp, 12), 40, 0));
+        // One elite among 4 normal mobs changes nothing, nor do two mobs become a camp.
+        std::vector<F::CampMob> const one{{15, false}, {15, true}, {14, false}, {15, false}, {16, false}};
+        CHECKF(F::CampLevel(one, 0) == 15 && F::CampLevel(one, 12) == 15);
+        CHECKF(F::CampLevel({{43, true}, {43, true}}, 12) == 0 && F::CampLevel({}, 12) == 0);
+        // Off: the same as MobLevel, whoever is an elite.
+        for (uint32_t n = 0; n < 40; ++n)
+        {
+            std::vector<F::CampMob> mobs;
+            std::vector<uint32_t> levels;
+            for (uint32_t i = 0; i < n; ++i)
+            {
+                levels.push_back(1 + (i * 37 + n * 11) % 60);
+                mobs.push_back({levels.back(), i % 3 == 0});
+            }
+            CHECKF(F::CampLevel(mobs, 0) == F::MobLevel(levels));
+        }
+    }
+
     // The record of a spot: 2 failures of 10 leave it open, the third closes it for an hour; on trial after that one more
     // closes it again. What the caller does not note (the player left, the bot went offline) changes nothing.
     {

@@ -323,7 +323,8 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # nobody arrives there. 1: for such a town only, the server tries in this order: spots higher or lower and further out than
 # usual (the settings below), spots nearer than LivingHiddenYd that the player cannot see (needs LivingNearSightYd above 0;
 # with LivingSpotExtra 1 also beside trainers and in the ring), then a gryphon (needs LivingAirArrive 1). Towns that have a
-# spot are not changed, and no bot lands in view. These five are read again about every 10 s.
+# spot are not changed, and no bot lands in view. A spot that LivingNearSpotRecord closed is not used in such a town: the next
+# way in the list is tried, or nobody comes while it is closed. These five are read again about every 10 s.
 # Log: "run switch" on every change, "empty towns" once at the start, "via=" on "flash wake" and on the test anchor minute
 # line (docs/server/settings/logging.md).
 # AiPlayerbot.LivingEmptyTown = 0
@@ -421,15 +422,20 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingNearMaxHeight = 0
 # No landing among mobs too strong (default 0 = off, else 1-60 levels). A parked bot woken for a player does not land where
 # the usual level of the mobs that attack its side within LivingNearDangerYd is this many or more above its own. Works
-# without LivingNearStay. Read again about every 10 s. Log: "director mob levels" once.
+# without LivingNearStay. Read again about every 10 s. Log: "director mob levels" at the start.
 # AiPlayerbot.LivingNearDangerLevels = 0
+# How many levels higher an elite, a rare elite or a boss counts for that usual level (default 0 = as its own level, at most
+# 60; try 12, which keeps bots up to level 51 out of a camp of level 43 elites with LivingNearDangerLevels 4). A plain rare
+# does not count higher. Does nothing with LivingNearDangerLevels 0. Read again about every 10 s; a change works all landing
+# spots out again, once, for about 0.1 s. Log: "run switch", and "elite=" and "raised=" on "director mob levels".
+# AiPlayerbot.LivingNearEliteLevels = 0
 # How far around a landing spot those mobs count, in yards (default 0 = 60, at most 500; try 100). Fewer than 3 mobs are no
 # danger. Read once after a server start; restart to change. Log: "yd=" on "director mob levels".
 # AiPlayerbot.LivingNearDangerYd = 0
 # Remember how the landings at each spot went (default 0 = off). 1: a spot where 3 of the last 10 bots died within 2 minutes
 # of landing or did not get to the player is left out for 60 minutes and then tried again; one more failure closes it again.
 # A spot with a middle walk of more than 120 s is used only when no other fits. When every spot is closed, the one with the
-# fewest failures is used. In memory only. Read again about every 10 s; back to 0 forgets it all.
+# fewest failures is used (not in a town that LivingEmptyTown serves). In memory only. Read again about every 10 s; back to 0 forgets it all.
 # Log: "near spot closed" and "near spot open again".
 # AiPlayerbot.LivingNearSpotRecord = 0
 # How long a bot sent to a player may be on its way, in seconds (default 0 = 20 minutes, else 1-3600; try 300). With a limit,

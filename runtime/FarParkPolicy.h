@@ -119,7 +119,7 @@ struct Node
     bool usable = false;                             // no portal, no transport
     std::vector<std::pair<uint32_t, float>> from;    // nodes with a walk link to this one, and its length
     float z = 0;
-    uint32_t mobLevelA = 0, mobLevelH = 0;           // MobLevel of the mobs there hostile to the Alliance, to the Horde
+    uint32_t mobLevelA = 0, mobLevelH = 0;           // CampLevel of the mobs there hostile to the Alliance, to the Horde
     uint8_t extra = 0; // ArrivalSpots::Kind, a landing point only: no goal, no way through. 0: a travel node
 };
 
@@ -147,6 +147,23 @@ inline uint32_t MobLevel(std::vector<uint32_t> levels)
     auto const middle = levels.begin() + levels.size() / 2;
     std::nth_element(levels.begin(), middle, levels.end());
     return *middle;
+}
+
+// A mob near a landing spot, with its own level. elite: an elite, a rare elite or a boss; a plain rare is none.
+struct CampMob
+{
+    uint32_t level = 0;
+    bool elite = false;
+};
+
+// MobLevel with every elite counted eliteLevels higher (AiPlayerbot.LivingNearEliteLevels; 0: as its level says).
+inline uint32_t CampLevel(std::vector<CampMob> const& mobs, uint32_t eliteLevels)
+{
+    std::vector<uint32_t> levels;
+    levels.reserve(mobs.size());
+    for (CampMob const& mob : mobs)
+        levels.push_back(mob.level + (mob.elite ? eliteLevels : 0));
+    return MobLevel(std::move(levels));
 }
 
 // AiPlayerbot.LivingNearDangerLevels: are the mobs there this many levels above the bot, or more? 0: never asked.

@@ -2,7 +2,9 @@
 // Towns where no parked bot could land (AiPlayerbot.LivingEmptyTown, default 0): every hidden spot is too high, too far or
 // too near. Only when the normal list is empty, in this order: spots farther out and higher, spots nearer than
 // LivingHiddenYd that nobody can see (the wake checks that, never the planner), a gryphon. The planner and the wake ask the
-// same function. A town with a normal spot is not touched. World thread only.
+// same function. A town with a normal spot is not touched. A spot that AiPlayerbot.LivingNearSpotRecord closed is in neither
+// list of an empty town, so the next way in is tried; only a town with normal spots uses a closed one as its last resort.
+// World thread only.
 
 #include "FarParkPolicy.h"
 
@@ -90,10 +92,11 @@ inline bool HasNormal(std::vector<FarPark::Spot> const& spots, std::vector<FarPa
         [&](FarPark::Spot const& s) { return !nodes[s.node].extra && s.viewerYd >= hiddenYd; });
 }
 
-// sightYd: LivingNearSightYd, 0 = the wake does not look, so there are no nearer spots.
+// sightYd: LivingNearSightYd, 0 = the wake does not look, so there are no nearer spots. record: null with
+// LivingNearSpotRecord 0. The planner and the wake must both pass it, or the planner plans wakes that find nothing.
 inline Town Look(std::vector<FarPark::Node> const& nodes, std::vector<uint32_t> const& goals,
     std::vector<FarPark::Viewer> const& viewers, uint32_t map, float x, float y, float z, float hiddenYd, float sightYd,
-    float normalHeightYd, Conf const& conf, uint32_t tripMs, bool extras)
+    float normalHeightYd, Conf const& conf, uint32_t tripMs, bool extras, FarPark::SpotRecord const* record)
 {
     Town town;
     if (goals.empty())
@@ -106,6 +109,9 @@ inline Town Look(std::vector<FarPark::Node> const& nodes, std::vector<uint32_t> 
     bool const maybe = sightYd > 0 && sightYd < hiddenYd;
     std::vector<FarPark::Spot> spots = FarPark::HiddenSpots(nodes, goals, viewers, map, x, y, maybe ? sightYd : hiddenYd, z,
         HeightYd(normalHeightYd, conf), extras, Limits(conf, tripMs));
+    if (record)
+        spots.erase(std::remove_if(spots.begin(), spots.end(), [record](FarPark::Spot const& s)
+            { return record->StateOf(s.node) == FarPark::SpotRecord::State::Closed; }), spots.end());
     for (FarPark::Spot const& s : spots)
         if (s.viewerYd >= hiddenYd)
             town.wide.push_back(s);

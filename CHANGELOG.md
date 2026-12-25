@@ -1,5 +1,7 @@
 # Changelog
 
+- New: `AiPlayerbot.LivingNearEliteLevels` (default 0 = off) counts an elite, rare elite or boss that many levels higher when `LivingNearDangerLevels` judges a landing spot, so bots no longer land in an elite camp of their own level. The `director mob levels` line ends with `eliteLevels=`, `elite=` and `raised=`.
+- Changed: a town that `AiPlayerbot.LivingEmptyTown` serves no longer uses a landing spot that `LivingNearSpotRecord` closed; it tries the next way in instead.
 - Changed: the town visit times (`AiPlayerbot.LivingVisit*Sec`), `LivingSpotHold`, `LivingObjectStandYd` and `LivingIdleStandShare` now go for every bot instead of only even character ids. `AiPlayerbot.LivingVisitHalfOnly` 1 (default 0) keeps them to even ids, to compare two halves.
 - New (log only): a city spot given up as `stuck` says how far it still was, whether there was a path and a walk, and how long ago its last leg began (`NearStaySpotFailed`); a `TownVisit` that ends `away` says how far the bot moved, its last actions and its rpg target; `TOWNSTAND` splits `elsewhere` into `stopped`, `noGoal`, `goalStill`, `atGoal` and `other`.
 - New: with `AiPlayerbot.LivingObjectStandYd` above 0 (default 0), a bot that begins a visit to a mailbox or another object nearer than that to its middle walks out to that distance first, however it got there, and turns back to it. `TownVisit` rows end with `step=` and `fromYd=`, and `yd=` is then measured after the step.

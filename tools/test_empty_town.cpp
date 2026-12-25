@@ -38,9 +38,11 @@ struct Place
         nodes.push_back(n);
         nodes[0].from.push_back({static_cast<uint32_t>(nodes.size() - 1), routeYd});
     }
-    E::Town Look(E::Conf const& conf, float sightYd = kSight, uint32_t tripMs = kTripMs, bool extras = false) const
+    E::Town Look(E::Conf const& conf, float sightYd = kSight, uint32_t tripMs = kTripMs, bool extras = false,
+        F::SpotRecord const* record = nullptr) const
     {
-        return E::Look(nodes, {0}, {F::Viewer{0, 0, 0}}, 0, 0, 0, 0, kHidden, sightYd, kHeight, conf, tripMs, extras);
+        return E::Look(nodes, {0}, {F::Viewer{0, 0, 0}}, 0, 0, 0, 0, kHidden, sightYd, kHeight, conf, tripMs, extras,
+            record);
     }
 };
 
@@ -104,7 +106,8 @@ int main()
         E::Town const town = p.Look(conf);
         CHECKR(town.empty && town.normal.empty() && town.wide.empty() && town.nearer.empty());
         CHECKR(Ask(town, p) == E::Via::None);
-        CHECKR(!E::Look(p.nodes, {}, {}, 0, 0, 0, 0, kHidden, kSight, kHeight, conf, kTripMs, false).empty);
+        CHECKR(!E::Look(p.nodes, {}, {}, 0, 0, 0, 0, kHidden, kSight, kHeight, conf, kTripMs, false,
+            nullptr).empty);
     }
 
     // The Crossroads: a point 463 yd away and 62.5 yd up. 60 yd of height refuse it, 80 do not.
@@ -166,6 +169,45 @@ int main()
         p.Add(MakeNode(100, 0), 120);
         p.Add(MakeNode(700, 0), 800);
         CHECKR(Ask(p.Look(conf), p) == E::Via::Wide);
+    }
+
+    // A closed spot is none in an empty town: farther, nearer, gryphon, none, each when the one before it is closed.
+    {
+        Place p;
+        p.Add(MakeNode(100, 0), 120);
+        p.Add(MakeNode(700, 0), 800);
+        F::SpotRecord record;
+        auto const close = [&record](uint32_t node)
+        {
+            for (uint32_t i = 0; i < F::SpotRecord::kCloseAt; ++i)
+                record.Note(node, F::SpotRecord::End::Died, 0, 1000);
+        };
+        auto const look = [&](bool extras = false) { return p.Look(conf, kSight, kTripMs, extras, &record); };
+        CHECKR(Same(look().wide, p.Look(conf).wide) && Same(look().nearer, p.Look(conf).nearer)); // no record of them yet
+        close(2);
+        CHECKR(Ask(look(), p) == E::Via::Nearer && Ask(p.Look(conf), p) == E::Via::Wide); // without a record as before
+        CHECKR(look().wide.empty() && look().nearer.size() == 1 && look().nearer[0].node == 1);
+        CHECKR(Ask(look(), p, true, true) == E::Via::Air); // the nearer ones pause
+        close(1);
+        E::Town const shut = look();
+        CHECKR(shut.empty && shut.wide.empty() && shut.nearer.empty());
+        CHECKR(Ask(shut, p, false, true) == E::Via::Air && Ask(shut, p) == E::Via::None);
+        CHECKR(!E::TryNearer(shut, p.nodes, ZoneOne, {}, false) && !E::TryWideExtra(shut, p.nodes, ZoneOne, {}, false));
+        record.Reopen(1000 + F::SpotRecord::kCloseMs);
+        CHECKR(Ask(look(), p) == E::Via::Wide);
+        // An extra point is closed like any other.
+        p.Add(MakeNode(710, 0, 0, 1), 810);
+        close(2);
+        CHECKR(Ask(look(true), p) == E::Via::Wide);
+        close(3);
+        CHECKR(Ask(look(true), p) == E::Via::Nearer);
+        // A town with a normal spot keeps it when it is closed, as its last resort.
+        p.Add(MakeNode(300, 0), 320);
+        close(4);
+        E::Town const normal = look();
+        CHECKR(!normal.empty && normal.normal.size() == 1 && Ask(normal, p) == E::Via::Normal);
+        F::Spot const* const last = F::PickSpot(normal.normal, p.nodes, ZoneOne, 0, {}, &record);
+        CHECKR(last && last->node == 4);
     }
 
     // The points of LivingSpotExtra count for the nearer spots, and only with that switch on.
