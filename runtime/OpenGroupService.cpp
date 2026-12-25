@@ -9,6 +9,7 @@
 #include "GuildOrderPoolPolicy.h"
 #include "GuildOrderStore.h"
 #include "HireLifecycle.h"
+#include "OpenGroupBots.h"
 #include "OpenGroupQuery.h"
 #include "PlayerbotAIStorage.h"
 #include "RemoteCommanderTasks.h"
@@ -98,43 +99,6 @@ void AddNote(Note const& note)
         s_notes.seen.push_back(note);
 }
 
-::Player* FindBot(uint32_t guid)
-{
-    return sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, guid));
-}
-
-::PlayerbotAI* AiOf(::Player* bot)
-{
-    return bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
-}
-
-Side SideOf(::Player const* bot)
-{
-    return bot->GetTeam() == ALLIANCE ? Side::Alliance : bot->GetTeam() == HORDE ? Side::Horde : Side::None;
-}
-
-float YardsTo(::Player const* bot, uint32_t map, float x, float y)
-{
-    return bot->GetMapId() == map ? TownDuel::Distance2d(bot->GetPositionX(), bot->GetPositionY(), x, y) : 1.0e9f;
-}
-
-float YardsTo(::Player const* bot, ai::WorldPosition& point)
-{
-    return YardsTo(bot, point.getMapId(), point.getX(), point.getY());
-}
-
-bool Present(::Player* bot)
-{
-    ::Map* const map = bot->IsInWorld() ? bot->FindMap() : nullptr;
-    return map && !map->Instanceable() && !bot->IsBeingTeleported() && !bot->IsTaxiFlying();
-}
-
-bool TakenByOthers(::Player* bot)
-{
-    return bot->InBattleGroundQueue() || HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) ||
-        sRandomBotFacade.IsPinnedBot(bot->GetGUIDLow()) || RunReleaseHold::HeldByRun(bot) || BotCommands::KeepsRunGroup(bot);
-}
-
 // Innkeepers and flight masters: where one is, there is a town. Listed once, from the loaded world data.
 std::vector<ai::WorldPosition>& TownSpots()
 {
@@ -172,12 +136,6 @@ bool InTown(::Player* bot, uint32_t townYards)
         if (YardsTo(bot, spot) <= static_cast<float>(townYards))
             return true;
     return false;
-}
-
-bool NeedsErrand(::PlayerbotAI* ai)
-{
-    ai::AiObjectContext* const context = ai->GetAiObjectContext();
-    return context->GetValue<bool>("should sell")->Get() || context->GetValue<bool>("should repair")->Get();
 }
 
 // How far the bot is with a quest: over all its creatures and items.
@@ -240,15 +198,6 @@ std::vector<uint32_t> NeedsOf(::Player* bot)
                     keys.push_back(ObjectiveKey(entry.first, i));
     std::sort(keys.begin(), keys.end());
     return keys;
-}
-
-std::vector<std::string> StrategiesOf(::PlayerbotAI* ai)
-{
-    std::vector<std::string> names;
-    for (std::string_view const name : ai->GetStrategies(BotState::BOT_STATE_NON_COMBAT))
-        names.emplace_back(name);
-    std::sort(names.begin(), names.end());
-    return names;
 }
 
 // A row in bot_events.csv, and the same line in the server log.
@@ -363,16 +312,6 @@ void AddElitesOn(::Player* bot, std::vector<uint32_t>& elites)
             for (::Unit* const attacker : unit->GetAttackers())
                 if (::Creature* const elite = EliteOf(attacker))
                     elites.push_back(elite->GetGUIDLow());
-}
-
-// Is a real player in the bot's party?
-bool WithRealPlayer(::Player* bot)
-{
-    ::Group* const group = bot->GetGroup();
-    for (GroupReference* it = group ? group->GetFirstMember() : nullptr; it; it = it->next())
-        if (::Player* const member = it->getSource(); member && member->GetSession() && member->GetSession()->HasNetworkTransport())
-            return true;
-    return false;
 }
 
 // Stops at the first thing that rules the bot out (SkipOf asks in the same order), the dear ones last.

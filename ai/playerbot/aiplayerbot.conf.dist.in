@@ -3325,6 +3325,23 @@ AiPlayerbot.PassingBuffs = 1
 # For a test: this part of the matches is only watched, in percent
 #AiPlayerbot.OpenGroupControlPct = 0
 
+# Bots that help at timed events (default 0). An event module (mod-world-events)
+# asks for a number of bots of one side and level range; free pool bots are
+# picked for it, awake ones in the zone first, then bots parked on paper: one
+# that can tank, one that can heal, the rest damage. Needs a core with
+# WorldEventShared.h. The EventHelper settings are read again within 10 s of
+# .reload config.
+#AiPlayerbot.EventHelpers = 0
+
+# Helpers on the whole server at the same time (0-50). They do not count in
+# OpenGroupMaxBots.
+#AiPlayerbot.EventHelpersMax = 10
+
+# A parked helper comes into the world this far from the place where the helpers
+# meet, in yards: at least, and at most
+#AiPlayerbot.EventHelperLandMinYards = 100
+#AiPlayerbot.EventHelperLandMaxYards = 300
+
 # Chance (0-1) that a bot in combat plays an attack emote
 #AiPlayerbot.AttackEmoteChance = 0.0
 

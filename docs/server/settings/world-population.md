@@ -60,6 +60,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.PassingBuffRetrySeconds`](#aiplayerbotpassingbuffchance--passingbuffpauseseconds--passingbuffretryseconds) | `0` | Seconds between two tries of the same bot on the same player. |
 | [`AiPlayerbot.TownDuels`](#aiplayerbottownduels) | `0` | Now and then two free pool bots walk to a marked spot outside a city and duel each other. |
 | [`AiPlayerbot.OpenGroupQuest`](#aiplayerbotopengroupquest) | `0` | Two free pool bots near a player that have the same open quest do it together. |
+| [`AiPlayerbot.EventHelpers`](#aiplayerboteventhelpers) | `0` | Free pool bots help at timed events that ask for them. |
 | [`AiPlayerbot.RandomBotShowHelmet` / `RandomBotShowCloak`](#aiplayerbotrandombotshowhelmet--randombotshowcloak) | `1` / `1` | Helmet/cloak visibility for pool bots; `0` hides them on the bots' next login. |
 | [`AiPlayerbot.PoolBotTradeMode`](#aiplayerbotpoolbottrademode) | `0` | Governs whether masterless pool bots accept trade requests from players. |
 | [`AiPlayerbot.TradeActionExcludedPrefixes`](#aiplayerbottradeactionexcludedprefixes) | `RPLL_H_,DBMv4` | Chat prefixes ignored by bots so addons do not trigger trade windows. |
@@ -706,6 +707,37 @@ TortoiseBots: open groups mode=2 real=1 watched=0 oldestSec=96 matched=1 formed=
 - `strategies=changed`: a bot does not have the same strategies as before the party; `-` for a watched pair or a bot that is gone.
 - The last line comes once a minute while the setting is on or a pair is open. `mixedRefused` counts pairs of two sides stopped right before the join and has to stay `0`. `near players` counts the bots of the last look by the first reason they were not picked (`free`: none).
 - `joinFailed` instead of `formed`: the party could not be made; both bots go back to their own routine.
+
+</details>
+
+### `AiPlayerbot.EventHelpers`
+Free pool bots help at a timed event when its module asks for them.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** not needed (read again within 10 s of `.reload config`, as are the settings below)
+
+| Setting | Default | Meaning |
+| :--- | :--- | :--- |
+| `AiPlayerbot.EventHelpersMax` | `10` | Helpers on the whole server at the same time (0-50). They do not count in `OpenGroupMaxBots`. |
+| `AiPlayerbot.EventHelperLandMinYards` | `100` | A parked helper comes into the world at least this far from the place where the helpers meet (0-1000) ... |
+| `AiPlayerbot.EventHelperLandMaxYards` | `300` | ... and at most this far (50-2000). |
+
+<details>
+<summary>How it works in detail</summary>
+
+It needs a core with `WorldEventShared.h` and an event module that asks, such as mod-world-events; without them it does nothing. It does not need any `OpenGroup` setting. A request names the side, the levels, how many bots are wanted and how many are needed at least. While some are missing, the free pool bots are looked at every 5 seconds: alive, in no group, queue, hire or run, not on a guild order or a forced trip, with room in their bags and whole gear. Awake ones must be in the event's zone and near enough to walk there before the start; parked ones come from anywhere. One that can tank and one that can heal by the dungeon finder's own check go first, damage dealers take the other places, and the place of a role nobody can fill. A party has five bots at most. The side and the level are checked again for every bot that is picked.
+
+Nobody is picked with less than 3 minutes of the event left (`late`), while the average server tick is above 45 ms (`busy`), at the cap (`full`), or when the cap leaves too few for the event (`tooFew`).
+
+```text
+TortoiseBots: event help asked event=world-events:stitches number=3 side=alliance levels=33-38 wanted=5 atLeast=3 startsInSec=240
+TortoiseBots: event help picked event=world-events:stitches number=3 bot=Anna level=35 side=alliance class=1 role=tank from=awake yards=210
+TortoiseBots: event help look event=world-events:stitches number=3 have=0 picked=5 | free=22 gone=0 ... canTank=2 canHeal=4
+TortoiseBots: event help ended event=world-events:stitches ... end=over coming=5 there=5
+```
+
+- `number` is new for each turn of the event. `yards=-1`: the bot was parked. `startsInSec` is below 0 when the event runs already.
+- `look` comes for the first look, for each one that finds somebody, and once a minute while nobody is found. Its counts are the bots of the right side and level by the first reason they were not picked (`free`: none). Of the parked ones up to 60 free ones are looked at, in random order.
+- `refused` gives the reason once, when it changes. `lost` is a helper that is `offline` for 30 seconds or `taken` by something else; its place is filled again.
+- `end` is `over` (the request is gone), `timeUp` or `off` (the setting).
 
 </details>
 
