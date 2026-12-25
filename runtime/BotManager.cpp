@@ -1607,23 +1607,6 @@ struct NearStayConf
     TortoiseBots::EmptyTown::Conf empty; // towns without a normal landing spot
 };
 
-// AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
-// every stay. A stay keeps the size and length it began with. With them the three of the second city test, each default 0:
-// LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels (with
-// LivingNearEliteLevels, default 0); LivingNearGuardYd (default 0: off), which holds for walking bots too;
-// of the third: LivingNearSpotRecord and LivingNearTripSec; and of the fourth: LivingNearStayStranded (kept like KeepBusy)
-// and LivingNearSightYd. And the crowd in a capital: LivingNearCityMin (default 0: off), LivingNearCityMax and
-// LivingNearCityZones (temporary, to test one city beside the others; empty: every capital). LivingNearTowns (empty: off)
-// takes their place, with LivingNearTownHoldYd (200) and LivingNearTownAnchors (empty: none).
-// And the numbers with a value of their own at no setting: LivingNearMin (10) and LivingNearMax (15), LivingMovesPerSecond
-// (1), LivingFarWakesPerTick (1), and for the city routine LivingNearStaySpotBots (3), LivingNearStaySpotMinSec (120) and
-// LivingNearStaySpotMaxSec (240), LivingAirArrive (default 0: off), LivingAirPct (25), LivingAirStartYd (1500),
-// LivingAirGapSec (60), LivingAirHubYd (300) and LivingAirHubs (empty: all).
-// More landing points and an even use of them: LivingSpotExtra (0), LivingSpotKinds (empty: all), LivingSpotExtraYd (250),
-// LivingSpotPickYd (400), LivingSpotServiceYd (100), LivingSpotRingCount (12), LivingSpotRingMinYd (60),
-// LivingSpotRingMaxYd (150), LivingSpotGapMinMs (500) and LivingSpotGapMaxMs (3500).
-// Towns without a normal landing spot: LivingEmptyTown (0), LivingEmptyTownHeight (80), LivingEmptyTownYd (900),
-// LivingEmptyTownRouteYd (1500) and LivingEmptyTownRetrySec (45).
 // The town list and its three companions (runtime/TownCrowd.h), read with the near stay's settings.
 void ReadTownCrowdSettings(NearStayConf& conf)
 {
@@ -1676,6 +1659,23 @@ void ReadTownCrowdSettings(NearStayConf& conf)
     s_splitSaid = split;
 }
 
+// AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
+// every stay. A stay keeps the size and length it began with. With them the three of the second city test, each default 0:
+// LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels (with
+// LivingNearEliteLevels, default 0); LivingNearGuardYd (default 0: off), which holds for walking bots too;
+// of the third: LivingNearSpotRecord and LivingNearTripSec; and of the fourth: LivingNearStayStranded (kept like KeepBusy)
+// and LivingNearSightYd. And the crowd in a capital: LivingNearCityMin (default 0: off), LivingNearCityMax and
+// LivingNearCityZones (temporary, to test one city beside the others; empty: every capital). LivingNearTowns (empty: off)
+// takes their place, with LivingNearTownHoldYd (200) and LivingNearTownAnchors (empty: none).
+// And the numbers with a value of their own at no setting: LivingNearMin (10) and LivingNearMax (15), LivingMovesPerSecond
+// (1), LivingFarWakesPerTick (1), and for the city routine LivingNearStaySpotBots (3), LivingNearStaySpotMinSec (120) and
+// LivingNearStaySpotMaxSec (240), LivingAirArrive (default 0: off), LivingAirPct (25), LivingAirStartYd (1500),
+// LivingAirGapSec (60), LivingAirHubYd (300) and LivingAirHubs (empty: all).
+// More landing points and an even use of them: LivingSpotExtra (0), LivingSpotKinds (empty: all), LivingSpotExtraYd (250),
+// LivingSpotPickYd (400), LivingSpotServiceYd (100), LivingSpotRingCount (12), LivingSpotRingMinYd (60),
+// LivingSpotRingMaxYd (150), LivingSpotGapMinMs (500) and LivingSpotGapMaxMs (3500).
+// Towns without a normal landing spot: LivingEmptyTown (0), LivingEmptyTownHeight (80), LivingEmptyTownYd (900),
+// LivingEmptyTownRouteYd (1500) and LivingEmptyTownRetrySec (45).
 NearStayConf const& NearStaySettings(uint32_t nowMs)
 {
     static NearStayConf s_nearStay;      // T4: world thread
@@ -1782,8 +1782,8 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
             std::atol(ReadLivingSetting("LivingNearMax", "AiPlayerbot.LivingNearMax", "15").c_str()));
         s_nearStay.nearBand = nearBand;
         if (static_cast<int>(nearBand.min) != s_nearMinAsked || static_cast<int>(nearBand.max) != s_nearMaxAsked)
-            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearMin/Max: %u-%u (bots near a player; a capital can have "
-                "its own, LivingNearCityMin)", nearBand.min, nearBand.max);
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearMin/Max: %u-%u (bots near a player; a town can have "
+                "its own, LivingNearTowns, or with that empty a capital, LivingNearCityMin)", nearBand.min, nearBand.max);
         s_nearMinAsked = static_cast<int>(nearBand.min);
         s_nearMaxAsked = static_cast<int>(nearBand.max);
 

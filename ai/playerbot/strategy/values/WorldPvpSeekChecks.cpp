@@ -59,8 +59,13 @@ static bool FightsBot(PlayerbotAI* ai, Player* bot, Player* target, uint32 nowMs
         return (victim && (victim == bot || victim == botPet)) ||
             ai->DamagedLatelyBy(unit->GetObjectGuid().GetRawValue(), nowMs, kLastHitMs);
     };
-    Pet* const targetPet = target->GetPet();
-    return attacks(target) || (targetPet && attacks(targetPet));
+    if (attacks(target))
+        return true;
+    // Not target->GetPet(): that one clears the other player's pet when it is missing.
+    ObjectGuid const petGuid = target->GetPetGuid();
+    Map* const map = petGuid.IsEmpty() ? nullptr : bot->FindMap();
+    Pet* const targetPet = map ? map->GetPet(petGuid) : nullptr;
+    return targetPet && attacks(targetPet);
 }
 
 // AiPlayerbot.WorldPvpOdds*: one roll per meeting, asked after every other check.
@@ -68,7 +73,10 @@ static bool AskMeeting(PlayerbotAI* ai, Player* bot, Player* target, uint32 nowM
 {
     TortoiseBots::WorldPvpOddsConfig const& conf = TortoiseBots::WorldPvpOdds();
     std::int32_t const gap = std::int32_t(target->GetLevel()) - std::int32_t(bot->GetLevel());
-    // Fighting back is no choice to start a fight: no roll, and no answer kept.
+    // A duel is no meeting: "attack duel opponent" fights it. A yes here would start a chase that goes on after the duel.
+    if (bot->m_duel && bot->m_duel->opponent == target->GetObjectGuid())
+        return false;
+    // Fighting back is no choice to start a fight: no roll, and no answer kept. The chase it starts can leave a yes behind.
     if (gap < TortoiseBots::kWorldPvpNeverAbove && FightsBot(ai, bot, target, nowMs))
         return true;
 

@@ -566,7 +566,7 @@ In a `TravelMoveFailed` row a refused special step has its own name: `special-he
 - `gap`: the target's level minus the bot's. `odds`: the percent chance used.
 - `why`: `assist` when a friend's fight brought the bot to the target, else `own`.
 
-No line is written when the chance is 0, when the bot fights back, or when a running chase goes on after its answer was forgotten.
+No line is written when the chance is 0, for a duel opponent (a duel is no meeting), when the bot fights back, or when a running chase (60 seconds at most) goes on without an answer. That last one keeps a yes for the meeting: a bot that only fought back can go on attacking the same player without a roll.
 
 `TortoiseBots: pvp minute rolls=<n> yes=<n> engaged=<n> dropped=<n> sameLevel=<n> perLevel=<n> floor=<n> keepMin=<n>` follows every minute, also when all are 0.
 - `engaged`: fights seeking bots began, or took up when attacked. It can be above `yes`, because one yes covers every fight of a meeting.
@@ -691,7 +691,7 @@ These numbers are read again about every 10 seconds. Each has a line of its own,
 
 All three end with `LivingNearTowns is empty, so it does nothing` when they were read with an empty list.
 
-`TortoiseBots: near town player=<guidLow> area=<id> name=<town> x=<multiplier> band=<min>-<max> side=<A|H|N> hold=<0|1>` is written for a real player, never an anchor, when the town that counts, its numbers or `hold` change. `hold=1`: outside the town, which still counts (`LivingNearTownHoldYd`). In no listed town: `name=- x=1 side=-`. `name` can hold spaces and ends at ` x=`. Nothing is written for a player who has not been in a listed town since login.
+`TortoiseBots: near town player=<guidLow> area=<id> name=<town> x=<multiplier> band=<min>-<max> side=<A|H|N> hold=<0|1>` is written for a real player, never an anchor, when the town that counts, its numbers or `hold` change. `hold=1`: outside the town, which still counts (`LivingNearTownHoldYd`). In no listed town: `name=- x=1 side=-`. `name` can hold spaces and ends at ` x=`. A player who has not been in a listed town since login gets no line until `LivingNearMin` or `LivingNearMax` changes.
 
 `TestAnchorList` is `"<name>|<city: map x y z>|<town: map x y z>[|<minutes between hops>];..."`. The last part (1-1440) replaces `TestAnchorListHop` for that anchor. The start line `run switch AiPlayerbot.TestAnchorList: <n> anchors ... ownHopMin=<name>:<n>,...` shows those that have one, `-` if none does. The first hop of each anchor keeps its shared offset.
 

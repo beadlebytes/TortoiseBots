@@ -37,6 +37,13 @@ class WorldPvpOddsWiringTest(unittest.TestCase):
         ask = CHECKS[CHECKS.index("static bool AskMeeting("):SEEK_AT]
         self.assertLess(ask.index("FightsBot("), ask.index("WorldPvpAskMeeting("))
 
+    def test_a_duel_is_no_meeting(self):
+        ask = CHECKS[CHECKS.index("static bool AskMeeting("):SEEK_AT]
+        self.assertLess(ask.index("bot->m_duel->opponent == target->GetObjectGuid()"), ask.index("FightsBot("))
+
+    def test_looking_at_the_target_changes_nothing_on_it(self):
+        self.assertNotIn("= target->GetPet()", CHECKS)
+
     def test_only_the_assist_says_assist(self):
         assist = CHECKS[ASSIST_AT:]
         self.assertEqual(assist.count("IsSeekTarget(ai, bot, enemy, true)"), 2)
