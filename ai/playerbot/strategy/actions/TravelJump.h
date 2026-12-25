@@ -77,4 +77,6 @@ namespace ai
 
 // Counters fed from MovementActions.cpp (cheap no-ops while the switch is off).
 void TravelJumpNoteRepath(PlayerbotAI* ai);
-void TravelJumpNoteIdleJump();
+// An old jump of a bot that stands and is not in combat for the core. fight: its own state is combat (just before the
+// first hit or after the last).
+void TravelJumpNoteStillJump(bool fight);

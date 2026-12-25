@@ -475,7 +475,8 @@ namespace ai::TravelJumpPolicy
         std::atomic<std::uint32_t> jumps{0};
         std::atomic<std::uint32_t> stops[StopCount];
         std::atomic<std::uint32_t> cornerSkips{0};
-        std::atomic<std::uint32_t> idleJumps{0};
+        std::atomic<std::uint32_t> idleJumps{0};    // old jumps of a bot that stands about: should be 0
+        std::atomic<std::uint32_t> fightJumps{0};   // the same, but its own state is combat: around a fight
         std::atomic<std::uint32_t> resumesFailed{0}; // landed, but the kept path could not be re-launched
         std::atomic<std::uint32_t> repaths{0};      // route searches while a burst ran
         std::atomic<std::uint32_t> repathsAfter{0}; // and up to 10 s after it (mostly the bot's next trip)
@@ -526,6 +527,7 @@ namespace ai::TravelJumpPolicy
             stops[i] = s.stops[i].exchange(0, std::memory_order_relaxed);
         std::uint32_t const corners = s.cornerSkips.exchange(0, std::memory_order_relaxed);
         std::uint32_t const idle = s.idleJumps.exchange(0, std::memory_order_relaxed);
+        std::uint32_t const fight = s.fightJumps.exchange(0, std::memory_order_relaxed);
         std::uint32_t const failed = s.resumesFailed.exchange(0, std::memory_order_relaxed);
         std::uint32_t const repaths = s.repaths.exchange(0, std::memory_order_relaxed);
         std::uint32_t const after = s.repathsAfter.exchange(0, std::memory_order_relaxed);
@@ -542,11 +544,11 @@ namespace ai::TravelJumpPolicy
         char buf[768];
         std::snprintf(buf, sizeof(buf),
             "TRAVELJUMP bursts %u (foot %u, mounted %u) jumps %u | ended early: water %u, combat %u, noPlayer %u, "
-            "notMoving %u, transport %u, other %u | corner skips %u | idleJumps %u | landing->next jump p50/p95/max %u/%u/%u ms "
+            "notMoving %u, transport %u, other %u | corner skips %u | idleJumps %u, fightJumps %u | landing->next jump p50/p95/max %u/%u/%u ms "
             "(mounted) | resume gap p50/p95/max %u/%u/%u ms, failed %u, repaths %u (after the burst %u) | "
             "air turns %u (steps %u, unfinished %u, cut %u, landed off %u)",
             foot + mounted, foot, mounted, jumps, stops[StopWater], stops[StopCombat], stops[StopNoPlayer],
-            stops[StopNotMoving], stops[StopTransport], stops[StopOther], corners, idle,
+            stops[StopNotMoving], stops[StopTransport], stops[StopOther], corners, idle, fight,
             Hist::Percentile(land, 50), Hist::Percentile(land, 95), landMax, Hist::Percentile(gap, 50),
             Hist::Percentile(gap, 95), gapMax, failed, repaths, after, turns, turnSteps, unfinished, cut, off);
         return buf;

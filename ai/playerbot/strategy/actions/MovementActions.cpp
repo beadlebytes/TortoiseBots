@@ -6877,6 +6877,21 @@ bool MoveToAction::Execute(Event& event)
     return MoveTo(guid.GetMapId(), guid.getX(), guid.getY(), guid.getZ());
 }
 
+// A jump's sight and path checks, counted for the slow turn line.
+static bool JumpSightHit(Unit* jumper, float x, float y, float z, float& hitX, float& hitY, float& hitZ)
+{
+    ai::slowturn::TurnNote& note = ai::slowturn::Current();
+    ai::slowturn::PartTimer const timer(note.jumpSights, note.jumpSightUs);
+    return jumper->GetMap()->GetLosHitPosition(x, y, z, hitX, hitY, hitZ, -0.5f);
+}
+
+static std::vector<WorldPosition> JumpPath(WorldPosition const& from, WorldPosition const& to, Unit* jumper, bool forceNormalPath)
+{
+    ai::slowturn::TurnNote& note = ai::slowturn::Current();
+    ai::slowturn::PartTimer const timer(note.jumpPaths, note.jumpPathUs);
+    return to.GetPathStepFrom(from, jumper, forceNormalPath);
+}
+
 bool JumpAction::isUseful()
 {
     return bot->IsInWorld() && ai->HasPlayerNearby() && !ai->IsJumping();
@@ -6913,6 +6928,7 @@ bool JumpAction::Execute(ai::Event &event)
         options = options.substr(9);
         toPosition = true;
     }
+    ai::slowturn::JumpTimer const slowJump(ai::slowturn::JumpKind(options, toPosition)); // the slow turn line's split
     // handle options
     if (options.empty() || options == "i" || options == "inplace")
     {
@@ -7163,7 +7179,7 @@ bool JumpAction::Execute(ai::Event &event)
 
         // R7: with TravelJump on, a bot jumps out of combat only while it travels.
         if (!travelJump && !event.GetOwner() && !showLanding && !bot->IsInCombat() && !sServerFacade.isMoving(bot))
-            TravelJumpNoteIdleJump();
+            TravelJumpNoteStillJump(ai->GetState() == BotState::BOT_STATE_COMBAT);
 
         return DoJump(jumpLanding, highestPoint, angle, sPlayerbotAIConfig.jumpVSpeed, jumpSpeed, timeToLand, distToLand, maxHeight, goodLanding, jumpInPlace, jumpBackward, showLanding);
     }
@@ -7196,7 +7212,7 @@ WorldPosition JumpAction::CalculateJumpParameters(const WorldPosition& src, Unit
         float fx = ox;
         float fy = oy;
         float fz = oz + maxHeight + jumper->GetCollisionHeight();
-        if (jumper->GetMap()->GetLosHitPosition(ox, oy, oz, fx, fy, fz, -0.5f))
+        if (JumpSightHit(jumper, ox, oy, oz, fx, fy, fz))
         {
             // hit object above
             goodLanding = false;
@@ -7249,7 +7265,7 @@ WorldPosition JumpAction::CalculateJumpParameters(const WorldPosition& src, Unit
         fx += jumper->GetObjectBoundingRadius() * vcos;
         fy += jumper->GetObjectBoundingRadius() * vsin;
 
-        foundCollision = jumper->GetMap()->GetLosHitPosition(ox, oy, oz, fx, fy, fz, -0.5f);
+        foundCollision = JumpSightHit(jumper, ox, oy, oz, fx, fy, fz);
 
         if (!foundCollision)
         {
@@ -7260,7 +7276,7 @@ WorldPosition JumpAction::CalculateJumpParameters(const WorldPosition& src, Unit
             fx += jumper->GetObjectBoundingRadius() * vcos;
             fy += jumper->GetObjectBoundingRadius() * vsin;
 
-            foundCollision = jumper->GetMap()->GetLosHitPosition(ox, oy, oz + 0.5f, fx, fy, fz, -0.5f);
+            foundCollision = JumpSightHit(jumper, ox, oy, oz + 0.5f, fx, fy, fz);
 
             if (!foundCollision)
             {
@@ -7303,7 +7319,7 @@ WorldPosition JumpAction::CalculateJumpParameters(const WorldPosition& src, Unit
                 goodLanding = false;
                 // reduce landing height by collision height
                 float fz_mod = fz - CONTACT_DISTANCE - jumper->GetCollisionHeight();
-                jumper->GetMap()->GetLosHitPosition(fx, fy, fz, fx, fy, fz_mod, -0.5f);
+                JumpSightHit(jumper, fx, fy, fz, fx, fy, fz_mod);
                 fz = fz_mod;
                 //fz = fz - CONTACT_DISTANCE - jumper->GetCollisionHeight();
             }
@@ -7413,7 +7429,7 @@ bool JumpAction::CanWalkTo(const WorldPosition &src, const WorldPosition &dest, 
     if (src.fDist(dest) > sPlayerbotAIConfig.sightDistance)
         return false;
 
-    std::vector<WorldPosition> path = dest.GetPathStepFrom(src, jumper, true);
+    std::vector<WorldPosition> path = JumpPath(src, dest, jumper, true);
     if (path.empty())
     {
         sLog.outDetail("%s: Jump CanWalkTo Fail! No Path!", jumper->GetName());
@@ -7443,8 +7459,8 @@ bool JumpAction::IsJumpFasterThanWalking(const WorldPosition& src, const WorldPo
     if (dest.fDist(jumpLanding) > maxDistance)
         return false;
 
-    std::vector<WorldPosition> pathWalk = dest.GetPathStepFrom(src, jumper, true);
-    std::vector<WorldPosition> pathJump = dest.GetPathStepFrom(jumpLanding, jumper, true);
+    std::vector<WorldPosition> pathWalk = JumpPath(src, dest, jumper, true);
+    std::vector<WorldPosition> pathJump = JumpPath(jumpLanding, dest, jumper, true);
     if (pathJump.empty())
         return false;
     if (pathWalk.empty())
@@ -7717,7 +7733,7 @@ WorldPosition JumpAction::GetPossibleJumpStartFor(const WorldPosition& src, cons
     }
 
     // try find a closer point
-    std::vector<WorldPosition> path = dest.GetPathStepFrom(src, jumper);
+    std::vector<WorldPosition> path = JumpPath(src, dest, jumper, false);
 
     // no path found closer to it...
     if (path.empty() || path.size() == 2)

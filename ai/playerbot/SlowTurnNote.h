@@ -14,11 +14,14 @@
 // A turn that ran MovementAction::Flee also gets that split: the mob list and pack set-up, the headings
 // asked, sight, path checks, moves, the run to a group member, the lead trail, and how it ended. What the
 // flee took beyond those is picking the member, ground heights and the idle mob check.
+// A turn that tried to jump (JumpAction::Execute) gets that split: tries, the slowest one's kind, sight and path
+// checks. What the jumps took beyond those is random points, ground heights and the jump itself.
 // The turn's note is per thread (T4.2 safe); the rate limit is one atomic per kind.
 //
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <string>
 
 namespace ai
@@ -66,6 +69,15 @@ struct TurnNote
     std::uint32_t fleeTrails = 0;
     std::uint64_t fleeTrailUs = 0;
     char const* fleeResult = "none"; // a literal: how the last flee of the turn ended
+    // Jump split (JumpAction::Execute).
+    std::uint32_t jumps = 0; // tries, whether or not the bot jumped
+    std::uint64_t jumpUs = 0;
+    std::uint64_t jumpMaxUs = 0;
+    char const* jumpKind = "none"; // a literal: the slowest one's (JumpKind)
+    std::uint32_t jumpSights = 0;
+    std::uint64_t jumpSightUs = 0;
+    std::uint32_t jumpPaths = 0;
+    std::uint64_t jumpPathUs = 0;
 };
 
 inline TurnNote& Current()
@@ -118,6 +130,54 @@ private:
     bool m_outer;
     std::uint64_t m_startUs;
 };
+
+// Pure: the kind of a jump from JumpAction's options ("show " and "position " taken off).
+inline char const* JumpKind(std::string const& options, bool toPosition)
+{
+    if (toPosition)
+        return "position";
+    if (options == "r" || options == "random")
+        return "random";
+    for (char const* const kind : { "chase", "follow", "travel", "tome" })
+        if (options == kind)
+            return kind;
+    return "plain"; // in place, forward or back, by command
+}
+
+// One try to jump, from construction to destruction.
+class JumpTimer
+{
+public:
+    explicit JumpTimer(char const* kind) : m_kind(kind), m_startUs(NowUs()) {}
+    ~JumpTimer() { Note(Current(), m_kind, NowUs() - m_startUs); }
+    JumpTimer(JumpTimer const&) = delete;
+    JumpTimer& operator=(JumpTimer const&) = delete;
+    static void Note(TurnNote& note, char const* kind, std::uint64_t us)
+    {
+        if (!note.jumps++ || us > note.jumpMaxUs)
+        {
+            note.jumpMaxUs = us;
+            note.jumpKind = kind;
+        }
+        note.jumpUs += us;
+    }
+private:
+    char const* m_kind;
+    std::uint64_t m_startUs;
+};
+
+// Pure: the jump part of the line, empty when no jump was tried.
+inline std::string JumpPart(TurnNote const& note)
+{
+    if (!note.jumps)
+        return "";
+    auto const ms = [](std::uint64_t us) { return static_cast<unsigned>(us / 1000); };
+    char buf[224];
+    std::snprintf(buf, sizeof(buf), ", jump %u (%u ms, slowest %s %u ms): sight %u (%u ms), path checks %u (%u ms)",
+        note.jumps, ms(note.jumpUs), note.jumpKind, ms(note.jumpMaxUs), note.jumpSights, ms(note.jumpSightUs),
+        note.jumpPaths, ms(note.jumpPathUs));
+    return buf;
+}
 
 // Pure: whether a finished top-level turn of turnUs gets a line, given whether the
 // one-a-second limit would allow one now (lineDue is only asked under kSlowTurnAlwaysUs).

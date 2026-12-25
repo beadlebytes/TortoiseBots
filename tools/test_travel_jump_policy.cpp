@@ -381,6 +381,8 @@ static void TestHistAndLine()
     Count(s.jumps);
     Count(s.stops[StopWater]);
     Count(s.idleJumps);
+    Count(s.fightJumps);
+    Count(s.fightJumps);
     Count(s.turns);
     Count(s.turnSteps);
     Count(s.turnSteps);
@@ -388,13 +390,13 @@ static void TestHistAndLine()
     std::string const line = TakeLine(s);
     CHECK(line.find("TRAVELJUMP bursts 2 (foot 1, mounted 1) jumps 1") == 0);
     CHECK(line.find("water 1,") != std::string::npos);
-    CHECK(line.find("idleJumps 1") != std::string::npos);
+    CHECK(line.find("| idleJumps 1, fightJumps 2 |") != std::string::npos);
     CHECK(line.find("p50/p95/max 50/50/900 ms (mounted)") != std::string::npos);
     CHECK(line.find("resume gap p50/p95/max 2010/2010/5000 ms") != std::string::npos);
     CHECK(line.find("| air turns 1 (steps 2, unfinished 0, cut 1, landed off 0)") != std::string::npos);
     // not cut short by the buffer, even with every number at its longest
     Stats big;
-    for (auto* n : {&big.burstsFoot, &big.burstsMounted, &big.jumps, &big.cornerSkips, &big.idleJumps, &big.resumesFailed, &big.repaths, &big.repathsAfter, &big.turns,
+    for (auto* n : {&big.burstsFoot, &big.burstsMounted, &big.jumps, &big.cornerSkips, &big.idleJumps, &big.fightJumps, &big.resumesFailed, &big.repaths, &big.repathsAfter, &big.turns,
              &big.turnSteps, &big.turnsUnfinished, &big.turnsCut, &big.turnsOff})
         n->store(4000000000u);
     for (auto& n : big.stops)
@@ -403,6 +405,7 @@ static void TestHistAndLine()
     // taken: the next line is all zeros
     std::string const empty = TakeLine(s);
     CHECK(empty.find("bursts 0 (foot 0, mounted 0) jumps 0") != std::string::npos);
+    CHECK(empty.find("| idleJumps 0, fightJumps 0 |") != std::string::npos);
     CHECK(empty.find("p50/p95/max 0/0/0 ms (mounted)") != std::string::npos);
 
     std::uint32_t c[Hist::kBuckets] = {};

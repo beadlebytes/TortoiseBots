@@ -1,5 +1,6 @@
 # Changelog
 
+- New (log only): the `TRAVELJUMP` minute line counts the jumps of a standing bot around a fight as `fightJumps`, apart from `idleJumps`; and the slow turn line of a turn with a jump names the kind of jump, its time, and its sight and path checks.
 - Fixed: a bot the director steers no longer follows the flight plan of the trip it was on before.
 - Fixed: `AiPlayerbot.TownDuels` found almost no pairs, because any trip with a condition held a bot back and nearly every trip has one. Only a guild order, a forced trip or a trip still being chosen does now; the bot chooses a new trip after the duel. The `no pair` line splits `errand=` into `noTrip=`, `forced=`, `choosing=` and `order=`, and `cancelled` ends with `accepted=`.
 - New: `AiPlayerbot.LivingNearEliteLevels` (default 0 = off) counts an elite, rare elite or boss that many levels higher when `LivingNearDangerLevels` judges a landing spot, so bots no longer land in an elite camp of their own level. The `director mob levels` line ends with `eliteLevels=`, `elite=` and `raised=`.

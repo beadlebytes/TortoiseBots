@@ -411,8 +411,8 @@ void TravelJumpNoteRepath(PlayerbotAI* ai)
     TJ::NoteRepath(TJ::Counters(), State(ai), WorldTimer::getMSTime());
 }
 
-void TravelJumpNoteIdleJump()
+void TravelJumpNoteStillJump(bool fight)
 {
     if (TJ::Cfg().on.load(std::memory_order_relaxed))
-        TJ::Count(TJ::Counters().idleJumps);
+        TJ::Count(fight ? TJ::Counters().fightJumps : TJ::Counters().idleJumps);
 }

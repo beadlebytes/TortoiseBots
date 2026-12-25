@@ -1,7 +1,7 @@
 // Standalone test for the slow turn line's rules (ai/playerbot/SlowTurnNote.h).
 // Covers: no line under kSlowTurnUs; between it and kSlowTurnAlwaysUs only when the
 // one-a-second limit allows; at or over kSlowTurnAlwaysUs always; the part timers add
-// to the turn's note; a route plan inside a plan counts once.
+// to the turn's note; a route plan inside a plan counts once; the jump part and its kinds.
 //
 // Build and run:
 //   cl /std:c++17 /W4 /EHsc tools/test_slow_turn_note.cpp   (or g++ -std=c++17 -Wall -Wextra)
@@ -78,11 +78,42 @@ static void TestPartTimers()
     note = TurnNote();
 }
 
+static void TestJumpPart()
+{
+    CHECK(std::string(JumpKind("random", false)) == "random");
+    CHECK(std::string(JumpKind("r", false)) == "random");
+    CHECK(std::string(JumpKind("chase", false)) == "chase");
+    CHECK(std::string(JumpKind("follow", false)) == "follow");
+    CHECK(std::string(JumpKind("travel", false)) == "travel");
+    CHECK(std::string(JumpKind("bg objective", true)) == "position");
+    CHECK(std::string(JumpKind("", false)) == "plain");
+
+    TurnNote note;
+    CHECK(JumpPart(note).empty()); // no jump tried
+    JumpTimer::Note(note, "random", 0);
+    CHECK(JumpPart(note) == ", jump 1 (0 ms, slowest random 0 ms): sight 0 (0 ms), path checks 0 (0 ms)");
+    JumpTimer::Note(note, "chase", 58000);
+    JumpTimer::Note(note, "travel", 3000);
+    note.jumpSights = 900;
+    note.jumpSightUs = 40000;
+    note.jumpPaths = 30;
+    note.jumpPathUs = 15000;
+    CHECK(JumpPart(note) == ", jump 3 (61 ms, slowest chase 58 ms): sight 900 (40 ms), path checks 30 (15 ms)");
+
+    Current() = TurnNote();
+    {
+        JumpTimer t("follow");
+    }
+    CHECK(Current().jumps == 1 && std::string(Current().jumpKind) == "follow");
+    Current() = TurnNote();
+}
+
 int main()
 {
     TestTurnLineWanted();
     TestLineDue();
     TestPartTimers();
+    TestJumpPart();
     std::printf("slow turn note: %d checks passed\n", checks);
     return 0;
 }
