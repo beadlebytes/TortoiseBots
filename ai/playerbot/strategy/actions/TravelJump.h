@@ -60,8 +60,14 @@ namespace ai
     // That delay holds the engine only: TravelJumpTurnWaitMs sets the next turn.
     int32 TravelJumpDrive(PlayerbotAI* ai, bool landedNow, uint32 landAtMs);
 
+    // UpdateAI hook, first thing in the landing step: a bot that turned in the air
+    // (TravelJumpTurnShare) looks the way it took off again, so its landing, the
+    // resumed path and a mounted chain jump all start from the right facing.
+    void TravelJumpBeforeLanding(PlayerbotAI* ai);
+
     // The wait until the bot's next turn, from the AI delay its turn left: shorter
-    // while a burst runs, so the bot is back for the landing and the next jump.
+    // while a burst runs, so the bot is back for the landing, the next jump and
+    // each step of a turn in the air.
     // Called by BotManager right after the bot's own turn. delayMs when off.
     uint32 TravelJumpTurnWaitMs(PlayerbotAI* ai, uint32 delayMs);
 

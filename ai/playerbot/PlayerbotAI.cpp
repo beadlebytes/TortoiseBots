@@ -802,6 +802,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     bool travelJumpLanded = false;
     if (jumpTime && (jumpTime < curTime || (jumpTime + 10000 < curTime)))
     {
+        ai::TravelJumpBeforeLanding(this);
         if (!fallAfterJump && jumpDestination)
             JudgeJumpLanding(false, false, jumpStart.level);
 

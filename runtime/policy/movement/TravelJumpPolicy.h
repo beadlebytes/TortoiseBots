@@ -147,12 +147,113 @@ namespace ai::TravelJumpPolicy
         return -1;
     }
 
-    // ---- per-bot state ----------------------------------------------------
+    // The same gate on a landing, where the bot always stands still.
+    inline int LandingStop(GateFacts f)
+    {
+        f.moving = true;
+        return GateStop(f);
+    }
+
+    // ---- the turn in the air (TravelJumpTurnShare) --------------------------
 
     struct Point
     {
         float x, y, z;
     };
+
+    // Fall acceleration the jump code uses (JumpAction::CalculateJumpParameters).
+    constexpr float kGravityYd = 19.29f;
+    constexpr float kFullTurn = 6.2831853f;
+    constexpr std::uint32_t kSpinLeadMs = 100;  // straight ahead this long after take-off
+    constexpr std::uint32_t kSpinTailMs = 100;  // and again this long before landing
+    constexpr std::uint32_t kSpinStepMs = 100;  // one facing update per step
+    constexpr std::uint32_t kSpinMinAirMs = 500; // a shorter jump has no room for a turn
+    constexpr std::uint32_t kSpinMaxAirMs = 3000;
+
+    // One full turn during one jump. The jump itself (its direction, speed and
+    // landing) is not changed: only where the bot looks while it is in the air.
+    struct Spin
+    {
+        bool on = false;
+        bool done = false;             // the last step (facing home again) was sent
+        float homeO = 0.0f;            // facing at take-off
+        float dir = 1.0f;              // 1 = left, -1 = right
+        Point from{0.0f, 0.0f, 0.0f};  // take-off
+        Point land{0.0f, 0.0f, 0.0f};  // planned landing
+        float cosA = 1.0f, sinA = 0.0f, hSpeed = 0.0f, vSpeed = 0.0f;
+        std::uint32_t takeoffMs = 0;
+        std::uint32_t airMs = 0;
+        std::uint32_t nextAtMs = 0;
+    };
+
+    // Time in the air by the arc itself, not by the jump timer (that one waits up to
+    // two server updates longer). dist: take-off to landing, flat. 0 = no usable arc.
+    inline std::uint32_t AirMs(float dist, float hSpeed, float vSpeed)
+    {
+        float const sec = hSpeed > 0.1f ? dist / hSpeed : 2.0f * vSpeed / kGravityYd;
+        if (!(sec > 0.0f))
+            return 0;
+        return std::min(static_cast<std::uint32_t>(sec * 1000.0f), kSpinMaxAirMs);
+    }
+
+    // Sets up the turn of a jump that just started. False (and off) when the jump is
+    // too short. The caller has filled in every field above takeoffMs.
+    inline bool StartSpin(Spin& s, std::uint32_t nowMs)
+    {
+        float const dx = s.land.x - s.from.x, dy = s.land.y - s.from.y;
+        s.takeoffMs = nowMs;
+        s.airMs = AirMs(std::sqrt(dx * dx + dy * dy), s.hSpeed, s.vSpeed);
+        s.nextAtMs = nowMs + kSpinLeadMs;
+        s.done = false;
+        s.on = s.airMs >= kSpinMinAirMs;
+        return s.on;
+    }
+
+    // Facing this long after take-off, 0..2 pi. By the clock, not by the step count:
+    // a late step catches up, and the turn always ends facing home.
+    inline float SpinFacing(Spin const& s, std::uint32_t elapsedMs)
+    {
+        std::uint32_t const end = s.airMs - kSpinTailMs;
+        if (elapsedMs <= kSpinLeadMs || elapsedMs >= end)
+            return s.homeO;
+        float const part = static_cast<float>(elapsedMs - kSpinLeadMs) / static_cast<float>(end - kSpinLeadMs);
+        float o = std::fmod(s.homeO + s.dir * kFullTurn * part, kFullTurn);
+        if (o < 0.0f)
+            o += kFullTurn;
+        return o;
+    }
+
+    // Where the jump is this long after take-off: on its arc, never past the landing
+    // and, on the way down, never below it.
+    inline Point SpinPlace(Spin const& s, std::uint32_t elapsedMs)
+    {
+        float const t = static_cast<float>(std::min(elapsedMs, s.airMs)) / 1000.0f;
+        Point p;
+        p.x = s.from.x + s.cosA * s.hSpeed * t;
+        p.y = s.from.y + s.sinA * s.hSpeed * t;
+        p.z = s.from.z + s.vSpeed * t - 0.5f * kGravityYd * t * t;
+        if (t * kGravityYd > s.vSpeed)
+            p.z = std::max(p.z, s.land.z);
+        return p;
+    }
+
+    // A step is due now. Once the arc has ended the landing step is next.
+    inline bool SpinDue(Spin const& s, std::uint32_t nowMs)
+    {
+        return s.on && !s.done && Reached(nowMs, s.nextAtMs) && nowMs - s.takeoffMs < s.airMs;
+    }
+
+    // After a step was sent: when the next one is due, or done.
+    inline void SpinStepped(Spin& s, std::uint32_t nowMs)
+    {
+        std::uint32_t const end = s.takeoffMs + s.airMs - kSpinTailMs;
+        if (Reached(nowMs, end))
+            s.done = true;
+        else
+            s.nextAtMs = nowMs + std::min(kSpinStepMs, Until(nowMs, end));
+    }
+
+    // ---- per-bot state ----------------------------------------------------
 
     struct BurstState
     {
@@ -171,7 +272,8 @@ namespace ai::TravelJumpPolicy
         bool pathSaved = false;
         std::uint32_t mapId = 0;
         std::vector<Point> points;
-        // repaths are counted until this (a burst and 10 s after it)
+        Spin spin; // the turn of the jump in the air
+        // route searches after a burst are counted until this (10 s after its end)
         std::uint32_t recentUntilMs = 0;
     };
 
@@ -206,6 +308,7 @@ namespace ai::TravelJumpPolicy
         s.nextJumpAtMs = nowMs;
         s.landAtMs = 0;
         s.jumps = 0;
+        s.spin.on = false;
         s.openMs = 0;
         s.dueAfterMs = 0; // the caller picks the next one
         s.recentUntilMs = s.burstEndMs + kRecentAfterBurstMs;
@@ -217,6 +320,7 @@ namespace ai::TravelJumpPolicy
         s.landAtMs = 0;
         s.pathSaved = false;
         s.points.clear();
+        s.spin.on = false;
         s.lastOpenMs = 0;
         s.recentUntilMs = nowMs + kRecentAfterBurstMs;
     }
@@ -238,6 +342,12 @@ namespace ai::TravelJumpPolicy
             // The landing step lands once the jump time is past, not on it.
             if (s.landAtMs)
                 wait = Until(nowMs, s.landAtMs + 1);
+            // ... and back for each step of the turn in the air.
+            if (s.spin.on && !s.spin.done && nowMs - s.spin.takeoffMs < s.spin.airMs)
+            {
+                std::uint32_t const step = Until(nowMs, s.spin.nextAtMs);
+                wait = s.landAtMs ? std::min(wait, step) : step;
+            }
         }
         else
             wait = std::min(Until(nowMs, s.nextJumpAtMs), Until(nowMs, s.burstEndMs));
@@ -257,6 +367,7 @@ namespace ai::TravelJumpPolicy
         std::atomic<std::uint32_t> burstMaxMs{5000};
         std::atomic<std::uint32_t> gapMinMs{100};
         std::atomic<std::uint32_t> gapMaxMs{500};
+        std::atomic<std::uint32_t> turnSharePer10k{0};
     };
 
     inline Config& Cfg()
@@ -277,11 +388,12 @@ namespace ai::TravelJumpPolicy
             c.on.store(n != 0);
         else if (suffix == "MountedChain")
             c.mountedChain.store(n != 0);
-        else if (suffix == "JumpyShare")
+        else if (suffix == "JumpyShare" || suffix == "TurnShare")
         {
             double const share = std::atof(value.c_str());
             double const clamped = share < 0.0 ? 0.0 : share > 1.0 ? 1.0 : share;
-            c.sharePer10k.store(static_cast<std::uint32_t>(clamped * 10000.0 + 0.5));
+            (suffix == "TurnShare" ? c.turnSharePer10k : c.sharePer10k)
+                .store(static_cast<std::uint32_t>(clamped * 10000.0 + 0.5));
         }
         else if (suffix == "BurstEveryMinSec")
             c.everyMinMs.store(u * 1000u);
@@ -364,7 +476,14 @@ namespace ai::TravelJumpPolicy
         std::atomic<std::uint32_t> stops[StopCount];
         std::atomic<std::uint32_t> cornerSkips{0};
         std::atomic<std::uint32_t> idleJumps{0};
-        std::atomic<std::uint32_t> repaths{0};
+        std::atomic<std::uint32_t> resumesFailed{0}; // landed, but the kept path could not be re-launched
+        std::atomic<std::uint32_t> repaths{0};      // route searches while a burst ran
+        std::atomic<std::uint32_t> repathsAfter{0}; // and up to 10 s after it (mostly the bot's next trip)
+        std::atomic<std::uint32_t> turns{0};         // jumps that started a turn in the air
+        std::atomic<std::uint32_t> turnSteps{0};     // facing updates sent for them
+        std::atomic<std::uint32_t> turnsUnfinished{0}; // landed before the last step (the bot's turn came late)
+        std::atomic<std::uint32_t> turnsCut{0};      // the jump itself was replaced (knockback, teleport)
+        std::atomic<std::uint32_t> turnsOff{0};      // landed over 1 yd from the plan, or not facing home
         Hist landToNext; // mounted chain: landing -> next jump
         Hist resumeGap;  // landing -> travel path re-launched
 
@@ -386,6 +505,16 @@ namespace ai::TravelJumpPolicy
         c.fetch_add(1, std::memory_order_relaxed);
     }
 
+    // A travel route search that no cache answered: the jumps' own fault only while
+    // the burst runs, so the time after it is counted apart.
+    inline void NoteRepath(Stats& st, BurstState const& s, std::uint32_t nowMs)
+    {
+        if (s.inBurst)
+            Count(st.repaths);
+        else if (s.recentUntilMs && !Reached(nowMs, s.recentUntilMs))
+            Count(st.repathsAfter);
+    }
+
     // The minute line; takes (clears) every counter.
     inline std::string TakeLine(Stats& s)
     {
@@ -397,21 +526,29 @@ namespace ai::TravelJumpPolicy
             stops[i] = s.stops[i].exchange(0, std::memory_order_relaxed);
         std::uint32_t const corners = s.cornerSkips.exchange(0, std::memory_order_relaxed);
         std::uint32_t const idle = s.idleJumps.exchange(0, std::memory_order_relaxed);
+        std::uint32_t const failed = s.resumesFailed.exchange(0, std::memory_order_relaxed);
         std::uint32_t const repaths = s.repaths.exchange(0, std::memory_order_relaxed);
+        std::uint32_t const after = s.repathsAfter.exchange(0, std::memory_order_relaxed);
+        std::uint32_t const turns = s.turns.exchange(0, std::memory_order_relaxed);
+        std::uint32_t const turnSteps = s.turnSteps.exchange(0, std::memory_order_relaxed);
+        std::uint32_t const unfinished = s.turnsUnfinished.exchange(0, std::memory_order_relaxed);
+        std::uint32_t const cut = s.turnsCut.exchange(0, std::memory_order_relaxed);
+        std::uint32_t const off = s.turnsOff.exchange(0, std::memory_order_relaxed);
         std::uint32_t land[Hist::kBuckets];
         std::uint32_t gap[Hist::kBuckets];
         std::uint32_t const landMax = s.landToNext.Take(land);
         std::uint32_t const gapMax = s.resumeGap.Take(gap);
 
-        char buf[640];
+        char buf[768];
         std::snprintf(buf, sizeof(buf),
             "TRAVELJUMP bursts %u (foot %u, mounted %u) jumps %u | ended early: water %u, combat %u, noPlayer %u, "
             "notMoving %u, transport %u, other %u | corner skips %u | idleJumps %u | landing->next jump p50/p95/max %u/%u/%u ms "
-            "(mounted) | resume gap p50/p95/max %u/%u/%u ms, repaths %u",
+            "(mounted) | resume gap p50/p95/max %u/%u/%u ms, failed %u, repaths %u (after the burst %u) | "
+            "air turns %u (steps %u, unfinished %u, cut %u, landed off %u)",
             foot + mounted, foot, mounted, jumps, stops[StopWater], stops[StopCombat], stops[StopNoPlayer],
             stops[StopNotMoving], stops[StopTransport], stops[StopOther], corners, idle,
             Hist::Percentile(land, 50), Hist::Percentile(land, 95), landMax, Hist::Percentile(gap, 50),
-            Hist::Percentile(gap, 95), gapMax, repaths);
+            Hist::Percentile(gap, 95), gapMax, failed, repaths, after, turns, turnSteps, unfinished, cut, off);
         return buf;
     }
 }

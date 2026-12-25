@@ -201,6 +201,173 @@ static void TestTurnWait()
     CHECK(TurnWaitMs(s, 5000, true, 700) == 700);
 }
 
+static bool Close(float a, float b, float by)
+{
+    return std::fabs(a - b) <= by;
+}
+
+// A level running jump: 7 yd/s forward (along +y), 7.96 up, so 0.825 s and 5.8 yd.
+static Spin LevelSpin(float dir)
+{
+    Spin s;
+    s.homeO = 1.5707963f;
+    s.dir = dir;
+    s.from = Point{100.0f, 200.0f, 50.0f};
+    s.cosA = 0.0f;
+    s.sinA = 1.0f;
+    s.hSpeed = 7.0f;
+    s.vSpeed = 7.96f;
+    s.land = Point{100.0f, 200.0f + 7.0f * 0.8253f, 50.0f};
+    return s;
+}
+
+static void TestSpin()
+{
+    // time in the air: by distance, or by height alone for a jump on the spot
+    CHECK(AirMs(5.777f, 7.0f, 7.96f) == 825);
+    CHECK(AirMs(0.0f, 0.0f, 7.96f) == 825);
+    CHECK(AirMs(0.0f, 7.0f, 7.96f) == 0);
+    CHECK(AirMs(5.0f, 0.0f, 0.0f) == 0);
+    CHECK(AirMs(100.0f, 7.0f, 7.96f) == kSpinMaxAirMs);
+
+    // too short a jump gets no turn
+    Spin tiny = LevelSpin(1.0f);
+    tiny.land.y = 201.0f;
+    CHECK(!StartSpin(tiny, 1000));
+    CHECK(!tiny.on);
+
+    Spin s = LevelSpin(1.0f);
+    CHECK(StartSpin(s, 1000));
+    CHECK(s.airMs >= 824 && s.airMs <= 826);
+    CHECK(s.nextAtMs == 1000 + kSpinLeadMs);
+
+    // facing: home at both ends, half way round in the middle, always 0..2 pi
+    std::uint32_t const mid = (kSpinLeadMs + s.airMs - kSpinTailMs) / 2;
+    Spin r = LevelSpin(-1.0f);
+    StartSpin(r, 1000);
+    CHECK(SpinFacing(s, 0) == s.homeO);
+    CHECK(SpinFacing(s, s.airMs - kSpinTailMs) == s.homeO);
+    CHECK(SpinFacing(s, s.airMs + 5000) == s.homeO);
+    CHECK(Close(SpinFacing(s, mid), s.homeO + 3.14159f, 0.02f));
+    CHECK(Close(SpinFacing(r, mid), s.homeO + 3.14159f, 0.02f));
+    CHECK(SpinFacing(s, 200) > s.homeO); // left
+    CHECK(SpinFacing(r, 200) < s.homeO); // right
+    bool inRange = true;
+    for (std::uint32_t t = 0; t < 1000; ++t)
+        for (Spin const* p : {&s, &r})
+            inRange = inRange && SpinFacing(*p, t) >= 0.0f && SpinFacing(*p, t) < kFullTurn + 0.001f;
+    CHECK(inRange);
+
+    // place: take-off, the top, the landing, and nowhere past it
+    CHECK(Close(SpinPlace(s, 0).z, 50.0f, 0.001f));
+    CHECK(Close(SpinPlace(s, 413).z, 50.0f + 1.642f, 0.01f));
+    CHECK(Close(SpinPlace(s, 413).y, 200.0f + 2.891f, 0.01f));
+    CHECK(Close(SpinPlace(s, 413).x, 100.0f, 0.001f));
+    CHECK(Close(SpinPlace(s, 5000).y, s.land.y, 0.02f));
+    CHECK(Close(SpinPlace(s, 5000).z, s.land.z, 0.05f));
+    // landing on a step up: never below the step on the way down
+    Spin up = s;
+    up.land.z = 51.0f;
+    CHECK(SpinPlace(up, 800).z == 51.0f);
+    CHECK(SpinPlace(up, 50).z < 51.0f);
+
+    // steps: a bot that is back every step sends one per 100 ms and ends at home
+    std::uint32_t now = 1000, steps = 0;
+    for (; now < 1000 + s.airMs; ++now)
+        if (SpinDue(s, now))
+        {
+            SpinStepped(s, now);
+            ++steps;
+        }
+    CHECK(s.done);
+    CHECK(steps == 8); // 100, 200 ... 700 and the last one at 725
+    CHECK(!SpinDue(s, now));
+
+    // one late turn skips steps but still finishes; a turn after the arc does not
+    StartSpin(s, 1000);
+    CHECK(!SpinDue(s, 1099));
+    CHECK(SpinDue(s, 1760));
+    SpinStepped(s, 1760);
+    CHECK(s.done);
+    StartSpin(s, 1000);
+    CHECK(!SpinDue(s, 1000 + s.airMs));
+    CHECK(!s.done);
+
+    // across the clock's wrap
+    StartSpin(s, 0xFFFFFFF0u);
+    CHECK(!SpinDue(s, 0xFFFFFFF8u));
+    CHECK(SpinDue(s, 0xFFFFFFF0u + 150u));
+    SpinStepped(s, 0xFFFFFFF0u + 150u);
+    CHECK(!s.done);
+    CHECK(s.nextAtMs == 0xFFFFFFF0u + 250u);
+
+    // the wait until the bot's next turn: the next step, then the landing
+    BurstState b;
+    StartBurst(b, 1000, false, 4000);
+    b.spin = LevelSpin(1.0f);
+    StartSpin(b.spin, 1000);
+    CHECK(TurnWaitMs(b, 1000, true, 4000) == 100);
+    b.landAtMs = 1900;
+    CHECK(TurnWaitMs(b, 1050, true, 3950) == 50);
+    CHECK(TurnWaitMs(b, 1100, true, 3900) == kTurnPollMs);
+    b.spin.done = true;
+    CHECK(TurnWaitMs(b, 1800, true, 3200) == 101);
+    // never finished, but the arc is over: only the landing is left
+    b.spin.done = false;
+    CHECK(TurnWaitMs(b, 1850, true, 3150) == 51);
+    // a new burst and an ended one carry no turn over
+    StartBurst(b, 2000, false, 4000);
+    CHECK(!b.spin.on);
+    b.spin.on = true;
+    EndBurst(b, 3000);
+    CHECK(!b.spin.on);
+
+    // the setting: off by default, clamped, and apart from the jumpy share
+    Config c;
+    CHECK(c.turnSharePer10k.load() == 0);
+    CHECK(ApplyKey(c, "TurnShare", "0.3"));
+    CHECK(c.turnSharePer10k.load() == 3000);
+    CHECK(c.sharePer10k.load() == 2500);
+    CHECK(ApplyKey(c, "TurnShare", "7"));
+    CHECK(c.turnSharePer10k.load() == 10000);
+    CHECK(ApplyKey(c, "TurnShare", "0"));
+    CHECK(c.turnSharePer10k.load() == 0);
+}
+
+static void TestLandingAndRepaths()
+{
+    // on the landing the bot stands still: that alone does not end the burst
+    GateFacts f;
+    f.moving = false;
+    CHECK(GateStop(f) == StopNotMoving);
+    CHECK(LandingStop(f) == -1);
+    f.playerNear = false;
+    CHECK(LandingStop(f) == StopNoPlayer);
+    f.water = true;
+    CHECK(LandingStop(f) == StopWater);
+    f.combat = true;
+    CHECK(LandingStop(f) == StopCombat);
+    f.alive = false;
+    CHECK(LandingStop(f) == StopOther);
+
+    // route searches: in the burst, up to 10 s after it, and later (not counted)
+    Stats st;
+    BurstState b;
+    NoteRepath(st, b, 500); // never had a burst
+    StartBurst(b, 1000, false, 4000);
+    NoteRepath(st, b, 2000);
+    CHECK(st.repaths.load() == 1 && st.repathsAfter.load() == 0);
+    EndBurst(b, 5000);
+    NoteRepath(st, b, 5001);
+    NoteRepath(st, b, 14999);
+    NoteRepath(st, b, 15000);
+    CHECK(st.repaths.load() == 1 && st.repathsAfter.load() == 2);
+    Count(st.resumesFailed);
+    std::string const line = TakeLine(st);
+    CHECK(line.find("ms, failed 1, repaths 1 (after the burst 2) | air turns 0 (") != std::string::npos);
+    CHECK(TakeLine(st).find("ms, failed 0, repaths 0 (after the burst 0) | ") != std::string::npos);
+}
+
 static void TestHistAndLine()
 {
     Stats s;
@@ -214,12 +381,25 @@ static void TestHistAndLine()
     Count(s.jumps);
     Count(s.stops[StopWater]);
     Count(s.idleJumps);
+    Count(s.turns);
+    Count(s.turnSteps);
+    Count(s.turnSteps);
+    Count(s.turnsCut);
     std::string const line = TakeLine(s);
     CHECK(line.find("TRAVELJUMP bursts 2 (foot 1, mounted 1) jumps 1") == 0);
     CHECK(line.find("water 1,") != std::string::npos);
     CHECK(line.find("idleJumps 1") != std::string::npos);
     CHECK(line.find("p50/p95/max 50/50/900 ms (mounted)") != std::string::npos);
     CHECK(line.find("resume gap p50/p95/max 2010/2010/5000 ms") != std::string::npos);
+    CHECK(line.find("| air turns 1 (steps 2, unfinished 0, cut 1, landed off 0)") != std::string::npos);
+    // not cut short by the buffer, even with every number at its longest
+    Stats big;
+    for (auto* n : {&big.burstsFoot, &big.burstsMounted, &big.jumps, &big.cornerSkips, &big.idleJumps, &big.resumesFailed, &big.repaths, &big.repathsAfter, &big.turns,
+             &big.turnSteps, &big.turnsUnfinished, &big.turnsCut, &big.turnsOff})
+        n->store(4000000000u);
+    for (auto& n : big.stops)
+        n.store(4000000000u);
+    CHECK(TakeLine(big).back() == ')');
     // taken: the next line is all zeros
     std::string const empty = TakeLine(s);
     CHECK(empty.find("bursts 0 (foot 0, mounted 0) jumps 0") != std::string::npos);
@@ -241,6 +421,8 @@ int main()
     TestClock();
     TestConfig();
     TestTurnWait();
+    TestSpin();
+    TestLandingAndRepaths();
     TestHistAndLine();
     std::printf("test_travel_jump_policy: %d checks passed\n", checks);
     return 0;

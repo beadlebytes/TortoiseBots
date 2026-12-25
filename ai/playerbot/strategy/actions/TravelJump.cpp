@@ -14,8 +14,7 @@ namespace TJ = ai::TravelJumpPolicy;
 
 namespace
 {
-    // Fall acceleration the jump code uses (JumpAction::CalculateJumpParameters).
-    constexpr float kGravity = 19.29f;
+    constexpr float kGravity = TJ::kGravityYd;
 
     TJ::BurstState& State(PlayerbotAI* ai)
     {
@@ -78,10 +77,78 @@ namespace
         return bot->GetSpeed(MOVE_RUN) * 2.0f * sPlayerbotAIConfig.jumpVSpeed / kGravity;
     }
 
-    // One straight-ahead check and jump. True when the bot jumped.
+    // TravelJumpTurnShare: the jump that just started gets one full turn in the air.
+    // from and homeO are the bot's own at take-off (DoJump has moved it since).
+    void MaybeStartSpin(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, TJ::Point const& from, float homeO, uint32 now)
+    {
+        s.spin.on = false;
+        uint32 const share = TJ::Cfg().turnSharePer10k.load(std::memory_order_relaxed);
+        if (!share || urand(0, 9999) >= share)
+            return;
+        WorldPosition const land = ai->GetJumpDestination();
+        MovementInfo::JumpInfo const& jump = bot->m_movementInfo.jump;
+        s.spin.homeO = homeO;
+        s.spin.dir = urand(0, 1) ? 1.0f : -1.0f;
+        s.spin.from = from;
+        s.spin.land = TJ::Point{land.getX(), land.getY(), land.getZ()};
+        s.spin.cosA = jump.cosAngle;
+        s.spin.sinA = jump.sinAngle;
+        s.spin.hSpeed = jump.xyspeed;
+        s.spin.vSpeed = -jump.zspeed;
+        if (TJ::StartSpin(s.spin, now))
+            TJ::Count(TJ::Counters().turns);
+    }
+
+    // One step of the turn: a facing update with the place on the arc, as a player's
+    // client sends it. Queued like the jump and the landing, so the order holds.
+    void SpinStep(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, uint32 now)
+    {
+        if (!s.spin.on)
+            return;
+        WorldPosition const land = ai->GetJumpDestination();
+        if (land.getX() != s.spin.land.x || land.getY() != s.spin.land.y || !bot->m_movementInfo.HasMovementFlag(MOVEFLAG_JUMPING))
+        {
+            // Another jump took over (knockback).
+            TJ::Count(TJ::Counters().turnsCut);
+            s.spin.on = false;
+            bot->SetOrientation(s.spin.homeO);
+            return;
+        }
+        if (!TJ::SpinDue(s.spin, now))
+            return;
+        uint32 const elapsed = now - s.spin.takeoffMs;
+        TJ::Point const p = TJ::SpinPlace(s.spin, elapsed);
+        MovementInfo info = bot->m_movementInfo;
+        info.ChangePosition(p.x, p.y, p.z, TJ::SpinFacing(s.spin, elapsed));
+        info.UpdateTime(now);
+        info.fallTime = elapsed;
+        WorldPacket turn(MSG_MOVE_SET_FACING);
+        turn << info;
+        ai->QueuePacket(turn);
+        TJ::SpinStepped(s.spin, now);
+        TJ::Count(TJ::Counters().turnSteps);
+    }
+
+    // The jump landed: was the turn whole, and is the bot where and how it should be?
+    void JudgeSpin(Player* bot, TJ::BurstState& s)
+    {
+        if (!s.spin.on)
+            return;
+        s.spin.on = false;
+        if (!s.spin.done)
+            TJ::Count(TJ::Counters().turnsUnfinished);
+        float const dx = bot->GetPositionX() - s.spin.land.x, dy = bot->GetPositionY() - s.spin.land.y;
+        if (dx * dx + dy * dy > 1.0f || std::cos(bot->GetOrientation() - s.spin.homeO) < 0.99f)
+            TJ::Count(TJ::Counters().turnsOff);
+    }
+
+    // One straight-ahead check and jump. True when the bot jumped; else the next try
+    // is one gap away, whatever the reason.
     bool TryJump(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, uint32 now)
     {
         TJ::Config& c = TJ::Cfg();
+        s.nextJumpAtMs = now + TJ::Pick(c.gapMinMs.load(std::memory_order_relaxed),
+            c.gapMaxMs.load(std::memory_order_relaxed), urand(0, 0x7fffffff));
         std::vector<TJ::Point> pts = LiveRoute(bot);
         if (pts.empty() && s.pathSaved)
             pts = s.points;
@@ -103,8 +170,6 @@ namespace
         if (!straight)
         {
             TJ::Count(TJ::Counters().cornerSkips);
-            s.nextJumpAtMs = now + TJ::Pick(c.gapMinMs.load(std::memory_order_relaxed),
-                c.gapMaxMs.load(std::memory_order_relaxed), urand(0, 0x7fffffff));
             return false;
         }
 
@@ -113,17 +178,16 @@ namespace
             return false;
         // DoJump stops the bot (clears the spline), so the route is kept first.
         uint32 const mapId = bot->GetMapId();
+        TJ::Point const from{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()};
+        float const homeO = bot->GetOrientation();
         Event e("travel jump", "travel");
         if (!jump->Execute(e))
-        {
-            s.nextJumpAtMs = now + TJ::Pick(c.gapMinMs.load(std::memory_order_relaxed),
-                c.gapMaxMs.load(std::memory_order_relaxed), urand(0, 0x7fffffff));
             return false;
-        }
         s.pathSaved = true;
         s.mapId = mapId;
         s.points.swap(pts);
         s.landAtMs = 0; // the next update hands over the new jump's landing time
+        MaybeStartSpin(ai, bot, s, from, homeO, now);
         ++s.jumps;
         TJ::Count(TJ::Counters().jumps);
         return true;
@@ -214,15 +278,29 @@ namespace
             // airborne: the landing step lands it, at this time (0 when this same
             // update made the jump)
             s.landAtMs = landAtMs;
+            SpinStep(ai, bot, s, now);
             return true;
         }
         s.landAtMs = 0;
+        if (landedNow)
+            JudgeSpin(bot, s);
+        else if (s.spin.on)
+        {
+            // the jump ended without its landing step (teleport)
+            TJ::Count(TJ::Counters().turnsCut);
+            s.spin.on = false;
+        }
 
         if (landedNow)
         {
-            if (bot->IsInCombat())
+            s.mounted = bot->IsMounted(); // it can have mounted up or been thrown off
+            int const stop = TJ::LandingStop(Facts(ai, bot));
+            if (stop >= 0)
             {
-                TJ::Count(TJ::Counters().stops[TJ::StopCombat]);
+                TJ::Count(TJ::Counters().stops[stop]);
+                // The player left: no more jumps, but the trip goes on along the same path.
+                if (stop == TJ::StopNoPlayer && !Resume(bot, s))
+                    TJ::Count(TJ::Counters().resumesFailed);
                 TJ::EndBurst(s, now);
                 return false;
             }
@@ -235,6 +313,8 @@ namespace
             }
             if (Resume(bot, s))
                 TJ::Counters().resumeGap.Add(now - landAtMs);
+            else
+                TJ::Count(TJ::Counters().resumesFailed);
             if (!timeLeft)
             {
                 TJ::EndBurst(s, now);
@@ -278,6 +358,20 @@ int32 ai::TravelJumpDrive(PlayerbotAI* ai, bool landedNow, uint32 landAtMs)
     return static_cast<int32>(std::max<uint32>(TJ::Until(now, s.burstEndMs), 100u));
 }
 
+void ai::TravelJumpBeforeLanding(PlayerbotAI* ai)
+{
+    if (!TJ::Cfg().on.load(std::memory_order_relaxed))
+        return;
+    Player* bot = ai->GetBot();
+    if (!bot)
+        return;
+    TJ::Spin const& spin = State(ai).spin;
+    if (!spin.on)
+        return;
+    bot->SetOrientation(spin.homeO);
+    bot->m_movementInfo.fallTime = 0; // as after a jump without a turn
+}
+
 uint32 ai::TravelJumpTurnWaitMs(PlayerbotAI* ai, uint32 delayMs)
 {
     TJ::Config& c = TJ::Cfg();
@@ -292,8 +386,8 @@ uint32 ai::TravelJumpTurnWaitMs(PlayerbotAI* ai, uint32 delayMs)
 void ai::TravelJumpReloadConfig()
 {
     static char const* const kSuffixes[] = {"", "MountedChain", "JumpyShare", "BurstEveryMinSec", "BurstEveryMaxSec",
-        "BurstMinMs", "BurstMaxMs", "GapMinMs", "GapMaxMs"};
-    static char const* const kDefaults[] = {"0", "0", "0.25", "60", "120", "3000", "5000", "100", "500"};
+        "BurstMinMs", "BurstMaxMs", "GapMinMs", "GapMaxMs", "TurnShare"};
+    static char const* const kDefaults[] = {"0", "0", "0.25", "60", "120", "3000", "5000", "100", "500", "0"};
     auto const entries = sPlayerbotAIConfig.FindConfigEntries("TravelJump");
     for (size_t i = 0; i < sizeof(kSuffixes) / sizeof(kSuffixes[0]); ++i)
     {
@@ -314,9 +408,7 @@ void TravelJumpNoteRepath(PlayerbotAI* ai)
 {
     if (!ai || !TJ::Cfg().on.load(std::memory_order_relaxed))
         return;
-    TJ::BurstState& s = State(ai);
-    if (s.recentUntilMs && !TJ::Reached(WorldTimer::getMSTime(), s.recentUntilMs))
-        TJ::Count(TJ::Counters().repaths);
+    TJ::NoteRepath(TJ::Counters(), State(ai), WorldTimer::getMSTime());
 }
 
 void TravelJumpNoteIdleJump()

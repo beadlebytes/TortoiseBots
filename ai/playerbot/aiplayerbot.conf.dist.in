@@ -4958,6 +4958,10 @@ AiPlayerbot.JumpInBg = 0
 # Run gap between jumps in a burst (ms)
 #AiPlayerbot.TravelJumpGapMinMs = 100
 #AiPlayerbot.TravelJumpGapMaxMs = 500
+# Share of the jumps (0-1) with one full turn in the air, left or right, as a player
+# spins the camera. The jump and its landing stay the same. While it turns the bot
+# takes a short turn every 100 ms. 0 = off. Minute line: "... | air turns ...".
+#AiPlayerbot.TravelJumpTurnShare = 0
 # Hold the ready-check confirm until buffs settle (grace) or a 30 s cap fires,
 # instead of answering ready and buffing through the pull. Off by default;
 # the readiness text report is immediate either way.
