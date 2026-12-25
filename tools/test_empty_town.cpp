@@ -297,7 +297,7 @@ int main()
                 side);
         };
         E::Via const open = Ask(p.Look(conf), p);
-        CHECKR(open == E::Via::Near && Ask(look(F::Side::Horde), p) == open && Ask(look(F::Side::Alliance), p) == open);
+        CHECKR(open == E::Via::Nearer && Ask(look(F::Side::Horde), p) == open && Ask(look(F::Side::Alliance), p) == open);
         p.nodes[1].closedH = true;
         CHECKR(Ask(look(F::Side::Horde), p) == E::Via::None && Ask(look(F::Side::Alliance), p) == open);
     }
