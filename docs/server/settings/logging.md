@@ -602,6 +602,7 @@ These numbers are read again about every 10 seconds. Each has a line of its own,
 - `TortoiseBots: run switch AiPlayerbot.LivingMovesPerSecond: 1.00 (bots a second the director may send or wake, for all players together)`
 - `TortoiseBots: run switch AiPlayerbot.LivingFarWakesPerTick: 1 (parked bots woken in one tick at most)`
 - `TortoiseBots: run switch AiPlayerbot.LivingNearStaySpotBots/MinSec/MaxSec: 3 bots at one city spot at most, 120-240 s at each`, and `; LivingNearStay is 0, so it does nothing` when that is off.
+- `TortoiseBots: run switch AiPlayerbot.LivingVisit*Sec/LivingSpotHold/LivingObjectStandYd: auction=0-0 bank=0-0 mail=0-0 vendor=0-0 trainer=0-0 inn=0-0 other=0-0 hold=0 holdMaxSec=180 objectStandYd=0.0 (seconds at a town place, 0-0: as before; even character ids only)`: at the start and on every change of one of them. `other` is `LivingVisitMinSec`/`MaxSec`.
 - `TortoiseBots: run switch AiPlayerbot.LivingAirArrive: 0 pct=25 startYd=1500 gapSec=60 hubYd=300 hubs=all`: the first number is the switch, then `LivingAirPct`, `StartYd`, `GapSec`, `HubYd` and `Hubs`. `hubs=none (no number in the list)` means text without a taxi node number, so no flight master is used.
 
 `TortoiseBots: near stay settings read again slowly us=<n>` is one of those reads, of these and the other near stay settings together, that took more than 5 ms (`us` is microseconds, all in one tick). No line: every read was quicker. The first read after a start counts too.
@@ -657,6 +658,35 @@ When it ends: `TortoiseBots: near stay end bot=<name> level=<n> zone=<id> end=<w
 Work is looting, money, XP, gathering, selling, buying, repairing, mail, auctions, a quest taken, moved on or handed in, a trainer, crafting, new gear and nearby errands. It counts with or without `bot_events.csv` in `AiPlayerbot.AllowedLogFiles`. During a stay the bot does not leave the zone for want of goals, because it outgrew it or because it has no business in a city. The two minutes without a goal start over when the stay ends. It also does not join a battleground of bots only, does not queue for one by itself, and is not lifted to an auctioneer.
 
 In a capital, a bot on a stay that finds no goal walks to a service NPC or a mailbox within `LivingNearStayYd` of the centre (auctioneer, banker, innkeeper, trainer, quest giver; none that walks a route or belongs to an event). It stands there for `LivingNearStaySpotMinSec` to `LivingNearStaySpotMaxSec` (2 to 4 minutes by default) and takes another. At most `LivingNearStaySpotBots` (3 by default) bots on a stay share a spot. A goal always comes first, and it does not fish there. The list is made once, when the first stay begins: `TortoiseBots: near stay lists <n> service spots, <n> ms`. In `bot_events.csv`, `NearStaySpot` (`<kind>:<entry>`, yards to walk) is a bot setting out and `NearStaySpotFailed` one that did not get there: `nopoint` (nowhere to stand around it; `snap`, `water`, `dist`, `sight` and `guards` count the 8 points tried by the first check that refused each: no floor near it, in water, not 3 to 8 yards from the NPC, no clear view, hostile guards), `nopath` (no full path on foot; with the height of the bot, straight yards to the place to stand, points in the path, and yards from the end of the path to that place), `noleg` (only with `LivingNearStayStranded = 1`: there is a full path, but the first leg of it was refused; the same numbers) or `stuck` (it got no nearer). After `nopoint` or `stuck` it does not try that spot again on this stay, after `nopath` or `noleg` only the second time; the first time it takes a short walk and tries again from there. `NearStayStepIn` (`LivingNearStayKeepBusy = 2`) is a bot that stood without a goal and was sent to a spot: `spot` with `<kind>:<entry>`, `wander` for a short walk because no spot worked, or `none` when that failed too, both with `-`.
+
+Town visits. `TownVisit` in `bot_events.csv` is one stop of a bot at a place in town, written when it is over, also with `LivingVisit*Sec`, `LivingSpotHold` and `LivingObjectStandYd` all at 0. Only bots without a group that are on a near stay or in the near band of a player get one (a test anchor counts as a player). Even character ids use the settings and odd ids do not, so the two halves can be compared. The fields:
+
+| Field | Meaning |
+|---|---|
+| `<kind>:<entry>` | `auction`, `bank`, `mail`, `vendor` (also repair), `trainer`, `inn` or `other` with the entry of the NPC or object. For a city spot the kind is that of `NearStaySpot` (`mailbox`, `auctioneer`, `banker`...) |
+| seconds | from its first pause there to the end; for a city spot from its arrival. -1: it never arrived |
+| end | why it is over, see the next table |
+| `yd=` | its distance from the middle of the place, in yards, when the visit began; -1.0 if it never arrived |
+| `aim=` | how far from the middle it meant to stand, `LivingObjectStandYd` included; -1.0 for an NPC, a city spot, or when the walk was not seen |
+| `way=` | how that point was picked: `close` (it was within 5 yards already), `side` (the side it came from), `circle` (a place on a circle around it), `-` with `aim=-1.0` |
+| `stay=` | 1 on a near stay |
+| `spot=` | 1 for a city spot |
+| `pauseSec=` | the longer pause drawn from `LivingVisit*Sec`; 0 if it got none |
+| `standSec=` | the time `LivingSpotHold` drew for this spot; 0 if none |
+| `walkSec=` | seconds from the pick of the city spot to its arrival, or to the end when it never arrived; -1 if it is not a city spot |
+
+| End | Meaning |
+|---|---|
+| `trip` | a new goal or another place won |
+| `done` | it was finished there; for a city spot, it stood there and took the next one |
+| `noway` | no path to the city spot, or stuck on the way |
+| `stay` | its near stay ended |
+| `dead`, `fight`, `group`, `order` | it died, was hurt or fought, joined a group, or got an order. This ends a longer pause at once; the bot acts on its next turn. After a fight the near stay goes on and may pick the next spot |
+| `away` | it was found more than 10 yards from where it should be, or out of the world, with none of the others seen. Checked every 10 seconds, so its seconds can be up to 10 too many |
+
+A bot whose character is no longer loaded when that is found gets no row. A visit is not `done` because its pause ran out: it lasts until the bot goes on.
+
+- `TortoiseBots: TOWNSTAND city=<name> half=<even|odd> bots=<n> place=<n> elsewhere=<n> moving=<n> standPct=<n> outdoors foot/ride/footToSpot lvl1-17=<n>/<n>/<n> lvl18-39=<n>/<n>/<n> lvl40+=<n>/<n>/<n>`: once a minute for each capital and half with a bot to count, also with everything at 0. The numbers are sums of a look every 10 seconds, so a bot that is there the whole minute counts 6 times. `bots` are those in the near band of a player, alive, not in a fight and without a group. `place` stood still on a visit or at a city spot, `elsewhere` stood still somewhere else, `moving` walked or rode; `standPct` is the share that stood still. The three groups by level count only the moving ones outdoors: on foot, mounted, and how many of those on foot were on the way to a city spot. No line for a half means no such bot.
 
 The reasons in `quiet`. The director looks every 5 seconds once the bot has been idle for 20; the bot's own turn adds what stopped it there. One step can count two, such as `outside` and then `nowalk`.
 

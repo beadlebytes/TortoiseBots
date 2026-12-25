@@ -10,6 +10,7 @@
 #include "playerbot/strategy/values/FishValues.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
+#include "runtime/TownVisit.h"
 
 using namespace ai;
 
@@ -154,6 +155,7 @@ bool MoveToRpgTargetAction::Execute(Event& event)
 
     float angle;
     float distance = 1.0f;
+    char const* way = guidP.sqDistance2d(bot) < INTERACTION_DISTANCE * INTERACTION_DISTANCE ? "close" : "side";
 
     if (bot->IsWithinLOS(x, y, z, true))
     {
@@ -172,10 +174,28 @@ bool MoveToRpgTargetAction::Execute(Event& event)
             distance = frand(0, 0.5);
     }
     else
+    {
         angle = 2 * M_PI * urand(0, 100) / 100.0; //A circle around the target.
+        way = "circle";
+    }
 
-    x += cos(angle) * INTERACTION_DISTANCE * distance;
-    y += sin(angle) * INTERACTION_DISTANCE * distance;
+    float dx = cos(angle) * INTERACTION_DISTANCE * distance;
+    float dy = sin(angle) * INTERACTION_DISTANCE * distance;
+    if (guidP.IsGameObject())
+    {
+        // Not inside the mailbox (AiPlayerbot.LivingObjectStandYd, even ids), and where it aimed goes on the visit's line.
+        namespace TV = TortoiseBots::TownVisit;
+        TV::Service& visits = TV::Service::Instance();
+        if (TV::TestHalf(bot->GetGUIDLow()))
+            TV::StandOff(visits.GetRules().objectStandYd, angle, dx, dy);
+        TV::Aim aim;
+        aim.target = guidP.GetRawValue();
+        aim.yd = std::sqrt(dx * dx + dy * dy);
+        aim.way = way;
+        visits.SetAim(bot->GetGUIDLow(), aim);
+    }
+    x += dx;
+    y += dy;
 
     WorldPosition movePos(mapId, x, y, z);
 

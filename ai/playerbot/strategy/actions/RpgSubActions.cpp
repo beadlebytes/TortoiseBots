@@ -14,6 +14,9 @@
 #include "playerbot/TravelMgr.h"
 #include "playerbot/RandomBotFacade.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
+#include "runtime/NearStay.h"
+#include "runtime/TownVisitLog.h"
+#include <cstring>
 
 
 using namespace ai;
@@ -96,6 +99,51 @@ void RpgHelper::resetFacing(GuidPosition guidPosition)
     }
 }
 
+// Town visits (runtime/TownVisitPolicy.h): the first pause at a new target can be longer, and starts the visit's line.
+static uint32 TownVisitPause(PlayerbotAI* ai, Player* bot, GuidPosition target, uint32 today, bool poolSolo)
+{
+    namespace TV = TortoiseBots::TownVisit;
+    if (!target || !poolSolo)
+        return today;
+    uint32 const guid = bot->GetGUIDLow();
+    char const* const band = ai->CadenceBandName();
+    TV::Who who;
+    who.testHalf = TV::TestHalf(guid);
+    who.alone = true;
+    who.nearStay = TortoiseBots::NearStay::Service::Instance().Has(guid);
+    who.nearBand = band && !std::strcmp(band, "near");
+    TV::Service& visits = TV::Service::Instance();
+    if ((!who.nearStay && !who.nearBand) || visits.IsAt(guid, target.GetRawValue()))
+        return today;
+    TV::Offers offers;
+    if (target.IsGameObject())
+        offers.mailbox = target.isGoType(GAMEOBJECT_TYPE_MAILBOX);
+    else
+    {
+        offers.auctioneer = target.HasNpcFlag(UNIT_NPC_FLAG_AUCTIONEER);
+        offers.banker = target.HasNpcFlag(UNIT_NPC_FLAG_BANKER);
+        offers.innkeeper = target.HasNpcFlag(UNIT_NPC_FLAG_INNKEEPER);
+        offers.trainer = target.HasNpcFlag(UNIT_NPC_FLAG_TRAINER);
+        offers.vendor = target.HasNpcFlag(UNIT_NPC_FLAG_VENDOR);
+        offers.repair = target.HasNpcFlag(UNIT_NPC_FLAG_REPAIR);
+    }
+    TV::Visit visit;
+    visit.target = target.GetRawValue();
+    visit.place = TV::PlaceOf(offers);
+    visit.what = std::string(TV::PlaceName(visit.place)) + ":" + std::to_string(target.GetEntry());
+    visit.map = target.getMapId();
+    visit.x = target.getX();
+    visit.y = target.getY();
+    visit.yd = std::sqrt(target.sqDistance2d(bot));
+    visit.nearStay = who.nearStay;
+    uint32 const nowMs = WorldTimer::getMSTime();
+    uint32 const pause = TV::PauseMs(visits.GetRules(), who, visit.place, true, today, rand_norm_f());
+    visit.startMs = nowMs ? nowMs : 1;
+    visit.longMs = pause > today ? pause : 0;
+    TV::LogEnd(ai, visits.Open(guid, std::move(visit)), TV::End::Trip, nowMs);
+    return pause;
+}
+
 void RpgHelper::setDelay(bool waitForGroup)
 {
     // A pool bot (no master, no group) that still holds an active travel target is
@@ -112,16 +160,16 @@ void RpgHelper::setDelay(bool waitForGroup)
     bool const poolSolo = !ai->HasRealPlayerMaster() && !bot->GetGroup() && sRandomBotFacade.IsFreeBot(bot);
     if (poolSolo && !NearbyServiceTarget(ai))
     {
-        ai->SetActionDuration(sPlayerbotAIConfig.rpgDelay / 5);
+        ai->SetActionDuration(TownVisitPause(ai, bot, guidP(), sPlayerbotAIConfig.rpgDelay / 5, poolSolo));
         return;
     }
 
     bool const hasPendingTravel = AI_VALUE(TravelTarget*, "travel target")->IsActive();
+    uint32 today = sPlayerbotAIConfig.rpgDelay / 5;
 
     if ((!ai->HasRealPlayerMaster() && !bot->GetGroup() && !hasPendingTravel) || (bot->GetGroup() && bot->GetGroup()->IsLeader(bot->getObjectGuid()) && waitForGroup))
-        ai->SetActionDuration(sPlayerbotAIConfig.rpgDelay);
-    else
-        ai->SetActionDuration(sPlayerbotAIConfig.rpgDelay / 5);
+        today = sPlayerbotAIConfig.rpgDelay;
+    ai->SetActionDuration(TownVisitPause(ai, bot, guidP(), today, poolSolo));
 }
 
 bool RpgEmoteAction::Execute(Event& event)
@@ -167,6 +215,8 @@ bool RpgCancelAction::Execute(Event& event)
     if (!urand(0,3) || AI_VALUE(GuidPosition, "rpg target").GetEntry() != AI_VALUE(TravelTarget*, "travel target")->GetEntry() || AI_VALUE(TravelTarget*, "travel target")->GetStatus() != TravelStatus::TRAVEL_STATUS_WORK) //1 out of 4 to ignore current travel target after cancel.
         AI_VALUE(std::set<ObjectGuid>&, "ignore rpg target").insert(AI_VALUE(GuidPosition, "rpg target"));
 
+    TortoiseBots::TownVisit::LogEnd(ai, TortoiseBots::TownVisit::Service::Instance().Close(bot->GetGUIDLow()),
+        TortoiseBots::TownVisit::End::Done, WorldTimer::getMSTime());
     RESET_AI_VALUE(GuidPosition, "rpg target"); rpg->AfterExecute(false, false, ""); DoDelay();
 
     return true;

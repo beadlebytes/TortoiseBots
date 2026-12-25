@@ -44,6 +44,7 @@
 #include "runtime/TestAnchor.h"
 #include "runtime/RunReleaseHold.h"
 #include "runtime/NearStay.h"
+#include "runtime/TownVisitLog.h"
 #include "playerbot/strategy/actions/ChooseTravelTargetAction.h" // NearStayStepIn
 #include "../../runtime/WhyTrace.h"
 #include "../../runtime/BotActivityLease.h"
@@ -1363,6 +1364,27 @@ void PlayerbotAI::CadenceEvents(bool isCasting)
     m_cadHealth = health;
     m_cadAttackers = attackers;
     m_cadTarget = target;
+
+    // A visit to a town place ends here at once, tiers on or off (runtime/TownVisitPolicy.h).
+    namespace TV = TortoiseBots::TownVisit;
+    uint32 const guidLow = bot->GetGUIDLow();
+    if (!isCasting && TV::Service::Instance().MayHave(guidLow))
+    {
+        TV::Now now;
+        now.dead = !bot->IsAlive();
+        now.hurt = wake == C::WakeDamage || wake == C::WakeAggro;
+        now.fighting = bot->IsInCombat();
+        now.grouped = bot->GetGroup() != nullptr;
+        now.ordered = wake == C::WakeCommand;
+        TV::End const end = TV::Interrupt(now);
+        if (end != TV::End::None)
+        {
+            bool const cutPause = TV::Service::Instance().LongPauseRuns(guidLow, nowMs);
+            TV::EndAll(this, guidLow, end, nowMs);
+            if (cutPause)
+                ResetAIInternalUpdateDelay();
+        }
+    }
 
     if (wake < 0 || aiInternalUpdateDelay == 0 || isCasting)
         return;

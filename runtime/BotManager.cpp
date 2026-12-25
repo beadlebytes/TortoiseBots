@@ -122,6 +122,7 @@
 #include "ArrivalSpots.h"
 #include "EmptyTown.h"
 #include "NearStay.h"
+#include "TownVisitLog.h"
 #include "JumpFloor.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
@@ -1270,6 +1271,141 @@ bool IsCapitalZone(uint32_t zone)
     return entry && (entry->Flags & AREA_FLAG_CAPITAL);
 }
 
+// Town visits (runtime/TownVisitPolicy.h): how long a bot near a player stays at a town place, and where it stands at a
+// mailbox. Even character ids get the settings, odd ones never. Read with the near stay's settings, about every 10 s.
+void ReadTownVisitRules()
+{
+    static char const* const keys[TownVisit::kPlaces][2] = { // in the order of TownVisit::Place
+            {"AiPlayerbot.LivingVisitAuctionMinSec", "AiPlayerbot.LivingVisitAuctionMaxSec"}, // auction
+            {"AiPlayerbot.LivingVisitBankMinSec", "AiPlayerbot.LivingVisitBankMaxSec"}, // bank
+            {"AiPlayerbot.LivingVisitMailMinSec", "AiPlayerbot.LivingVisitMailMaxSec"}, // mail
+            {"AiPlayerbot.LivingVisitVendorMinSec", "AiPlayerbot.LivingVisitVendorMaxSec"}, // vendor
+            {"AiPlayerbot.LivingVisitTrainerMinSec", "AiPlayerbot.LivingVisitTrainerMaxSec"}, // trainer
+            {"AiPlayerbot.LivingVisitInnMinSec", "AiPlayerbot.LivingVisitInnMaxSec"}, // inn
+            {"AiPlayerbot.LivingVisitMinSec", "AiPlayerbot.LivingVisitMaxSec"}, // other
+    };
+    size_t const prefix = std::strlen("AiPlayerbot.");
+    auto const seconds = [&](char const* key, char const* fallback, int low, int high)
+    {
+        return std::clamp(std::atoi(ReadLivingSetting(key + prefix, key, fallback).c_str()), low, high);
+    };
+    TownVisit::Rules rules;
+    std::string said;
+    for (size_t i = 0; i < TownVisit::kPlaces; ++i)
+    {
+        int const low = seconds(keys[i][0], "0", 0, 600);
+        int const high = std::max(low, seconds(keys[i][1], "0", 0, 600));
+        rules.stay[i] = TownVisit::ReadRange(low, high);
+        said += std::string(TownVisit::PlaceName(static_cast<TownVisit::Place>(i))) + "=" + std::to_string(low) + "-" +
+            std::to_string(high) + " ";
+    }
+    rules.hold = seconds("AiPlayerbot.LivingSpotHold", "0", 0, 1) == 1;
+    int const holdMax = seconds("AiPlayerbot.LivingSpotHoldMaxSec", "180", 10, 900);
+    rules.holdMaxMs = static_cast<uint32_t>(holdMax) * 1000;
+    rules.objectStandYd = std::clamp(static_cast<float>(std::atof(ReadLivingSetting("LivingObjectStandYd",
+        "AiPlayerbot.LivingObjectStandYd", "0").c_str())), 0.0f, TownVisit::kMaxStandYd);
+    char tail[96];
+    std::snprintf(tail, sizeof(tail), "hold=%d holdMaxSec=%d objectStandYd=%.1f", int(rules.hold), holdMax, rules.objectStandYd);
+    said += tail;
+    static std::string s_said; // T4: world-thread
+    if (said == s_said)
+        return;
+    s_said = said;
+    TownVisit::Service::Instance().SetRules(rules);
+    TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingVisit*Sec/LivingSpotHold/LivingObjectStandYd: %s (seconds at a town "
+        "place, 0-0: as before; even character ids only)", said.c_str());
+}
+
+// TOWNSTAND: every 10 s what the bots near a player do in each capital, a line a minute for each city and half. The same
+// look closes the visits a bot left without a word (parked, logged off, walked away). World thread, the pool pass.
+class TownStand
+{
+public:
+    void Begin(uint32_t nowMs)
+    {
+        m_due = !m_sampleMs || WorldTimer::getMSTimeDiff(m_sampleMs, nowMs) >= 10000;
+        if (!m_due)
+            return;
+        m_sampleMs = nowMs ? nowMs : 1;
+        m_nowMs = nowMs;
+        m_open = TownVisit::Service::Instance().Snapshot();
+        m_seen.clear();
+    }
+    void See(::Player* bot, PlayerbotAI* ai, bool nearPlayer)
+    {
+        if (!m_due || !bot || !bot->IsInWorld())
+            return;
+        namespace TV = TownVisit;
+        uint32_t const guidLow = bot->GetGUIDLow();
+        m_seen.insert(guidLow);
+        TV::Service& visits = TV::Service::Instance();
+        auto const visit = m_open.visits.find(guidLow);
+        bool atVisit = visit != m_open.visits.end();
+        if (atVisit && Left(bot, visit->second))
+        {
+            atVisit = false;
+            if (visits.IsAt(guidLow, visit->second.target))
+                TV::LogEnd(ai, visits.Close(guidLow), TV::End::Away, m_nowMs);
+        }
+        auto const spot = m_open.spots.find(guidLow);
+        bool const hasSpot = spot != m_open.spots.end();
+        bool atSpot = hasSpot && spot->second.startMs;
+        if (atSpot && Left(bot, spot->second))
+        {
+            atSpot = false;
+            TV::LogEnd(ai, visits.CloseSpot(guidLow), TV::End::Away, m_nowMs);
+        }
+        if (!nearPlayer || !bot->IsAlive() || bot->IsInCombat() || bot->GetGroup() || !IsCapitalZone(bot->GetCachedZoneId()))
+            return;
+        TV::Seen seen;
+        seen.level = bot->GetLevel();
+        seen.moving = bot->IsMoving();
+        seen.atPlace = atVisit || atSpot;
+        if (seen.moving)
+        {
+            seen.outdoors = bot->GetTerrain()->IsOutdoors(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+            seen.mounted = bot->IsMounted();
+            seen.toSpot = hasSpot && !spot->second.startMs;
+        }
+        m_stands[{bot->GetCachedZoneId(), TV::TestHalf(guidLow)}].Add(seen);
+    }
+    // aiOf(guidLow): the AI of a bot the pass skipped, or null.
+    template <typename AiOf>
+    void End(AiOf const& aiOf)
+    {
+        if (!m_due)
+            return;
+        for (auto const* open : {&m_open.visits, &m_open.spots})
+            for (auto const& entry : *open)
+                if (!m_seen.count(entry.first))
+                    TownVisit::EndAll(aiOf(entry.first), entry.first, TownVisit::End::Away, m_nowMs);
+        m_open = {};
+        if (m_lineMs && WorldTimer::getMSTimeDiff(m_lineMs, m_nowMs) < 60000)
+            return;
+        if (m_lineMs)
+            for (auto const& stand : m_stands)
+                TB_LOG_BASIC("TortoiseBots: TOWNSTAND city=%s half=%s %s", CensusZoneName(stand.first.first).c_str(),
+                    stand.first.second ? "even" : "odd", stand.second.Text().c_str());
+        m_stands.clear();
+        m_lineMs = m_nowMs ? m_nowMs : 1;
+        if (++m_lines % 10 == 0)
+            TownVisit::Service::Instance().DropAims();
+    }
+
+private:
+    static bool Left(::Player* bot, TownVisit::Visit const& visit)
+    {
+        return bot->GetMapId() != visit.map ||
+            bot->GetDistance2d(visit.x, visit.y) > 10.0f + std::max(0.0f, visit.yd);
+    }
+    bool m_due = false;
+    uint32_t m_nowMs = 0, m_sampleMs = 0, m_lineMs = 0, m_lines = 0;
+    TownVisit::Service::All m_open;
+    std::unordered_set<uint32_t> m_seen;
+    std::map<std::pair<uint32_t, bool>, TownVisit::Stand> m_stands;
+};
+TownStand s_townStand; // T4: world-thread
+
 struct NearStayConf
 {
     bool on = false;
@@ -1437,6 +1573,8 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
         s_spotBotsAsked = spotBots;
         s_spotMinAsked = spotMin;
         s_spotMaxAsked = spotMax;
+
+        ReadTownVisitRules();
 
         static std::string s_cityCrowdSaid; // T4: world-thread
         s_nearStay.cityCrowd = TortoiseBots::Director::ReadCityCrowd(
@@ -6772,6 +6910,7 @@ void EndNearStay(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai, NearStay::End
     detail.citySec = mark.citySec;
     TB_LOG_BASIC("TortoiseBots: %s", NearStay::EndLine(mark.name.c_str(), bot ? bot->GetLevel() : 0,
         bot ? bot->GetCachedZoneId() : 0, why, detail).c_str());
+    TownVisit::LogEnd(ai, TownVisit::Service::Instance().CloseSpot(guidLow), TownVisit::End::Stay, nowMs);
     if (!ai)
         return;
     ai::AiObjectContext* const context = ai->GetAiObjectContext();
@@ -6912,13 +7051,20 @@ void BotManager::NearStayTick(uint32_t nowMs)
             if (mark.spot.id && !mark.atSpot && facts.sameMap && bot->IsAlive() && !bot->IsInCombat() && !bot->IsMoving() &&
                 bot->GetDistance3dToCenter(mark.standX, mark.standY, mark.standZ) <= NearStay::kSpotNearYd &&
                 stays.AtSpot(guidLow, mark.spot.id))
+            {
                 sServerFacade.SetFacingTo(bot, bot->GetAngle(mark.spot.x, mark.spot.y));
+                TownVisit::Service::Instance().Arrive(guidLow, mark.spot.id, nowMs, bot->GetDistance2d(mark.spot.x, mark.spot.y));
+            }
             if (mark.outside != NearStay::OutsideAct::None && mark.citySec < 0 && ai->IsInCapitalCity())
                 stays.InCity(guidLow, nowMs);
             // Getting nearer to a goal or a city spot, at one, dead, fighting or at the auctioneer is not idle.
             bool const onSpot = NearStay::OnSpot(mark.spot.id, mark.spotUntilMs, nowMs);
             NearStay::GoalSeen const goal = NearStaySeen(bot, DirectorTravelTarget(ai));
-            bool const busy = bot->IsAlive() && stays.LookAtGoal(guidLow, onSpot ? NearStaySeenSpot(bot, mark) : goal, nowMs);
+            bool const nearer = bot->IsAlive() && stays.LookAtGoal(guidLow, onSpot ? NearStaySeenSpot(bot, mark) : goal, nowMs);
+            // So is one held at its city spot, or in a long first pause at a town place (runtime/TownVisitPolicy.h).
+            TownVisit::Service const& visits = TownVisit::Service::Instance();
+            bool const busy = nearer ||
+                (bot->IsAlive() && (visits.Holding(guidLow, nowMs) || visits.LongPauseRuns(guidLow, nowMs)));
             if (busy || !bot->IsAlive() || bot->IsInCombat() || bound.trading)
                 stays.SawGoal(guidLow, nowMs);
             else
@@ -7676,6 +7822,7 @@ void BotManager::UpdateBots(uint32_t diff)
         s_zoneWindow.StartSample();
         s_zoneSampleMs = turnNowMs ? turnNowMs : 1;
     }
+    s_townStand.Begin(turnNowMs);
     m_dueTurns.clear();
     s_t5PassKey.clear(); // W2b: this pass's batch keys (filled with the tiers below)
     s_t5PassRelated.clear();
@@ -7753,6 +7900,7 @@ void BotManager::UpdateBots(uint32_t diff)
         }
         if (poolAi)
             poolAi->SetCadenceBand(lodBand);
+        s_townStand.See(poolBot, poolAi, lodBand == TortoiseBots::Cadence::BandNear);
         // M-near: the real player this bot is near (in its zone), and the once-a-second count of near bots by kind.
         uint32_t const mnearPlayer = nearPerfOn ? NearPlayerOf(poolBot, mnearSq) : 0;
         if (mnearPlayer)
@@ -8012,6 +8160,16 @@ void BotManager::UpdateBots(uint32_t diff)
                     m_dueTurns.back().runBound || (!runFirst && RunReleaseHold::HeldByRun(poolBot)));
         }
     }
+    s_townStand.End([this](uint32_t guidLow) -> PlayerbotAI*
+    {
+        auto const it = m_bots.find(guidLow);
+        if (it == m_bots.end() || !it->second.aiAdapter)
+            return nullptr;
+        // Only while the character is still loaded: the log row reads its name and place.
+        PlayerbotAI* const ai = it->second.aiAdapter->GetAI();
+        ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid);
+        return ai && bot && ai->GetBot() == bot ? ai : nullptr;
+    });
     // K-2: the minute line, from this pass.
     if (cellSleepOn)
     {

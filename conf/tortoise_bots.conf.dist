@@ -356,6 +356,39 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingNearStaySpotBots = 3
 # AiPlayerbot.LivingNearStaySpotMinSec = 120
 # AiPlayerbot.LivingNearStaySpotMaxSec = 240
+# Town visits: how long a bot stands at a place in town before it goes on, in seconds: a random time from MinSec to MaxSec
+# (0-600; a Max below Min counts as Min). Both 0 (the default): as before, about 2 s, or 10 s when it did real business.
+# Only bots without a group, on a near stay or near a player, and only characters with an even id: the odd ids stay as they
+# were, to compare. Damage, a fight, an order, a group or death ends the wait at once. Vendor is also repair; the last pair
+# (LivingVisitMinSec/MaxSec) is every other place, mostly quest givers. An innkeeper counts as Inn, though it sells too.
+# To try: Auction 30-120, Bank 6-60, Mail 6-40, Vendor 8-40, Trainer 10-80, Inn 15-90, the last pair 10-80.
+# Read again about every 10 s. Log: a "run switch" line on every change, "TownVisit" in bot_events.csv for each visit and
+# "TOWNSTAND" once a minute (both also with everything at 0).
+# AiPlayerbot.LivingVisitAuctionMinSec = 0
+# AiPlayerbot.LivingVisitAuctionMaxSec = 0
+# AiPlayerbot.LivingVisitBankMinSec = 0
+# AiPlayerbot.LivingVisitBankMaxSec = 0
+# AiPlayerbot.LivingVisitMailMinSec = 0
+# AiPlayerbot.LivingVisitMailMaxSec = 0
+# AiPlayerbot.LivingVisitVendorMinSec = 0
+# AiPlayerbot.LivingVisitVendorMaxSec = 0
+# AiPlayerbot.LivingVisitTrainerMinSec = 0
+# AiPlayerbot.LivingVisitTrainerMaxSec = 0
+# AiPlayerbot.LivingVisitInnMinSec = 0
+# AiPlayerbot.LivingVisitInnMaxSec = 0
+# AiPlayerbot.LivingVisitMinSec = 0
+# AiPlayerbot.LivingVisitMaxSec = 0
+# Hold the city spot (default 0; needs LivingNearStay 1; even ids only). 1: a bot of a near stay that walks to a city spot
+# starts no leisure trip (wandering, exploring, grinding, gathering, fishing) until it got there and stood for a time drawn
+# from the LivingVisit pair of that place; with that pair at 0 it only gets there first. Quests, mail, the auction house,
+# repairs, vendors, trainers and orders still go first. HoldMaxSec: the longest hold, counted from the pick, the walk
+# included (default 180, 10-900). Read again about every 10 s. Log: "spot=1" on the "TownVisit" row.
+# AiPlayerbot.LivingSpotHold = 0
+# AiPlayerbot.LivingSpotHoldMaxSec = 180
+# How far from the middle of a mailbox or another object a bot stands at least, in yards (default 0: as before, now and then
+# inside it; up to 4, so that it can still use it; even ids only). To try: 2. Read again about every 10 s.
+# Log: "yd=" and "aim=" on the "TownVisit" row.
+# AiPlayerbot.LivingObjectStandYd = 0
 # Keep a near stay busy (default 0; needs LivingNearStay 1). 1: a bot on a stay does not go back to a place that had
 # nothing for it, waits out no cooldown between two goals (at most one in 10 s is skipped), and walks straight on to its
 # city spot instead of wandering off when that spot lies outside the capital's zone. 2: as 1, and in a capital a bot that

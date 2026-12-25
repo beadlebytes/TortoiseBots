@@ -13,6 +13,7 @@
 #include "MoveToTravelTargetAction.h"
 #include "playerbot/InstanceWorldReads.h"
 #include "playerbot/PlayerbotAIConfig.h"
+#include "runtime/TownVisitLog.h"
 #include <cstdlib>
 #include <atomic>
 #include "playerbot/policy/pull/PullRegenPolicy.h"
@@ -202,8 +203,23 @@ static bool NearStayLimits(Player* bot, std::string const& condition, std::strin
 
 static void NoteNearStayGoal(Player* bot, WorldPosition* goal)
 {
-    if (goal)
-        TortoiseBots::NearStay::Service::Instance().NoteGoal(bot->GetGUIDLow(), goal->GetMapId(), goal->getX(), goal->getY());
+    if (!goal)
+        return;
+    uint32 const guid = bot->GetGUIDLow();
+    TortoiseBots::NearStay::Service::Instance().NoteGoal(guid, goal->GetMapId(), goal->getX(), goal->getY());
+    TortoiseBots::TownVisit::EndAll(PlayerbotAIStorage::Instance().GetAI(bot), guid, TortoiseBots::TownVisit::End::Trip,
+        WorldTimer::getMSTime());
+}
+// A trip for want of anything better: it waits while the bot is held at its city spot (AiPlayerbot.LivingSpotHold). Quests,
+// hand-ins, mail, auctions, repairs, vendors, trainers and every named errand do not.
+static bool LeisurePurpose(std::string const& purpose)
+{
+    for (TravelDestinationPurpose const leisure : {TravelDestinationPurpose::GenericRpg, TravelDestinationPurpose::Explore,
+        TravelDestinationPurpose::Grind, TravelDestinationPurpose::GatherMining, TravelDestinationPurpose::GatherHerbalism,
+        TravelDestinationPurpose::GatherFishing})
+        if (purpose == std::to_string((uint32)leisure))
+            return true;
+    return false;
 }
 // An order-leg search came back empty or fully rejected: count it and move
 // the ladder down once the streak hits the farm-zone limit, so no service
@@ -509,6 +525,8 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             return true;
         }
         failed(stay.spot, "stuck");
+        TortoiseBots::TownVisit::LogEnd(ai, TortoiseBots::TownVisit::Service::Instance().CloseSpot(guid),
+            TortoiseBots::TownVisit::End::NoWay, nowMs);
         if (!N::MaySeekSpot(inCity, stay.stranded, stay.noWayIn))
         {
             stays.Quieted(guid, N::Quiet::Outside);
@@ -586,8 +604,32 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
             return false;
         }
         logHop(true);
-        stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd,
-            nowMs + N::SpotMs(leftYd, rand_norm_f(), stays.Rules()));
+        uint32 spotMs = N::SpotMs(leftYd, rand_norm_f(), stays.Rules());
+        {
+            // Its line starts here, at the pick; with LivingSpotHold it also draws how long it stands there at least.
+            namespace TV = TortoiseBots::TownVisit;
+            TV::Service& visits = TV::Service::Instance();
+            TV::Rules const rules = visits.GetRules();
+            TV::Visit visit;
+            visit.target = spot.id;
+            visit.place = TV::PlaceOfSpot(spot.kind);
+            visit.what = std::string(spot.kind) + ":" + std::to_string(spot.entry);
+            visit.map = spot.map;
+            visit.x = spot.x;
+            visit.y = spot.y;
+            visit.nearStay = true;
+            visit.held.spotId = spot.id;
+            visit.held.pickMs = nowMs;
+            TV::Range const range = rules.Of(visit.place);
+            if (rules.hold && TV::TestHalf(guid) && range.On())
+            {
+                visit.held.standMs = TV::Draw(range, rand_norm_f());
+                spotMs = std::max<uint32>(spotMs, uint32(leftYd / 7.0f * 1000.0f) + visit.held.standMs);
+            }
+            TV::Closed const old = visits.OpenSpot(guid, std::move(visit));
+            TV::LogEnd(ai, old, old && old->startMs ? TV::End::Done : TV::End::NoWay, nowMs);
+        }
+        stays.SpotStart(guid, stand.getX(), stand.getY(), stand.getZ(), leftYd, nowMs + spotMs);
         sPlayerbotAIConfig.logEvent(ai, "NearStaySpot", std::string(spot.kind) + ":" + std::to_string(spot.entry),
             std::to_string((int32)leftYd));
         if (!inCity)
@@ -3093,7 +3135,8 @@ bool ResetTargetAction::Execute(Event& event)
     // it. Two minutes of it turn on the leave rule ("should leave outgrown
     // zone"), which sends the bot to grind in a zone that fits its level
     // instead of resetting here for minutes (ZoneMigratePolicy.h).
-    if (poolBot)
+    // A bot held at its city spot has something to do: no trip is not a stall.
+    if (poolBot && !TortoiseBots::TownVisit::Service::Instance().Holding(bot->GetGUIDLow(), WorldTimer::getMSTime()))
     {
         time_t const now = time(0);
         SET_AI_VALUE2(time_t, "manual time", "targetless since",
@@ -3116,6 +3159,12 @@ bool ResetTargetAction::isUseful()
         return false;
 
     if (AI_VALUE(TravelTarget*, "travel target")->GetStatus() == TravelStatus::TRAVEL_STATUS_PREPARE)
+        return false;
+
+    // Held at its city spot: clearing its targets would send it to the next one.
+    bool arrived = false;
+    if (TortoiseBots::TownVisit::Service::Instance().Holding(bot->GetGUIDLow(), WorldTimer::getMSTime(), &arrived) &&
+        (arrived || bot->IsMoving()))
         return false;
 
     return true;
@@ -3287,6 +3336,10 @@ bool RequestTravelTargetAction::isUseful() {
     // 2,243 same-purpose repicks all under 300 s.
     std::string const parkKey = getQualifier().empty() ? "quest" : getQualifier();
     if (AI_VALUE2(time_t, "manual time", "no travel purpose until::" + parkKey) > time(0))
+        return false;
+
+    if (LeisurePurpose(getQualifier()) &&
+        TortoiseBots::TownVisit::Service::Instance().Holding(bot->GetGUIDLow(), WorldTimer::getMSTime()))
         return false;
 
     if (AI_VALUE2(bool, "no active travel destinations", parkKey))
