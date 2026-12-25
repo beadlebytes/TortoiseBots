@@ -342,6 +342,9 @@ namespace ai
         // routes and destinations pass false; fight checks keep the default.
         bool isGuardedHostileTownFor(Player const* bot, float radius = 60.0f, bool neutralTowns = true) const;
         bool IsGuardedHostileTownFor(Player const* bot, float radius = 60.0f, bool neutralTowns = true) const { return isGuardedHostileTownFor(bot, radius, neutralTowns); }
+        // The same posts for a whole side, without a bot (AiPlayerbot.LivingNearGuardYd): is one that attacks 'team'
+        // within radius, by flat distance? No standing is asked, and neutral-town bruisers never count.
+        bool IsNearGuardPostAgainst(Team team, float radius) const;
         // Test hook + diagnostics: index state without a bot. Built flag is
         // atomic (release on build, acquire on read); cell/guard counts only
         // meaningful after Built() returns true.

@@ -592,6 +592,74 @@ int main()
             CHECKF(sight.Lines() == 0);
         }
     }
+    // LivingNearGuardYd: the player at 0,0. Goal 0 is closed to the Horde, goal 1 is clear. Spot 2 leads to goal 0 only, spot 4
+    // to goal 1 through node 3, spot 6 to goal 1 through node 5, which is closed to the Horde.
+    {
+        std::vector<F::Node> town(7);
+        auto at = [&town](size_t i, float x, float y) { town[i].x = x; town[i].y = y; town[i].zone = 10; town[i].usable = true; };
+        at(0, 100, 0);
+        at(1, 0, 100);
+        at(2, 400, 0);
+        at(3, 0, 250);
+        at(4, 0, 450);
+        at(5, -200, 150);
+        at(6, -400, 150);
+        town[0].from = {{2, 300.0f}};
+        town[1].from = {{3, 150.0f}, {5, 210.0f}};
+        town[3].from = {{4, 200.0f}};
+        town[5].from = {{6, 200.0f}};
+        std::vector<F::Viewer> const eyes = {{0, 0, 0}};
+        auto view = [&](F::Side side) { return F::ViewFor(town, eyes, 0, 0, 0, 0, 200.0f, 300.0f, 0, side); };
+        auto nodesOf = [](std::vector<F::Spot> const& list)
+        {
+            std::vector<uint32_t> out;
+            for (F::Spot const& s : list)
+                out.push_back(s.node);
+            std::sort(out.begin(), out.end());
+            return out;
+        };
+        using Ids = std::vector<uint32_t>;
+        // No marks (the setting at 0): every side sees what nobody's side sees, and that is Goals and HiddenSpots as they were.
+        for (F::Side const side : {F::Side::Alliance, F::Side::Horde, F::Side::Any})
+        {
+            F::SideView const v = view(side);
+            CHECKF(v.goals == F::Goals(town, 0, 0, 0, 200.0f) && !v.guarded);
+            CHECKF(nodesOf(v.spots) == nodesOf(F::HiddenSpots(town, v.goals, eyes, 0, 0, 0, 300.0f)));
+            CHECKF(nodesOf(v.spots) == Ids({2, 4, 6}));
+        }
+        town[0].closedH = town[5].closedH = true;
+        // One goal closed, one clear: the clear one, from the spot whose way there is clear. The other side is not touched.
+        F::SideView horde = view(F::Side::Horde);
+        CHECKF(horde.goals == Ids({1}) && nodesOf(horde.spots) == Ids({4}) && horde.spots[0].goal == 1 && !horde.guarded);
+        CHECKF(nodesOf(view(F::Side::Alliance).spots) == Ids({2, 4, 6}) && nodesOf(view(F::Side::Any).spots) == Ids({2, 4, 6}));
+        // A closed goal handed in by mistake is no way in either.
+        CHECKF(nodesOf(F::HiddenSpots(town, {0, 1}, eyes, 0, 0, 0, 300.0f, 0, 0, false, {}, F::Side::Horde)) == Ids({4}));
+        // The landing spot itself closed: a goal, but no normal spot, and guards are the reason.
+        town[4].closedH = true;
+        horde = view(F::Side::Horde);
+        CHECKF(horde.goals == Ids({1}) && horde.spots.empty() && horde.guarded);
+        town[4].closedH = false;
+        // Every goal closed: no goal, through guards. Without any node in reach it is not the guards.
+        town[1].closedH = true;
+        horde = view(F::Side::Horde);
+        CHECKF(horde.goals.empty() && horde.spots.empty() && horde.guarded);
+        CHECKF(F::ViewFor(town, eyes, 0, 5000, 0, 0, 200.0f, 300.0f, 0, F::Side::Horde).goals.empty() &&
+            !F::ViewFor(town, eyes, 0, 5000, 0, 0, 200.0f, 300.0f, 0, F::Side::Horde).guarded);
+
+        // The plan's trap: Horde bots parked longest must not end the search for the Alliance ones behind them.
+        auto anyone = [](uint32_t, uint32_t, bool) { return true; };
+        auto spotFor = [&](size_t, F::Donor const& d)
+        {
+            F::SideView const v = view(F::SideOf(d.horde));
+            return v.goals.empty() ? (v.guarded ? -2 : -1) : v.spots.empty() ? 0 : 1;
+        };
+        std::vector<F::Donor> const queue = {{1, 25, true, 900}, {2, 25, true, 800}, {3, 25, false, 200}, {4, 25, false, 100}};
+        F::WakePlan const mixed = F::PlanWakes({player(7, 10, 2)}, queue, anyone, spotFor, 9);
+        CHECKF(mixed.moves.size() == 2 && mixed.moves[0].guid == 3 && mixed.moves[1].guid == 4);
+        CHECKF(!mixed.noGoal && !mixed.noSpot);
+        // Only Horde left: nobody comes.
+        CHECKF(F::PlanWakes({player(7, 10, 2)}, {queue[0], queue[1]}, anyone, spotFor, 9).moves.empty());
+    }
     std::printf(g_fail ? "test_far_park_policy: FAILED %d\n" : "test_far_park_policy: passed\n", g_fail);
     return g_fail ? 1 : 0;
 }

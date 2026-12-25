@@ -432,6 +432,12 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # How far around a landing spot those mobs count, in yards (default 0 = 60, at most 500; try 100). Fewer than 3 mobs are no
 # danger. Read once after a server start; restart to change. Log: "yd=" on "director mob levels".
 # AiPlayerbot.LivingNearDangerYd = 0
+# Never into the guards (default 0 = off, else 1-500 yards; try 60). A place this near a guard post hostile to a bot's side is
+# closed to that side: a bot sent to a player gets no goal there, does not land there, and lands nowhere from where its way
+# leads through such a place. If guards close every goal near a player to one side, only the other side comes, and the place may
+# stay short of bots. The bruisers of neutral towns close nothing. For parked and for walking bots; needs no other setting of
+# this group. Read again about every 10 s. Log: "run switch", and "guards=", "refusedA=" and "refusedH=" on "director donors".
+# AiPlayerbot.LivingNearGuardYd = 0
 # Remember how the landings at each spot went (default 0 = off). 1: a spot where 3 of the last 10 bots died within 2 minutes
 # of landing or did not get to the player is left out for 60 minutes and then tried again; one more failure closes it again.
 # A spot with a middle walk of more than 120 s is used only when no other fits. When every spot is closed, the one with the

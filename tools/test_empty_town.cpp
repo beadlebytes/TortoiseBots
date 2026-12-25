@@ -287,6 +287,21 @@ int main()
         CHECKR(plan.noSpot == 1 && plan.noGoal == 0 && plan.moves.size() == 1 && plan.moves[0].guid == 3);
     }
 
+    // LivingNearGuardYd: the wide and the nearer list leave out what is closed to the side; without marks the side changes nothing.
+    {
+        Place p;
+        p.Add(MakeNode(100, 0), 120);
+        auto const look = [&](F::Side side)
+        {
+            return E::Look(p.nodes, {0}, {F::Viewer{0, 0, 0}}, 0, 0, 0, 0, kHidden, kSight, kHeight, conf, kTripMs, false, nullptr,
+                side);
+        };
+        E::Via const open = Ask(p.Look(conf), p);
+        CHECKR(open == E::Via::Near && Ask(look(F::Side::Horde), p) == open && Ask(look(F::Side::Alliance), p) == open);
+        p.nodes[1].closedH = true;
+        CHECKR(Ask(look(F::Side::Horde), p) == E::Via::None && Ask(look(F::Side::Alliance), p) == open);
+    }
+
     // A pause ends on time although wakes keep failing (a gryphon was planned and did not fly): what the wake does each 10 s.
     {
         Place p;

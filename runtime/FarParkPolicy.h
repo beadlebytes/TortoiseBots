@@ -111,6 +111,10 @@ inline bool PaperSpotOk(PaperKind kind, bool zoneFits, bool ownHomeZone)
     return zoneFits && (kind == PaperKind::Graveyard || (kind != PaperKind::None && ownHomeZone));
 }
 
+// Whose guard posts close a node (AiPlayerbot.LivingNearGuardYd). Any: nobody's, every node is open.
+enum class Side : uint8_t { Alliance, Horde, Any };
+inline Side SideOf(bool horde) { return horde ? Side::Horde : Side::Alliance; }
+
 struct Node
 {
     uint32_t map = 0;
@@ -121,7 +125,14 @@ struct Node
     float z = 0;
     uint32_t mobLevelA = 0, mobLevelH = 0;           // CampLevel of the mobs there hostile to the Alliance, to the Horde
     uint8_t extra = 0; // ArrivalSpots::Kind, a landing point only: no goal, no way through. 0: a travel node
+    bool closedA = false, closedH = false; // LivingNearGuardYd: a guard post hostile to the Alliance, to the Horde, is near
 };
+
+// No goal, no landing spot and no way through for that side.
+inline bool Closed(Node const& node, Side side)
+{
+    return side == Side::Alliance ? node.closedA : side == Side::Horde && node.closedH;
+}
 
 // AiPlayerbot.LivingNearMaxHeight: is a place at most maxYd above or below another? 0: any height will do.
 inline bool HeightOk(float z, float placeZ, float maxYd)
@@ -181,14 +192,15 @@ struct Spot
 
 // The goals of a walk in: up to 3 usable nodes inside the radius, nearest first. None in reach is none (a farther one
 // would leave the bot outside the ring it was woken for). With maxHeightYd, only nodes about as high as the player (z).
+// side: only nodes open to it.
 inline std::vector<uint32_t> Goals(std::vector<Node> const& nodes, uint32_t map, float x, float y, float radiusYd,
-    float z = 0, float maxHeightYd = 0)
+    float z = 0, float maxHeightYd = 0, Side side = Side::Any)
 {
     std::vector<std::pair<float, float>> xy;
     std::vector<uint32_t> index;
     for (uint32_t i = 0; i < nodes.size(); ++i)
         if (nodes[i].usable && !nodes[i].extra && nodes[i].map == map && Director::Dist2D(nodes[i].x, nodes[i].y, x, y) <= radiusYd &&
-            HeightOk(z, nodes[i].z, maxHeightYd))
+            HeightOk(z, nodes[i].z, maxHeightYd) && !Closed(nodes[i], side))
         {
             xy.emplace_back(nodes[i].x, nodes[i].y);
             index.push_back(i);
@@ -207,10 +219,10 @@ struct SpotLimits
 
 // Every spot a bot could walk in from (at least hiddenYd from every viewer), shortest walk first: the walk links followed
 // backwards from the goals. maxHeightYd holds for the spot only: the way there may climb.
-// extras: the points of AiPlayerbot.LivingSpotExtra too.
+// extras: the points of AiPlayerbot.LivingSpotExtra too. side: no spot at, and no way through, a node closed to it.
 inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector<uint32_t> const& goals,
     std::vector<Viewer> const& viewers, uint32_t map, float x, float y, float hiddenYd, float z = 0, float maxHeightYd = 0, bool extras = false,
-    SpotLimits const& limits = {})
+    SpotLimits const& limits = {}, Side side = Side::Any)
 {
     std::vector<Spot> spots;
     std::vector<float> best(nodes.size(), -1.0f);
@@ -219,6 +231,8 @@ inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector
     std::priority_queue<Step, std::vector<Step>, std::greater<Step>> open;
     for (uint32_t const goal : goals)
     {
+        if (Closed(nodes[goal], side))
+            continue;
         best[goal] = 0.0f;
         goalOf[goal] = goal;
         open.emplace(0.0f, goal);
@@ -239,7 +253,7 @@ inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector
                 continue;
             Node const& m = nodes[link.first];
             float const next = route + link.second;
-            if (!m.usable || (m.extra && !extras) || m.map != map || next > limits.routeYd || Director::Dist2D(m.x, m.y, x, y) > limits.searchYd ||
+            if (!m.usable || (m.extra && !extras) || Closed(m, side) || m.map != map || next > limits.routeYd || Director::Dist2D(m.x, m.y, x, y) > limits.searchYd ||
                 (best[link.first] >= 0.0f && best[link.first] <= next))
                 continue;
             best[link.first] = next;
@@ -248,6 +262,30 @@ inline std::vector<Spot> HiddenSpots(std::vector<Node> const& nodes, std::vector
         }
     }
     return spots; // popped in route order
+}
+
+// What the wake plan finds at one place for the bots of one side.
+struct SideView
+{
+    std::vector<uint32_t> goals;
+    std::vector<Spot> spots; // the normal ones: LivingHiddenYd from every viewer
+    bool guarded = false;    // guards alone leave it without a goal, or with a goal but without a normal spot
+};
+inline SideView ViewFor(std::vector<Node> const& nodes, std::vector<Viewer> const& viewers, uint32_t map, float x, float y,
+    float z, float ringYd, float hiddenYd, float maxHeightYd, Side side)
+{
+    auto const goalsOf = [&](Side who) { return Goals(nodes, map, x, y, ringYd, z, maxHeightYd, who); };
+    auto const spotsOf = [&](std::vector<uint32_t> const& goals, Side who)
+        { return HiddenSpots(nodes, goals, viewers, map, x, y, hiddenYd, z, maxHeightYd, false, {}, who); };
+    SideView view;
+    view.goals = goalsOf(side);
+    view.spots = spotsOf(view.goals, side);
+    if (side != Side::Any && view.spots.empty())
+    {
+        std::vector<uint32_t> const all = goalsOf(Side::Any);
+        view.guarded = view.goals.empty() ? !all.empty() : !spotsOf(all, Side::Any).empty();
+    }
+    return view;
 }
 
 // Has the player moved on from the node a bot is walking to? The trip then no longer counts as on its way to them, so the
@@ -607,7 +645,8 @@ struct WakeRoom
 // whether a wake can work: the wake itself looks again with the viewers of that moment.
 inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std::vector<Donor> donors,
     std::function<bool(uint32_t zone, uint32_t level, bool horde)> const& fits,
-    std::function<int(size_t playerIndex, Donor const&)> const& spotFor /* 1 yes, 0 no spot, -1 no goal, -2 no spot, already counted */, uint32_t budget, WakeRoom room = {})
+    std::function<int(size_t playerIndex, Donor const&)> const& spotFor /* 1 yes, 0 no spot, -1 no goal for anyone: the player is
+        done, -2 not this bot, already counted (no spot, or guards close every goal to its side): the next one is asked */, uint32_t budget, WakeRoom room = {})
 {
     WakePlan plan;
     std::stable_sort(donors.begin(), donors.end(), [](Donor const& a, Donor const& b)

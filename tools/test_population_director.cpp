@@ -223,7 +223,16 @@ int main()
         one.Add(D::DonorCapital);
         CHECKD(D::DonorLine(8832, 1519, one) == "director donors player=8832 zone=1519 anchor=0 passes=2 noBudget=1 "
             "checked=1 offworld=0 parked=0 enroute=0 state=0 map=0 lease=0 routine=0 target=0 taken=0 band=0 capital=1 closed=0 "
-            "enemy=0 level=0 unknown=0 far=0 enough=0 budget=0 noGoal=0 steerNull=0 ok=0");
+            "enemy=0 level=0 unknown=0 guards=0 far=0 enough=0 budget=0 noGoal=0 steerNull=0 ok=0");
+        // LivingNearGuardYd on: the bots of each side that guards kept away, at the end of the line.
+        one.guards[1] = 4;
+        D::DonorTally both;
+        both.Merge(one);
+        both.Merge(one);
+        std::string const guardLine = D::DonorLine(8832, 1519, both, true);
+        std::string const guardTail = " ok=0 refusedA=guards:0 refusedH=guards:8";
+        CHECKD(guardLine.size() > guardTail.size() && guardLine.substr(guardLine.size() - guardTail.size()) == guardTail);
+        CHECKD(D::DonorLine(8832, 1519, both).find("refused") == std::string::npos);
         CHECKD(D::DonorLine(0, 33, {}).find("player=0 zone=33 anchor=1 ") != std::string::npos);
         CHECKD(D::DonorLine(TortoiseBots::TestAnchor::DirectorId(1), 33, {}).find("player=4294967294 zone=33 anchor=1 ") !=
             std::string::npos);
@@ -238,6 +247,30 @@ int main()
     CHECKD(pick.size() == 1 && pick[0] == 0);
     CHECKD(D::NearNodes(nodes, 1000, 0, 200.0f, false).empty()); // no fallback (flashlight)
     CHECKD(D::NearNodes({}, 0, 0, 200.0f).empty());
+
+    // LivingNearGuardYd, walking bots. Nothing closed: NearNodes' own pick, with and without the fallback.
+    {
+        std::vector<std::pair<float, float>> const town = {{50, 0}, {0, 150}, {900, 0}};
+        std::vector<bool> const none(3, false);
+        for (float const x : {0.0f, 5000.0f})
+            for (bool const fallback : {false, true})
+                CHECKD(D::NearOpenNodes(town, none, x, 0, 200.0f, fallback) == D::NearNodes(town, x, 0, 200.0f, fallback));
+        CHECKD(D::NearOpenNodes(town, {true, false, false}, 0, 0, 200.0f, true) == std::vector<size_t>({1}));
+        // All in reach closed: nobody walks to the far one instead.
+        CHECKD(D::NearOpenNodes(town, {true, true, false}, 0, 0, 200.0f, true).empty());
+        CHECKD(D::NearOpenNodes(town, {true, true, true}, 5000, 0, 200.0f, true).empty());
+
+        // A side without a goal is left out; the farther bot of the other side comes, and the count says why.
+        std::vector<D::NearPlayer> const at = {{1, 0, 0, 0, 33, 1}};
+        std::vector<D::NearBot> const walkers = {{1, 0, 300, 0, 40, true}, {2, 0, 400, 0, 40, false}};
+        std::vector<D::DonorTally> why(1);
+        std::vector<D::NearMove> const open = D::PlanNear(at, walkers, 200.0f, fitsAll, 10);
+        CHECKD(open.size() == 1 && open[0].guid == 1 && open[0].horde);
+        std::vector<D::NearMove> const kept = D::PlanNear(at, walkers, 200.0f, fitsAll, 10, 5000.0f, &why, {},
+            [](size_t, bool horde) { return !horde; });
+        CHECKD(kept.size() == 1 && kept[0].guid == 2 && !kept[0].horde);
+        CHECKD(why[0].counts[D::DonorGuards] == 1 && why[0].counts[D::DonorOk] == 1 && why[0].Checked() == 2);
+    }
 
     std::string const nearLine = D::NearPart({{7, 12, band}, {0, 3, band}}, 4, 0);
     std::printf("%s\n", nearLine.c_str());

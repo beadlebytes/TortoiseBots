@@ -94,21 +94,24 @@ inline bool HasNormal(std::vector<FarPark::Spot> const& spots, std::vector<FarPa
 
 // sightYd: LivingNearSightYd, 0 = the wake does not look, so there are no nearer spots. record: null with
 // LivingNearSpotRecord 0. The planner and the wake must both pass it, or the planner plans wakes that find nothing.
+// side: the same one the goals were asked for.
 inline Town Look(std::vector<FarPark::Node> const& nodes, std::vector<uint32_t> const& goals,
     std::vector<FarPark::Viewer> const& viewers, uint32_t map, float x, float y, float z, float hiddenYd, float sightYd,
-    float normalHeightYd, Conf const& conf, uint32_t tripMs, bool extras, FarPark::SpotRecord const* record)
+    float normalHeightYd, Conf const& conf, uint32_t tripMs, bool extras, FarPark::SpotRecord const* record,
+    FarPark::Side side = FarPark::Side::Any)
 {
     Town town;
     if (goals.empty())
         return town;
-    town.normal = FarPark::HiddenSpots(nodes, goals, viewers, map, x, y, hiddenYd, z, normalHeightYd);
+    town.normal = FarPark::HiddenSpots(nodes, goals, viewers, map, x, y, hiddenYd, z, normalHeightYd, false,
+        {}, side);
     if (!town.normal.empty())
         return town;
 
     town.empty = true;
     bool const maybe = sightYd > 0 && sightYd < hiddenYd;
     std::vector<FarPark::Spot> spots = FarPark::HiddenSpots(nodes, goals, viewers, map, x, y, maybe ? sightYd : hiddenYd, z,
-        HeightYd(normalHeightYd, conf), extras, Limits(conf, tripMs));
+        HeightYd(normalHeightYd, conf), extras, Limits(conf, tripMs), side);
     if (record)
         spots.erase(std::remove_if(spots.begin(), spots.end(), [record](FarPark::Spot const& s)
             { return record->StateOf(s.node) == FarPark::SpotRecord::State::Closed; }), spots.end());

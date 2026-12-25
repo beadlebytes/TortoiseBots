@@ -723,6 +723,7 @@ struct DirectorZone
 {
     std::vector<ai::WorldPosition> points; // the zone's travel nodes (steering destinations)
     std::vector<std::string> names;        // ... and their names (N1's steer-near line)
+    std::vector<uint32_t> index;           // ... and their place in flashNodes (LivingNearGuardYd's marks)
     int32 level = 0;
     bool levelKnown = false, capital = false, closed = false, enemyHomeA = false, enemyHomeH = false;
 };
@@ -818,6 +819,7 @@ struct DirectorState
     std::vector<HostileSpawn> hostiles; // listed with the travel nodes, for the mob levels of a point found later
     float mobRingYd = TortoiseBots::FarPark::kDangerYd; // LivingNearDangerYd and LivingNearEliteLevels as the mob levels of
     uint32_t eliteLevels = 0;                           // flashNodes were worked out with
+    float guardYd = 0;                                  // LivingNearGuardYd, as flashNodes are marked now; 0: none is
 };
 DirectorState s_director; // world thread (the pool scan)
 constexpr uint32_t kDirectorTripMs = 20 * 60 * 1000; // a steered bot not in the zone by then is let go
@@ -977,6 +979,39 @@ uint32_t NearEliteLevels()
         std::atoi(ReadLivingSetting("LivingNearEliteLevels", "AiPlayerbot.LivingNearEliteLevels", "0").c_str()), 0, 60));
 }
 
+// AiPlayerbot.LivingNearGuardYd: a place this near a guard post hostile to a side is closed to that side (0: off).
+float NearGuardYd()
+{
+    return static_cast<float>(std::clamp(
+        std::atoi(ReadLivingSetting("LivingNearGuardYd", "AiPlayerbot.LivingNearGuardYd", "0").c_str()), 0, 500));
+}
+
+void MarkGuarded(TortoiseBots::FarPark::Node& n, float yd)
+{
+    ai::WorldPosition const at(n.map, n.x, n.y, n.z);
+    n.closedA = yd > 0.0f && at.IsNearGuardPostAgainst(ALLIANCE, yd);
+    n.closedH = yd > 0.0f && at.IsNearGuardPostAgainst(HORDE, yd);
+}
+
+// Every travel node and extra landing point: when they are listed after a server start, and when the setting changed.
+void MarkGuardedNodes(float yd)
+{
+    DirectorState& d = s_director;
+    uint32_t const startMs = WorldTimer::getMSTime();
+    uint32_t closedA = 0, closedH = 0;
+    d.guardYd = yd;
+    for (TortoiseBots::FarPark::Node& n : d.flashNodes)
+    {
+        MarkGuarded(n, yd);
+        closedA += n.closedA;
+        closedH += n.closedH;
+    }
+    TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearGuardYd: %.0f (a bot sent to a player gets no goal, no landing "
+        "spot and no way through within this many yards of a guard post hostile to its side; 0: guards are not asked about) "
+        "nodes=%u closedA=%u closedH=%u ms=%u", yd, static_cast<uint32_t>(d.flashNodes.size()), closedA, closedH,
+        WorldTimer::getMSTimeDiff(startMs, WorldTimer::getMSTime()));
+}
+
 // TestAnchorList: the mob levels around the landing spots of every listed place, with the short and the long ring, once
 // after a server start. Shows which spots LivingNearDangerYd would close before any bot is sent.
 void LogAnchorSpotLevels(std::vector<TortoiseBots::FarPark::Node> const& nodes, std::vector<std::string> const& names)
@@ -1058,6 +1093,7 @@ void DirectorBuildStep()
         }
         z.points.push_back(pos);
         z.names.push_back(node->getName());
+        z.index.push_back(static_cast<uint32_t>(d.next));
     }
     d.buildMaxStepUs = std::max(d.buildMaxStepUs, TortoiseBots::HostPerf::NowUs() - stepStartUs);
     if (d.next < nodes.size())
@@ -1104,6 +1140,7 @@ void DirectorBuildStep()
         d.mobRingYd = NearDangerYd();
         d.eliteLevels = NearEliteLevels();
         FillMobLevels(d.flashNodes, d.mobRingYd, d.eliteLevels);
+        MarkGuardedNodes(NearGuardYd());
         for (uint32_t i = 0; i < nodes.size(); ++i)
             for (auto const& link : *nodes[i]->getLinks())
             {
@@ -1499,7 +1536,7 @@ struct NearStayConf
 // AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
 // every stay. A stay keeps the size and length it began with. With them the three of the second city test, each default 0:
 // LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels (with
-// LivingNearEliteLevels, default 0);
+// LivingNearEliteLevels, default 0); LivingNearGuardYd (default 0: off), which holds for walking bots too;
 // of the third: LivingNearSpotRecord and LivingNearTripSec; and of the fourth: LivingNearStayStranded (kept like KeepBusy)
 // and LivingNearSightYd. And the crowd in a capital: LivingNearCityMin (default 0: off), LivingNearCityMax and
 // LivingNearCityZones (temporary, to test one city beside the others; empty: every capital).
@@ -1567,6 +1604,10 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
                 elite && !danger ? "; LivingNearDangerLevels is 0, so it does nothing" : "");
             s_eliteAsked = elite;
         }
+        // With the setting go its marks, at once: they are all that is asked later. Before the nodes are listed,
+        // DirectorBuildStep reads it itself.
+        if (float const guardYd = NearGuardYd(); s_director.built && guardYd != s_director.guardYd)
+            MarkGuardedNodes(guardYd);
 
         static int s_spotRecordAsked = -1, s_tripSecAsked = -1; // T4: world-thread
         int const spotRecord = number("LivingNearSpotRecord", "AiPlayerbot.LivingNearSpotRecord", "0", 0, 1);
@@ -1989,6 +2030,7 @@ TortoiseBots::ArrivalSpots::Drop TryArrivalPoint(TortoiseBots::ArrivalSpots::Pla
         }
         n.mobLevelA = F::CampLevel(campA, d.eliteLevels);
         n.mobLevelH = F::CampLevel(campH, d.eliteLevels);
+        MarkGuarded(n, d.guardYd);
         uint32_t const index = static_cast<uint32_t>(d.flashNodes.size());
         float const straightYd = Dist2D(n.x, n.y, d.flashNodes[link].x, d.flashNodes[link].y);
         d.flashNames.push_back(d.flashNames[link] + " (" + Spots::KindName(kind) + " #" + std::to_string(index) + ")");
@@ -6826,11 +6868,15 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     NearStayConf const& nearConf = NearStaySettings(nowMs);
     uint32_t const level = bot->GetLevel();
     bool const horde = bot->GetTeam() == HORDE;
+    FarPark::Side const side = FarPark::SideOf(horde);
     std::vector<uint32_t> const goals =
-        FarPark::Goals(d.flashNodes, p.map, p.x, p.y, conf.nearRadiusYd, p.z, nearConf.maxHeightYd);
+        FarPark::Goals(d.flashNodes, p.map, p.x, p.y, conf.nearRadiusYd, p.z, nearConf.maxHeightYd, side);
     if (goals.empty())
     {
-        ++d.flash.noGoal;
+        if (FarPark::Goals(d.flashNodes, p.map, p.x, p.y, conf.nearRadiusYd, p.z, nearConf.maxHeightYd).empty())
+            ++d.flash.noGoal;
+        else
+            ++d.donors[{p.guid, p.zone}].guards[horde ? 1 : 0]; // the player moved on since the plan
         return false;
     }
     std::vector<FarPark::Viewer> const viewers = FlashViewers();
@@ -6841,13 +6887,13 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     if (map && nearConf.sightYd > 0.0f && nearConf.sightYd < hiddenYd)
         sight.emplace(LandingSight(*map, viewers, hiddenYd, nowMs));
     std::vector<FarPark::Spot> const spots = FarPark::HiddenSpots(d.flashNodes, goals, viewers, p.map, p.x, p.y,
-        sight ? nearConf.sightYd : hiddenYd, p.z, nearConf.maxHeightYd, nearConf.spots.on);
+        sight ? nearConf.sightYd : hiddenYd, p.z, nearConf.maxHeightYd, nearConf.spots.on, {}, side);
     // LivingEmptyTown: asks as the planner did. A town with a normal spot goes on as without the switch.
     EmptyTown::Town town;
     FarPark::SpotRecord const* const record = nearConf.spotRecord ? &d.spotRecord : nullptr;
     if (nearConf.empty.on && !EmptyTown::HasNormal(spots, d.flashNodes, hiddenYd))
         town = EmptyTown::Look(d.flashNodes, goals, viewers, p.map, p.x, p.y, p.z, hiddenYd, sight ? nearConf.sightYd : 0.0f,
-            nearConf.maxHeightYd, nearConf.empty, nearConf.tripMs, nearConf.spots.on, record);
+            nearConf.maxHeightYd, nearConf.empty, nearConf.tripMs, nearConf.spots.on, record, side);
     uint64_t const sightStartUs = TortoiseBots::HostPerf::NowUs();
     auto const zoneOk = [&](uint32_t zone) { return FlashSpotZoneOk(zone, level, horde, p.zone); };
     FarPark::Lander const who{level, horde, nearConf.dangerLevels};
@@ -8932,37 +8978,65 @@ void BotManager::UpdateBots(uint32_t diff)
                 std::vector<uint32_t> steeredOf(nearPlayers.size(), 0), wakesOf(nearPlayers.size(), 0);
                 if (anyNearShort)
                 {
+                    // Per player: the nodes on its map and each side's pick near it, built once (the pick is the same p).
+                    struct SteerGoals
+                    {
+                        std::vector<std::pair<ai::WorldPosition const*, std::string const*>> nodes;
+                        std::vector<size_t> pick[2]; // Alliance, Horde: the same unless LivingNearGuardYd closes some
+                        bool any = false;            // a goal for some bot, guards or not
+                    };
+                    std::map<size_t, SteerGoals> goalsOf;
+                    auto const steerGoals = [&](size_t playerIndex) -> SteerGoals const&
+                    {
+                        auto const known = goalsOf.find(playerIndex);
+                        if (known != goalsOf.end())
+                            return known->second;
+                        SteerGoals& goals = goalsOf[playerIndex];
+                        D::NearPlayer const& p = nearPlayers[playerIndex];
+                        std::vector<std::pair<float, float>> xy;
+                        std::vector<bool> closed[2];
+                        for (auto const& zoneKv : d.zones)
+                            for (size_t i = 0; i < zoneKv.second.points.size(); ++i)
+                            {
+                                ai::WorldPosition const& at = zoneKv.second.points[i];
+                                if (at.getMapId() != p.map || !FarPark::HeightOk(at.getZ(), p.z, nearConf.maxHeightYd))
+                                    continue;
+                                FarPark::Node const& node = d.flashNodes[zoneKv.second.index[i]];
+                                goals.nodes.emplace_back(&at, &zoneKv.second.names[i]);
+                                xy.emplace_back(at.getX(), at.getY());
+                                closed[0].push_back(node.closedA);
+                                closed[1].push_back(node.closedH);
+                            }
+                        for (size_t side = 0; side < 2; ++side)
+                            goals.pick[side] = D::NearOpenNodes(xy, closed[side], p.x, p.y, radiusYd, !farLod);
+                        goals.any = !D::NearNodes(xy, p.x, p.y, radiusYd, !farLod).empty();
+                        return goals;
+                    };
+                    // LivingNearGuardYd: a side whose goals there are all closed sends nobody. No goal for anyone is noGoal, below.
+                    auto const sideOk = [&](size_t playerIndex, bool horde)
+                    {
+                        if (d.guardYd <= 0.0f)
+                            return true;
+                        SteerGoals const& goals = steerGoals(playerIndex);
+                        if (!goals.any || !goals.pick[horde ? 1 : 0].empty())
+                            return true;
+                        ++tallies[playerIndex].guards[horde ? 1 : 0];
+                        return false;
+                    };
                     std::vector<D::NearMove> const nearMoves = D::PlanNear(nearPlayers, nearFree, radiusYd,
                         farLod ? DirectorNearFits : DirectorFits, budget, conf.nearPullMaxYd, &tallies,
-                        farLod ? DirectorNearFitCheck : DirectorFitCheck);
-                    // Per player: the nodes on its map and the pick near it, built once (the pick is the same p).
-                    std::map<size_t, std::vector<std::pair<ai::WorldPosition const*, std::string const*>>> nodesOf;
-                    std::map<size_t, std::vector<size_t>> pickOf;
+                        farLod ? DirectorNearFitCheck : DirectorFitCheck, sideOk);
                     for (D::NearMove const& move : nearMoves)
                     {
                         D::NearPlayer const& p = nearPlayers[move.playerIndex];
-                        auto& nodes = nodesOf[move.playerIndex];
-                        bool const firstForPlayer = !pickOf.count(move.playerIndex);
-                        std::vector<size_t>& pick = pickOf[move.playerIndex];
-                        if (firstForPlayer)
-                        {
-                            for (auto const& zoneKv : d.zones)
-                                for (size_t i = 0; i < zoneKv.second.points.size(); ++i)
-                                    if (zoneKv.second.points[i].getMapId() == p.map &&
-                                        FarPark::HeightOk(zoneKv.second.points[i].getZ(), p.z, nearConf.maxHeightYd))
-                                        nodes.emplace_back(&zoneKv.second.points[i], &zoneKv.second.names[i]);
-                            std::vector<std::pair<float, float>> xy;
-                            xy.reserve(nodes.size());
-                            for (auto const& n : nodes)
-                                xy.emplace_back(n.first->getX(), n.first->getY());
-                            pick = D::NearNodes(xy, p.x, p.y, radiusYd, !farLod);
-                        }
+                        SteerGoals const& goals = steerGoals(move.playerIndex);
+                        std::vector<size_t> const& pick = goals.pick[move.horde ? 1 : 0];
                         if (pick.empty())
                         {
                             tallies[move.playerIndex].Recount(D::DonorOk, D::DonorNoGoal);
                             continue;
                         }
-                        auto const& node = nodes[pick[urand(0, static_cast<uint32>(pick.size() - 1))]];
+                        auto const& node = goals.nodes[pick[urand(0, static_cast<uint32>(pick.size() - 1))]];
                         ai::WorldPosition const point = *node.first;
                         DirectorEnRoute trip{p.zone, turnNowMs ? turnNowMs : 1, point};
                         trip.toPlayer = true;
@@ -8991,31 +9065,37 @@ void BotManager::UpdateBots(uint32_t diff)
                     for (size_t i = 0; i < rest.size(); ++i)
                         rest[i].shortBy -= std::min(rest[i].shortBy, steeredOf[i]);
                     std::vector<FarPark::Viewer> const viewers = FlashViewers();
-                    std::map<size_t, std::pair<bool, std::vector<FarPark::Spot>>> spotsOf; // has a goal, its hidden spots
+                    // Each player's goals and hidden spots, by side. LivingNearGuardYd 0: one search for both sides, as before.
+                    std::map<std::pair<size_t, FarPark::Side>, FarPark::SideView> viewOf;
+                    auto const sideOf = [&](FarPark::Donor const& donor)
+                        { return d.guardYd > 0.0f ? FarPark::SideOf(donor.horde) : FarPark::Side::Any; };
                     // LivingEmptyTown: a town with a goal but no normal spot, asked once a pass.
                     struct EmptyAsk
                     {
-                        EmptyTown::Town town;
+                        std::map<FarPark::Side, EmptyTown::Town> towns;
                         bool refused[2] = {false, false}; // counted already: Alliance, Horde
                         int route[2] = {-1, -1};          // a gryphon route out of view: -1 not asked
                         EmptyTown::Answers answers;       // one a side and level; LivingAirPct and the gap still decide on Air
                     };
                     std::map<size_t, EmptyAsk> emptyOf;
-                    auto const emptySpotFor = [&](size_t playerIndex, FarPark::Donor const& donor) -> int
+                    auto const emptySpotFor = [&](size_t playerIndex, FarPark::Donor const& donor,
+                        std::vector<uint32_t> const& goals) -> int
                     {
                         D::NearPlayer const& p = rest[playerIndex];
                         auto found = emptyOf.find(playerIndex);
                         if (found == emptyOf.end())
                         {
                             found = emptyOf.emplace(playerIndex, EmptyAsk()).first;
-                            found->second.town = EmptyTown::Look(d.flashNodes,
-                                FarPark::Goals(d.flashNodes, p.map, p.x, p.y, radiusYd, p.z, nearConf.maxHeightYd), viewers, p.map,
-                                p.x, p.y, p.z, conf.hiddenYd, nearConf.sightYd, nearConf.maxHeightYd, nearConf.empty,
-                                nearConf.tripMs, nearConf.spots.on, nearConf.spotRecord ? &d.spotRecord : nullptr);
                             if (nearConf.spots.on) // lists the town: otherwise its extra points are never looked for
                                 ArrivalPlaceFor(p, nearConf.spots, turnNowMs);
                         }
                         EmptyAsk& ask = found->second;
+                        auto town = ask.towns.find(sideOf(donor));
+                        if (town == ask.towns.end())
+                            town = ask.towns.emplace(sideOf(donor), EmptyTown::Look(d.flashNodes, goals, viewers, p.map,
+                                p.x, p.y, p.z, conf.hiddenYd, nearConf.sightYd, nearConf.maxHeightYd, nearConf.empty,
+                                nearConf.tripMs, nearConf.spots.on, nearConf.spotRecord ? &d.spotRecord : nullptr,
+                                sideOf(donor))).first;
                         size_t const side = donor.horde ? 1 : 0;
                         auto const zoneOk = [&](uint32_t zone) { return FlashSpotZoneOk(zone, donor.level, donor.horde, p.zone); };
                         bool const paused =
@@ -9035,7 +9115,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         };
                         EmptyTown::Via const via = ask.answers.For(donor.horde, donor.level, [&]()
                         {
-                            return EmptyTown::ViaFor(ask.town, d.flashNodes, zoneOk,
+                            return EmptyTown::ViaFor(town->second, d.flashNodes, zoneOk,
                                 {donor.level, donor.horde, nearConf.dangerLevels}, paused, airOk);
                         });
                         if (via != EmptyTown::Via::None)
@@ -9050,21 +9130,23 @@ void BotManager::UpdateBots(uint32_t diff)
                     auto const spotFor = [&](size_t playerIndex, FarPark::Donor const& donor) -> int
                     {
                         D::NearPlayer const& p = rest[playerIndex];
-                        auto found = spotsOf.find(playerIndex);
-                        if (found == spotsOf.end())
-                        {
-                            std::vector<uint32_t> const goals =
-                                FarPark::Goals(d.flashNodes, p.map, p.x, p.y, radiusYd, p.z, nearConf.maxHeightYd);
-                            found = spotsOf.emplace(playerIndex, std::make_pair(!goals.empty(), FarPark::HiddenSpots(d.flashNodes,
-                                goals, viewers, p.map, p.x, p.y, conf.hiddenYd, p.z, nearConf.maxHeightYd))).first;
-                        }
-                        if (!found->second.first)
-                            return -1;
-                        if (nearConf.empty.on && found->second.second.empty())
-                            return emptySpotFor(playerIndex, donor);
-                        return FarPark::PickSpot(found->second.second, d.flashNodes, [&](uint32_t zone)
-                            { return FlashSpotZoneOk(zone, donor.level, donor.horde, p.zone); }, 0,
-                            {donor.level, donor.horde, nearConf.dangerLevels}) ? 1 : 0;
+                        auto found = viewOf.find({playerIndex, sideOf(donor)});
+                        if (found == viewOf.end())
+                            found = viewOf.emplace(std::make_pair(playerIndex, sideOf(donor)), FarPark::ViewFor(d.flashNodes,
+                                viewers, p.map, p.x, p.y, p.z, radiusYd, conf.hiddenYd, nearConf.maxHeightYd, sideOf(donor))).first;
+                        FarPark::SideView const& view = found->second;
+                        int answer = 0;
+                        if (view.goals.empty())
+                            answer = view.guarded ? -2 : -1; // guards: the other side's bots behind this one may still come
+                        else if (nearConf.empty.on && view.spots.empty())
+                            answer = emptySpotFor(playerIndex, donor, view.goals);
+                        else
+                            answer = FarPark::PickSpot(view.spots, d.flashNodes, [&](uint32_t zone)
+                                { return FlashSpotZoneOk(zone, donor.level, donor.horde, p.zone); }, 0,
+                                {donor.level, donor.horde, nearConf.dangerLevels}) ? 1 : 0;
+                        if (answer != 1 && view.guarded)
+                            ++tallies[playerIndex].guards[donor.horde ? 1 : 0];
+                        return answer;
                     };
                     FarPark::WakePlan const plan =
                         FarPark::PlanWakes(rest, parkedDonors, DirectorNearFits, spotFor, budget - nearSteered,
@@ -9188,7 +9270,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 // Why the short players' pool bots were not steered to them (one line per player and zone).
                 for (auto const& kv : d.donors)
                     TB_LOG_BASIC("TortoiseBots: %s",
-                        TortoiseBots::Director::DonorLine(kv.first.first, kv.first.second, kv.second).c_str());
+                        TortoiseBots::Director::DonorLine(kv.first.first, kv.first.second, kv.second, d.guardYd > 0.0f).c_str());
                 d.donors.clear();
                 d.guard.NextLine();
                 for (auto it = d.retargets.begin(); it != d.retargets.end();)

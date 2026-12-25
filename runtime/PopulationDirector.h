@@ -288,6 +288,7 @@ struct NearMove
     uint32_t player = 0; // NearPlayer::guid
     size_t playerIndex = 0;
     float fromYd = 0;
+    bool horde = false;  // the bot's side: its goals may be others (LivingNearGuardYd)
 };
 
 inline float Dist2D(float ax, float ay, float bx, float by)
@@ -315,6 +316,7 @@ enum DonorCheck : uint8_t
     DonorEnemy,     // ... the other faction's home
     DonorLevel,     // ... does not fit the bot's level
     DonorUnknown,   // ... has no travel node or no known level
+    DonorGuards,    // guards close every goal near the player to its side (LivingNearGuardYd)
     DonorFar,       // past the pull cap
     DonorEnough,    // fits, but nearer bots covered the shortage
     DonorBudget,    // fits, but the pass's moves were spent
@@ -327,7 +329,7 @@ enum DonorCheck : uint8_t
 inline char const* DonorCheckName(uint8_t check)
 {
     static char const* const names[DonorCheckCount] = {"offworld", "parked", "enroute", "state", "map", "lease", "routine",
-        "target", "taken", "band", "capital", "closed", "enemy", "level", "unknown", "far", "enough", "budget",
+        "target", "taken", "band", "capital", "closed", "enemy", "level", "unknown", "guards", "far", "enough", "budget",
         "noGoal", "steerNull", "ok"};
     return check < DonorCheckCount ? names[check] : "?";
 }
@@ -337,6 +339,7 @@ struct DonorTally
     uint32_t counts[DonorCheckCount] = {};
     uint32_t passes = 0;   // passes counted
     uint32_t noBudget = 0; // passes with a shortage but no move to spend: no bot was looked at
+    uint32_t guards[2] = {}; // Alliance, Horde: bots, walking or parked, passed over because of guards (LivingNearGuardYd)
 
     void Add(DonorCheck check) { ++counts[check]; }
     // A picked bot that was not steered after all.
@@ -354,6 +357,8 @@ struct DonorTally
             counts[i] += other.counts[i];
         passes += other.passes;
         noBudget += other.noBudget;
+        guards[0] += other.guards[0];
+        guards[1] += other.guards[1];
     }
     uint32_t Checked() const
     {
@@ -366,13 +371,16 @@ struct DonorTally
 
 // "director donors player=<guidLow> zone=<id> anchor=<0/1> passes=<n> noBudget=<n> checked=<n> offworld=<n> ... ok=<n>"
 // (anchor=1: a test anchor, TestAnchor::DirectorId). Summed over the minute's passes: divide by passes for one pass.
-inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& tally)
+// guardRule (LivingNearGuardYd is on): ends with " refusedA=guards:<n> refusedH=guards:<n>", DonorTally::guards.
+inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& tally, bool guardRule = false)
 {
     std::string line = "director donors player=" + std::to_string(player) + " zone=" + std::to_string(zone) +
         " anchor=" + (TestAnchor::IsAnchorId(player) ? "1" : "0") + " passes=" + std::to_string(tally.passes) + " noBudget=" +
         std::to_string(tally.noBudget) + " checked=" + std::to_string(tally.Checked());
     for (uint8_t i = 0; i < DonorCheckCount; ++i)
         line += std::string(" ") + DonorCheckName(i) + "=" + std::to_string(tally.counts[i]);
+    if (guardRule)
+        line += " refusedA=guards:" + std::to_string(tally.guards[0]) + " refusedH=guards:" + std::to_string(tally.guards[1]);
     return line;
 }
 
@@ -381,9 +389,11 @@ inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& t
 // pullMaxYd (LivingNearPullMaxYd, planner 2026-12-19): a bot farther than this from the player is never its donor
 // (N2's relocation is for those); it also bounds how long a steered bot stays always-active ("travel once").
 // tallies (one per player, log only): counts each free bot on the player's map once; why() names the fit check that failed.
+// sideOk: false when guards leave that side no goal near that player (players' index, horde); only its bots are left out.
 inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, std::vector<NearBot> const& free,
     float radiusYd, std::function<bool(uint32_t, uint32_t, bool)> const& fits, uint32_t budget, float pullMaxYd = 1e9f,
-    std::vector<DonorTally>* tallies = nullptr, std::function<DonorCheck(uint32_t, uint32_t, bool)> const& why = {})
+    std::vector<DonorTally>* tallies = nullptr, std::function<DonorCheck(uint32_t, uint32_t, bool)> const& why = {},
+    std::function<bool(size_t, bool)> const& sideOk = {})
 {
     std::vector<NearMove> moves;
     std::vector<size_t> order;
@@ -432,6 +442,11 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
                     count(why ? why(p.zone, b.level, b.horde) : DonorLevel);
                 continue;
             }
+            if (sideOk && !sideOk(pi, b.horde))
+            {
+                count(DonorGuards);
+                continue;
+            }
             float const d = Dist2D(b.x, b.y, p.x, p.y);
             if (d > pullMaxYd)
             {
@@ -454,7 +469,7 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
             }
             count(DonorOk);
             used.insert(free[c.second].guid);
-            moves.push_back({free[c.second].guid, p.guid, pi, c.first});
+            moves.push_back({free[c.second].guid, p.guid, pi, c.first, free[c.second].horde});
             ++taken;
         }
         if (moves.size() >= budget && !tallies)
@@ -484,6 +499,25 @@ inline std::vector<size_t> NearNodes(std::vector<std::pair<float, float>> const&
     }
     if (fallback && pick.empty() && !byDist.empty())
         pick.push_back(byDist.front().second);
+    return pick;
+}
+
+// NearNodes for one side: without the nodes closed to it (closed: one per xy). The fallback is only for a place where no
+// node at all is in reach: guards are no reason to walk to a farther one. None closed: the same as NearNodes.
+inline std::vector<size_t> NearOpenNodes(std::vector<std::pair<float, float>> const& xy, std::vector<bool> const& closed,
+    float px, float py, float radiusYd, bool fallback)
+{
+    std::vector<std::pair<float, float>> open;
+    std::vector<size_t> index;
+    for (size_t i = 0; i < xy.size(); ++i)
+        if (!closed[i])
+        {
+            open.push_back(xy[i]);
+            index.push_back(i);
+        }
+    std::vector<size_t> pick = NearNodes(open, px, py, radiusYd, fallback && NearNodes(xy, px, py, radiusYd, false).empty());
+    for (size_t& i : pick)
+        i = index[i];
     return pick;
 }
 

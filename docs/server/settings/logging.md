@@ -577,10 +577,15 @@ Every pool bot counts once per pass, at the first check it fails, so the counts 
 | `routine`, `target` | has no travel strategy or is in downtime; has no travel target, or one it must keep |
 | `taken`, `band` | was given to another player this pass; is already near a player |
 | `capital`, `closed`, `enemy`, `level`, `unknown` | does not fit the player's zone (`unknown`: the zone has no travel node or no known level) |
+| `guards` | fits, but guards close every goal near the player to its side (`LivingNearGuardYd`) |
 | `far` | is farther than `LivingNearPullMaxYd` |
 | `enough`, `budget` | fits, but nearer bots covered the shortage, or the pass had no moves left |
 | `noGoal`, `steerNull` | was picked, but there was no travel node on the map, or it could not be steered |
 | `ok` | was steered |
+
+With `AiPlayerbot.LivingNearGuardYd` above 0 the line ends with ` refusedA=guards:<n> refusedH=guards:<n>`: the Alliance and the Horde bots, walking (`guards` in the table) and parked, that were passed over for this place because of guards. A parked bot counts when guards leave its side no goal there, or a goal but no normal landing spot and no other way in was found. Summed over the passes like the rest, so one bot can count in every pass. `guards:0` means none was. With the setting at 0 the two fields are left out.
+
+`TortoiseBots: run switch AiPlayerbot.LivingNearGuardYd: <yd> (...) nodes=<n> closedA=<n> closedH=<n> ms=<n>` comes once after a server start, when the travel nodes are listed, and on every change: the travel nodes and the points of `LivingSpotExtra` found so far, how many of them are closed to the Alliance and to the Horde, and the time it took. With 0 both counts are 0.
 
 ### Flashlight lines (`LivingFarLod = 1`)
 
