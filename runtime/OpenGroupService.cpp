@@ -347,6 +347,24 @@ bool InOurParty(::Player* bot, uint32_t groupId)
     return group && group->GetId() == groupId && group->GetMembersCount() == 2;
 }
 
+// The unit as an elite, or nullptr.
+::Creature* EliteOf(::Unit* unit)
+{
+    ::Creature* const creature = unit ? unit->ToCreature() : nullptr;
+    CreatureInfo const* const info = creature ? creature->GetCreatureInfo() : nullptr;
+    return info && info->rank != CREATURE_ELITE_NORMAL && info->rank != CREATURE_ELITE_RARE ? creature : nullptr;
+}
+
+// The elites after the bot or its pet.
+void AddElitesOn(::Player* bot, std::vector<uint32_t>& elites)
+{
+    for (::Unit* const unit : { static_cast<::Unit*>(bot), static_cast<::Unit*>(bot->GetPet()) })
+        if (unit)
+            for (::Unit* const attacker : unit->GetAttackers())
+                if (::Creature* const elite = EliteOf(attacker))
+                    elites.push_back(elite->GetGUIDLow());
+}
+
 // Is a real player in the bot's party?
 bool WithRealPlayer(::Player* bot)
 {
@@ -870,8 +888,18 @@ bool OpenGroupService::Step(Pair& pair, std::vector<Near> const& players, uint32
         for (Bot const& bot : pair.bot)
             leases.TryAcquire(bot.guid, BotActivity::OpenGroup, kLeaseMs);
     if (!present)
+    {
+        pair.elitesOn.clear();
         return true;
+    }
 
+    std::vector<uint32_t> elitesOn;
+    for (::Player* const bot : bots)
+        AddElitesOn(bot, elitesOn);
+    auto const has = [](std::vector<uint32_t> const& list, uint32_t guid)
+    {
+        return std::find(list.begin(), list.end(), guid) != list.end();
+    };
     bool bothAlive = true, bothFree = true;
     for (int i = 0; i < 2; ++i)
     {
@@ -888,14 +916,16 @@ bool OpenGroupService::Step(Pair& pair, std::vector<Near> const& players, uint32
         }
         bothAlive = bothAlive && !dead;
         bothFree = bothFree && !dead && !sServerFacade.IsInCombat(bots[i]);
-        // Each elite once. Who began the fight is not known here.
-        ::Unit* const victim = bots[i]->GetVictim();
-        ::Creature* const creature = victim ? victim->ToCreature() : nullptr;
-        uint32 const rank = creature && creature->GetCreatureInfo() ? creature->GetCreatureInfo()->rank : CREATURE_ELITE_NORMAL;
-        uint32_t const elite = rank != CREATURE_ELITE_NORMAL && rank != CREATURE_ELITE_RARE ? creature->GetGUIDLow() : 0;
-        bot.text.eliteFights += elite && elite != bot.eliteTarget;
-        bot.eliteTarget = elite;
+        ::Creature* const elite = EliteOf(bots[i]->GetVictim());
+        if (!elite || has(bot.elites, elite->GetGUIDLow()))
+            continue;
+        uint32_t const guid = elite->GetGUIDLow();
+        bot.elites.push_back(guid);
+        ++bot.text.eliteFights;
+        Say(bots[i], "eliteFight", pair.id, EliteText(pair.id, pair.real, bot.text, elite->GetEntry(), elite->GetLevel(),
+            BeganOf(has(pair.bot[1 - i].elites, guid), has(pair.elitesOn, guid), has(elitesOn, guid))));
     }
+    pair.elitesOn.swap(elitesOn);
 
     float const apart = YardsTo(bots[0], bots[1]->GetMapId(), bots[1]->GetPositionX(), bots[1]->GetPositionY());
     pair.lostMs = LostMs(pair.lostMs, passedMs, apart, bothFree, m_settings);
@@ -927,6 +957,7 @@ bool OpenGroupService::Step(Pair& pair, std::vector<Near> const& players, uint32
         Lead(pair, bots, players, nowMs);
     facts.noTarget = pair.noTarget;
     facts.goalSets = pair.goalSets;
+    facts.arrived = pair.arrivedMs != 0;
     facts.idleMs = WorldTimer::getMSTimeDiff(pair.killMs, nowMs);
     if (End const end = EndOf(facts, m_settings); end != End::None)
     {
@@ -946,7 +977,7 @@ void OpenGroupService::LetGo(Pair& pair, int which, uint32_t nowMs)
     // Fetched for each bot anew: when the other one left, the core may have ended the party.
     ::Player* const player = FindBot(bot.guid);
     if (::Group* const group = player ? player->GetGroup() : nullptr;
-        group && LeavesParty(pair.groupId, group->GetId(), WithRealPlayer(player)))
+        group && LeavesParty(pair.groupId, group->GetId(), WithRealPlayer(player) || BotCommands::IsBotBound(player)))
         group->RemoveMember(player->GetObjectGuid(), 0);
     if (::PlayerbotAI* const ai = AiOf(player))
     {

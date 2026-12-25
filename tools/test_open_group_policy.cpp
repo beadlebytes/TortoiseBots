@@ -183,7 +183,9 @@ static void Ends()
     CHECK(with([](EndFacts& f) { f.goalSets = kMaxGoalSets; }) == End::None);
     CHECK(with([](EndFacts& f) { f.goalSets = kMaxGoalSets + 1; }) == End::GoalLost);
     CHECK(with([](EndFacts& f) { f.idleMs = 5 * 60000 - 1; }) == End::None);
-    CHECK(with([](EndFacts& f) { f.idleMs = 5 * 60000; }) == End::Stall);
+    CHECK(with([](EndFacts& f) { f.idleMs = 5 * 60000; }) == End::NotArrived);
+    CHECK(with([](EndFacts& f) { f.idleMs = 5 * 60000; f.arrived = true; }) == End::Stall);
+    CHECK(with([](EndFacts& f) { f.idleMs = 5 * 60000 - 1; f.arrived = true; }) == End::None);
     // Only watched: nothing it does on its own ends it early.
     CHECK(with([](EndFacts& f) { f.errand = f.noTarget = true; f.deadMs = f.lostMs = f.idleMs = 10 * 60000; f.goalSets = 99; },
         false) == End::None);
@@ -220,7 +222,7 @@ static void Others()
     CHECK(!LeavesParty(7, 9, false)); // it is in a raid now
     CHECK(!LeavesParty(7, 0, false)); // in none
     CHECK(!LeavesParty(0, 0, false) && !LeavesParty(0, 9, false)); // the join failed
-    CHECK(!LeavesParty(7, 7, true));  // a real player came in: theirs
+    CHECK(!LeavesParty(7, 7, true));  // a real player came in, or a commander bound it: theirs
     EndFacts f;
     f.player = f.taken = true;
     CHECK(EndOf(f, s) == End::Player);
@@ -230,6 +232,20 @@ static void Others()
     CHECK(!GivesWay(true, true, true, false));   // the core refuses these
     CHECK(!GivesWay(true, false, false, false));
     CHECK(!GivesWay(true, false, true, true));
+}
+
+static void Elites()
+{
+    // partnerFought, onThemBefore, onThemNow
+    CHECK(BeganOf(false, false, false) == Began::Pair); // the one case a test counts against us
+    CHECK(BeganOf(false, false, true) == Began::Unclear);
+    CHECK(BeganOf(false, true, true) == Began::Elite && BeganOf(false, true, false) == Began::Elite);
+    CHECK(BeganOf(true, false, false) == Began::Helps && BeganOf(true, true, true) == Began::Helps);
+    BotText bot;
+    bot.name = "Anna";
+    bot.level = 12;
+    CHECK(EliteText(7, true, bot, 448, 11, Began::Unclear) == "id=7 kind=real bot=Anna level=12 elite=448 eliteLevel=11 "
+        "began=unclear");
 }
 
 static void Lines()
@@ -265,7 +281,7 @@ static void Lines()
     m.skipped[0] = 4;
     CHECK(MinuteLine(Mode::Form, 1, 2, 30, m) == "TortoiseBots: open groups mode=2 real=1 watched=2 oldestSec=30 matched=2 formed=0 "
         "joinFailed=0 mixedRefused=0 noGoal=0 capped=0 busy=0 | ended off=0 offline=0 gone=0 player=0 taken=0 done=1 time=0 errand=0 dead=0 "
-        "lost=0 noTarget=0 goalLost=0 stall=0 invited=0 | near players free=4 gone=0 grouped=0 busy=0 town=0 fighting=0 trip=0 noTravel=0 "
+        "lost=0 noTarget=0 goalLost=0 notArrived=0 stall=0 invited=0 | near players free=4 gone=0 grouped=0 busy=0 town=0 fighting=0 trip=0 noTravel=0 "
         "errand=0 rested=0 noQuest=0");
 }
 
@@ -277,6 +293,7 @@ int main()
     Pairing();
     Ends();
     Others();
+    Elites();
     Lines();
     std::printf("%s: %d checks, %d failed\n", g_fail ? "FAILED" : "passed", g_checks, g_fail);
     return g_fail ? 1 : 0;

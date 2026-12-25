@@ -220,12 +220,12 @@ inline std::vector<Match> Matches(std::vector<Candidate> const& all, Settings co
     return found;
 }
 
-enum class End : uint8_t { None, Off, Offline, Gone, Player, Taken, Done, Time, Errand, Dead, Lost, NoTarget, GoalLost, Stall,
-    Invited, Count };
+enum class End : uint8_t { None, Off, Offline, Gone, Player, Taken, Done, Time, Errand, Dead, Lost, NoTarget, GoalLost, NotArrived,
+    Stall, Invited, Count };
 inline char const* EndName(End end)
 {
     static char const* const names[] = { "none", "off", "offline", "gone", "player", "taken", "done", "time", "errand", "dead",
-        "lost", "noTarget", "goalLost", "stall", "invited" };
+        "lost", "noTarget", "goalLost", "notArrived", "stall", "invited" };
     static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(End::Count), "a name for every End");
     return end < End::Count ? names[static_cast<size_t>(end)] : "?";
 }
@@ -244,6 +244,7 @@ struct EndFacts
     uint32_t lostMs = 0;   // too far apart, both alive and out of combat
     bool noTarget = false; // nothing left of the quest within reach
     uint32_t goalSets = 0; // the leader's goal had to be given again, since the last kill
+    bool arrived = false;  // the leader has been at the target
     uint32_t idleMs = 0;   // since the last kill, the arrival or (never there) the start
 };
 // A watched pair does what it wants: it ends only with the switch, its bots, the quest or the time.
@@ -275,13 +276,16 @@ inline End EndOf(EndFacts const& f, Settings const& s)
         return End::NoTarget;
     if (f.goalSets > kMaxGoalSets)
         return End::GoalLost;
-    return f.idleMs >= s.stallMinutes * 60000 ? End::Stall : End::None;
+    if (f.idleMs < s.stallMinutes * 60000)
+        return End::None;
+    return f.arrived ? End::Stall : End::NotArrived; // no kill there, or never got there
 }
 // Jeff's rule: the service touches only parties it made. A pair that is over leaves its own party; a bot that turned up in
-// another group (a raid, a crew), or whose party a real player is in by now, only loses the claim.
-inline bool LeavesParty(uint32_t ownParty, uint32_t partyNow, bool realPlayerInIt)
+// another group (a raid, a crew), or whose party is another's by now (a real player is in it, or a commander bound it), only
+// loses the claim.
+inline bool LeavesParty(uint32_t ownParty, uint32_t partyNow, bool othersNow)
 {
-    return ownParty && partyNow == ownParty && !realPlayerInIt;
+    return ownParty && partyNow == ownParty && !othersNow;
 }
 // A real player invites one of the two: the core refuses an invite to a bot in a party, so the pair ends first (Invited).
 // Not for an invite the core refuses anyway, and not across the sides.
@@ -295,6 +299,19 @@ inline uint32_t LostMs(uint32_t lostMs, uint32_t passedMs, float yards, bool bot
     if (yards <= static_cast<float>(s.loseYards))
         return 0;
     return bothFree ? lostMs + passedMs : lostMs;
+}
+
+// Who began the fight with an elite, from looks a second apart. Pair: the elite was not after the two (or their pets) when
+// one of them went for it. Unclear: both were already at it at the first look. Helps: the other one of the pair had begun.
+enum class Began : uint8_t { Elite, Pair, Helps, Unclear };
+inline char const* BeganName(Began began)
+{
+    return began == Began::Elite ? "elite" : began == Began::Pair ? "pair" : began == Began::Helps ? "helps" : "unclear";
+}
+// partnerFought: the other one fights or fought this elite; onThemBefore, onThemNow: it was after them at the last look, is now.
+inline Began BeganOf(bool partnerFought, bool onThemBefore, bool onThemNow)
+{
+    return partnerFought ? Began::Helps : onThemBefore ? Began::Elite : onThemNow ? Began::Unclear : Began::Pair;
 }
 
 // The rows. Fixed form: the test's judge reads them. -1: nothing to measure yet.
@@ -330,6 +347,12 @@ inline std::string HeadText(PairText const& p)
 inline std::string MatchedText(PairText const& p, int yards, int targetYards)
 {
     return HeadText(p) + " yards=" + std::to_string(yards) + " targetYards=" + std::to_string(targetYards);
+}
+inline std::string EliteText(uint32_t id, bool real, BotText const& bot, uint32_t elite, uint32_t eliteLevel, Began began)
+{
+    return "id=" + std::to_string(id) + " kind=" + (real ? "real" : "watched") + " bot=" + bot.name + " level=" +
+        std::to_string(bot.level) + " elite=" + std::to_string(elite) + " eliteLevel=" + std::to_string(eliteLevel) + " began=" +
+        BeganName(began);
 }
 struct Life
 {

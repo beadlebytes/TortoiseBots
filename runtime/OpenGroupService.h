@@ -67,7 +67,7 @@ private:
         OpenGroup::BotText text;
         uint32_t deadSinceMs = 0;
         bool dead = false;
-        uint32_t eliteTarget = 0; // the elite it fights now
+        std::vector<uint32_t> elites; // the ones it fought, each once
         bool wander = false;      // we added "wander"
         std::vector<std::string> strategies; // before the party
     };
@@ -81,6 +81,7 @@ private:
         Bot bot[2]; // 0: the leader
         Goal goal;
         std::vector<ai::WorldPosition*> used;
+        std::vector<uint32_t> elitesOn; // the elites after one of the two (or its pet) at the last look
         OpenGroup::Life life;
         uint32_t startMs = 0, arrivedMs = 0;
         uint32_t killMs = 0;  // the last kill; before the first one the arrival, or the start
