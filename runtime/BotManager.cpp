@@ -2153,6 +2153,9 @@ ai::TravelTarget* DirectorTravelTarget(PlayerbotAI* ai)
     auto* const destination = new ai::TemporaryTravelDestination(point);
     target->SetTarget(destination, destination->getPosition());
     target->SetForced(true); // a temporary destination is only kept while forced; the trip timer lets it go
+    // SetTarget keeps the old trip's flight plan, and the walk would follow it to the flight master.
+    ai->GetAiObjectContext()->GetValue<int32>("manual int", "flight from node")->Set(0);
+    ai->GetAiObjectContext()->GetValue<int32>("manual int", "flight to node")->Set(0);
     ai->GetAiObjectContext()->GetValue<bool>("travel target active")->Reset();
     ai->GetAiObjectContext()->GetValue<bool>("travel target traveling")->Reset();
     // R153 (no steered bot ever arrived in 42 min): a pool bot away from players is "alone" and
