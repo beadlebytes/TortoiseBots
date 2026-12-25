@@ -55,6 +55,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.GreetCooldown`](#aiplayerbotgreetcooldown) | `600` | Cooldown in seconds before a bot may greet the same player again. |
 | [`AiPlayerbot.RandomBotGreet`](#aiplayerbotrandombotgreet) | `0` | Allows masterless pool bots to greet players in addition to owned bots. |
 | [`AiPlayerbot.PassingBuffs`](#aiplayerbotpassingbuffs) | `1` | Pool bots buff (and sometimes heal) real players they pass in the world. |
+| [`AiPlayerbot.TownDuels`](#aiplayerbottownduels) | `0` | Now and then two free pool bots walk to a marked spot outside a city and duel each other. |
 | [`AiPlayerbot.RandomBotShowHelmet` / `RandomBotShowCloak`](#aiplayerbotrandombotshowhelmet--randombotshowcloak) | `1` / `1` | Helmet/cloak visibility for pool bots; `0` hides them on the bots' next login. |
 | [`AiPlayerbot.PoolBotTradeMode`](#aiplayerbotpoolbottrademode) | `0` | Governs whether masterless pool bots accept trade requests from players. |
 | [`AiPlayerbot.TradeActionExcludedPrefixes`](#aiplayerbottradeactionexcludedprefixes) | `RPLL_H_,DBMv4` | Chat prefixes ignored by bots so addons do not trigger trade windows. |
@@ -589,6 +590,44 @@ Pool bots buff (and sometimes heal) real players they pass in the world.
 <summary>How it works in detail</summary>
 
 A passing priest casts Power Word: Fortitude, a druid Mark of the Wild, a mage Arcane Intellect (mana users only), a paladin one Blessing fitting the player's class; a passing priest or druid lands Renew or Rejuvenation on a player below 35% health. Only instant casts on the move: the bot never stops, turns around or leaves its travel. Buffs roll 1 in 5 per meeting with a 10-minute cooldown per bot-player pair; heals roll 1 in 2 with a 60-second cooldown.
+
+</details>
+
+### `AiPlayerbot.TownDuels`
+Now and then two free pool bots walk to a marked spot outside a city and duel each other, while a player is near.
+**Default:** `0` · **Values:** `0` off, `1` on · **Restart:** not needed (read again within 10 s of `.reload config`, as are the five settings below)
+
+| Setting | Default | Meaning |
+| :--- | :--- | :--- |
+| `AiPlayerbot.TownDuelEverySeconds` | `300` | Average pause between two duels at one spot (10-86400): each is half to one and a half times this, from the end of one. |
+| `AiPlayerbot.TownDuelMaxPairs` | `1` | Pairs at the same time at one spot (1-5). |
+| `AiPlayerbot.TownDuelPlayerYards` | `100` | How near a player, or a test anchor, has to be to the spot (10-1000). |
+| `AiPlayerbot.TownDuelPickYards` | `200` | How far from the spot the bots may be picked (20-500). |
+| `AiPlayerbot.TownDuelSpots` | three spots | `name\|map x y z;name\|map x y z`, at most 16. With one bad entry none is used (logged). |
+
+<details>
+<summary>How it works in detail</summary>
+
+Picked are pool bots of level 10 and up, at most 3 levels apart and on the same side, with 90% health or more, awake, standing, in no group, fight, queue, hire or run, and on no errand. They walk to the spot, stop 10 yards apart, and one asks the other. A pair is called off when one logs out, dies, teleports, is claimed, joins a group or is attacked on the way, and when the duel lasts longer than 3 minutes. Either way both go back to their own routine. The capitals allow no duels, so the spots are outside the gates: `stormwind-gate`, `goldshire` and `orgrimmar-gate`. The pause runs on without a player, so a spot nobody has been near for a while has its first duel soon after someone comes.
+
+The server log has one line per step, and `bot_events.csv` a `TownDuel` row:
+
+```text
+TortoiseBots: town duel picked id=7 spot=goldshire a=Anna b=Bert levels=12/14 yards=80/35
+TortoiseBots: town duel asked id=7 spot=goldshire by=Anna to=Bert walkSeconds=21
+TortoiseBots: town duel started id=7 spot=goldshire by=Anna to=Bert waitSeconds=4
+TortoiseBots: town duel ended id=7 spot=goldshire winner=Bert loser=Anna how=won seconds=38
+TortoiseBots: town duel cancelled id=8 spot=goldshire a=Cara b=Dirk reason=combat who=Dirk phase=walk seconds=12
+TortoiseBots: town duel death id=7 spot=goldshire bot=Anna phase=after killer=creature name="Mangy Wolf"
+TortoiseBots: town duel after id=7 spot=goldshire bot=Bert state=alive movedYards=143 goal=1 combat=0 duel=0 health=100
+TortoiseBots: town duel no pair spot=goldshire free=1 gone=0 fighting=2 grouped=0 busy=3 errand=0 noDuel=0 level=4 health=1 rested=2
+```
+
+- `ended` is a duel with a winner (`how=fled`: the loser left the area or gave up). `cancelled` with `phase=fight` is a duel that had started. Once no pair is open, `started` = `ended` + `cancelled phase=fight`, and `asked` = `started` + `cancelled phase=asked`.
+- `reason` is `switchedOff`, `offline`, `died`, `teleported`, `claimed`, `grouped`, `combat`, `tripLost`, `walkTimeout`, `lowHealth`, `noDuelArea`, `otherDuel`, `refused`, `notAccepted`, `declined`, `tooLong` or `interrupted`. `who=-`: no one bot is the cause.
+- `death` is a real death of one of the two, from the pick until 2 minutes after the duel. `killer` is `partner`, `player`, `creature`, `self` or `none`; `name="-"` when nobody did it.
+- `after` comes 2 minutes after the end of a duel that had started, one per bot; its last five fields are `-` for a bot that is `offline` or `dead`.
+- `no pair` counts the pool bots in reach by why they were not picked (`free`: nothing against it, but no partner), at most every 5 minutes per spot.
 
 </details>
 

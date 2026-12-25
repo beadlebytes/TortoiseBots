@@ -33,6 +33,13 @@ A pool bot passing a real player in the world casts a class buff on them and kee
 - **Passing heal:** a player below 35% health (they may be fighting; the bot stays out of combat) gets Renew (priest) or Rejuvenation (druid) when they lack it. Chance 1 in 2, 60-second cooldown per pair. No resurrection.
 - **Setting:** [`AiPlayerbot.PassingBuffs`](../server/settings/world-population.md#aiplayerbotpassingbuffs) (on by default; `0` disables the sweeps).
 
+## Duels outside the gates
+
+With `AiPlayerbot.TownDuels` on, two free pool bots now and then walk to a marked spot outside a city (the Stormwind gate, Goldshire, the Orgrimmar gate) while a player is near, and duel each other. Afterwards both go back to their own routine.
+
+- **Who duels:** pool bots of level 10 and up, at most 3 levels apart, on the same side, healthy, in no group and on no errand.
+- **Setting:** [`AiPlayerbot.TownDuels`](../server/settings/world-population.md#aiplayerbottownduels) (off by default).
+
 ## Grouping & party invites
 
 | What happens | Details | Setting |

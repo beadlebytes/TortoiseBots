@@ -21,6 +21,7 @@ enum Item : uint8_t
     AltBot,
     Downtime,
     PassingBuffs,
+    TownDuels,
     BotsLoop,         // OnWorldUpdate's m_bots lifecycle loop
     SyncNative,       // keep-out tick + sRandomBotFacade.SyncNativePlayers
     Pass,             // UpdateBots (BOTPERF passUs)
@@ -48,7 +49,7 @@ enum Item : uint8_t
 inline char const* ItemName(Item item)
 {
     static char const* const names[Count] = { "drain", "deferredPackets", "leases", "altBot", "downtime",
-        "passingBuffs", "botsLoop", "syncNative", "pass", "sweeps", "remoteCommanders", "observedRaids",
+        "passingBuffs", "townDuels", "botsLoop", "syncNative", "pass", "sweeps", "remoteCommanders", "observedRaids",
         "playerConvenience", "randomBot", "walkTest", "botOrder", "hireProvision", "hireLifecycle", "guildOrders",
         "ahMarket", "ahBot", "bgQueue", "observability", "traces", "gear", "lfg", "lftFill" };
     return item < Count ? names[item] : "?";
