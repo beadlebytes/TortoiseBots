@@ -64,6 +64,8 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.TurtleMountAtLevel`](#aiplayerbotturtlemountatlevel) | `18` | Level where bots learn the custom Swift Riding Turtle slow mount. |
 | [`AiPlayerbot.LevelUpMounts`](#aiplayerbotlevelupmounts) | `1` | Teaches standard racial mounts automatically when bots reach level 40 and 60. |
 | [`AiPlayerbot.RandomBotShopMounts`](#aiplayerbotrandombotshopmounts) | `0` | Restricts bots to racial mounts, blocking cross-race and rare shop mounts. |
+| [`AiPlayerbot.LowLevelMountShare`](#aiplayerbotlowlevelmountshare) | `0` | Percent of pool bots of level 18 to 39 that ride a listed mount instead of the turtle. |
+| [`AiPlayerbot.LowLevelMountList`](#aiplayerbotlowlevelmountlist) | 11 mounts | The mounts for `LowLevelMountShare`, as `item:level`. |
 | [`AiPlayerbot.RepopAtGraveyard`](#aiplayerbotrepopatgraveyard) | `1` | Dead masterless bots release to nearest graveyard instead of starting zone. |
 | [`AiPlayerbot.AvoidHostileTowns`](#aiplayerbotavoidhostiletowns) | `1` | Prevents masterless bots from traveling near enemy faction town guards. |
 | [`AiPlayerbot.ExtraTownGuardEntries`](#aiplayerbotextratownguardentries) | `5996,5997,5998,5999,6000,6001,6002,6003` | Creatures that count as town guards although the data does not mark them. |
@@ -687,6 +689,32 @@ Restricts random bots and hired companions to mounts matching their own characte
 When set to `0`, random bots and hired companions ride strictly standard vendor mounts that correspond to their race (normal mounts at 40, epic mounts at 60). Cross-race mounts, store mounts, and rare raid or dungeon mount drops are omitted.
 
 Setting this to `1` restores older behavior, allowing bots to ride any mount including cross-race and rare drop mounts. Player-owned alternate characters are never restricted by this setting.
+
+</details>
+
+### `AiPlayerbot.LowLevelMountShare`
+Percent of the random pool bots (hired companions too) of level 18 to 39 that ride a mount from `LowLevelMountList` instead of the Swift Riding Turtle.
+**Default:** `0` · **Values:** `0` turtle only, `1`-`100` percent · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+Who gets a listed mount, and which one, follows from the bot's id, so it stays the same after a restart, and raising the share keeps the bots that already had one. A bot still below the level of its mount rides the turtle until then. Existing bots learn theirs the next time they are about to mount; a bot needs a usable mount (normally the turtle, see `TurtleMountAtLevel`) to get that far. Without riding skill every mount is as slow as the turtle.
+
+From level 40 the racial rule (`RandomBotShopMounts`) decides again and the listed mount is left alone; with `RandomBotShopMounts = 1` a bot of 40 or more may still ride it. Setting the share back to `0` returns every bot to the turtle; the learned mount stays in its spell book, unused.
+
+Log lines: `LOWLEVELMOUNT settings share= mounts= unreadable= dropped=` at the start and when a value changes (`dropped=-` means none), `LOWLEVELMOUNT learning bot= level= item= spell= result=` when a bot learns its mount, and, while the share is above 0, `LOWLEVELMOUNT mounting bot= guid= level= spell= item= listed=` each time a pool bot of any level starts to mount within sight of a real player or a test anchor. `listed=1` is the bot's own listed mount, `item=0` a mount without an item (class mounts, travel forms such as spell 783). A bot that mounts twice writes two lines, so count different `guid` values.
+
+</details>
+
+### `AiPlayerbot.LowLevelMountList`
+The mounts for `LowLevelMountShare`, as `item:lowest bot level`, comma separated.
+**Default:** `8630:18,12303:18,12325:18,12326:18,12327:18,50072:18,50073:18,50400:18,81251:30,81252:30,81253:30` · **Values:** item ids with a level from 1 to 39 · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+Left out and named in the log: items that teach no mount, mounts that drop from loot (raid and dungeon bosses, rare drops) and mounts with their own speed. Changing the list can give a bot a different mount.
 
 </details>
 

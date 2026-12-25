@@ -29,6 +29,7 @@
 #include "../ai/playerbot/policy/rpg/CheapLookupsPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteReachPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteCheckKeys.h"
+#include "../ai/playerbot/policy/travel/LowLevelMountKeys.h"
 #include "../runtime/AsyncMovePlanPolicy.h"
 #include "../runtime/LockWaitStats.h"
 #include "../runtime/SafeSpotStats.h"
@@ -336,6 +337,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
         ReloadTurnCapKeys();
         TortoiseBots::ReloadCadenceConf(); // R-cad: bots pick a new value up within 5 s
         PassingBuffsService::Instance().ReloadConfig(); // PassingBuffChance, PauseSeconds, RetrySeconds
+        ai::ReloadLowLevelMountKeys(); // LowLevelMountShare, LowLevelMountList
     }
     // C0a "BOTPERF slow": diff is the last world tick's length, so the kept parts of that tick are printed now, under
     // its number.

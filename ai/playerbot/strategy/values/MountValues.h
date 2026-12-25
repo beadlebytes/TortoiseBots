@@ -47,6 +47,10 @@ namespace ai
         uint32 GetItemId() const;
         bool IsValidLocation(Player* bot);
         bool IsAllowedFor(Player* bot) const;
+        // The listed mount this pool bot rides below 40 besides the turtle (LowLevelMountShare), or 0. Any thread.
+        static uint32 GetLowLevelMountSpell(Player* bot);
+        // True for a pool bot of any level while LowLevelMountShare is above 0: its mounts near a player are logged.
+        static bool LogsMounting(Player* bot);
 
     private:
         const ItemPrototype* proto = nullptr;
