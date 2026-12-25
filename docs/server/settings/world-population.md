@@ -725,18 +725,25 @@ Free pool bots help at a timed event when its module asks for them.
 
 It needs a core with `WorldEventShared.h` and an event module that asks, such as mod-world-events; without them it does nothing. It does not need any `OpenGroup` setting. A request names the side, the levels, how many bots are wanted and how many are needed at least. While some are missing, the free pool bots are looked at every 5 seconds: alive, in no group, queue, hire or run, not on a guild order or a forced trip, with room in their bags and whole gear. Awake ones must be in the event's zone and near enough to walk there before the start; parked ones come from anywhere. One that can tank and one that can heal by the dungeon finder's own check go first, damage dealers take the other places, and the place of a role nobody can fill. A party has five bots at most. The side and the level are checked again for every bot that is picked.
 
+A parked helper comes into the world between the two distances above, at a point no real player can see (the same check as for a bot that lands near a player), and walks in. If no such point is found for a minute, it is let go, and only awake bots are looked for during the next minute. Every helper is on a forced trip to the meeting place and stands still there; hurt ones eat and drink first. As soon as two are there they make a party. One that can tank leads it: the others wait for it until 30 seconds before the start, and it takes over the lead if it comes later. A helper chooses no trip of its own and counts for elites as a bot alone. They do not start the event: they wait until it runs, its enemies are known and a real player is near. If something attacks them on the way, they fight back.
+
 Nobody is picked with less than 3 minutes of the event left (`late`), while the average server tick is above 45 ms (`busy`), at the cap (`full`), or when the cap leaves too few for the event (`tooFew`).
 
 ```text
 TortoiseBots: event help asked event=world-events:stitches number=3 side=alliance levels=33-38 wanted=5 atLeast=3 startsInSec=240
 TortoiseBots: event help picked event=world-events:stitches number=3 bot=Anna level=35 side=alliance class=1 role=tank from=awake yards=210
 TortoiseBots: event help look event=world-events:stitches number=3 have=0 picked=5 | free=22 gone=0 ... canTank=2 canHeal=4
+TortoiseBots: event help landed event=world-events:stitches number=3 bot=Berta yards=180 tries=1
+TortoiseBots: event help arrived event=world-events:stitches number=3 bot=Anna role=tank startsInSec=150
+TortoiseBots: event help party event=world-events:stitches number=3 leader=Anna members=5
 TortoiseBots: event help ended event=world-events:stitches ... end=over coming=5 there=5
 ```
 
 - `number` is new for each turn of the event. `yards=-1`: the bot was parked. `startsInSec` is below 0 when the event runs already.
 - `look` comes for the first look, for each one that finds somebody, and once a minute while nobody is found. Its counts are the bots of the right side and level by the first reason they were not picked (`free`: none). Of the parked ones up to 60 free ones are looked at, in random order.
-- `refused` gives the reason once, when it changes. `lost` is a helper that is `offline` for 30 seconds or `taken` by something else; its place is filled again.
+- `refused` gives the reason once, when it changes. `left` comes for each helper that is let go: at the end of the event (`why` is the `end`), or before it, and then its place is filled again: `offline` for 30 seconds, `taken` by something else, `noLanding`, or `strayed` (it had arrived and was more than 150 yards away for a minute).
+- `strategies=same` on `left`: the bot has the strategies it had before. `-`: it was still parked, or is offline.
+- `joinFailed` (once per event): a helper could not get into the party; it is tried again every second.
 - `end` is `over` (the request is gone), `timeUp` or `off` (the setting).
 
 </details>

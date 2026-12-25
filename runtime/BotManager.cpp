@@ -7136,6 +7136,48 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     return true;
 }
 
+bool BotManager::LandFarParkedAround(uint32_t guidLow, uint32_t mapId, float x, float y, float z, float minYd, float maxYd, uint32_t nowMs)
+{
+    DirectorState& d = s_director;
+    auto const it = m_bots.find(guidLow);
+    ::Player* const bot = it != m_bots.end() ? sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
+    if (!bot || !d.built || !MaNGOS::IsValidMapCoord(x, y))
+        return false;
+    LivingDirectorConf const& conf = LivingDirector();
+    NearStayConf const& nearConf = NearStaySettings(nowMs);
+    bool const horde = bot->GetTeam() == HORDE;
+    FarPark::Side const side = FarPark::SideOf(horde);
+    std::vector<uint32_t> const goals = FarPark::Goals(d.flashNodes, mapId, x, y, maxYd, z, nearConf.maxHeightYd, side);
+    if (goals.empty())
+        return false;
+    std::vector<FarPark::Viewer> const viewers = FlashViewers();
+    ::Map* const map = sMapMgr.FindMap(mapId, sMapMgr.GetContinentInstanceId(mapId, x, y));
+    std::optional<FarPark::SightCheck> sight; // LivingNearSightYd, as for a landing near a player
+    if (map && nearConf.sightYd > 0.0f && nearConf.sightYd < conf.hiddenYd)
+        sight.emplace(LandingSight(*map, viewers, conf.hiddenYd, nowMs));
+    std::vector<FarPark::Spot> const spots = FarPark::SpotsInRing(FarPark::HiddenSpots(d.flashNodes, goals, viewers, mapId, x, y,
+        sight ? nearConf.sightYd : conf.hiddenYd, z, nearConf.maxHeightYd, false, {}, side), d.flashNodes, x, y, minYd, maxYd);
+    // The event chose its levels itself, so the zone's own do not count; a closed zone or the other side's home still does.
+    auto const zoneOk = [&d, horde](uint32_t zone)
+    {
+        auto const found = d.zones.find(zone);
+        bool const known = found != d.zones.end();
+        return FarPark::SpotZoneOk(known, known && found->second.closed,
+            known && (horde ? found->second.enemyHomeH : found->second.enemyHomeA), true, false);
+    };
+    uint64_t const startUs = TortoiseBots::HostPerf::NowUs();
+    FarPark::Spot const* const spot = FarPark::PickSpot(spots, d.flashNodes, zoneOk, urand(0, 1000000),
+        FarPark::Lander{bot->GetLevel(), horde, nearConf.dangerLevels}, nearConf.spotRecord ? &d.spotRecord : nullptr,
+        sight ? &*sight : nullptr);
+    uint64_t const us = sight ? TortoiseBots::HostPerf::NowUs() - startUs : 0;
+    if (sight)
+        d.flash.Sight(sight->Refused(), us);
+    if (!spot)
+        return false;
+    return LandFarParked(guidLow, spot->node, "event", 0, nowMs, &z,
+        FarPark::SightText(sight ? &*sight : nullptr, spot, d.flashNodes, us));
+}
+
 // For a claim, or the switch going off: at its paper spot, or out of sight of a viewer there. False: it stays parked.
 bool BotManager::WakeFarParkedAtPaper(uint32_t guidLow, char const* how, uint32_t nowMs)
 {

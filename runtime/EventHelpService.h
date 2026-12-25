@@ -1,7 +1,8 @@
 #pragma once
 // Pool bots that help at a timed event (AiPlayerbot.EventHelpers, 0 = off). The event modules ask through the help request
 // in the core's WorldEventShared.h; this service picks the bots and answers how many come and how many are there. The rules
-// are in EventHelpPolicy.h. A helper has the same claim as a bot of a quest pair (BotActivity::OpenGroup), but its own crew,
+// are in EventHelpPolicy.h. Parked ones land out of sight and walk in; those who are there make a party, the tank leads,
+// and they wait for the event and a player. A helper has the same claim as a bot of a quest pair (BotActivity::OpenGroup), but its own crew,
 // caps and end: the quest pairs do not count it. Without that core file the service does nothing.
 // World thread only (the request list has its own lock).
 
@@ -12,6 +13,7 @@
 #include <vector>
 
 class Player;
+class PlayerbotAI;
 
 namespace TortoiseBots
 {
@@ -30,8 +32,16 @@ private:
         std::string name;
         uint32_t level = 0;
         EventHelp::Role role = EventHelp::Role::Damage;
-        bool parked = false; // still on paper
-        uint32_t goneMs = 0;
+        bool parked = false;  // still on paper
+        bool claimed = false; // by us; then what is below holds
+        bool trip = false;    // our walk to the gather point is its trip
+        bool travelOnce = false; // we added "travel once"
+        bool arrived = false; // has been at the gather point
+        bool held = false;    // its turns are held while it waits
+        std::vector<std::string> strategies; // before the claim
+        uint32_t goneMs = 0, farMs = 0, landMs = 0;
+        uint32_t landTries = 0;
+        size_t place = 0; // EventHelp::ArriveYards
     };
     struct Crew
     {
@@ -42,13 +52,22 @@ private:
         uint32_t looks = 0; // that found nobody
         EventHelp::Refuse refused = EventHelp::Refuse::None; // said in the log already
         uint32_t there = 0;
+        uint32_t groupId = 0; // the party we made; 0: none
+        uint32_t noLandMs = 0; // no parked ones are picked for so long
+        size_t places = 0;
+        bool joinFailed = false; // said in the log already
     };
 
     void ReadSwitch(uint32_t nowMs);
-    void KeepHelpers(Crew& crew, uint32_t passedMs);
+    void KeepHelpers(Crew& crew, uint32_t passedMs, uint32_t nowMs);
     void Look(Crew& crew, int64_t now);
-    bool Claim(Helper const& helper) const;
-    void Release(Helper const& helper) const;
+    void Bring(uint32_t passedMs, uint32_t nowMs); // one parked helper at a time, over all crews
+    void Move(Crew& crew, Helper& helper, int64_t now, uint32_t nowMs);
+    bool Walk(Crew const& crew, Helper& helper, ::Player* bot, int64_t now, uint32_t nowMs);
+    void EndWalk(Helper& helper, ::PlayerbotAI* ai, uint32_t nowMs);
+    void Gather(Crew& crew, int64_t now);
+    bool Claim(Helper& helper) const; // or renews it
+    void LetGo(Crew const& crew, Helper& helper, char const* why, uint32_t nowMs);
     uint32_t CountThere(Crew const& crew) const;
     uint32_t Used() const;
     bool IsHelper(uint32_t guid) const;

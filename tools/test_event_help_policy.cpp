@@ -225,8 +225,114 @@ void Life()
     f.parked = f.ours = true;
     f.goneMs = 1000 * 1000; // on paper it is never in the world
     CHECK(LostOf(f) == Lost::None);
+    f.landMs = kNoLandMs - 1;
+    CHECK(LostOf(f) == Lost::None);
+    f.landMs = kNoLandMs;
+    CHECK(LostOf(f) == Lost::NoLanding);
     f.ours = false;
     CHECK(LostOf(f) == Lost::Taken);
+}
+
+void Away()
+{
+    HelperFacts f;
+    f.found = f.ours = true;
+    // Two helpers 600 yd apart on their way in: nobody is too far away, however long it takes.
+    uint32_t a = 0, b = 0;
+    for (int second = 0; second < 600; ++second)
+    {
+        a = FarMs(a, 1000, false, 300.0f, true);
+        b = FarMs(b, 1000, false, 300.0f, true);
+        f.farMs = std::max(a, b);
+        CHECK(LostOf(f) == Lost::None);
+    }
+    // Once it has been there: 60 s too far away.
+    CHECK(FarMs(0, 1000, true, 150.0f, true) == 0 && FarMs(5000, 1000, true, 151.0f, true) == 6000);
+    CHECK(FarMs(5000, 1000, true, 151.0f, false) == 5000); // dead or fighting
+    CHECK(FarMs(5000, 1000, true, 100.0f, true) == 0);
+    f.farMs = 59 * 1000;
+    CHECK(LostOf(f) == Lost::None);
+    f.farMs = 60 * 1000;
+    CHECK(LostOf(f) == Lost::Strayed);
+    // Ten minutes of waiting at the place end nothing.
+    uint32_t farMs = 0;
+    Request r = Asked();
+    r.end = 100000;
+    for (int64_t second = 0; second < 600; ++second)
+    {
+        farMs = FarMs(farMs, 1000, true, 5.0f, true);
+        f.farMs = farMs;
+        CHECK(LostOf(f) == Lost::None && EndOf(true, &r, r.start + second) == End::None);
+    }
+}
+
+void Steps()
+{
+    StepFacts f;
+    f.free = f.rested = true;
+    f.yards = 200.0f;
+    f.arriveYards = ArriveYards(0);
+    CHECK(StepOf(f) == Step::Walk);
+    f.walking = true;
+    CHECK(StepOf(f) == Step::None); // the travel code walks
+    f.free = false;
+    CHECK(StepOf(f) == Step::None);
+    f.free = true;
+    f.yards = f.arriveYards;
+    CHECK(StepOf(f) == Step::Arrive);
+    f.walking = false; // the trip was lost on the last step
+    CHECK(StepOf(f) == Step::Arrive);
+    f.arrived = true;
+    CHECK(StepOf(f) == Step::Hold);
+    f.rested = false;
+    CHECK(StepOf(f) == Step::None); // eats, drinks, heals
+    f.rested = true;
+    f.yards = f.arriveYards + kStrayYards;
+    CHECK(StepOf(f) == Step::Hold);
+    f.yards += 1.0f;
+    CHECK(StepOf(f) == Step::Walk);
+    f.walking = true; // on the way back: up to the place itself again
+    f.yards = f.arriveYards + 5.0f;
+    CHECK(StepOf(f) == Step::None);
+    f.yards = f.arriveYards;
+    CHECK(StepOf(f) == Step::Arrive);
+    // Nobody stops on another, and all are well inside what counts as there.
+    for (size_t i = 1; i < kMaxCrew; ++i)
+        CHECK(ArriveYards(i) >= ArriveYards(i - 1) + 2.0f && ArriveYards(i) + kStrayYards < kThereYards);
+}
+
+void Starting()
+{
+    Request r = Asked();
+    CHECK(!MayFight(r));
+    r.running = true;
+    r.enemies = { 7 };
+    CHECK(!MayFight(r)); // never without a player near
+    r.playerNear = true;
+    CHECK(MayFight(r));
+    r.enemies.clear();
+    CHECK(!MayFight(r));
+    r.enemies = { 7 };
+    r.running = false;
+    CHECK(!MayFight(r));
+}
+
+void Leading()
+{
+    Member const away{}, tankAway{ false, true, false }, here{ true, false, false }, tankHere{ true, true, false };
+    CHECK(LeaderOf({}, true) == -1 && LeaderOf({ here }, true) == -1 && LeaderOf({ here, away }, true) == -1);
+    CHECK(LeaderOf({ here, here }, false) == 0);
+    CHECK(LeaderOf({ here, here, tankAway }, false) == -1); // waits for its tank ...
+    CHECK(LeaderOf({ here, here, tankAway }, true) == 0);   // ... until shortly before the start
+    CHECK(LeaderOf({ here, tankHere, here }, false) == 1);
+    Member const leads{ true, false, true }, leadsAway{ false, false, true };
+    CHECK(LeaderOf({ here, leads, tankAway }, true) == 1); // stays the leader
+    CHECK(LeaderOf({ here, leadsAway, here }, true) == 1);
+    CHECK(LeaderOf({ here, leads, tankHere }, true) == 2); // the tank takes over when it comes
+    Request r = Asked(); // starts at 1240
+    CHECK(!IsSoon(r, 1209) && IsSoon(r, 1210));
+    r.running = true;
+    CHECK(IsSoon(r, 0));
 }
 
 void Lines()
@@ -247,6 +353,10 @@ int main()
     Many();
     Picking();
     Life();
+    Away();
+    Steps();
+    Starting();
+    Leading();
     Lines();
     std::printf("%s: %d checks, %d failed\n", g_fail ? "FAILED" : "passed", g_checks, g_fail);
     return g_fail ? 1 : 0;

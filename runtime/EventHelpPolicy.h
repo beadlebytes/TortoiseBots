@@ -29,6 +29,13 @@ constexpr float kThereYards = 60.0f;        // of the gather point or the place:
 constexpr float kWalkYardsPerSecond = 4.0f; // straight line, on foot, with bends and a fight on the way
 constexpr int64_t kMinWalkSeconds = 75;     // a bot this near is taken, however soon the event starts
 constexpr int64_t kMaxWalkSeconds = 10 * 60;
+constexpr float kStrayYards = 15.0f;        // moved this much farther off while waiting: back to the gather point
+constexpr float kFarYards = 150.0f;         // once it has been there: this far away ...
+constexpr uint32_t kFarMs = 60 * 1000;      // ... for this long, and it is not counted on any more
+constexpr uint32_t kNoLandMs = 60 * 1000;   // no hidden place to land for so long: let go, and no parked ones for as long
+constexpr uint32_t kHoldMs = 2500;          // a waiting bot's turns are held this long, again every second
+constexpr float kRestedPct = 70.0f;         // below that (health or mana) it may eat, drink and heal while it waits
+constexpr int64_t kTankWaitSeconds = 30;    // until then before the start the party waits for its tank to lead
 
 struct Settings
 {
@@ -258,10 +265,10 @@ inline End EndOf(bool on, Request const* open, int64_t now)
 }
 
 // Why one helper is not counted on any more.
-enum class Lost : uint8_t { None, Offline, Taken, Count };
+enum class Lost : uint8_t { None, Offline, Taken, NoLanding, Strayed, Count };
 inline char const* LostName(Lost lost)
 {
-    static char const* const names[] = { "-", "offline", "taken" };
+    static char const* const names[] = { "-", "offline", "taken", "noLanding", "strayed" };
     static_assert(sizeof(names) / sizeof(names[0]) == static_cast<size_t>(Lost::Count), "a name for every Lost");
     return lost < Lost::Count ? names[static_cast<size_t>(lost)] : "?";
 }
@@ -271,15 +278,89 @@ struct HelperFacts
     bool found = false;  // in the world, with its AI
     uint32_t goneMs = 0; // not found for so long
     bool ours = false;   // parked: still parked. Awake: still holds our claim, and nobody else has one
+    uint32_t landMs = 0; // parked: looked for a place to land for so long
+    uint32_t farMs = 0;  // FarMs
 };
 inline Lost LostOf(HelperFacts const& f)
 {
     if (f.parked)
-        return f.ours ? Lost::None : Lost::Taken;
+        return !f.ours ? Lost::Taken : f.landMs >= kNoLandMs ? Lost::NoLanding : Lost::None;
     if (!f.found)
         return f.goneMs >= OpenGroup::kGoneMs ? Lost::Offline : Lost::None; // between two maps
-    return f.ours ? Lost::None : Lost::Taken;
+    if (!f.ours)
+        return Lost::Taken;
+    return f.farMs >= kFarMs ? Lost::Strayed : Lost::None;
 }
+// How long a helper is too far away. Only one that has been there: they land and walk in on any side. Stands still while it
+// is dead or fights.
+inline uint32_t FarMs(uint32_t farMs, uint32_t passedMs, bool arrived, float yards, bool free)
+{
+    if (!arrived || yards <= kFarYards)
+        return 0;
+    return free ? farMs + passedMs : farMs;
+}
+
+// ---- the walk and the wait ------------------------------------------------
+
+// Each stops a little farther out than the one before it, so they do not stand in one another.
+inline float ArriveYards(size_t place) { return 4.0f + 2.0f * static_cast<float>(place); }
+
+enum class Step : uint8_t { None, Walk, Arrive, Hold };
+struct StepFacts
+{
+    bool free = false;    // in the world, alive, out of combat
+    bool arrived = false; // has been there
+    bool walking = false; // our walk is still its trip
+    bool rested = false;
+    float yards = 0.0f;   // to the gather point
+    float arriveYards = 0.0f;
+};
+inline Step StepOf(StepFacts const& f)
+{
+    if (!f.free)
+        return Step::None;
+    bool const waits = f.arrived && !f.walking;
+    if (f.yards > f.arriveYards + (waits ? kStrayYards : 0.0f))
+        return f.walking ? Step::None : Step::Walk;
+    if (!waits)
+        return Step::Arrive;
+    return f.rested ? Step::Hold : Step::None;
+}
+
+// May the helpers begin? They never start without a player: he is to win it with them.
+inline bool MayFight(Request const& r) { return r.running && r.playerNear && !r.enemies.empty(); }
+
+struct Member
+{
+    bool there = false; // waits at the gather point
+    bool tank = false;
+    bool leads = false; // the party, now
+};
+// Who leads the party, or -1: not yet. The tank, as soon as it is there; without one the first who came.
+inline int LeaderOf(std::vector<Member> const& crew, bool soon)
+{
+    int first = -1, leads = -1;
+    uint32_t there = 0;
+    bool tankComes = false;
+    for (size_t i = 0; i < crew.size(); ++i)
+    {
+        if (!crew[i].there)
+        {
+            tankComes |= crew[i].tank;
+            leads = crew[i].leads ? static_cast<int>(i) : leads; // away for a moment: it stays the leader
+            continue;
+        }
+        ++there;
+        first = first < 0 || crew[i].tank ? static_cast<int>(i) : first;
+        leads = crew[i].leads ? static_cast<int>(i) : leads;
+    }
+    if (leads >= 0)
+        return first >= 0 && crew[static_cast<size_t>(first)].tank ? first : leads;
+    if (there < 2 || (tankComes && !soon))
+        return -1;
+    return first;
+}
+inline bool IsSoon(Request const& r, int64_t now) { return r.running || r.start - now <= kTankWaitSeconds; }
 
 // ---- the log ----------------------------------------------------------------
 

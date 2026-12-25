@@ -2,6 +2,7 @@
 // cl /std:c++17 /EHsc /I. tools\test_far_park_policy.cpp
 #include "runtime/FarParkPolicy.h"
 
+#include <cmath>
 #include <cstdio>
 
 static int g_fail = 0;
@@ -32,6 +33,30 @@ int main()
     CHECKF(F::PaperSpotOk(F::PaperKind::Inn, true, true) && !F::PaperSpotOk(F::PaperKind::Inn, true, false));
     CHECKF(F::PaperSpotOk(F::PaperKind::Graveyard, true, false) && !F::PaperSpotOk(F::PaperKind::Graveyard, false, true));
     CHECKF(!F::PaperSpotOk(F::PaperKind::None, true, true));
+
+    // An event's helpers land in a ring around the meeting point, and never in sight of a player.
+    {
+        std::vector<F::Node> road(5);
+        for (size_t i = 0; i < road.size(); ++i)
+        {
+            road[i].map = 0;
+            road[i].x = 60.0f + 80.0f * static_cast<float>(i); // 60, 140, 220, 300, 380 yd
+            road[i].zone = 12;
+            road[i].usable = true;
+        }
+        std::vector<F::Spot> all(road.size());
+        for (uint32_t i = 0; i < all.size(); ++i)
+            all[i].node = i;
+        std::vector<F::Spot> const ring = F::SpotsInRing(all, road, 0.0f, 0.0f, 100.0f, 300.0f);
+        CHECKF(ring.size() == 3 && ring.front().node == 1 && ring.back().node == 3);
+        CHECKF(F::SpotsInRing(all, road, 0.0f, 0.0f, 400.0f, 500.0f).empty());
+        std::vector<uint32_t> const meet = F::Goals(road, 0, 0.0f, 0.0f, 300.0f);
+        CHECKF(!meet.empty());
+        for (float const playerX : { 0.0f, 140.0f, 300.0f })
+            for (F::Spot const& spot : F::SpotsInRing(F::HiddenSpots(road, meet, {{0, playerX, 0.0f}}, 0, 0, 0, 120.0f),
+                road, 0.0f, 0.0f, 100.0f, 300.0f))
+                CHECKF(std::abs(road[spot.node].x - playerX) >= 120.0f);
+    }
 
     // A road east from the player (0,0) on map 0: nodes at 100, 350, 550, 700 yd; a portal at 400; another map's node.
     std::vector<F::Node> nodes(7);
