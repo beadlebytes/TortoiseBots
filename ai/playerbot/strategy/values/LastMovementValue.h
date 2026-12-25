@@ -28,7 +28,7 @@ namespace ai
         MOVE_FAIL_ARRIVED = 3,        // MoveTo2: already within targetPosRecalcDistance
         MOVE_FAIL_EMPTY_ROUTE = 4,    // MoveTo2: ResolveMovePath came back empty
         MOVE_FAIL_SHORTCUT_EMPTY = 5, // MoveTo2: makeShortCut cleared the path (far from route)
-        MOVE_FAIL_SPECIAL = 6,        // MoveTo2: HandleSpecialMovement declined (portal/taxi/hearth)
+        MOVE_FAIL_SPECIAL = 6,        // not written any more: HandleSpecialMovement names its step (16 to 31)
         MOVE_FAIL_TRANSPORT = 7,      // MoveTo2: still on a transport past the special leg
         MOVE_FAIL_CLIPPED_EMPTY = 8,  // MoveTo2: ClipPath emptied the path (enemy/hazard/window)
         MOVE_FAIL_DISPATCH_SHORT = 9, // DispatchMovement: fewer than 2 points, nothing launched
@@ -38,6 +38,23 @@ namespace ai
         MOVE_FAIL_MAGMA = 13,         // MoveTo2: end point in magma, or magma right ahead (MagmaHazardPolicy.h)
         MOVE_FAIL_BOUND_RUN_MAP = 14, // MoveTo2: a bound run's bot never leaves the plan's map (BoundRunMapGuard.h)
         MOVE_FAIL_NO_LAND_PATH = 15,  // WalkChecked: no real navmesh path (NOPATH/shortcut/no progress)
+        // HandleSpecialMovement: the step it did not do, and why where it knows.
+        MOVE_FAIL_HEARTH_NO_STONE = 16,
+        MOVE_FAIL_HEARTH_COOLDOWN = 17,
+        MOVE_FAIL_HEARTH_FLYING = 18,
+        MOVE_FAIL_HEARTH_NOT_USEFUL = 19, // UseHearthStoneAction::isUseful, for another reason (the group, a battleground)
+        MOVE_FAIL_HEARTH_CAST = 20,       // the use of the stone failed
+        MOVE_FAIL_SPELL_COOLDOWN = 21,
+        MOVE_FAIL_SPELL_FLYING = 22,
+        MOVE_FAIL_SPELL_NO_REAGENT = 23,
+        MOVE_FAIL_SPELL_CAST = 24,
+        MOVE_FAIL_FLIGHT = 25,
+        MOVE_FAIL_PORTAL = 26,
+        MOVE_FAIL_TRIGGER_ARMED = 27,     // no failure: AreaTriggerAction fires the trigger on the bot's next turn
+        MOVE_FAIL_TRIGGER_TELEPORT = 28,
+        MOVE_FAIL_BOAT = 29,
+        MOVE_FAIL_NO_ROUTE = 30,          // ResolveMovePath found no way at all (its entry-less stand-in point)
+        MOVE_FAIL_SPECIAL_OTHER = 31,
     };
 
     inline const char* MoveFailReasonName(uint32 reason)
@@ -59,6 +76,22 @@ namespace ai
             case MOVE_FAIL_MAGMA: return "magma";
             case MOVE_FAIL_BOUND_RUN_MAP: return "bound-run-map";
             case MOVE_FAIL_NO_LAND_PATH: return "no-land-path";
+            case MOVE_FAIL_HEARTH_NO_STONE: return "special-hearth-no-stone";
+            case MOVE_FAIL_HEARTH_COOLDOWN: return "special-hearth-cooldown";
+            case MOVE_FAIL_HEARTH_FLYING: return "special-hearth-flying";
+            case MOVE_FAIL_HEARTH_NOT_USEFUL: return "special-hearth-not-useful";
+            case MOVE_FAIL_HEARTH_CAST: return "special-hearth-cast";
+            case MOVE_FAIL_SPELL_COOLDOWN: return "special-spell-cooldown";
+            case MOVE_FAIL_SPELL_FLYING: return "special-spell-flying";
+            case MOVE_FAIL_SPELL_NO_REAGENT: return "special-spell-no-reagent";
+            case MOVE_FAIL_SPELL_CAST: return "special-spell-cast";
+            case MOVE_FAIL_FLIGHT: return "special-flight";
+            case MOVE_FAIL_PORTAL: return "special-portal";
+            case MOVE_FAIL_TRIGGER_ARMED: return "special-trigger-armed";
+            case MOVE_FAIL_TRIGGER_TELEPORT: return "special-trigger-teleport";
+            case MOVE_FAIL_BOAT: return "special-boat";
+            case MOVE_FAIL_NO_ROUTE: return "special-no-route";
+            case MOVE_FAIL_SPECIAL_OTHER: return "special-other";
             default: return "none";
         }
     }
@@ -68,6 +101,7 @@ namespace ai
     {
         TravelPath path;
         std::string routeFail;  // TravelNodeMap::LastRouteFail on the worker
+        TravelTrigger::PlanNote note; // TravelNodeMap::LastPlanNote on the worker
         uint32 pathStepType = 0; // WorldPosition::LastPathStepType on the worker
         uint32 scratchPaths = 0; // paths the plan built into its pool scratch
         uint64 runUs = 0;

@@ -8,6 +8,7 @@
 #include <unordered_map>
 #include "WorldPosition.h"
 #include "Maps/PathFinder.h"
+#include "playerbot/policy/travel/TravelTriggerPolicy.h"
 
 // The Deeprun Tram map: crossed only by riding the train, which bots cannot board.
 static constexpr uint32 MAP_DEEPRUN_TRAM = 369;
@@ -118,6 +119,9 @@ namespace ai
         // refuses only by a failed condition (a teleport trigger on the bot's map), a refusal
         // AreaTriggerAction recorded, or the tram rule.
         std::unordered_set<uint32> areaTriggerRefused;
+        // Those of the bot's map whose condition it does not meet, asked with its own map whatever
+        // AiPlayerbot.TravelTriggerCheck says (the "travel routes" line).
+        std::unordered_set<uint32> areaTriggerForbidden;
 
         // The node search (getRoute(TravelNode*...))
         float runSpeed = 7.0f;
@@ -139,6 +143,10 @@ namespace ai
         bool inWater = false;            // IsInWater (the swimmer's sea floor lift and sea leg)
         WorldPosition position;          // WorldPosition(bot): the swimmer's own spot
     };
+
+    // A teleport trigger on the bot's map: does the bot meet its condition (AiPlayerbot.TravelTriggerCheck,
+    // TravelTriggerPolicy.h)? Reads the live bot: on the thread that owns it. Any other trigger: neither refused nor forbidden.
+    TravelTrigger::Answer AskAreaTrigger(Player* bot, uint32 triggerId);
 
     struct TravelCostContext
     {
@@ -197,6 +205,12 @@ namespace ai
         bool getComplete() { return complete || pathType != TravelNodePathType::walk; }
         bool GetComplete() { return getComplete(); }
         std::vector<WorldPosition> getPath() { return path; }
+        // The stored path ends more than kStubYd short of `to` (the node this walk link leads to).
+        bool isStubTo(WorldPosition const& to) const
+        {
+            return pathType == TravelNodePathType::walk && !path.empty() && TravelTrigger::IsStub(path.back().getMapId() == to.getMapId(),
+                path.back().getX() - to.getX(), path.back().getY() - to.getY(), path.back().getZ() - to.getZ());
+        }
         std::vector<WorldPosition> GetPath() { return getPath(); }
 
         TravelNodePathType getPathType() { return pathType; }
@@ -611,6 +625,9 @@ namespace ai
         static TravelPath getFullPathPlan(WorldPosition startPos, WorldPosition endPos, Unit* unit);
         // Why the last getFullPath on this thread found no node route ("" when it did), for the TravelMoveFailed row.
         static std::string& LastRouteFail() { static thread_local std::string reason; return reason; }
+        // What the last getFullPath on this thread planned (TravelTriggerPolicy.h), for the "travel routes" and "travel replan"
+        // lines. A think-pool plan brings its own back (AsyncMovePlanResult); ResolveMovePath marks it as made.
+        static TravelTrigger::PlanNote& LastPlanNote() { static thread_local TravelTrigger::PlanNote note; return note; }
         static TravelPath GetFullPath(WorldPosition startPos, WorldPosition endPos, Unit* unit = nullptr) { return getFullPath(startPos, endPos, unit); }
 
         //Manage/update nodes
@@ -695,6 +712,9 @@ namespace ai
         // The id each loaded node has in ai_playerbot_travelnode (first id when two rows gave one
         // node). Needed to insert a new link row for a pair of loaded nodes without rewriting the store.
         std::unordered_map<TravelNode*, uint32> storeIds;
+
+        // LastPlanNote: the route's first node and its stub links. Under m_nMapMtx, before buildPath changes a path.
+        void notePlanRoute(TravelNodeRoute& route) const;
         bool hasToGen = false;
         bool hasToFullGen = false;
     };

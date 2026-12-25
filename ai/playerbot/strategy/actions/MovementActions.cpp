@@ -1057,6 +1057,7 @@ namespace
 
             out = std::move(result.path);
             TravelNodeMap::LastRouteFail() = result.routeFail;
+            TravelNodeMap::LastPlanNote() = std::move(result.note);
             WorldPosition::LastPathStepType() = result.pathStepType;
             stats.installed.fetch_add(1, std::memory_order_relaxed);
             ap::RaiseMax(stats.waitTurnsMax, waitTurns);
@@ -1095,6 +1096,7 @@ namespace
                 WorldPosition::LastPathStepType() = 0;
                 r.path = TravelNodeMap::getFullPathPlan(s, e, const_cast<Unit*>(snap.unit));
                 r.routeFail = TravelNodeMap::LastRouteFail();
+                r.note = TravelNodeMap::LastPlanNote();
                 r.pathStepType = WorldPosition::LastPathStepType();
             }
             r.scratchPaths = TortoiseBots::GraphCache::Tls().scratchBuilt - scratchBefore;
@@ -1596,6 +1598,13 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
         // C1: the turn deadline cut the plan short: nothing to stamp in the route cache.
         if (outMovePath.empty() && TravelNodeMap::LastRouteFail() == "deadline" && ai::turndeadline::Over())
             return outMovePath;
+        {
+            TravelTrigger::PlanNote& note = TravelNodeMap::LastPlanNote();
+            note.made = true;
+            for (PathNodePoint const& point : outMovePath.GetPath())
+                if (point.type == PathNodeType::NODE_AREA_TRIGGER && point.entry && (note.triggers.empty() || note.triggers.back() != point.entry))
+                    note.triggers.push_back(point.entry);
+        }
         if (!outMovePath.empty())
         {
             WorldPosition const planBack = outMovePath.GetBack();
@@ -1697,12 +1706,19 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
     if (path.GetPath().size() > 1)
         nextPoint = *std::next(path.GetPath().begin());
 
+    // Every way out that does not do the step names it (MoveFailReasonName "special-..."), for the TravelMoveFailed row.
+    auto const fail = [&](MoveFailReason reason)
+    {
+        AI_VALUE(LastMovement&, "last movement").moveFailReason = reason;
+        return false;
+    };
+
     //Game object portals
     if (currentPoint.type == PathNodeType::NODE_STATIC_PORTAL && currentPoint.entry)
     {
         GameObjectInfo const* goInfo = sGOStorage.LookupEntry<GameObjectInfo>(currentPoint.entry);
         if (!goInfo || goInfo->type != GAMEOBJECT_TYPE_SPELLCASTER)
-            return false;
+            return fail(MOVE_FAIL_PORTAL);
 
         uint32 spellId = goInfo->spellcaster.spellId;
         const SpellEntry* pSpellInfo = sServerFacade.LookupSpellInfo(spellId);
@@ -1712,12 +1728,12 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
 
         bool hasTeleportEffect = pSpellInfo->Effect[0] == SPELL_EFFECT_TELEPORT_UNITS || pSpellInfo->Effect[1] == SPELL_EFFECT_TELEPORT_UNITS || pSpellInfo->Effect[2] == SPELL_EFFECT_TELEPORT_UNITS;
         if (!hasTeleportEffect)
-            return false;
+            return fail(MOVE_FAIL_PORTAL);
 
         if (bot->IsMounted())
         {
             if (bot->IsFlying() && (bot->GetPositionZ() - ai::InstanceReads::Height(WorldPosition(bot), bot)) > 10.0f)
-                return false;
+                return fail(MOVE_FAIL_PORTAL);
             ai->Unmount();
         }
 
@@ -1737,7 +1753,7 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
             return true;
         }
 
-        return false;
+        return fail(MOVE_FAIL_PORTAL);
     }
 
     if (currentPoint.type == PathNodeType::NODE_AREA_TRIGGER)
@@ -1745,7 +1761,7 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
         if (currentPoint.entry)
             AI_VALUE(LastMovement&, "last area trigger").lastAreaTrigger = currentPoint.entry;
         else
-            return bot->TeleportTo(nextPoint.point.GetMapId(), nextPoint.point.getX(), nextPoint.point.getY(), nextPoint.point.getZ(), nextPoint.point.getO(), 0) ? true : false;
+            return bot->TeleportTo(nextPoint.point.GetMapId(), nextPoint.point.getX(), nextPoint.point.getY(), nextPoint.point.getZ(), nextPoint.point.getO(), 0) ? true : fail(MOVE_FAIL_TRIGGER_TELEPORT);
     }
 
     //We are getting 'on' transport.
@@ -1776,7 +1792,7 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
         else
         {
             if (!bot->GetTransport())
-                return bot->TeleportTo(nextPoint.point.GetMapId(), nextPoint.point.getX(), nextPoint.point.getY(), nextPoint.point.getZ(), nextPoint.point.getO(), 0) ? true : false;
+                return bot->TeleportTo(nextPoint.point.GetMapId(), nextPoint.point.getX(), nextPoint.point.getY(), nextPoint.point.getZ(), nextPoint.point.getO(), 0) ? true : fail(MOVE_FAIL_BOAT);
 
             lastTransportEntry = nextPoint.entry;
         }
@@ -1789,7 +1805,7 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
     }
 
     if (nextPoint.type == PathNodeType::NODE_FLIGHTPATH && nextPoint.entry)
-        return UseTaxi(ai, nextPoint.entry, true) ? true : false;
+        return UseTaxi(ai, nextPoint.entry, true) ? true : fail(MOVE_FAIL_FLIGHT);
 
     if (nextPoint.type == PathNodeType::NODE_TELEPORT && nextPoint.entry)
     {
@@ -1802,10 +1818,13 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
 
         bool canCastNow = !bot->IsFlying() || (bot->GetPositionZ() - ai::InstanceReads::Height(WorldPosition(bot), bot)) < 10.0f;
 
+        MoveFailReason why = MOVE_FAIL_SPELL_CAST;
         if (nextPoint.entry == 8690) // Hearthstone
         {
             if (AI_VALUE2(bool, "action useful", "hearthstone") && canCastNow)
-                return ai->DoSpecificAction("hearthstone", Event("move action"), true) ? true : false;
+                return ai->DoSpecificAction("hearthstone", Event("move action"), true) ? true : fail(MOVE_FAIL_HEARTH_CAST);
+            why = !bot->HasItemCount(6948, 1) ? MOVE_FAIL_HEARTH_NO_STONE : !canCastNow ? MOVE_FAIL_HEARTH_FLYING :
+                !AI_VALUE2(bool, "spell ready", 8690) ? MOVE_FAIL_HEARTH_COOLDOWN : MOVE_FAIL_HEARTH_NOT_USEFUL;
         }
         else if (sServerFacade.IsSpellReady(bot, nextPoint.entry) && canCastNow && AI_VALUE2(uint32, "has reagents for", nextPoint.entry) > 0)
         {
@@ -1824,12 +1843,19 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
             if (ai->CastSpell(nextPoint.entry, bot))
                 return true;
         }
+        else
+            why = !sServerFacade.IsSpellReady(bot, nextPoint.entry) ? MOVE_FAIL_SPELL_COOLDOWN :
+                !canCastNow ? MOVE_FAIL_SPELL_FLYING : MOVE_FAIL_SPELL_NO_REAGENT;
 
         AI_VALUE(LastMovement&, "last movement").setPath(TravelPath());
-        return false;
+        return fail(why);
     }
 
-    return false;
+    if (currentPoint.type == PathNodeType::NODE_AREA_TRIGGER)
+        return fail(MOVE_FAIL_TRIGGER_ARMED);
+    if (currentPoint.type == PathNodeType::NODE_STATIC_PORTAL)
+        return fail(MOVE_FAIL_NO_ROUTE); // no entry: ResolveMovePath's stand-in point
+    return fail(MOVE_FAIL_SPECIAL_OTHER);
 }
 
 void MovementAction::UpdateFlyingState(
@@ -2927,10 +2953,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
 
     if (specialMovement)
     {
-        bool specialOk = HandleSpecialMovement(movePath);
-        if (!specialOk)
-            lastMove.moveFailReason = MOVE_FAIL_SPECIAL;
-        return specialOk;
+        return HandleSpecialMovement(movePath); // a refused step has named itself in moveFailReason
     }
 
     if (bot->GetTransport()) //Transports needed to be handled before now.

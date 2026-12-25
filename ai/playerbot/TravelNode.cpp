@@ -253,6 +253,17 @@ static std::vector<uint32> const& TeleportAreaTriggers()
     return ids;
 }
 
+TravelTrigger::Answer ai::AskAreaTrigger(Player* bot, uint32 triggerId)
+{
+    AreaTriggerEntry const* atEntry = sAreaTriggerStore.LookupEntry(triggerId);
+    AreaTriggerTeleport const* at = sObjectMgr.GetAreaTriggerTeleport(triggerId);
+    bool const onBotMap = atEntry && at && atEntry->mapid == bot->GetMapId();
+    return TravelTrigger::Ask(TravelTrigger::Check().load(std::memory_order_relaxed), onBotMap, onBotMap ? at->requiredCondition : 0,
+        [&]() { return WorldPosition(atEntry->mapid, atEntry->box_x, atEntry->box_y, atEntry->box_z).GetMap(bot->GetInstanceId()); },
+        [&]() { return bot->FindMap(); },
+        [&](Map* map) { return sObjectMgr.IsConditionSatisfied(at->requiredCondition, bot, map, nullptr, (ConditionSource)CONDITION_FROM_AREATRIGGER_TELEPORT); });
+}
+
 // Each block reads what the old code reads, in the same order and under the same conditions:
 // TravelCostContext(Unit*), canUseAreaTrigger, getCost (flight path and static portal), the start
 // of getRoute(TravelNode*...) and the hearthstone question of getRoute(WorldPosition...).
@@ -288,16 +299,11 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
     time_t const now = time(0);
     for (uint32 triggerId : TeleportAreaTriggers())
     {
-        bool usable = true;
-
-        AreaTriggerEntry const* atEntry = sAreaTriggerStore.LookupEntry(triggerId);
         AreaTriggerTeleport const* at = sObjectMgr.GetAreaTriggerTeleport(triggerId);
-        if (atEntry && at && atEntry->mapid == s.mapId)
-        {
-            Map* map = WorldPosition(atEntry->mapid, atEntry->box_x, atEntry->box_y, atEntry->box_z).GetMap(s.instanceId);
-            if (map && at->requiredCondition && !sObjectMgr.IsConditionSatisfied(at->requiredCondition, bot, map, nullptr, (ConditionSource)CONDITION_FROM_AREATRIGGER_TELEPORT))
-                usable = false;
-        }
+        TravelTrigger::Answer const answer = AskAreaTrigger(bot, triggerId);
+        bool usable = !answer.refused;
+        if (answer.forbidden)
+            s.areaTriggerForbidden.insert(triggerId);
 
         if (usable && ai)
         {
@@ -422,6 +428,7 @@ std::string TravelPlanSnapshot::Differ(TravelPlanSnapshot const& a, TravelPlanSn
     field("taxiNodeKnown", a.taxiNodeKnown == b.taxiNodeKnown);
     field("realPlayerMaster", a.realPlayerMaster == b.realPlayerMaster);
     field("areaTriggerRefused", a.areaTriggerRefused == b.areaTriggerRefused);
+    field("areaTriggerForbidden", a.areaTriggerForbidden == b.areaTriggerForbidden);
     field("runSpeed", a.runSpeed == b.runSpeed);
     field("routeSeed", a.routeSeed == b.routeSeed);
     field("hasAi", a.hasAi == b.hasAi);
@@ -504,22 +511,21 @@ bool TravelCostContext::hasRealPlayerMaster()
 bool TravelCostContext::canUseAreaTrigger(uint32 triggerId)
 {
     if (snap)
+    {
+        if (snap->areaTriggerForbidden.count(triggerId))
+            TravelNodeMap::LastPlanNote().refused = true;
         return !snap->areaTriggerRefused.count(triggerId);
+    }
 
     auto const cached = areaTriggerUsable.find(triggerId);
     if (cached != areaTriggerUsable.end())
         return cached->second;
 
-    bool usable = true;
-
-    AreaTriggerEntry const* atEntry = sAreaTriggerStore.LookupEntry(triggerId);
     AreaTriggerTeleport const* at = sObjectMgr.GetAreaTriggerTeleport(triggerId);
-    if (atEntry && at && atEntry->mapid == mapId)
-    {
-        Map* map = WorldPosition(atEntry->mapid, atEntry->box_x, atEntry->box_y, atEntry->box_z).GetMap(instanceId);
-        if (map && at->requiredCondition && !sObjectMgr.IsConditionSatisfied(at->requiredCondition, bot, map, nullptr, (ConditionSource)CONDITION_FROM_AREATRIGGER_TELEPORT))
-            usable = false;
-    }
+    TravelTrigger::Answer const answer = AskAreaTrigger(bot, triggerId);
+    bool usable = !answer.refused;
+    if (answer.forbidden)
+        TravelNodeMap::LastPlanNote().refused = true;
 
     if (usable && ai)
     {
@@ -3558,6 +3564,7 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
         path = getFullPathPlan(startPos, endPos, unit);
         routeFail = LastRouteFail();
     }
+    TravelTrigger::PlanNote const note = LastPlanNote();
 
     // Mode 2: one plan in 20 is also made the old way, twice. The walk memos and the random
     // uid can make two old-way plans differ on their own; oldSelfDiffer counts that, and differ
@@ -3574,6 +3581,7 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
         TravelPath oldAgain = getFullPathPlan(startPos, endPos, unit);
         std::string const oldAgainFail = LastRouteFail();
         LastRouteFail() = routeFail; // the caller reads the snapshot plan's verdict
+        LastPlanNote() = note;
 
         if (oldAgain.GetPath() != oldPath.GetPath() || oldAgainFail != oldFail)
             oldSelfDiffer.fetch_add(1, std::memory_order_relaxed);
@@ -3598,12 +3606,35 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
     return path;
 }
 
+void TravelNodeMap::notePlanRoute(TravelNodeRoute& route) const
+{
+    auto const storeId = [this](TravelNode* node) -> uint32
+    {
+        auto const found = storeIds.find(node);
+        return found != storeIds.end() ? found->second : 0;
+    };
+    TravelTrigger::PlanNote& note = LastPlanNote();
+    TravelNode* prevNode = nullptr;
+    for (TravelNode* node : route.GetNodes())
+    {
+        if (!prevNode)
+        {
+            note.fromNode = storeId(node);
+            note.fromName = node->getName();
+        }
+        else if (prevNode->hasPathTo(node) && prevNode->getPathTo(node)->isStubTo(*node->getPosition()))
+            note.stubs.emplace_back(storeId(prevNode), storeId(node));
+        prevNode = node;
+    }
+}
+
 TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition endPos, Unit* unit)
 {
     ai::slowturn::RoutePlanTimer planTimer; // the slow turn line's "route plans"
     TravelPath movePath;
     std::vector<WorldPosition> beginPath, endPath;
     LastRouteFail().clear();
+    LastPlanNote() = TravelTrigger::PlanNote();
 
     // C1: the turn deadline already passed (a yield scope of a capped pool turn): no plan this turn,
     // an empty path with LastRouteFail() "deadline", which the move reads as "go on next turn".
@@ -3663,6 +3694,7 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
         bool const hearthRoute = !route.isEmpty() && !route.GetNodes().empty() && route.GetNodes().front()->getName() == "Bot Pos";
         if (!route.isEmpty() && !hearthRoute)
         {
+            sTravelNodeMap.notePlanRoute(route);
             movePath = route.buildPath(beginPath, endPath);
             route.cleanTempNodes();
             return movePath;
@@ -3703,6 +3735,7 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
             {
                 ai::turnprof::SectionScope profHearth(profHearthSlot, "count far route by hearthstone");
             }
+            sTravelNodeMap.notePlanRoute(route);
             movePath = route.buildPath(beginPath, endPath);
             route.cleanTempNodes();
             return movePath;
@@ -3753,6 +3786,7 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
         return TravelPath(directPath);
     }
 
+    sTravelNodeMap.notePlanRoute(route);
     movePath = route.buildPath(beginPath, endPath);
 
     route.cleanTempNodes();

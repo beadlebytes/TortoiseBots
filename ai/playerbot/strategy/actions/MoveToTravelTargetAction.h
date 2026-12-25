@@ -2,6 +2,7 @@
 #include "playerbot/policy/travel/MesaLiftPolicy.h"
 #include "playerbot/policy/travel/ServiceTripPolicy.h"
 #include "playerbot/policy/travel/TravelStandPolicy.h"
+#include "playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "playerbot/PlayerbotAI.h"
 
 #include "playerbot/strategy/Action.h"
@@ -83,6 +84,9 @@ namespace ai
         ai::TravelStand::Move CheckTravelStand(uint32 countSec);
         // Would a player see a rescue teleport from or to this point? At 0 of TravelStandCountSec the old reactDistance.
         bool RescueSeen(WorldPosition const& pos) const;
+        // The move made a new plan over the nodes: counts it for the "travel routes" line, and writes the "travel replan" line
+        // when it is the third or later one for the same target.
+        void NoteTravelPlan(WorldPosition const& at, WorldPosition const& location);
         // True when the current walk leg's spline is nearly finished and the
         // next leg may be dispatched in the same Execute. Pure walk only:
         // refuses combat, flight, mounts, swimming, transports, dungeons and
@@ -97,6 +101,7 @@ namespace ai
 
         ai::TravelStand::Watch standWatch;
         ai::TravelStand::Stands stands;
+        ai::TravelTrigger::Replans replans;
 
         // The lift car this bot stands on (MesaLiftPolicy.h), null when not riding.
         ai::MesaLift const* rideLift = nullptr;

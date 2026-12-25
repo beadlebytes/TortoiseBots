@@ -347,6 +347,13 @@ AiPlayerbot.StuckTravelTeleport = 1
 # ever gives up. Live on `.reload config`. Line every five minutes: "travel stands ...".
 # AiPlayerbot.TravelStandCountSec = 0
 
+# Bots leave a teleport trigger alone when they do not meet its condition (an item, a quest), also a round one. Without
+# this the route planner never asks for the round ones, such as the transporter pads of Booty Bay and Gnomeregan (Goblin
+# Transponder), and a pool bot that the server refuses there teleports itself across. 1 = the planner asks for every
+# trigger on the bot's map, and the refused bot stays and leaves that trigger out for 30 minutes. 0 = the old way.
+# Live on `.reload config`. Line every five minutes: "travel routes ...".
+# AiPlayerbot.TravelTriggerCheck = 0
+
 # Guild-order auction leg: an arrived trip at a committed auction house with no
 # auctioneer in interact range moves the leg down the ladder after this many
 # visits (0 disables the exit, the leg keeps waiting for a seller). Default 3.

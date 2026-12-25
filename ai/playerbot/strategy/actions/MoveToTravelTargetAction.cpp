@@ -1412,12 +1412,15 @@ bool MoveToTravelTargetAction::Execute(Event& event)
 
     profTravel.Next(profStepSlot, "travel move step");
     TravelNodeMap::LastRouteFail().clear();
+    TravelNodeMap::LastPlanNote() = TravelTrigger::PlanNote();
     bool canMove;
     {
         // C1: a capped pool turn's route search may stop at the turn deadline here.
         ai::turndeadline::YieldScope deadlineScope;
         canMove = MoveTo(mapId, x, y, z, false, false, false, false, "move_travel");
     }
+    if (TravelNodeMap::LastPlanNote().made)
+        NoteTravelPlan(botLocation, location);
     // C1: stopped at the deadline, not failed: no fail budget, no rescue; plan again next turn.
     ai::turndeadline::MoveAbort const moveAbort = canMove ? ai::turndeadline::MoveAbort::None : ai::turndeadline::TakeMoveAbortKind();
     if (moveAbort == ai::turndeadline::MoveAbort::Retry)
@@ -1683,6 +1686,35 @@ bool MoveToTravelTargetAction::Execute(Event& event)
     }
 
     return canMove;
+}
+
+void MoveToTravelTargetAction::NoteTravelPlan(WorldPosition const& at, WorldPosition const& location)
+{
+    namespace TT = ai::TravelTrigger;
+    TT::PlanNote const& note = TravelNodeMap::LastPlanNote();
+
+    // Asked of the finished path and the bot itself, not of what the search was told: a hole in the check shows here.
+    bool overForbidden = false;
+    for (uint32 const triggerId : note.triggers)
+        overForbidden = overForbidden || AskAreaTrigger(bot, triggerId).forbidden;
+    TT::CountPlan(TT::Counters(), bot->GetGUIDLow(), note, overForbidden);
+
+    auto const point = [](WorldPosition const& pos, bool jump = false)
+    {
+        return TT::Point{ pos.getMapId(), pos.getX(), pos.getY(), pos.getZ(), jump };
+    };
+    TT::Replans::Due const due = replans.Plan(point(location), note.fromNode, WorldTimer::getMSTime());
+    if (!due.line)
+        return;
+
+    std::vector<TT::Point> route;
+    for (PathNodePoint const& step : AI_VALUE(LastMovement&, "last movement").lastPath.GetPath())
+        route.push_back(point(step.point, step.type == PathNodeType::NODE_AREA_TRIGGER || step.type == PathNodeType::NODE_TELEPORT ||
+            step.type == PathNodeType::NODE_STATIC_PORTAL));
+    TB_LOG_BASIC("TortoiseBots: travel replan %s: target %.0f %.0f %.0f, plan %u, from node %u %s, last from %u, at %.0f %.0f %.0f, route left %.0f",
+        bot->GetName(), location.getX(), location.getY(), location.getZ(), due.plan, note.fromNode,
+        note.fromName.empty() ? "-" : note.fromName.c_str(), due.lastFrom, at.getX(), at.getY(), at.getZ(),
+        TT::RouteLeft(route, point(at), point(location)));
 }
 
 bool MoveToTravelTargetAction::isUseful()

@@ -5,6 +5,7 @@
 #include "playerbot/RandomBotFacade.h"
 #include "playerbot/BoundRunMapGuard.h"
 #include "../../../../runtime/CommandedGroupQuery.h"
+#include "playerbot/TravelNode.h"
 #include "runtime/T4ParallelAudit.h"
 
 using namespace ai;
@@ -94,15 +95,28 @@ bool AreaTriggerAction::Execute(Event& event)
     {
         // Masterless pool bots skip the requirement of an open-world exit
         // (transponder pads and the like) and ride it anyway; dungeon entrances
-        // keep their level gate.
+        // keep their level gate. AiPlayerbot.TravelTriggerCheck 1: not when the bot does not meet
+        // the trigger's condition (no transponder); every other refusal (leaving a raid in combat) as before.
         AreaTriggerTeleport const* tele = sObjectMgr.GetAreaTriggerTeleport(triggerId);
-        if (tele && WorldPosition(tele->destination.mapId, 0, 0, 0).isOverworld() &&
+        TravelTrigger::Answer const answer = AskAreaTrigger(bot, triggerId);
+        auto const note = [&](char const* what)
+        {
+            if (answer.forbidden)
+                TB_LOG_BASIC("TortoiseBots: travel trigger %s: trigger %u, condition %u not met, %s", bot->GetName(), triggerId,
+                    tele->requiredCondition, what);
+        };
+        bool const stays = answer.forbidden && TravelTrigger::Check().load(std::memory_order_relaxed);
+        if (!stays && tele && WorldPosition(tele->destination.mapId, 0, 0, 0).isOverworld() &&
             !ai->HasRealPlayerMaster() && sRandomBotFacade.IsFreeBot(bot) && bot->IsAlive() &&
             bot->TeleportTo(tele->destination.mapId, tele->destination.x, tele->destination.y, tele->destination.z, tele->destination.o))
+        {
+            note("teleported");
             return true;
+        }
 
         // Otherwise close the trigger for this bot for 30 min; TravelNodePath::getCost skips it.
         SET_AI_VALUE2(time_t, "manual time", "area trigger refused::" + std::to_string(triggerId), time(0) + 30 * MINUTE);
+        note("closed for 30 min");
     }
 
     return true;

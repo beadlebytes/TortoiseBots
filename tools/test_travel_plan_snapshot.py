@@ -62,7 +62,7 @@ class TakeMatchesOldReadsTest(unittest.TestCase):
             self.assertIn(read, TAKE, read)
 
     def test_area_trigger_reads(self):
-        for read in ("atEntry && at && atEntry->mapid ==", "at->requiredCondition && !sObjectMgr.IsConditionSatisfied(at->requiredCondition, bot, map, nullptr, (ConditionSource)CONDITION_FROM_AREATRIGGER_TELEPORT)",
+        for read in ("TravelTrigger::Answer const answer = AskAreaTrigger(bot, triggerId);", "bool usable = !answer.refused;",
                      "\"area trigger refused::\" + std::to_string(triggerId)", "at->destination.mapId == MAP_DEEPRUN_TRAM"):
             self.assertIn(read, AREA, read)
             self.assertIn(read, TAKE, read)
@@ -106,7 +106,8 @@ class TakeMatchesOldReadsTest(unittest.TestCase):
 class SnapshotReplacesLiveReadsTest(unittest.TestCase):
     def test_cost_context_reads_snapshot_first(self):
         self.assertLess(CTX.index("snap = TravelPlanSnapshot::For(unit);"), CTX.index("bot = dynamic_cast<Player*>(unit);"))
-        self.assertIn("if (snap)\n        return !snap->areaTriggerRefused.count(triggerId);", AREA)
+        self.assertTrue(AREA.index("if (snap)") < AREA.index("return !snap->areaTriggerRefused.count(triggerId);") <
+                        AREA.index("AskAreaTrigger("))
 
     def test_get_cost_has_no_live_bot_read_under_a_snapshot(self):
         self.assertIn("if (context.isPlayer)", COST)

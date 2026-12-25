@@ -546,6 +546,19 @@ The times are the walk check and the search, without the move after it. After a 
 
 After a `.reload config` the next line covers both values of the setting.
 
+### Travel route lines (no setting)
+
+`TortoiseBots: travel routes (<s> s, TravelTriggerCheck <n>): plans <n>, over a stub link <n>, bots <n>, top <from>-<to> x<n> ..., over a trigger on the bot's map it may not use <n>, refused by the check <n>` is written every five minutes, also when all are 0. It counts the route plans of travel moves; a kept route, a plan that is still running and one that ran out of time are not plans.
+- `over a stub link`: plans over at least one walk link whose stored path ends more than 20 yd short of its node. `bots`: how many bots made them. `top`: the five links most often used, by node id (`ai_playerbot_travelnode`), or `-`; 0 is a node that is not in the database.
+- `over a trigger ...`: plans whose finished path leads over a teleport trigger on the bot's own map whose condition the bot does not meet. Should be 0 with `TravelTriggerCheck` 1; a plan that was running during the `.reload config` can still count.
+- `refused by the check`: plans whose search met such a trigger. With `TravelTriggerCheck` 1 it was left out of the route; with `0` this says how many plans the setting would touch.
+
+`TortoiseBots: travel replan <bot>: target <x y z>, plan <n>, from node <id name>, last from <id>, at <x y z>, route left <yd>` is written at the third or later plan for the same target, at most once a minute per bot. `from node` is the first node of the new route, `last from` that of the plan before. `0 -` is a plan without a route over the nodes; a name after 0 is a node that is not in the database. `route left` is the length of the route the bot holds after the move, plus the straight line from its end to the target when it ends short; -1 when it holds none on its map. Ten minutes without a plan start the count again.
+
+`TortoiseBots: travel trigger <bot>: trigger <id>, condition <n> not met, teleported` (or `closed for 30 min`) is written when the server refuses a bot at a teleport trigger whose condition it does not meet. `teleported` only occurs with `TravelTriggerCheck` 0.
+
+In a `TravelMoveFailed` row a refused special step has its own name: `special-hearth-` or `special-spell-` with the reason (`no-stone`, `cooldown`, `flying`, `not-useful`, `no-reagent`, `cast`), `special-flight`, `special-portal`, `special-boat`, `special-trigger-teleport`, `special-no-route` (no way was found at all) or `special-other`. `special-trigger-armed` is no failure: the bot stands at the trigger and uses it on its next turn.
+
 ### PvP roll lines (while `AiPlayerbot.WorldPvpOddsSameLevel` is 0 or more)
 
 `TortoiseBots: pvp roll bot=<name> botLevel=<n> target=<name> targetLevel=<n> real=<0/1> gap=<n> odds=<n> yes=<0/1> why=<own|assist>` is written each time a seeking bot decides whether to attack someone it could attack now, once per meeting.

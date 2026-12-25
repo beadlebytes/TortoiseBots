@@ -27,6 +27,7 @@
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "../ai/playerbot/policy/travel/EliteStepAwayPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
+#include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
 #include "../ai/playerbot/policy/rpg/CheapLookupsPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteReachPolicy.h"
@@ -203,6 +204,9 @@ static void ReloadTurnCapKeys()
     uint32 const standSec = ai::TravelStand::ClampCountSec(ReadLiveConfUint("TravelStandCountSec", "AiPlayerbot.TravelStandCountSec"));
     if (standSec != ai::TravelStand::CountSec().exchange(standSec))
         TB_LOG_BASIC("TortoiseBots: standing that counts as one failed travel move (AiPlayerbot.TravelStandCountSec): %u s", standSec);
+    uint32 const triggerCheck = ReadLiveConfUint("TravelTriggerCheck", "AiPlayerbot.TravelTriggerCheck") ? 1 : 0;
+    if (triggerCheck != ai::TravelTrigger::Check().exchange(triggerCheck))
+        TB_LOG_BASIC("TortoiseBots: ask every teleport trigger's condition with the bot's own map (AiPlayerbot.TravelTriggerCheck): %u", triggerCheck);
     uint32 const reachKeep = ReadLiveConfUint("RouteReachKeep", "AiPlayerbot.RouteReachKeep") ? 1 : 0;
     if (reachKeep != ai::routereach::Keep().exchange(reachKeep))
         TB_LOG_BASIC("TortoiseBots: keep the reachable nodes of a failed route search (AiPlayerbot.RouteReachKeep): %u", reachKeep);
@@ -437,8 +441,8 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
-    // The "jump searches", "elite step away" and "travel stands" lines every five minutes, whatever their settings say and
-    // also when all 0.
+    // The "jump searches", "elite step away", "travel stands" and "travel routes" lines every five minutes, whatever their
+    // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
         static uint32 s_jumpSearchLineMs = 0;
@@ -457,6 +461,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace TS = ai::TravelStand;
                 std::string const standLine = TS::TakeLine(TS::Counters(), sinceMs / 1000, TS::CountSec().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", standLine.c_str());
+                namespace TT = ai::TravelTrigger;
+                std::string const routeLine = TT::TakeLine(TT::Counters(), sinceMs / 1000, TT::Check().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", routeLine.c_str());
             }
             s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }
