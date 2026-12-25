@@ -275,12 +275,15 @@ void EventHelpService::Update(uint32_t diff)
         for (Helper const& helper : crew.helpers)
             if (::Player* const bot = helper.claimed && helper.arrived ? OpenGroup::FindBot(helper.guid) : nullptr)
                 inCombat |= bot->IsInWorld() && sServerFacade.IsInCombat(bot);
+        bool const fought = crew.fighting;
         crew.fighting = IsFighting(crew.fighting, MayFight(crew.request), inCombat);
         for (Helper& helper : crew.helpers)
         {
             if (!helper.claimed)
                 continue;
             EventEnemies::Instance().Set(helper.guid, crew.request.number, crew.request.enemies, crew.fighting);
+            if (fought && !crew.fighting)
+                EndStrike(helper, OpenGroup::AiOf(OpenGroup::FindBot(helper.guid)));
             if (!crew.fighting || !helper.arrived) // in the fight only the late ones still walk there
                 Move(crew, helper, now, nowMs);
         }
@@ -363,6 +366,19 @@ bool EventHelpService::Claim(Helper& helper) const
     return true;
 }
 
+// The attack order this service gave, if the bot still has it: it must not run after a boss that goes home.
+void EventHelpService::EndStrike(Helper& helper, ::PlayerbotAI* ai)
+{
+    if (ai && helper.target)
+        for (char const* const name : { "attack target", "explicit attack target" })
+        {
+            auto* const ordered = ai->GetAiObjectContext()->GetValue<ObjectGuid>(name);
+            if (ordered->Get().GetRawValue() == helper.target)
+                ordered->Set(ObjectGuid());
+        }
+    helper.target = 0;
+}
+
 // Takes back what this service left on the bot, and only that. A parked one keeps the claim of its parking.
 void EventHelpService::LetGo(Crew const& crew, Helper& helper, char const* why, uint32_t nowMs)
 {
@@ -374,6 +390,17 @@ void EventHelpService::LetGo(Crew const& crew, Helper& helper, char const* why, 
         if (::Group* const group = bot ? bot->GetGroup() : nullptr;
             group && OpenGroup::LeavesParty(crew.groupId, group->GetId(), OpenGroup::WithRealPlayer(bot) || BotCommands::IsBotBound(bot)))
             group->RemoveMember(bot->GetObjectGuid(), 0);
+        // Offline the core keeps it as a member, so one that is still there takes it out.
+        for (Helper const& other : crew.helpers)
+        {
+            ::Player* const stays = bot || !crew.groupId || other.guid == helper.guid ? nullptr : OpenGroup::FindBot(other.guid);
+            ::Group* const group = stays ? stays->GetGroup() : nullptr;
+            ObjectGuid const guid(HIGHGUID_PLAYER, helper.guid);
+            if (!group || group->GetId() != crew.groupId || !group->IsMember(guid))
+                continue;
+            group->RemoveMember(guid, 0);
+            break;
+        }
         EndWalk(helper, ai, nowMs);
         BotActivityLeaseManager& leases = BotActivityLeaseManager::Instance();
         if (leases.GetActivity(helper.guid) == BotActivity::OpenGroup)
@@ -384,12 +411,7 @@ void EventHelpService::LetGo(Crew const& crew, Helper& helper, char const* why, 
         }
         if (ai)
             strategies = OpenGroup::StrategiesOf(ai) == helper.strategies ? "same" : "changed";
-        if (ai && helper.target)
-        {
-            auto* const ordered = ai->GetAiObjectContext()->GetValue<ObjectGuid>("explicit attack target");
-            if (ordered->Get().GetRawValue() == helper.target)
-                ordered->Set(ObjectGuid());
-        }
+        EndStrike(helper, ai);
         EventEnemies::Instance().LetGo(helper.guid, std::time(nullptr));
         CountOpenGroup(-1);
         helper.claimed = false;

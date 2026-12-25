@@ -80,6 +80,7 @@ private:
     void Move(Crew& crew, Helper& helper, int64_t now, uint32_t nowMs);
     bool Walk(Crew const& crew, Helper& helper, ::Player* bot, int64_t now, uint32_t nowMs);
     void EndWalk(Helper& helper, ::PlayerbotAI* ai, uint32_t nowMs);
+    static void EndStrike(Helper& helper, ::PlayerbotAI* ai);
     void Gather(Crew& crew, int64_t now);
     std::vector<EventHelp::Enemy> LookAtEnemies(Crew& crew, ::Map* map, ::Player const* healer) const;
     void Fight(Crew& crew, uint32_t nowMs);

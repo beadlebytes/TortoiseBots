@@ -982,7 +982,8 @@ void OpenGroupService::SetGoal(Pair& pair, ::Player* leader, uint32_t nowMs)
         context->GetValue<ObjectGuid>("attack target")->Set(ObjectGuid());
     pair.pointMs = 0;
     // Recorded, so nobody takes the forced trip for one left behind.
-    uint32_t const maxMs = std::min<uint32_t>(Overrides::kGoMaxMs, m_settings.minutes * 60000 + kLeaseMs);
+    uint32_t const minutes = pair.reason == Reason::Area ? m_settings.areaMinutes : m_settings.minutes;
+    uint32_t const maxMs = std::min<uint32_t>(Overrides::kGoMaxMs, minutes * 60000 + kLeaseMs);
     if (Overrides::Service::Instance().Register(pair.bot[0].guid, leader->GetName(), Overrides::Owner::Go, kReason, nowMs, maxMs))
         ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT);
     if (std::find(pair.used.begin(), pair.used.end(), pair.goal.point) == pair.used.end())

@@ -3353,7 +3353,8 @@ AiPlayerbot.PassingBuffs = 1
 # picked for it, awake ones in the zone first, then bots parked on paper: one
 # that can tank, one that can heal, the rest damage. Needs a core with
 # WorldEventShared.h. The EventHelper settings are read again within 10 s of
-# .reload config.
+# .reload config. Set ReapEmptyGroups = 1 with it (read once, at the start):
+# only that frees the empty group each party of helpers leaves in memory.
 #AiPlayerbot.EventHelpers = 0
 
 # Helpers on the whole server at the same time (0-50). They do not count in

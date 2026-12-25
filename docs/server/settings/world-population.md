@@ -740,6 +740,8 @@ Free pool bots help at a timed event when its module asks for them.
 | `AiPlayerbot.EventHelperLandMinYards` | `100` | A parked helper comes into the world at least this far from the place where the helpers meet (0-1000) ... |
 | `AiPlayerbot.EventHelperLandMaxYards` | `300` | ... and at most this far (50-2000). |
 
+Set `AiPlayerbot.ReapEmptyGroups = 1` before the server starts when you use helpers: every party of theirs leaves an empty group in memory, and only that setting frees it.
+
 <details>
 <summary>How it works in detail</summary>
 
