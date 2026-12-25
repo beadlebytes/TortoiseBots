@@ -706,7 +706,22 @@ Town visits. `TownVisit` in `bot_events.csv` is one stop of a bot at a place in 
 
 A bot whose character is no longer loaded when that is found gets no row. A visit is not `done` because its pause ran out: it lasts until the bot goes on.
 
-- `TortoiseBots: TOWNSTAND city=<name> half=<even|odd> bots=<n> place=<n> idle=<n> elsewhere=<n> moving=<n> standPct=<n> outdoors foot/ride/footToSpot lvl1-17=<n>/<n>/<n> lvl18-39=<n>/<n>/<n> lvl40+=<n>/<n>/<n> stopped=<n> noGoal=<n> goalStill=<n> atGoal=<n> other=<n>`: once a minute for each capital and half with a bot to count, also with everything at 0. The numbers are sums of a look every 10 seconds, so a bot that is there the whole minute counts 6 times. `bots` are those in the near band of a player, alive, not in a fight and without a group. `place` stood still on a visit or at a city spot, `idle` on a planned idle stand, `elsewhere` stood still somewhere else, `moving` walked or rode; `standPct` is the share that stood still. The three groups by level count only the moving ones outdoors: on foot, mounted, and how many of those on foot were on the way to a city spot. The last five split `elsewhere`: `stopped` on its way to a city spot, `noGoal` without a travel goal (none, choosing one, or waiting out a cooldown), `goalStill` with a goal it should be walking to, `atGoal` at a goal it reached, `other` with no goal to read at all. No line for a half means no such bot.
+- `TortoiseBots: TOWNSTAND city=<name> half=<even|odd> bots=<n> place=<n> idle=<n> elsewhere=<n> moving=<n> standPct=<n> outdoors foot/ride/footToSpot lvl1-17=<n>/<n>/<n> lvl18-39=<n>/<n>/<n> lvl40+=<n>/<n>/<n> stopped=<n> noGoal=<n> goalStill=<n> atGoal=<n> other=<n> whyFoot lvl18-39=<10 numbers> lvl40+=<10 numbers>`: once a minute for each capital and half with a bot to count, also with everything at 0. The numbers are sums of a look every 10 seconds, so a bot that is there the whole minute counts 6 times. `bots` are those in the near band of a player, alive, not in a fight and without a group. `place` stood still on a visit or at a city spot, `idle` on a planned idle stand, `elsewhere` stood still somewhere else, `moving` walked or rode; `standPct` is the share that stood still. The three groups by level count only the moving ones outdoors: on foot, mounted, and how many of those on foot were on the way to a city spot. The last five split `elsewhere`: `stopped` on its way to a city spot, `noGoal` without a travel goal (none, choosing one, or waiting out a cooldown), `goalStill` with a goal it should be walking to, `atGoal` at a goal it reached, `other` with no goal to read at all. No line for a half means no such bot.
+
+`whyFoot` splits the bots on foot of the two upper level groups, so its numbers add up to the first number of the group; all 0 means nobody walked outdoors. Each bot counts once. They are divided by commas and printed in this order; the check goes `form`, `noMount`, `enemy`, `spot`, `working`, `rpgNear`, then the rest:
+
+| Number | Reason | Meaning |
+|---|---|---|
+| 1 | `noMount` | no mount it can use here |
+| 2 | `enemy` | an enemy or attacker the mount rule read in the last 10 seconds holds it back |
+| 3 | `spot` | walks to a city spot (the third number of the group, less those counted above) |
+| 4 | `rpgNear` | an rpg target nearer than `FarDistance` keeps it on foot |
+| 5 | `short` | has a target, but none far enough to ride: a travel target within the break-even distance, an rpg target within that or `SightDistance` |
+| 6 | `long` | has a target far enough: it should ride and does not |
+| 7 | `noTarget` | no travel target to go to or work at, and no rpg target |
+| 8 | `other` | far enough, but it has no `mount` strategy, is in water, or `can move around` was false for a travel target when the rule last asked, up to 10 seconds ago |
+| 9 | `working` | works at its travel target, where the rule wants it on foot |
+| 10 | `form` | runs in travel form or ghost wolf, which the group's first number counts as on foot |
 
 The reasons in `quiet`. The director looks every 5 seconds once the bot has been idle for 20; the bot's own turn adds what stopped it there. One step can count two, such as `outside` and then `nowalk`.
 

@@ -1,5 +1,6 @@
 # Changelog
 
+- New (log only): `TOWNSTAND` ends with `whyFoot`, which splits the moving bots of level 18 and up on foot by the reason the mount rule leaves them there.
 - New: `AiPlayerbot.JumpSearchSpots` (default 0 = the old search, up to 99 spots) limits how many spots a bot tries in one turn when it looks for a place to jump from towards its target or master, and skips the search when a walk of 20 yd or less leads there. Live on `.reload config`. The new `jump searches` line, every five minutes with either value, counts the tries, how they ended and their time.
 - New (log only): the `TRAVELJUMP` minute line counts the jumps of a standing bot around a fight as `fightJumps`, apart from `idleJumps`; and the slow turn line of a turn with a jump names the kind of jump, its time, and its sight and path checks.
 - Fixed: a bot the director steers no longer follows the flight plan of the trip it was on before.

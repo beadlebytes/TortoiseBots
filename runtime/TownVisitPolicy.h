@@ -217,6 +217,53 @@ inline size_t LevelGroup(uint32_t level) { return level < 18 ? 0 : level < 40 ? 
 // waits for a new one. GoalStill: it has one to go to and does not move. AtGoal: at one it reached. Other: no goal to read.
 enum class Still : uint8_t { Stopped, NoGoal, GoalStill, AtGoal, Other, Count };
 constexpr size_t kStills = static_cast<size_t>(Still::Count);
+// Diagnostic (step 2a of the riding count): why a moving bot of level 18 and up outdoors goes on foot, as the mount rule sees
+// it (CheckMountStateAction::Decide). Printed in this order; WhyFoot has the order of the check. NoMount: none it can use
+// here. Enemy: an enemy or attacker holds the rule back. Spot: it walks to a city spot. RpgNear: an rpg target the rule keeps
+// it on foot for. Short: it has a target, too near to ride. Long: far enough, it should ride and does not. NoTarget: neither
+// a travel nor an rpg target. Other: the rest. Working: it works at its travel target, where the rule wants it on foot. Form:
+// it runs in travel form or ghost wolf, which `foot` counts as on foot.
+enum class Why : uint8_t { NoMount, Enemy, Spot, RpgNear, Short, Long, NoTarget, Other, Working, Form, Count };
+constexpr size_t kWhys = static_cast<size_t>(Why::Count);
+struct FootFacts
+{
+    bool form = false;     // travel form or ghost wolf
+    bool canMount = false; // a mount it owns and may use here
+    bool enemy = false;    // an enemy or attacker the rule knows of, or the combat engine runs
+    bool barred = false;   // the rule may not mount it now: no mount strategy, or in water
+    bool toSpot = false;   // walking to a city spot
+    bool working = false;  // it works at its travel target
+    bool hasGoal = false;  // a travel target to go to
+    bool goalHeld = false; // "can move around" is false: the rule does not mount it for the travel target
+    float goalYd = 0.0f;
+    bool hasRpg = false;
+    float rpgYd = 0.0f;
+    float breakEvenYd = 0.0f; // a shorter ride does not pay off
+    float rpgNearYd = 0.0f;   // an rpg target nearer than this keeps it on foot (FarDistance)
+    float rpgRideYd = 0.0f;   // and one must be further than this too to ride to it (SightDistance)
+};
+inline Why WhyFoot(FootFacts const& f)
+{
+    if (f.form)
+        return Why::Form;
+    if (!f.canMount)
+        return Why::NoMount;
+    if (f.enemy)
+        return Why::Enemy;
+    if (f.toSpot)
+        return Why::Spot;
+    if (f.working)
+        return Why::Working;
+    if (f.hasRpg && f.rpgYd < f.rpgNearYd)
+        return Why::RpgNear;
+    if (!f.hasGoal && !f.hasRpg)
+        return Why::NoTarget;
+    bool const goalFar = f.hasGoal && f.goalYd > f.breakEvenYd;
+    bool const rpgFar = f.hasRpg && f.rpgYd > std::max(f.rpgRideYd, f.breakEvenYd);
+    if (!goalFar && !rpgFar)
+        return Why::Short;
+    return !f.barred && (rpgFar || !f.goalHeld) ? Why::Long : Why::Other;
+}
 struct Seen // one bot in one sample: near a player, alive, not fighting, not grouped
 {
     uint32_t level = 1;
@@ -227,12 +274,14 @@ struct Seen // one bot in one sample: near a player, alive, not fighting, not gr
     bool toSpot = false;   // walking to a city spot
     bool idle = false;     // on a planned idle stand, so not at a place
     Still still = Still::Other; // only read for one that stands elsewhere
+    Why why = Why::Other;       // only read for one of level 18 and up that moves outdoors on foot
 };
 struct Stand
 {
     uint32_t bots = 0, place = 0, idle = 0, elsewhere = 0, moving = 0;
     uint32_t foot[kLevelGroups] = {}, ride[kLevelGroups] = {}, footToSpot[kLevelGroups] = {}; // moving, outdoors
     uint32_t stills[kStills] = {}; // elsewhere, by reason
+    uint32_t whys[kLevelGroups][kWhys] = {}; // foot, by reason; nothing in the first group
     void Add(Seen const& s)
     {
         ++bots;
@@ -248,8 +297,12 @@ struct Stand
             return;
         size_t const group = LevelGroup(s.level);
         ++(s.mounted ? ride : foot)[group];
-        if (s.toSpot && !s.mounted)
+        if (s.mounted)
+            return;
+        if (s.toSpot)
             ++footToSpot[group];
+        if (group)
+            ++whys[group][static_cast<size_t>(s.why)];
     }
     std::string Text() const
     {
@@ -264,6 +317,14 @@ struct Stand
         static_assert(sizeof(reasons) / sizeof(reasons[0]) == kStills, "a name for each");
         for (size_t i = 0; i < kStills; ++i)
             text += std::string(" ") + reasons[i] + "=" + std::to_string(stills[i]);
+        // Commas: riding-count.py reads the "lvl..=a/b/c" columns above.
+        text += " whyFoot";
+        for (size_t g = 1; g < kLevelGroups; ++g)
+        {
+            text += std::string(" ") + groups[g] + "=";
+            for (size_t i = 0; i < kWhys; ++i)
+                text += (i ? "," : "") + std::to_string(whys[g][i]);
+        }
         return text;
     }
 };

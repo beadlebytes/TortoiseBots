@@ -59,6 +59,7 @@
 #include "../ai/playerbot/TravelAreaLevelFreeze.h"
 #include "../ai/playerbot/strategy/actions/ChooseTravelTargetAction.h"
 #include "../ai/playerbot/strategy/actions/MovementActions.h"
+#include "../ai/playerbot/strategy/actions/CheckMountStateAction.h"
 #include "../ai/playerbot/strategy/actions/TravelJump.h"
 #include "../ai/playerbot/RandomBotFacade.h"
 #include "../ai/playerbot/policy/rpg/ZoneMigratePolicy.h"
@@ -1402,6 +1403,12 @@ public:
             seen.outdoors = bot->GetTerrain()->IsOutdoors(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
             seen.mounted = bot->IsMounted();
             seen.toSpot = hasSpot && !spot->second.startMs;
+            if (ai && seen.outdoors && !seen.mounted && TV::LevelGroup(seen.level))
+            {
+                TV::FootFacts facts = ai::ReadFootFacts(ai);
+                facts.toSpot = seen.toSpot;
+                seen.why = TV::WhyFoot(facts);
+            }
         }
         m_stands[{bot->GetCachedZoneId(), TV::TestHalf(guidLow)}].Add(seen);
     }

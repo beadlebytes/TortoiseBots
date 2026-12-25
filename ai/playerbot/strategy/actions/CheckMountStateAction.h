@@ -6,6 +6,8 @@
 #include "playerbot/strategy/values/LastMovementValue.h"
 #include "UseItemAction.h"
 
+namespace TortoiseBots { namespace TownVisit { struct FootFacts; } }
+
 namespace ai
 {
     class CheckMountStateAction : public UseAction
@@ -59,4 +61,9 @@ namespace ai
         int safeMountRoll = -1;
         bool SafeMountRoll();
     };
+
+    // What the mount rule knows about a moving bot without a group, for the "whyFoot" columns of TOWNSTAND; without toSpot,
+    // which the caller knows. World thread, outside the bots' turns. It reads what the rule's values hold and calculates
+    // none of them again; only a mount list that was never read is read once.
+    TortoiseBots::TownVisit::FootFacts ReadFootFacts(PlayerbotAI* ai);
 }

@@ -11,6 +11,7 @@
 #include "Battlegrounds/BattleGroundWS.h"
 #include "playerbot/TravelMgr.h"
 #include "runtime/T4ParallelAudit.h"
+#include "runtime/TownVisitPolicy.h"
 #include "host/ModuleLog.h"
 
 using namespace ai;
@@ -24,6 +25,71 @@ namespace
         if (ownLowLevelSpell && mount.GetSpellId() == ownLowLevelSpell)
             return 3;
         return MountShopPolicy::GetMountPreference(bot->GetRace(), bot->GetLevel(), mount.GetItemId(), mount.GetSpellId());
+    }
+
+    struct BestMount
+    {
+        uint32 speed = 0; // 0: nothing usable here
+        uint32 spell = 0;
+    };
+
+    // Best mount usable HERE at the rider's real speed: one SKILL_RIDING
+    // lookup, then bot-aware scoring (turtle 9% at 18, 60 at 75, 100 at
+    // 150). Same usability gates as Mount(): location first, then item
+    // presence and spell ownership, so an AQ-only 99% mount outside AQ (or
+    // a missing item) cannot collapse the threshold.
+    BestMount BestMountHere(Player* bot, PlayerbotAI* ai, std::vector<MountValue> mounts)
+    {
+        uint32 riderSpeed = MountValue::GetRiderMountSpeed(bot);
+        BestMount best;
+        int bestPreference = -1;
+        uint32 const ownLowLevelSpell = MountValue::GetLowLevelMountSpell(bot);
+        for (auto& mount : mounts)
+        {
+            if (!mount.IsValidLocation(bot))
+                continue;
+            if (mount.IsItem() && !FindItemByEntryCompat(bot, mount.GetItemProto()->ItemId))
+                continue;
+            if (!mount.IsItem() && !ai->HasSpell(mount.GetSpellId()))
+                continue;
+            uint32 speed = mount.GetSpeedFor(bot, riderSpeed);
+            int pref = MountPreference(bot, ownLowLevelSpell, mount);
+            if (speed > best.speed || (speed == best.speed && pref > bestPreference))
+            {
+                best.speed = speed;
+                best.spell = mount.GetSpellId();
+                bestPreference = pref;
+            }
+        }
+        return best;
+    }
+
+    float BreakEvenYd(Player* bot, BestMount const& best)
+    {
+        // Real cast time of the winning mount: instant forms (travel form 783)
+        // report 0 ms (usable on the move) and mount for any trip. Only when
+        // the DBC entry is missing do we fall back to 3000 ms.
+        float castSec = 3.0f;
+        if (SpellEntry const* spellInfo = sServerFacade.LookupSpellInfo(best.spell))
+            castSec = GetSpellCastTime(spellInfo, bot) / 1000.0f;
+        // breakEven = runSpeed * castTime / (mountBonus), where mountBonus is
+        // the fractional gain (speed % / 100). Base run is 7 y/s in 1.12.
+        return 7.0f * castSec / (best.speed / 100.0f) * sPlayerbotAIConfig.mountBreakEvenFactor;
+    }
+
+    // Holds a value the rule read in the last kFreshSec: an older one held nothing back.
+    constexpr uint32 kFreshSec = 10;
+    template <class T>
+    bool HoldsFresh(AiObjectContext* context, char const* name)
+    {
+        auto* const value = dynamic_cast<CalculatedValue<T>*>(context->GetValue<T>(name));
+        return value && value->HasCachedValue() && !value->Expired(kFreshSec) && value->LazyGet();
+    }
+    // The same for a value that says no.
+    bool SaysNoFresh(AiObjectContext* context, char const* name)
+    {
+        auto* const value = dynamic_cast<CalculatedValue<bool>*>(context->GetValue<bool>(name));
+        return value && value->HasCachedValue() && !value->Expired(kFreshSec) && !value->LazyGet();
     }
 }
 
@@ -457,45 +523,46 @@ float CheckMountStateAction::MountBreakEvenDistance() const
     // 0 disables the threshold (mount for any travel/RPG trip).
     if (sPlayerbotAIConfig.mountBreakEvenFactor <= 0.0f)
         return 0.0f;
-    // Best mount usable HERE at the rider's real speed: one SKILL_RIDING
-    // lookup, then bot-aware scoring (turtle 9% at 18, 60 at 75, 100 at
-    // 150). Same usability gates as Mount(): location first, then item
-    // presence and spell ownership, so an AQ-only 99% mount outside AQ (or
-    // a missing item) cannot collapse the threshold.
-    uint32 riderSpeed = MountValue::GetRiderMountSpeed(bot);
-    std::vector<MountValue> mounts = AI_VALUE(std::vector<MountValue>, "mount list");
-    uint32 bestSpeed = 0;
-    uint32 bestSpell = 0;
-    int bestPreference = -1;
-    uint32 const ownLowLevelSpell = MountValue::GetLowLevelMountSpell(bot);
-    for (auto& mount : mounts)
+    BestMount const best = BestMountHere(bot, ai, AI_VALUE(std::vector<MountValue>, "mount list"));
+    return best.speed ? BreakEvenYd(bot, best) : FLT_MAX;
+}
+
+TortoiseBots::TownVisit::FootFacts ai::ReadFootFacts(PlayerbotAI* ai)
+{
+    TortoiseBots::TownVisit::FootFacts facts;
+    Player* const bot = ai ? ai->GetBot() : nullptr;
+    AiObjectContext* const context = ai ? ai->GetAiObjectContext() : nullptr;
+    if (!bot || !context)
+        return facts;
+
+    facts.form = bot->HasAura(783) || bot->HasAura(2645);
+    BestMount const best = BestMountHere(bot, ai, context->GetValue<std::vector<MountValue>>("mount list")->LazyGet());
+    facts.canMount = best.speed != 0;
+    if (best.speed && sPlayerbotAIConfig.mountBreakEvenFactor > 0.0f)
+        facts.breakEvenYd = BreakEvenYd(bot, best);
+
+    facts.enemy = ai->IsStateActive(BotState::BOT_STATE_COMBAT) || HoldsFresh<bool>(context, "has attackers") ||
+        HoldsFresh<bool>(context, "has enemy player targets") || HoldsFresh<Unit*>(context, "dps target");
+    facts.barred = !ai->HasStrategy("mount", BotState::BOT_STATE_NON_COMBAT) || bot->IsInWater();
+
+    // No group: the bot's own travel target is the "leader travel target" the rule asks.
+    if (TravelTarget* const goal = context->GetValue<TravelTarget*>("travel target")->LazyGet())
     {
-        if (!mount.IsValidLocation(bot))
-            continue;
-        if (mount.IsItem() && !FindItemByEntryCompat(bot, mount.GetItemProto()->ItemId))
-            continue;
-        if (!mount.IsItem() && !ai->HasSpell(mount.GetSpellId()))
-            continue;
-        uint32 speed = mount.GetSpeedFor(bot, riderSpeed);
-        int pref = MountPreference(bot, ownLowLevelSpell, mount);
-        if (speed > bestSpeed || (speed == bestSpeed && pref > bestPreference))
-        {
-            bestSpeed = speed;
-            bestSpell = mount.GetSpellId();
-            bestPreference = pref;
-        }
+        TravelStatus const status = goal->GetStatus();
+        facts.working = status == TravelStatus::TRAVEL_STATUS_WORK;
+        facts.hasGoal = status == TravelStatus::TRAVEL_STATUS_READY || status == TravelStatus::TRAVEL_STATUS_TRAVEL;
+        if (facts.hasGoal)
+            facts.goalYd = goal->Distance(bot);
+        facts.goalHeld = SaysNoFresh(context, "can move around");
     }
-    if (!bestSpeed)
-        return FLT_MAX;
-    // Real cast time of the winning mount: instant forms (travel form 783)
-    // report 0 ms (usable on the move) and mount for any trip. Only when
-    // the DBC entry is missing do we fall back to 3000 ms.
-    float castSec = 3.0f;
-    if (SpellEntry const* spellInfo = sServerFacade.LookupSpellInfo(bestSpell))
-        castSec = GetSpellCastTime(spellInfo, bot) / 1000.0f;
-    // breakEven = runSpeed * castTime / (mountBonus), where mountBonus is
-    // the fractional gain (speed % / 100). Base run is 7 y/s in 1.12.
-    return 7.0f * castSec / (bestSpeed / 100.0f) * sPlayerbotAIConfig.mountBreakEvenFactor;
+    if (GuidPosition const rpg = context->GetValue<GuidPosition>("rpg target")->LazyGet())
+    {
+        facts.hasRpg = true;
+        facts.rpgYd = rpg.distance(bot);
+    }
+    facts.rpgNearYd = sPlayerbotAIConfig.farDistance;
+    facts.rpgRideYd = sPlayerbotAIConfig.sightDistance;
+    return facts;
 }
 
 bool CheckMountStateAction::Mount(Player* requester, bool limitSpeedToGroup)

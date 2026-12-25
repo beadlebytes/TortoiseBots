@@ -173,7 +173,93 @@ int main()
     stand.Add({60, true, false, true, true, true});
     stand.Add({60, true, true, false, false, true}); // indoors
     CHECKR(stand.Text() == "bots=6 place=1 idle=0 elsewhere=1 moving=4 standPct=33 outdoors foot/ride/footToSpot lvl1-17=1/0/1 "
-        "lvl18-39=1/0/0 lvl40+=0/1/0 stopped=0 noGoal=1 goalStill=0 atGoal=0 other=0");
+        "lvl18-39=1/0/0 lvl40+=0/1/0 stopped=0 noGoal=1 goalStill=0 atGoal=0 other=0 "
+        "whyFoot lvl18-39=0,0,0,0,0,0,0,1,0,0 lvl40+=0,0,0,0,0,0,0,0,0,0");
+
+    // Why on foot: a bot that should ride, then each reason in the order of the check.
+    {
+        V::FootFacts ride;
+        ride.canMount = ride.hasGoal = true;
+        ride.goalYd = 54.0f;
+        ride.breakEvenYd = 53.0f;
+        ride.rpgNearYd = 20.0f;
+        ride.rpgRideYd = 60.0f;
+        CHECKR(V::WhyFoot(ride) == V::Why::Long);
+        V::FootFacts f = ride;
+        f.goalYd = 53.0f;
+        CHECKR(V::WhyFoot(f) == V::Why::Short);
+        f.barred = f.goalHeld = true;
+        CHECKR(V::WhyFoot(f) == V::Why::Short);
+        f = ride;
+        f.barred = true;
+        CHECKR(V::WhyFoot(f) == V::Why::Other);
+        f = ride;
+        f.goalHeld = true;
+        CHECKR(V::WhyFoot(f) == V::Why::Other);
+        f.hasRpg = true; // not held for an rpg target, once that is far enough
+        f.rpgYd = 60.0f;
+        CHECKR(V::WhyFoot(f) == V::Why::Other);
+        f.rpgYd = 61.0f;
+        CHECKR(V::WhyFoot(f) == V::Why::Long);
+        // an rpg target: near, in between, far; and the longer of the two limits counts
+        f = ride;
+        f.hasGoal = false;
+        CHECKR(V::WhyFoot(f) == V::Why::NoTarget);
+        f.hasRpg = true;
+        f.rpgYd = 19.0f;
+        CHECKR(V::WhyFoot(f) == V::Why::RpgNear);
+        f.rpgYd = 20.0f;
+        CHECKR(V::WhyFoot(f) == V::Why::Short);
+        f.rpgYd = 60.0f;
+        CHECKR(V::WhyFoot(f) == V::Why::Short);
+        f.rpgYd = 61.0f;
+        CHECKR(V::WhyFoot(f) == V::Why::Long);
+        f.breakEvenYd = 350.0f;
+        CHECKR(V::WhyFoot(f) == V::Why::Short);
+        // both targets: one far enough is enough, one near rpg target holds the bot
+        f = ride;
+        f.hasRpg = true;
+        f.rpgYd = 30.0f;
+        CHECKR(V::WhyFoot(f) == V::Why::Long);
+        f.rpgYd = 10.0f;
+        CHECKR(V::WhyFoot(f) == V::Why::RpgNear);
+        // all at once: the first of the order wins, then the next
+        f.toSpot = f.enemy = f.form = f.working = true;
+        f.canMount = false;
+        CHECKR(V::WhyFoot(f) == V::Why::Form);
+        f.form = false;
+        CHECKR(V::WhyFoot(f) == V::Why::NoMount);
+        f.canMount = true;
+        CHECKR(V::WhyFoot(f) == V::Why::Enemy);
+        f.enemy = false;
+        CHECKR(V::WhyFoot(f) == V::Why::Spot);
+        f.toSpot = false;
+        CHECKR(V::WhyFoot(f) == V::Why::Working);
+        f.working = false;
+        CHECKR(V::WhyFoot(f) == V::Why::RpgNear);
+
+        // The line: one of each on foot in both groups, and riders, low levels, indoor and standing bots in none.
+        V::Stand why;
+        for (size_t i = 0; i < V::kWhys; ++i)
+            for (uint32_t level : {17u, 18u, 40u, 60u})
+                for (int how = 0; how < 4; ++how) // on foot, mounted, indoors, standing
+                {
+                    V::Seen s{level, how != 3, false, how != 2, how == 1, false};
+                    s.why = static_cast<V::Why>(i);
+                    why.Add(s);
+                }
+        why.Add({60, true, false, true, false, false, false, V::Still::Other, V::Why::Long});
+        for (size_t g = 1; g < V::kLevelGroups; ++g)
+        {
+            uint32_t sum = 0;
+            for (uint32_t n : why.whys[g])
+                sum += n;
+            CHECKR(sum == why.foot[g] && sum == (g == 1 ? 10u : 21u));
+        }
+        std::string const text = why.Text();
+        std::string const tail = " whyFoot lvl18-39=1,1,1,1,1,1,1,1,1,1 lvl40+=2,2,2,2,2,3,2,2,2,2";
+        CHECKR(text.size() > tail.size() && text.substr(text.size() - tail.size()) == tail);
+    }
     CHECKR(!std::strcmp(V::EndName(V::End::Away), "away") && !std::strcmp(V::EndName(V::End::NoWay), "noway"));
 
     std::printf(g_fail ? "%d failed\n" : "town visit policy: passed\n", g_fail);
