@@ -5122,6 +5122,12 @@ AiPlayerbot.TeleportLandingFall = 0
 AiPlayerbot.JumpWithPlayer = 0
 # Add rpg jump strategy in BG
 AiPlayerbot.JumpInBg = 0
+# Players see bots jump: each jump, turn in the air and landing goes to the real
+# players that have the bot in sight. 0 = the old way, through the bot's own
+# session, where the core drops them: the bot stops and slides on, and nobody
+# sees it leave the ground. Goes for every kind of jump. Live on `.reload config`.
+# Minute line: "JUMPSHOW sent to players: ...".
+#AiPlayerbot.ShowJumpsToPlayers = 0
 # R7 travel jumps: out of combat a "jumpy" bot (a share of bots, by guid) jumps
 # only in bursts while it travels near a player, straight along its path, and
 # resumes the same path on landing. Random out-of-combat jumps stop meanwhile;

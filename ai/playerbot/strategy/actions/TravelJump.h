@@ -14,8 +14,11 @@
 #include "playerbot/strategy/Action.h"
 #include "playerbot/strategy/Trigger.h"
 #include "playerbot/strategy/Value.h"
+#include "../../../../runtime/policy/movement/JumpShowPolicy.h"
 #include "../../../../runtime/policy/movement/TravelJumpPolicy.h"
 
+class MovementInfo;
+class Player;
 class PlayerbotAI;
 
 namespace ai
@@ -76,6 +79,13 @@ namespace ai
 
     // The same for AiPlayerbot.JumpSearchSpots (runtime/policy/movement/JumpSearchPolicy.h).
     void JumpSearchReloadConfig();
+
+    // The same for AiPlayerbot.ShowJumpsToPlayers (runtime/policy/movement/JumpShowPolicy.h).
+    void JumpShowReloadConfig();
+
+    // Sends one movement packet of a bot's jump, any jump, to the real players that see the bot, and counts it
+    // (PlayerbotAI.cpp). False with ShowJumpsToPlayers off: the caller then does what it always did.
+    bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShowPolicy::Move kind);
 }
 
 // Counters fed from MovementActions.cpp (cheap no-ops while the switch is off).

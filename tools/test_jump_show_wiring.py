@@ -1,0 +1,64 @@
+"""AiPlayerbot.ShowJumpsToPlayers: every packet of a bot's jump asks ShowJumpMove first and is queued only without it.
+
+The counts and the line are tested in test_jump_show_policy.cpp; this checks where they are used."""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+BOT = ROOT / "ai" / "playerbot"
+KEY = "AiPlayerbot.ShowJumpsToPlayers"
+
+
+def read(path):
+    return path.read_text(encoding="utf-8")
+
+
+def body(text, start, end="\n}\n"):
+    i = text.index(start)
+    return text[i:text.index(end, i + len(start))]
+
+
+AI = read(BOT / "PlayerbotAI.cpp")
+JUMP = body(read(BOT / "strategy/actions/MovementActions.cpp"), "bool JumpAction::DoJump(")
+TRAVEL = read(BOT / "strategy/actions/TravelJump.cpp")
+SHOW = body(AI, "bool ShowJumpMove(")
+
+
+class JumpShowWiringTest(unittest.TestCase):
+    def test_every_jump_packet_asks_first(self):
+        self.assertEqual(JUMP.count("ShowJumpMove("), 4)
+        sends = re.findall(r"if \(!ShowJumpMove\([^\n]*\)\)\n\s+(?:ai->QueuePacket|bot->GetMover\(\)->SendMessageToSetExcept)\(", JUMP)
+        self.assertEqual(len(sends), 4)
+        self.assertEqual(JUMP.count("QueuePacket(") + JUMP.count("SendMessageToSetExcept("), 4)
+
+    def test_turn_and_landing(self):
+        self.assertRegex(TRAVEL, r"if \(!ShowJumpMove\(bot, MSG_MOVE_SET_FACING, [^\n]*\)\)\n\s+ai->QueuePacket\(turn\);")
+        self.assertRegex(AI, r"if \(!ai::ShowJumpMove\(bot, MSG_MOVE_FALL_LAND, [^\n]*\)\)\n\s+QueuePacket\(land\);")
+
+    def test_landing_is_shown_before_the_bot_moves_on(self):
+        self.assertLess(AI.index("ShowJumpMove(bot, MSG_MOVE_FALL_LAND"), AI.index("travelJumpLanded = true;"))
+
+    def test_off_does_nothing(self):
+        self.assertLess(SHOW.index("return false;"), SHOW.index("Counters()"))
+        self.assertEqual(SHOW.count("return false;"), 1)
+
+    def test_counted_where_a_real_player_gets_it(self):
+        self.assertIn("HasNetworkTransport()", SHOW)
+        self.assertIn("IsInVisibleList(bot)", SHOW)
+        self.assertRegex(SHOW, r"SendPacket\(&data\);\n\s+\+\+players;")
+        for why in ("Teleporting", "OnPath", "BadPlace"):
+            self.assertEqual(SHOW.count("JS::Refuse(stats, kind, JS::%s)" % why), 1, why)
+
+    def test_live_key_outside_the_big_config(self):
+        self.assertNotIn("ShowJumpsToPlayers", read(BOT / "PlayerbotAIConfig.h"))
+        self.assertIn('"%s"' % KEY, TRAVEL)
+        self.assertIn("ai::JumpShowReloadConfig();", read(ROOT / "host/BotHostAdapter.cpp"))
+
+    def test_documented_off(self):
+        self.assertIn("#%s = 0" % KEY, read(BOT / "aiplayerbot.conf.dist.in"))
+        self.assertIn("### Jumps shown to players line (`%s`)" % KEY, read(ROOT / "docs/server/settings/logging.md"))
+
+
+if __name__ == "__main__":
+    unittest.main()

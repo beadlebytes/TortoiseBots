@@ -101,7 +101,7 @@ namespace
     }
 
     // One step of the turn: a facing update with the place on the arc, as a player's
-    // client sends it. Queued like the jump and the landing, so the order holds.
+    // client sends it. Goes the same way as the jump and the landing, so the order holds.
     void SpinStep(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, uint32 now)
     {
         if (!s.spin.on)
@@ -125,7 +125,8 @@ namespace
         info.fallTime = elapsed;
         WorldPacket turn(MSG_MOVE_SET_FACING);
         turn << info;
-        ai->QueuePacket(turn);
+        if (!ShowJumpMove(bot, MSG_MOVE_SET_FACING, info, JumpShowPolicy::MoveTurn))
+            ai->QueuePacket(turn);
         TJ::SpinStepped(s.spin, now);
         TJ::Count(TJ::Counters().turnSteps);
     }
@@ -415,6 +416,18 @@ void ai::JumpSearchReloadConfig()
     if (value.empty())
         value = sConfig.GetStringDefault(key.c_str(), "0");
     JumpSearchPolicy::Spots().store(JumpSearchPolicy::ParseSpots(value), std::memory_order_relaxed);
+}
+
+void ai::JumpShowReloadConfig()
+{
+    std::string const key = "AiPlayerbot.ShowJumpsToPlayers";
+    std::string value;
+    for (auto const& e : sPlayerbotAIConfig.FindConfigEntries("ShowJumpsToPlayers"))
+        if (e.first == key)
+            value = e.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(key.c_str(), "0");
+    JumpShowPolicy::On().store(std::atoi(value.c_str()) > 0, std::memory_order_relaxed);
 }
 
 void TravelJumpNoteRepath(PlayerbotAI* ai)

@@ -126,7 +126,7 @@ BotHostAdapter::BotHostAdapter()
 static std::atomic<bool> s_dungeonRunKeysDue{false};
 // The same for the dashboard's live stream keys: read on the world thread.
 static std::atomic<bool> s_realtimeKeysDue{false};
-// R7 travel jumps (AiPlayerbot.TravelJump*) and JumpSearchSpots: read on the first tick and on `.reload config`.
+// R7 travel jumps (AiPlayerbot.TravelJump*), JumpSearchSpots and ShowJumpsToPlayers: read on the first tick and on `.reload config`.
 static std::atomic<bool> s_travelJumpKeysDue{true};
 // Bot turn caps (AiPlayerbot.BotPerfSlowMs, the turn deadline keys and Cadence*): read on the first tick and on `.reload config`.
 static std::atomic<bool> s_turnCapKeysDue{true};
@@ -383,6 +383,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     {
         ai::TravelJumpReloadConfig();
         ai::JumpSearchReloadConfig();
+        ai::JumpShowReloadConfig();
     }
     if (s_turnCapKeysDue.exchange(false))
     {
@@ -424,6 +425,20 @@ void BotHostAdapter::OnUpdate(uint32 diff)
         {
             s_travelJumpLineMs = nowMs ? nowMs : 1;
             std::string const line = ai::TravelJumpPolicy::TakeLine(ai::TravelJumpPolicy::Counters());
+            TB_LOG_BASIC("%s", line.c_str());
+        }
+    }
+    // The "JUMPSHOW" minute line while AiPlayerbot.ShowJumpsToPlayers is on, also when all 0.
+    if (ai::JumpShowPolicy::On().load(std::memory_order_relaxed))
+    {
+        static uint32 s_jumpShowLineMs = 0; // T4: world-thread
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (!s_jumpShowLineMs)
+            s_jumpShowLineMs = nowMs ? nowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(s_jumpShowLineMs, nowMs) >= 60000)
+        {
+            s_jumpShowLineMs = nowMs ? nowMs : 1;
+            std::string const line = ai::JumpShowPolicy::TakeLine(ai::JumpShowPolicy::Counters());
             TB_LOG_BASIC("%s", line.c_str());
         }
     }

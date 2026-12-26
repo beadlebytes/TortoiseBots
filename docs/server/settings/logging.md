@@ -511,6 +511,20 @@ A turn in which the bot tried to flee ends with that split: `flee <n> (<ms>, <re
 
 A turn in which the bot tried to jump ends with `jump <n> (<ms>, slowest <kind> <ms>): sight <n> (<ms>), path checks <n> (<ms>)`. `n` counts the tries, also those that found nowhere to jump. The kind is `random`, `chase` (looks for a place to jump from towards its target), `follow` (the same towards its master), `position` (a battleground spot), `travel` (`TravelJump`), `tome` or `plain` (a player's command). `sight` is the line-of-sight checks of the jump arc, `path checks` the walks compared with the jump. The rest of the time went to picking random points and ground heights. Without a jump the part is missing.
 
+### Jumps shown to players line (`AiPlayerbot.ShowJumpsToPlayers`)
+
+**Default:** `0` (off) · **Restart:** not needed, `.reload config`
+
+A bot's jump, turn in the air and landing used to go through the bot's own session, where the core drops them because a packet a bot makes has no receive time. The server moved the bot, but no player saw it leave the ground. With `1` each of them goes straight to the real players that have the bot in sight, for every kind of jump. The bot itself moves as before.
+
+`JUMPSHOW sent to players: jumps <n> (packets <n>; not sent: noPlayer <n>, teleporting <n>, onPath <n>, badPlace <n>) | turns ... | landings ... | run-ups ...` is written every minute while it is on, also when all are 0. It counts where a packet is handed to a real player's connection, so it is the proof that a client got it; `jumps` in the `TRAVELJUMP` line only says that the bot jumped.
+
+- The first number is the moves that at least one player got, `packets` one per player.
+- `noPlayer`: no real player has the bot in sight. A test anchor counts as nobody.
+- `teleporting`: the bot was being teleported or not in the world. `onPath`: a server path was moving it. `badPlace`: coordinates outside the map.
+- `turns` are the steps of a turn in the air, up to a few per jump. `run-ups` are the run that starts with a jump; a jump on the spot has none.
+- `landings` includes those after a knockback, so it can be above `jumps`. Well below `jumps` means that players see bots leave the ground and not come down.
+
 ### Flee searches line (no setting)
 
 `TortoiseBots: flee searches (<s> s, FleeStepCap <0|1>): moved <n>, no spot <n>, <n> turns stopped by the cap in <n> searches (then moved <n>, no spot <n>), headings skipped <n>, <n> ms in all, longest turn <n> ms` is written about every five minutes while bots without a real player search for a place to flee to. A search that the cap stopped counts once, as `moved` or `no spot`, when it ends; one that never ends (the attacker died, or 10 s went by) is only in the stopped searches. `moved` / (`moved` + `no spot`) is how often a search got the bot away. The times leave out the run to a group member.

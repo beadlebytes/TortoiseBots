@@ -820,26 +820,30 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         {
             bot->m_movementInfo.AddMovementFlag(MOVEFLAG_FALLINGFAR);
 
-            WorldPacket stop(MSG_MOVE_STOP);
-            stop << bot->m_movementInfo;
-            QueuePacket(stop);
+            // Shown to players, the landing alone does it: it carries no movement flags, so it ends the run too.
+            if (!ai::JumpShowPolicy::On().load(std::memory_order_relaxed))
+            {
+                WorldPacket stop(MSG_MOVE_STOP);
+                stop << bot->m_movementInfo;
+                QueuePacket(stop);
+            }
 
             bot->m_movementInfo.SetMovementFlags(MOVEFLAG_NONE);
             bot->m_movementInfo.jump = MovementInfo::JumpInfo();
 
             WorldPacket land(MSG_MOVE_FALL_LAND);
             land << bot->m_movementInfo;
-            QueuePacket(land);
+            if (!ai::ShowJumpMove(bot, MSG_MOVE_FALL_LAND, bot->m_movementInfo, ai::JumpShowPolicy::MoveLand))
+                QueuePacket(land);
             sLog.outDetail("%s: Jump: Landed, landTime: %u", bot->GetName(), curTime);
 
             // Player::IsFalling() (m_fallStartZ != 0, set by SetFallInformation() above
             // this block and in the knockback handler) is what actually gates CanMove().
             // It's meant to clear via Player::UpdateFallInformationIfNeed() when the
             // MSG_MOVE_FALL_LAND packet just queued above is processed by
-            // WorldSession::HandleMovementOpcodes - but that processing is unreliable for
-            // an AI-synthesized packet (dropped if the bot's movespline isn't finalized,
-            // rejected by anti-cheat, etc.), and when it's dropped m_fallStartZ is never
-            // reset, permanently blocking the bot from moving again. Clear it here
+            // WorldSession::HandleMovementOpcodes - but that drops an AI-synthesized packet
+            // (its receive time is 0), and with ShowJumpsToPlayers it never goes there, so
+            // m_fallStartZ is never reset, permanently blocking the bot from moving again. Clear it here
             // directly so landing doesn't depend on that fragile round-trip.
             bot->SetFallInformation(0.0f);
             jumpTime = 0;
@@ -5582,6 +5586,57 @@ std::vector<WorldPosition> NearStayViewers(Player* bot)
             eyes.emplace_back(viewObj->GetMapId(), viewObj->GetPositionX(), viewObj->GetPositionY(), viewObj->GetPositionZ() + eyeYd);
     }
     return eyes;
+}
+
+// AiPlayerbot.ShowJumpsToPlayers, see JumpShowPolicy.h. Goes out at once, as the path packets do
+// (Network.PacketBroadcast.Threads 0), so the order on the client is the order of the calls.
+bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShowPolicy::Move kind)
+{
+    namespace JS = JumpShowPolicy;
+    if (!JS::On().load(std::memory_order_relaxed))
+        return false;
+    JS::Stats& stats = JS::Counters();
+    if (!bot->IsInWorld() || bot->IsBeingTeleported())
+    {
+        JS::Refuse(stats, kind, JS::Teleporting);
+        return true;
+    }
+    if (!bot->movespline->Finalized())
+    {
+        JS::Refuse(stats, kind, JS::OnPath);
+        return true;
+    }
+
+    MovementInfo info = move;
+    info.UpdateTime(WorldTimer::getMSTime());
+    if (kind != JS::MoveTurn)
+        info.fallTime = 0;
+    info.CorrectData(); // as the core does: rooted and moving at once freezes the client that gets it
+    if (!MaNGOS::IsValidMapCoord(info.pos.x, info.pos.y, info.pos.z, info.pos.o))
+    {
+        JS::Refuse(stats, kind, JS::BadPlace);
+        return true;
+    }
+
+    WorldPacket data(opcode);
+    data << bot->GetPackGUID();
+    data << info;
+    if (opcode == MSG_MOVE_KNOCK_BACK)
+        data << info.jump.cosAngle << info.jump.sinAngle << info.jump.xyspeed << info.jump.zspeed;
+
+    uint32 players = 0;
+    for (ObjectGuid const& guid : RealPlayerGuids())
+    {
+        Player* player = sObjectAccessor.FindPlayer(guid);
+        T4_GUARD_PLAYER("player PlayerbotAI.cpp ShowJumpMove", player);
+        if (!player || player == bot || !player->IsInWorld() || player->GetMapId() != bot->GetMapId() ||
+            !player->GetSession() || !player->GetSession()->HasNetworkTransport() || !player->IsInVisibleList(bot))
+            continue;
+        player->GetSession()->SendPacket(&data);
+        ++players;
+    }
+    JS::Sent(stats, kind, players);
+    return true;
 }
 }
 

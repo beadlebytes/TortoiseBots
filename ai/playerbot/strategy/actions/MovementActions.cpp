@@ -7700,7 +7700,8 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         WorldPacket move(jumpBackward ? MSG_MOVE_START_BACKWARD : MSG_MOVE_START_FORWARD);
 // write packet info
         move << bot->m_movementInfo;
-        ai->QueuePacket(move);
+        if (!ShowJumpMove(bot, move.GetOpcode(), bot->m_movementInfo, JumpShowPolicy::MoveRun))
+            ai->QueuePacket(move);
     }
 
     float vsin = jumpInPlace ? 0 : sin(angle);
@@ -7730,14 +7731,16 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         data << bot->m_movementInfo.jump.sinAngle;
         data << bot->m_movementInfo.jump.xyspeed;
         data << bot->m_movementInfo.jump.zspeed;
-        bot->GetMover()->SendMessageToSetExcept(&data, bot);
+        if (!ShowJumpMove(bot, MSG_MOVE_KNOCK_BACK, bot->m_movementInfo, JumpShowPolicy::MoveJump))
+            bot->GetMover()->SendMessageToSetExcept(&data, bot);
     }
     else
     {
         WorldPacket jump(MSG_MOVE_JUMP);
         // write packet info
         jump << bot->m_movementInfo;
-        ai->QueuePacket(jump);
+        if (!ShowJumpMove(bot, MSG_MOVE_JUMP, bot->m_movementInfo, JumpShowPolicy::MoveJump))
+            ai->QueuePacket(jump);
     }
 
     // send move packet after jump
@@ -7748,7 +7751,8 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         WorldPacket move(jumpBackward ? MSG_MOVE_START_BACKWARD : MSG_MOVE_START_FORWARD);
         // write packet info
         move << bot->m_movementInfo;
-        ai->QueuePacket(move);
+        if (!ShowJumpMove(bot, move.GetOpcode(), bot->m_movementInfo, JumpShowPolicy::MoveRun))
+            ai->QueuePacket(move);
     }
 
     // change position to highest position
