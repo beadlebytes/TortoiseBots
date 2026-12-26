@@ -1088,7 +1088,7 @@ bool WorldPosition::IsNearGuardPostAgainst(Team team, float radius) const
     return false;
 }
 
-bool WorldPosition::isGuardedHostileTownFor(Player const* bot, float radius, bool neutralTowns) const
+bool WorldPosition::isGuardedHostileTownFor(Player const* bot, float radius, bool neutralTowns, bool neutralByStanding) const
 {
     // O(1)-ish lock-free cell lookup after the one-time build: the query cell
     // + neighbours within radius, exact 2D distance per guard, then the live
@@ -1123,20 +1123,22 @@ bool WorldPosition::isGuardedHostileTownFor(Player const* bot, float radius, boo
                     continue;
                 // Neutral-town bruisers (Booty Bay/Gadgetzan/Ratchet/Everlook)
                 // kill whoever fights in town regardless of standing: always
-                // guarded inside the radius.
+                // guarded inside the radius, unless the caller asks by standing.
                 if (guard.neutralBruiser)
                 {
-                    if (!neutralTowns)
-                        continue;
-                    // H-2 (AiPlayerbot.BruiserByReputation): bruisers only count against a bot that is Hostile or
+                    // By standing (neutralByStanding, or H-2, AiPlayerbot.BruiserByReputation, for every caller):
+                    // bruisers only count against a bot that is Hostile or
                     // worse with the town's faction (Facts: templates 121/475/637/854 are factions 21/369/470/577,
                     // our 1 hostile 8, neutral to both player templates: a bot at Neutral or better is welcome).
-                    if (!TortoiseBots::TravelHostileTown::BruiserByReputation())
-                        return true;
-                    FactionTemplateEntry const* bruiserFaction = sObjectMgr.GetFactionTemplateEntry(guard.factionTemplate);
-                    FactionEntry const* townFaction = bruiserFaction ? sObjectMgr.GetFactionEntry(bruiserFaction->faction) : nullptr;
-                    if (!townFaction || bot->GetReputationMgr().IsAtWar(townFaction) ||
-                        bot->GetReputationMgr().GetRank(townFaction) <= REP_HOSTILE)
+                    if (TortoiseBots::TravelHostileTown::NeutralGuardCloses(neutralTowns,
+                        neutralByStanding || TortoiseBots::TravelHostileTown::BruiserByReputation(), [&]
+                        {
+                            FactionTemplateEntry const* bruiserFaction = sObjectMgr.GetFactionTemplateEntry(guard.factionTemplate);
+                            FactionEntry const* townFaction = bruiserFaction ? sObjectMgr.GetFactionEntry(bruiserFaction->faction) : nullptr;
+                            return TortoiseBots::TravelHostileTown::GuardFactionRefuses(townFaction != nullptr,
+                                [&] { return bot->GetReputationMgr().IsAtWar(townFaction); },
+                                [&] { return bot->GetReputationMgr().GetRank(townFaction); }, REP_HOSTILE);
+                        }))
                         return true;
                     continue;
                 }

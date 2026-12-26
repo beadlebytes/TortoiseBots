@@ -1677,7 +1677,8 @@ void ReadTownCrowdSettings(NearStayConf& conf)
 // LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels (with
 // LivingNearEliteLevels, default 0); LivingNearGuardYd (default 0: off), which holds for walking bots too;
 // of the third: LivingNearSpotRecord and LivingNearTripSec; and of the fourth: LivingNearStayStranded (kept like KeepBusy)
-// and LivingNearSightYd. And the crowd in a capital: LivingNearCityMin (default 0: off), LivingNearCityMax and
+// and LivingNearSightYd. LivingNearStayNeutralTown (0) holds at once, for running stays too.
+// And the crowd in a capital: LivingNearCityMin (default 0: off), LivingNearCityMax and
 // LivingNearCityZones (temporary, to test one city beside the others; empty: every capital). LivingNearTowns (empty: off)
 // takes their place, with LivingNearTownHoldYd (200) and LivingNearTownAnchors (empty: none).
 // And the numbers with a value of their own at no setting: LivingNearMin (10) and LivingNearMax (15), LivingMovesPerSecond
@@ -1778,6 +1779,15 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
                 "is no way" : "is left there", stranded && (!asked || keepBusy != 2) ?
                 "; it needs LivingNearStay 1 and LivingNearStayKeepBusy 2" : "");
         s_strandedAsked = stranded;
+
+        static int s_neutralTownAsked = -1; // T4: world-thread
+        int const neutralTown = number("LivingNearStayNeutralTown", "AiPlayerbot.LivingNearStayNeutralTown", "0", 0, 1);
+        TravelHostileTown::StayNeutralTown().store(neutralTown == 1, std::memory_order_relaxed);
+        if (neutralTown != s_neutralTownAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearStayNeutralTown: %d (the guards of a neutral town close "
+                "a city spot, an idle stand or a short walk to %s)", neutralTown, neutralTown ? "bots at war or Hostile with "
+                "them only" : "every bot");
+        s_neutralTownAsked = neutralTown;
 
         static int s_sightYdAsked = -1; // T4: world-thread
         int const sightYd = number("LivingNearSightYd", "AiPlayerbot.LivingNearSightYd", "0", 0, 1000);

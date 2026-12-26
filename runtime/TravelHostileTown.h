@@ -24,6 +24,32 @@ inline bool NeutralToo() { return Mode() >= 2; }
 // (the old rule, which made the relocate evict bots from neutral towns that welcome them: "area level 55").
 bool BruiserByReputation();
 
+// AiPlayerbot.LivingNearStayNeutralTown (default 0). Written on the world thread with the near stay's settings, about every
+// 10 s; read on bot turns by the three checks of a place to stand in ChooseTravelTargetAction.cpp. 1: there, and only
+// there, a neutral town's guard counts by the bot's standing, as with BruiserByReputation.
+inline std::atomic<bool>& StayNeutralTown()
+{
+    static std::atomic<bool> on{false};  // T4: locked (atomics only)
+    return on;
+}
+
+// Does a neutral town's guard within reach close the place for this bot? countThem: the caller asks about neutral towns at
+// all. byStanding: only against a bot the town does not want; else against everybody, since those guards kill whoever
+// fights in town. unwelcome(): is the bot at war with the guard's faction, or Hostile or worse? Asked only if it matters.
+template <class Unwelcome>
+bool NeutralGuardCloses(bool countThem, bool byStanding, Unwelcome&& unwelcome)
+{
+    return countThem && (!byStanding || unwelcome());
+}
+
+// Is the bot at war with the guard's faction, or Hostile or worse with it? No faction row: yes, to be safe. At war counts at
+// any standing. A faction without a reputation list answers "not at war" and Neutral: such a guard does not attack first.
+template <class AtWar, class Rank>
+bool GuardFactionRefuses(bool factionKnown, AtWar&& atWar, Rank&& rank, int hostileRank)
+{
+    return !factionKnown || atWar() || static_cast<int>(rank()) <= hostileRank;
+}
+
 struct Counts
 {
     std::atomic<uint32_t> travel{0};  // travel destinations refused by the town test

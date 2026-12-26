@@ -445,6 +445,12 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # can see either end. Read again about every 10 s; a stay keeps the value it began with. Log: "NearStayOutside" and
 # "NearStayStranded" in bot_events.csv; "outside=" on "near stay end".
 # AiPlayerbot.LivingNearStayStranded = 0
+# Stays in a neutral town (default 0; try 1). 0: a city spot, an idle stand or a short walk within 60 yards of a neutral
+# town's guard is closed to every bot, so in Booty Bay, Gadgetzan and Everlook a bot on a stay finds nowhere to go and leaves
+# after 90 s. 1: only to a bot at war with, or Hostile or worse with, that guard's faction. Guards of the other side close a
+# place as before, and BruiserByReputation still decides for fights, logins and moves. Read again about every 10 s, for
+# running stays too. Log: "run switch"; "guards=" on "NearStaySpotFailed" in bot_events.csv.
+# AiPlayerbot.LivingNearStayNeutralTown = 0
 # Height limit near a player (default 0 = off, else 1-5000 yards). A bot sent to a player gets no goal and no landing spot
 # further above or below the player than this, and has not arrived while it stands further off in height. Keeps bots off the
 # mountain above Ironforge (try 60). A player high in the air gets none. Works without LivingNearStay. Read again about
