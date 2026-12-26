@@ -18,6 +18,7 @@
 #include "../../../../runtime/policy/movement/JumpArcPolicy.h"
 #include "../../../../runtime/policy/movement/JumpRunPolicy.h"
 #include "../../../../runtime/policy/movement/JumpShowPolicy.h"
+#include "../../../../runtime/policy/movement/WalkPathPolicy.h"
 #include "../../../../runtime/policy/movement/TravelJumpPolicy.h"
 
 class MovementInfo;
@@ -138,13 +139,19 @@ namespace ai
     class JumpRunHide
     {
     public:
-        explicit JumpRunHide(Unit const* unit, bool spare = false);
+        enum What
+        {
+            Run,   // the run between two jumps
+            Spare, // the straight path that comes with a kept route
+            Walk   // the first of a walk's two paths, but no stop (ShowOnePathPerWalk)
+        };
+        explicit JumpRunHide(Unit const* unit, What what = Run);
         ~JumpRunHide();
         JumpRunHide(JumpRunHide const&) = delete;
         JumpRunHide& operator=(JumpRunHide const&) = delete;
     private:
         Unit const* before;
-        bool spareBefore;
+        What whatBefore;
     };
 
     // Landing step, right before the landing packet: true when the bot runs on, so the landing keeps "forward" on. The bot
@@ -176,6 +183,9 @@ namespace ai
 
     // Re-reads AiPlayerbot.ShowJumpRunStyle, ShowJumpPathHoldMs, ShowJumpHeartbeatMs and ShowJumpLeadMs.
     void JumpRunReloadConfig();
+
+    // The same for AiPlayerbot.ShowOnePathPerWalk (runtime/policy/movement/WalkPathPolicy.h). It works without a jump style.
+    void WalkPathReloadConfig();
 
     // Sends one movement packet of a bot's jump, any jump, to the real players that see the bot, and counts it
     // (PlayerbotAI.cpp). stampMs: when it is due on their clients, 0 = now. False with ShowJumpsToPlayers off: the caller then does what it always did.

@@ -560,6 +560,17 @@ A player who comes into view during a hidden run gets the bot with its whole pat
 - `places`: places sent in a run. `stops`: stops sent because nothing else had told players that the bot stands, or in place of the core's own stop. `moved back`: the server was more than 0.25 yd further than the bot on the players' screens, so the stop went to the players' spot and the bot with it. The `JUMPSHOW` line has the same two, with what players really got.
 - `paths soon after a landing`: paths and stops that went out within `ShowJumpPathHoldMs` of a landing in style 1 or 2, by the name of what sent them. These can still swallow a landing. Without any, the brackets are missing.
 
+### One path per walk line (`AiPlayerbot.ShowOnePathPerWalk`)
+
+**Default:** `0` (off) · **Restart:** not needed, `.reload config` · **Needs:** nothing; it works with the jump settings off
+
+When a bot sets off, the core's point movement sends a path of its own and the checked route goes out right after it. With `1` players get the route only. The server moves the bot the same way in both cases.
+
+`WALKPATH walks <n> | first path hidden <n>, shown after all <n>` is written every minute while the setting is on, also when all are 0. It counts all bots, also those no player sees.
+
+- `walks`: routes started. `first path hidden`: the core's own paths that players did not get; it should be nearly the same number. It is lower when the point movement found no path to send.
+- `shown after all`: the core refused the route, so the first path went out again for players to see. It should be 0.
+
 ### Hops while waiting line (`AiPlayerbot.LivingWaitJumpShare`)
 
 **Default:** `0` (off) · **Restart:** not needed, `.reload config` · **Needs:** `LivingNearStay` 1, `ShowJumpsToPlayers` 1

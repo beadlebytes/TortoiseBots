@@ -2158,8 +2158,19 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // in the core when the speed changes. Created only here, after the magma
     // verdict, so a refused endpoint never reaches a generator and the one
     // created keeps any dry navmesh z the check restored.
-    mm.MovePoint(path.back().GetMapId(), pointPath.back().x, pointPath.back().y, pointPath.back().z,
-        (moveMode == FORCED_MOVEMENT_WALK ? MOVE_WALK_MODE : MOVE_RUN_MODE) | MOVE_PATHFINDING);
+    auto const startPoint = [&]
+    {
+        mm.MovePoint(path.back().GetMapId(), pointPath.back().x, pointPath.back().y, pointPath.back().z,
+            (moveMode == FORCED_MOVEMENT_WALK ? MOVE_WALK_MODE : MOVE_RUN_MODE) | MOVE_PATHFINDING);
+    };
+    // It sends a path too. With ShowOnePathPerWalk players only get the route. A stop still goes out: Clear above has ended
+    // the last walk, so the point movement finds none to stop, and any other stop is one that players need.
+    bool const onePath = WalkPathPolicy::On().load(std::memory_order_acquire);
+    {
+        JumpRunHide const first(onePath ? bot : nullptr, JumpRunHide::Walk);
+        startPoint();
+    }
+    uint32 const firstId = bot->movespline->GetId();
 
     Movement::MoveSplineInit init(*bot, "DispatchMovement");
     init.MovebyPath(pointPath);
@@ -2167,6 +2178,17 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     if (bot->GetTransport())
         init.SetTransport(bot->GetTransport()->GetGUIDLow());
     init.Launch();
+    if (onePath)
+    {
+        WalkPathPolicy::Count(WalkPathPolicy::Counters().walks);
+        if (bot->movespline->GetId() == firstId && !bot->movespline->Finalized())
+        {
+            // The core refused the route and the bot walks the hidden path: start it again for players to see.
+            WalkPathPolicy::Count(WalkPathPolicy::Counters().shown);
+            mm.Clear();
+            startPoint();
+        }
+    }
     // The spline keeps walking server-side; wake the next turn a margin
     // BEFORE this leg ends so the travel action can chain the next leg in
     // the same Execute instead of standing still until a fresh turn.

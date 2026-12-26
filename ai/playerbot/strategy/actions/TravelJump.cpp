@@ -15,7 +15,7 @@
 #include "Movement/spline/MoveSpline.h"
 #if __has_include("Movement/spline/HiddenPath.h")
 #include "Movement/spline/HiddenPath.h"
-#define JUMP_RUN_CORE_HOOK 1 // an older core sends every path: ShowJumpRunStyle stays 0 there
+#define JUMP_RUN_CORE_HOOK 1 // an older core sends every path: ShowJumpRunStyle and ShowOnePathPerWalk stay 0 there
 #endif
 
 using namespace ai;
@@ -203,7 +203,7 @@ namespace
     void LaunchKept(Player* bot, uint32 mapId, std::vector<TJ::Point> const& route, char const* origin, bool hidden)
     {
         {
-            JumpRunHide const spare(bot, true);
+            JumpRunHide const spare(bot, JumpRunHide::Spare);
             bot->GetMotionMaster()->MovePoint(mapId, route.back().x, route.back().y, route.back().z, MOVE_RUN_MODE);
         }
         LaunchRoute(bot, route, origin, hidden);
@@ -767,7 +767,7 @@ namespace
     struct HideScope
     {
         Unit const* unit = nullptr;
-        bool spare = false;
+        JumpRunHide::What what = JumpRunHide::Run;
     };
     thread_local HideScope t_hide; // T4: each thread its own
 
@@ -823,7 +823,8 @@ namespace
         JR::State& r = RunState(ai);
         JR::Stats& stats = JR::Counters();
         uint32 const now = WorldTimer::getMSTime();
-        bool const hide = t_hide.unit == &unit && part != Movement::PathPart::Rest;
+        bool const walk = t_hide.what == JumpRunHide::Walk;
+        bool const hide = t_hide.unit == &unit && (walk ? part == Movement::PathPart::Path : part != Movement::PathPart::Rest);
         if (part != Movement::PathPart::Rest)
         {
             r.pathId = unit.movespline->GetId();
@@ -833,7 +834,7 @@ namespace
         }
         if (hide)
         {
-            JR::Count(t_hide.spare ? stats.spare : part == Movement::PathPart::Stop ? stats.hiddenStops : stats.hidden);
+            JR::Count(walk ? WalkPathPolicy::Counters().hidden : t_hide.what == JumpRunHide::Spare ? stats.spare : part == Movement::PathPart::Stop ? stats.hiddenStops : stats.hidden);
             return true;
         }
         // Something ends the run: the core's stop would say where the server is.
@@ -898,14 +899,14 @@ namespace
     }
 }
 
-ai::JumpRunHide::JumpRunHide(Unit const* unit, bool spare) : before(t_hide.unit), spareBefore(t_hide.spare)
+ai::JumpRunHide::JumpRunHide(Unit const* unit, What what) : before(t_hide.unit), whatBefore(t_hide.what)
 {
-    t_hide = {unit, spare};
+    t_hide = {unit, what};
 }
 
 ai::JumpRunHide::~JumpRunHide()
 {
-    t_hide = {before, spareBefore};
+    t_hide = {before, whatBefore};
 }
 
 bool ai::JumpRunLanding(PlayerbotAI* ai)
@@ -1123,6 +1124,22 @@ void ai::JumpRunReloadConfig()
     JR::Apply(JR::Cfg(), value[0], value[1], value[2], value[3]);
     if (RunUsed())
         Movement::HidePathHook().store(&HidePath, std::memory_order_release);
+#endif
+}
+
+void ai::WalkPathReloadConfig()
+{
+#ifdef JUMP_RUN_CORE_HOOK
+    std::string value;
+    for (auto const& e : sPlayerbotAIConfig.FindConfigEntries("ShowOnePathPerWalk"))
+        if (e.first == "AiPlayerbot.ShowOnePathPerWalk")
+            value = e.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault("AiPlayerbot.ShowOnePathPerWalk", "");
+    bool const on = std::atoi(value.c_str()) > 0;
+    if (on) // before the switch: a path asked to be hidden is hidden
+        Movement::HidePathHook().store(&HidePath, std::memory_order_release);
+    WalkPathPolicy::On().store(on, std::memory_order_release);
 #endif
 }
 

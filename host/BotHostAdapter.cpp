@@ -385,6 +385,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
         ai::JumpSearchReloadConfig();
         ai::JumpShowReloadConfig();
         ai::JumpRunReloadConfig();
+        ai::WalkPathReloadConfig();
         ai::IdleHopReloadConfig();
     }
     if (s_turnCapKeysDue.exchange(false))
@@ -458,6 +459,20 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             s_jumpRunLineMs = nowMs ? nowMs : 1;
             std::string const line = ai::JumpRunPolicy::TakeLine(ai::JumpRunPolicy::Counters(),
                 ai::JumpRunPolicy::Cfg().style.load(std::memory_order_relaxed));
+            TB_LOG_BASIC("%s", line.c_str());
+        }
+    }
+    // The "WALKPATH" minute line while AiPlayerbot.ShowOnePathPerWalk is on, also when all 0.
+    if (ai::WalkPathPolicy::On().load(std::memory_order_relaxed))
+    {
+        static uint32 s_walkPathLineMs = 0; // T4: world-thread
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (!s_walkPathLineMs)
+            s_walkPathLineMs = nowMs ? nowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(s_walkPathLineMs, nowMs) >= 60000)
+        {
+            s_walkPathLineMs = nowMs ? nowMs : 1;
+            std::string const line = ai::WalkPathPolicy::TakeLine(ai::WalkPathPolicy::Counters());
             TB_LOG_BASIC("%s", line.c_str());
         }
     }

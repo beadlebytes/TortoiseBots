@@ -72,7 +72,7 @@ class JumpRunWiringTest(unittest.TestCase):
             self.assertRegex(body(TRAVEL, name), r"^[^\n]*\n\{\n    if \(!RunUsed\(\)\)\n", name)
 
     def test_the_hook_is_set_only_once_a_style_is(self):
-        self.assertEqual(TRAVEL.count("HidePathHook()"), 1)
+        self.assertEqual(TRAVEL.count("HidePathHook()"), 2)  # the other one: test_walk_path_wiring.py
         self.assertRegex(TRAVEL, r"if \(RunUsed\(\)\)\n\s+Movement::HidePathHook\(\)\.store\(&HidePath")
 
     def test_a_path_from_elsewhere_ends_the_run(self):
