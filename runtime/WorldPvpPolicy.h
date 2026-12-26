@@ -10,6 +10,9 @@
 // odds and a bot rolls once per meeting: the answer holds until the bot has not
 // seen the target for WorldPvpOddsKeepMinutes.
 //
+// AiPlayerbot.GrindSkipPlayers keeps the mob-killing pick away from players, so open-world fights are begun by
+// these rules only.
+//
 // Pure and core-free, so tools/test_world_pvp_policy.cpp includes it directly.
 
 #include <algorithm>
@@ -202,6 +205,85 @@ inline std::string WorldPvpTakeLine(WorldPvpMinute& counts, WorldPvpOddsConfig c
     std::snprintf(line, sizeof(line), "pvp minute rolls=%u yes=%u engaged=%u dropped=%u sameLevel=%d perLevel=%d floor=%d keepMin=%d",
         counts.rolls.exchange(0), counts.yes.exchange(0), counts.engaged.exchange(0), counts.dropped.exchange(0),
         config.sameLevel.load(), config.perLevel.load(), config.floor.load(), config.keepMinutes.load());
+    return line;
+}
+
+// AiPlayerbot.GrindSkipPlayers (default 0): written on the world thread when the config is read, read on bot turns.
+inline std::atomic<bool>& GrindSkipPlayers()
+{
+    static std::atomic<bool> on{false}; // T4: locked (atomics)
+    return on;
+}
+
+// Does the mob-killing pick pass over this unit as a NEW target? `ofAPlayer`: a player, or the pet, totem or charmed
+// unit of one. `fightsBot` is asked last: does that player already fight the bot? Then it is no new target. A caster is
+// nobody's melee attacker, so the bot's list of attackers alone would miss one.
+template <class FightsBot>
+bool GrindPassesOver(bool skipPlayers, bool inBattleGround, bool ofAPlayer, FightsBot&& fightsBot)
+{
+    return skipPlayers && !inBattleGround && ofAPlayer && !fightsBot();
+}
+
+// AiPlayerbot.PvpKeepFromGuardsYd (default 0 = off, up to 300): written and read like GrindSkipPlayers.
+inline std::atomic<std::uint32_t>& PvpKeepFromGuardsYd()
+{
+    static std::atomic<std::uint32_t> yd{0}; // T4: locked (atomics)
+    return yd;
+}
+
+inline std::uint32_t PvpClampGuardsYd(std::uint32_t yd) { return std::min<std::uint32_t>(yd, 300); }
+
+// How near a guard a seeker's start counts as "at the guards" in the line: the setting, or 80 while it is off, so that
+// the time without the rule can be compared.
+inline std::uint32_t PvpGuardsCountYd(std::uint32_t yd) { return yd ? yd : 80; }
+
+// Does a seeking bot leave this target alone because a neutral town's guard stands within `yd` of either of the two? One
+// that already fights the bot is fought back anywhere. Nothing is asked while it is off.
+template <class BotNear, class TargetNear, class FightsBot>
+bool PvpTooNearGuards(std::uint32_t yd, BotNear&& botNear, TargetNear&& targetNear, FightsBot&& fightsBot)
+{
+    return yd && (botNear() || targetNear()) && !fightsBot();
+}
+
+// The "pvp starts" line, every minute whatever the settings say.
+struct PvpStartsMinute
+{
+    std::atomic<std::uint32_t> grindPlayers{0}; // passed over by the mob-killing pick, once per look
+    std::atomic<std::uint32_t> hunters{0};      // fights a seeking bot began
+    std::atomic<std::uint32_t> huntersBack{0};  // fights a seeking bot took up when attacked
+    std::atomic<std::uint32_t> huntersGrave{0}; // of `hunters`: with either of the two near a graveyard
+    std::atomic<std::uint32_t> guardsNear{0};   // refused by PvpKeepFromGuardsYd, once per look
+    std::atomic<std::uint32_t> huntersGuard{0}; // of `hunters`: with either of the two near a neutral guard
+};
+
+inline PvpStartsMinute& PvpStartsCounts()
+{
+    static PvpStartsMinute counts; // T4: locked (atomics)
+    return counts;
+}
+
+inline void PvpStartsNoteHunter(PvpStartsMinute& counts, bool attacked, bool atGraveyard, bool atGuards)
+{
+    if (attacked)
+    {
+        ++counts.huntersBack;
+        return;
+    }
+    ++counts.hunters;
+    if (atGraveyard)
+        ++counts.huntersGrave;
+    if (atGuards)
+        ++counts.huntersGuard;
+}
+
+inline std::string PvpStartsTakeLine(PvpStartsMinute& counts, bool skipPlayers, std::uint32_t guardsYd)
+{
+    char line[240];
+    std::snprintf(line, sizeof(line), "pvp starts grindPlayers=%u guardsNear=%u hunters=%u huntersBack=%u huntersGrave=%u "
+        "huntersGuard=%u skipPlayers=%d guardsYd=%u",
+        counts.grindPlayers.exchange(0), counts.guardsNear.exchange(0), counts.hunters.exchange(0),
+        counts.huntersBack.exchange(0), counts.huntersGrave.exchange(0), counts.huntersGuard.exchange(0),
+        skipPlayers ? 1 : 0, guardsYd);
     return line;
 }
 

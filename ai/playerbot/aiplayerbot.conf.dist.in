@@ -5003,6 +5003,16 @@ AiPlayerbot.WorldPvpSeek = 2
 # Minutes between re-rolls of the seek role (with jitter), never while the bot is in combat.
 #AiPlayerbot.WorldPvpSeekRerollMinutes = 30
 
+# 1 = the search for a mob to kill never starts a fight with a player or a player's pet outside battlegrounds. Without
+# it any bot attacks enemy players like mobs, also at a graveyard and past the odds below. Bots still fight back, and
+# the seekers above still hunt. 0 = off. Live on .reload config.
+#AiPlayerbot.GrindSkipPlayers = 0
+
+# Yards (0-300, try 80): the seekers start no fight when they or their target stand this close to the post of a neutral
+# town's guard (Booty Bay, Gadgetzan, Ratchet, Everlook), who kills whoever fights there. Bots still fight back, and
+# guards of the other side don't count. 0 = off. Live on .reload config.
+#AiPlayerbot.PvpKeepFromGuardsYd = 0
+
 # Percent chance (0-100) that a seeking bot attacks a target of its own level, rolled once per meeting.
 # -1 = off: the old odds (100 to 1 level apart, 75 at 2, 50 at 3, 25 beyond), rolled again every 2 minutes.
 # A target 5 or more levels above is never attacked, and a bot that is attacked fights back without a roll.

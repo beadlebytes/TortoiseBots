@@ -348,6 +348,9 @@ namespace ai
         // The same posts for a whole side, without a bot (AiPlayerbot.LivingNearGuardYd): is one that attacks 'team'
         // within radius, by flat distance? No standing is asked, and neutral-town bruisers never count.
         bool IsNearGuardPostAgainst(Team team, float radius) const;
+        // The post of a neutral town's guard within radius, by flat distance (AiPlayerbot.PvpKeepFromGuardsYd)? Those
+        // attack whoever fights near them, so no standing is asked.
+        bool IsNearNeutralGuardPost(float radius) const;
         // Test hook + diagnostics: index state without a bot. Built flag is
         // atomic (release on build, acquire on read); cell/guard counts only
         // meaningful after Built() returns true.

@@ -1088,6 +1088,28 @@ bool WorldPosition::IsNearGuardPostAgainst(Team team, float radius) const
     return false;
 }
 
+bool WorldPosition::IsNearNeutralGuardPost(float radius) const
+{
+    if (radius <= 0.0f)
+        return false;
+    EnsureHostileTownIndex();
+    auto const& cells = s_hostileTownCells[HostileTownTeamIndex(ALLIANCE)]; // neutral guards are in both sides' lists
+    int32 const maxCX = HostileTownCellCoord(x + radius);
+    int32 const maxCY = HostileTownCellCoord(y + radius);
+    for (int32 cx = HostileTownCellCoord(x - radius); cx <= maxCX; ++cx)
+        for (int32 cy = HostileTownCellCoord(y - radius); cy <= maxCY; ++cy)
+        {
+            auto const it = cells.find(HostileTownCellKey{ mapId, cx, cy });
+            if (it == cells.end())
+                continue;
+            for (HostileTownGuard const& guard : it->second)
+                if (guard.neutralBruiser &&
+                    (guard.x - x) * (guard.x - x) + (guard.y - y) * (guard.y - y) <= radius * radius)
+                    return true;
+        }
+    return false;
+}
+
 bool WorldPosition::isGuardedHostileTownFor(Player const* bot, float radius, bool neutralTowns, bool neutralByStanding) const
 {
     // O(1)-ish lock-free cell lookup after the one-time build: the query cell

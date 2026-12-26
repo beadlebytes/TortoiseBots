@@ -189,6 +189,66 @@ static void TestLine()
     CHECK(WorldPvpTakeLine(counts, conf).find("rolls=0 yes=0 engaged=0 dropped=0") != std::string::npos);
 }
 
+static void TestGrindPick()
+{
+    CHECK(!GrindSkipPlayers().load());
+    // A list as the pick walks it: an enemy player (or its pet) first, a mob behind it. Returns the place picked.
+    int asked = 0;
+    auto const pick = [&asked](bool skip, bool battleGround, bool attacksBot = false)
+    {
+        bool const ofAPlayer[] = {true, false};
+        for (int i = 0; i < 2; ++i)
+            if (!GrindPassesOver(skip, battleGround, ofAPlayer[i], [&] { ++asked; return attacksBot; }))
+                return i;
+        return -1;
+    };
+    CHECK(pick(true, false) == 1);
+    CHECK(asked == 1); // the player only, never the mob
+    CHECK(pick(true, false, true) == 0);
+    asked = 0;
+    CHECK(pick(true, true) == 0);
+    CHECK(pick(false, false) == 0);
+    CHECK(pick(false, true) == 0);
+    CHECK(asked == 0);
+}
+
+static void TestGuards()
+{
+    CHECK(PvpKeepFromGuardsYd().load() == 0);
+    CHECK(PvpClampGuardsYd(80) == 80 && PvpClampGuardsYd(301) == 300);
+    CHECK(PvpGuardsCountYd(0) == 80 && PvpGuardsCountYd(120) == 120);
+    int asked = 0;
+    // The bot and its target, so many yards from the nearest neutral guard's post.
+    auto const refused = [&asked](std::uint32_t yd, float bot, float target, bool fightsBot = false)
+    {
+        auto const near1 = [&](float at) { ++asked; return at <= float(yd); };
+        return PvpTooNearGuards(yd, [&] { return near1(bot); }, [&] { return near1(target); }, [&] { return fightsBot; });
+    };
+    CHECK(refused(80, 79, 200));
+    CHECK(refused(80, 200, 79));
+    CHECK(!refused(80, 81, 81));
+    CHECK(!refused(80, 79, 79, true)); // it already fights the bot
+    asked = 0;
+    CHECK(!refused(0, 0, 0));
+    CHECK(asked == 0);
+}
+
+static void TestStartsLine()
+{
+    PvpStartsMinute counts;
+    counts.grindPlayers = 7;
+    counts.guardsNear = 4;
+    PvpStartsNoteHunter(counts, false, false, false);
+    PvpStartsNoteHunter(counts, false, false, true);
+    PvpStartsNoteHunter(counts, false, false, true);
+    PvpStartsNoteHunter(counts, false, true, false);
+    PvpStartsNoteHunter(counts, true, true, true); // attacked at a graveyard: no start of its own
+    CHECK(PvpStartsTakeLine(counts, true, 80) == "pvp starts grindPlayers=7 guardsNear=4 hunters=4 huntersBack=1 huntersGrave=1 "
+        "huntersGuard=2 skipPlayers=1 guardsYd=80");
+    CHECK(PvpStartsTakeLine(counts, false, 0) == "pvp starts grindPlayers=0 guardsNear=0 hunters=0 huntersBack=0 huntersGrave=0 "
+        "huntersGuard=0 skipPlayers=0 guardsYd=0");
+}
+
 int main()
 {
     // AiPlayerbot.WorldPvpOddsSameLevel unset: the old numbers.
@@ -231,6 +291,9 @@ int main()
     TestChase();
     TestDrops();
     TestLine();
+    TestGrindPick();
+    TestGuards();
+    TestStartsLine();
 
     std::printf("test_world_pvp_policy: %d checks passed\n", checks);
     return 0;

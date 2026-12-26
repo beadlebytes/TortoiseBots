@@ -47,6 +47,8 @@ These settings configure health and mana trigger percentages, engagement ranges,
 | [`AiPlayerbot.WorldPvpSeek`](#aiplayerbotworldpvpseek) | `2` | Free pool bots seek flagged enemy players (`1`) or players and bots (`2`); `0` off. |
 | [`AiPlayerbot.WorldPvpSeekBotPercent`](#aiplayerbotworldpvpseekbotpercent) | `25` | Share of flagged free pool bots holding the `world pvp` seek role. |
 | [`AiPlayerbot.WorldPvpSeekRerollMinutes`](#aiplayerbotworldpvpseekrerollminutes) | `30` | Minutes between seek-role re-rolls, never while the bot is in combat. |
+| [`AiPlayerbot.GrindSkipPlayers`](#aiplayerbotgrindskipplayers) | `0` (built in) | `1`: the search for a mob to kill never starts a fight with a player or a player's pet. |
+| [`AiPlayerbot.PvpKeepFromGuardsYd`](#aiplayerbotpvpkeepfromguardsyd) | `0` (built in) | Seekers start no fight within this many yards of a neutral town's guard; `0` off. |
 | [`AiPlayerbot.WorldPvpOddsSameLevel`](#aiplayerbotworldpvpoddssamelevel) | `-1` (built in) | Percent chance that a seeker attacks a target of its own level, once per meeting; `-1` the old odds. |
 | [`AiPlayerbot.WorldPvpOddsPerLevel`](#aiplayerbotworldpvpoddsperlevel) | `10` (built in) | Points less per level of difference. |
 | [`AiPlayerbot.WorldPvpOddsFloor`](#aiplayerbotworldpvpoddsfloor) | `5` (built in) | Never less than this percent for a target below the bot. |
@@ -442,6 +444,32 @@ Minutes between re-rolls of the `world pvp` seek role.
 <summary>How it works in detail</summary>
 
 Each re-roll carries a few minutes of jitter so the pool does not swap roles in lockstep, and a bot in combat keeps its role until the fight ends.
+
+</details>
+
+### `AiPlayerbot.GrindSkipPlayers`
+With `1` the search for a mob to kill never picks a player, or the pet or totem of one, as a new target.
+**Default:** `0` (off) · **Values:** `0`, `1` · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+With `0` any bot with a damage kit attacks enemy players it could kill as if they were mobs, whether it holds the seek role or not. That search asks for no graveyard, no level odds and no answer kept, so bodies pile up where a graveyard lies near a road. With `1` open-world fights with players begin only through `AiPlayerbot.WorldPvpSeek` and its rules.
+
+A bot that is attacked still fights back, also against a caster at range: one that attacks the bot or its pet, or hurt the bot in the last 10 seconds, is no new target. Battlegrounds and duels stay as they are. Spells that hit an area can still hit a player. The `pvp starts` minute line counts the players passed over and the fights the seekers begin.
+
+</details>
+
+### `AiPlayerbot.PvpKeepFromGuardsYd`
+A bot with the seek role starts no fight when it or its target stands this close to a neutral town's guard.
+**Default:** `0` (off; try `80`) · **Values:** `0` to `300` yards · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+The guards of Booty Bay, Gadgetzan, Ratchet and Everlook kill whoever fights near them, on both sides. The distance goes to the guard's post in the world database, not to where it walks at that moment, and counts on the map, without height. Every guard neutral to both sides counts, also the few inside a capital. Guards of the other side don't: attacks near enemy towns stay as they are.
+
+A bot that is attacked fights back anywhere. A chase ends when it comes this close and the other one does not fight back, as it does near a graveyard. The rule is for the seekers' own attack; use it with `AiPlayerbot.GrindSkipPlayers`, or the search for a mob can still start the same fight. The `pvp starts` minute line counts the refusals.
 
 </details>
 

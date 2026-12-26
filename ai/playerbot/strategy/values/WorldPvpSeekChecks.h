@@ -24,6 +24,13 @@ namespace ai
         // `assist` only names the reason in the "pvp roll" line.
         static bool IsSeekTarget(PlayerbotAI* ai, Player* bot, Player* target, bool assist = false);
 
+        // The target or its pet attacks the bot or the bot's pet, or hurt the bot in the last 10 seconds.
+        static bool Fights(PlayerbotAI* ai, Player* bot, Player* target);
+
+        // Counts a fight this seeking bot just began with `target`, or took up because the target
+        // already fought it, for the "pvp starts" line.
+        static void CountStart(PlayerbotAI* ai, Player* bot, Player* target);
+
         // Assist: a same-faction player or bot in a PvP fight within ~30 yd
         // whose attacker is a valid seek target. Returns the attacker.
         static Unit* FindAssistTarget(PlayerbotAI* ai, Player* bot);
