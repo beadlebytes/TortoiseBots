@@ -640,6 +640,8 @@ struct WakeMove
 {
     uint32_t guid = 0;
     size_t playerIndex = 0;
+    bool horde = false; // the bot's side
+    uint32_t toss = 0;  // Director::SideToss::id it was picked for; 0: none
 };
 struct WakePlan
 {
@@ -653,7 +655,7 @@ struct WakePlan
 class NoLanding
 {
 public:
-    static constexpr float kMovedYd = 100.0f;
+    static constexpr float kMovedYd = Director::SideTosses::kMovedYd;
 
     void Set(Director::NearPlayer const& p) { m_at[p.guid] = {p.map, p.x, p.y}; }
     void Clear(uint32_t guid) { m_at.erase(guid); }
@@ -704,14 +706,17 @@ struct WakeRoom
 // Parked bots for what the lit ones left short (players[i].shortBy is the rest). Director::ServedFirst, longest parked first.
 // Where a bot is parked does not matter; its level and faction must fit the player's zone. The spots here only tell
 // whether a wake can work: the wake itself looks again with the viewers of that moment.
-// NearPlayer::wish: the wanted side first, asked anew after each pick; the other side only when none of it can be taken, and
+// NearPlayer::wish: the wanted side first, asked anew for each pick; the other side only when none of it can be taken, and
 // never for SideWish::Rule::Own. A spent budget or room is no such reason: the next pass goes on.
+// walkerWaits: for a toss, a walking bot of the wanted side could still come. Then the other side is not asked, and the next
+// pass, where that toss is the first, sends the walking one.
 // unfit (log only): a donor `fits` refused for that player.
 inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std::vector<Donor> donors,
     std::function<bool(uint32_t zone, uint32_t level, bool horde)> const& fits,
     std::function<int(size_t playerIndex, Donor const&)> const& spotFor /* 1 yes, 0 no spot, -1 no goal for anyone: the player is
         done, -2 not this bot, already counted (no spot, or guards close every goal to its side): the next one is asked */, uint32_t budget, WakeRoom room = {},
-    std::function<void(size_t playerIndex, Donor const&)> const& unfit = {})
+    std::function<void(size_t playerIndex, Donor const&)> const& unfit = {},
+    std::function<bool(size_t playerIndex, bool horde)> const& walkerWaits = {})
 {
     WakePlan plan;
     std::stable_sort(donors.begin(), donors.end(), [](Donor const& a, Donor const& b)
@@ -726,7 +731,8 @@ inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std:
     for (size_t const pi : order)
     {
         uint32_t taken = 0;
-        Director::SideWish wish = players[pi].wish;
+        bool waits = false;
+        Director::SideWish const& wish = players[pi].wish;
         using Rule = Director::SideWish::Rule;
         size_t next[2] = {0, 0}; // the first donor not asked yet: Alliance, Horde (no wish: [0], for both)
         // Takes the longest parked one left, of that side or (any) of either. 1: done, 0: there is none, -1: no goal for anyone.
@@ -758,22 +764,22 @@ inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std:
                     continue;
                 }
                 used[at] = true;
-                plan.moves.push_back({donor.guid, pi});
+                plan.moves.push_back({donor.guid, pi, donor.horde, wish.Toss(taken)});
                 room.Take(pi);
-                ++wish.have[donor.horde ? 1 : 0];
                 ++taken;
                 return 1;
             }
             return 0;
         };
-        for (int got = 1; got > 0 && taken < players[pi].shortBy && plan.moves.size() < budget && room.Has(pi);)
+        for (int got = 1; got > 0 && taken < players[pi].shortBy && plan.moves.size() < budget && room.Has(pi) && wish.Asks(taken);)
         {
-            bool const horde = wish.NextHorde();
+            bool const horde = wish.Horde(taken);
             got = wish.rule == Rule::None ? take(true, false) : take(false, horde);
-            if (!got && wish.rule != Rule::None && wish.rule != Rule::Own)
+            waits = !got && wish.rule == Rule::Split && walkerWaits && walkerWaits(pi, horde);
+            if (!got && !waits && wish.rule != Rule::None && wish.rule != Rule::Own)
                 got = take(false, !horde);
         }
-        if (wish.rule != Rule::None && !taken && plan.moves.size() < budget && room.Has(pi))
+        if (wish.rule != Rule::None && !taken && !waits && plan.moves.size() < budget && room.Has(pi))
             plan.nobody.push_back(pi);
     }
     return plan;

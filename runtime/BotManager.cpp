@@ -48,6 +48,7 @@
 #include "../ai/playerbot/TaxiRouteGuard.h"
 #include "Cadence.h"
 #include "../ai/playerbot/RunTuningConfig.h"
+#include <array>
 #include <cstring>
 #include "HostPerf.h"
 #include "CombatQueuePerf.h"
@@ -787,7 +788,14 @@ struct DirectorState
     std::vector<ai::WorldPosition> flashPos;
     std::vector<std::string> flashNames;
     std::vector<std::pair<uint32_t, TortoiseBots::FarPark::PaperKind>> flashPaper; // the nodes a bot can be parked at
-    std::vector<std::pair<uint32_t, uint32_t>> wakes; // (parked bot, player guidLow): the last pass's plan
+    struct Wake
+    {
+        uint32_t bot = 0, player = 0; // guidLow
+        bool horde = false;           // the bot
+        uint32_t toss = 0;            // Director::SideToss::id; 0: none
+    };
+    std::vector<Wake> wakes;                          // the last pass's plan
+    TortoiseBots::Director::SideTosses tosses;        // LivingNearNeutralSplit: whose bots come next
     TortoiseBots::FarPark::ClaimQueue claims;         // to wake where they stand: claimed, or the switch went off
     TortoiseBots::FarPark::Counts flash;              // since the minute line
     TortoiseBots::FarPark::PassTally flashPass;       // why the bots the park scan looks at stay awake (log only)
@@ -1604,7 +1612,7 @@ struct NearStayConf
     TortoiseBots::TownCrowd::List towns;         // ... and near one in a listed town
     TortoiseBots::TownCrowd::Anchors townAnchors;
     float townHoldYd = 0.0f;
-    uint32_t neutralSplit = 0;                   // percent Alliance in neutral places; 0: whoever waited longest
+    uint32_t neutralSplit = 0;                   // odds of the Alliance in neutral places, percent; 0: whoever waited longest
     double movesPerSec = 1.0; // the director's budget: how fast a place fills
     uint32_t wakesPerTick = TortoiseBots::FarPark::kWakesPerTick;
     TortoiseBots::AirArrive::Conf air; // arrivals by gryphon
@@ -1657,8 +1665,8 @@ void ReadTownCrowdSettings(NearStayConf& conf)
     static std::string s_splitSaid; // T4: world-thread
     conf.neutralSplit = static_cast<uint32_t>(std::min(100, std::max(0,
         std::atoi(ReadLivingSetting("LivingNearNeutralSplit", "AiPlayerbot.LivingNearNeutralSplit", "0").c_str()))));
-    std::string const split = std::to_string(conf.neutralSplit) + " (percent Alliance of the bots near a player in a neutral "
-        "town or in contested land; a town with a side gets that side; 0: whoever waited longest)" + idle;
+    std::string const split = std::to_string(conf.neutralSplit) + " (odds in percent that the next bot for a player in a "
+        "neutral town or in contested land is Alliance; a town with a side gets that side; 0: whoever waited longest)" + idle;
     if (split != s_splitSaid)
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearNeutralSplit: %s", split.c_str());
     s_splitSaid = split;
@@ -2238,12 +2246,12 @@ size_t NextWake(TortoiseBots::ArrivalSpots::Conf const& conf, uint32_t nowMs)
     std::unordered_map<uint32_t, bool> readyOf; // player or anchor
     for (size_t i = 0; i < d.wakes.size(); ++i)
     {
-        auto const [answer, first] = readyOf.try_emplace(d.wakes[i].second, true);
+        auto const [answer, first] = readyOf.try_emplace(d.wakes[i].player, true);
         if (first)
         {
             TortoiseBots::Director::NearPlayer p;
             Map* map = nullptr;
-            if (NearPlayerNow(d.wakes[i].second, p, map))
+            if (NearPlayerNow(d.wakes[i].player, p, map))
                 if (size_t const place = ArrivalPlaceFor(p, conf, nowMs); place < d.spotPlaces.size())
                     answer->second = d.spotPlaces[place].Ready(nowMs);
         }
@@ -7551,15 +7559,21 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
         size_t const next = NextWake(NearStaySettings(nowMs).spots, nowMs);
         if (next >= d.wakes.size())
             break;
-        std::pair<uint32_t, uint32_t> const wake = d.wakes[next];
+        DirectorState::Wake const wake = d.wakes[next];
         d.wakes.erase(d.wakes.begin() + next);
-        if (!m_farParked.count(wake.first))
-            continue;
+        if (!m_farParked.count(wake.bot))
+            continue; // not tried: its toss stays open
         // The plan only guessed that it can land: here it is known.
-        if (WakeFarParkedNear(wake.first, wake.second, nowMs))
-            d.noLanding.Clear(wake.second);
-        else if (Director::NearPlayer p; NearPlayerNow(wake.second, p, map))
+        if (WakeFarParkedNear(wake.bot, wake.player, nowMs))
+        {
+            d.noLanding.Clear(wake.player);
+            d.tosses.Came(wake.player, wake.toss, wake.horde);
+        }
+        else if (Director::NearPlayer p; NearPlayerNow(wake.player, p, map))
+        {
             d.noLanding.Set(p);
+            d.tosses.Failed(wake.player, wake.toss);
+        }
         ++woke;
     }
     if (ArrivalSpots::Conf const& spots = NearStaySettings(nowMs).spots; spots.on)
@@ -9085,23 +9099,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 anyNearShort = anyNearShort || nearPlayers[i].shortBy;
                 nearFull[i] = nearCount[i] + enRouteNear >= band.max;
                 d.lastNear.push_back({nearPlayers[i].guid, nearCount[i], band, nearHorde[i]});
-                // LivingNearNeutralSplit: whose bots come next, with those near and on the way counted by side.
-                D::SideWish& wish = nearPlayers[i].wish;
-                wish = TownCrowd::WishFor(nearConf.neutralSplit, nearConf.towns.on, townNow[i],
+                nearPlayers[i].wish = TownCrowd::WishFor(nearConf.neutralSplit, nearConf.towns.on, townNow[i],
                     DirectorOwnLand(nearPlayers[i].zone));
-                if (wish.rule == D::SideWish::Rule::None)
-                    continue;
-                wish.have[0] = nearCount[i] - nearHorde[i];
-                wish.have[1] = nearHorde[i];
-                for (auto const& trip : d.enRoute)
-                {
-                    if (!trip.second.toPlayer || trip.second.player != nearPlayers[i].guid)
-                        continue;
-                    auto const walker = m_bots.find(trip.first);
-                    if (::Player* const bot = walker == m_bots.end() ? nullptr :
-                        sObjectAccessor.FindPlayerNotInWorld(walker->second.record.characterGuid))
-                        ++wish.have[bot->GetTeam() == HORDE ? 1 : 0];
-                }
             }
             if (farLod)
             {
@@ -9109,6 +9108,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 anyNearShort = std::any_of(nearPlayers.begin(), nearPlayers.end(),
                     [](D::NearPlayer const& p) { return p.shortBy != 0; });
             }
+            d.tosses.Fill(nearPlayers, [] { return urand(0, 99); }); // LivingNearNeutralSplit: whose bots come next
             // LivingFarLod: no zone steering; far bots are on paper, and the budget is for the players' own rings.
             std::map<uint32_t, uint32_t> const demand = farLod ? std::map<uint32_t, uint32_t>() :
                 D::Demand(playerZones, d.adjacency, D::Targets{conf.zoneTarget, conf.neighbourTarget});
@@ -9239,7 +9239,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 std::set<uint32_t> nearUsed;
                 uint32_t nearSteered = 0, wakesPlanned = 0;
                 std::vector<uint32_t> steeredOf(nearPlayers.size(), 0), wakesOf(nearPlayers.size(), 0);
-                std::vector<uint32_t> steeredHorde(nearPlayers.size(), 0); // of steeredOf
+                std::vector<std::array<uint32_t, 2>> walkersLeft(nearPlayers.size(), {0, 0}); // Alliance, Horde
                 if (anyNearShort)
                 {
                     // Per player: the nodes on its map and each side's pick near it, built once (the pick is the same p).
@@ -9312,7 +9312,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     };
                     std::vector<D::NearMove> const nearMoves = D::PlanNear(nearPlayers, nearFree, radiusYd,
                         farLod ? DirectorNearFits : DirectorFits, budget, conf.nearPullMaxYd, &tallies,
-                        farLod ? DirectorNearFitCheck : DirectorFitCheck, sideOk, wayOk, otherOk);
+                        farLod ? DirectorNearFitCheck : DirectorFitCheck, sideOk, wayOk, otherOk, &walkersLeft);
                     for (D::NearMove const& move : nearMoves)
                     {
                         D::NearPlayer const& p = nearPlayers[move.playerIndex];
@@ -9321,6 +9321,7 @@ void BotManager::UpdateBots(uint32_t diff)
                             goals.pick[move.horde ? 1 : 0];
                         if (pick.empty())
                         {
+                            walkersLeft[move.playerIndex] = {0, 0}; // the parked ones need not wait for a walk that fails
                             tallies[move.playerIndex].Recount(D::DonorOk, D::DonorNoGoal);
                             continue;
                         }
@@ -9332,13 +9333,14 @@ void BotManager::UpdateBots(uint32_t diff)
                         ::Player* const bot = steer(move.guid, point, trip);
                         if (!bot)
                         {
+                            walkersLeft[move.playerIndex] = {0, 0};
                             tallies[move.playerIndex].Recount(D::DonorOk, D::DonorSteerNull);
                             continue;
                         }
                         nearUsed.insert(move.guid);
                         ++nearSteered;
                         ++steeredOf[move.playerIndex];
-                        steeredHorde[move.playerIndex] += move.horde;
+                        d.tosses.Came(p.guid, move.toss, move.horde);
                         ++d.steerNear;
                         TB_LOG_DETAIL("TortoiseBots: director steer-near bot=%s player=%u fromYd=%.0f toNode=%s map=%u "
                             "nodeYd=%.0f (%.0f %.0f)", bot->GetName(), p.guid, move.fromYd, node.second->c_str(),
@@ -9352,8 +9354,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 for (size_t i = 0; i < rest.size(); ++i)
                 {
                     rest[i].shortBy -= std::min(rest[i].shortBy, steeredOf[i]);
-                    rest[i].wish.have[0] += steeredOf[i] - steeredHorde[i];
-                    rest[i].wish.have[1] += steeredHorde[i];
+                    rest[i].wish.tosses = d.tosses.Open(rest[i].guid);
                 }
                 FarPark::WakePlan plan;
                 if (farLod && !parkedDonors.empty() && nearSteered < budget)
@@ -9467,12 +9468,13 @@ void BotManager::UpdateBots(uint32_t diff)
                                 D::RefusalOf(DirectorNearFitCheck(rest[playerIndex].zone, donor.level, donor.horde)));
                     };
                     plan = FarPark::PlanWakes(rest, parkedDonors, DirectorNearFits, spotFor, budget - nearSteered,
-                        ArrivalWakeRoom(rest, nearConf.spots, conf.sec * 1000), unfit);
+                        ArrivalWakeRoom(rest, nearConf.spots, conf.sec * 1000), unfit,
+                        [&walkersLeft](size_t playerIndex, bool horde) { return walkersLeft[playerIndex][horde ? 1 : 0] != 0; });
                     d.flash.noGoal += plan.noGoal;
                     d.flash.noSpot += plan.noSpot;
                     for (FarPark::WakeMove const& wake : plan.moves)
                     {
-                        d.wakes.emplace_back(wake.guid, rest[wake.playerIndex].guid);
+                        d.wakes.push_back({wake.guid, rest[wake.playerIndex].guid, wake.horde, wake.toss});
                         ++wakesOf[wake.playerIndex];
                         ++wakesPlanned;
                     }
@@ -9582,12 +9584,13 @@ void BotManager::UpdateBots(uint32_t diff)
                     }
                     forcedLeftover += Overrides::ForcedLeftover(held) ? 1u : 0u;
                 }
-                TB_LOG_BASIC("TortoiseBots: %s%s travelOnce=%u travelOnceOut=%u%s%s", TortoiseBots::Director::Line(
+                TB_LOG_BASIC("TortoiseBots: %s%s travelOnce=%u travelOnceOut=%u%s%s%s", TortoiseBots::Director::Line(
                     d.lastDemand, d.lastHave, d.steered, d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size()),
                     d.left, d.stayed).c_str(), TortoiseBots::Director::NearPart(d.lastNear, d.steerNear,
                     d.relocated).c_str(), travelOnceNow, travelOnceOut, Overrides::LinePart(overrides.Count(),
                     orphans, forcedLeftover).c_str(),
-                    conf.stateGuard ? Overrides::GuardPart(d.guard).c_str() : "");
+                    conf.stateGuard ? Overrides::GuardPart(d.guard).c_str() : "", d.tosses.Part().c_str());
+                d.tosses.NextLine();
                 // Why the short players' pool bots were not steered to them (one line per player and zone).
                 for (auto const& kv : d.donors)
                     TB_LOG_BASIC("TortoiseBots: %s",

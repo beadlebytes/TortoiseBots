@@ -2,6 +2,8 @@
 // cl /std:c++17 /EHsc /I. tools\test_far_park_policy.cpp
 #include "runtime/FarParkPolicy.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 
@@ -699,14 +701,22 @@ int main()
         for (uint32_t guid = 1; guid <= 40; ++guid)
             queue.push_back({guid, 40, guid <= 20, 1000 - guid});
         auto const anyone = [](uint32_t, uint32_t, bool) { return true; };
-        auto const picks = [&](Rule rule, bool horde, uint32_t haveA, uint32_t haveH, uint32_t room, uint32_t budget,
+        using Sides = std::vector<bool>; // tosses: true is Horde
+        bool const A = false, H = true;
+        auto const toss = [](D::NearPlayer& p, Sides const& sides)
+        {
+            p.wish.rule = Rule::Split;
+            p.wish.tosses.clear();
+            for (bool const side : sides)
+                p.wish.tosses.push_back({static_cast<uint32_t>(p.wish.tosses.size()) + 1, side});
+        };
+        auto const picks = [&](Rule rule, bool horde, Sides const& tosses, uint32_t room, uint32_t budget,
             std::function<int(size_t, F::Donor const&)> const& spotFor)
         {
             std::vector<D::NearPlayer> one = {player(7, 12, room)};
+            toss(one[0], tosses);
             one[0].wish.rule = rule;
             one[0].wish.horde = horde;
-            one[0].wish.have[0] = haveA;
-            one[0].wish.have[1] = haveH;
             std::vector<uint32_t> guids;
             for (F::WakeMove const& m : F::PlanWakes(one, queue, anyone, spotFor, budget).moves)
                 guids.push_back(m.guid);
@@ -715,21 +725,92 @@ int main()
         auto const noAlliance = [](size_t, F::Donor const& d) { return d.horde ? 1 : 0; };
         auto const noHorde = [](size_t, F::Donor const& d) { return d.horde ? -2 : 1; };
         using Guids = std::vector<uint32_t>;
-        CHECKF(picks(Rule::None, false, 0, 0, 4, 9, spotYes) == Guids({1, 2, 3, 4}));
-        CHECKF(picks(Rule::Split, false, 0, 0, 4, 9, spotYes) == Guids({21, 1, 22, 2}));
-        CHECKF(picks(Rule::Split, false, 0, 10, 3, 9, spotYes) == Guids({21, 22, 23}));
-        CHECKF(picks(Rule::Split, false, 0, 10, 3, 1, spotYes) == Guids({21})); // budget spent: nobody extra
-        CHECKF(picks(Rule::Split, false, 0, 0, 3, 9, noAlliance) == Guids({1, 2, 3}));
-        CHECKF(picks(Rule::Own, true, 0, 0, 2, 9, spotYes) == Guids({1, 2}));
-        CHECKF(picks(Rule::Own, true, 0, 0, 2, 9, noHorde).empty());
-        CHECKF(picks(Rule::OwnFirst, true, 0, 0, 2, 9, noHorde) == Guids({21, 22}));
-        CHECKF(picks(Rule::OwnFirst, true, 0, 0, 22, 99, spotYes).size() == 22);
-        CHECKF(picks(Rule::Split, false, 0, 0, 3, 9, [](size_t, F::Donor const&) { return -1; }).empty());
+        CHECKF(picks(Rule::None, false, {}, 4, 9, spotYes) == Guids({1, 2, 3, 4}));
+        CHECKF(picks(Rule::Split, false, {A, H, H, A}, 4, 9, spotYes) == Guids({21, 1, 2, 22})); // exactly the sides tossed
+        CHECKF(picks(Rule::Split, false, {A, A, A}, 3, 9, spotYes) == Guids({21, 22, 23}));
+        CHECKF(picks(Rule::Split, false, {A, H, H}, 3, 1, spotYes) == Guids({21})); // budget spent: nobody extra
+        CHECKF(picks(Rule::Split, false, {A, H, A}, 3, 9, noAlliance) == Guids({1, 2, 3}));
+        CHECKF(picks(Rule::Own, true, {}, 2, 9, spotYes) == Guids({1, 2}));
+        CHECKF(picks(Rule::Own, true, {}, 2, 9, noHorde).empty());
+        CHECKF(picks(Rule::OwnFirst, true, {}, 2, 9, noHorde) == Guids({21, 22}));
+        CHECKF(picks(Rule::OwnFirst, true, {}, 22, 99, spotYes).size() == 22);
+        CHECKF(picks(Rule::Split, false, {A, H, A}, 3, 9, [](size_t, F::Donor const&) { return -1; }).empty());
+        // Both planners over several passes, as BotManager runs them: walking Horde, parked Alliance.
+        {
+            std::vector<uint32_t> rolls = {0, 99}; // A, H
+            size_t rolled = 0;
+            D::SideTosses tosses;
+            std::vector<F::Donor> parked(queue.begin() + 20, queue.end());
+            std::vector<D::NearBot> walking = {{101, 0, 300, 0, 40, true}, {102, 0, 310, 0, 40, true}};
+            std::string came; // w: walked, p: landed; then the bot's side
+            uint32_t missing = 2;
+            size_t asleep = 0; // the wake is planned, but not tried yet
+            bool lands = true;
+            auto const pass = [&](uint32_t wakeBudget)
+            {
+                std::vector<D::NearPlayer> one = {player(7, 12, missing)};
+                one[0].map = 0;
+                one[0].x = one[0].y = 0;
+                one[0].wish.rule = Rule::Split;
+                tosses.Fill(one, [&] { return rolls[rolled++]; });
+                std::vector<std::array<uint32_t, 2>> left(1, {0, 0});
+                for (D::NearMove const& move : D::PlanNear(one, walking, 200.0f, anyone, 9, 5000.0f, nullptr, {}, {}, {},
+                    [&](size_t, bool horde) { return std::none_of(parked.begin(), parked.end(),
+                        [horde](F::Donor const& d) { return d.horde == horde; }); }, &left))
+                {
+                    tosses.Came(7, move.toss, move.horde);
+                    came += move.horde ? "wH " : "wA ";
+                    --missing, --one[0].shortBy;
+                    walking.erase(std::find_if(walking.begin(), walking.end(),
+                        [&](D::NearBot const& b) { return b.guid == move.guid; }));
+                }
+                one[0].wish.tosses = tosses.Open(7);
+                F::WakePlan const plan = F::PlanWakes(one, parked, anyone, spotYes, wakeBudget, {}, {},
+                    [&](size_t pi, bool horde) { return left[pi][horde ? 1 : 0] != 0; });
+                for (F::WakeMove const& move : plan.moves)
+                {
+                    if (asleep)
+                        continue;
+                    if (!lands)
+                    {
+                        tosses.Failed(7, move.toss);
+                        continue;
+                    }
+                    tosses.Came(7, move.toss, move.horde);
+                    came += move.horde ? "pH " : "pA ";
+                    --missing;
+                    parked.erase(std::find_if(parked.begin(), parked.end(),
+                        [&](F::Donor const& d) { return d.guid == move.guid; }));
+                }
+                return plan.nobody.size();
+            };
+            pass(0);
+            CHECKF(came.empty() && tosses.Open(7).size() == 2); // no wake budget: nobody walks in
+            asleep = 1;
+            pass(9);
+            CHECKF(came.empty() && tosses.Open(7).size() == 2 && !tosses.Open(7)[0].horde); // still the Alliance first
+            asleep = 0;
+            CHECKF(pass(9) == 0 && came == "pA "); // the Horde toss waits for the walking bot, not for a second Alliance one
+            CHECKF(pass(9) == 0 && came == "pA wH " && !missing && rolled == 2);
+            CHECKF(tosses.Part() == " toss=7:1/1/0 tossLost=-");
+            // A landing that fails: that toss is gone, the next one is for the walking bot.
+            rolls = {0, 99, 99};
+            rolled = 0;
+            missing = 2;
+            lands = false;
+            came.clear();
+            pass(9);
+            CHECKF(came.empty() && tosses.Open(7).size() == 1 && tosses.Open(7)[0].horde);
+            // The second Horde toss finds nobody of its side any more, walking or parked: the other one comes, and counts as such.
+            lands = true;
+            pass(9);
+            CHECKF(came == "wH pA " && !missing && walking.empty() && tosses.Part() == " toss=7:1/3/1 tossLost=7:1/0");
+        }
         // Parked bots of both sides fit, but none can land: from the second pass the walking Horde come.
         {
             F::NoLanding none;
             std::vector<D::NearPlayer> one = {player(7, 12, 2)};
-            one[0].wish.rule = Rule::Split;
+            toss(one[0], {A, H, A, H, A});
             std::vector<D::NearBot> const walking = {{101, one[0].map, one[0].x + 300, one[0].y, 40, true},
                 {102, one[0].map, one[0].x + 310, one[0].y, 40, true}};
             auto const pass = [&](std::function<int(size_t, F::Donor const&)> const& spotFor, uint32_t budget)

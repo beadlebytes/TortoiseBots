@@ -621,7 +621,7 @@ Every pool bot counts once per pass, at the first check it fails, so the counts 
 | `capital`, `closed`, `enemy`, `level`, `unknown` | does not fit the player's zone (`unknown`: the zone has no travel node or no known level) |
 | `guards` | fits, but guards close every goal near the player to its side, or every straight way there (`LivingNearGuardYd`) |
 | `far` | is farther than `LivingNearPullMaxYd` |
-| `side` | fits, but only bots of the other side were wanted (`LivingNearNeutralSplit`), or parked ones of that side are asked first. Where none of them could land, it may come from the next pass on |
+| `side` | fits, but the next toss (`LivingNearNeutralSplit`) or the town wants the other side, or parked ones of that side are asked first. Where none of them could land, it may come from the next pass on |
 | `enough`, `budget` | fits, but nearer bots covered the shortage, or the pass had no moves left |
 | `noGoal`, `steerNull` | was picked, but there was no travel node on the map, or it could not be steered |
 | `ok` | was steered |
@@ -698,6 +698,8 @@ Each test anchor, once a minute: `TortoiseBots: test anchor minute name=<name> a
 
 The population director's minute line ends its own counts with ` near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n> nearA=<guidLow>:<n>,... nearH=<guidLow>:<n>,...`: for each real player and test anchor (each anchor has a number of its own, the first one 0) the bots within `LivingNearRadiusYd` at the last pass and the band it had there. The band is `LivingNearMin`-`LivingNearMax`, times the multiplier of the town when `LivingNearTowns` is filled, or, when it is empty, in a capital `LivingNearCityMin`-`LivingNearCityMax` when that is on. `nearA` and `nearH` are the same bots by side, Alliance and Horde. `near=-`, `nearA=-` and `nearH=-` mean no player and no anchor.
 
+The same line ends with ` toss=<guidLow>:<A>/<H>/<other>,... tossLost=<guidLow>:<A>/<H>,...`, what became of the tosses of `LivingNearNeutralSplit` since the last line. `toss`: those used up, because a bot walks to the player or has landed for him, that said Alliance and Horde, and how many of these two together a bot of the other side filled, because none of the wanted one could come. `tossLost`: those thrown away because a parked bot was tried and could not land. A player or anchor without one is left out; `-` means there was none at all, as always while the setting is 0. A toss that waits (no moves left, no room at the landing spot) is not in either count yet.
+
 These numbers are read again about every 10 seconds. Each has a line of its own, printed at the director's first pass and on every change, with the values in use after the limits in the conf file:
 
 - `TortoiseBots: run switch AiPlayerbot.LivingNearMin/Max: 12-15 (bots near a player; ...)`
@@ -716,7 +718,7 @@ These numbers are read again about every 10 seconds. Each has a line of its own,
 - `TortoiseBots: run switch AiPlayerbot.LivingNearTownHoldYd: 200 (...)`
 - `TortoiseBots: run switch AiPlayerbot.LivingNearTownAnchors: Stormwind,BootyBay (...)`, `none` or `all`. It is about their number of bots only: `LivingNearNeutralSplit` goes by the town at every anchor, named or not. Names no anchor has stand at the end: `; no anchor of that name, left out: <names>`.
 
-- `TortoiseBots: run switch AiPlayerbot.LivingNearNeutralSplit: 50 (...)`: the percent Alliance, 0 is off.
+- `TortoiseBots: run switch AiPlayerbot.LivingNearNeutralSplit: 50 (...)`: the odds in percent that the next bot is Alliance, 0 is off.
 
 All three end with `LivingNearTowns is empty, so it does nothing` when they were read with an empty list.
 

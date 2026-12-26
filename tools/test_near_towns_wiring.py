@@ -33,6 +33,19 @@ class NearTownsWiringTest(unittest.TestCase):
         for path in ("runtime/PopulationDirector.h", "runtime/FarParkPolicy.h"):
             self.assertEqual(len(re.findall(r"ServedFirst\(players\[a\], players\[b\]\)", read(path))), 1, path)
 
+    def test_a_toss_is_used_up_only_by_a_bot_that_came(self):
+        # Walking: after the steer was accepted. Parked: after the landing, and a failed one throws it away.
+        steer = CODE.index("D::NearMove const& move : nearMoves")
+        came = CODE.index("d.tosses.Came(p.guid, move.toss, move.horde);")
+        self.assertLess(CODE.index("D::DonorSteerNull);", steer), came)
+        self.assertRegex(CODE, r"(?s)if \(WakeFarParkedNear\(wake\.bot, wake\.player, nowMs\)\)\s*\{[^}]*d\.tosses\.Came\(wake"
+                               r"[^}]*\}\s*else if[^{]*\{[^}]*d\.tosses\.Failed\(wake")
+        self.assertEqual(CODE.count("d.tosses.Came("), 2)
+        self.assertEqual(CODE.count("d.tosses.Failed("), 1)
+        # Tossed after the anchors stood aside, and what the walking ones left open goes to the parked ones.
+        self.assertLess(CODE.index("FarPark::AnchorYields(nearPlayers);"), CODE.index("d.tosses.Fill("))
+        self.assertLess(came, CODE.index("rest[i].wish.tosses = d.tosses.Open("))
+
     def test_settings_are_documented_and_off(self):
         logging = read("docs/server/settings/logging.md")
         for key in KEYS:
