@@ -724,6 +724,14 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
     return moves;
 }
 
+// A planned walk that fails (no goal, no steer) leaves moves of the budget unused. The players behind it, not reached because
+// the budget was planned out, would have FarPark::PlanWakes wait for their walking bots, pass after pass if it always fails.
+// So in this pass nobody's parked ones wait. Tosses the walking ones can fill were asked already for everybody else.
+inline void WalkFailed(std::vector<std::array<uint32_t, 2>>& walkersLeft)
+{
+    std::fill(walkersLeft.begin(), walkersLeft.end(), std::array<uint32_t, 2>{0, 0});
+}
+
 // The destination for a steer to (px, py): up to 3 nodes within radiusYd, nearest first (the caller picks one at
 // random against ganging); none in reach: the single nearest node (fallback), else none. xy: the nodes on the
 // player's map. Indices.

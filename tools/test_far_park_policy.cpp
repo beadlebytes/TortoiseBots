@@ -806,6 +806,57 @@ int main()
             pass(9);
             CHECKF(came == "wH pA " && !missing && walking.empty() && tosses.Part() == " toss=7:1/3/1 tossLost=7:1/0");
         }
+        // The first player's walks all fail and take the whole budget: the second one's Horde tosses don't wait for good for the
+        // Horde bots that could walk to him but are never reached.
+        {
+            auto const passes = [&](uint32_t budget, bool failing, int count)
+            {
+                std::vector<D::NearPlayer> two = {player(7, 12, 12), player(8, 12, 2)};
+                two[0].map = 0;
+                two[1].map = 1;
+                two[0].x = two[0].y = two[1].x = two[1].y = 0;
+                toss(two[1], {H, H});
+                std::vector<D::NearBot> walking;
+                for (uint32_t i = 0; i < 12; ++i)
+                    walking.push_back({200 + i, 0, 300.0f + i, 0, 40, false});
+                walking.push_back({301, 1, 300, 0, 40, true});
+                walking.push_back({302, 1, 310, 0, 40, true});
+                std::string came;
+                for (int i = 0; i < count && two[1].shortBy; ++i)
+                {
+                    std::vector<std::array<uint32_t, 2>> left(two.size(), {0, 0});
+                    uint32_t walked = 0;
+                    for (D::NearMove const& move : D::PlanNear(two, walking, 200.0f, anyone, budget, 5000.0f, nullptr, {}, {}, {},
+                        [](size_t, bool) { return false; }, &left))
+                    {
+                        if (move.playerIndex == 0 && failing)
+                        {
+                            D::WalkFailed(left);
+                            continue;
+                        }
+                        ++walked;
+                        --two[move.playerIndex].shortBy;
+                        came += move.playerIndex ? "w" : "";
+                        walking.erase(std::find_if(walking.begin(), walking.end(),
+                            [&](D::NearBot const& b) { return b.guid == move.guid; }));
+                    }
+                    if (walked >= budget)
+                        continue;
+                    for (F::WakeMove const& move : F::PlanWakes(two, {{501, 900, 40, false}, {502, 800, 40, false}}, anyone,
+                        [](size_t pi, F::Donor const&) { return pi ? 1 : -1; }, budget - walked, {}, {},
+                        [&](size_t pi, bool horde) { return left[pi][horde ? 1 : 0] != 0; }).moves)
+                    {
+                        --two[move.playerIndex].shortBy;
+                        came += "p";
+                    }
+                }
+                return came;
+            };
+            CHECKF(passes(10, true, 1) == "pp");
+            CHECKF(passes(30, true, 1) == "ww"); // the budget reaches him: his own side walks in
+            CHECKF(passes(10, false, 1).empty()); // walks that work: he waits a pass for his Horde bots, and they come
+            CHECKF(passes(10, false, 5) == "ww");
+        }
         // Parked bots of both sides fit, but none can land: from the second pass the walking Horde come.
         {
             F::NoLanding none;

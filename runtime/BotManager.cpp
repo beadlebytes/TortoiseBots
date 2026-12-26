@@ -9321,7 +9321,7 @@ void BotManager::UpdateBots(uint32_t diff)
                             goals.pick[move.horde ? 1 : 0];
                         if (pick.empty())
                         {
-                            walkersLeft[move.playerIndex] = {0, 0}; // the parked ones need not wait for a walk that fails
+                            D::WalkFailed(walkersLeft); // the parked ones need not wait
                             tallies[move.playerIndex].Recount(D::DonorOk, D::DonorNoGoal);
                             continue;
                         }
@@ -9333,7 +9333,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         ::Player* const bot = steer(move.guid, point, trip);
                         if (!bot)
                         {
-                            walkersLeft[move.playerIndex] = {0, 0};
+                            D::WalkFailed(walkersLeft);
                             tallies[move.playerIndex].Recount(D::DonorOk, D::DonorSteerNull);
                             continue;
                         }
