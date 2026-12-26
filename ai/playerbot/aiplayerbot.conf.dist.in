@@ -3373,7 +3373,7 @@ AiPlayerbot.PassingBuffs = 1
 # The helpers begin to fight when an enemy of the event is this near to the place
 # where they meet, or fights one of them, in yards (10-300). They don't run to a
 # boss that is still on its way.
-#AiPlayerbot.EventHelperFightYards = 60
+#AiPlayerbot.EventHelperFightYards = 150
 
 # Chance (0-1) that a bot in combat plays an attack emote
 #AiPlayerbot.AttackEmoteChance = 0.0

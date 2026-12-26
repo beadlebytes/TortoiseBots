@@ -57,13 +57,13 @@ void Switch()
     std::map<std::string, std::string> conf;
     auto const get = [&conf](char const* name) { return conf[name]; };
     Settings s = ReadSettings(get);
-    CHECK(!s.on && s.max == 10 && s.landMinYards == 100 && s.landMaxYards == 300 && s.fightYards == 60);
+    CHECK(!s.on && s.max == 10 && s.landMinYards == 100 && s.landMaxYards == 300 && s.fightYards == 150);
     // Alone, with every OpenGroup switch at 0 or not set.
     conf["AiPlayerbot.EventHelpers"] = "1";
     conf["AiPlayerbot.OpenGroupQuest"] = "0";
     s = ReadSettings(get);
     CHECK(s.on);
-    CHECK(SettingsText(s) == "AiPlayerbot.EventHelpers: 1 (max=10 landMinYards=100 landMaxYards=300 fightYards=60)");
+    CHECK(SettingsText(s) == "AiPlayerbot.EventHelpers: 1 (max=10 landMinYards=100 landMaxYards=300 fightYards=150)");
     conf["AiPlayerbot.EventHelpersMax"] = conf["AiPlayerbot.EventHelperFightYards"] = "999";
     conf["AiPlayerbot.EventHelperLandMinYards"] = "400";
     s = ReadSettings(get);
@@ -334,7 +334,7 @@ void Starting()
     r.running = false;
     CHECK(!MayFight(r, true));
     Settings const s;
-    CHECK(IsHere(60.0f, false, s) && !IsHere(61.0f, false, s) && IsHere(1200.0f, true, s));
+    CHECK(IsHere(150.0f, false, s) && !IsHere(151.0f, false, s) && IsHere(1200.0f, true, s));
 }
 
 void Fighting()

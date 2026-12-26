@@ -740,7 +740,7 @@ Free pool bots help at a timed event when its module asks for them.
 | `AiPlayerbot.EventHelpersMax` | `10` | Helpers on the whole server at the same time (0-50). They do not count in `OpenGroupMaxBots`. |
 | `AiPlayerbot.EventHelperLandMinYards` | `100` | A parked helper comes into the world at least this far from the place where the helpers meet (0-1000) ... |
 | `AiPlayerbot.EventHelperLandMaxYards` | `300` | ... and at most this far (50-2000). |
-| `AiPlayerbot.EventHelperFightYards` | `60` | The helpers fight an enemy of the event that is this near to the place where they meet, or that fights one of them (10-300). |
+| `AiPlayerbot.EventHelperFightYards` | `150` | The helpers fight an enemy of the event that is this near to the place where they meet, or that fights one of them (10-300). |
 
 Set `AiPlayerbot.ReapEmptyGroups = 1` before the server starts when you use helpers: every party of theirs leaves an empty group in memory, and only that setting frees it.
 
