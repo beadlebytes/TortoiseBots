@@ -1503,7 +1503,9 @@ public:
             return;
         TV::Seen seen;
         seen.level = bot->GetLevel();
-        seen.moving = bot->IsMoving();
+        // A hop on the spot (LivingWaitJumpShare) is standing, though the core calls it moving.
+        bool const hops = atSpot && bot->m_movementInfo.HasMovementFlag(MOVEFLAG_JUMPING) && bot->m_movementInfo.jump.xyspeed == 0.0f;
+        seen.moving = bot->IsMoving() && !hops;
         seen.idle = atSpot && !atVisit && spot->second.held.idle;
         seen.atPlace = (atVisit || atSpot) && !seen.idle;
         if (!seen.moving && !seen.atPlace && !seen.idle)
@@ -7885,7 +7887,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 if (followUpRefused)
                     ai::turndeadline::TheStats().overrunNoFollowUp.fetch_add(1, std::memory_order_relaxed);
                 // R7: a jump burst holds the engine with a long AI delay; its turns come at each landing and jump.
-                aiDelayMs = ai::TravelJumpTurnWaitMs(stepAi, aiDelayMs);
+                aiDelayMs = ai::IdleHopTurnWaitMs(stepAi, ai::TravelJumpTurnWaitMs(stepAi, aiDelayMs));
                 ::Player* const turnBot = sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid);
                 entry.turnSituation = TurnSituationOf(turnBot, stepAi, entry.passiveAllowed);
                 // A fight this turn started is not a wake (wakeWait).

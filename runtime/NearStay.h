@@ -101,6 +101,20 @@ public:
         out = it->second;
         return true;
     }
+    // Does it stand at a city spot or idle stand it holds? Then which stop that is: the stay's start and its number.
+    bool AtStop(uint32_t guid, uint32_t nowMs, uint32_t& stayMs, uint32_t& stop) const
+    {
+        if (!m_size.load(std::memory_order_relaxed))
+            return false;
+        std::lock_guard<std::mutex> guard(m_mutex);
+        auto const it = m_marks.find(guid);
+        if (it == m_marks.end() || !it->second.Limits() || !it->second.atSpot ||
+            !OnSpot(it->second.spot.id, it->second.spotUntilMs, nowMs))
+            return false;
+        stayMs = it->second.startMs;
+        stop = it->second.spotsSeen;
+        return true;
+    }
     // Is it on a stay at all, going away or not?
     bool Has(uint32_t guid) const
     {

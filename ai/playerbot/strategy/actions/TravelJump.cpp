@@ -5,13 +5,16 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/JumpPolicy.h"
 #include "Config/Config.h"
+#include "../../../../runtime/policy/movement/IdleHopPolicy.h"
 #include "../../../../runtime/policy/movement/JumpSearchPolicy.h"
+#include "runtime/NearStay.h"
 #include "Movement/MotionMaster.h"
 #include "Movement/spline/MoveSplineInit.h"
 #include "Movement/spline/MoveSpline.h"
 
 using namespace ai;
 namespace TJ = ai::TravelJumpPolicy;
+namespace IH = ai::IdleHopPolicy;
 
 namespace
 {
@@ -20,6 +23,11 @@ namespace
     TJ::BurstState& State(PlayerbotAI* ai)
     {
         return ai->GetAiObjectContext()->GetValue<TJ::BurstState&>("travel jump state")->Get();
+    }
+
+    IH::State& HopState(PlayerbotAI* ai)
+    {
+        return ai->GetAiObjectContext()->GetValue<IH::State&>("idle hop state")->Get();
     }
 
     TJ::GateFacts Facts(PlayerbotAI* ai, Player* bot)
@@ -78,70 +86,75 @@ namespace
         return bot->GetSpeed(MOVE_RUN) * 2.0f * sPlayerbotAIConfig.jumpVSpeed / kGravity;
     }
 
-    // TravelJumpTurnShare: the jump that just started gets one full turn in the air.
-    // from and homeO are the bot's own at take-off (DoJump has moved it since).
+    // The jump that just started gets one full turn in the air. from and homeO are the bot's own at take-off
+    // (DoJump has moved it since). False when the jump is too short for one.
+    bool StartTurn(PlayerbotAI* ai, Player* bot, TJ::Spin& spin, TJ::Point const& from, float homeO, uint32 now)
+    {
+        WorldPosition const land = ai->GetJumpDestination();
+        MovementInfo::JumpInfo const& jump = bot->m_movementInfo.jump;
+        spin.homeO = homeO;
+        spin.dir = urand(0, 1) ? 1.0f : -1.0f;
+        spin.from = from;
+        spin.land = TJ::Point{land.getX(), land.getY(), land.getZ()};
+        spin.cosA = jump.cosAngle;
+        spin.sinA = jump.sinAngle;
+        spin.hSpeed = jump.xyspeed;
+        spin.vSpeed = -jump.zspeed;
+        return TJ::StartSpin(spin, now);
+    }
+
+    // TravelJumpTurnShare
     void MaybeStartSpin(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, TJ::Point const& from, float homeO, uint32 now)
     {
         s.spin.on = false;
         uint32 const share = TJ::Cfg().turnSharePer10k.load(std::memory_order_relaxed);
-        if (!share || urand(0, 9999) >= share)
-            return;
-        WorldPosition const land = ai->GetJumpDestination();
-        MovementInfo::JumpInfo const& jump = bot->m_movementInfo.jump;
-        s.spin.homeO = homeO;
-        s.spin.dir = urand(0, 1) ? 1.0f : -1.0f;
-        s.spin.from = from;
-        s.spin.land = TJ::Point{land.getX(), land.getY(), land.getZ()};
-        s.spin.cosA = jump.cosAngle;
-        s.spin.sinA = jump.sinAngle;
-        s.spin.hSpeed = jump.xyspeed;
-        s.spin.vSpeed = -jump.zspeed;
-        if (TJ::StartSpin(s.spin, now))
+        if (share && urand(0, 9999) < share && StartTurn(ai, bot, s.spin, from, homeO, now))
             TJ::Count(TJ::Counters().turns);
     }
 
     // One step of the turn: a facing update with the place on the arc, as a player's
     // client sends it. Goes the same way as the jump and the landing, so the order holds.
-    void SpinStep(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, uint32 now)
+    // True when it was sent. cut counts a turn whose jump another one replaced.
+    bool SpinStep(PlayerbotAI* ai, Player* bot, TJ::Spin& spin, uint32 now, std::atomic<uint32_t>& cut)
     {
-        if (!s.spin.on)
-            return;
+        if (!spin.on)
+            return false;
         WorldPosition const land = ai->GetJumpDestination();
-        if (land.getX() != s.spin.land.x || land.getY() != s.spin.land.y || !bot->m_movementInfo.HasMovementFlag(MOVEFLAG_JUMPING))
+        if (land.getX() != spin.land.x || land.getY() != spin.land.y || !bot->m_movementInfo.HasMovementFlag(MOVEFLAG_JUMPING))
         {
             // Another jump took over (knockback).
-            TJ::Count(TJ::Counters().turnsCut);
-            s.spin.on = false;
-            bot->SetOrientation(s.spin.homeO);
-            return;
+            TJ::Count(cut);
+            spin.on = false;
+            bot->SetOrientation(spin.homeO);
+            return false;
         }
-        if (!TJ::SpinDue(s.spin, now))
-            return;
-        uint32 const elapsed = now - s.spin.takeoffMs;
-        TJ::Point const p = TJ::SpinPlace(s.spin, elapsed);
+        if (!TJ::SpinDue(spin, now))
+            return false;
+        uint32 const elapsed = now - spin.takeoffMs;
+        TJ::Point const p = TJ::SpinPlace(spin, elapsed);
         MovementInfo info = bot->m_movementInfo;
-        info.ChangePosition(p.x, p.y, p.z, TJ::SpinFacing(s.spin, elapsed));
+        info.ChangePosition(p.x, p.y, p.z, TJ::SpinFacing(spin, elapsed));
         info.UpdateTime(now);
         info.fallTime = elapsed;
         WorldPacket turn(MSG_MOVE_SET_FACING);
         turn << info;
         if (!ShowJumpMove(bot, MSG_MOVE_SET_FACING, info, JumpShowPolicy::MoveTurn))
             ai->QueuePacket(turn);
-        TJ::SpinStepped(s.spin, now);
-        TJ::Count(TJ::Counters().turnSteps);
+        TJ::SpinStepped(spin, now);
+        return true;
     }
 
     // The jump landed: was the turn whole, and is the bot where and how it should be?
-    void JudgeSpin(Player* bot, TJ::BurstState& s)
+    void JudgeSpin(Player* bot, TJ::Spin& spin, std::atomic<uint32_t>& unfinished, std::atomic<uint32_t>& off)
     {
-        if (!s.spin.on)
+        if (!spin.on)
             return;
-        s.spin.on = false;
-        if (!s.spin.done)
-            TJ::Count(TJ::Counters().turnsUnfinished);
-        float const dx = bot->GetPositionX() - s.spin.land.x, dy = bot->GetPositionY() - s.spin.land.y;
-        if (dx * dx + dy * dy > 1.0f || std::cos(bot->GetOrientation() - s.spin.homeO) < 0.99f)
-            TJ::Count(TJ::Counters().turnsOff);
+        spin.on = false;
+        if (!spin.done)
+            TJ::Count(unfinished);
+        float const dx = bot->GetPositionX() - spin.land.x, dy = bot->GetPositionY() - spin.land.y;
+        if (dx * dx + dy * dy > 1.0f || std::cos(bot->GetOrientation() - spin.homeO) < 0.99f)
+            TJ::Count(off);
     }
 
     // One straight-ahead check and jump. True when the bot jumped; else the next try
@@ -280,12 +293,13 @@ namespace
             // airborne: the landing step lands it, at this time (0 when this same
             // update made the jump)
             s.landAtMs = landAtMs;
-            SpinStep(ai, bot, s, now);
+            if (SpinStep(ai, bot, s.spin, now, TJ::Counters().turnsCut))
+                TJ::Count(TJ::Counters().turnSteps);
             return true;
         }
         s.landAtMs = 0;
         if (landedNow)
-            JudgeSpin(bot, s);
+            JudgeSpin(bot, s.spin, TJ::Counters().turnsUnfinished, TJ::Counters().turnsOff);
         else if (s.spin.on)
         {
             // the jump ended without its landing step (teleport)
@@ -362,15 +376,17 @@ int32 ai::TravelJumpDrive(PlayerbotAI* ai, bool landedNow, uint32 landAtMs)
 
 void ai::TravelJumpBeforeLanding(PlayerbotAI* ai)
 {
-    if (!TJ::Cfg().on.load(std::memory_order_relaxed))
-        return;
     Player* bot = ai->GetBot();
     if (!bot)
         return;
-    TJ::Spin const& spin = State(ai).spin;
-    if (!spin.on)
+    TJ::Spin const* spin = nullptr;
+    if (TJ::Cfg().on.load(std::memory_order_relaxed) && State(ai).spin.on)
+        spin = &State(ai).spin;
+    else if (IH::Cfg().used.load(std::memory_order_relaxed) && HopState(ai).spin.on)
+        spin = &HopState(ai).spin;
+    if (!spin)
         return;
-    bot->SetOrientation(spin.homeO);
+    bot->SetOrientation(spin->homeO);
     bot->m_movementInfo.fallTime = 0; // as after a jump without a turn
 }
 
@@ -383,6 +399,152 @@ uint32 ai::TravelJumpTurnWaitMs(PlayerbotAI* ai, uint32 delayMs)
     if (!bot || !TJ::IsJumpy(bot->GetObjectGuid().GetRawValue(), c.sharePer10k.load(std::memory_order_relaxed)))
         return delayMs;
     return TJ::TurnWaitMs(State(ai), WorldTimer::getMSTime(), ai->IsJumping(), delayMs);
+}
+
+namespace
+{
+    IH::Facts HopFacts(PlayerbotAI* ai, Player* bot)
+    {
+        IH::Facts f;
+        f.shown = JumpShowPolicy::On().load(std::memory_order_relaxed);
+        f.combat = bot->IsInCombat() || ai->GetState() == BotState::BOT_STATE_COMBAT;
+        f.mounted = bot->IsMounted();
+        f.water = bot->IsInWater() || bot->IsUnderwater() || bot->IsSwimming();
+        f.casting = bot->IsNonMeleeSpellCasted(false, false, true);
+        f.seated = !bot->IsStandingUp();
+        f.trading = bot->GetTradeData() != nullptr;
+        f.duel = bot->m_duel != nullptr;
+        f.moving = sServerFacade.isMoving(bot) || ai->IsJumping() || bot->IsFalling() || State(ai).inBurst;
+        f.held = !bot->IsAlive() || !bot->IsInWorld() || bot->GetTransport() || bot->IsTaxiFlying() ||
+            (!f.moving && !ai->CanMove());
+        f.playerNear = ai->HasPlayerNearby();
+        return f;
+    }
+
+    // One hop on the spot, never without its turn: a jump too short for one is refused, and so is a low ceiling.
+    bool Hop(PlayerbotAI* ai, Player* bot, IH::State& s, uint32 now)
+    {
+        Action* jump = ai->GetAiObjectContext()->GetAction("jump");
+        if (!jump || TJ::AirMs(0.0f, 0.0f, sPlayerbotAIConfig.jumpVSpeed) < TJ::kSpinMinAirMs)
+            return false;
+        TJ::Point const from{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()};
+        float const homeO = bot->GetOrientation();
+        s.seen = s.turnSeen = false;
+        s.takesOff = true;
+        Event e("idle hop", "hop");
+        bool const jumped = jump->Execute(e);
+        s.takesOff = false;
+        if (!jumped)
+            return false;
+        StartTurn(ai, bot, s.spin, from, homeO, now);
+        IH::TookOff(s, now);
+        return true;
+    }
+}
+
+uint32 ai::IdleHopDrive(PlayerbotAI* ai, bool landedNow, uint32 landAtMs)
+{
+    Player* bot = ai->GetBot();
+    if (!bot)
+        return 0;
+    IH::State& s = HopState(ai);
+    IH::Stats& stats = IH::Counters();
+    uint32 const now = WorldTimer::getMSTime();
+    if (s.inAir)
+    {
+        if (ai->IsJumping())
+        {
+            s.landAtMs = landAtMs;
+            SpinStep(ai, bot, s.spin, now, stats.cut);
+            return std::max<uint32>(TJ::Until(now, s.landAtMs + 1), 100u);
+        }
+        s.inAir = false;
+        if (landedNow)
+            JudgeSpin(bot, s.spin, stats.unfinished, stats.off);
+        else if (s.spin.on)
+        {
+            // the hop ended without its landing step (teleport)
+            TJ::Count(stats.cut);
+            s.spin.on = false;
+        }
+        if (s.seen && !s.turnSeen)
+            TJ::Count(stats.seenNoTurn);
+        return 0;
+    }
+
+    uint32 const share = IH::Cfg().sharePer10k.load(std::memory_order_relaxed);
+    if (!share)
+        return 0;
+    uint32 const everyMs = IH::Cfg().everyMs.load(std::memory_order_relaxed);
+    uint32 stayMs = 0, stop = 0;
+    if (!TortoiseBots::NearStay::Service::Instance().AtStop(bot->GetGUIDLow(), now, stayMs, stop))
+    {
+        s.spotsSeen = 0; // no turns for a stop that is over
+        return 0;
+    }
+    if (IH::Arrive(s, stayMs, stop, urand(0, 9999), urand(IH::kFirstMinMs, IH::kFirstMaxMs), now))
+        TJ::Count(stats.stops);
+    if (!IH::Wants(s, share, everyMs) || IH::WaitMs(s, everyMs, now))
+        return 0;
+    int const why = IH::Refuses(HopFacts(ai, bot));
+    if (why >= 0 || !Hop(ai, bot, s, now))
+    {
+        TJ::Count(stats.refused[why >= 0 ? why : static_cast<int>(IH::Refused)]);
+        IH::Refuse(s, now);
+        return 0;
+    }
+    TJ::Count(stats.hops);
+    if (s.hops == 1)
+        TJ::Count(stats.stopsHop);
+    return s.spin.airMs;
+}
+
+uint32 ai::IdleHopTurnWaitMs(PlayerbotAI* ai, uint32 delayMs)
+{
+    IH::Config& c = IH::Cfg();
+    if (!c.used.load(std::memory_order_relaxed))
+        return delayMs;
+    return IH::TurnWaitMs(HopState(ai), c.sharePer10k.load(std::memory_order_relaxed),
+        c.everyMs.load(std::memory_order_relaxed), WorldTimer::getMSTime(), ai->IsJumping(), delayMs);
+}
+
+void ai::IdleHopSeen(Player* bot, JumpShowPolicy::Move kind)
+{
+    if (!IH::Cfg().used.load(std::memory_order_relaxed))
+        return;
+    PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
+    if (!ai)
+        return;
+    IH::State& s = HopState(ai);
+    if (kind == JumpShowPolicy::MoveJump && s.takesOff)
+    {
+        s.seen = true;
+        TJ::Count(IH::Counters().seenHops);
+    }
+    else if (kind == JumpShowPolicy::MoveTurn && s.inAir)
+        s.turnSeen = true;
+    else if (kind == JumpShowPolicy::MoveLand && s.inAir && s.spin.on)
+        TJ::Count(IH::Counters().seenLandings);
+}
+
+void ai::IdleHopReloadConfig()
+{
+    std::string value[2];
+    static char const* const kKeys[] = {"AiPlayerbot.LivingWaitJumpShare", "AiPlayerbot.LivingWaitJumpEverySec"};
+    auto const entries = sPlayerbotAIConfig.FindConfigEntries("LivingWaitJump");
+    for (int i = 0; i < 2; ++i)
+    {
+        for (auto const& e : entries)
+            if (e.first == kKeys[i])
+                value[i] = e.second;
+        if (value[i].empty())
+            value[i] = sConfig.GetStringDefault(kKeys[i], "0");
+    }
+    IH::Config& c = IH::Cfg();
+    c.everyMs.store(IH::ParseEveryMs(value[1]), std::memory_order_relaxed);
+    c.sharePer10k.store(IH::ParseShare(value[0]), std::memory_order_relaxed);
+    if (c.sharePer10k.load(std::memory_order_relaxed))
+        c.used.store(true, std::memory_order_relaxed);
 }
 
 void ai::TravelJumpReloadConfig()

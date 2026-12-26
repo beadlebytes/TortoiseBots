@@ -425,6 +425,13 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingIdleStandShare = 0
 # AiPlayerbot.LivingIdleStandMinSec = 15
 # AiPlayerbot.LivingIdleStandMaxSec = 60
+# Hops while waiting (default 0; needs LivingNearStay 1 and ShowJumpsToPlayers 1). Share (0 to 1) of the stops at a city
+# spot or idle stand near a player at which the bot hops on the spot, always with one full turn in the air. Never in a
+# fight, a duel or a trade, mounted, in water, casting or sitting; the stop goes on as before and the bot looks the same way
+# after it. EverySec: 0 is one hop per stop, else the seconds from one hop to the next (up to 3600; a hop takes about 1). To
+# try: 1 and 3, later 0.05 to 0.2 and 0. Live on `.reload config`. Log: the "IDLEHOP" line every minute.
+# AiPlayerbot.LivingWaitJumpShare = 0
+# AiPlayerbot.LivingWaitJumpEverySec = 0
 # Keep a near stay busy (default 0; needs LivingNearStay 1). 1: a bot on a stay does not go back to a place that had
 # nothing for it, waits out no cooldown between two goals (at most one in 10 s is skipped), and walks straight on to its
 # city spot instead of wandering off when that spot lies outside the capital's zone. 2: as 1, and in a capital a bot that

@@ -384,6 +384,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
         ai::TravelJumpReloadConfig();
         ai::JumpSearchReloadConfig();
         ai::JumpShowReloadConfig();
+        ai::IdleHopReloadConfig();
     }
     if (s_turnCapKeysDue.exchange(false))
     {
@@ -439,6 +440,20 @@ void BotHostAdapter::OnUpdate(uint32 diff)
         {
             s_jumpShowLineMs = nowMs ? nowMs : 1;
             std::string const line = ai::JumpShowPolicy::TakeLine(ai::JumpShowPolicy::Counters());
+            TB_LOG_BASIC("%s", line.c_str());
+        }
+    }
+    // The "IDLEHOP" minute line while AiPlayerbot.LivingWaitJumpShare is above 0, also when all 0.
+    if (ai::IdleHopPolicy::Cfg().sharePer10k.load(std::memory_order_relaxed))
+    {
+        static uint32 s_idleHopLineMs = 0; // T4: world-thread
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (!s_idleHopLineMs)
+            s_idleHopLineMs = nowMs ? nowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(s_idleHopLineMs, nowMs) >= 60000)
+        {
+            s_idleHopLineMs = nowMs ? nowMs : 1;
+            std::string const line = ai::IdleHopPolicy::TakeLine(ai::IdleHopPolicy::Counters());
             TB_LOG_BASIC("%s", line.c_str());
         }
     }

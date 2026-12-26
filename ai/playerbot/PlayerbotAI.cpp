@@ -878,6 +878,13 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         if (travelJumpDelay >= 0)
             SetAIInternalUpdateDelay(static_cast<uint32>(travelJumpDelay));
     }
+    // Hops while the bot waits: the engine waits for the landing, a longer wait it has stays.
+    if (ai::IdleHopPolicy::Cfg().used.load(std::memory_order_relaxed))
+    {
+        uint32 const hopDelay = ai::IdleHopDrive(this, travelJumpLanded, travelJumpLandAt);
+        if (hopDelay > aiInternalUpdateDelay)
+            SetAIInternalUpdateDelay(hopDelay);
+    }
 
     // cheat options
     static uint16_t profUpdateAi5 = 0;
@@ -5656,6 +5663,8 @@ bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShow
         ++players;
     }
     JS::Sent(stats, kind, players);
+    if (players)
+        IdleHopSeen(bot, kind);
     return true;
 }
 }

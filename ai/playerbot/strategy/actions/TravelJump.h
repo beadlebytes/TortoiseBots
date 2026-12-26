@@ -14,6 +14,7 @@
 #include "playerbot/strategy/Action.h"
 #include "playerbot/strategy/Trigger.h"
 #include "playerbot/strategy/Value.h"
+#include "../../../../runtime/policy/movement/IdleHopPolicy.h"
 #include "../../../../runtime/policy/movement/JumpShowPolicy.h"
 #include "../../../../runtime/policy/movement/TravelJumpPolicy.h"
 
@@ -30,6 +31,15 @@ namespace ai
         TravelJumpStateValue(PlayerbotAI* ai) : ManualSetValue<TravelJumpPolicy::BurstState&>(ai, data, "travel jump state") {}
     private:
         TravelJumpPolicy::BurstState data;
+    };
+
+    // The bot's own hops while it waits (AiPlayerbot.LivingWaitJumpShare), not shared either.
+    class IdleHopStateValue : public ManualSetValue<IdleHopPolicy::State&>
+    {
+    public:
+        IdleHopStateValue(PlayerbotAI* ai) : ManualSetValue<IdleHopPolicy::State&>(ai, data, "idle hop state") {}
+    private:
+        IdleHopPolicy::State data;
     };
 
     class TravelJumpTrigger : public Trigger
@@ -64,7 +74,7 @@ namespace ai
     int32 TravelJumpDrive(PlayerbotAI* ai, bool landedNow, uint32 landAtMs);
 
     // UpdateAI hook, first thing in the landing step: a bot that turned in the air
-    // (TravelJumpTurnShare) looks the way it took off again, so its landing, the
+    // (TravelJumpTurnShare, or a hop while it waits) looks the way it took off again, so its landing, the
     // resumed path and a mounted chain jump all start from the right facing.
     void TravelJumpBeforeLanding(PlayerbotAI* ai);
 
@@ -73,6 +83,20 @@ namespace ai
     // each step of a turn in the air.
     // Called by BotManager right after the bot's own turn. delayMs when off.
     uint32 TravelJumpTurnWaitMs(PlayerbotAI* ai, uint32 delayMs);
+
+    // Hops while the bot waits (runtime/policy/movement/IdleHopPolicy.h). UpdateAI hook, run every UpdateAI call once
+    // LivingWaitJumpShare was above 0: starts a hop, turns the bot in the air, judges the landing. Returns how long the
+    // engine must wait at least, 0 for no hop in the air.
+    uint32 IdleHopDrive(PlayerbotAI* ai, bool landedNow, uint32 landAtMs);
+
+    // The wait until the bot's next turn, as TravelJumpTurnWaitMs: back for each step of the hop and for the next one.
+    uint32 IdleHopTurnWaitMs(PlayerbotAI* ai, uint32 delayMs);
+
+    // A packet of a jump went to at least one real player's client (ShowJumpMove): counted if it is a hop's.
+    void IdleHopSeen(Player* bot, JumpShowPolicy::Move kind);
+
+    // Re-reads AiPlayerbot.LivingWaitJump* (startup and `.reload config`).
+    void IdleHopReloadConfig();
 
     // Re-reads AiPlayerbot.TravelJump* (startup and `.reload config`).
     void TravelJumpReloadConfig();

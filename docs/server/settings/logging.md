@@ -526,6 +526,20 @@ A bot's jump, turn in the air and landing used to go through the bot's own sessi
 - A bot that is in the air when the switch goes to 0 lands unseen; its next walk puts it right.
 - `landings` includes those after a knockback, so it can be above `jumps`. Well below `jumps` means that players see bots leave the ground and not come down.
 
+### Hops while waiting line (`AiPlayerbot.LivingWaitJumpShare`)
+
+**Default:** `0` (off) · **Restart:** not needed, `.reload config` · **Needs:** `LivingNearStay` 1, `ShowJumpsToPlayers` 1
+
+A bot that stands at its city spot or idle stand near a player hops on the spot, always with one full turn in the air. `LivingWaitJumpShare` is the share of stops with a hop, rolled once per stop. The first hop comes 1 to 8 seconds after the bot got there. `LivingWaitJumpEverySec` 0 is one hop per stop, else the seconds from one hop to the next.
+
+`IDLEHOP stops <n> (first hops <n>) hops <n> (turn unfinished <n>, cut <n>, landed off <n>) | seen by players: hops <n>, without a turn <n>, landings <n> | not now: notShown <n>, noPlayer <n>, combat <n>, mounted <n>, water <n>, casting <n>, seated <n>, trading <n>, duel <n>, moving <n>, held <n>, refused <n>` is written every minute while the share is above 0, also when all are 0.
+
+- `stops` are arrivals at a spot, `first hops` the stops whose first hop came in this minute.
+- `seen by players` counts where the packet goes to a real player's connection. `without a turn` should be 0: a player got the hop, but no step of its turn. A test anchor is nobody, so with anchors alone these stay 0 while `hops` goes up.
+- `turn unfinished`: the bot landed before the last step of the turn, its own turns came late. `cut`: a knockback or teleport took the hop over. `landed off`: over 1 yard from where it stood, or not facing the same way.
+- `not now` counts looks, about one a second per waiting bot at most, not bots. `notShown`: `ShowJumpsToPlayers` is off. `seated`: sits, eats, drinks or sleeps. `held`: dead, rooted, stunned, on a boat or flight. `refused`: the jump code said no, mostly a low ceiling.
+- A hop is no `idleJumps` in the `TRAVELJUMP` line. It is one of the `jumps` in the `JUMPSHOW` line.
+
 ### Flee searches line (no setting)
 
 `TortoiseBots: flee searches (<s> s, FleeStepCap <0|1>): moved <n>, no spot <n>, <n> turns stopped by the cap in <n> searches (then moved <n>, no spot <n>), headings skipped <n>, <n> ms in all, longest turn <n> ms` is written about every five minutes while bots without a real player search for a place to flee to. A search that the cap stopped counts once, as `moved` or `no spot`, when it ends; one that never ends (the attacker died, or 10 s went by) is only in the stopped searches. `moved` / (`moved` + `no spot`) is how often a search got the bot away. The times leave out the run to a group member.

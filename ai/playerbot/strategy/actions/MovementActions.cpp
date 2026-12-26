@@ -6953,8 +6953,10 @@ bool JumpAction::Execute(ai::Event &event)
         toPosition = true;
     }
     ai::slowturn::JumpTimer const slowJump(ai::slowturn::JumpKind(options, toPosition)); // the slow turn line's split
+    // a hop of a bot that waits (IdleHopDrive in TravelJump.cpp): on the spot
+    bool const idleHop = options == "hop";
     // handle options
-    if (options.empty() || options == "i" || options == "inplace")
+    if (options.empty() || options == "i" || options == "inplace" || idleHop)
     {
         jumpInPlace = true;
     }
@@ -7209,8 +7211,8 @@ bool JumpAction::Execute(ai::Event &event)
             sLog.outDetail("%s: Jump random fail: landing in water!", bot->GetName());
             return false;
         }
-        // a travel jump never falls off a ledge mid-route
-        if (travelJump && !goodLanding)
+        // a travel jump never falls off a ledge mid-route, a hop needs room above for its turn
+        if ((travelJump || idleHop) && !goodLanding)
             return false;
 
         // only show landing
@@ -7239,7 +7241,7 @@ bool JumpAction::Execute(ai::Event &event)
         }
 
         // R7: with TravelJump on, a bot jumps out of combat only while it travels.
-        if (!travelJump && !event.GetOwner() && !showLanding && !bot->IsInCombat() && !sServerFacade.isMoving(bot))
+        if (!travelJump && !idleHop && !event.GetOwner() && !showLanding && !bot->IsInCombat() && !sServerFacade.isMoving(bot))
             TravelJumpNoteStillJump(ai->GetState() == BotState::BOT_STATE_COMBAT);
 
         return DoJump(jumpLanding, highestPoint, angle, sPlayerbotAIConfig.jumpVSpeed, jumpSpeed, timeToLand, distToLand, maxHeight, goodLanding, jumpInPlace, jumpBackward, showLanding);
