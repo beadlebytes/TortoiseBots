@@ -551,13 +551,13 @@ A bot takes a new style at its next jump or landing. A bot in a hidden run when 
 
 A player who comes into view during a hidden run gets the bot with its whole path, because the core puts it into the packet for a new object, and the places after that on top of it.
 
-`JUMPRUN style <n> | take-offs <n> (announced <n>, cancelled <n>), landings <n> (run on <n>) | paths held <n> (never sent <n>), hidden <n> (stops <n>, spare <n>), shown again <n> | places <n>, stops <n> | paths soon after a landing <n> (<name> <n>, ..., other <n>)` is written every minute once the style was above 0 since the start, also when all are 0. It counts all bots in a burst, also those no player sees.
+`JUMPRUN style <n> | take-offs <n> (announced <n>, cancelled <n>), landings <n> (run on <n>) | paths held <n> (never sent <n>), hidden <n> (stops <n>, spare <n>), shown again <n> | places <n>, stops <n> (moved back <n>) | paths soon after a landing <n> (<name> <n>, ..., other <n>)` is written every minute once the style was above 0 since the start, also when all are 0. It counts all bots in a burst, also those no player sees.
 
 - `take-offs`: jumps out of the run in style 1 or 2. `announced`: those sent `ShowJumpLeadMs` early. `cancelled`: announced, and ended without a landing (a teleport or a reset); it should be near 0. `landings`: landings of those bursts after which the bot goes on. `run on`: with "forward" on; the rest had too short a way left, or could not move.
 - `paths held`: held back after a landing. `never sent`: the next jump came first, or the bot was stopped, attacked or teleported.
 - `hidden`: paths of style 2 that players did not get. `stops`: the stops before a jump. `spare`: the straight path that comes with every kept route and used to go out right before it.
 - `shown again`: hidden runs that ended with their path sent.
-- `places`: places sent in a run. `stops`: stops sent because nothing else had told players that the bot stands. The `JUMPSHOW` line has the same two, with what players really got.
+- `places`: places sent in a run. `stops`: stops sent because nothing else had told players that the bot stands, or in place of the core's own stop. `moved back`: the server was more than 0.25 yd further than the bot on the players' screens, so the stop went to the players' spot and the bot with it. The `JUMPSHOW` line has the same two, with what players really got.
 - `paths soon after a landing`: paths and stops that went out within `ShowJumpPathHoldMs` of a landing in style 1 or 2, by the name of what sent them. These can still swallow a landing. Without any, the brackets are missing.
 
 ### Hops while waiting line (`AiPlayerbot.LivingWaitJumpShare`)

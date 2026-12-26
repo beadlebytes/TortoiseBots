@@ -172,7 +172,7 @@ namespace ai
     bool JumpRunHidden(Player* bot);
 
     // Players were sent this move (ShowJumpMove): does it leave the bot running on their screen?
-    void JumpRunTold(Player* bot, bool forward);
+    void JumpRunTold(Player* bot, MovementInfo const& info);
 
     // Re-reads AiPlayerbot.ShowJumpRunStyle, ShowJumpPathHoldMs, ShowJumpHeartbeatMs and ShowJumpLeadMs.
     void JumpRunReloadConfig();

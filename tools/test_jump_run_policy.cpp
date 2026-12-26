@@ -98,6 +98,35 @@ static void Lead()
     CHECK(!LeadSpot({{0, 0, 0}}, 0.7f, p) && !LeadSpot({}, 0.7f, p));
 }
 
+static void StopSpot()
+{
+    // Told at (10, 0), running east at 7 yd/s for 300 ms: players have the bot at 12.1.
+    Point seen;
+    CHECK(StopAhead({10, 0, 5}, 0.0f, 300, 7.0f, {13.2f, 0, 6}, seen) && Close(seen.x, 12.1f) && Close(seen.y, 0.0f) && Close(seen.z, 6.0f));
+    CHECK(!StopAhead({10, 0, 5}, 0.0f, 300, 7.0f, {12.3f, 0, 5}, seen)); // as good as there
+    CHECK(!StopAhead({10, 0, 5}, 0.0f, 300, 7.0f, {11.0f, 0, 5}, seen)); // behind: the server's spot stands
+    CHECK(!StopAhead({10, 0, 5}, 0.0f, 300, 7.0f, {30.0f, 0, 5}, seen)); // moved there by something else
+    CHECK(StopAhead({0, 0, 0}, 1.5708f, 0, 7.0f, {0, 1, 0}, seen) && Close(seen.y, 0.0f)); // north
+    CHECK(StopAhead({0, 0, 0}, 0.0f, -50, 7.0f, {1, 0, 0}, seen) && Close(seen.x, 0.0f)); // stamped a little ahead
+
+    // A rider, 14 yd/s, a whole slow update further.
+    CHECK(StopAhead({0, 0, 0}, 0.0f, 100, 14.0f, {7.7f, 0, 0}, seen) && Close(seen.x, 1.4f));
+
+    // The server arrived first: the stop waits for the clock, then goes out.
+    std::uint32_t wait = 0;
+    State s;
+    Facts f;
+    s.style = 2;
+    s.clientRuns = f.arriving = true;
+    s.pathEndMs = 1120;
+    CHECK(Next(s, f, 1000, 150, wait) == Do::Nothing && wait == 120);
+    f.arriving = false;
+    CHECK(Next(s, f, 1120, 150, wait) == Do::SendStop);
+    s.clientRuns = false; // a new path went out meanwhile
+    f.arriving = true;
+    CHECK(Next(s, f, 1000, 150, wait) == Do::Nothing && wait == 0);
+}
+
 static void Decide()
 {
     std::uint32_t wait = 9;
@@ -172,7 +201,7 @@ static void Line()
 {
     Stats s;
     CHECK(TakeLine(s, 0) == "JUMPRUN style 0 | take-offs 0 (announced 0, cancelled 0), landings 0 (run on 0) | paths held 0 (never sent 0), hidden 0 (stops 0, spare 0), "
-        "shown again 0 | places 0, stops 0 | paths soon after a landing 0");
+        "shown again 0 | places 0, stops 0 (moved back 0) | paths soon after a landing 0");
     static char const* const a = "TravelJumpResume";
     static char const* const b = "StopMoving";
     Soon(s, a);
@@ -195,6 +224,7 @@ int main()
     Config_();
     Route();
     Lead();
+    StopSpot();
     Decide();
     Line();
     std::printf("jump run policy: %d checks passed\n", checks);

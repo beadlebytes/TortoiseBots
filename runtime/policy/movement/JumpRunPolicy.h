@@ -155,6 +155,21 @@ namespace ai::JumpRunPolicy
         return p;
     }
 
+    constexpr float kStopAheadYd = 0.25f;
+    constexpr float kStopFarYd = 10.0f; // more is no late update, also for a fast rider
+    constexpr float kStopFloorYd = 4.0f; // more up or down is another floor
+
+    // A stop at the server's spot would put the bot ahead of where its players see it: they were told at `at`, running
+    // towards facing, this long ago. Sets seen to where they have it.
+    inline bool StopAhead(Point const& at, float facing, std::int32_t forMs, float speed, Point const& server, Point& seen)
+    {
+        float const yd = speed * static_cast<float>(std::max(forMs, 0)) / 1000.0f;
+        float const c = std::cos(facing), s = std::sin(facing);
+        seen = {at.x + c * yd, at.y + s * yd, server.z};
+        float const x = server.x - seen.x, y = server.y - seen.y;
+        return x * c + y * s > kStopAheadYd && std::hypot(x, y) < kStopFarYd;
+    }
+
     constexpr float kLeadOffYd = 0.15f;
 
     // Where a client that gets the place pts[0] now draws the bot after yd of running: straight on and flat, the height is
@@ -229,9 +244,14 @@ namespace ai::JumpRunPolicy
         bool announced = false;   // players got a jump with a lead, and it has not landed yet
         bool runsOn = false;      // the last landing kept "forward" on
         bool clientRuns = false;  // the last thing players were told lets the bot run on by itself
+        Point toldAt{0.0f, 0.0f, 0.0f}; // that: from here, this way, since then
+        float toldFacing = 0.0f;
+        float toldSpeed = 0.0f;   // it may have dismounted since
+        std::uint32_t toldMs = 0;
         // the bot's last path, sent or not
         std::uint32_t pathId = 0;
         std::uint32_t pathMs = 0; // when it was launched, by the clock (the server moves a new path on by a whole update)
+        std::uint32_t pathEndMs = 0; // of a hidden one: when it is over, by the clock
         bool pathHidden = false;
         bool landed = false;
         std::uint32_t landMs = 0;
@@ -261,6 +281,7 @@ namespace ai::JumpRunPolicy
         bool holdGood = true;    // the bot still stands where it landed, and can move
         bool hiddenRun = false;  // the server moves it on a path players did not get
         bool atEnd = false;      // and that path is over by the clock
+        bool arriving = false;   // the server has the bot at the end of the hidden path already, the clock not yet
         bool keepHidden = false; // style 2, everything it needs is on, and the burst goes on
     };
 
@@ -308,6 +329,11 @@ namespace ai::JumpRunPolicy
             waitMs = Until(nowMs, s.nextPlaceMs);
             return Do::Nothing;
         }
+        if (s.clientRuns && f.arriving) // on their screens it still runs there
+        {
+            waitMs = std::max(Until(nowMs, s.pathEndMs), 1u);
+            return Do::Nothing;
+        }
         return s.clientRuns ? Do::SendStop : Do::Nothing;
     }
 
@@ -330,6 +356,7 @@ namespace ai::JumpRunPolicy
         std::atomic<std::uint32_t> shown{0};     // hidden paths sent after all
         std::atomic<std::uint32_t> places{0};
         std::atomic<std::uint32_t> stops{0};
+        std::atomic<std::uint32_t> movedBack{0}; // of those, where players had the bot and not further on
         std::atomic<std::uint32_t> soon{0};      // paths and stops sent within the hold time of a landing
         // by the name of what sent them: string literals of the core and the module
         std::atomic<char const*> name[kNames];
@@ -379,14 +406,14 @@ namespace ai::JumpRunPolicy
     inline std::string TakeLine(Stats& s, std::uint32_t style)
     {
         auto const take = [](std::atomic<std::uint32_t>& c) { return c.exchange(0, std::memory_order_relaxed); };
-        char buf[480];
+        char buf[512];
         std::uint32_t const takeOffs = take(s.takeOffs), announced = take(s.announced), cancelled = take(s.cancelled), landings = take(s.landings), runOn = take(s.runOn), held = take(s.held),
             heldAway = take(s.heldAway), hidden = take(s.hidden), hiddenStops = take(s.hiddenStops), spare = take(s.spare), shown = take(s.shown),
-            places = take(s.places), stops = take(s.stops), soon = take(s.soon);
+            places = take(s.places), stops = take(s.stops), movedBack = take(s.movedBack), soon = take(s.soon);
         std::snprintf(buf, sizeof(buf),
             "JUMPRUN style %u | take-offs %u (announced %u, cancelled %u), landings %u (run on %u) | paths held %u (never sent %u), hidden %u (stops %u, spare %u), "
-            "shown again %u | places %u, stops %u | paths soon after a landing %u",
-            style, takeOffs, announced, cancelled, landings, runOn, held, heldAway, hidden, hiddenStops, spare, shown, places, stops, soon);
+            "shown again %u | places %u, stops %u (moved back %u) | paths soon after a landing %u",
+            style, takeOffs, announced, cancelled, landings, runOn, held, heldAway, hidden, hiddenStops, spare, shown, places, stops, movedBack, soon);
         std::string line = buf;
         std::uint32_t rest = soon;
         std::string by;

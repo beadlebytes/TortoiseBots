@@ -667,6 +667,45 @@ namespace
     };
     thread_local HideScope t_hide; // T4: each thread its own
 
+    // Tells players that the bot stands, where they have it. The server is up to one update further on a path (it moves a new
+    // one on by the whole update it was launched in): a stop there made the bot dash to it. It is put back to the same spot.
+    // False when players could not be told: on a ship, being teleported, ShowJumpsToPlayers off.
+    bool TellStop(PlayerbotAI* ai, Player* bot, JR::State& r, uint32 now)
+    {
+        MovementInfo info = bot->m_movementInfo;
+        info.SetMovementFlags(MOVEFLAG_NONE);
+        info.jump = MovementInfo::JumpInfo();
+        bool back = false;
+        TJ::Point at;
+        if (RunHidden(bot, r)) // over by the clock, the server has not moved it there yet
+        {
+            G3D::Vector3 const end = bot->movespline->FinalDestination();
+            info.ChangePosition(end.x, end.y, end.z, bot->GetOrientation());
+        }
+        else
+        {
+            TJ::Point const server{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()};
+            if (r.clientRuns && !ai->IsJumping() && bot->IsAlive() && !bot->GetTransport() &&
+                JR::StopAhead(r.toldAt, r.toldFacing, static_cast<int32>(now - r.toldMs), r.toldSpeed, server, at))
+            {
+                bot->UpdateAllowedPositionZ(at.x, at.y, at.z);
+                back = std::fabs(at.z - server.z) < JR::kStopFloorYd;
+                if (back)
+                    info.ChangePosition(at.x, at.y, at.z, bot->GetOrientation());
+            }
+        }
+        ShowJumpMove(bot, MSG_MOVE_STOP, info, JumpShowPolicy::MoveStop);
+        if (r.clientRuns)
+            return false;
+        if (back)
+        {
+            PutAt(bot, at);
+            JR::Count(JR::Counters().movedBack);
+        }
+        JR::Count(JR::Counters().stops);
+        return true;
+    }
+
 #ifdef JUMP_RUN_CORE_HOOK
     // The core asks before players get a path or a stop (HiddenPath.h). Notes every path of a bot, hides those in a
     // JumpRunHide, and takes any other one as the end of a hidden run or a held path.
@@ -686,12 +725,17 @@ namespace
             r.pathId = unit.movespline->GetId();
             r.pathMs = now;
             r.pathHidden = hide && part == Movement::PathPart::Path;
+            r.pathEndMs = r.pathHidden ? now + static_cast<uint32>(std::max(unit.movespline->Duration(), 0)) : 0;
         }
         if (hide)
         {
             JR::Count(t_hide.spare ? stats.spare : part == Movement::PathPart::Stop ? stats.hiddenStops : stats.hidden);
             return true;
         }
+        // Something ends the run: the core's stop would say where the server is.
+        if (part == Movement::PathPart::Stop && r.clientRuns && !r.hold && !ai->IsJumping() &&
+            TellStop(ai, static_cast<Player*>(const_cast<Unit*>(&unit)), r, now))
+            return true;
         r.clientRuns = false;
         if (r.hold)
         {
@@ -712,6 +756,7 @@ namespace
         f.holdGood = r.hold && HoldGood(ai, bot, r);
         f.hiddenRun = RunHidden(bot, r);
         f.atEnd = f.hiddenRun && now - r.pathMs >= static_cast<uint32>(std::max(bot->movespline->Duration(), 0));
+        f.arriving = r.pathEndMs && bot->movespline->Finalized() && bot->movespline->GetId() == r.pathId && !JR::Reached(now, r.pathEndMs);
         f.keepHidden = f.hiddenRun && r.style == 2 && RunStyle() == 2 && !bot->GetTransport() &&
             TJ::Cfg().on.load(std::memory_order_relaxed) && State(ai).inBurst;
         return JR::Next(r, f, now, JR::Cfg().holdMs.load(std::memory_order_relaxed), waitMs);
@@ -739,19 +784,11 @@ namespace
     }
 
     // Nothing else told players that the bot does not run any more.
-    void SendStop(Player* bot, JR::State& r)
+    void SendStop(PlayerbotAI* ai, Player* bot, JR::State& r)
     {
-        MovementInfo info = bot->m_movementInfo;
-        info.SetMovementFlags(MOVEFLAG_NONE);
-        info.jump = MovementInfo::JumpInfo();
-        if (RunHidden(bot, r)) // over by the clock, the server has not moved it there yet
-        {
-            G3D::Vector3 const end = bot->movespline->FinalDestination();
-            info.ChangePosition(end.x, end.y, end.z, bot->GetOrientation());
-        }
-        ShowJumpMove(bot, MSG_MOVE_STOP, info, JumpShowPolicy::MoveStop);
-        if (r.clientRuns) // on a ship, or ShowJumpsToPlayers went off
-            bot->StopMoving(true);
+        if (TellStop(ai, bot, r, WorldTimer::getMSTime()))
+            return;
+        bot->StopMoving(true);
         r.clientRuns = false;
         JR::Count(JR::Counters().stops);
     }
@@ -873,7 +910,7 @@ void ai::JumpRunDrive(PlayerbotAI* ai)
                 if (held)
                     PutAt(bot, at); // the stop says where it stands: not back at the landing
                 if (r.clientRuns)
-                    SendStop(bot, r);
+                    SendStop(ai, bot, r);
                 break;
             }
             route.insert(route.begin(), at);
@@ -896,7 +933,7 @@ void ai::JumpRunDrive(PlayerbotAI* ai)
             SendPlace(bot, r, now);
             break;
         case JR::Do::SendStop:
-            SendStop(bot, r);
+            SendStop(ai, bot, r);
             break;
         case JR::Do::Nothing:
             break;
@@ -935,7 +972,7 @@ void ai::JumpRunStopped(PlayerbotAI* ai)
     }
     DropHold(bot, r, WorldTimer::getMSTime());
     if (r.clientRuns && !ai->IsJumping() && !bot->IsBeingTeleported())
-        SendStop(bot, r);
+        SendStop(ai, bot, r);
 }
 
 bool ai::JumpRunHidden(Player* bot)
@@ -946,14 +983,18 @@ bool ai::JumpRunHidden(Player* bot)
     return ai && RunHidden(bot, RunState(ai));
 }
 
-void ai::JumpRunTold(Player* bot, bool forward)
+void ai::JumpRunTold(Player* bot, MovementInfo const& info)
 {
     if (!RunUsed())
         return;
     if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
     {
         JR::State& r = RunState(ai);
-        r.clientRuns = forward && r.style;
+        r.clientRuns = info.HasMovementFlag(MOVEFLAG_FORWARD) && r.style;
+        r.toldAt = {info.pos.x, info.pos.y, info.pos.z};
+        r.toldFacing = info.pos.o;
+        r.toldSpeed = bot->GetSpeed(MOVE_RUN);
+        r.toldMs = info.stime;
     }
 }
 

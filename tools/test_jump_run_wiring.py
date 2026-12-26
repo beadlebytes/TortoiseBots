@@ -62,7 +62,7 @@ class JumpRunWiringTest(unittest.TestCase):
 
     def test_what_players_were_told_is_kept(self):
         show = body(AI, "bool ShowJumpMove(")
-        self.in_order(show, ["!JumpRunHidden(bot)", "JS::Sent(stats, kind, players);", "JumpRunTold(bot, info.HasMovementFlag(MOVEFLAG_FORWARD));"])
+        self.in_order(show, ["!JumpRunHidden(bot)", "JS::Sent(stats, kind, players);", "JumpRunTold(bot, info);"])
 
     def test_style_0_goes_the_old_way(self):
         go = body(TRAVEL, "bool GoOn(", "\n    }\n")
@@ -77,13 +77,18 @@ class JumpRunWiringTest(unittest.TestCase):
 
     def test_a_path_from_elsewhere_ends_the_run(self):
         hook = body(TRAVEL, "bool HidePath(", "\n    }\n#endif")
-        self.in_order(hook, ["if (hide)", "return true;", "r.clientRuns = false;", "r.hold = false;", "JR::Soon(stats, origin);"])
+        self.in_order(hook, ["if (hide)", "return true;", "part == Movement::PathPart::Stop && r.clientRuns && !r.hold && !ai->IsJumping()",
+                             "r.clientRuns = false;", "r.hold = false;", "JR::Soon(stats, origin);"])
         self.assertTrue(hook.rstrip().endswith("return false;"))
 
     def test_a_used_up_route_stops_where_players_have_the_bot(self):
         drive = body(TRAVEL, "void ai::JumpRunDrive(")
-        self.in_order(drive, ["if (route.empty())", "if (held)\n                    PutAt(bot, at);", "SendStop(bot, r);\n                break;"])
+        self.in_order(drive, ["if (route.empty())", "if (held)\n                    PutAt(bot, at);", "SendStop(ai, bot, r);\n                break;"])
         self.assertEqual(TRAVEL.count("bot->Relocate("), 1)  # PutAt, which counts it
+
+    def test_a_stop_puts_the_bot_back_only_once_players_got_it(self):
+        self.in_order(body(TRAVEL, "bool TellStop(", "\n    }\n"), ["JR::StopAhead(r.toldAt", "ShowJumpMove(bot, MSG_MOVE_STOP",
+                      "if (r.clientRuns)\n            return false;", "PutAt(bot, at);"])
 
     def test_turns_come_in_time(self):
         self.assertIn("aiDelayMs = ai::JumpRunTurnWaitMs(stepAi, aiDelayMs);", read(ROOT / "runtime" / "BotManager.cpp"))

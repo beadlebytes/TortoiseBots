@@ -5670,7 +5670,7 @@ bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShow
         ++players;
     }
     JS::Sent(stats, kind, players);
-    JumpRunTold(bot, info.HasMovementFlag(MOVEFLAG_FORWARD));
+    JumpRunTold(bot, info);
     if (players)
         IdleHopSeen(bot, kind);
     return true;
