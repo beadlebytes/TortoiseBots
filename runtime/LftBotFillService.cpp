@@ -695,7 +695,21 @@ void LftBotFillService::Update(uint32_t diff)
     if (maxPerInterval == 0)
         return;
 
-    // For each instance, fill missing roles per team/hardcore partition
+    // The side each entrant gets bots of (LftFillSide), by the live group's leader like the blocks below.
+    bool const mixesSides = sWorld.getConfig(CONFIG_BOOL_ALLOW_TWO_SIDE_INTERACTION_GROUP);
+    auto const sideOf = [&queued, mixesSides](LFTManager::QueuedInfo const& q)
+    {
+        Player* const live = mixesSides ? sObjectAccessor.FindPlayer(q.guid) : nullptr;
+        Group* const group = live ? live->GetGroup() : nullptr;
+        uint32 leaderTeam = 0;
+        if (group && group->GetMembersCount() > 1)
+            for (auto const& other : queued)
+                if (other.guid == group->GetLeaderGuid())
+                    leaderTeam = other.team;
+        return LftFillSide(q.team, leaderTeam, mixesSides);
+    };
+
+    // For each instance, fill missing roles per side/hardcore partition
     // Collect candidates once per tick (in-memory, no DB scan)
     std::vector<Player*> allBots = BotManager::Instance().GetAllBots();
     std::vector<Player*> eligibleCandidates;
@@ -721,7 +735,7 @@ void LftBotFillService::Update(uint32_t diff)
         if (filledThisTick >= maxPerInterval)
             break;
 
-        // Partition humans for this instance by team/hardcore
+        // Partition humans for this instance by side/hardcore
         struct Partition
         {
             uint32 team = 0;
@@ -733,9 +747,10 @@ void LftBotFillService::Update(uint32_t diff)
         {
             if (!HasInstance(h.instances, instance))
                 continue;
+            uint32 const side = sideOf(h);
             bool found = false;
             for (auto& p : partitions)
-                if (p.team == h.team && p.hardcore == h.isHardcore)
+                if (p.team == side && p.hardcore == h.isHardcore)
                 {
                     p.humans.push_back(h);
                     found = true;
@@ -744,7 +759,7 @@ void LftBotFillService::Update(uint32_t diff)
             if (!found)
             {
                 Partition pr;
-                pr.team = h.team;
+                pr.team = side;
                 pr.hardcore = h.isHardcore;
                 pr.humans.push_back(h);
                 partitions.push_back(std::move(pr));
@@ -771,7 +786,7 @@ void LftBotFillService::Update(uint32_t diff)
                 {
                     if (!HasInstance(q.instances, instance))
                         continue;
-                    if (q.team != part.team || q.isHardcore != part.hardcore)
+                    if (sideOf(q) != part.team || q.isHardcore != part.hardcore)
                         continue;
                     if (sLFTMgr.IsInOffer(q.guid))
                         committed.insert(q.guid.GetCounter());
@@ -787,7 +802,7 @@ void LftBotFillService::Update(uint32_t diff)
                 {
                     if (!HasInstance(q.instances, instance))
                         continue;
-                    if (q.team != part.team || q.isHardcore != part.hardcore)
+                    if (sideOf(q) != part.team || q.isHardcore != part.hardcore)
                         continue;
                     if (committed.count(q.guid.GetCounter()))
                         continue;

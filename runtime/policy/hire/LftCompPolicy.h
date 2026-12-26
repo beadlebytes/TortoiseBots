@@ -58,6 +58,13 @@ struct LftCompEntry
     bool human = false;     // real player (module IsBot == false)
 };
 
+// The side an entrant is filled for: its own, but in a queued party of both sides the leader's, so all of it waits for the
+// same bots. Only where the server allows such parties. leaderTeam: 0 when the leader is not queued.
+inline uint32_t LftFillSide(uint32_t ownTeam, uint32_t leaderTeam, bool serverMixesSides)
+{
+    return serverMixesSides && leaderTeam ? leaderTeam : ownTeam;
+}
+
 struct LftCompResult
 {
     uint8_t needTank = 0;

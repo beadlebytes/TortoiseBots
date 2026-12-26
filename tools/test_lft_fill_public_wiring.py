@@ -51,6 +51,15 @@ class LftDungeonRangeWiringTest(unittest.TestCase):
         self.assertIn("InvalidateStrategySnapshots(ai)", fn)
         self.assertIn('DoSpecificAction("auto talents")', fn)
 
+    def test_a_party_of_both_sides_counts_as_its_leaders(self):
+        fn = body(strip_comments(CPP), "void LftBotFillService::Update(", "\n}\n")
+        self.assertIn("mixesSides = sWorld.getConfig(CONFIG_BOOL_ALLOW_TWO_SIDE_INTERACTION_GROUP);", fn)
+        self.assertIn("return LftFillSide(q.team, leaderTeam, mixesSides);", fn)
+        self.assertIn("p.team == side", fn)
+        self.assertEqual(fn.count("sideOf(q) != part.team"), 2)
+        self.assertNotIn("q.team != part.team", fn)
+        self.assertIn("cand->GetTeam() != part.team", fn)
+
     def test_unknown_code_logs_quietly_and_bounded(self):
         fn = body(strip_comments(CPP), "LftLevelRange const* FindDungeonLevelRange(", "void LftBotFillService::Initialize()")
         self.assertNotIn("sLog.outError", fn)

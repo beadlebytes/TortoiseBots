@@ -15,6 +15,7 @@
 using TortoiseBots::LftCompEntry;
 using TortoiseBots::LftCompResult;
 using TortoiseBots::LftComputeMissingRoles;
+using TortoiseBots::LftFillSide;
 using TortoiseBots::LftCompPickRole;
 using TortoiseBots::kLftRoleTank;
 using TortoiseBots::kLftRoleHealer;
@@ -125,6 +126,17 @@ int main()
         CHECK(r.needTank == 1 && r.needHeal == 1 && r.needDps == 3 && !r.blockedHumans);
     }
     std::cout << "  [PASS] empty simulation reports the full set\n";
+
+    // (10) A queued party of both sides gets bots of its leader's side, where
+    // the server allows such parties; everybody else those of their own.
+    {
+        uint32_t const alliance = 469, horde = 67;
+        CHECK(LftFillSide(horde, alliance, true) == alliance && LftFillSide(alliance, alliance, true) == alliance);
+        CHECK(LftFillSide(alliance, horde, true) == horde);
+        CHECK(LftFillSide(horde, alliance, false) == horde);
+        CHECK(LftFillSide(horde, 0, true) == horde && LftFillSide(horde, 0, false) == horde);
+    }
+    std::cout << "  [PASS] a party of both sides fills with the leader's side\n";
 
     std::cout << "TortoiseBots LFT composition tests passed.\n";
     return 0;
