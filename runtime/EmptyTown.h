@@ -124,43 +124,43 @@ inline Town Look(std::vector<FarPark::Node> const& nodes, std::vector<uint32_t> 
 }
 
 // Does any spot suit this bot, the extra points of LivingSpotExtra included?
-template <typename ZoneOk>
-bool Fits(std::vector<FarPark::Spot> const& spots, std::vector<FarPark::Node> const& nodes, ZoneOk const& zoneOk,
+template <typename PlaceOk>
+bool Fits(std::vector<FarPark::Spot> const& spots, std::vector<FarPark::Node> const& nodes, PlaceOk const& placeOk,
     FarPark::Lander const& who)
 {
     return std::any_of(spots.begin(), spots.end(), [&](FarPark::Spot const& s)
     {
         FarPark::Node const& n = nodes[s.node];
-        return zoneOk(n.zone) && !FarPark::Dangerous(who.horde ? n.mobLevelH : n.mobLevelA, who.level, who.dangerLevels);
+        return placeOk(n) && !FarPark::Dangerous(who.horde ? n.mobLevelH : n.mobLevelA, who.level, who.dangerLevels);
     });
 }
 
 // May a nearer spot be tried for this bot? The planner and the wake both ask. paused: Pauses::Paused.
-template <typename ZoneOk>
-bool TryNearer(Town const& town, std::vector<FarPark::Node> const& nodes, ZoneOk const& zoneOk, FarPark::Lander const& who,
+template <typename PlaceOk>
+bool TryNearer(Town const& town, std::vector<FarPark::Node> const& nodes, PlaceOk const& placeOk, FarPark::Lander const& who,
     bool paused)
 {
-    return town.empty && !paused && Fits(town.nearer, nodes, zoneOk, who);
+    return town.empty && !paused && Fits(town.nearer, nodes, placeOk, who);
 }
 
 // A wide spot that is an extra point can be taken or out of LivingSpotPickYd at the wake, so it pauses like a nearer one.
-template <typename ZoneOk>
-bool TryWideExtra(Town const& town, std::vector<FarPark::Node> const& nodes, ZoneOk const& zoneOk, FarPark::Lander const& who,
+template <typename PlaceOk>
+bool TryWideExtra(Town const& town, std::vector<FarPark::Node> const& nodes, PlaceOk const& placeOk, FarPark::Lander const& who,
     bool paused)
 {
-    return town.empty && !paused && Fits(town.wide, nodes, zoneOk, who);
+    return town.empty && !paused && Fits(town.wide, nodes, placeOk, who);
 }
 
 // The planner's answer for one bot. airOk is asked last.
-template <typename ZoneOk, typename AirOk>
-Via ViaFor(Town const& town, std::vector<FarPark::Node> const& nodes, ZoneOk const& zoneOk, FarPark::Lander const& who,
+template <typename PlaceOk, typename AirOk>
+Via ViaFor(Town const& town, std::vector<FarPark::Node> const& nodes, PlaceOk const& placeOk, FarPark::Lander const& who,
     bool paused, AirOk&& airOk)
 {
     if (!town.empty)
         return Via::Normal;
-    if (FarPark::PickSpot(town.wide, nodes, zoneOk, 0, who) || TryWideExtra(town, nodes, zoneOk, who, paused))
+    if (FarPark::PickSpot(town.wide, nodes, placeOk, 0, who) || TryWideExtra(town, nodes, placeOk, who, paused))
         return Via::Wide;
-    if (TryNearer(town, nodes, zoneOk, who, paused))
+    if (TryNearer(town, nodes, placeOk, who, paused))
         return Via::Nearer;
     return airOk() ? Via::Air : Via::None;
 }

@@ -263,7 +263,7 @@ bool FindErrandDestination(Player* bot, PlayerbotAI* ai, DowntimeErrand errand, 
                 continue;
             if (pos->GetMapId() != bot->GetMapId())
                 continue;
-            if (pos->IsEnemyHomeZoneFor(bot->GetTeam()))
+            if (pos->IsEnemyHomeZoneFor(bot->GetTeam()) && !info.IsInOpenTownOf(pos->GetArea()))
                 continue;
             if (sPlayerbotAIConfig.avoidHostileTowns &&
                 pos->IsGuardedHostileTownFor(bot, 60.0f, false))

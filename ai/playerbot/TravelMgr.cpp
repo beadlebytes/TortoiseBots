@@ -25,6 +25,7 @@
 #include "playerbot/RandomBotFacade.h"
 #include "runtime/GuildOrderGiveUpPolicy.h"
 #include "runtime/NearStay.h"
+#include "runtime/OpenTowns.h"
 #include "runtime/OpenGroupQuery.h"
 #include "runtime/ThinkPool.h"
 #include "playerbot/TravelAreaLevelFreeze.h"
@@ -38,6 +39,12 @@ using namespace MaNGOS;
 // Penqle's Singleton<> requires an explicit instantiation in a .cpp file.
 INSTANTIATE_SINGLETON_1(ai::TravelMgr);
 
+bool PlayerTravelInfo::IsInOpenTownOf(AreaTableEntry const* area) const
+{
+    return openTown && area &&
+        TortoiseBots::OpenTowns::Store::Instance().Of(area->Id, area->ZoneId ? area->ZoneId : area->Id) == openTown;
+}
+
 PlayerTravelInfo::PlayerTravelInfo(Player* player)
 {
     PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(player);
@@ -48,6 +55,7 @@ PlayerTravelInfo::PlayerTravelInfo(Player* player)
 
     team = player->GetTeam();
     level = player->GetLevel();
+    openTown = TortoiseBots::OpenTowns::Store::Instance().Of(player->GetCachedAreaId(), player->GetCachedZoneId());
     identitySeed = player->GetGUIDLow();
     if (Group* group = player->GetGroup())
         identitySeed = group->GetLeaderGuid().GetCounter();
@@ -746,7 +754,8 @@ bool ExploreTravelDestination::IsPossible(const PlayerTravelInfo& info) const
             if (AreaEntry const* zone = AreaEntry::GetById(area->ZoneId))
                 areaTeam = zone->Team;
         Team const botTeam = info.GetTeam();
-        if ((areaTeam == AREATEAM_ALLY && botTeam == HORDE) || (areaTeam == AREATEAM_HORDE && botTeam == ALLIANCE))
+        if (((areaTeam == AREATEAM_ALLY && botTeam == HORDE) || (areaTeam == AREATEAM_HORDE && botTeam == ALLIANCE)) &&
+            !info.IsInOpenTownOf(area))
             return false;
     }
 

@@ -256,7 +256,7 @@ struct Counts
 struct Ask
 {
     float x = 0, y = 0;                                 // the player
-    std::function<bool(uint32_t)> zoneOk;               // zone id
+    std::function<bool(FarPark::Node const&)> placeOk;  // the zone and level rules
     std::function<bool(uint32_t)> taken;                // node index: used or taken, as SightRefused::stacked
     std::function<uint32_t(uint32_t)> roll;             // 0 to n - 1
     FarPark::Lander who;
@@ -277,7 +277,7 @@ inline FarPark::Spot const* PickEven(std::vector<FarPark::Spot> const& spots, st
     {
         FarPark::Node const& n = nodes[s.node];
         if (Director::Dist2D(n.x, n.y, ask.x, ask.y) > conf.pickYd || !conf.Allows(static_cast<Kind>(n.extra)) ||
-            !ask.zoneOk(n.zone) ||
+            !ask.placeOk(n) ||
             FarPark::Dangerous(ask.who.horde ? n.mobLevelH : n.mobLevelA, ask.who.level, ask.who.dangerLevels))
             continue;
         State const state = ask.record ? ask.record->StateOf(s.node) : State::Open;

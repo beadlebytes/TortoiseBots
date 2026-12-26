@@ -258,8 +258,9 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # player in a neutral town or in contested land is Alliance. Each bot gets a toss of its own, so there are runs of one side,
 # and the odds show over hours. If the side tossed has none that can come, the other one is taken. In a town with a side
 # (A or H in LivingNearTowns) only that side comes, around it that side first. Capitals and one side's home zones stay as they
-# are. Does nothing while LivingNearTowns is empty. Use it with LivingNearGuardYd on (60): only that keeps the other side's
-# bots away from the guards around a town with a side. Read again about every 10 s. Log: "run switch", and "nearA=", "nearH="
+# are, except in a town without a side that lies in one (Ratchet, listed by its area): there both sides come, land within
+# LivingHiddenYd of the player and use the town while they stand in it. Does nothing while LivingNearTowns is empty. Use it
+# with LivingNearGuardYd on (60): only that keeps the other side's bots away from the guards around a town with a side. Read again about every 10 s. Log: "run switch", and "nearA=", "nearH="
 # and "toss=" on the director's minute line.
 # AiPlayerbot.LivingNearNeutralSplit = 0
 # AiPlayerbot.LivingNearRadiusYd = 200

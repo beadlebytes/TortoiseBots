@@ -95,6 +95,10 @@ namespace ai
 		void SetOrderMode(uint32 itemId, uint32 zoneId) { orderItemId = itemId; orderZoneId = zoneId; }
 		void ClearOrderMode() { orderItemId = 0; orderZoneId = 0; }
 
+		// Does the bot itself stand in the neutral town this area belongs to, one where both sides come (runtime/OpenTowns.h)?
+		// Then the other side's home land around it does not close the town's own goals.
+		bool IsInOpenTownOf(AreaTableEntry const* area) const;
+
 		bool GetBoolValue(const std::string& valueName) const {return boolValues.at(valueName);};
 		bool GetBoolValue2(const std::string& valueName, const std::string& qualifier) const { return boolValues.at(valueName + "::" + qualifier); };
 		uint8 GetUint8Value(const std::string& valueName) const { return uint8Values.at(valueName);};
@@ -108,6 +112,7 @@ namespace ai
 		uint32 identitySeed = 0;
 		uint32 orderItemId = 0;
 		uint32 orderZoneId = 0;
+		uint32 openTown = 0;
 		bool orderMailbox = false;
 		uint16 currentSkill[MAX_SKILL_TYPE] = {0};
 		uint16 skillMax[MAX_SKILL_TYPE] = { 0 };

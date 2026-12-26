@@ -1,6 +1,7 @@
 // More bots near a player in a listed town (runtime/TownCrowd.h): the list, the hold, the anchors and who is served first.
 // Standalone: cl /std:c++17 /EHsc /I. tools\test_town_crowd.cpp
 #include "runtime/FarParkPolicy.h"
+#include "runtime/OpenTowns.h"
 #include "runtime/TownCrowd.h"
 
 #include <cstdio>
@@ -143,7 +144,7 @@ int main()
     CHECKT(!D::ServedFirst(Short(1, 100, 120), Short(2, 30, 36)) && !D::ServedFirst(Short(2, 30, 36), Short(1, 100, 120)));
     // Short 100 of 120 and 30 of 36, 30 moves a pass: both are served within two passes, walking and parked.
     {
-        auto const fits = [](uint32_t, uint32_t, bool) { return true; };
+        auto const fits = [](D::NearPlayer const&, uint32_t, bool) { return true; };
         auto const spot = [](size_t, F::Donor const&) { return 1; };
         std::vector<F::Donor> donors(200);
         std::vector<D::NearBot> walkers(200);
@@ -188,6 +189,77 @@ int main()
         CHECKT(wish(0, 35, 33, false).rule == Rule::None);
         CHECKT(T::WishFor(50, false, {}, false).rule == Rule::None); // no list
         CHECKT(wish(100, 35, 33, false).alliancePct == 100);
+    }
+
+    // Ratchet (area 392) in the Barrens (zone 17), the Horde's home land: both sides come to a player in the town, and only there.
+    {
+        namespace O = TortoiseBots::OpenTowns;
+        O::Store store;
+        CHECKT(!store.Any() && !store.Of(392, 17));
+        auto const list = [&store](std::string const& text, uint32_t split) { store.Set(T::OpenIds(Read(text), split)); };
+        auto const at = [&store](uint32_t area, uint32_t zone)
+        {
+            D::NearPlayer p;
+            p.zone = zone;
+            p.openTown = store.Of(area, zone);
+            return p;
+        };
+        // As DirectorNearFitCheck, DirectorOwnLand and FlashSpotZoneOk put it, for an Alliance bot. 17 and 14 are the Horde's.
+        auto const home = [](uint32_t zone) { return zone == 17 || zone == 14; };
+        auto const comes = [&](D::NearPlayer const& p) { return !F::HomeRefuses(home(p.zone), false, p.openTown != 0); };
+        auto const wish = [&](D::NearPlayer const& p, char const* text)
+        {
+            T::Hold none;
+            T::List const towns = Read(text);
+            return T::WishFor(50, true, T::TownFor(towns, {p.openTown ? 392u : 380u, p.zone, 1}, none, 0), !comes(p)).rule;
+        };
+        auto const lands = [&](D::NearPlayer const& p, uint32_t zone, float yd)
+        {
+            return F::SpotZoneOk(true, false, F::HomeRefuses(home(zone), false, F::OpenSpot(p, zone, yd, 0, 300)), true, false);
+        };
+        list(kList, 50); // it has "Barrens:17:2" too: a whole zone opens nothing
+        D::NearPlayer const ratchet = at(392, 17), crossroads = at(380, 17), wild = at(17, 17);
+        CHECKT(ratchet.openTown == 392 && !crossroads.openTown && !wild.openTown);
+        CHECKT(comes(ratchet) && !comes(crossroads) && !comes(wild));
+        CHECKT(wish(ratchet, "Ratchet:392:1") == D::SideWish::Rule::Split && wish(crossroads, kList) == D::SideWish::Rule::None);
+        CHECKT(lands(ratchet, 17, 20) && lands(ratchet, 17, 300) && !lands(ratchet, 17, 301) && !lands(ratchet, 14, 20));
+        CHECKT(!lands(crossroads, 17, 20));
+        CHECKT(lands(ratchet, 331, 900) && lands(crossroads, 331, 900)); // contested land, as before
+        // Goals: the bot's own town and the goal's have to be the same one.
+        CHECKT(store.Of(392, 17) == store.Of(392, 17) && store.Of(35, 33) == 35 && store.Of(35, 33) != store.Of(392, 17));
+        CHECKT(!store.Of(415, 331)); // it stands in Ashenvale
+        // Not listed, with a side, or without a split: as before.
+        list("Booty Bay:35:3", 50);
+        CHECKT(!comes(at(392, 17)) && !lands(at(392, 17), 17, 20));
+        list("Ratchet:392:1:H", 50);
+        CHECKT(!store.Any() && !comes(at(392, 17)));
+        list(kList, 0);
+        CHECKT(!store.Any() && !comes(at(392, 17)) && !lands(at(392, 17), 17, 20));
+        list("Camps:392+500:1", 50);
+        CHECKT(store.Of(500, 17) == 392); // one town, several areas
+        // A capital stays closed, whatever is listed in it.
+        CHECKT(F::HomeRefuses(true, true, true) && !F::HomeRefuses(true, false, true) && F::HomeRefuses(true, false, false) &&
+            !F::HomeRefuses(false, true, false));
+
+        // How they leave.
+        using W = O::Way;
+        O::Leaver const start{"Bot", false, 1, 0, 0, 1000, 0, 0, 1000};
+        auto const look = [&start](O::Seen seen, uint32_t ms) { O::Leaver l = start; return O::Look(l, seen, ms); };
+        CHECKT(look({true, false, true, false, false, 1, 100, 0}, 11000) == W::Here);
+        CHECKT(look({true, false, true, true, false, 1, 100, 0}, 11000) == W::Flight);
+        CHECKT(look({true, false, true, false, true, 1, 100, 0}, 11000) == W::Boat);
+        CHECKT(look({true, false, false, false, false, 1, 100, 0}, 11000) == W::Dead);
+        CHECKT(look({true, true, true, false, false, 1, 100, 0}, 11000) == W::Parked && look({false, true}, 11000) == W::Parked);
+        CHECKT(look({}, 11000) == W::Gone);
+        CHECKT(look({true, false, true, false, false, 0, 100, 0}, 11000) == W::Jump); // another map
+        CHECKT(look({true, false, true, false, false, 1, 900, 0}, 11000) == W::Jump); // 900 yd in 10 s
+        CHECKT(look({true, false, true, false, false, 1, 100, 0}, 1000 + O::kWatchMs + 1) == W::Late);
+        O::Leaver walker = start; // 100 yd every 10 s: past 500 yd it has left on foot
+        W way = W::Here;
+        uint32_t steps = 0;
+        while (way == W::Here && ++steps < 100)
+            way = O::Look(walker, {true, false, true, false, false, 1, 100.0f * steps, 0}, 1000 + 10000 * steps);
+        CHECKT(way == W::Foot && steps == 6 && std::string(O::WayName(way)) == "foot" && std::string(O::WayName(W::Late)) == "late");
     }
 
     // The log.

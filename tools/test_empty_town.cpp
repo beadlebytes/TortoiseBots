@@ -52,7 +52,7 @@ bool Same(std::vector<F::Spot> const& a, std::vector<F::Spot> const& b)
         { return s.node == t.node && s.goal == t.goal && s.routeYd == t.routeYd && s.viewerYd == t.viewerYd; });
 }
 
-bool ZoneOne(uint32_t zone) { return zone == 1; }
+bool ZoneOne(F::Node const& n) { return n.zone == 1; }
 
 E::Via Ask(E::Town const& town, Place const& place, bool paused = false, bool air = false, int* airAsked = nullptr,
     F::Lander const& who = {})
@@ -160,7 +160,7 @@ int main()
         low.horde = true;
         CHECKR(Ask(town, p, false, false, nullptr, low) == E::Via::Nearer);
         CHECKR(E::TryNearer(town, p.nodes, ZoneOne, low, false) && !E::TryNearer(town, p.nodes, ZoneOne, low, true));
-        CHECKR(!E::TryNearer(town, p.nodes, [](uint32_t) { return false; }, low, false));
+        CHECKR(!E::TryNearer(town, p.nodes, [](F::Node const&) { return false; }, low, false));
     }
 
     // Both: the wide one first.
@@ -281,7 +281,7 @@ int main()
         std::vector<F::Donor> donors(3);
         for (uint32_t i = 0; i < 3; ++i)
             donors[i].guid = i + 1;
-        auto const fits = [](uint32_t, uint32_t, bool) { return true; };
+        auto const fits = [](TortoiseBots::Director::NearPlayer const&, uint32_t, bool) { return true; };
         F::WakePlan const plan = F::PlanWakes({player}, donors, fits,
             [](size_t, F::Donor const& d) { return d.guid == 1 ? 0 : d.guid == 2 ? -2 : 1; }, 5);
         CHECKR(plan.noSpot == 1 && plan.noGoal == 0 && plan.moves.size() == 1 && plan.moves[0].guid == 3);

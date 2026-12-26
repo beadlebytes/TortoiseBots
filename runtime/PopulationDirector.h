@@ -301,6 +301,7 @@ struct NearPlayer
     float z = 0;
     uint32_t ofMin = 0; // the minimum it is short of, to serve by the share missing (LivingNearTowns); 0: by the number
     SideWish wish;
+    uint32_t openTown = 0; // he stands in this neutral town: the home land rule does not count there (OpenTowns.h)
 };
 
 // Who is served first: the larger number missing, or with a town list the larger share of its minimum. (A crowd of 120
@@ -603,8 +604,8 @@ inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& t
 // bot of the wanted side could come: FarPark::PlanWakes asks those first.
 // walkersLeft (one per player: Alliance, Horde): the bots that fit him and were not asked.
 inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, std::vector<NearBot> const& free,
-    float radiusYd, std::function<bool(uint32_t, uint32_t, bool)> const& fits, uint32_t budget, float pullMaxYd = 1e9f,
-    std::vector<DonorTally>* tallies = nullptr, std::function<DonorCheck(uint32_t, uint32_t, bool)> const& why = {},
+    float radiusYd, std::function<bool(NearPlayer const&, uint32_t, bool)> const& fits, uint32_t budget, float pullMaxYd = 1e9f,
+    std::vector<DonorTally>* tallies = nullptr, std::function<DonorCheck(NearPlayer const&, uint32_t, bool)> const& why = {},
     std::function<bool(size_t, bool)> const& sideOk = {}, std::function<bool(size_t, NearBot const&)> const& wayOk = {},
     std::function<bool(size_t, bool)> const& otherOk = {}, std::vector<std::array<uint32_t, 2>>* walkersLeft = nullptr)
 {
@@ -656,10 +657,10 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
                 count(DonorBand);
                 continue;
             }
-            if (!fits(p.zone, b.level, b.horde))
+            if (!fits(p, b.level, b.horde))
             {
                 if (tally)
-                    refuse(why ? why(p.zone, b.level, b.horde) : DonorLevel, b.horde);
+                    refuse(why ? why(p, b.level, b.horde) : DonorLevel, b.horde);
                 continue;
             }
             if (sideOk && !sideOk(pi, b.horde))

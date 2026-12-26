@@ -118,11 +118,11 @@ int main()
 
     // The pick takes only spots whose zone fits, and spreads over them.
     nodes[1].zone = 40;
-    F::Spot const* pick = F::PickSpot(spots, nodes, [](uint32_t zone) { return zone == 12; }, 7);
+    F::Spot const* pick = F::PickSpot(spots, nodes, [](F::Node const& n) { return n.zone == 12; }, 7);
     CHECKF(pick && pick->node == 2);
-    auto any = [](uint32_t) { return true; };
+    auto any = [](F::Node const&) { return true; };
     CHECKF(F::PickSpot(spots, nodes, any, 0)->node == 1 && F::PickSpot(spots, nodes, any, 1)->node == 2);
-    CHECKF(!F::PickSpot(spots, nodes, [](uint32_t) { return false; }, 0));
+    CHECKF(!F::PickSpot(spots, nodes, [](F::Node const&) { return false; }, 0));
 
     // Height: a node on the mountain above is neither goal nor landing spot; at 0 all is as without it.
     CHECKF(F::HeightOk(560, 500, 60) && !F::HeightOk(561, 500, 60) && F::HeightOk(440, 500, 60) && !F::HeightOk(439, 500, 60));
@@ -215,7 +215,7 @@ int main()
         CHECKF(F::PickSpot(spots, nodes, any, 1, {5, false, 4}, &rec)->node == 2);
         nodes[2].mobLevelA = 9;
         CHECKF(!F::PickSpot(spots, nodes, any, 1, {5, false, 4}, &rec));
-        CHECKF(!F::PickSpot(spots, nodes, [](uint32_t) { return false; }, 1, {}, &rec));
+        CHECKF(!F::PickSpot(spots, nodes, [](F::Node const&) { return false; }, 1, {}, &rec));
         nodes[1].mobLevelA = nodes[2].mobLevelA = 0;
 
         // Old failures drop out of the last 10.
@@ -265,7 +265,7 @@ int main()
     CHECKF(players[0].shortBy == 5 && players[1].shortBy == 3);
 
     // Horde never fits; the longest parked go first; the plan stops at the shortage, and at the budget.
-    auto fits = [](uint32_t, uint32_t level, bool horde) { return !horde && level < 20; };
+    auto fits = [](D::NearPlayer const&, uint32_t level, bool horde) { return !horde && level < 20; };
     std::vector<F::Donor> donors = {{1, 10, false, 100}, {2, 10, true, 900}, {3, 10, false, 500}, {4, 60, false, 800},
         {5, 11, false, 300}};
     auto spotYes = [](size_t, F::Donor const&) { return 1; };
@@ -615,7 +615,7 @@ int main()
         {
             F::SightCheck sight(one, 300.0f, walled, unclipped, unused);
             F::Lander const horde{5, true, 4};
-            CHECKF(F::PickSpot(all, town, [](uint32_t) { return false; }, 0, horde, nullptr, &sight) == nullptr);
+            CHECKF(F::PickSpot(all, town, [](F::Node const&) { return false; }, 0, horde, nullptr, &sight) == nullptr);
             CHECKF(sight.Lines() == 0);
         }
     }
@@ -681,7 +681,7 @@ int main()
         town[0].closedH = town[1].closedH = town[5].closedH = true;
 
         // The plan's trap: Horde bots parked longest must not end the search for the Alliance ones behind them.
-        auto anyone = [](uint32_t, uint32_t, bool) { return true; };
+        auto anyone = [](D::NearPlayer const&, uint32_t, bool) { return true; };
         auto spotFor = [&](size_t, F::Donor const& d)
         {
             F::SideView const v = view(F::SideOf(d.horde));
@@ -700,7 +700,7 @@ int main()
         std::vector<F::Donor> queue; // 1-20 Horde, parked first; 21-40 Alliance
         for (uint32_t guid = 1; guid <= 40; ++guid)
             queue.push_back({guid, 40, guid <= 20, 1000 - guid});
-        auto const anyone = [](uint32_t, uint32_t, bool) { return true; };
+        auto const anyone = [](D::NearPlayer const&, uint32_t, bool) { return true; };
         using Sides = std::vector<bool>; // tosses: true is Horde
         bool const A = false, H = true;
         auto const toss = [](D::NearPlayer& p, Sides const& sides)
@@ -895,7 +895,7 @@ int main()
         }
         // Who does not fit is told once per player, for the count.
         uint32_t unfit = 0;
-        F::PlanWakes({player(7, 12, 99)}, queue, [](uint32_t, uint32_t, bool horde) { return !horde; }, spotYes, 99, {},
+        F::PlanWakes({player(7, 12, 99)}, queue, [](D::NearPlayer const&, uint32_t, bool horde) { return !horde; }, spotYes, 99, {},
             [&unfit](size_t, F::Donor const& d) { unfit += d.horde; });
         CHECKF(unfit == 20);
     }

@@ -232,6 +232,17 @@ inline Director::SideWish WishFor(uint32_t split, bool listOn, Answer const& ans
     return wish;
 }
 
+// The areas of the towns without a side, where the home land rule does not count (OpenTowns.h). None without a split.
+inline std::map<uint32_t, uint32_t> OpenIds(List const& list, uint32_t split)
+{
+    std::map<uint32_t, uint32_t> ids;
+    if (split)
+        for (auto const& [id, index] : list.byId)
+            if (list.towns[index].side == HubSide::Neutral)
+                ids[id] = list.towns[index].ids.front();
+    return ids;
+}
+
 // AiPlayerbot.LivingNearTownAnchors: which test anchors get their town's number too. Names of TestAnchorList with "," or a
 // space between them, or "all". Empty: none.
 struct Anchors

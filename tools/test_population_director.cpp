@@ -147,7 +147,7 @@ int main()
         "100-110 in no capital (bots near a player there; 12-15 elsewhere; not a capital's zone id, left out: 12)");
 
     // PlanNear: nearest first, by guid on ties; skips bots within the radius, on other maps, or that do not fit.
-    auto fitsAll = [](uint32_t, uint32_t level, bool) -> bool { return level != 99; };
+    auto fitsAll = [](D::NearPlayer const&, uint32_t level, bool) -> bool { return level != 99; };
     std::vector<D::NearPlayer> np = {{7, 0, 0, 0, 33, 2}};
     std::vector<D::NearBot> nb = {
         {101, 0, 900, 0, 40, false},   // 900 yd
@@ -194,8 +194,8 @@ int main()
             {6, 0, 2700, 0, 40, false},  // too far for 1; ok for 2
             {7, 1, 300, 0, 40, false},   // another map: the caller's count, not PlanNear's
         };
-        auto fitsTen = [](uint32_t, uint32_t level, bool) { return level >= 10; };
-        auto why = [](uint32_t, uint32_t, bool) { return D::DonorEnemy; };
+        auto fitsTen = [](D::NearPlayer const&, uint32_t level, bool) { return level >= 10; };
+        auto why = [](D::NearPlayer const&, uint32_t, bool) { return D::DonorEnemy; };
         std::vector<D::DonorTally> tally(tp.size());
         std::vector<D::NearMove> const plain = D::PlanNear(tp, tb, 200.0f, fitsTen, 10, 1500.0f);
         std::vector<D::NearMove> const counted = D::PlanNear(tp, tb, 200.0f, fitsTen, 10, 1500.0f, &tally, why);

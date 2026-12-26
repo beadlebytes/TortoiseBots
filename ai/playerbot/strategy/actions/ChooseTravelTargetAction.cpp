@@ -2718,7 +2718,7 @@ ai::TravelPickOutcome ChooseTravelTargetAction::SetBestTargetSliced(Player* requ
                         continue;
                     }
 
-                    if (position->IsEnemyHomeZoneFor(bot->GetTeam()))
+                    if (position->IsEnemyHomeZoneFor(bot->GetTeam()) && !travelInfo.IsInOpenTownOf(position->GetArea()))
                     {
                         ai->TellDebug(requester, "Skipping " + destination->GetTitle() + " - enemy home zone", "debug travel");
                         ++rejects["enemyzone"];

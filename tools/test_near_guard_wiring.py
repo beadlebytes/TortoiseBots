@@ -49,7 +49,7 @@ class NearGuardWiringTest(unittest.TestCase):
                       re.sub(r"\s+", " ", CODE).replace("{ return", "return"))
 
     def test_walking_bots_ask_too(self):
-        self.assertIn("farLod ? DirectorNearFitCheck : DirectorFitCheck, sideOk, wayOk, otherOk, &walkersLeft);", CODE)
+        self.assertIn("fitCheck, sideOk, wayOk, otherOk, &walkersLeft);", CODE)
         self.assertRegex(CODE, r"d\.guardYd > 0\.0f \? clearGoals\[\{move\.playerIndex, move\.guid\}\] :\s+"
                          r"goals\.pick\[move\.horde \? 1 : 0\]")
 

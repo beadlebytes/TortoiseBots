@@ -108,16 +108,16 @@ int main()
     CHECKR(old.size() == 1 && old[0].node == 1);
     std::vector<F::Spot> const all = F::HiddenSpots(town, goals, viewers, 0, 0, 0, 100, 0, 0, true);
     CHECKR(all.size() == 4);
-    auto const anyZone = [](uint32_t) { return true; };
+    auto const anyPlace = [](F::Node const&) { return true; };
     for (uint32_t roll = 0; roll < 20; ++roll)
-        if (F::Spot const* const s = F::PickSpot(all, town, anyZone, roll); !s || s->node != 1)
+        if (F::Spot const* const s = F::PickSpot(all, town, anyPlace, roll); !s || s->node != 1)
             CHECKR(!"the rule without the switch took an extra point");
 
     // The even pick: the same chance for every spot that fits.
     std::set<uint32_t> taken;
     uint32_t seed = 1;
     S::Ask ask;
-    ask.zoneOk = anyZone;
+    ask.placeOk = anyPlace;
     ask.taken = [&taken](uint32_t node) { return taken.count(node) != 0; };
     ask.roll = [&seed](uint32_t n) { return (seed = seed * 1103515245u + 12345u) / 65536u % n; };
     S::Counts counts;
@@ -159,9 +159,9 @@ int main()
     S::Conf tight = conf;
     tight.pickYd = 199;
     CHECKR(pick(tight) == -1 && counts.fallback == 1);
-    ask.zoneOk = [](uint32_t) { return false; };
+    ask.placeOk = [](F::Node const&) { return false; };
     CHECKR(pick(conf) == -1);
-    ask.zoneOk = anyZone;
+    ask.placeOk = anyPlace;
     for (uint32_t i = 1; i < 4; ++i)
         town[i].mobLevelA = 40;
     ask.who = {10, false, 5};
@@ -225,16 +225,16 @@ int main()
                         closed.Note(node, End::Died, 0, 1);
                 E::Town const t = E::Look(townNodes, {0}, {F::Viewer{0, 0, 0}}, 0, 0, 0, 0, 200, 60, 60,
                     E::ReadConf(1, 80, 900, 1500, 45), 300 * 1000, true, &closed);
-                E::Via const via = E::ViaFor(t, townNodes, anyZone, {}, false, []() { return false; });
+                E::Via const via = E::ViaFor(t, townNodes, anyPlace, {}, false, []() { return false; });
                 S::Ask wake;
-                wake.zoneOk = anyZone;
+                wake.placeOk = anyPlace;
                 wake.taken = [](uint32_t) { return false; };
                 wake.roll = [](uint32_t) { return 0u; };
                 wake.record = &closed;
                 auto const from = [&](std::vector<F::Spot> const& list) // as WakeFarParkedNear does
                 {
                     F::Spot const* const s = S::PickEven(list, townNodes, conf, wake, tally);
-                    return s ? s : F::PickSpot(list, townNodes, anyZone, 0, {}, &closed);
+                    return s ? s : F::PickSpot(list, townNodes, anyPlace, 0, {}, &closed);
                 };
                 F::Spot const* const spot = via == E::Via::Normal ? from(t.normal) : via == E::Via::Wide ? from(t.wide) :
                     via == E::Via::Nearer ? from(t.nearer) : nullptr;

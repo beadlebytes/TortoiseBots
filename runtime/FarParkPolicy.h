@@ -84,6 +84,19 @@ inline bool SpotZoneOk(bool known, bool closed, bool enemyHome, bool levelFits, 
     return known && !closed && !enemyHome && (levelFits || targetCapital);
 }
 
+// Does the other side's home land refuse a bot here? Not at a player in a neutral town (Director::NearPlayer::openTown), nor
+// at the landing spots round him. A capital stays closed whatever the list says of its districts.
+inline bool HomeRefuses(bool enemyHome, bool capital, bool open)
+{
+    return enemyHome && (capital || !open);
+}
+
+// ... and which spots are round him: in his zone, no farther than withinYd (LivingHiddenYd).
+inline bool OpenSpot(Director::NearPlayer const& p, uint32_t zone, float x, float y, float withinYd)
+{
+    return p.openTown && zone == p.zone && Director::Dist2D(x, y, p.x, p.y) <= withinYd;
+}
+
 enum class PaperKind : uint8_t
 {
     None,
@@ -585,7 +598,7 @@ inline std::string SightText(SightCheck const* sight, Spot const* spot, std::vec
 // only if there is no slow one either: the record alone never leaves a player without bots. With a sight check (spots then
 // also holds some nearer than LivingHiddenYd), those need its yes too; it is asked last, and only about spots that matter.
 inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
-    std::function<bool(uint32_t)> const& zoneOk, uint32_t roll, Lander const& who = {}, SpotRecord const* record = nullptr,
+    std::function<bool(Node const&)> const& placeOk, uint32_t roll, Lander const& who = {}, SpotRecord const* record = nullptr,
     SightCheck* sight = nullptr)
 {
     auto const unseen = [&](Spot const& s) { return !sight || !sight->Needed(s) || sight->Unseen(s.node, nodes[s.node]); };
@@ -593,7 +606,7 @@ inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> co
     Spot const* closed = nullptr;
     for (Spot const& s : spots)
     {
-        if (nodes[s.node].extra || !zoneOk(nodes[s.node].zone) || // extra points: ArrivalSpots::PickEven's
+        if (nodes[s.node].extra || !placeOk(nodes[s.node]) || // extra points: ArrivalSpots::PickEven's
             Dangerous(who.horde ? nodes[s.node].mobLevelH : nodes[s.node].mobLevelA, who.level, who.dangerLevels))
             continue;
         SpotRecord::State const state = record ? record->StateOf(s.node) : SpotRecord::State::Open;
@@ -712,7 +725,7 @@ struct WakeRoom
 // pass, where that toss is the first, sends the walking one.
 // unfit (log only): a donor `fits` refused for that player.
 inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std::vector<Donor> donors,
-    std::function<bool(uint32_t zone, uint32_t level, bool horde)> const& fits,
+    std::function<bool(Director::NearPlayer const&, uint32_t level, bool horde)> const& fits,
     std::function<int(size_t playerIndex, Donor const&)> const& spotFor /* 1 yes, 0 no spot, -1 no goal for anyone: the player is
         done, -2 not this bot, already counted (no spot, or guards close every goal to its side): the next one is asked */, uint32_t budget, WakeRoom room = {},
     std::function<void(size_t playerIndex, Donor const&)> const& unfit = {},
@@ -744,7 +757,7 @@ inline WakePlan PlanWakes(std::vector<Director::NearPlayer> const& players, std:
                 Donor const& donor = donors[at];
                 if (used[at] || (!any && donor.horde != horde))
                     continue;
-                if (!fits(players[pi].zone, donor.level, donor.horde))
+                if (!fits(players[pi], donor.level, donor.horde))
                 {
                     if (unfit)
                         unfit(pi, donor);
