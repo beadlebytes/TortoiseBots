@@ -1,6 +1,7 @@
 
 #include "playerbot/playerbot.h"
 #include "playerbot/ServerFacade.h"
+#include "../../../runtime/OpenGroupQuery.h"
 #include "../../../runtime/PlayerbotAIStorage.h"
 #include "WorldPvpSeekChecks.h"
 #include "EnemyPlayerValue.h"
@@ -137,6 +138,9 @@ bool WorldPvpSeekChecks::IsSeekTarget(PlayerbotAI* ai, Player* bot, Player* targ
         return false;
 
     uint32 const nowMs = WorldTimer::getMSTime();
+    // In an open-world group or at an event it only fights back: it stays with the others.
+    if (TortoiseBots::InOpenGroup(bot->GetGUIDLow()) && !FightsBot(ai, bot, target, nowMs))
+        return false;
     uint32 const targetLow = target->GetGUIDLow();
     if (ai->worldPvpIgnoreGuidLow_ == targetLow &&
         TortoiseBots::WorldPvpIgnoreFresh(ai->worldPvpIgnoreStartMs_, nowMs))

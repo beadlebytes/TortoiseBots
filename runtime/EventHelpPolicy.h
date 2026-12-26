@@ -46,6 +46,7 @@ struct Settings
     uint32_t max = 10;
     uint32_t landMinYards = 100;
     uint32_t landMaxYards = 300;
+    uint32_t fightYards = 60;
 };
 
 // get(name): the setting's text, empty when it is not set.
@@ -58,13 +59,15 @@ Settings ReadSettings(Get const& get)
     s.landMinYards = TownDuel::ReadNumber(get("AiPlayerbot.EventHelperLandMinYards"), s.landMinYards, 0, 1000);
     s.landMaxYards = TownDuel::ReadNumber(get("AiPlayerbot.EventHelperLandMaxYards"), s.landMaxYards, 50, 2000);
     s.landMaxYards = std::max(s.landMaxYards, s.landMinYards);
+    s.fightYards = TownDuel::ReadNumber(get("AiPlayerbot.EventHelperFightYards"), s.fightYards, 10, 300);
     return s;
 }
 
 inline std::string SettingsText(Settings const& s)
 {
     return "AiPlayerbot.EventHelpers: " + std::to_string(s.on ? 1 : 0) + " (max=" + std::to_string(s.max) + " landMinYards=" +
-        std::to_string(s.landMinYards) + " landMaxYards=" + std::to_string(s.landMaxYards) + ")";
+        std::to_string(s.landMinYards) + " landMaxYards=" + std::to_string(s.landMaxYards) + " fightYards=" +
+        std::to_string(s.fightYards) + ")";
 }
 
 struct Point
@@ -279,6 +282,7 @@ struct HelperFacts
 {
     bool parked = false; // still waits on paper
     bool found = false;  // in the world, with its AI
+    bool between = false; // two maps: not found, but it comes back
     uint32_t goneMs = 0; // not found for so long
     bool ours = false;   // parked: still parked. Awake: still holds our claim, and nobody else has one
     uint32_t landMs = 0; // parked: looked for a place to land for so long
@@ -290,7 +294,7 @@ inline Lost LostOf(HelperFacts const& f)
     if (f.parked)
         return !f.ours ? Lost::Taken : f.landMs >= kNoLandMs ? Lost::NoLanding : Lost::None;
     if (!f.found)
-        return f.goneMs >= OpenGroup::kGoneMs ? Lost::Offline : Lost::None; // between two maps
+        return f.goneMs >= (f.between ? OpenGroup::kBetweenMs : OpenGroup::kGoneMs) ? Lost::Offline : Lost::None;
     if (!f.ours)
         return Lost::Taken;
     return f.gaveUp ? Lost::Dead : f.farMs >= kFarMs ? Lost::Strayed : Lost::None;
@@ -333,8 +337,14 @@ inline Step StepOf(StepFacts const& f)
     return f.rested ? Step::Hold : Step::None;
 }
 
+// Is an enemy of the event where the helpers are? Near the gather point, or in a fight with one of them. "A player is near"
+// is measured from the boss, and that one may start its walk a long way off.
+inline bool IsHere(float yardsToGather, bool fightsHelper, Settings const& s)
+{
+    return fightsHelper || yardsToGather <= static_cast<float>(s.fightYards);
+}
 // May the helpers begin? They never start without a player: he is to win it with them.
-inline bool MayFight(Request const& r) { return r.running && r.playerNear && !r.enemies.empty(); }
+inline bool MayFight(Request const& r, bool enemyHere) { return r.running && r.playerNear && enemyHere; }
 
 // Once begun they do not hold back; when it is over (the boss went home) they wait for a player again.
 inline bool IsFighting(bool before, bool mayFight, bool inCombat) { return mayFight || (before && inCombat); }
@@ -345,15 +355,16 @@ struct Enemy
     bool alive = false;    // and found
     bool onHealer = false; // attacks the party's healer
     bool inCombat = false;
+    bool here = true;      // IsHere
 };
-// Whom a helper attacks, or -1. enemies: as the event names them, the boss first. The boss first, but the damage dealers take
+// Whom a helper attacks, or -1: nobody who is not here. enemies: as the event names them, the boss first. The boss first, but the damage dealers take
 // what attacks the healer; the tank keeps the boss.
 inline int TargetOf(std::vector<Enemy> const& enemies, Role role)
 {
     int first = -1;
     for (size_t i = 0; i < enemies.size(); ++i)
     {
-        if (!enemies[i].alive)
+        if (!enemies[i].alive || !enemies[i].here)
             continue;
         if (first < 0)
             first = static_cast<int>(i);

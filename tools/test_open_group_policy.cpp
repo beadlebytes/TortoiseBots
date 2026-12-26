@@ -7,6 +7,7 @@
 
 #include "../runtime/OpenGroupPolicy.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <map>
 
@@ -31,7 +32,8 @@ static void Numbers()
     CHECK(none.mode == Mode::Off && none.maxNear == 2 && none.nearPct == 33 && none.maxBots == 24 && none.levels == 3);
     CHECK(none.partnerYards == 100 && none.targetYards == 500 && none.minutes == 20 && none.loseYards == 150);
     CHECK(none.loseSeconds == 60 && none.deadMinutes == 5 && none.stallMinutes == 5 && none.controlPct == 0);
-    CHECK(none.townYards == 150 && none.playerYards == 200);
+    CHECK(none.townYards == 150 && none.playerYards == 200 && none.searches == 10);
+    CHECK(Read({ { "AiPlayerbot.OpenGroupSearches", "0" } }).searches == 1 && Read({ { "AiPlayerbot.OpenGroupSearches", "999" } }).searches == 100);
     CHECK(none.area == Mode::Off && none.sizeMax == 3 && none.areaLevels == 2 && none.areaMinutes == 10 && !none.chatMinutes);
     CHECK(!none.On() && Read({ { "AiPlayerbot.OpenGroupQuest", "1" } }).On() && Read({ { "AiPlayerbot.OpenGroupArea", "1" } }).On() &&
         Read({ { "AiPlayerbot.OpenGroupChatMinutes", "10" } }).On());
@@ -217,6 +219,11 @@ static void Areas()
     std::vector<uint32_t> const quest = { ObjectiveKey(100, 0) };
     std::vector<Candidate> const both = { Grinder(1, Side::Horde, quest), Grinder(2, Side::Horde, quest) };
     CHECK(Matches(both, s).size() == 1 && area(both).empty());
+    // Unless no target of it is in reach; known for these two only.
+    auto const none = [](uint32_t a, uint32_t b) { return std::min(a, b) == 1 && std::max(a, b) == 2; };
+    CHECK(Matches(both, s, Reason::Area, none).size() == 1);
+    CHECK(Matches({ Grinder(1, Side::Horde, quest), Grinder(3, Side::Horde, quest) }, s, Reason::Area, none).empty());
+    CHECK(Matches({ Grinder(1, Side::Horde, quest), Grinder(2, Side::Alliance, quest) }, s, Reason::Area, none).empty());
     s.mode = Mode::Off;
     CHECK(area(both).size() == 1);
     s.mode = Mode::Form;
@@ -252,6 +259,13 @@ static void Thirds()
     auto const area = [&](std::vector<Candidate> const& all) { return ThirdOf(lead, all, s, Reason::Area); };
     CHECK(area({ Grinder(3, Side::Horde) }) == std::optional<size_t>(0) && !area({ Grinder(3, Side::Alliance) }));
     CHECK(!area({ Bot(3, Side::Horde) })); // it only passes by
+    // Their group is there already, so a shared quest does not keep the third one out.
+    lead = Grinder(1, Side::Horde, { ObjectiveKey(100, 0) });
+    CHECK(area({ Grinder(3, Side::Horde, { ObjectiveKey(100, 0) }) }) == std::optional<size_t>(0));
+    // One the caller refuses does not stand in the way of the next one.
+    std::vector<Candidate> const two = { Grinder(3, Side::Horde), Grinder(4, Side::Horde) };
+    CHECK(ThirdOf(lead, two, s, Reason::Area, [](Candidate const& x) { return x.guid != 3; }) == std::optional<size_t>(1));
+    CHECK(!ThirdOf(lead, two, s, Reason::Area, [](Candidate const&) { return false; }));
 
     // Three becomes two, two becomes none.
     CHECK(GoesOnWithout(3) && !GoesOnWithout(2) && !GoesOnWithout(1));

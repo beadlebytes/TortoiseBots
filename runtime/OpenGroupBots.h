@@ -35,6 +35,14 @@ inline ::Player* FindBot(uint32_t guid)
     return sObjectAccessor.FindPlayer(ObjectGuid(HIGHGUID_PLAYER, guid));
 }
 
+// Between two maps: FindBot does not find it, and neither does the core when it takes a member out of a party. So nothing is
+// taken back until it is there again.
+inline bool BetweenMaps(uint32_t guid)
+{
+    ::Player* const bot = sObjectAccessor.FindPlayerNotInWorld(ObjectGuid(HIGHGUID_PLAYER, guid));
+    return bot && !bot->IsInWorld() && bot->IsBeingTeleportedFar();
+}
+
 inline ::PlayerbotAI* AiOf(::Player* bot)
 {
     return bot ? PlayerbotAIStorage::Instance().GetAI(bot) : nullptr;
@@ -91,6 +99,17 @@ inline bool WithRealPlayer(::Player* bot)
         if (::Player* const member = it->getSource(); member && member->GetSession() && member->GetSession()->HasNetworkTransport())
             return true;
     return false;
+}
+
+// May one that is offline be taken out of the party this bot is in? The same rule as for one that is there (LeavesParty): not
+// when it is a player's or a commander's by now, whichever of the members was bound.
+inline bool MayTakeOut(uint32_t ownParty, ::Player* stays)
+{
+    ::Group* const group = stays->GetGroup();
+    bool theirs = WithRealPlayer(stays);
+    for (GroupReference* it = group ? group->GetFirstMember() : nullptr; it && !theirs; it = it->next())
+        theirs = it->getSource() && BotCommands::IsBotBound(it->getSource());
+    return group && LeavesParty(ownParty, group->GetId(), theirs);
 }
 
 } // namespace OpenGroup

@@ -682,6 +682,10 @@ called only for module-owned Headless participants (fill-owned bots in
 leader is a real player in the same offer); humans still accept
 through the native addon path.
 
+A queued party of both sides (only with the core's
+`AllowTwoSide.Interaction.Group = 1`) is filled with bots of its leader's side;
+everybody else with bots of their own.
+
 Candidates are filtered in memory by team, hardcore state, group/live state,
 role, and the authoritative Turtle client `LFT_Data.lua` `LFT_Instances`
 dungeon `code`/`minLevel`/`maxLevel` range (exact code and normalized display-name

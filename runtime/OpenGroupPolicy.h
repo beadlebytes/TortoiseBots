@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -23,6 +24,7 @@ constexpr uint32_t kMatchMs = 5000;        // between two looks for partners
 constexpr uint32_t kMaxAverageTickMs = 45; // no new pair above it: the server is busy
 constexpr uint32_t kLeaseMs = 60 * 1000;   // the claim, renewed every second
 constexpr uint32_t kGoneMs = 30 * 1000;    // between two maps or to the graveyard: not gone yet
+constexpr uint32_t kBetweenMs = 5 * 60 * 1000; // between two maps for so long: it does not come back, so it counts as offline
 constexpr uint32_t kRestMs = 3 * 60 * 1000; // after a pair or a chat line, before the bot is picked again
 constexpr uint32_t kNextPointMs = 90 * 1000; // no kill at a spawn point for so long: the next one
 constexpr uint32_t kMaxGoalSets = 5;       // the leader lost its goal so often without a kill in between: give up
@@ -52,6 +54,7 @@ struct Settings
     uint32_t deadMinutes = 5;
     uint32_t stallMinutes = 5;
     uint32_t townYards = 150;
+    uint32_t searches = 10;
     uint32_t controlPct = 0;
     uint32_t playerYards = 200; // AiPlayerbot.LivingNearRadiusYd
 
@@ -84,6 +87,7 @@ Settings ReadSettings(Get const& get)
     s.deadMinutes = number("AiPlayerbot.OpenGroupDeadMinutes", s.deadMinutes, 1, 60);
     s.stallMinutes = number("AiPlayerbot.OpenGroupStallMinutes", s.stallMinutes, 1, 60);
     s.townYards = number("AiPlayerbot.OpenGroupTownYards", s.townYards, 0, 1000);
+    s.searches = number("AiPlayerbot.OpenGroupSearches", s.searches, 1, 100);
     s.controlPct = number("AiPlayerbot.OpenGroupControlPct", s.controlPct, 0, 100);
     s.playerYards = number("AiPlayerbot.LivingNearRadiusYd", s.playerYards, 10, 2000);
     return s;
@@ -98,7 +102,7 @@ inline std::string SettingsText(Settings const& s)
         " targetYards=" + n(s.targetYards) + " minutes=" + n(s.minutes) + " loseYards=" + n(s.loseYards) + " loseSeconds=" +
         n(s.loseSeconds) + " deadMinutes=" + n(s.deadMinutes) + " stallMinutes=" + n(s.stallMinutes) + " townYards=" +
         n(s.townYards) + " controlPct=" + n(s.controlPct) + " playerYards=" + n(s.playerYards) + " sizeMax=" +
-        n(s.sizeMax) + ") area: " + n(static_cast<uint32_t>(s.area)) + " (levels=" + n(s.areaLevels) + " minutes=" +
+        n(s.sizeMax) + " searches=" + n(s.searches) + ") area: " + n(static_cast<uint32_t>(s.area)) + " (levels=" + n(s.areaLevels) + " minutes=" +
         n(s.areaMinutes) + ") chatMinutes: " + n(s.chatMinutes);
 }
 
@@ -228,16 +232,23 @@ inline std::vector<uint32_t> Shared(Candidate const& a, Candidate const& b)
     std::set_intersection(a.needs.begin(), a.needs.end(), b.needs.begin(), b.needs.end(), std::back_inserter(shared));
     return shared;
 }
-// May the two work the same area? Never two that share a quest while the quest groups are on: that group comes first, as soon
-// as both are free for it.
+// Did a search find no quest target in reach for these two (low guids)? Empty: nothing is known.
+using NoTarget = std::function<bool(uint32_t, uint32_t)>;
+// May the two work the same area?
 inline bool SameArea(Candidate const& leader, Candidate const& other, Settings const& s)
 {
-    return leader.area && leader.grinds && other.area && Beside(leader, other, s.areaLevels, s) &&
-        (s.mode == Mode::Off || Shared(leader, other).empty());
+    return leader.area && leader.grinds && other.area && Beside(leader, other, s.areaLevels, s);
+}
+// Two that share a quest while the quest groups are on wait for that group, as soon as both are free for it; unless their
+// quests have no target in reach.
+inline bool QuestFirst(Candidate const& a, Candidate const& b, Settings const& s, NoTarget const& noTarget)
+{
+    return s.mode != Mode::Off && !Shared(a, b).empty() && !(noTarget && noTarget(a.guid, b.guid));
 }
 // Every possible pair, the best first: two roles before two alike, then the nearest. The sides are parted before any two
 // bots are compared, so two of different sides are never even looked at together. For an area the one that grinds is a.
-inline std::vector<Match> Matches(std::vector<Candidate> const& all, Settings const& s, Reason reason = Reason::Quest)
+inline std::vector<Match> Matches(std::vector<Candidate> const& all, Settings const& s, Reason reason = Reason::Quest,
+    NoTarget const& noTarget = {})
 {
     std::vector<Match> found;
     for (Side const side : { Side::Alliance, Side::Horde })
@@ -258,7 +269,7 @@ inline std::vector<Match> Matches(std::vector<Candidate> const& all, Settings co
                 Candidate const& b = all[m.b];
                 if (reason == Reason::Area)
                 {
-                    if (!SameArea(a, b, s))
+                    if (!SameArea(a, b, s) || QuestFirst(a, b, s, noTarget))
                         continue;
                 }
                 else
@@ -286,9 +297,10 @@ inline std::vector<Match> Matches(std::vector<Candidate> const& all, Settings co
 }
 
 // The third one for a group, by the rule that made it, measured against its leader: a role the leader lacks first, then the
-// nearest. leader.needs: those of the group's quest only; for an area group all
-// of them, with leader.grinds and leader.area set.
-inline std::optional<size_t> ThirdOf(Candidate const& leader, std::vector<Candidate> const& all, Settings const& s, Reason reason)
+// nearest. leader.needs: those of the group's quest only. For an area group leader.grinds and leader.area are set, and a
+// shared quest does not matter: the leader is in a group already. may: what else the caller asks of it.
+inline std::optional<size_t> ThirdOf(Candidate const& leader, std::vector<Candidate> const& all, Settings const& s, Reason reason,
+    std::function<bool(Candidate const&)> const& may = {})
 {
     std::optional<size_t> best;
     float bestYards = 0.0f;
@@ -300,7 +312,7 @@ inline std::optional<size_t> ThirdOf(Candidate const& leader, std::vector<Candid
             continue;
         float const yards = TownDuel::Distance2d(leader.x, leader.y, c.x, c.y);
         bool const other = c.role != leader.role, bestOther = best && all[*best].role != leader.role;
-        if (best && (other != bestOther ? !other : yards >= bestYards))
+        if ((best && (other != bestOther ? !other : yards >= bestYards)) || (may && !may(c)))
             continue;
         best = i;
         bestYards = yards;

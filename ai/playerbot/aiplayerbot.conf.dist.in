@@ -3324,6 +3324,10 @@ AiPlayerbot.PassingBuffs = 1
 # picked, in yards
 #AiPlayerbot.OpenGroupTownYards = 150
 
+# How many quests at most are looked up for targets in one look around a player
+# (1-100); two bots that share more of them go on at the next look
+#AiPlayerbot.OpenGroupSearches = 10
+
 # For a test: this part of the matches is only watched, in percent
 #AiPlayerbot.OpenGroupControlPct = 0
 
@@ -3365,6 +3369,11 @@ AiPlayerbot.PassingBuffs = 1
 # meet, in yards: at least, and at most
 #AiPlayerbot.EventHelperLandMinYards = 100
 #AiPlayerbot.EventHelperLandMaxYards = 300
+
+# The helpers begin to fight when an enemy of the event is this near to the place
+# where they meet, or fights one of them, in yards (10-300). They don't run to a
+# boss that is still on its way.
+#AiPlayerbot.EventHelperFightYards = 60
 
 # Chance (0-1) that a bot in combat plays an attack emote
 #AiPlayerbot.AttackEmoteChance = 0.0

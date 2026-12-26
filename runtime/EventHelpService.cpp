@@ -122,7 +122,7 @@ Facts AwakeFacts(::Player* bot, ::PlayerbotAI* ai, Request const& r, float limit
     if (!f.inZone || f.yards > limitYards || f.grouped)
         return f;
     f.owned = !BotActivityLeaseManager::Instance().IsAvailableForBackground(guid) || OpenGroup::TakenByOthers(bot) ||
-        DowntimeService::IsDowntimeActive(ai);
+        bot->GetTradeData() || DowntimeService::IsDowntimeActive(ai);
     f.fighting = sServerFacade.IsInCombat(bot) || bot->m_duel;
     if (f.owned || f.fighting)
         return f;
@@ -276,7 +276,7 @@ void EventHelpService::Update(uint32_t diff)
             if (::Player* const bot = helper.claimed && helper.arrived ? OpenGroup::FindBot(helper.guid) : nullptr)
                 inCombat |= bot->IsInWorld() && sServerFacade.IsInCombat(bot);
         bool const fought = crew.fighting;
-        crew.fighting = IsFighting(crew.fighting, MayFight(crew.request), inCombat);
+        crew.fighting = IsFighting(crew.fighting, MayFight(crew.request, EnemyHere(crew)), inCombat);
         for (Helper& helper : crew.helpers)
         {
             if (!helper.claimed)
@@ -315,6 +315,7 @@ void EventHelpService::KeepHelpers(Crew& crew, uint32_t passedMs, uint32_t nowMs
         f.found = found;
         helper.goneMs = found ? 0 : helper.goneMs + passedMs;
         f.goneMs = helper.goneMs;
+        f.between = !found && OpenGroup::BetweenMaps(helper.guid);
         f.ours = helper.parked ?
             BotManager::Instance().IsFarParked(helper.guid) && leases.GetActivity(helper.guid) == BotActivity::Parked :
             leases.GetActivity(helper.guid) == BotActivity::OpenGroup && (!found || (!OpenGroup::TakenByOthers(bot) &&
@@ -396,7 +397,7 @@ void EventHelpService::LetGo(Crew const& crew, Helper& helper, char const* why, 
             ::Player* const stays = bot || !crew.groupId || other.guid == helper.guid ? nullptr : OpenGroup::FindBot(other.guid);
             ::Group* const group = stays ? stays->GetGroup() : nullptr;
             ObjectGuid const guid(HIGHGUID_PLAYER, helper.guid);
-            if (!group || group->GetId() != crew.groupId || !group->IsMember(guid))
+            if (!group || !group->IsMember(guid) || !OpenGroup::MayTakeOut(crew.groupId, stays))
                 continue;
             group->RemoveMember(guid, 0);
             break;
@@ -614,6 +615,32 @@ void EventHelpService::Gather(Crew& crew, int64_t now)
             crew.request.number, (change ? wanted : head)->GetName(), group->GetMembersCount());
 }
 
+bool EventHelpService::IsHere(Crew const& crew, ::Unit* enemy) const
+{
+    Point const& p = crew.request.gather;
+    bool fights = false;
+    for (Helper const& helper : crew.helpers)
+        if (::Player* const bot = helper.claimed ? OpenGroup::FindBot(helper.guid) : nullptr)
+            fights = fights || enemy->GetVictim() == bot || bot->GetVictim() == enemy;
+    return EventHelp::IsHere(static_cast<float>(enemy->GetDistance3dToCenter(p.x, p.y, p.z)), fights, m_settings);
+}
+
+bool EventHelpService::EnemyHere(Crew const& crew) const
+{
+    for (Helper const& helper : crew.helpers)
+    {
+        ::Player* const bot = helper.claimed && helper.arrived ? OpenGroup::FindBot(helper.guid) : nullptr;
+        ::Map* const map = bot && OpenGroup::Present(bot) && bot->GetMapId() == crew.request.map ? bot->FindMap() : nullptr;
+        if (!map)
+            continue;
+        for (uint64_t const guid : crew.request.enemies)
+            if (::Unit* const unit = map->GetUnit(ObjectGuid(guid)); unit && unit->IsInWorld() && unit->IsAlive() && IsHere(crew, unit))
+                return true;
+        return false; // they are all on the same map
+    }
+    return false;
+}
+
 std::vector<Enemy> EventHelpService::LookAtEnemies(Crew& crew, ::Map* map, ::Player const* healer) const
 {
     std::vector<Enemy> enemies;
@@ -626,6 +653,7 @@ std::vector<Enemy> EventHelpService::LookAtEnemies(Crew& crew, ::Map* map, ::Pla
         e.guid = guid;
         e.alive = unit && unit->IsInWorld() && unit->IsAlive();
         e.inCombat = e.alive && sServerFacade.IsInCombat(unit);
+        e.here = e.alive && IsHere(crew, unit);
         e.onHealer = e.alive && healer && unit->GetVictim() == healer;
         firstDead |= enemies.empty() && unit && !unit->IsAlive();
         dead += unit && !unit->IsAlive();
@@ -696,7 +724,7 @@ void EventHelpService::Fight(Crew& crew, uint32_t nowMs)
     }
 }
 
-// It is over: each one leaves as soon as it is out of its fight.
+// It is over: each one leaves as soon as it is out of its fight and on a map.
 bool EventHelpService::Finish(Crew& crew, uint32_t passedMs, uint32_t nowMs)
 {
     crew.endedMs += passedMs;
@@ -706,6 +734,12 @@ bool EventHelpService::Finish(Crew& crew, uint32_t passedMs, uint32_t nowMs)
         ::Player* const bot = helper.claimed ? OpenGroup::FindBot(helper.guid) : nullptr;
         if (StillFinishes(bot && bot->IsInWorld() && bot->IsAlive() && sServerFacade.IsInCombat(bot), crew.endedMs))
         {
+            ++i;
+            continue;
+        }
+        if (helper.claimed && crew.endedMs < OpenGroup::kBetweenMs && OpenGroup::BetweenMaps(helper.guid))
+        {
+            Claim(helper); // renews it; it is let go when it is back
             ++i;
             continue;
         }

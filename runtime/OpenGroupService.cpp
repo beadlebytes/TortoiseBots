@@ -63,7 +63,6 @@ using Crew = OpenGroupService::Crew;
 constexpr char const* kReason = "open-group";
 constexpr uint32_t kErrandMs = 5000;      // between two looks at bags and gear
 constexpr uint32_t kNoGoalMs = 60 * 1000; // before two bots without a target for both are looked at again
-constexpr uint32_t kMaxLookups = 10;      // target searches in one look for partners, over all players
 constexpr size_t kMaxPoints = 20;         // spawn points checked in one search
 
 // What the hook saw. Written from any map's thread, read by Update; never locked across a call out.
@@ -344,6 +343,9 @@ BotText BotTextOf(::Player* bot, uint32_t quest)
     return channel && channel->GetNumPlayers() ? channel : nullptr;
 }
 
+// Two bots, in either order.
+uint64_t CoupleOf(uint32_t a, uint32_t b) { return (static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b); }
+
 // Group loot again (or whatever it was) in a party that lives on without us, unless somebody has changed it since.
 void GiveLootBack(::Group* group, int method)
 {
@@ -418,7 +420,7 @@ Facts FactsOf(::Player* bot, ::PlayerbotAI* ai, uint32_t townYards)
     if (!f.present)
         return f;
     f.grouped = bot->GetGroup() || bot->GetGroupInvite();
-    f.owned = !BotActivityLeaseManager::Instance().IsAvailableForBackground(guid) || TakenByOthers(bot) ||
+    f.owned = !BotActivityLeaseManager::Instance().IsAvailableForBackground(guid) || TakenByOthers(bot) || bot->GetTradeData() ||
         DowntimeService::IsDowntimeActive(ai);
     if (f.grouped || f.owned)
         return f;
@@ -581,6 +583,9 @@ void OpenGroupService::OnPlayerInvite(::Player* player, WorldPacket const& packe
         });
     if (pair == m_pairs.end() || !InOurParty(bot, pair->groupId))
         return;
+    // Not while another one is between two maps (BetweenMaps): the core refuses this invite, the next one goes through.
+    if (std::any_of(pair->bot.begin(), pair->bot.end(), [](Bot const& b) { return BetweenMaps(b.guid); }))
+        return;
     ::Group* group = player->GetGroup();
     if (group && group->isBGGroup())
         group = player->GetOriginalGroup();
@@ -626,6 +631,8 @@ void OpenGroupService::Match(std::vector<Near> const& players, uint32_t nowMs)
     };
     forget(m_restSince, kRestMs);
     forget(m_noGoalSince, kNoGoalMs);
+    for (auto it = m_searched.begin(); it != m_searched.end();)
+        it = WorldTimer::getMSTimeDiff(it->second.ms, nowMs) >= kNoGoalMs ? m_searched.erase(it) : std::next(it);
     forget(m_chatSince, std::max<uint32_t>(1, m_settings.chatMinutes) * 60000);
     std::fill(std::begin(m_minute.skipped), std::end(m_minute.skipped), 0u);
     if (players.empty())
@@ -639,9 +646,8 @@ void OpenGroupService::Match(std::vector<Near> const& players, uint32_t nowMs)
     for (::Player* const bot : BotManager::Instance().GetAllBots())
         if (bot && bot->IsInWorld() && BotManager::Instance().IsRandomBot(bot->GetObjectGuid()))
             bots.push_back(bot);
-    uint32_t lookups = kMaxLookups;
     for (Near const& player : players)
-        MatchAt(player, bots, lookups, nowMs);
+        MatchAt(player, bots, nowMs);
 }
 
 uint32_t OpenGroupService::Paired() const
@@ -653,7 +659,7 @@ uint32_t OpenGroupService::Paired() const
 }
 
 // At most one new pair, or a third one for a pair, around this player.
-void OpenGroupService::MatchAt(Near const& player, std::vector<::Player*> const& bots, uint32_t& lookups, uint32_t nowMs)
+void OpenGroupService::MatchAt(Near const& player, std::vector<::Player*> const& bots, uint32_t nowMs)
 {
     Crowd crowd;
     std::vector<Candidate> all;
@@ -703,31 +709,37 @@ void OpenGroupService::MatchAt(Near const& player, std::vector<::Player*> const&
     crowd.pairs = static_cast<uint32_t>(pairsHere.size());
     if (!MayAddPair(crowd, Paired(), m_settings))
         ++m_minute.capped;
-    else if (MatchQuest(player, all, lookups, nowMs) || MatchArea(player, all, nowMs))
+    else if (MatchQuest(player, all, nowMs) || MatchArea(player, all, nowMs))
         return;
     MatchThird(player, all, crowd, nowMs);
 }
 
-bool OpenGroupService::MatchQuest(Near const& player, std::vector<Candidate> const& all, uint32_t& lookups, uint32_t nowMs)
+// At most OpenGroupSearches target searches; two that share more quests than are left go on at the next look.
+bool OpenGroupService::MatchQuest(Near const& player, std::vector<Candidate> const& all, uint32_t nowMs)
 {
     if (m_settings.mode == Mode::Off)
         return false;
+    uint32_t searches = m_settings.searches;
     for (OpenGroup::Match const& match : Matches(all, m_settings))
     {
-        uint32_t const a = all[match.a].guid, b = all[match.b].guid;
-        uint64_t const key = (static_cast<uint64_t>(std::min(a, b)) << 32) | std::max(a, b);
-        Crew two = { FindBot(a), FindBot(b) };
+        uint64_t const key = CoupleOf(all[match.a].guid, all[match.b].guid);
+        Crew two = { FindBot(all[match.a].guid), FindBot(all[match.b].guid) };
         if (m_noGoalSince.count(key) || !two[0] || !two[1])
             continue;
         std::optional<Goal> best;
-        uint32_t quest = 0, last = 0;
+        auto const before = m_searched.find(key);
+        uint32_t quest = 0, last = before != m_searched.end() ? before->second.quest : 0;
+        bool cut = false;
         for (uint32_t const objective : match.shared)
         {
-            if (QuestOf(objective) == last) // the search looks at all objectives of a quest
+            if (QuestOf(objective) <= last) // the search looks at all objectives of a quest
                 continue;
-            if (!lookups)
-                return true; // the rest at the next look, before any area group
-            --lookups;
+            if (!searches)
+            {
+                cut = true;
+                break;
+            }
+            --searches;
             last = QuestOf(objective);
             auto const goal = PickGoal<Goal>(two, last, player.x, player.y, {}, m_settings);
             if (goal && (!best || goal->yards < best->yards))
@@ -736,6 +748,13 @@ bool OpenGroupService::MatchQuest(Near const& player, std::vector<Candidate> con
                 quest = last;
             }
         }
+        if (!best && cut)
+        {
+            if (last)
+                m_searched[key] = { last, nowMs };
+            return false; // nobody else gets a search either; an area group does without
+        }
+        m_searched.erase(key);
         if (!best)
         {
             ++m_minute.noGoal;
@@ -750,12 +769,13 @@ bool OpenGroupService::MatchQuest(Near const& player, std::vector<Candidate> con
     return false;
 }
 
-// Only when no two share a quest they can go for. The one with the grinding trip leads and keeps it.
+// Only when no quest pair was made. Two that share a quest come here once no target for it was found in reach. The one with the grinding trip leads and keeps it.
 bool OpenGroupService::MatchArea(Near const& player, std::vector<Candidate> const& all, uint32_t nowMs)
 {
     if (m_settings.area == Mode::Off)
         return false;
-    for (OpenGroup::Match const& match : Matches(all, m_settings, Reason::Area))
+    auto const noTarget = [this](uint32_t a, uint32_t b) { return m_noGoalSince.count(CoupleOf(a, b)) != 0; };
+    for (OpenGroup::Match const& match : Matches(all, m_settings, Reason::Area, noTarget))
     {
         Crew const two = { FindBot(all[match.a].guid), FindBot(all[match.b].guid) };
         ai::TravelTarget* const trip = two[1] ? GrindTrip(AiOf(two[0])) : nullptr;
@@ -793,10 +813,14 @@ void OpenGroupService::MatchThird(Near const& player, std::vector<Candidate> con
         if (pair.reason == Reason::Quest)
             lead.needs.erase(std::remove_if(lead.needs.begin(), lead.needs.end(),
                 [&pair](uint32_t key) { return QuestOf(key) != pair.quest; }), lead.needs.end());
-        std::optional<size_t> const third = ThirdOf(lead, all, m_settings, pair.reason);
+        std::optional<size_t> const third = ThirdOf(lead, all, m_settings, pair.reason, [&](Candidate const& c)
+        {
+            ::Player* const bot = FindBot(c.guid);
+            return bot && YardsTo(bot, *pair.goal.point) <= static_cast<float>(m_settings.targetYards) &&
+                pair.goal.destination->IsPossible(ai::PlayerTravelInfo(bot));
+        });
         ::Player* const member = third ? FindBot(all[*third].guid) : nullptr;
-        if (!member || YardsTo(member, *pair.goal.point) > static_cast<float>(m_settings.targetYards) ||
-            !pair.goal.destination->IsPossible(ai::PlayerTravelInfo(member)))
+        if (!member)
             continue;
         // Asked again, right before the join.
         if (!SameSide(SideOf(leader), SideOf(member)))
@@ -1008,14 +1032,22 @@ void OpenGroupService::Lead(Pair& pair, Crew const& bots, std::vector<Near> cons
         WorldTimer::getMSTimeDiff(pair.killMs, nowMs) >= kNextPointMs;
     if (!needed || quiet)
     {
+        if (pair.pickMs && WorldTimer::getMSTimeDiff(pair.pickMs, nowMs) < kErrandMs)
+            return;
+        // One that is dead or lost has no say in the goal; its own clock ends its time in the group.
+        Crew there = { leader };
+        for (::Player* const bot : bots)
+            if (bot != leader && bot->IsAlive() && YardsTo(bot, leader->GetMapId(), leader->GetPositionX(),
+                    leader->GetPositionY()) <= static_cast<float>(m_settings.loseYards))
+                there.push_back(bot);
         float yards = 0.0f;
         Near const* const player = NearestOf(players, leader, yards);
         float const x = player ? player->x : leader->GetPositionX();
         float const y = player ? player->y : leader->GetPositionY();
         auto const pick = [&]
         {
-            return area ? PickAreaGoal<Goal>(bots, pair.goal.destination, x, y, pair.used, m_settings) :
-                PickGoal<Goal>(bots, pair.quest, x, y, pair.used, m_settings);
+            return area ? PickAreaGoal<Goal>(there, pair.goal.destination, x, y, pair.used, m_settings) :
+                PickGoal<Goal>(there, pair.quest, x, y, pair.used, m_settings);
         };
         auto goal = pick();
         if (!goal)
@@ -1023,7 +1055,8 @@ void OpenGroupService::Lead(Pair& pair, Crew const& bots, std::vector<Near> cons
             pair.used.clear(); // all tried once: from the start
             goal = pick();
         }
-        pair.noTarget = !goal;
+        pair.noTarget = !goal && there.size() == bots.size(); // else once more when they are all back
+        pair.pickMs = goal ? 0 : std::max<uint32_t>(1, nowMs);
         if (!goal)
             return;
         pair.goal = *goal;
@@ -1041,6 +1074,22 @@ void OpenGroupService::Lead(Pair& pair, Crew const& bots, std::vector<Near> cons
 bool OpenGroupService::Step(Pair& pair, std::vector<Near> const& players, uint32_t passedMs, uint32_t nowMs)
 {
     BotActivityLeaseManager& leases = BotActivityLeaseManager::Instance();
+    // Before everything else, the switch too: while one is between two maps, no end could take the party back (BetweenMaps).
+    bool between = false;
+    for (Bot& bot : pair.bot)
+        if (BetweenMaps(bot.guid))
+        {
+            bot.goneMs += passedMs;
+            between = between || bot.goneMs < kBetweenMs;
+        }
+    if (between)
+    {
+        if (pair.real)
+            for (Bot const& bot : pair.bot)
+                leases.TryAcquire(bot.guid, BotActivity::OpenGroup, kLeaseMs); // another's claim stays
+        pair.elitesOn.clear();
+        return true;
+    }
     EndFacts facts;
     facts.reason = pair.reason;
     facts.real = pair.real;
@@ -1262,7 +1311,7 @@ void OpenGroupService::Drop(Pair& pair, size_t which, End end, std::vector<Near>
     ::Player* const first = FindBot(pair.bot[0].guid);
     ::Player* const stays = first ? first : FindBot(pair.bot[1].guid);
     ::Group* const group = pair.real && stays && InOurParty(stays, pair.groupId) ? stays->GetGroup() : nullptr;
-    if (ObjectGuid const guid(HIGHGUID_PLAYER, bot.guid); group && !player && group->IsMember(guid))
+    if (ObjectGuid const guid(HIGHGUID_PLAYER, bot.guid); group && !player && group->IsMember(guid) && MayTakeOut(pair.groupId, stays))
         group->RemoveMember(guid, 0);
     bool newLeader = !which;
     if (group && pair.bot[1].guid == group->GetLeaderGuid().GetCounter())

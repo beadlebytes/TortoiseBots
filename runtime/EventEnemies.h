@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <mutex>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace TortoiseBots
@@ -33,7 +34,16 @@ public:
         std::lock_guard<std::mutex> guard(m_lock);
         Entry& entry = m_bots[bot];
         if (entry.number != number)
-            entry = {};
+        {
+            Entry next;
+            if (entry.until) // helps again soon: the loot rule for the last event's enemies runs on
+            {
+                next.past.swap(entry.past);
+                next.past.insert(next.past.end(), entry.enemies.begin(), entry.enemies.end());
+                next.pastUntil = entry.until;
+            }
+            entry = std::move(next);
+        }
         entry.number = number;
         entry.fighting = fighting;
         entry.until = 0;
@@ -56,6 +66,9 @@ public:
         if (!m_size.load(std::memory_order_acquire))
             return;
         std::lock_guard<std::mutex> guard(m_lock);
+        for (auto& bot : m_bots)
+            if (bot.second.pastUntil <= now)
+                bot.second.past.clear();
         for (auto it = m_bots.begin(); it != m_bots.end();)
             it = it->second.until && it->second.until <= now ? m_bots.erase(it) : std::next(it);
         m_size.store(m_bots.size(), std::memory_order_release);
@@ -72,7 +85,7 @@ public:
     bool NoLoot(uint32_t bot, uint64_t enemy) const
     {
         Entry entry;
-        return Find(bot, enemy, entry);
+        return Find(bot, enemy, entry) || IsPast(bot, enemy);
     }
 
 private:
@@ -82,7 +95,18 @@ private:
         bool fighting = false;
         int64_t until = 0; // let go: only its loot rule is left, until then
         std::vector<uint64_t> enemies;
+        std::vector<uint64_t> past; // of the events before: never its loot, until then
+        int64_t pastUntil = 0;
     };
+
+    bool IsPast(uint32_t bot, uint64_t enemy) const
+    {
+        if (!m_size.load(std::memory_order_acquire))
+            return false;
+        std::lock_guard<std::mutex> guard(m_lock);
+        auto const it = m_bots.find(bot);
+        return it != m_bots.end() && std::find(it->second.past.begin(), it->second.past.end(), enemy) != it->second.past.end();
+    }
 
     // out without the list of enemies.
     bool Find(uint32_t bot, uint64_t enemy, Entry& out) const

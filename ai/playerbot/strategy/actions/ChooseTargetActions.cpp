@@ -12,6 +12,7 @@
 #include "playerbot/strategy/values/WorldPvpSeekChecks.h"
 #include "playerbot/strategy/values/WorldPvpSeekLog.h"
 #include "../../../../runtime/policy/pvp/WorldPvpFightPolicy.h"
+#include "../../../../runtime/OpenGroupQuery.h"
 #include "../../../../runtime/WorldPvpPolicy.h"
 #include <map>
 
@@ -411,7 +412,9 @@ bool AttackEnemyPlayerAction::isUseful()
         }
 
         uint32 const nowMs = WorldTimer::getMSTime();
-        if (ai->worldPvpPursuitGuidLow_ == enemy->GetGUIDLow() && ai->worldPvpPursuitStartMs_)
+        // A chase from before an open-world group or an event does not go on: IsSeekTarget decides.
+        if (!TortoiseBots::InOpenGroup(bot->GetGUIDLow()) && ai->worldPvpPursuitGuidLow_ == enemy->GetGUIDLow() &&
+            ai->worldPvpPursuitStartMs_)
         {
             if (!TortoiseBots::WorldPvpPursuitHolds(ai->worldPvpPursuitStartMs_, nowMs,
                 bot->IsWithinDist(enemy, sPlayerbotAIConfig.sightDistance)))

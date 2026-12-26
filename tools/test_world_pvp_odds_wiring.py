@@ -37,6 +37,14 @@ class WorldPvpOddsWiringTest(unittest.TestCase):
         ask = CHECKS[CHECKS.index("static bool AskMeeting("):SEEK_AT]
         self.assertLess(ask.index("FightsBot("), ask.index("WorldPvpAskMeeting("))
 
+    def test_a_bot_of_an_open_group_only_fights_back(self):
+        rule = "if (TortoiseBots::InOpenGroup(bot->GetGUIDLow()) && !FightsBot(ai, bot, target, nowMs))\n        return false;"
+        self.assertLess(SEEK.index(rule), SEEK.index("WorldPvpIgnoreFresh"))
+        # Not in IsSeeking: the attacker check asks that one too, so the bot would no longer fight back.
+        self.assertNotIn("InOpenGroup", CHECKS[CHECKS.index("::IsSeeking("):CHECKS.index("static bool FightsBot(")])
+        chase = read(BOT / "strategy/actions/ChooseTargetActions.cpp")
+        self.assertIn("if (!TortoiseBots::InOpenGroup(bot->GetGUIDLow()) && ai->worldPvpPursuitGuidLow_ ==", chase)
+
     def test_a_duel_is_no_meeting(self):
         ask = CHECKS[CHECKS.index("static bool AskMeeting("):SEEK_AT]
         self.assertLess(ask.index("bot->m_duel->opponent == target->GetObjectGuid()"), ask.index("FightsBot("))

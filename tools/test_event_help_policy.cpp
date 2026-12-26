@@ -57,17 +57,17 @@ void Switch()
     std::map<std::string, std::string> conf;
     auto const get = [&conf](char const* name) { return conf[name]; };
     Settings s = ReadSettings(get);
-    CHECK(!s.on && s.max == 10 && s.landMinYards == 100 && s.landMaxYards == 300);
+    CHECK(!s.on && s.max == 10 && s.landMinYards == 100 && s.landMaxYards == 300 && s.fightYards == 60);
     // Alone, with every OpenGroup switch at 0 or not set.
     conf["AiPlayerbot.EventHelpers"] = "1";
     conf["AiPlayerbot.OpenGroupQuest"] = "0";
     s = ReadSettings(get);
     CHECK(s.on);
-    CHECK(SettingsText(s) == "AiPlayerbot.EventHelpers: 1 (max=10 landMinYards=100 landMaxYards=300)");
-    conf["AiPlayerbot.EventHelpersMax"] = "999";
+    CHECK(SettingsText(s) == "AiPlayerbot.EventHelpers: 1 (max=10 landMinYards=100 landMaxYards=300 fightYards=60)");
+    conf["AiPlayerbot.EventHelpersMax"] = conf["AiPlayerbot.EventHelperFightYards"] = "999";
     conf["AiPlayerbot.EventHelperLandMinYards"] = "400";
     s = ReadSettings(get);
-    CHECK(s.max == 50 && s.landMinYards == 400 && s.landMaxYards == 400);
+    CHECK(s.max == 50 && s.fightYards == 300 && s.landMinYards == 400 && s.landMaxYards == 400);
     conf["AiPlayerbot.EventHelpers"] = "yes";
     CHECK(!ReadSettings(get).on);
 }
@@ -215,9 +215,14 @@ void Life()
     CHECK(IsThere(true, 60.0f, 900.0f) && IsThere(true, 900.0f, 60.0f) && !IsThere(true, 61.0f, 61.0f) && !IsThere(false, 1.0f, 1.0f));
 
     HelperFacts f;
-    CHECK(LostOf(f) == Lost::None); // between two maps
+    CHECK(LostOf(f) == Lost::None);
     f.goneMs = 30 * 1000;
     CHECK(LostOf(f) == Lost::Offline);
+    f.between = true; // two maps: it comes back
+    CHECK(LostOf(f) == Lost::None);
+    f.goneMs = 5 * 60 * 1000;
+    CHECK(LostOf(f) == Lost::Offline);
+    f.between = false;
     f.found = true;
     CHECK(LostOf(f) == Lost::Taken);
     f.ours = true;
@@ -305,17 +310,17 @@ void Steps()
 void Starting()
 {
     Request r = Asked();
-    CHECK(!MayFight(r));
+    CHECK(!MayFight(r, true));
     r.running = true;
     r.enemies = { 7 };
-    CHECK(!MayFight(r)); // never without a player near
+    CHECK(!MayFight(r, true)); // never without a player near
     r.playerNear = true;
-    CHECK(MayFight(r));
-    r.enemies.clear();
-    CHECK(!MayFight(r));
-    r.enemies = { 7 };
+    CHECK(MayFight(r, true));
+    CHECK(!MayFight(r, false)); // the boss still walks, far from the helpers
     r.running = false;
-    CHECK(!MayFight(r));
+    CHECK(!MayFight(r, true));
+    Settings const s;
+    CHECK(IsHere(60.0f, false, s) && !IsHere(61.0f, false, s) && IsHere(1200.0f, true, s));
 }
 
 void Fighting()
@@ -327,6 +332,10 @@ void Fighting()
     CHECK(TargetOf({ boss, add }, Role::Tank) == 0 && TargetOf({ boss, add }, Role::Damage) == 0);
     CHECK(TargetOf({ boss, add, onHealer }, Role::Damage) == 2 && TargetOf({ boss, add, onHealer }, Role::Tank) == 0);
     CHECK(TargetOf({ dead, add, onHealer }, Role::Tank) == 2 && TargetOf({ dead, add }, Role::Damage) == 1);
+    // Nobody goes to one that is not here, the healer neither.
+    Enemy const farBoss{ 1, true, false, true, false }, farOnHealer{ 3, true, true, true, false };
+    for (Role const role : { Role::Tank, Role::Heal, Role::Damage })
+        CHECK(TargetOf({ farBoss, farOnHealer }, role) == -1 && TargetOf({ farBoss, add }, role) == 1);
     CHECK(MayStrike(Role::Tank, true, false) && !MayStrike(Role::Damage, true, false));
     CHECK(MayStrike(Role::Damage, true, true) && MayStrike(Role::Damage, false, false));
 
@@ -366,8 +375,12 @@ void Enemies()
     CHECK(!e.NoLoot(5, 100));
     e.Set(5, 1, { 100 }, true);
     e.LetGo(5, 1000);
-    e.Set(5, 2, { 200 }, false); // the next event: nothing is left of the old one
-    CHECK(e.Of(5, 200) == Touch::Waiting && !e.NoLoot(5, 100));
+    e.Set(5, 2, { 200 }, false); // it helps again soon: no fight with the old ones, and still not its loot
+    CHECK(e.Of(5, 200) == Touch::Waiting && e.Of(5, 100) == Touch::None && e.NoLoot(5, 100));
+    e.DropOld(1000 + EventEnemies::kNoLootSeconds - 1);
+    CHECK(e.NoLoot(5, 100));
+    e.DropOld(1000 + EventEnemies::kNoLootSeconds);
+    CHECK(!e.NoLoot(5, 100) && e.NoLoot(5, 200));
     e.DropOld(1000000);
     CHECK(e.Of(5, 200) == Touch::Waiting); // it still helps
 }

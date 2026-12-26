@@ -12,8 +12,10 @@
 #include <string>
 #include <vector>
 
+class Map;
 class Player;
 class PlayerbotAI;
+class Unit;
 
 namespace TortoiseBots
 {
@@ -82,6 +84,8 @@ private:
     void EndWalk(Helper& helper, ::PlayerbotAI* ai, uint32_t nowMs);
     static void EndStrike(Helper& helper, ::PlayerbotAI* ai);
     void Gather(Crew& crew, int64_t now);
+    bool IsHere(Crew const& crew, ::Unit* enemy) const;
+    bool EnemyHere(Crew const& crew) const; // one of them, alive
     std::vector<EventHelp::Enemy> LookAtEnemies(Crew& crew, ::Map* map, ::Player const* healer) const;
     void Fight(Crew& crew, uint32_t nowMs);
     void Row(Crew const& crew, Helper const& helper, char const* what, char const* end) const;

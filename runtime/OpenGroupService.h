@@ -95,14 +95,15 @@ private:
         uint32_t pointMs = 0; // at this point since; 0: on the way
         uint32_t goalSets = 0;
         uint32_t errandMs = 0;
+        uint32_t pickMs = 0; // no new goal while one of them is away; looked for last. 0: not so
         bool noTarget = false;
     };
 
     void ReadSwitches(uint32_t nowMs);
     void TakeNotes(uint32_t nowMs);
     void Match(std::vector<Near> const& players, uint32_t nowMs);
-    void MatchAt(Near const& player, std::vector<::Player*> const& bots, uint32_t& lookups, uint32_t nowMs);
-    bool MatchQuest(Near const& player, std::vector<OpenGroup::Candidate> const& all, uint32_t& lookups, uint32_t nowMs);
+    void MatchAt(Near const& player, std::vector<::Player*> const& bots, uint32_t nowMs);
+    bool MatchQuest(Near const& player, std::vector<OpenGroup::Candidate> const& all, uint32_t nowMs);
     bool MatchArea(Near const& player, std::vector<OpenGroup::Candidate> const& all, uint32_t nowMs);
     void MatchThird(Near const& player, std::vector<OpenGroup::Candidate> const& all, OpenGroup::Crowd const& crowd, uint32_t nowMs);
     void Chat(Near const& where, std::vector<OpenGroup::Candidate>& all, uint32_t nowMs);
@@ -127,6 +128,12 @@ private:
     std::unordered_map<uint32_t, uint32_t> m_restSince;   // when a bot's last pair ended, or it said the chat line
     std::unordered_map<uint64_t, uint32_t> m_chatSince;   // when a player last got the chat line
     std::unordered_map<uint64_t, uint32_t> m_noGoalSince; // two bots without a target for both
+    struct Searched
+    {
+        uint32_t quest = 0; // the last one, of the shared ones in ascending order
+        uint32_t ms = 0;
+    };
+    std::unordered_map<uint64_t, Searched> m_searched; // two bots whose search was cut off: how far it came
     uint32_t m_nextId = 1;
     uint32_t m_sinceMs = 0, m_matchMs = 0, m_readMs = 0, m_minuteMs = 0;
     bool m_read = false;
