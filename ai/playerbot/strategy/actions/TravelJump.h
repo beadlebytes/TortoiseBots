@@ -154,6 +154,10 @@ namespace ai
     // DoJump, right before it stops the bot: true for a jump out of the run, which needs no stop and no start forward.
     bool JumpRunTakesOff(PlayerbotAI* ai);
 
+    // DoJump, once such a jump is sure and the bot's path is gone. With ShowJumpLeadMs players get the bot's place here, and
+    // the answer is the time the jump takes off at: its stamp, and the start of its arc. 0: now.
+    uint32 JumpRunAnnounce(PlayerbotAI* ai);
+
     // UpdateAI hook after TravelJumpDrive, once a style above 0 was set: sends the held path, the places of a hidden run,
     // the path when that run ends, and a stop when nothing else ended it.
     void JumpRunDrive(PlayerbotAI* ai);
@@ -170,12 +174,12 @@ namespace ai
     // Players were sent this move (ShowJumpMove): does it leave the bot running on their screen?
     void JumpRunTold(Player* bot, bool forward);
 
-    // Re-reads AiPlayerbot.ShowJumpRunStyle, ShowJumpPathHoldMs and ShowJumpHeartbeatMs.
+    // Re-reads AiPlayerbot.ShowJumpRunStyle, ShowJumpPathHoldMs, ShowJumpHeartbeatMs and ShowJumpLeadMs.
     void JumpRunReloadConfig();
 
     // Sends one movement packet of a bot's jump, any jump, to the real players that see the bot, and counts it
-    // (PlayerbotAI.cpp). False with ShowJumpsToPlayers off: the caller then does what it always did.
-    bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShowPolicy::Move kind);
+    // (PlayerbotAI.cpp). stampMs: when it is due on their clients, 0 = now. False with ShowJumpsToPlayers off: the caller then does what it always did.
+    bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShowPolicy::Move kind, uint32 stampMs = 0);
 }
 
 // Counters fed from MovementActions.cpp (cheap no-ops while the switch is off).

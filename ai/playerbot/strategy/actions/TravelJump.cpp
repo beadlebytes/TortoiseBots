@@ -288,8 +288,8 @@ namespace
     }
 
     // One straight-ahead check and jump. True when the bot jumped; else the next try
-    // is one gap away, whatever the reason.
-    bool TryJump(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, uint32 now)
+    // is one gap away, whatever the reason. onLanding: players got the landing in this same update.
+    bool TryJump(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, uint32 now, bool onLanding = false)
     {
         TJ::Config& c = TJ::Cfg();
         s.nextJumpAtMs = now + TJ::Pick(c.gapMinMs.load(std::memory_order_relaxed),
@@ -309,6 +309,31 @@ namespace
         if (pts.empty())
             return false;
 
+        TJ::Point const was{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()};
+        float const wasO = bot->GetOrientation();
+        float homeO = wasO;
+        // ShowJumpLeadMs: the jump goes out now and takes off a little later, from the spot players see the bot run to.
+        uint32 const lead = run && RunStyle() == 2 ? JR::Cfg().leadMs.load(std::memory_order_relaxed) : 0;
+        if (run)
+            run->leadMs = 0;
+        if (lead)
+        {
+            std::vector<TJ::Point> route{spot};
+            route.insert(route.end(), pts.begin(), pts.end());
+            JR::Place p;
+            if (!JR::LeadSpot(route, bot->GetSpeed(MOVE_RUN) * lead / 1000.0f, p))
+            {
+                TJ::Count(TJ::Counters().cornerSkips);
+                return false;
+            }
+            run->leadTold = onLanding && run->landed && run->clientRuns;
+            run->leadFromMs = run->leadTold ? run->landMs : now;
+            run->leadFrom = spot;
+            pts.assign(route.begin() + p.next, route.end());
+            spot = p.at;
+            homeO = p.facing;
+        }
+
         float const minAhead = TJ::MinAheadYd(s.mounted, JumpLengthYd(bot));
         float const bx = spot.x, by = spot.y;
         bool straight = false;
@@ -317,7 +342,7 @@ namespace
             float const dx = p.x - bx, dy = p.y - by;
             if (dx * dx + dy * dy < minAhead * minAhead)
                 continue; // a near point: look at the first one far enough ahead
-            straight = TJ::StraightAhead(bot->GetOrientation(), dx, dy, minAhead);
+            straight = TJ::StraightAhead(homeO, dx, dy, minAhead);
             break;
         }
         if (!straight)
@@ -331,10 +356,14 @@ namespace
             return false;
         // DoJump stops the bot (clears the spline), so the route is kept first.
         uint32 const mapId = bot->GetMapId();
-        TJ::Point const from = spot, was{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()};
-        float const homeO = bot->GetOrientation();
-        if (moved)
+        TJ::Point const from = spot;
+        if (moved || lead)
             PutAt(bot, spot);
+        if (lead)
+        {
+            bot->SetOrientation(homeO);
+            run->leadMs = lead;
+        }
         if (run)
         {
             run->style = RunStyle();
@@ -346,8 +375,10 @@ namespace
             run->takeOff = false;
         if (!jumped)
         {
-            if (moved)
+            if (moved || lead)
                 PutAt(bot, was);
+            if (lead)
+                bot->SetOrientation(wasO);
             return false;
         }
         if (run)
@@ -356,7 +387,7 @@ namespace
         s.mapId = mapId;
         s.points.swap(pts);
         s.landAtMs = 0; // the next update hands over the new jump's landing time
-        MaybeStartSpin(ai, bot, s, from, homeO, now);
+        MaybeStartSpin(ai, bot, s, from, homeO, lead ? run->leadFromMs + lead : now);
         ++s.jumps;
         TJ::Count(TJ::Counters().jumps);
         return true;
@@ -509,7 +540,7 @@ namespace
             }
             bool const timeLeft = !TJ::Reached(now, s.burstEndMs);
             // Mounted chain: jump again on the landing itself, from the kept route.
-            if (s.mounted && timeLeft && c.mountedChain.load(std::memory_order_relaxed) && TryJump(ai, bot, s, now))
+            if (s.mounted && timeLeft && c.mountedChain.load(std::memory_order_relaxed) && TryJump(ai, bot, s, now, true))
             {
                 TJ::Counters().landToNext.Add(now - landAtMs);
                 return true;
@@ -744,6 +775,7 @@ bool ai::JumpRunLanding(PlayerbotAI* ai)
     JR::State& r = RunState(ai);
     TJ::BurstState& s = State(ai);
     r.style = 0;
+    r.announced = false;
     r.runsOn = r.landed = r.hold = false;
     if (!RunStyle() || !TJ::Cfg().on.load(std::memory_order_relaxed) || !s.inBurst || TJ::LandingStop(Facts(ai, bot)) >= 0)
         return false; // it stays, or nobody is there: as style 0
@@ -779,12 +811,40 @@ bool ai::JumpRunTakesOff(PlayerbotAI* ai)
     return r.takeOff;
 }
 
+uint32 ai::JumpRunAnnounce(PlayerbotAI* ai)
+{
+    if (!RunUsed())
+        return 0;
+    Player* bot = ai->GetBot();
+    JR::State& r = RunState(ai);
+    if (!r.leadMs)
+        return 0;
+    if (!r.leadTold)
+    {
+        // Without it a client that sees the bot for the first time, or on a path, would play the jump at once.
+        MovementInfo info = bot->m_movementInfo;
+        info.SetMovementFlags(MOVEFLAG_FORWARD);
+        info.jump = MovementInfo::JumpInfo();
+        info.ChangePosition(r.leadFrom.x, r.leadFrom.y, r.leadFrom.z, bot->GetOrientation());
+        ShowJumpMove(bot, MSG_MOVE_HEARTBEAT, info, JumpShowPolicy::MovePlace, r.leadFromMs);
+        JR::Count(JR::Counters().places);
+    }
+    r.announced = true;
+    JR::Count(JR::Counters().announced);
+    return r.leadFromMs + r.leadMs;
+}
+
 void ai::JumpRunDrive(PlayerbotAI* ai)
 {
     Player* bot = ai->GetBot();
     if (!bot)
         return;
     JR::State& r = RunState(ai);
+    if (r.announced && !ai->IsJumping())
+    {
+        r.announced = false; // it ended without its landing
+        JR::Count(JR::Counters().cancelled);
+    }
     if (!r.hold && !r.clientRuns && !r.pathHidden)
         return;
     uint32 const now = WorldTimer::getMSTime();
@@ -899,10 +959,11 @@ void ai::JumpRunTold(Player* bot, bool forward)
 
 void ai::JumpRunReloadConfig()
 {
-    static char const* const kKeys[] = {"AiPlayerbot.ShowJumpRunStyle", "AiPlayerbot.ShowJumpPathHoldMs", "AiPlayerbot.ShowJumpHeartbeatMs"};
-    std::string value[3];
+    static char const* const kKeys[] = {"AiPlayerbot.ShowJumpRunStyle", "AiPlayerbot.ShowJumpPathHoldMs",
+        "AiPlayerbot.ShowJumpHeartbeatMs", "AiPlayerbot.ShowJumpLeadMs"};
+    std::string value[4];
     auto const entries = sPlayerbotAIConfig.FindConfigEntries("ShowJump");
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < 4; ++i)
     {
         for (auto const& e : entries)
             if (e.first == kKeys[i])
@@ -911,7 +972,7 @@ void ai::JumpRunReloadConfig()
             value[i] = sConfig.GetStringDefault(kKeys[i], "");
     }
 #ifdef JUMP_RUN_CORE_HOOK
-    JR::Apply(JR::Cfg(), value[0], value[1], value[2]);
+    JR::Apply(JR::Cfg(), value[0], value[1], value[2], value[3]);
     if (RunUsed())
         Movement::HidePathHook().store(&HidePath, std::memory_order_release);
 #endif

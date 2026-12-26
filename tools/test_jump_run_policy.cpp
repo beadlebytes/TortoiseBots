@@ -26,13 +26,17 @@ static void Config_()
 {
     CHECK(Cfg().style.load() == 0 && !Cfg().used.load()); // off by default
     Config c;
-    Apply(c, "", "", "");
+    Apply(c, "", "", "", "");
+    CHECK(c.leadMs == 0u); // off by default
     CHECK(c.style == 0u && c.holdMs == 150u && c.heartbeatMs == 500u && !c.used);
-    Apply(c, "2", "0", "250");
+    Apply(c, "2", "0", "250", "100");
+    CHECK(c.leadMs == 100u);
     CHECK(c.style == 2u && c.holdMs == 0u && c.heartbeatMs == 250u && c.used);
-    Apply(c, "7", "99999", "1");
+    Apply(c, "7", "99999", "1", "999");
+    CHECK(c.leadMs == kMaxLeadMs);
     CHECK(c.style == 2u && c.holdMs == kMaxHoldMs && c.heartbeatMs == kMinHeartbeatMs);
-    Apply(c, "-1", "-5", "99999");
+    Apply(c, "-1", "-5", "99999", "-1");
+    CHECK(c.leadMs == 0u);
     CHECK(c.style == 0u && c.holdMs == 0u && c.heartbeatMs == kMaxHeartbeatMs);
     CHECK(c.used); // back to 0: the bots that still run hidden have to be put right
 }
@@ -76,6 +80,22 @@ static void Route()
         CHECK(ms >= 100 && ms <= 103);
     }
     CHECK(Close(Between(0.1f, 6.2f), 0.1832f));
+}
+
+static void Lead()
+{
+    // 0.7 yd on, straight and flat: 45 degrees up is as far on the map, and higher.
+    Place p;
+    CHECK(LeadSpot({{0, 0, 0}, {10, 0, 10}}, 0.7f, p));
+    CHECK(Close(p.at.x, 0.7f) && Close(p.at.y, 0.0f) && Close(p.at.z, 0.7f) && p.next == 1 && Close(p.facing, 0.0f));
+    // Past a point on the line: the points ahead start after it.
+    CHECK(LeadSpot({{0, 0, 0}, {0.5f, 0, 0}, {10, 0, 0}}, 0.7f, p) && p.next == 2 && Close(p.at.x, 0.7f));
+    // A bend before the take-off: the client would run on straight.
+    CHECK(!LeadSpot({{0, 0, 0}, {0.3f, 0, 0}, {0.3f, 10, 0}}, 0.7f, p));
+    CHECK(LeadSpot({{0, 0, 0}, {0.3f, 0, 0}, {10, 0.5f, 0}}, 0.7f, p) && Close(p.at.y, 0.0f)); // hardly one: the client's own spot
+    // The way is over by then, or there is none.
+    CHECK(!LeadSpot({{0, 0, 0}, {0.5f, 0, 0}}, 0.7f, p));
+    CHECK(!LeadSpot({{0, 0, 0}}, 0.7f, p) && !LeadSpot({}, 0.7f, p));
 }
 
 static void Decide()
@@ -151,7 +171,7 @@ static void Decide()
 static void Line()
 {
     Stats s;
-    CHECK(TakeLine(s, 0) == "JUMPRUN style 0 | take-offs 0, landings 0 (run on 0) | paths held 0 (never sent 0), hidden 0 (stops 0, spare 0), "
+    CHECK(TakeLine(s, 0) == "JUMPRUN style 0 | take-offs 0 (announced 0, cancelled 0), landings 0 (run on 0) | paths held 0 (never sent 0), hidden 0 (stops 0, spare 0), "
         "shown again 0 | places 0, stops 0 | paths soon after a landing 0");
     static char const* const a = "TravelJumpResume";
     static char const* const b = "StopMoving";
@@ -174,6 +194,7 @@ int main()
 {
     Config_();
     Route();
+    Lead();
     Decide();
     Line();
     std::printf("jump run policy: %d checks passed\n", checks);

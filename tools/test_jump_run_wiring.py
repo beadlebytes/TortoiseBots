@@ -7,7 +7,8 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BOT = ROOT / "ai" / "playerbot"
-KEYS = ("AiPlayerbot.ShowJumpRunStyle", "AiPlayerbot.ShowJumpPathHoldMs", "AiPlayerbot.ShowJumpHeartbeatMs")
+KEYS = ("AiPlayerbot.ShowJumpRunStyle", "AiPlayerbot.ShowJumpPathHoldMs", "AiPlayerbot.ShowJumpHeartbeatMs",
+        "AiPlayerbot.ShowJumpLeadMs")
 
 
 def read(path):
@@ -46,6 +47,16 @@ class JumpRunWiringTest(unittest.TestCase):
         self.assertEqual(JUMP.count("JumpRunHide"), 1)
         self.assertRegex(JUMP, r"if \(!runJump\)[^\n]*\n\s+\{\n\s+if \(!ShowJumpMove\(bot, move.GetOpcode\(\)")
 
+    def test_a_jump_with_a_lead_goes_out_after_its_place_and_takes_off_later(self):
+        self.in_order(JUMP, ["return false;\n        }\n        else\n", "ai->StopMoving();", "runJump ? JumpRunAnnounce(ai) : 0;",
+                             "uint32 curTime = takeoffAt ? takeoffAt : WorldTimer::getMSTime();", "arc.takeoffMs = curTime;",
+                             "ShowJumpMove(bot, MSG_MOVE_KNOCK_BACK, bot->m_movementInfo, JumpShowPolicy::MoveJump, takeoffAt)",
+                             "ShowJumpMove(bot, MSG_MOVE_JUMP, bot->m_movementInfo, JumpShowPolicy::MoveJump, takeoffAt)"])
+        self.assertNotIn("return false;", JUMP[JUMP.index("JumpRunAnnounce(ai)"):])  # an announced jump is made
+        told = body(TRAVEL, "uint32 ai::JumpRunAnnounce(")
+        self.in_order(told, ["if (!r.leadMs)", "if (!r.leadTold)", "ShowJumpMove(bot, MSG_MOVE_HEARTBEAT", "return r.leadFromMs + r.leadMs;"])
+        self.assertIn("RunStyle() == 2 ? JR::Cfg().leadMs", body(TRAVEL, "bool TryJump(", "\n    }\n"))
+
     def test_a_stop_drops_the_held_path(self):
         self.in_order(body(AI, "void PlayerbotAI::StopMoving()"), ["bot->StopMoving();", "ai::JumpRunStopped(this);"])
 
@@ -82,7 +93,7 @@ class JumpRunWiringTest(unittest.TestCase):
         self.assertIn("ai::JumpRunPolicy::TakeLine(", HOST)
         dist, header = read(BOT / "aiplayerbot.conf.dist.in"), read(BOT / "PlayerbotAIConfig.h")
         docs = read(ROOT / "docs/server/settings/logging.md")
-        for key, value in zip(KEYS, ("0", "150", "500")):
+        for key, value in zip(KEYS, ("0", "150", "500", "0")):
             self.assertIn(f'"{key}"', TRAVEL)
             self.assertRegex(dist, rf"(?m)^#{re.escape(key)} = {value}$")
             self.assertIn(key.split(".")[1], docs)

@@ -5145,6 +5145,9 @@ AiPlayerbot.JumpInBg = 0
 # Style 2: the longest time between two places, 100 to 2000 ms. Try 250 when bots sink into
 # or float over stairs.
 #AiPlayerbot.ShowJumpHeartbeatMs = 500
+# Style 2: players get a running jump this long before it takes off, 0 to 300 ms. The game
+# client starts the jump pose only for a jump it gets early. 0 = at take-off, try 100.
+#AiPlayerbot.ShowJumpLeadMs = 0
 # R7 travel jumps: out of combat a "jumpy" bot (a share of bots, by guid) jumps
 # only in bursts while it travels near a player, straight along its path, and
 # resumes the same path on landing. Random out-of-combat jumps stop meanwhile;

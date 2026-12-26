@@ -545,13 +545,15 @@ A player's client plays jumps and landings a little later, by their time stamp. 
 - `1`: the jump and the landing keep "forward" on, the stop before the jump is not sent, and the next path goes out `ShowJumpPathHoldMs` (150) after the landing.
 - `2`: as 1, and between two jumps players get no path, only the bot's place: at each bend, each half yard up or down, and at least every `ShowJumpHeartbeatMs` (500). When the jumps end the path goes out again.
 
+With style 2, `ShowJumpLeadMs` (default 0, try 100, at most 300) sends each running jump that long before it takes off. The client starts the jump pose only for a jump that has to wait there; one that is due at once flies with running legs. In the same moment players get the bot's place with "forward" on (after a landing the landing is that place), then the jump from the spot the bot runs to by then. The server takes off at that time too, so the arc, a turn in the air and the landing count from there. A bend, or the end of the way, before the take-off skips the jump, counted in `cornerSkips`. The time from a mounted landing to the next jump in the `TRAVELJUMP` line is without the lead.
+
 A bot takes a new style at its next jump or landing. A bot in a hidden run when the style, `TravelJump` or `ShowJumpsToPlayers` is switched off gets its path or a stop within a turn.
 
 A player who comes into view during a hidden run gets the bot with its whole path, because the core puts it into the packet for a new object, and the places after that on top of it.
 
-`JUMPRUN style <n> | take-offs <n>, landings <n> (run on <n>) | paths held <n> (never sent <n>), hidden <n> (stops <n>, spare <n>), shown again <n> | places <n>, stops <n> | paths soon after a landing <n> (<name> <n>, ..., other <n>)` is written every minute once the style was above 0 since the start, also when all are 0. It counts all bots in a burst, also those no player sees.
+`JUMPRUN style <n> | take-offs <n> (announced <n>, cancelled <n>), landings <n> (run on <n>) | paths held <n> (never sent <n>), hidden <n> (stops <n>, spare <n>), shown again <n> | places <n>, stops <n> | paths soon after a landing <n> (<name> <n>, ..., other <n>)` is written every minute once the style was above 0 since the start, also when all are 0. It counts all bots in a burst, also those no player sees.
 
-- `take-offs`: jumps out of the run in style 1 or 2. `landings`: landings of those bursts after which the bot goes on. `run on`: with "forward" on; the rest had too short a way left, or could not move.
+- `take-offs`: jumps out of the run in style 1 or 2. `announced`: those sent `ShowJumpLeadMs` early. `cancelled`: announced, and ended without a landing (a teleport or a reset); it should be near 0. `landings`: landings of those bursts after which the bot goes on. `run on`: with "forward" on; the rest had too short a way left, or could not move.
 - `paths held`: held back after a landing. `never sent`: the next jump came first, or the bot was stopped, attacked or teleported.
 - `hidden`: paths of style 2 that players did not get. `stops`: the stops before a jump. `spare`: the straight path that comes with every kept route and used to go out right before it.
 - `shown again`: hidden runs that ended with their path sent.

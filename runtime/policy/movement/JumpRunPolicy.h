@@ -13,6 +13,10 @@
 //  2  the path between two jumps is not sent at all. The client gets the bot's place instead, as from a player's client:
 //     at each bend, each half yard up or down, and at least every HeartbeatMs. The path is sent again when the jumps end.
 //
+// LeadMs, style 2 only: a client starts the jump pose only for a jump that reaches it before it is due, as a real player's
+// does. One that is due at once flies with running legs. So players get the bot's place now and, right after it, the jump
+// with a stamp LeadMs later, from the spot the bot runs to by then. The server takes off at that time too.
+//
 // With "forward" on the client runs the bot straight on until it hears something else. clientRuns remembers that, and
 // Next() pays it back on every way out: a place, a path or a stop.
 //
@@ -41,12 +45,14 @@ namespace ai::JumpRunPolicy
     constexpr std::uint32_t kMaxHoldMs = 1000;
     constexpr std::uint32_t kMinHeartbeatMs = 100;
     constexpr std::uint32_t kMaxHeartbeatMs = 2000;
+    constexpr std::uint32_t kMaxLeadMs = 300;
 
     struct Config
     {
         std::atomic<std::uint32_t> style{0};
         std::atomic<std::uint32_t> holdMs{150};
         std::atomic<std::uint32_t> heartbeatMs{500};
+        std::atomic<std::uint32_t> leadMs{0};
         // A style above 0 was set since the start: until then nothing here runs, and after a switch back to 0 the bots
         // that still run hidden are put right.
         std::atomic<bool> used{false};
@@ -66,8 +72,10 @@ namespace ai::JumpRunPolicy
         return n <= static_cast<long>(lo) ? lo : n >= static_cast<long>(hi) ? hi : static_cast<std::uint32_t>(n);
     }
 
-    inline void Apply(Config& c, std::string const& style, std::string const& hold, std::string const& heartbeat)
+    inline void Apply(Config& c, std::string const& style, std::string const& hold, std::string const& heartbeat,
+        std::string const& lead)
     {
+        c.leadMs.store(ParseClamped(lead, 0, kMaxLeadMs, 0), std::memory_order_relaxed);
         c.holdMs.store(ParseClamped(hold, 0, kMaxHoldMs, 150), std::memory_order_relaxed);
         c.heartbeatMs.store(ParseClamped(heartbeat, kMinHeartbeatMs, kMaxHeartbeatMs, 500), std::memory_order_relaxed);
         std::uint32_t const s = ParseClamped(style, 0, 2, 0);
@@ -147,6 +155,37 @@ namespace ai::JumpRunPolicy
         return p;
     }
 
+    constexpr float kLeadOffYd = 0.15f;
+
+    // Where a client that gets the place pts[0] now draws the bot after yd of running: straight on and flat, the height is
+    // the route's. False when the route has left that line by then, or is over.
+    inline bool LeadSpot(std::vector<Point> const& pts, float yd, Place& p)
+    {
+        p = Along(pts, 0.0f);
+        if (!p.faces)
+            return false;
+        Point const from = p.at;
+        float left = yd;
+        for (; p.next < pts.size(); ++p.next)
+        {
+            Point const& to = pts[p.next];
+            float const leg = std::hypot(to.x - p.at.x, to.y - p.at.y);
+            if (left < leg)
+            {
+                float const part = left / leg;
+                p.at = {p.at.x + (to.x - p.at.x) * part, p.at.y + (to.y - p.at.y) * part, p.at.z + (to.z - p.at.z) * part};
+                float const x = from.x + std::cos(p.facing) * yd, y = from.y + std::sin(p.facing) * yd;
+                bool const straight = std::hypot(p.at.x - x, p.at.y - y) <= kLeadOffYd;
+                p.at.x = x;
+                p.at.y = y;
+                return straight;
+            }
+            left -= leg;
+            p.at = to;
+        }
+        return false;
+    }
+
     // How long the client may run on by itself after it got the place p: until the next bend, half a yard up or down, or the
     // heartbeat, whichever is first.
     inline std::uint32_t NextPlaceMs(std::vector<Point> const& pts, Place const& p, float speed, std::uint32_t heartbeatMs)
@@ -182,6 +221,12 @@ namespace ai::JumpRunPolicy
     {
         std::uint32_t style = 0;  // of this burst: picked at its first jump and again at each landing
         bool takeOff = false;     // the jump being made goes on from the run: no stop, no start forward
+        // of the jump being made: 0 = it takes off at once. Else it was at leadFrom at leadFromMs and takes off leadMs later
+        std::uint32_t leadMs = 0;
+        std::uint32_t leadFromMs = 0;
+        Point leadFrom{0.0f, 0.0f, 0.0f};
+        bool leadTold = false;    // the landing this moment was that place
+        bool announced = false;   // players got a jump with a lead, and it has not landed yet
         bool runsOn = false;      // the last landing kept "forward" on
         bool clientRuns = false;  // the last thing players were told lets the bot run on by itself
         // the bot's last path, sent or not
@@ -273,6 +318,8 @@ namespace ai::JumpRunPolicy
     struct Stats
     {
         std::atomic<std::uint32_t> takeOffs{0};  // jumps out of the run
+        std::atomic<std::uint32_t> announced{0}; // of those, sent with a lead
+        std::atomic<std::uint32_t> cancelled{0}; // and never landed: a teleport or a reset came first
         std::atomic<std::uint32_t> landings{0};  // landings of a burst
         std::atomic<std::uint32_t> runOn{0};     // that kept "forward" on
         std::atomic<std::uint32_t> held{0};      // paths held back
@@ -332,14 +379,14 @@ namespace ai::JumpRunPolicy
     inline std::string TakeLine(Stats& s, std::uint32_t style)
     {
         auto const take = [](std::atomic<std::uint32_t>& c) { return c.exchange(0, std::memory_order_relaxed); };
-        char buf[400];
-        std::uint32_t const takeOffs = take(s.takeOffs), landings = take(s.landings), runOn = take(s.runOn), held = take(s.held),
+        char buf[480];
+        std::uint32_t const takeOffs = take(s.takeOffs), announced = take(s.announced), cancelled = take(s.cancelled), landings = take(s.landings), runOn = take(s.runOn), held = take(s.held),
             heldAway = take(s.heldAway), hidden = take(s.hidden), hiddenStops = take(s.hiddenStops), spare = take(s.spare), shown = take(s.shown),
             places = take(s.places), stops = take(s.stops), soon = take(s.soon);
         std::snprintf(buf, sizeof(buf),
-            "JUMPRUN style %u | take-offs %u, landings %u (run on %u) | paths held %u (never sent %u), hidden %u (stops %u, spare %u), "
+            "JUMPRUN style %u | take-offs %u (announced %u, cancelled %u), landings %u (run on %u) | paths held %u (never sent %u), hidden %u (stops %u, spare %u), "
             "shown again %u | places %u, stops %u | paths soon after a landing %u",
-            style, takeOffs, landings, runOn, held, heldAway, hidden, hiddenStops, spare, shown, places, stops, soon);
+            style, takeOffs, announced, cancelled, landings, runOn, held, heldAway, hidden, hiddenStops, spare, shown, places, stops, soon);
         std::string line = buf;
         std::uint32_t rest = soon;
         std::string by;

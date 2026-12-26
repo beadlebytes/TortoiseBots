@@ -7730,6 +7730,7 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         JumpRunHide const quiet(runJump ? bot : nullptr);
         ai->StopMoving();
     }
+    uint32 const takeoffAt = runJump ? JumpRunAnnounce(ai) : 0; // 0: now
     ai->SetJumpStart(jumpStart());
     ai->SetJumpDestination(landing);
     bot->SetFallInformation(maxHeight);
@@ -7755,7 +7756,7 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     float vcos = jumpInPlace ? 1 : cos(angle);
 
     // write jump info
-    uint32 curTime = WorldTimer::getMSTime();
+    uint32 curTime = takeoffAt ? takeoffAt : WorldTimer::getMSTime();
     uint32 jumpTime = curTime + sWorld.GetAverageDiff() * 2 + uint32(timeToLand * static_cast<float>(IN_MILLISECONDS));
     if (arc.on)
     {
@@ -7784,7 +7785,7 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         data << bot->m_movementInfo.jump.sinAngle;
         data << bot->m_movementInfo.jump.xyspeed;
         data << bot->m_movementInfo.jump.zspeed;
-        if (!ShowJumpMove(bot, MSG_MOVE_KNOCK_BACK, bot->m_movementInfo, JumpShowPolicy::MoveJump))
+        if (!ShowJumpMove(bot, MSG_MOVE_KNOCK_BACK, bot->m_movementInfo, JumpShowPolicy::MoveJump, takeoffAt))
             bot->GetMover()->SendMessageToSetExcept(&data, bot);
     }
     else
@@ -7792,7 +7793,7 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         WorldPacket jump(MSG_MOVE_JUMP);
         // write packet info
         jump << bot->m_movementInfo;
-        if (!ShowJumpMove(bot, MSG_MOVE_JUMP, bot->m_movementInfo, JumpShowPolicy::MoveJump))
+        if (!ShowJumpMove(bot, MSG_MOVE_JUMP, bot->m_movementInfo, JumpShowPolicy::MoveJump, takeoffAt))
             ai->QueuePacket(jump);
     }
 

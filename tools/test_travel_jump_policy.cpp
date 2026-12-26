@@ -315,6 +315,12 @@ static void TestSpin()
     // never finished, but the arc is over: only the landing is left
     b.spin.done = false;
     CHECK(TurnWaitMs(b, 1850, true, 3150) == 51);
+    // the take-off is still ahead (ShowJumpLeadMs): back for the first step, and no step before it
+    b.spin = LevelSpin(1.0f);
+    CHECK(StartSpin(b.spin, 2100));
+    b.landAtMs = 3000;
+    CHECK(TurnWaitMs(b, 2000, true, 3000) == Until(2000, b.spin.nextAtMs) && b.spin.nextAtMs == 2100 + kSpinLeadMs);
+    CHECK(!SpinDue(b.spin, 2000) && !SpinDue(b.spin, 2100) && SpinDue(b.spin, b.spin.nextAtMs));
     // a new burst and an ended one carry no turn over
     StartBurst(b, 2000, false, 4000);
     CHECK(!b.spin.on);

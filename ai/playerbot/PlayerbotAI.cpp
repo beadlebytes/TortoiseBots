@@ -5619,7 +5619,7 @@ std::vector<WorldPosition> NearStayViewers(Player* bot)
 
 // AiPlayerbot.ShowJumpsToPlayers, see JumpShowPolicy.h. Goes out at once, as the path packets do
 // (Network.PacketBroadcast.Threads 0), so the order on the client is the order of the calls.
-bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShowPolicy::Move kind)
+bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShowPolicy::Move kind, uint32 stampMs)
 {
     namespace JS = JumpShowPolicy;
     if (!JS::On().load(std::memory_order_relaxed))
@@ -5642,7 +5642,7 @@ bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShow
     }
 
     MovementInfo info = move;
-    info.UpdateTime(WorldTimer::getMSTime());
+    info.UpdateTime(stampMs ? stampMs : WorldTimer::getMSTime());
     if (kind != JS::MoveTurn)
         info.fallTime = 0;
     info.CorrectData(); // as the core does: rooted and moving at once freezes the client that gets it

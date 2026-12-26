@@ -240,7 +240,7 @@ namespace ai::TravelJumpPolicy
     // A step is due now. Once the arc has ended the landing step is next.
     inline bool SpinDue(Spin const& s, std::uint32_t nowMs)
     {
-        return s.on && !s.done && Reached(nowMs, s.nextAtMs) && nowMs - s.takeoffMs < s.airMs;
+        return s.on && !s.done && Reached(nowMs, s.nextAtMs) && !Reached(nowMs, s.takeoffMs + s.airMs);
     }
 
     // After a step was sent: when the next one is due, or done.
@@ -343,7 +343,8 @@ namespace ai::TravelJumpPolicy
             if (s.landAtMs)
                 wait = Until(nowMs, s.landAtMs + 1);
             // ... and back for each step of the turn in the air.
-            if (s.spin.on && !s.spin.done && nowMs - s.spin.takeoffMs < s.spin.airMs)
+            // The take-off may still be ahead (ShowJumpLeadMs).
+            if (s.spin.on && !s.spin.done && !Reached(nowMs, s.spin.takeoffMs + s.spin.airMs))
             {
                 std::uint32_t const step = Until(nowMs, s.spin.nextAtMs);
                 wait = s.landAtMs ? std::min(wait, step) : step;
