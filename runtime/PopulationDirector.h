@@ -12,9 +12,11 @@
 //   At most `budget` moves.
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <set>
 #include <string>
@@ -263,27 +265,30 @@ inline std::string CityCrowdText(CityCrowd const& city, NearBand village)
         (city.leftOut.empty() ? "" : "; not a capital's zone id, left out: " + city.leftOut) + ")";
 }
 
+// One toss of LivingNearNeutralSplit: the side one bot is to come from.
+struct SideToss
+{
+    uint32_t id = 0;
+    bool horde = false;
+};
 // Whose bots a player gets next (AiPlayerbot.LivingNearNeutralSplit). None: whoever is next in the order, as without it.
 struct SideWish
 {
     enum class Rule : uint8_t
     {
         None,
-        Split,   // the side below its share; the other one when none of it can be taken
+        Split,   // by a toss for each bot (SideTosses); the other one when none of that side can be taken
         Own,     // that side alone: inside a town of one side
         OwnFirst // that side, and the other one when none of it can be taken: around such a town
     };
     Rule rule = Rule::None;
     bool horde = false;        // Own, OwnFirst
-    uint32_t alliancePct = 50; // Split: the Alliance's share, 1 to 100
-    uint32_t have[2] = {};     // Alliance, Horde: near, on the way and picked in this pass
-    bool NextHorde() const
-    {
-        if (rule != Rule::Split)
-            return horde;
-        // The Alliance, unless one more of it would pass its share by more than half a bot.
-        return 200 * have[0] + 100 > 2 * alliancePct * (have[0] + have[1] + 1);
-    }
+    uint32_t alliancePct = 50;    // Split: the odds of the Alliance, 1 to 100
+    std::vector<SideToss> tosses; // Split: the open ones, first one first
+    // For the n-th bot of a pass (from 0). Without a toss for it none is asked for.
+    bool Asks(size_t n) const { return rule != Rule::Split || n < tosses.size(); }
+    bool Horde(size_t n) const { return rule == Rule::Split ? tosses[n].horde : horde; }
+    uint32_t Toss(size_t n) const { return rule == Rule::Split ? tosses[n].id : 0; }
 };
 
 struct NearPlayer
@@ -323,6 +328,7 @@ struct NearMove
     size_t playerIndex = 0;
     float fromYd = 0;
     bool horde = false;  // the bot's side: its goals may be others (LivingNearGuardYd)
+    uint32_t toss = 0;   // SideToss::id it was picked for; 0: none
 };
 
 inline float Dist2D(float ax, float ay, float bx, float by)
@@ -330,6 +336,112 @@ inline float Dist2D(float ax, float ay, float bx, float by)
     float const dx = ax - bx, dy = ay - by;
     return std::sqrt(dx * dx + dy * dy);
 }
+
+// LivingNearNeutralSplit: the tosses of each player or anchor, one for each bot he is short of. One stays open until a bot has
+// really come for it. Walking bots are asked first and parked ones second: a toss forgotten in between would favour the side
+// that happens to walk nearby.
+class SideTosses
+{
+public:
+    static constexpr float kMovedYd = 100.0f; // farther than this from where the list was begun: another place
+
+    // Once a pass, with shortBy as the planners get it: drops the lists that no longer hold (the player is gone or has moved
+    // on, the split does not hold where he is, or its odds changed), tosses for the bots still missing, and hands the open ones
+    // to NearPlayer::wish. roll: 0 to 99.
+    void Fill(std::vector<NearPlayer>& players, std::function<uint32_t()> const& roll)
+    {
+        for (auto it = m_lists.begin(); it != m_lists.end();)
+            it = std::any_of(players.begin(), players.end(), [&it](NearPlayer const& p)
+                { return p.guid == it->first && p.wish.rule == SideWish::Rule::Split && it->second.Holds(p); }) ?
+                std::next(it) : m_lists.erase(it);
+        for (NearPlayer& p : players)
+        {
+            if (p.wish.rule != SideWish::Rule::Split)
+                continue;
+            List& list = m_lists[p.guid];
+            if (list.open.empty())
+                list = {p.map, p.x, p.y, p.wish.alliancePct, {}};
+            while (list.open.size() < p.shortBy)
+                list.open.push_back({NextId(), roll() >= p.wish.alliancePct});
+            p.wish.tosses = list.open;
+        }
+    }
+    // A bot of that side walks to him or has landed for him.
+    void Came(uint32_t player, uint32_t toss, bool horde)
+    {
+        SideToss const used = Take(player, toss);
+        if (!used.id)
+            return;
+        Count& count = m_counts[player];
+        ++count.used[used.horde ? 1 : 0];
+        count.other += used.horde != horde;
+    }
+    // A landing was tried and failed. Kept, a side that can never land would hold the place empty.
+    void Failed(uint32_t player, uint32_t toss)
+    {
+        SideToss const lost = Take(player, toss);
+        if (lost.id)
+            ++m_counts[player].lost[lost.horde ? 1 : 0];
+    }
+    std::vector<SideToss> Open(uint32_t player) const
+    {
+        auto const it = m_lists.find(player);
+        return it == m_lists.end() ? std::vector<SideToss>() : it->second.open;
+    }
+    // The minute line's part: " toss=<guidLow>:<A>/<H>/<other>,... tossLost=<guidLow>:<A>/<H>,...": the tosses used up for each
+    // side, how many of these the other side filled, and those a failed landing threw away. Only players with one; "-": none.
+    std::string Part() const
+    {
+        std::string used, lost;
+        for (auto const& [player, count] : m_counts)
+        {
+            std::string const who = std::to_string(player) + ":";
+            if (count.used[0] || count.used[1])
+                used += (used.empty() ? "" : ",") + who + std::to_string(count.used[0]) + "/" + std::to_string(count.used[1]) +
+                    "/" + std::to_string(count.other);
+            if (count.lost[0] || count.lost[1])
+                lost += (lost.empty() ? "" : ",") + who + std::to_string(count.lost[0]) + "/" + std::to_string(count.lost[1]);
+        }
+        return " toss=" + (used.empty() ? "-" : used) + " tossLost=" + (lost.empty() ? "-" : lost);
+    }
+    void NextLine() { m_counts.clear(); }
+
+private:
+    struct List
+    {
+        uint32_t map = 0;
+        float x = 0, y = 0;
+        uint32_t alliancePct = 0;
+        std::vector<SideToss> open;
+        bool Holds(NearPlayer const& p) const
+        {
+            return map == p.map && alliancePct == p.wish.alliancePct && Dist2D(x, y, p.x, p.y) <= kMovedYd;
+        }
+    };
+    struct Count
+    {
+        uint32_t used[2] = {}, other = 0, lost[2] = {}; // [Alliance, Horde], by the toss
+    };
+    uint32_t NextId() { return ++m_lastId ? m_lastId : ++m_lastId; } // 0 means none
+    // Out of the open ones; id 0: it was not there any more.
+    SideToss Take(uint32_t player, uint32_t toss)
+    {
+        auto const it = m_lists.find(player);
+        if (!toss || it == m_lists.end())
+            return {};
+        std::vector<SideToss>& open = it->second.open;
+        auto const at = std::find_if(open.begin(), open.end(), [toss](SideToss const& one) { return one.id == toss; });
+        if (at == open.end())
+            return {};
+        SideToss const taken = *at;
+        open.erase(at);
+        return taken;
+    }
+
+    std::map<uint32_t, List> m_lists;   // NearPlayer::guid
+    std::map<uint32_t, Count> m_counts; // since the minute line
+    uint32_t m_lastId = 0;
+};
 
 // A way as points at most stepYd apart, measured along it, with both its ends.
 inline std::vector<std::pair<float, float>> WaySamples(std::vector<std::pair<float, float>> const& way, float stepYd)
@@ -489,11 +601,12 @@ inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& t
 // wayOk: false when guards stand on every way of that bot to its goals; asked last, of the nearest first.
 // otherOk: with NearPlayer::wish, may the other side walk in when none of the wanted one (horde) is left? False while a parked
 // bot of the wanted side could come: FarPark::PlanWakes asks those first.
+// walkersLeft (one per player: Alliance, Horde): the bots that fit him and were not asked.
 inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, std::vector<NearBot> const& free,
     float radiusYd, std::function<bool(uint32_t, uint32_t, bool)> const& fits, uint32_t budget, float pullMaxYd = 1e9f,
     std::vector<DonorTally>* tallies = nullptr, std::function<DonorCheck(uint32_t, uint32_t, bool)> const& why = {},
     std::function<bool(size_t, bool)> const& sideOk = {}, std::function<bool(size_t, NearBot const&)> const& wayOk = {},
-    std::function<bool(size_t, bool)> const& otherOk = {})
+    std::function<bool(size_t, bool)> const& otherOk = {}, std::vector<std::array<uint32_t, 2>>* walkersLeft = nullptr)
 {
     std::vector<NearMove> moves;
     std::vector<size_t> order;
@@ -565,7 +678,7 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
         std::sort(cands.begin(), cands.end(), [&free](auto const& a, auto const& b)
             { return a.first != b.first ? a.first < b.first : free[a.second].guid < free[b.second].guid; });
         uint32_t taken = 0;
-        SideWish wish = p.wish;
+        SideWish const& wish = p.wish;
         std::vector<bool> asked(cands.size(), false);
         // Takes the nearest one left, of that side or (any) of either. False: there is none.
         auto const take = [&](bool any, bool horde)
@@ -583,22 +696,24 @@ inline std::vector<NearMove> PlanNear(std::vector<NearPlayer> const& players, st
                 }
                 count(DonorOk);
                 used.insert(b.guid);
-                moves.push_back({b.guid, p.guid, pi, cands[i].first, b.horde});
-                ++wish.have[b.horde ? 1 : 0];
+                moves.push_back({b.guid, p.guid, pi, cands[i].first, b.horde, wish.Toss(taken)});
                 ++taken;
                 return true;
             }
             return false;
         };
-        for (bool more = true; more && taken < p.shortBy && moves.size() < budget;)
+        for (bool more = true; more && taken < p.shortBy && moves.size() < budget && wish.Asks(taken);)
         {
-            bool const horde = wish.NextHorde();
+            bool const horde = wish.Horde(taken); // stops at the first toss nobody can come for: PlanWakes goes on with it
             if (wish.rule == SideWish::Rule::None)
                 more = take(true, false);
             else
                 more = take(false, horde) || (wish.rule != SideWish::Rule::Own && (!otherOk || otherOk(pi, horde)) &&
                     take(false, !horde));
         }
+        if (walkersLeft && pi < walkersLeft->size())
+            for (size_t i = 0; i < cands.size(); ++i)
+                (*walkersLeft)[pi][free[cands[i].second].horde ? 1 : 0] += !asked[i];
         if (tally)
             for (bool const was : asked)
                 if (!was)

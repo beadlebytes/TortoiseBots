@@ -216,9 +216,9 @@ inline Answer TownFor(List const& list, Where const& at, Hold& hold, float holdY
     return answer;
 }
 
-// AiPlayerbot.LivingNearNeutralSplit (percent Alliance, 0: off): whose bots come to a player. ownLand: a capital or one side's
+// AiPlayerbot.LivingNearNeutralSplit (odds of the Alliance in percent, 0: off): whose bots come to a player. ownLand: a capital or one side's
 // home zone, where it is as without the split. Inside a town with a side that side alone, around it that side first, everywhere
-// else in contested land both by the split. Without a list nobody knows whose a town is: no rule.
+// else in contested land a toss for each bot (Director::SideTosses). Without a list nobody knows whose a town is: no rule.
 inline Director::SideWish WishFor(uint32_t split, bool listOn, Answer const& answer, bool ownLand)
 {
     using Rule = Director::SideWish::Rule;

@@ -2,7 +2,10 @@
 // cl /std:c++17 /EHsc /I. tools\test_population_director.cpp
 #include "runtime/PopulationDirector.h"
 
+#include <algorithm>
+#include <array>
 #include <cstdio>
+#include <random>
 
 static int g_fail = 0;
 #define CHECKD(c) do { if (!(c)) { std::printf("FAIL %s:%d %s\n", __FILE__, __LINE__, #c); ++g_fail; } } while (0)
@@ -296,27 +299,17 @@ int main()
     // LivingNearNeutralSplit, walking bots.
     {
         using Rule = D::SideWish::Rule;
-        auto const wish = [](Rule rule, uint32_t haveA, uint32_t haveH, bool horde = false, uint32_t pct = 50)
+        using Sides = std::vector<bool>; // tosses: true is Horde
+        auto const wish = [](Rule rule, Sides const& tosses = {}, bool horde = false)
         {
             D::SideWish w;
             w.rule = rule;
             w.horde = horde;
-            w.alliancePct = pct;
-            w.have[0] = haveA;
-            w.have[1] = haveH;
+            for (bool const side : tosses)
+                w.tosses.push_back({static_cast<uint32_t>(w.tosses.size()) + 1, side});
             return w;
         };
-        CHECKD(!wish(Rule::Split, 0, 0).NextHorde() && wish(Rule::Split, 1, 0).NextHorde());
-        CHECKD(!wish(Rule::Split, 0, 10).NextHorde() && wish(Rule::Split, 10, 0).NextHorde());
-        CHECKD(!wish(Rule::Split, 40, 0, false, 100).NextHorde() && wish(Rule::Split, 0, 0, false, 1).NextHorde());
-        CHECKD(wish(Rule::Own, 0, 50, true).NextHorde() && !wish(Rule::OwnFirst, 50, 0).NextHorde());
-        for (uint32_t const pct : {25u, 50u, 80u}) // the share is kept over a whole crowd
-        {
-            D::SideWish w = wish(Rule::Split, 0, 0, false, pct);
-            for (int i = 0; i < 100; ++i)
-                ++w.have[w.NextHorde() ? 1 : 0];
-            CHECKD(w.have[0] == pct);
-        }
+        bool const A = false, H = true;
 
         std::vector<D::NearBot> const mixed = {{1, 0, 300, 0, 40, true}, {2, 0, 310, 0, 40, true}, {3, 0, 320, 0, 40, true},
             {4, 0, 400, 0, 40, false}, {5, 0, 410, 0, 40, false}, {6, 0, 420, 0, 40, false}};
@@ -332,19 +325,108 @@ int main()
         };
         using Guids = std::vector<uint32_t>;
         CHECKD(picks({}, mixed, 4) == Guids({1, 2, 3, 4})); // no wish: the nearest, as without the split
-        CHECKD(picks(wish(Rule::Split, 0, 0), mixed, 4) == Guids({4, 1, 5, 2})); // two of each
-        CHECKD(picks(wish(Rule::Split, 0, 10), mixed, 3) == Guids({4, 5, 6})); // ten Horde there or on the way
+        CHECKD(picks(wish(Rule::Split, {A, H, H, A}), mixed, 4) == Guids({4, 1, 2, 5})); // exactly the sides tossed
+        CHECKD(picks(wish(Rule::Split, {A, A, A, H}), mixed, 3) == Guids({4, 5, 6}));
+        CHECKD(picks(wish(Rule::Split), mixed, 3).empty()); // no toss, no bot
         std::vector<D::NearBot> const hordeOnly(mixed.begin(), mixed.begin() + 3);
-        CHECKD(picks(wish(Rule::Split, 0, 0), hordeOnly, 2, false).empty()); // the parked Alliance bots come
-        CHECKD(picks(wish(Rule::Split, 0, 0), hordeOnly, 2) == Guids({1, 2})); // there are none
-        CHECKD(picks(wish(Rule::Own, 0, 0), hordeOnly, 2).empty());
-        CHECKD(picks(wish(Rule::OwnFirst, 0, 0), mixed, 5) == Guids({4, 5, 6, 1, 2}));
+        CHECKD(picks(wish(Rule::Split, {A, H}), hordeOnly, 2, false).empty()); // the parked Alliance bots come first
+        CHECKD(picks(wish(Rule::Split, {H, A, H}), hordeOnly, 3, false) == Guids({1}));
+        CHECKD(picks(wish(Rule::Split, {A, H}), hordeOnly, 2) == Guids({1, 2})); // there are none
+        CHECKD(picks(wish(Rule::Own), hordeOnly, 2).empty());
+        CHECKD(picks(wish(Rule::OwnFirst), mixed, 5) == Guids({4, 5, 6, 1, 2}));
+        CHECKD(picks(wish(Rule::Own, {}, true), mixed, 5) == Guids({1, 2, 3}));
 
         std::vector<D::NearPlayer> one = {{1, 0, 0, 0, 33, 2}};
-        one[0].wish = wish(Rule::Own, 0, 0);
+        one[0].wish = wish(Rule::Own);
         std::vector<D::DonorTally> tally(1);
-        D::PlanNear(one, hordeOnly, 200.0f, fitsAll, 10, 5000.0f, &tally);
+        std::vector<std::array<uint32_t, 2>> left(1, {0, 0});
+        D::PlanNear(one, hordeOnly, 200.0f, fitsAll, 10, 5000.0f, &tally, {}, {}, {}, {}, &left);
         CHECKD(tally[0].counts[D::DonorSide] == 3 && tally[0].Checked() == 3);
+        CHECKD(left[0][0] == 0 && left[0][1] == 3);
+        // Each pick names its toss, and who was not asked is left.
+        one[0].wish = wish(Rule::Split, {H, A});
+        left[0] = {0, 0};
+        std::vector<D::NearMove> const sent = D::PlanNear(one, mixed, 200.0f, fitsAll, 10, 5000.0f, nullptr, {}, {}, {}, {}, &left);
+        CHECKD(sent.size() == 2 && sent[0].toss == 1 && sent[0].horde && sent[1].toss == 2 && !sent[1].horde);
+        CHECKD(left[0][0] == 2 && left[0][1] == 2);
+    }
+    // The tosses themselves.
+    {
+        using Rule = D::SideWish::Rule;
+        std::vector<uint32_t> rolls;
+        size_t rolled = 0;
+        auto const fixed = [&] { return rolls[rolled++]; };
+        auto const at = [](uint32_t guid, float x, uint32_t shortBy, uint32_t pct = 50, Rule rule = Rule::Split)
+        {
+            D::NearPlayer p{guid, 0, x, 0, 33, shortBy};
+            p.wish.rule = rule;
+            p.wish.alliancePct = pct;
+            return p;
+        };
+        auto const sides = [](std::vector<D::SideToss> const& tosses)
+        {
+            std::string text;
+            for (D::SideToss const& toss : tosses)
+                text += toss.horde ? 'H' : 'A';
+            return text;
+        };
+        D::SideTosses tosses;
+        std::vector<D::NearPlayer> players = {at(7, 0, 4), at(8, 0, 2, 50, Rule::Own)};
+        rolls = {49, 50, 99, 0};
+        tosses.Fill(players, fixed);
+        CHECKD(sides(players[0].wish.tosses) == "AHHA" && players[1].wish.tosses.empty() && rolled == 4);
+        CHECKD(tosses.Part() == " toss=- tossLost=-");
+        // Kept from pass to pass; only what is missing is tossed anew.
+        players = {at(7, 0, 4)};
+        tosses.Fill(players, fixed);
+        CHECKD(sides(players[0].wish.tosses) == "AHHA" && rolled == 4);
+        std::vector<D::SideToss> const first = tosses.Open(7);
+        tosses.Came(7, first[1].id, true);   // out of turn: the others stay
+        tosses.Came(7, first[0].id, true);   // a Horde bot for an Alliance toss
+        tosses.Came(7, first[0].id, false);  // used up already
+        tosses.Came(7, 0, false);            // a bot without a toss
+        tosses.Came(9, first[2].id, true);   // another player's
+        CHECKD(sides(tosses.Open(7)) == "HA" && tosses.Part() == " toss=7:1/1/1 tossLost=-");
+        // A failed landing: that toss is gone, the others stay.
+        tosses.Failed(7, first[2].id);
+        CHECKD(sides(tosses.Open(7)) == "A" && tosses.Part() == " toss=7:1/1/1 tossLost=7:0/1");
+        tosses.NextLine();
+        CHECKD(tosses.Part() == " toss=- tossLost=-");
+        rolls = {80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80, 80};
+        rolled = 0;
+        auto const after = [&](std::vector<D::NearPlayer> now)
+        {
+            tosses.Fill(now, fixed);
+            return now.empty() ? std::string() : sides(now[0].wish.tosses);
+        };
+        CHECKD(after({at(7, 90, 2)}) == "AH");  // within 100 yd: the list goes on
+        CHECKD(after({at(7, 0, 0)}) == "AH");   // nobody is missing now
+        CHECKD(after({at(7, 110, 2)}) == "HH"); // moved on
+        CHECKD(after({at(7, 110, 1, 81)}) == "A"); // other odds
+        CHECKD(after({at(7, 110, 1, 50)}) == "H");
+        tosses.Fill(players = {at(7, 110, 1, 50, Rule::None)}, fixed);
+        CHECKD(players[0].wish.tosses.empty() && tosses.Open(7).empty()); // the split does not hold there
+        CHECKD(after({at(7, 110, 1)}) == "H" && after({}).empty() && tosses.Open(7).empty()); // gone
+        // Two players: one coming does not touch the other's list, though both stand at one place.
+        players = {at(7, 0, 1), at(8, 0, 1)};
+        tosses.Fill(players, fixed);
+        tosses.Came(7, players[0].wish.tosses[0].id, true);
+        CHECKD(tosses.Open(7).empty() && tosses.Open(8).size() == 1);
+        // The odds.
+        struct Odds
+        {
+            uint32_t pct, low, high;
+        };
+        for (Odds const& odds : {Odds{50, 4800, 5200}, Odds{30, 2800, 3200}, Odds{100, 10000, 10000}})
+        {
+            std::mt19937 random(12345);
+            D::SideTosses many;
+            std::vector<D::NearPlayer> crowd = {at(7, 0, 10000, odds.pct)};
+            many.Fill(crowd, [&random] { return static_cast<uint32_t>(random() % 100); });
+            std::string const all = sides(crowd[0].wish.tosses);
+            size_t const alliance = static_cast<size_t>(std::count(all.begin(), all.end(), 'A'));
+            CHECKD(all.size() == 10000 && alliance >= odds.low && alliance <= odds.high);
+        }
     }
 
     std::string const nearLine = D::NearPart({{7, 12, band}, {0, 3, band}}, 4, 0);

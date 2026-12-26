@@ -254,12 +254,13 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # The test anchors that get their town's number: names of TestAnchorList with commas, or all. Default empty: none, they count
 # as a place that is not listed. For their number only: LivingNearNeutralSplit goes by the town at every anchor, named or not.
 # AiPlayerbot.LivingNearTownAnchors =
-# Whose bots come (default 0 = off: whoever waited longest; try 50): the percent Alliance, 1 to 100, of the bots near a player
-# in a neutral town and in contested land. The next bot comes from the side below its share, those near him and on the way
-# counted; if that side has none that can come, the other one is taken. In a town with a side (A or H in LivingNearTowns)
-# only that side comes, around it that side first. Capitals and one side's home zones stay as they are. Does nothing while
-# LivingNearTowns is empty. Use it with LivingNearGuardYd on (60): only that keeps the other side's bots away from the guards
-# around a town with a side. Read again about every 10 s. Log: "run switch", "nearA=" and "nearH=" on the director's minute line.
+# Whose bots come (default 0 = off: whoever waited longest; try 50): the odds in percent, 1 to 100, that the next bot for a
+# player in a neutral town or in contested land is Alliance. Each bot gets a toss of its own, so there are runs of one side,
+# and the odds show over hours. If the side tossed has none that can come, the other one is taken. In a town with a side
+# (A or H in LivingNearTowns) only that side comes, around it that side first. Capitals and one side's home zones stay as they
+# are. Does nothing while LivingNearTowns is empty. Use it with LivingNearGuardYd on (60): only that keeps the other side's
+# bots away from the guards around a town with a side. Read again about every 10 s. Log: "run switch", and "nearA=", "nearH="
+# and "toss=" on the director's minute line.
 # AiPlayerbot.LivingNearNeutralSplit = 0
 # AiPlayerbot.LivingNearRadiusYd = 200
 # Near donors: never a bot farther than this from the player (it would walk too long, always active while it
