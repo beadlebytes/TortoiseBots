@@ -438,6 +438,14 @@ static bool WalkSpotLeg(Player* bot, WorldPosition const& botPos, WorldPosition 
     return MovementAction::LaunchLandWalk(bot, path[end]);
 }
 
+// Do guards close this place for a bot that wants to stand there? With LivingNearStayNeutralTown a neutral town's guards do
+// so only for a bot they dislike: a stay in Booty Bay or Gadgetzan had no place left to go to.
+static bool GuardsCloseStand(WorldPosition const& stand, Player* bot)
+{
+    return stand.IsGuardedHostileTownFor(bot, 60.0f, true,
+        TortoiseBots::TravelHostileTown::StayNeutralTown().load(std::memory_order_relaxed));
+}
+
 // Where to stand at a spot: in front of it, else on any side, 3 to 8 yd off, in sight.
 static bool FindSpotStand(Player* bot, TortoiseBots::NearStay::Spot const& spot, int keepBusy, WorldPosition& stand,
     TortoiseBots::NearStay::PointRefusals& refused)
@@ -466,7 +474,7 @@ static bool FindSpotStand(Player* bot, TortoiseBots::NearStay::Spot const& spot,
             ++refused.dist;
         else if (!stand.IsInLineOfSight(look, 2.0f))
             ++refused.sight;
-        else if (stand.IsGuardedHostileTownFor(bot))
+        else if (GuardsCloseStand(stand, bot))
             ++refused.guards;
         else
             return true;
@@ -575,7 +583,7 @@ static bool FindIdleStand(PlayerbotAI* ai, Player* bot, WorldPosition const& bot
             ++refused.tight;
             continue;
         }
-        if (stand.IsGuardedHostileTownFor(bot))
+        if (GuardsCloseStand(stand, bot))
         {
             ++refused.guards;
             continue;
@@ -877,7 +885,7 @@ static TortoiseBots::NearStay::Quiet WanderOnEmptyPick(PlayerbotAI* ai, Player* 
         if (!spot.ClosestCorrectPoint(10.0f, 20.0f, bot->GetInstanceId()) || spot.isInWater())
             continue;
         std::vector<WorldPosition> path = botPos.GetPathTo(spot, bot);
-        if (path.size() < 2 || !spot.isPathTo(path, 3.0f) || spot.IsGuardedHostileTownFor(bot))
+        if (path.size() < 2 || !spot.isPathTo(path, 3.0f) || GuardsCloseStand(spot, bot))
             continue;
 
         if (!MovementAction::LaunchLandWalk(bot, spot))

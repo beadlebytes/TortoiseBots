@@ -340,8 +340,11 @@ namespace ai
         // neutralTowns: count neutral-town bruisers (Booty Bay, Gadgetzan,
         // Ratchet, Everlook). They only punish fighting in town, so travel
         // routes and destinations pass false; fight checks keep the default.
-        bool isGuardedHostileTownFor(Player const* bot, float radius = 60.0f, bool neutralTowns = true) const;
-        bool IsGuardedHostileTownFor(Player const* bot, float radius = 60.0f, bool neutralTowns = true) const { return isGuardedHostileTownFor(bot, radius, neutralTowns); }
+        // neutralByStanding: with neutralTowns, count such a bruiser only
+        // against a bot at war with, or Hostile or worse with, its faction
+        // (always so with BruiserByReputation=1).
+        bool isGuardedHostileTownFor(Player const* bot, float radius = 60.0f, bool neutralTowns = true, bool neutralByStanding = false) const;
+        bool IsGuardedHostileTownFor(Player const* bot, float radius = 60.0f, bool neutralTowns = true, bool neutralByStanding = false) const { return isGuardedHostileTownFor(bot, radius, neutralTowns, neutralByStanding); }
         // The same posts for a whole side, without a bot (AiPlayerbot.LivingNearGuardYd): is one that attacks 'team'
         // within radius, by flat distance? No standing is asked, and neutral-town bruisers never count.
         bool IsNearGuardPostAgainst(Team team, float radius) const;
