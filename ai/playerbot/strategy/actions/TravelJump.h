@@ -15,6 +15,7 @@
 #include "playerbot/strategy/Trigger.h"
 #include "playerbot/strategy/Value.h"
 #include "../../../../runtime/policy/movement/IdleHopPolicy.h"
+#include "../../../../runtime/policy/movement/JumpArcPolicy.h"
 #include "../../../../runtime/policy/movement/JumpShowPolicy.h"
 #include "../../../../runtime/policy/movement/TravelJumpPolicy.h"
 
@@ -40,6 +41,15 @@ namespace ai
         IdleHopStateValue(PlayerbotAI* ai) : ManualSetValue<IdleHopPolicy::State&>(ai, data, "idle hop state") {}
     private:
         IdleHopPolicy::State data;
+    };
+
+    // The arc of the running jump in the air that players see (runtime/policy/movement/JumpArcPolicy.h).
+    class JumpArcStateValue : public ManualSetValue<JumpArcPolicy::Arc&>
+    {
+    public:
+        JumpArcStateValue(PlayerbotAI* ai) : ManualSetValue<JumpArcPolicy::Arc&>(ai, data, "jump arc state") {}
+    private:
+        JumpArcPolicy::Arc data;
     };
 
     class TravelJumpTrigger : public Trigger
@@ -77,6 +87,10 @@ namespace ai
     // (TravelJumpTurnShare, or a hop while it waits) looks the way it took off again, so its landing, the
     // resumed path and a mounted chain jump all start from the right facing.
     void TravelJumpBeforeLanding(PlayerbotAI* ai);
+
+    // Landing step, before the bot is moved: a shown running jump lands where the client has the bot by now. Sets the jump
+    // destination. landAtMs: the jump time that is over.
+    void JumpArcLand(PlayerbotAI* ai, uint32 landAtMs);
 
     // The wait until the bot's next turn, from the AI delay its turn left: shorter
     // while a burst runs, so the bot is back for the landing, the next jump and

@@ -7244,7 +7244,7 @@ bool JumpAction::Execute(ai::Event &event)
         if (!travelJump && !idleHop && !event.GetOwner() && !showLanding && !bot->IsInCombat() && !sServerFacade.isMoving(bot))
             TravelJumpNoteStillJump(ai->GetState() == BotState::BOT_STATE_COMBAT);
 
-        return DoJump(jumpLanding, highestPoint, angle, sPlayerbotAIConfig.jumpVSpeed, jumpSpeed, timeToLand, distToLand, maxHeight, goodLanding, jumpInPlace, jumpBackward, showLanding);
+        return DoJump(jumpLanding, highestPoint, angle, sPlayerbotAIConfig.jumpVSpeed, jumpSpeed, timeToLand, distToLand, maxHeight, goodLanding, jumpInPlace, jumpBackward, showLanding, !event.GetOwner());
     }
     return false;
 }
@@ -7650,7 +7650,7 @@ bool JumpAction::JumpTowards(const ai::WorldPosition &src, const ai::WorldPositi
     return false;
 }
 
-bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestPoint, float angle, float vSpeed, float hSpeed, float timeToLand, float distanceToLand, float maxHeight, bool goodLanding, bool jumpInPlace, bool jumpBackward, bool showOnly)
+bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestPoint, float angle, float vSpeed, float hSpeed, float timeToLand, float distanceToLand, float maxHeight, bool goodLanding, bool jumpInPlace, bool jumpBackward, bool showOnly, bool mayRefuse)
 {
     if (!dest)
         return false;
@@ -7683,6 +7683,44 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     if (guard == ai::JumpFloorPolicy::Act::ToFloor)
         timeToLand = ai::JumpFloorPolicy::LevelSeconds(vSpeed);
 
+    // Players see it: it ends where and when their client's own arc meets the floor, not at the planned spot.
+    JumpArcPolicy::Arc& arc = ai->GetAiObjectContext()->GetValue<JumpArcPolicy::Arc&>("jump arc state")->Get();
+    arc.on = false;
+    if (JumpShowPolicy::On().load(std::memory_order_relaxed) && goodLanding && !jumpInPlace && !jumpBackward &&
+        hSpeed > 0.1f && !bot->GetTransport() && guard == ai::JumpFloorPolicy::Act::Keep)
+    {
+        arc.mounted = bot->IsMounted();
+        arc.from = {bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()};
+        arc.cosA = cos(angle);
+        arc.sinA = sin(angle);
+        arc.hSpeed = hSpeed;
+        arc.vSpeed = vSpeed;
+        float floorZ = arc.from.z;
+        arc.airMs = JumpArcPolicy::LandMs(arc, [&](TravelJumpPolicy::Point const& p)
+        {
+            floorZ = p.z;
+            bot->UpdateAllowedPositionZ(p.x, p.y, floorZ);
+            return floorZ;
+        });
+        float const planYd = std::hypot(landing.getX() - arc.from.x, landing.getY() - arc.from.y);
+        arc.land = JumpArcPolicy::At(arc, arc.airMs);
+        arc.land.z = floorZ;
+        WorldPosition const arcLanding(dest.GetMapId(), arc.land.x, arc.land.y, arc.land.z);
+        if (arc.airMs && !JumpArcPolicy::Blocked(JumpArcPolicy::ReachYd(arc, arc.airMs), planYd, floorZ, landing.getZ()) &&
+            IsJumpSafe(dest, arcLanding, bot)) // the plan's own check for lava, slime and the abyss saw the planned spot only
+        {
+            landing = arcLanding;
+            arc.on = true;
+        }
+        else if (mayRefuse)
+        {
+            JumpArcPolicy::Count(JumpArcPolicy::Counters().blocked);
+            return false;
+        }
+        else
+            JumpArcPolicy::Count(JumpArcPolicy::Counters().planKept);
+    }
+
     if (!goodLanding)
         ai->SetFallAfterJump();
 
@@ -7712,6 +7750,12 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     // write jump info
     uint32 curTime = WorldTimer::getMSTime();
     uint32 jumpTime = curTime + sWorld.GetAverageDiff() * 2 + uint32(timeToLand * static_cast<float>(IN_MILLISECONDS));
+    if (arc.on)
+    {
+        jumpTime = curTime + arc.airMs;
+        arc.takeoffMs = curTime;
+        arc.landAtMs = jumpTime;
+    }
     ai->SetJumpTime(jumpTime);
     bot->m_movementInfo.jump.zspeed = -vSpeed;
     bot->m_movementInfo.jump.cosAngle = vcos;

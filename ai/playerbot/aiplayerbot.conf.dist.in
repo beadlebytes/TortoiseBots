@@ -5126,7 +5126,9 @@ AiPlayerbot.JumpInBg = 0
 # players that have the bot in sight. 0 = the old way, through the bot's own
 # session, where the core drops them: the bot stops and slides on, and nobody
 # sees it leave the ground. Goes for every kind of jump. Live on `.reload config`.
-# Minute line: "JUMPSHOW sent to players: ...".
+# A running jump then lands where the players' game client has the bot, and does not
+# start with a wall in the way. Minute lines: "JUMPSHOW sent to players: ..." and
+# "JUMPLAND ..." (how late landings are and how far they pull the bot back).
 #AiPlayerbot.ShowJumpsToPlayers = 0
 # R7 travel jumps: out of combat a "jumpy" bot (a share of bots, by guid) jumps
 # only in bursts while it travels near a player, straight along its path, and

@@ -441,6 +441,8 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             s_jumpShowLineMs = nowMs ? nowMs : 1;
             std::string const line = ai::JumpShowPolicy::TakeLine(ai::JumpShowPolicy::Counters());
             TB_LOG_BASIC("%s", line.c_str());
+            std::string const landings = ai::JumpArcPolicy::TakeLine(ai::JumpArcPolicy::Counters());
+            TB_LOG_BASIC("%s", landings.c_str());
         }
     }
     // The "IDLEHOP" minute line while AiPlayerbot.LivingWaitJumpShare is above 0, also when all 0.

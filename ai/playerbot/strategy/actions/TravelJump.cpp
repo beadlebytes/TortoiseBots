@@ -390,6 +390,41 @@ void ai::TravelJumpBeforeLanding(PlayerbotAI* ai)
     bot->m_movementInfo.fallTime = 0; // as after a jump without a turn
 }
 
+void ai::JumpArcLand(PlayerbotAI* ai, uint32 landAtMs)
+{
+    namespace JA = JumpArcPolicy;
+    Player* bot = ai->GetBot();
+    if (!bot)
+        return;
+    JA::Arc& arc = ai->GetAiObjectContext()->GetValue<JA::Arc&>("jump arc state")->Get();
+    if (!arc.on)
+        return;
+    arc.on = false;
+    WorldPosition const land = ai->GetJumpDestination();
+    if (arc.landAtMs != landAtMs || land.getX() != arc.land.x || land.getY() != arc.land.y || land.getZ() != arc.land.z || bot->GetTransport())
+    {
+        JA::Count(JA::Counters().replaced);
+        return;
+    }
+    uint32 const mapId = bot->GetMapId();
+    uint32 const elapsed = WorldTimer::getMSTime() - arc.takeoffMs;
+    TJ::Point const at = JA::Carry(arc, elapsed, [&](TJ::Point const& from, TJ::Point& to)
+    {
+        float z = to.z + JA::kCarryStepUpYd;
+        bot->UpdateAllowedPositionZ(to.x, to.y, z);
+        to.z = z;
+        float hitX = to.x, hitY = to.y, hitZ = to.z + 1.0f;
+        return !WorldPosition(mapId, to.x, to.y, to.z).isInWater() &&
+            !bot->GetMap()->GetLosHitPosition(from.x, from.y, from.z + 1.0f, hitX, hitY, hitZ, -0.5f);
+    });
+    JA::Landed(JA::Counters(), arc, elapsed, at);
+    if (at.x == arc.land.x && at.y == arc.land.y)
+        return;
+    ai->SetJumpDestination(WorldPosition(mapId, at.x, at.y, at.z));
+    if (State(ai).spin.on)
+        State(ai).spin.land = at; // "landed off" asks for the place the bot was really put at
+}
+
 uint32 ai::TravelJumpTurnWaitMs(PlayerbotAI* ai, uint32 delayMs)
 {
     TJ::Config& c = TJ::Cfg();

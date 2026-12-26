@@ -806,6 +806,8 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         ai::TravelJumpBeforeLanding(this);
         if (!fallAfterJump && jumpDestination)
             JudgeJumpLanding(false, false, jumpStart.level);
+        if (!fallAfterJump && jumpDestination)
+            ai::JumpArcLand(this, travelJumpLandAt);
 
         // might be not needed
         if (GetJumpDestination())

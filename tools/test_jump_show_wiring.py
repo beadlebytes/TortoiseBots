@@ -47,6 +47,21 @@ class JumpShowWiringTest(unittest.TestCase):
         self.assertEqual([reset.count(part) for part in order], [1] * len(order))
         self.assertEqual(sorted(order, key=reset.index), order)
 
+    def test_running_jump_lands_on_the_clients_arc(self):
+        self.assertIn("if (JumpShowPolicy::On().load(std::memory_order_relaxed) && goodLanding && !jumpInPlace", JUMP)
+        order = ["arc.on = false;", "JumpArcPolicy::LandMs(arc,", "arc.on = true;", "return false;\n        }\n        else\n",
+                 "ai->StopMoving();", "ai->SetJumpDestination(landing);", "jumpTime = curTime + arc.airMs;", "ai->SetJumpTime(jumpTime);"]
+        self.assertEqual([JUMP.count(part) for part in order], [1] * len(order))
+        self.assertEqual(sorted(order, key=JUMP.index), order)
+
+    def test_late_landing_moves_before_the_bot_does(self):
+        order = ["JudgeJumpLanding(false, false, jumpStart.level);", "ai::JumpArcLand(this, travelJumpLandAt);",
+                 "bot->Relocate(jumpDestination.getX()", "ShowJumpMove(bot, MSG_MOVE_FALL_LAND, bot->m_movementInfo"]
+        self.assertEqual([AI.count(part) for part in order], [1] * len(order))
+        self.assertEqual(sorted(order, key=AI.index), order)
+        self.assertIn('creators["jump arc state"]', read(BOT / "strategy/values/ValueContext.h"))
+        self.assertIn("JumpArcPolicy::TakeLine(", read(ROOT / "host/BotHostAdapter.cpp"))
+
     def test_off_does_nothing(self):
         self.assertLess(SHOW.index("return false;"), SHOW.index("Counters()"))
         self.assertEqual(SHOW.count("return false;"), 1)

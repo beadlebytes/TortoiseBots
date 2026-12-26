@@ -526,6 +526,15 @@ A bot's jump, turn in the air and landing used to go through the bot's own sessi
 - A bot that is in the air when the switch goes to 0 lands unseen; its next walk puts it right.
 - `landings` includes those after a knockback, so it can be above `jumps`. Well below `jumps` means that players see bots leave the ground and not come down.
 
+A player's client flies a jumping bot along the arc of its speeds until the landing arrives, and then puts it where the landing says. So while this is on, a running jump ends where and when that arc meets the floor, does not start when something stands in the way before that or it would end more than 2 yd below the planned spot, in lava or in slime, and a landing whose turn comes late goes further along the same line, at most 9 yd and only as far as the floor goes on with nothing in between. Jumps on the spot, jumps that hit something and fall, and knockbacks land as before.
+
+`JUMPLAND foot <n> (late p50/p95/max <ms> ms, pull-back p50/p95/max <yd> yd, cut short <n>) | mounted <n> (...) | blocked <n>, plan kept <n>, replaced <n>` follows the `JUMPSHOW` line every minute, also when all are 0. It counts every such landing, also those no player saw.
+
+- `late`: from the moment the arc met the floor to the landing. `pull-back`: how far the landing moves the bot on the client's screen, flat, calculated from the arc and not measured in a client. The p50 and p95 are the upper edges of steps of 10 ms and 0.10 yd, so 0.10 means below 0.10; 0 only when there was no landing. `max` is exact up to 0.01 yd.
+- `cut short`: late, and the way on was not free all the way. These make up the pull-back.
+- `blocked`: jumps not started, because a wall or another thing ends them before the client's arc comes down, or because the arc ends in a gap, in lava or slime, or (on a fast mount) a steep way down. `plan kept`: the same for a jump to a chosen spot or on a player's order; it starts and lands as before, and is not in `pull-back`.
+- `replaced`: another jump took over in the air (knockback, teleport), or `JumpFloorGuard` moved the landing.
+
 ### Hops while waiting line (`AiPlayerbot.LivingWaitJumpShare`)
 
 **Default:** `0` (off) · **Restart:** not needed, `.reload config` · **Needs:** `LivingNearStay` 1, `ShowJumpsToPlayers` 1
