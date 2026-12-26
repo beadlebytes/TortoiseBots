@@ -138,7 +138,7 @@ inline char const* JumpKind(std::string const& options, bool toPosition)
         return "position";
     if (options == "r" || options == "random")
         return "random";
-    for (char const* const kind : { "chase", "follow", "travel", "tome" })
+    for (char const* const kind : { "chase", "follow", "travel", "tome", "hop" })
         if (options == kind)
             return kind;
     return "plain"; // in place, forward or back, by command

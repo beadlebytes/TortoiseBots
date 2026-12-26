@@ -30,6 +30,9 @@ class IdleHopWiringTest(unittest.TestCase):
         for name in ("shown", "combat", "mounted", "water", "casting", "seated", "trading", "duel", "moving", "held", "playerNear"):
             self.assertEqual(facts.count("f.%s = " % name), 1, name)
 
+    def test_a_left_over_burst_blocks_no_hop(self):
+        self.assertIn("(TJ::Cfg().on.load(std::memory_order_relaxed) && State(ai).inBurst)", body(TRAVEL, "IH::Facts HopFacts(", "\n    }\n"))
+
     def test_never_without_a_turn(self):
         hop = body(TRAVEL, "bool Hop(", "\n    }\n")
         self.assertLess(hop.index("kSpinMinAirMs"), hop.index("jump->Execute(e)"))

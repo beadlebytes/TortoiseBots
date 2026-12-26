@@ -414,7 +414,9 @@ namespace
         f.seated = !bot->IsStandingUp();
         f.trading = bot->GetTradeData() != nullptr;
         f.duel = bot->m_duel != nullptr;
-        f.moving = sServerFacade.isMoving(bot) || ai->IsJumping() || bot->IsFalling() || State(ai).inBurst;
+        // Only TravelJumpDrive ends a burst: one left over from before TravelJump went off is no movement.
+        f.moving = sServerFacade.isMoving(bot) || ai->IsJumping() || bot->IsFalling() ||
+            (TJ::Cfg().on.load(std::memory_order_relaxed) && State(ai).inBurst);
         f.held = !bot->IsAlive() || !bot->IsInWorld() || bot->GetTransport() || bot->IsTaxiFlying() ||
             (!f.moving && !ai->CanMove());
         f.playerNear = ai->HasPlayerNearby();

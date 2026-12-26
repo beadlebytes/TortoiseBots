@@ -85,6 +85,7 @@ static void TestJumpPart()
     CHECK(std::string(JumpKind("chase", false)) == "chase");
     CHECK(std::string(JumpKind("follow", false)) == "follow");
     CHECK(std::string(JumpKind("travel", false)) == "travel");
+    CHECK(std::string(JumpKind("hop", false)) == "hop");
     CHECK(std::string(JumpKind("bg objective", true)) == "position");
     CHECK(std::string(JumpKind("", false)) == "plain");
 
