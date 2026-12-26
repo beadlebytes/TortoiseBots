@@ -41,6 +41,7 @@ namespace ai::JumpShowPolicy
     {
         NoPlayer = 0, // no real player has the bot in sight (a test anchor is nobody)
         Teleporting,  // or not in the world
+        OnTransport,  // on a ship or zeppelin: the landing has no place on its deck
         OnPath,       // a server path moves the bot, the client would mix the two
         BadPlace,     // coordinates a client must not get
         RefusalCount
@@ -92,7 +93,7 @@ namespace ai::JumpShowPolicy
     {
         static char const* const names[MoveCount] = {"jumps", "turns", "landings", "run-ups"};
         std::string line = "JUMPSHOW sent to players:";
-        char buf[160];
+        char buf[200];
         for (int m = 0; m < MoveCount; ++m)
         {
             std::uint32_t const seen = s.seen[m].exchange(0, std::memory_order_relaxed);
@@ -101,8 +102,8 @@ namespace ai::JumpShowPolicy
             for (int r = 0; r < RefusalCount; ++r)
                 why[r] = s.refused[m][r].exchange(0, std::memory_order_relaxed);
             std::snprintf(buf, sizeof(buf),
-                "%s %s %u (packets %u; not sent: noPlayer %u, teleporting %u, onPath %u, badPlace %u)",
-                m ? " |" : "", names[m], seen, packets, why[NoPlayer], why[Teleporting], why[OnPath], why[BadPlace]);
+                "%s %s %u (packets %u; not sent: noPlayer %u, teleporting %u, onTransport %u, onPath %u, badPlace %u)",
+                m ? " |" : "", names[m], seen, packets, why[NoPlayer], why[Teleporting], why[OnTransport], why[OnPath], why[BadPlace]);
             line += buf;
         }
         return line;

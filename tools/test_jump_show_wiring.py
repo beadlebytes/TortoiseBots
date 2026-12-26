@@ -39,6 +39,14 @@ class JumpShowWiringTest(unittest.TestCase):
     def test_landing_is_shown_before_the_bot_moves_on(self):
         self.assertLess(AI.index("ShowJumpMove(bot, MSG_MOVE_FALL_LAND"), AI.index("travelJumpLanded = true;"))
 
+    def test_a_reset_in_the_air_shows_the_landing(self):
+        reset = AI[AI.index('InterruptSpell(true, "ai_reset");'):]
+        reset = reset[:reset.index("ResetJumpDestination();")]
+        order = ["StopMoving();", "if (jumpTime && ai::JumpShowPolicy::On()", "ShowJumpMove(bot, MSG_MOVE_FALL_LAND, landing,",
+                 "SetFallInformation(0.0f);", "jumpTime = 0;"]
+        self.assertEqual([reset.count(part) for part in order], [1] * len(order))
+        self.assertEqual(sorted(order, key=reset.index), order)
+
     def test_off_does_nothing(self):
         self.assertLess(SHOW.index("return false;"), SHOW.index("Counters()"))
         self.assertEqual(SHOW.count("return false;"), 1)
@@ -47,7 +55,7 @@ class JumpShowWiringTest(unittest.TestCase):
         self.assertIn("HasNetworkTransport()", SHOW)
         self.assertIn("IsInVisibleList(bot)", SHOW)
         self.assertRegex(SHOW, r"SendPacket\(&data\);\n\s+\+\+players;")
-        for why in ("Teleporting", "OnPath", "BadPlace"):
+        for why in ("Teleporting", "OnTransport", "OnPath", "BadPlace"):
             self.assertEqual(SHOW.count("JS::Refuse(stats, kind, JS::%s)" % why), 1, why)
 
     def test_live_key_outside_the_big_config(self):

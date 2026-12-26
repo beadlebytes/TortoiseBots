@@ -3534,6 +3534,21 @@ void PlayerbotAI::Reset(bool full)
 
         StopMoving();
 
+        // Reset in the air (a player takes it as master, leaves the group, `reset`): the landing step will not run, so
+        // the players that saw the jump get its landing here, on the floor below. The fall ends too, else CanMove()
+        // stays false until the next jump lands.
+        if (jumpTime && ai::JumpShowPolicy::On().load(std::memory_order_relaxed) && bot->IsInWorld() && !bot->IsBeingTeleported())
+        {
+            MovementInfo landing = bot->m_movementInfo;
+            landing.jump = MovementInfo::JumpInfo();
+            float x, y, z;
+            bot->GetPosition(x, y, z);
+            bool feetFloor = false;
+            landing.ChangePosition(x, y, JumpFallLandingZ(x, y, z, feetFloor), bot->GetOrientation());
+            ai::ShowJumpMove(bot, MSG_MOVE_FALL_LAND, landing, ai::JumpShowPolicy::MoveLand);
+            bot->SetFallInformation(0.0f);
+        }
+
         jumpTime = 0;
         fallAfterJump = false;
         ResetJumpDestination();
@@ -5599,6 +5614,11 @@ bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShow
     if (!bot->IsInWorld() || bot->IsBeingTeleported())
     {
         JS::Refuse(stats, kind, JS::Teleporting);
+        return true;
+    }
+    if (bot->GetTransport())
+    {
+        JS::Refuse(stats, kind, JS::OnTransport);
         return true;
     }
     if (!bot->movespline->Finalized())

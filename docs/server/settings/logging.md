@@ -517,12 +517,13 @@ A turn in which the bot tried to jump ends with `jump <n> (<ms>, slowest <kind> 
 
 A bot's jump, turn in the air and landing used to go through the bot's own session, where the core drops them because a packet a bot makes has no receive time. The server moved the bot, but no player saw it leave the ground. With `1` each of them goes straight to the real players that have the bot in sight, for every kind of jump. The bot itself moves as before.
 
-`JUMPSHOW sent to players: jumps <n> (packets <n>; not sent: noPlayer <n>, teleporting <n>, onPath <n>, badPlace <n>) | turns ... | landings ... | run-ups ...` is written every minute while it is on, also when all are 0. It counts where a packet is handed to a real player's connection, so it is the proof that a client got it; `jumps` in the `TRAVELJUMP` line only says that the bot jumped.
+`JUMPSHOW sent to players: jumps <n> (packets <n>; not sent: noPlayer <n>, teleporting <n>, onTransport <n>, onPath <n>, badPlace <n>) | turns ... | landings ... | run-ups ...` is written every minute while it is on, also when all are 0. It counts where a packet is handed to a real player's connection, so it is the proof that a client got it; `jumps` in the `TRAVELJUMP` line only says that the bot jumped.
 
 - The first number is the moves that at least one player got, `packets` one per player.
 - `noPlayer`: no real player has the bot in sight. A test anchor counts as nobody.
-- `teleporting`: the bot was being teleported or not in the world. `onPath`: a server path was moving it. `badPlace`: coordinates outside the map.
+- `teleporting`: the bot was being teleported or not in the world. `onTransport`: it was on a ship or zeppelin, where players do not see jumps. `onPath`: a server path was moving it. `badPlace`: coordinates outside the map.
 - `turns` are the steps of a turn in the air, up to a few per jump. `run-ups` are the run that starts with a jump; a jump on the spot has none.
+- A bot that is in the air when the switch goes to 0 lands unseen; its next walk puts it right.
 - `landings` includes those after a knockback, so it can be above `jumps`. Well below `jumps` means that players see bots leave the ground and not come down.
 
 ### Flee searches line (no setting)
