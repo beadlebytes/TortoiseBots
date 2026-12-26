@@ -842,9 +842,11 @@ int main()
                     }
                     if (walked >= budget)
                         continue;
-                    for (F::WakeMove const& move : F::PlanWakes(two, {{501, 900, 40, false}, {502, 800, 40, false}}, anyone,
+                    std::vector<F::Donor> const parked = {{501, 40, false, 900}, {502, 40, false, 800}};
+                    F::WakePlan const plan = F::PlanWakes(two, parked, anyone,
                         [](size_t pi, F::Donor const&) { return pi ? 1 : -1; }, budget - walked, {}, {},
-                        [&](size_t pi, bool horde) { return left[pi][horde ? 1 : 0] != 0; }).moves)
+                        [&](size_t pi, bool horde) { return left[pi][horde ? 1 : 0] != 0; });
+                    for (F::WakeMove const& move : plan.moves)
                     {
                         --two[move.playerIndex].shortBy;
                         came += "p";
