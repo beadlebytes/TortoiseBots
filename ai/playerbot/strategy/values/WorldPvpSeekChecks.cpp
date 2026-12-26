@@ -36,6 +36,11 @@ static bool NearGraveyard(Player* player)
     return false;
 }
 
+static bool NearNeutralGuard(Player* player, uint32 yd)
+{
+    return WorldPosition(player).IsNearNeutralGuardPost(float(yd));
+}
+
 bool WorldPvpSeekChecks::IsSeeking(PlayerbotAI* ai, Player* bot)
 {
     if (!ai || !bot)
@@ -154,6 +159,14 @@ bool WorldPvpSeekChecks::IsSeekTarget(PlayerbotAI* ai, Player* bot, Player* targ
         return false;
     if (NearGraveyard(bot) || NearGraveyard(target))
         return false;
+    // AiPlayerbot.PvpKeepFromGuardsYd: a neutral town's guards kill whoever fights near them.
+    uint32 const guardsYd = TortoiseBots::PvpKeepFromGuardsYd().load(std::memory_order_relaxed);
+    if (TortoiseBots::PvpTooNearGuards(guardsYd, [&] { return NearNeutralGuard(bot, guardsYd); },
+        [&] { return NearNeutralGuard(target, guardsYd); }, [&] { return FightsBot(ai, bot, target, nowMs); }))
+    {
+        ++TortoiseBots::PvpStartsCounts().guardsNear;
+        return false;
+    }
     if (!bot->IsWithinLOSInMap(target, true))
         return false;
 
@@ -181,6 +194,22 @@ bool WorldPvpSeekChecks::IsSeekTarget(PlayerbotAI* ai, Player* bot, Player* targ
     bool const accept = urand(0, 99) < odds;
     ai->WorldPvpNoteGapDecision(targetLow, nowSec, accept);
     return accept;
+}
+
+bool WorldPvpSeekChecks::Fights(PlayerbotAI* ai, Player* bot, Player* target)
+{
+    return ai && bot && target && FightsBot(ai, bot, target, WorldTimer::getMSTime());
+}
+
+void WorldPvpSeekChecks::CountStart(PlayerbotAI* ai, Player* bot, Player* target)
+{
+    if (!ai || !bot || !target || target->GetMapId() != bot->GetMapId())
+        return;
+    bool const attacked = Fights(ai, bot, target);
+    uint32 const guardsYd = TortoiseBots::PvpGuardsCountYd(TortoiseBots::PvpKeepFromGuardsYd().load(std::memory_order_relaxed));
+    TortoiseBots::PvpStartsNoteHunter(TortoiseBots::PvpStartsCounts(), attacked,
+        !attacked && (NearGraveyard(bot) || NearGraveyard(target)),
+        !attacked && (NearNeutralGuard(bot, guardsYd) || NearNeutralGuard(target, guardsYd)));
 }
 
 Unit* WorldPvpSeekChecks::FindAssistTarget(PlayerbotAI* ai, Player* bot)

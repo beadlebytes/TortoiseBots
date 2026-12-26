@@ -633,6 +633,18 @@ After a `.reload config` the next line covers both values of the setting.
 
 In a `TravelMoveFailed` row a refused special step has its own name: `special-hearth-` or `special-spell-` with the reason (`no-stone`, `cooldown`, `flying`, `not-useful`, `no-reagent`, `cast`), `special-flight`, `special-portal`, `special-boat`, `special-trigger-teleport`, `special-no-route` (no way was found at all) or `special-other`. `special-trigger-armed` is no failure: the bot stands at the trigger and uses it on its next turn.
 
+### PvP starts line (no setting)
+
+`TortoiseBots: pvp starts grindPlayers=<n> guardsNear=<n> hunters=<n> huntersBack=<n> huntersGrave=<n> huntersGuard=<n> skipPlayers=<0/1> guardsYd=<n>` is written every minute, also when all are 0.
+- `grindPlayers`: players and players' pets the search for a mob passed over because of `AiPlayerbot.GrindSkipPlayers`. It counts looks, not players: a bot that stands near one counts it again at each search. Always 0 while the setting is 0.
+- `guardsNear`: enemy players a bot with the seek role left alone because of `AiPlayerbot.PvpKeepFromGuardsYd`. Looks too, not players. Always 0 while the setting is 0.
+- `hunters`: fights that bots with the seek role began themselves. `huntersBack`: fights they took up because the other one (or its pet) already attacked them or had hurt them in the last 10 seconds.
+- `huntersGrave`: those of `hunters` where either of the two stood within 80 yards of a spirit healer's graveyard. The seekers' rules refuse these, so anything but 0 means that a start went round them.
+- `huntersGuard`: those of `hunters` where either of the two stood within `AiPlayerbot.PvpKeepFromGuardsYd` of a neutral guard's post, or within 80 yards while the setting is 0. With the setting on, anything but 0 means that a start went round the rule.
+- `skipPlayers`, `guardsYd`: the settings.
+
+Mob-killing orders on players are not in this line: they are `AttackAnythingAction` rows with entry 0 in `bot_events.csv`.
+
 ### PvP roll lines (while `AiPlayerbot.WorldPvpOddsSameLevel` is 0 or more)
 
 `TortoiseBots: pvp roll bot=<name> botLevel=<n> target=<name> targetLevel=<n> real=<0/1> gap=<n> odds=<n> yes=<0/1> why=<own|assist>` is written each time a seeking bot decides whether to attack someone it could attack now, once per meeting. A kill between the two ends the meeting (`WorldPvpKill` and `WorldPvpDeath` rows in `bot_events.csv`), so a new roll can follow it.

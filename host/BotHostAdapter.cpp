@@ -181,6 +181,18 @@ static void ReloadWorldPvpOddsKeys()
             "answer kept %d min", same, same < 0 ? " (off, the old odds)" : "", perLevel, floor, keep);
 }
 
+static void ReloadPvpStartsKeys()
+{
+    bool const on = ReadLiveConfUint("GrindSkipPlayers", "AiPlayerbot.GrindSkipPlayers") != 0;
+    if (on != TortoiseBots::GrindSkipPlayers().exchange(on))
+        TB_LOG_BASIC("TortoiseBots: the mob-killing pick starts no fight with a player or a player's pet outside battlegrounds "
+            "(AiPlayerbot.GrindSkipPlayers): %d", on ? 1 : 0);
+    uint32 const guardsYd = TortoiseBots::PvpClampGuardsYd(ReadLiveConfUint("PvpKeepFromGuardsYd", "AiPlayerbot.PvpKeepFromGuardsYd"));
+    if (guardsYd != TortoiseBots::PvpKeepFromGuardsYd().exchange(guardsYd))
+        TB_LOG_BASIC("TortoiseBots: bots with the seek role start no fight this near a neutral town's guard "
+            "(AiPlayerbot.PvpKeepFromGuardsYd): %u yd%s", guardsYd, guardsYd ? "" : " (off)");
+}
+
 static void ReloadTurnCapKeys()
 {
     uint32 const slowMs = ReadLiveConfUint("BotPerfSlowMs", "AiPlayerbot.BotPerfSlowMs");
@@ -225,6 +237,7 @@ static void ReloadTurnCapKeys()
         TB_LOG_BASIC("TortoiseBots: a travel target without an entry lets no players into the rpg targets "
             "(AiPlayerbot.RpgTargetsSkipPlayers): %u", skipPlayers);
     ai::ReloadTravelRouteCheckKeys();
+    ReloadPvpStartsKeys();
     ReloadWorldPvpOddsKeys();
 }
 
@@ -501,6 +514,22 @@ void BotHostAdapter::OnUpdate(uint32 diff)
         {
             s_pvpLineMs = nowMs ? nowMs : 1;
             std::string const line = TortoiseBots::WorldPvpTakeLine(TortoiseBots::WorldPvpCounts(), TortoiseBots::WorldPvpOdds());
+            TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
+        }
+    }
+    // The "pvp starts" line, whatever the settings say and also when all 0.
+    if (sPlayerbotAIConfig.enabled)
+    {
+        static uint32 s_pvpStartsLineMs = 0; // T4: world-thread
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (!s_pvpStartsLineMs)
+            s_pvpStartsLineMs = nowMs ? nowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(s_pvpStartsLineMs, nowMs) >= 60000)
+        {
+            s_pvpStartsLineMs = nowMs ? nowMs : 1;
+            std::string const line = TortoiseBots::PvpStartsTakeLine(TortoiseBots::PvpStartsCounts(),
+                TortoiseBots::GrindSkipPlayers().load(std::memory_order_relaxed),
+                TortoiseBots::PvpKeepFromGuardsYd().load(std::memory_order_relaxed));
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }

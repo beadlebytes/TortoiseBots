@@ -455,6 +455,7 @@ bool AttackEnemyPlayerAction::Execute(Event& event)
             ai->worldPvpPursuitGuidLow_ = targetLow;
             ai->worldPvpPursuitStartMs_ = nowMs;
             WorldPvpSeekLog::LogEngagement(ai, bot, target);
+            WorldPvpSeekChecks::CountStart(ai, bot, target->ToPlayer());
             if (TortoiseBots::WorldPvpOdds().sameLevel.load(std::memory_order_relaxed) >= 0)
                 ++TortoiseBots::WorldPvpCounts().engaged;
         }

@@ -8,6 +8,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/WorldPosition.h"
 #include "AttackersValue.h"
+#include "WorldPvpSeekChecks.h"
 #include "PossibleAttackTargetsValue.h"
 #include "PossibleTargetsValue.h"
 #include "playerbot/strategy/actions/ChooseTargetActions.h"
@@ -21,6 +22,7 @@
 #include "../../../../runtime/AltBotPolicy.h"
 #include "../../../../runtime/EventEnemies.h"
 #include "../../../../runtime/OpenGroupQuery.h"
+#include "../../../../runtime/WorldPvpPolicy.h"
 #include "Maps/GridNotifiers.h"
 #include "Maps/GridNotifiersImpl.h"
 #include "Maps/CellImpl.h"
@@ -405,6 +407,18 @@ Unit* GrindTargetValue::FindTargetForGrinding(int assistCount)
         if (!unit || !IsAllowedInstanceTarget(ai, unit))
             continue;
 
+        // AiPlayerbot.GrindSkipPlayers: a fight with a player is begun by "attack enemy player" and its rules (no
+        // graveyard, level odds, one answer per meeting), never by the search for a mob. A player's pet would start
+        // the same fight. One that already fights the bot is no new target: the attackers loop above misses casters.
+        Player* const ownerPlayer = unit->GetCharmerOrOwnerPlayerOrPlayerItself();
+        if (TortoiseBots::GrindPassesOver(TortoiseBots::GrindSkipPlayers().load(std::memory_order_relaxed),
+            bot->InBattleGround(), ownerPlayer != nullptr,
+            [&] { return WorldPvpSeekChecks::Fights(ai, bot, ownerPlayer); }))
+        {
+            ++TortoiseBots::PvpStartsCounts().grindPlayers;
+            logGrind(unit, "ignored (a player or a player's pet).");
+            continue;
+        }
 
         if (abs(bot->getPositionZ() - unit->getPositionZ()) > sPlayerbotAIConfig.spellDistance)
         {
