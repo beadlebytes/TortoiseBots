@@ -5171,6 +5171,20 @@ AiPlayerbot.JumpInBg = 0
 # spins the camera. The jump and its landing stay the same. While it turns the bot
 # takes a short turn every 100 ms. 0 = off. Minute line: "... | air turns ...".
 #AiPlayerbot.TravelJumpTurnShare = 0
+# 0 = full turns as above. 1 = a mix instead, and TravelJumpTurnShare does not count:
+# some jumps look ahead, the others turn a little to one side and back before they land.
+# Live on `.reload config`. Minute line: "... | mix: none <n>, small <n>", jumps by what
+# they did in the air; a jump under half a second in the air counts as none. All 0 with style 0.
+#AiPlayerbot.TravelJumpTurnStyle = 0
+# The mix: shares of the jumps (0-1); scaled when they do not add up to 1
+#AiPlayerbot.TravelJumpTurnNoneShare = 0.3
+#AiPlayerbot.TravelJumpTurnSmallShare = 0.5
+# A small turn goes 10 degrees to this many (10-120)
+#AiPlayerbot.TravelJumpTurnSmallMaxDeg = 60
+# No turn of the mix is faster than this (degrees a second, 100-1000)
+#AiPlayerbot.TravelJumpTurnMaxDegPerSec = 400
+# How often the next turn of a bot goes the other way (0-1)
+#AiPlayerbot.TravelJumpTurnOtherWayShare = 0.7
 # Hold the ready-check confirm until buffs settle (grace) or a 30 s cap fires,
 # instead of answering ready and buffing through the pull. Off by default;
 # the readiness text report is immediate either way.

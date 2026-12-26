@@ -233,10 +233,38 @@ namespace
         return TJ::StartSpin(spin, now);
     }
 
+    // TravelJumpTurnStyle 1
+    void MixTurn(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, TJ::Point const& from, float homeO, uint32 now)
+    {
+        TJ::Config const& c = TJ::Cfg();
+        TJ::Stats& stats = TJ::Counters();
+        TJ::Turn kind = TJ::PickTurn(c, urand(0, 0x7fffffff));
+        float const last = s.spin.airMs ? s.spin.dir : 0.0f; // 0: its first turn, any way
+        if (kind != TJ::TurnNone && !StartTurn(ai, bot, s.spin, from, homeO, now))
+        {
+            kind = TJ::TurnNone; // too short a jump
+            if (last != 0.0f)
+                s.spin.dir = last;
+        }
+        TJ::Count(stats.kinds[kind]);
+        if (kind == TJ::TurnNone)
+            return;
+        if (last != 0.0f)
+            s.spin.dir = TJ::NextDir(last, c.otherWayPer10k.load(std::memory_order_relaxed), urand(0, 9999));
+        TJ::MakeSmall(s.spin, static_cast<float>(urand(0, 10000)) / 10000.0f,
+            static_cast<float>(c.smallMaxDeg.load(std::memory_order_relaxed)), static_cast<float>(c.maxDegPerSec.load(std::memory_order_relaxed)));
+        TJ::Count(stats.turns);
+    }
+
     // TravelJumpTurnShare
     void MaybeStartSpin(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, TJ::Point const& from, float homeO, uint32 now)
     {
         s.spin.on = false;
+        if (TJ::Cfg().turnStyle.load(std::memory_order_relaxed))
+        {
+            MixTurn(ai, bot, s, from, homeO, now);
+            return;
+        }
         uint32 const share = TJ::Cfg().turnSharePer10k.load(std::memory_order_relaxed);
         if (share && urand(0, 9999) < share && StartTurn(ai, bot, s.spin, from, homeO, now))
             TJ::Count(TJ::Counters().turns);
@@ -1181,8 +1209,10 @@ void ai::IdleHopReloadConfig()
 void ai::TravelJumpReloadConfig()
 {
     static char const* const kSuffixes[] = {"", "MountedChain", "JumpyShare", "BurstEveryMinSec", "BurstEveryMaxSec",
-        "BurstMinMs", "BurstMaxMs", "GapMinMs", "GapMaxMs", "TurnShare"};
-    static char const* const kDefaults[] = {"0", "0", "0.25", "60", "120", "3000", "5000", "100", "500", "0"};
+        "BurstMinMs", "BurstMaxMs", "GapMinMs", "GapMaxMs", "TurnShare", "TurnStyle", "TurnNoneShare", "TurnSmallShare",
+        "TurnSmallMaxDeg", "TurnMaxDegPerSec", "TurnOtherWayShare"};
+    static char const* const kDefaults[] = {"0", "0", "0.25", "60", "120", "3000", "5000", "100", "500", "0",
+        "0", "0.3", "0.5", "60", "400", "0.7"};
     auto const entries = sPlayerbotAIConfig.FindConfigEntries("TravelJump");
     for (size_t i = 0; i < sizeof(kSuffixes) / sizeof(kSuffixes[0]); ++i)
     {

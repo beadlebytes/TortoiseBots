@@ -170,7 +170,28 @@ namespace ai::TravelJumpPolicy
     constexpr std::uint32_t kSpinMinAirMs = 500; // a shorter jump has no room for a turn
     constexpr std::uint32_t kSpinMaxAirMs = 3000;
 
-    // One full turn during one jump. The jump itself (its direction, speed and
+    // What a jump does in the air with TravelJumpTurnStyle 1.
+    enum Turn : int
+    {
+        TurnNone = 0, // looks ahead
+        TurnSmall,    // out to one side and back
+        TurnKinds
+    };
+
+    // A turn of style 1 is drawn at take-off as a line through these: this far round, this long after take-off.
+    struct Knot
+    {
+        std::uint32_t ms = 0;
+        float rad = 0.0f;
+    };
+
+    constexpr float kDeg = kFullTurn / 360.0f;
+    constexpr float kSmallMinDeg = 10.0f;
+    constexpr float kStepDeg = 30.0f;            // no two steps of a turn much further apart
+    constexpr std::uint32_t kSpinMinStepMs = 25;
+    constexpr std::uint32_t kLateMs = 50;        // a step can come a server update late
+
+    // One full turn during one jump, or a turn of style 1 (knotCount > 0). The jump itself (its direction, speed and
     // landing) is not changed: only where the bot looks while it is in the air.
     struct Spin
     {
@@ -184,6 +205,9 @@ namespace ai::TravelJumpPolicy
         std::uint32_t takeoffMs = 0;
         std::uint32_t airMs = 0;
         std::uint32_t nextAtMs = 0;
+        Knot knots[4];
+        int knotCount = 0;             // 0 = the full turn
+        std::uint32_t lastMs = 0;      // the last step, after take-off (style 1)
     };
 
     // Time in the air by the arc itself, not by the jump timer (that one waits up to
@@ -205,14 +229,82 @@ namespace ai::TravelJumpPolicy
         s.airMs = AirMs(std::sqrt(dx * dx + dy * dy), s.hSpeed, s.vSpeed);
         s.nextAtMs = nowMs + kSpinLeadMs;
         s.done = false;
+        s.knotCount = 0;
+        s.lastMs = 0;
         s.on = s.airMs >= kSpinMinAirMs;
         return s.on;
+    }
+
+    // How far round a turn of style 1 is by now, without its direction.
+    inline float Turned(Spin const& s, std::uint32_t elapsedMs)
+    {
+        if (elapsedMs <= s.knots[0].ms)
+            return s.knots[0].rad;
+        for (int i = 1; i < s.knotCount; ++i)
+        {
+            Knot const& a = s.knots[i - 1];
+            Knot const& b = s.knots[i];
+            if (elapsedMs < b.ms)
+                return a.rad + (b.rad - a.rad) * static_cast<float>(elapsedMs - a.ms) / static_cast<float>(b.ms - a.ms);
+        }
+        return s.knots[s.knotCount - 1].rad;
+    }
+
+    // When the step after this moment is due, after take-off: 100 ms or 30 degrees on, and always at a knot.
+    inline std::uint32_t NextStepMs(Spin const& s, std::uint32_t elapsedMs)
+    {
+        for (int i = 1; i < s.knotCount; ++i)
+        {
+            Knot const& a = s.knots[i - 1];
+            Knot const& b = s.knots[i];
+            if (elapsedMs >= b.ms)
+                continue;
+            float const perMs = std::fabs(b.rad - a.rad) / static_cast<float>(std::max(b.ms - a.ms, 1u));
+            std::uint32_t step = kSpinStepMs;
+            if (perMs * static_cast<float>(kSpinStepMs) > kStepDeg * kDeg)
+                step = std::max(static_cast<std::uint32_t>(kStepDeg * kDeg / perMs), kSpinMinStepMs);
+            return std::min(std::max(elapsedMs, a.ms) + step, b.ms);
+        }
+        return elapsedMs;
+    }
+
+    // Turns the started full turn into a small one: out in the first half, back in the second, home again 100 ms before
+    // landing. part 0..1 picks the size, from 10 degrees to maxDeg or as far as the top speed allows.
+    inline void MakeSmall(Spin& s, float part, float maxDeg, float degPerSec)
+    {
+        std::uint32_t const end = s.airMs - kSpinTailMs, mid = (kSpinLeadMs + end) / 2;
+        // the largest swing can go out a server update late, and the way back must still keep to the speed
+        float const cap = degPerSec * static_cast<float>(mid - kSpinLeadMs - kLateMs) / 1000.0f;
+        float const most = std::min(maxDeg, cap), least = std::min(kSmallMinDeg, most);
+        s.knots[0] = {kSpinLeadMs, 0.0f};
+        s.knots[1] = {mid, (least + (most - least) * part) * kDeg};
+        s.knots[2] = {end, 0.0f};
+        s.knotCount = 3;
+        s.nextAtMs = s.takeoffMs + NextStepMs(s, kSpinLeadMs);
+    }
+
+    // The next turn mostly goes the other way. roll 0..9999.
+    inline float NextDir(float last, std::uint32_t otherWayPer10k, std::uint32_t roll)
+    {
+        return roll < otherWayPer10k ? -last : last;
     }
 
     // Facing this long after take-off, 0..2 pi. By the clock, not by the step count:
     // a late step catches up, and the turn always ends facing home.
     inline float SpinFacing(Spin const& s, std::uint32_t elapsedMs)
     {
+        if (s.knotCount)
+        {
+            float turned = Turned(s, elapsedMs);
+            // the largest swing is always shown, also when its step came late
+            for (int i = 1; i + 1 < s.knotCount; ++i)
+                if (s.lastMs < s.knots[i].ms && s.knots[i].ms <= elapsedMs)
+                    turned = std::max(turned, s.knots[i].rad);
+            float o = std::fmod(s.homeO + s.dir * turned, kFullTurn);
+            if (o < 0.0f)
+                o += kFullTurn;
+            return o;
+        }
         std::uint32_t const end = s.airMs - kSpinTailMs;
         if (elapsedMs <= kSpinLeadMs || elapsedMs >= end)
             return s.homeO;
@@ -246,6 +338,19 @@ namespace ai::TravelJumpPolicy
     // After a step was sent: when the next one is due, or done.
     inline void SpinStepped(Spin& s, std::uint32_t nowMs)
     {
+        if (s.knotCount)
+        {
+            std::uint32_t const elapsed = nowMs - s.takeoffMs;
+            bool const late = elapsed > s.knots[s.knotCount - 2].ms && s.lastMs < s.knots[s.knotCount - 2].ms;
+            s.lastMs = elapsed;
+            if (elapsed >= s.knots[s.knotCount - 1].ms && !late)
+                s.done = true;
+            else if (elapsed >= s.knots[s.knotCount - 1].ms) // this one showed the swing, the way home is still to come
+                s.nextAtMs = nowMs + kSpinMinStepMs;
+            else
+                s.nextAtMs = s.takeoffMs + NextStepMs(s, elapsed);
+            return;
+        }
         std::uint32_t const end = s.takeoffMs + s.airMs - kSpinTailMs;
         if (Reached(nowMs, end))
             s.done = true;
@@ -369,7 +474,37 @@ namespace ai::TravelJumpPolicy
         std::atomic<std::uint32_t> gapMinMs{100};
         std::atomic<std::uint32_t> gapMaxMs{500};
         std::atomic<std::uint32_t> turnSharePer10k{0};
+        std::atomic<std::uint32_t> turnStyle{0};
+        std::atomic<std::uint32_t> kindPer10k[TurnKinds]; // the mix of style 1
+        std::atomic<std::uint32_t> smallMaxDeg{60};
+        std::atomic<std::uint32_t> maxDegPerSec{400};
+        std::atomic<std::uint32_t> otherWayPer10k{7000};
+
+        Config()
+        {
+            kindPer10k[TurnNone].store(3000, std::memory_order_relaxed);
+            kindPer10k[TurnSmall].store(5000, std::memory_order_relaxed);
+        }
     };
+
+    // The kind of the next turn from a roll. Shares that do not add up to 1 are scaled; all 0 = no turns.
+    inline Turn PickTurn(Config const& c, std::uint32_t roll)
+    {
+        std::uint32_t total = 0;
+        for (auto const& k : c.kindPer10k)
+            total += k.load(std::memory_order_relaxed);
+        if (!total)
+            return TurnNone;
+        std::uint32_t at = roll % total;
+        for (int i = 0; i < TurnKinds; ++i)
+        {
+            std::uint32_t const k = c.kindPer10k[i].load(std::memory_order_relaxed);
+            if (at < k)
+                return static_cast<Turn>(i);
+            at -= k;
+        }
+        return TurnNone;
+    }
 
     inline Config& Cfg()
     {
@@ -389,11 +524,19 @@ namespace ai::TravelJumpPolicy
             c.on.store(n != 0);
         else if (suffix == "MountedChain")
             c.mountedChain.store(n != 0);
-        else if (suffix == "JumpyShare" || suffix == "TurnShare")
+        else if (suffix == "TurnStyle")
+            c.turnStyle.store(std::min(u, 1u));
+        else if (suffix == "TurnSmallMaxDeg")
+            c.smallMaxDeg.store(std::min(std::max(u, 10u), 120u));
+        else if (suffix == "TurnMaxDegPerSec")
+            c.maxDegPerSec.store(std::min(std::max(u, 100u), 1000u));
+        else if (suffix == "JumpyShare" || suffix == "TurnShare" || suffix == "TurnNoneShare" || suffix == "TurnSmallShare" ||
+            suffix == "TurnOtherWayShare")
         {
             double const share = std::atof(value.c_str());
             double const clamped = share < 0.0 ? 0.0 : share > 1.0 ? 1.0 : share;
-            (suffix == "TurnShare" ? c.turnSharePer10k : c.sharePer10k)
+            (suffix == "TurnShare" ? c.turnSharePer10k : suffix == "TurnNoneShare" ? c.kindPer10k[TurnNone] :
+                suffix == "TurnSmallShare" ? c.kindPer10k[TurnSmall] : suffix == "TurnOtherWayShare" ? c.otherWayPer10k : c.sharePer10k)
                 .store(static_cast<std::uint32_t>(clamped * 10000.0 + 0.5));
         }
         else if (suffix == "BurstEveryMinSec")
@@ -486,6 +629,7 @@ namespace ai::TravelJumpPolicy
         std::atomic<std::uint32_t> turnsUnfinished{0}; // landed before the last step (the bot's turn came late)
         std::atomic<std::uint32_t> turnsCut{0};      // the jump itself was replaced (knockback, teleport)
         std::atomic<std::uint32_t> turnsOff{0};      // landed over 1 yd from the plan, or not facing home
+        std::atomic<std::uint32_t> kinds[TurnKinds]; // jumps of style 1 by what they did in the air
         Hist landToNext; // mounted chain: landing -> next jump
         Hist resumeGap;  // landing -> travel path re-launched
 
@@ -493,6 +637,8 @@ namespace ai::TravelJumpPolicy
         {
             for (auto& s : stops)
                 s.store(0, std::memory_order_relaxed);
+            for (auto& k : kinds)
+                k.store(0, std::memory_order_relaxed);
         }
     };
 
@@ -542,16 +688,21 @@ namespace ai::TravelJumpPolicy
         std::uint32_t const landMax = s.landToNext.Take(land);
         std::uint32_t const gapMax = s.resumeGap.Take(gap);
 
-        char buf[768];
+        std::uint32_t kinds[TurnKinds];
+        for (int i = 0; i < TurnKinds; ++i)
+            kinds[i] = s.kinds[i].exchange(0, std::memory_order_relaxed);
+
+        char buf[1024];
         std::snprintf(buf, sizeof(buf),
             "TRAVELJUMP bursts %u (foot %u, mounted %u) jumps %u | ended early: water %u, combat %u, noPlayer %u, "
             "notMoving %u, transport %u, other %u | corner skips %u | idleJumps %u, fightJumps %u | landing->next jump p50/p95/max %u/%u/%u ms "
             "(mounted) | resume gap p50/p95/max %u/%u/%u ms, failed %u, repaths %u (after the burst %u) | "
-            "air turns %u (steps %u, unfinished %u, cut %u, landed off %u)",
+            "air turns %u (steps %u, unfinished %u, cut %u, landed off %u) | mix: none %u, small %u",
             foot + mounted, foot, mounted, jumps, stops[StopWater], stops[StopCombat], stops[StopNoPlayer],
             stops[StopNotMoving], stops[StopTransport], stops[StopOther], corners, idle, fight,
             Hist::Percentile(land, 50), Hist::Percentile(land, 95), landMax, Hist::Percentile(gap, 50),
-            Hist::Percentile(gap, 95), gapMax, failed, repaths, after, turns, turnSteps, unfinished, cut, off);
+            Hist::Percentile(gap, 95), gapMax, failed, repaths, after, turns, turnSteps, unfinished, cut, off,
+            kinds[TurnNone], kinds[TurnSmall]);
         return buf;
     }
 }

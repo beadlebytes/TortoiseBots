@@ -8,6 +8,8 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
+#include <vector>
 
 using namespace ai::TravelJumpPolicy;
 
@@ -340,6 +342,83 @@ static void TestSpin()
     CHECK(c.turnSharePer10k.load() == 0);
 }
 
+// Bot turns come when a step is due, lateMs later at worst.
+static void TestSmallTurns()
+{
+    for (std::uint32_t lateMs : {0u, 20u, 50u})
+        for (float hSpeed : {7.0f, 14.0f})
+            for (float length : {3.6f, 4.2f, 5.8f, 8.0f}) // 514 ms in the air and more on foot
+                for (float part : {0.0f, 0.5f, 1.0f})
+                    for (float dir : {1.0f, -1.0f})
+                    {
+                        Spin s = LevelSpin(dir);
+                        s.hSpeed = hSpeed;
+                        s.land = {s.from.x + s.cosA * length * hSpeed / 7.0f, s.from.y + s.sinA * length * hSpeed / 7.0f, s.from.z};
+                        CHECK(StartSpin(s, 1000));
+                        MakeSmall(s, part, 60.0f, 400.0f);
+                        float const peak = s.knots[1].rad / kDeg;
+                        CHECK(peak >= 9.99f && peak <= 60.01f);
+                        if (part == 0.0f)
+                            CHECK(Close(peak, 10.0f, 0.01f));
+                        if (part == 1.0f && s.airMs > 700)
+                            CHECK(Close(peak, 60.0f, 0.01f));
+                        std::vector<std::pair<std::uint32_t, float>> sent{{0u, 0.0f}};
+                        while (!s.done && s.nextAtMs + lateMs < 1000 + s.airMs)
+                        {
+                            std::uint32_t const now = s.nextAtMs + lateMs;
+                            CHECK(SpinDue(s, now) && now - 1000 > sent.back().first);
+                            float const off = std::remainder(SpinFacing(s, now - 1000) - s.homeO, kFullTurn) * dir / kDeg;
+                            CHECK(off > -0.01f); // never to the other side
+                            sent.push_back({now - 1000, off});
+                            SpinStepped(s, now);
+                        }
+                        CHECK(s.done && Close(sent.back().second, 0.0f, 0.01f)); // home before it lands
+                        float most = 0.0f;
+                        for (std::size_t i = 1; i < sent.size(); ++i)
+                        {
+                            most = std::max(most, sent[i].second);
+                            CHECK(sent[i].first - sent[i - 1].first <= (i == 1 ? 200u : 100u) + lateMs);
+                            // a late step may be a larger one, but never faster than the top speed
+                            CHECK(std::fabs(sent[i].second - sent[i - 1].second) <=
+                                (lateMs ? 0.4f * static_cast<float>(sent[i].first - sent[i - 1].first) : 30.0f) + 0.5f);
+                            for (std::size_t k = 0; k < i; ++k) // as jump-turn-mix.py measures it
+                                if (sent[i].first - sent[k].first >= 200)
+                                {
+                                    CHECK(std::fabs(sent[i].second - sent[k].second) * 1000.0f / (sent[i].first - sent[k].first) <= 400.5f);
+                                    break;
+                                }
+                        }
+                        CHECK(Close(most, peak, 0.01f)); // the largest swing was shown
+                    }
+
+    // a full turn after a small one is a full turn again
+    Spin s = LevelSpin(1.0f);
+    StartSpin(s, 1000);
+    MakeSmall(s, 0.5f, 60.0f, 400.0f);
+    StartSpin(s, 5000);
+    CHECK(!s.knotCount && s.nextAtMs == 5000 + kSpinLeadMs);
+
+    CHECK(NextDir(1.0f, 7000, 6999) == -1.0f && NextDir(1.0f, 7000, 7000) == 1.0f && NextDir(-1.0f, 7000, 0) == 1.0f);
+}
+
+static void TestMix()
+{
+    Config c;
+    CHECK(c.turnStyle.load() == 0);
+    int n[TurnKinds] = {};
+    for (std::uint32_t r = 0; r < 8000; ++r)
+        ++n[PickTurn(c, r)];
+    CHECK(n[TurnNone] == 3000 && n[TurnSmall] == 5000); // 0.3 and 0.5, scaled
+    CHECK(ApplyKey(c, "TurnNoneShare", "0") && PickTurn(c, 0) == TurnSmall);
+    CHECK(ApplyKey(c, "TurnSmallShare", "0") && PickTurn(c, 123) == TurnNone);
+    CHECK(ApplyKey(c, "TurnStyle", "5") && c.turnStyle.load() == 1);
+    CHECK(ApplyKey(c, "TurnStyle", "0") && c.turnStyle.load() == 0);
+    CHECK(ApplyKey(c, "TurnSmallMaxDeg", "500") && c.smallMaxDeg.load() == 120);
+    CHECK(ApplyKey(c, "TurnMaxDegPerSec", "0") && c.maxDegPerSec.load() == 100);
+    CHECK(ApplyKey(c, "TurnOtherWayShare", "0.25") && c.otherWayPer10k.load() == 2500);
+    CHECK(c.turnSharePer10k.load() == 0 && c.sharePer10k.load() == 2500);
+}
+
 static void TestLandingAndRepaths()
 {
     // on the landing the bot stands still: that alone does not end the burst
@@ -393,13 +472,14 @@ static void TestHistAndLine()
     Count(s.turnSteps);
     Count(s.turnSteps);
     Count(s.turnsCut);
+    Count(s.kinds[TurnSmall]);
     std::string const line = TakeLine(s);
     CHECK(line.find("TRAVELJUMP bursts 2 (foot 1, mounted 1) jumps 1") == 0);
     CHECK(line.find("water 1,") != std::string::npos);
     CHECK(line.find("| idleJumps 1, fightJumps 2 |") != std::string::npos);
     CHECK(line.find("p50/p95/max 50/50/900 ms (mounted)") != std::string::npos);
     CHECK(line.find("resume gap p50/p95/max 2010/2010/5000 ms") != std::string::npos);
-    CHECK(line.find("| air turns 1 (steps 2, unfinished 0, cut 1, landed off 0)") != std::string::npos);
+    CHECK(line.find("| air turns 1 (steps 2, unfinished 0, cut 1, landed off 0) | mix: none 0, small 1") != std::string::npos);
     // not cut short by the buffer, even with every number at its longest
     Stats big;
     for (auto* n : {&big.burstsFoot, &big.burstsMounted, &big.jumps, &big.cornerSkips, &big.idleJumps, &big.fightJumps, &big.resumesFailed, &big.repaths, &big.repathsAfter, &big.turns,
@@ -407,7 +487,10 @@ static void TestHistAndLine()
         n->store(4000000000u);
     for (auto& n : big.stops)
         n.store(4000000000u);
-    CHECK(TakeLine(big).back() == ')');
+    big.kinds[TurnNone] = 4000000000u;
+    big.kinds[TurnSmall] = 4000000001u;
+    std::string const full = TakeLine(big);
+    CHECK(full.find("small 4000000001") + 16 == full.size());
     // taken: the next line is all zeros
     std::string const empty = TakeLine(s);
     CHECK(empty.find("bursts 0 (foot 0, mounted 0) jumps 0") != std::string::npos);
@@ -431,6 +514,8 @@ int main()
     TestConfig();
     TestTurnWait();
     TestSpin();
+    TestSmallTurns();
+    TestMix();
     TestLandingAndRepaths();
     TestHistAndLine();
     std::printf("test_travel_jump_policy: %d checks passed\n", checks);
