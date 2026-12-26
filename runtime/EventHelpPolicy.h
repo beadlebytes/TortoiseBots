@@ -299,6 +299,21 @@ inline Lost LostOf(HelperFacts const& f)
         return Lost::Taken;
     return f.gaveUp ? Lost::Dead : f.farMs >= kFarMs ? Lost::Strayed : Lost::None;
 }
+struct Mate
+{
+    bool claimed = false;
+    bool between = false; // two maps
+    uint32_t goneMs = 0;
+};
+// Leaves this one the crew's party later, because another member is between two maps? The core does not find that one: out of a
+// party of two it would stay a member of nothing (OpenGroup::BetweenMaps).
+inline bool WaitsForMate(std::vector<Mate> const& crew, size_t self, bool inParty)
+{
+    for (size_t i = 0; i < crew.size(); ++i)
+        if (inParty && i != self && crew[self].claimed && crew[i].claimed && crew[i].between && crew[i].goneMs < OpenGroup::kBetweenMs)
+            return true;
+    return false;
+}
 // A dead helper comes back while it is still worth it.
 inline bool MayRunBack(Request const& r, int64_t now) { return r.end - now >= kWorthSeconds; }
 // How long a helper is too far away. Only one that has been there: they land and walk in on any side. Stands still while it

@@ -819,21 +819,23 @@ void LftBotFillService::Update(uint32_t diff)
                     // index as order. Entrants outside a live group stand
                     // alone, like a solo queue (or an unchanged party member
                     // by the same leader key) in the core.
+                    bool whole = true;
                     if (Player* live = sObjectAccessor.FindPlayer(q.guid))
                         if (Group* group = live->GetGroup())
                             if (group->GetMembersCount() > 1)
                             {
                                 block = group->GetLeaderGuid().GetCounter();
-                                uint32_t slot = 0;
+                                uint32_t slot = 0, here = 0;
                                 for (Group::MemberSlot const& member : group->GetMemberSlots())
                                 {
                                     if (member.guid == q.guid)
-                                    {
                                         seq = slot;
-                                        break;
-                                    }
+                                    here += !committed.count(member.guid.GetCounter()) && std::any_of(queued.begin(), queued.end(),
+                                        [&member, &instance](LFTManager::QueuedInfo const& other)
+                                        { return other.guid == member.guid && HasInstance(other.instances, instance); });
                                     ++slot;
                                 }
+                                whole = LftPartyIsWhole(group->isRaidGroup() || group->isBGGroup(), slot, here);
                             }
                     LftCompEntry entry;
                     entry.guidLow = self;
@@ -842,6 +844,7 @@ void LftBotFillService::Update(uint32_t diff)
                     entry.blockId = block;
                     entry.blockSeq = seq;
                     entry.human = human;
+                    entry.whole = whole;
                     entries.push_back(entry);
                 }
                 if (!hasHuman)
@@ -851,7 +854,7 @@ void LftBotFillService::Update(uint32_t diff)
                 comp = LftComputeMissingRoles(entries);
                 if (comp.blockedHumans)
                 {
-                    TB_LOG_DETAIL("TortoiseBots: LFT fill waits for instance %s (human party fits no 1/1/3 slot; no bots queued)", instance.c_str());
+                    TB_LOG_DETAIL("TortoiseBots: LFT fill waits for instance %s (a human party fits no 1/1/3 slot, is a raid or is not all in the queue; no bots queued)", instance.c_str());
                     continue;
                 }
             }

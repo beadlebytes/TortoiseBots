@@ -223,6 +223,20 @@ void Life()
     f.goneMs = 5 * 60 * 1000;
     CHECK(LostOf(f) == Lost::Offline);
     f.between = false;
+    {
+        std::vector<Mate> crew(2);
+        crew[0].claimed = crew[1].claimed = crew[1].between = true;
+        CHECK(WaitsForMate(crew, 0, true) && !WaitsForMate(crew, 0, false)); // out of the party there is nothing to wait for
+        CHECK(!WaitsForMate(crew, 1, true));                                 // nobody else is away
+        crew[1].goneMs = 5 * 60 * 1000;
+        CHECK(!WaitsForMate(crew, 0, true));
+        crew[1].goneMs = 0;
+        crew[1].claimed = false; // still on paper
+        CHECK(!WaitsForMate(crew, 0, true));
+        crew[1].claimed = true;
+        crew[0].claimed = false;
+        CHECK(!WaitsForMate(crew, 0, true));
+    }
     f.found = true;
     CHECK(LostOf(f) == Lost::Taken);
     f.ours = true;

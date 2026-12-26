@@ -16,6 +16,7 @@ using TortoiseBots::LftCompEntry;
 using TortoiseBots::LftCompResult;
 using TortoiseBots::LftComputeMissingRoles;
 using TortoiseBots::LftFillSide;
+using TortoiseBots::LftPartyIsWhole;
 using TortoiseBots::LftCompPickRole;
 using TortoiseBots::kLftRoleTank;
 using TortoiseBots::kLftRoleHealer;
@@ -126,6 +127,25 @@ int main()
         CHECK(r.needTank == 1 && r.needHeal == 1 && r.needDps == 3 && !r.blockedHumans);
     }
     std::cout << "  [PASS] empty simulation reports the full set\n";
+
+    // (9b) A party the core gives no offer (a raid, or a member not queued) sits out: no bots for it, but for the others.
+    {
+        CHECK(LftPartyIsWhole(false, 3, 3) && !LftPartyIsWhole(false, 3, 2) && !LftPartyIsWhole(true, 3, 3));
+        LftCompEntry a = Member(51, 100, kLftRoleTank, 51, 0), b = Member(52, 100, kLftRoleHealer, 51, 1);
+        a.whole = b.whole = false;
+        LftCompResult r = Run({a, b});
+        CHECK(r.blockedHumans && r.needTank == 0 && r.needHeal == 0 && r.needDps == 0);
+        r = Run({a}); // the only one of its party in the queue
+        CHECK(r.blockedHumans && r.needTank == 0 && r.needHeal == 0 && r.needDps == 0);
+        r = Run({a, Solo(60, 200, kLftRoleHealer, false)}); // a bot alone is no reason to fill
+        CHECK(r.blockedHumans && r.needDps == 0);
+        r = Run({a, b, Solo(61, 200, kLftRoleDamage)});
+        CHECK(!r.blockedHumans && r.needTank == 1 && r.needHeal == 1 && r.needDps == 2);
+        a.whole = b.whole = true;
+        r = Run({a, b});
+        CHECK(!r.blockedHumans && r.needTank == 0 && r.needHeal == 0 && r.needDps == 3);
+    }
+    std::cout << "  [PASS] a party without an offer gets no bots\n";
 
     // (10) A queued party of both sides gets bots of its leader's side, where
     // the server allows such parties; everybody else those of their own.

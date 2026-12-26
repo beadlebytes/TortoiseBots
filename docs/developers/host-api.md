@@ -684,7 +684,9 @@ through the native addon path.
 
 A queued party of both sides (only with the core's
 `AllowTwoSide.Interaction.Group = 1`) is filled with bots of its leader's side;
-everybody else with bots of their own.
+everybody else with bots of their own. The core gives a raid, or a party with a
+member who is not queued for the dungeon, no offer; such a party gets no bots
+until that changes (the detail log says `LFT fill waits`).
 
 Candidates are filtered in memory by team, hardcore state, group/live state,
 role, and the authoritative Turtle client `LFT_Data.lua` `LFT_Instances`

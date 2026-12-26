@@ -50,6 +50,7 @@ private:
         int seconds = -1;       // from the pick to the arrival
         uint32_t deaths = 0;
         bool dead = false;
+        bool leaves = false;    // as soon as nobody of the party is between two maps (WaitsForMate)
         uint64_t target = 0;    // ordered last ...
         uint32_t orderMs = 0;   // ... at this server time
     };
@@ -77,6 +78,7 @@ private:
 
     void ReadSwitch(uint32_t nowMs);
     void KeepHelpers(Crew& crew, uint32_t passedMs, uint32_t nowMs);
+    static bool WaitsForMate(Crew const& crew, size_t self);
     void Look(Crew& crew, int64_t now);
     void Bring(uint32_t passedMs, uint32_t nowMs); // one parked helper at a time, over all crews
     void Move(Crew& crew, Helper& helper, int64_t now, uint32_t nowMs);

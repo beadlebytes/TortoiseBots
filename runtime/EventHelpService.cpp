@@ -279,7 +279,7 @@ void EventHelpService::Update(uint32_t diff)
         crew.fighting = IsFighting(crew.fighting, MayFight(crew.request, EnemyHere(crew)), inCombat);
         for (Helper& helper : crew.helpers)
         {
-            if (!helper.claimed)
+            if (!helper.claimed || helper.leaves)
                 continue;
             EventEnemies::Instance().Set(helper.guid, crew.request.number, crew.request.enemies, crew.fighting);
             if (fought && !crew.fighting)
@@ -337,7 +337,8 @@ void EventHelpService::KeepHelpers(Crew& crew, uint32_t passedMs, uint32_t nowMs
             bot->IsAlive() && !sServerFacade.IsInCombat(bot));
         f.farMs = helper.farMs;
         Lost const lost = LostOf(f);
-        if (lost == Lost::None)
+        helper.leaves = lost != Lost::None && WaitsForMate(crew, i);
+        if (lost == Lost::None || helper.leaves)
         {
             if (!helper.parked)
                 Claim(helper); // renews it
@@ -349,6 +350,17 @@ void EventHelpService::KeepHelpers(Crew& crew, uint32_t passedMs, uint32_t nowMs
         LetGo(crew, helper, LostName(lost), nowMs);
         crew.helpers.erase(crew.helpers.begin() + static_cast<std::ptrdiff_t>(i));
     }
+}
+
+bool EventHelpService::WaitsForMate(Crew const& crew, size_t self)
+{
+    ::Player* const bot = OpenGroup::FindBot(crew.helpers[self].guid);
+    ::Group* const group = bot ? bot->GetGroup() : nullptr;
+    std::vector<Mate> mates;
+    for (Helper const& helper : crew.helpers)
+        mates.push_back({ helper.claimed, helper.claimed && OpenGroup::BetweenMaps(helper.guid),
+            crew.ending == End::None ? helper.goneMs : crew.endedMs });
+    return EventHelp::WaitsForMate(mates, self, crew.groupId && (!bot || (group && group->GetId() == crew.groupId)));
 }
 
 bool EventHelpService::Claim(Helper& helper) const
@@ -568,16 +580,18 @@ void EventHelpService::Gather(Crew& crew, int64_t now)
         if (own && crew.groupId && own->GetId() == crew.groupId)
             group = own;
         Member m;
-        m.there = bot && helper.arrived && OpenGroup::Present(bot) && bot->IsAlive() && !sServerFacade.IsInCombat(bot) &&
+        m.there = bot && helper.arrived && !helper.leaves && OpenGroup::Present(bot) && bot->IsAlive() && !sServerFacade.IsInCombat(bot) &&
             Yards(bot, crew.request.map, crew.request.gather) <= kThereYards;
         m.tank = helper.role == Role::Tank;
         m.leads = own && group == own && own->IsLeader(bot->GetObjectGuid());
         bots.push_back(bot);
         members.push_back(m);
     }
-    if (!group)
+    // Is one away, between two maps or offline for a moment, the party may still be there with nobody in sight.
+    if (!group && std::none_of(crew.helpers.begin(), crew.helpers.end(),
+            [](Helper const& helper) { return helper.claimed && !OpenGroup::FindBot(helper.guid); }))
         crew.groupId = 0;
-    else if (std::any_of(bots.begin(), bots.end(), [group](::Player* bot) { return bot && bot->GetGroup() == group && OpenGroup::WithRealPlayer(bot); }))
+    else if (group && std::any_of(bots.begin(), bots.end(), [group](::Player* bot) { return bot && bot->GetGroup() == group && OpenGroup::WithRealPlayer(bot); }))
         return; // a player has joined: who leads and who comes in is his business
     int const leader = LeaderOf(members, IsSoon(crew.request, now));
     if (leader < 0)
@@ -673,7 +687,7 @@ void EventHelpService::Fight(Crew& crew, uint32_t nowMs)
     std::vector<std::pair<Helper*, ::Player*>> fighters;
     for (Helper& helper : crew.helpers)
     {
-        ::Player* const bot = helper.claimed && helper.arrived ? OpenGroup::FindBot(helper.guid) : nullptr;
+        ::Player* const bot = helper.claimed && helper.arrived && !helper.leaves ? OpenGroup::FindBot(helper.guid) : nullptr;
         if (!bot || !OpenGroup::Present(bot) || !bot->IsAlive() || !OpenGroup::AiOf(bot))
             continue;
         healer = helper.role == Role::Heal ? bot : healer;
@@ -724,7 +738,7 @@ void EventHelpService::Fight(Crew& crew, uint32_t nowMs)
     }
 }
 
-// It is over: each one leaves as soon as it is out of its fight and on a map.
+// It is over: each one leaves as soon as it is out of its fight and it and the others of the party are on a map.
 bool EventHelpService::Finish(Crew& crew, uint32_t passedMs, uint32_t nowMs)
 {
     crew.endedMs += passedMs;
@@ -737,9 +751,9 @@ bool EventHelpService::Finish(Crew& crew, uint32_t passedMs, uint32_t nowMs)
             ++i;
             continue;
         }
-        if (helper.claimed && crew.endedMs < OpenGroup::kBetweenMs && OpenGroup::BetweenMaps(helper.guid))
+        if ((helper.claimed && crew.endedMs < OpenGroup::kBetweenMs && OpenGroup::BetweenMaps(helper.guid)) || WaitsForMate(crew, i))
         {
-            Claim(helper); // renews it; it is let go when it is back
+            Claim(helper); // renews it; it is let go when all are back
             ++i;
             continue;
         }

@@ -56,7 +56,15 @@ struct LftCompEntry
     uint32_t blockId = 0;   // party block (core queueLeaderGuid): leader guidLow, own guidLow solo
     uint32_t blockSeq = 0;  // intra-block order (core group-slot order): slot index, 0 solo
     bool human = false;     // real player (module IsBot == false)
+    bool whole = true;      // LftPartyIsWhole; solo: true
 };
+
+// Does the core offer this live party a dungeon at all (LFTOfferRules::IsWhole)? Not a raid, and not while a member is missing
+// from the entries that may join a new offer for that dungeon.
+inline bool LftPartyIsWhole(bool raidOrBattleground, uint32_t members, uint32_t membersQueued)
+{
+    return !raidOrBattleground && membersQueued >= members;
+}
 
 // The side an entrant is filled for: its own, but in a queued party of both sides the leader's, so all of it waits for the
 // same bots. Only where the server allows such parties. leaderTeam: 0 when the leader is not queued.
@@ -72,7 +80,7 @@ struct LftCompResult
     uint8_t needDps = 0;
     uint32_t covered = 0;       // simulated entries holding a slot
     uint32_t members = 0;       // simulated entries
-    bool blockedHumans = false; // a human party fits no slot: wait, do not fill
+    bool blockedHumans = false; // a human party fits no slot, or every human is in a party that gets no offer: wait, do not fill
 };
 
 // Core PickRole verbatim (LFTQeueue.cpp): first free ticked slot wins.
@@ -104,6 +112,7 @@ inline LftCompResult LftComputeMissingRoles(std::vector<LftCompEntry> entries)
 
     uint8_t tanks = 0, healers = 0, dps = 0;
     std::set<uint32_t> done;
+    bool humanWaits = false, humanSitsOut = false;
     for (LftCompEntry const& first : entries)
     {
         if (!done.insert(first.blockId).second)
@@ -119,6 +128,14 @@ inline LftCompResult LftComputeMissingRoles(std::vector<LftCompEntry> entries)
                 return a->blockSeq < b->blockSeq;
             return a->guidLow < b->guidLow;
         });
+        bool const human = std::any_of(block.begin(), block.end(), [](LftCompEntry const* m) { return m->human; });
+        // No offer takes it, so it sits out and the others are filled as if it were not there.
+        if (!std::all_of(block.begin(), block.end(), [](LftCompEntry const* m) { return m->whole; }))
+        {
+            humanSitsOut |= human;
+            continue;
+        }
+        humanWaits |= human;
         // Trial fit: every member needs a free slot, or the whole block
         // sits out (core blockFits).
         uint8_t t = tanks, h = healers, d = dps;
@@ -144,13 +161,8 @@ inline LftCompResult LftComputeMissingRoles(std::vector<LftCompEntry> entries)
             // completes the formable set (core does the same). A
             // multi-member block holding a human fits no offer from this
             // set at all: filling around it only strands bots.
-            if (block.size() > 1)
-                for (LftCompEntry const* m : block)
-                    if (m->human)
-                    {
-                        result.blockedHumans = true;
-                        break;
-                    }
+            if (block.size() > 1 && human)
+                result.blockedHumans = true;
             continue;
         }
         tanks = t;
@@ -161,6 +173,7 @@ inline LftCompResult LftComputeMissingRoles(std::vector<LftCompEntry> entries)
 
     // Blocked human party: report no needs so the caller waits instead of
     // queueing bots the core can never place.
+    result.blockedHumans |= humanSitsOut && !humanWaits;
     if (result.blockedHumans)
         return result;
     if (tanks < 1)
