@@ -69,6 +69,11 @@ class JumpRunWiringTest(unittest.TestCase):
         self.in_order(hook, ["if (hide)", "return true;", "r.clientRuns = false;", "r.hold = false;", "JR::Soon(stats, origin);"])
         self.assertTrue(hook.rstrip().endswith("return false;"))
 
+    def test_a_used_up_route_stops_where_players_have_the_bot(self):
+        drive = body(TRAVEL, "void ai::JumpRunDrive(")
+        self.in_order(drive, ["if (route.empty())", "if (held)\n                    PutAt(bot, at);", "SendStop(bot, r);\n                break;"])
+        self.assertEqual(TRAVEL.count("bot->Relocate("), 1)  # PutAt, which counts it
+
     def test_turns_come_in_time(self):
         self.assertIn("aiDelayMs = ai::JumpRunTurnWaitMs(stepAi, aiDelayMs);", read(ROOT / "runtime" / "BotManager.cpp"))
 

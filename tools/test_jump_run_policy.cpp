@@ -60,7 +60,9 @@ static void Route()
     // The next place: the bend at 7 yd/s, else the heartbeat.
     CHECK(NextPlaceMs(l, Along(l, 8.6f), 7.0f, 500) == 200);
     CHECK(NextPlaceMs(l, Along(l, 0.0f), 7.0f, 500) == 500);
-    CHECK(NextPlaceMs(l, Along(l, 9.99f), 7.0f, 500) == kMinPlaceMs);
+    CHECK(NextPlaceMs(l, Along(l, 9.9f), 7.0f, 500) == kMinPlaceMs);
+    // So close to the bend that the bot already looks along the next leg: the bend is behind it.
+    CHECK(Close(Along(l, 9.99f).facing, 1.5708f) && NextPlaceMs(l, Along(l, 9.99f), 7.0f, 500) == 500);
     CHECK(NextPlaceMs(l, Along(l, 0.0f), 0.0f, 500) == 500);
     CHECK(NextPlaceMs(l, Along(l, 20.0f), 7.0f, 500) == kMinPlaceMs);
     // Points on a straight line are no bend.

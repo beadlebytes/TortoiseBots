@@ -8,6 +8,8 @@
 #include "../../../../runtime/policy/movement/IdleHopPolicy.h"
 #include "../../../../runtime/policy/movement/JumpSearchPolicy.h"
 #include "runtime/NearStay.h"
+#include "runtime/T4ParallelAudit.h"
+#include "runtime/T5Audit.h"
 #include "Movement/MotionMaster.h"
 #include "Movement/spline/MoveSplineInit.h"
 #include "Movement/spline/MoveSpline.h"
@@ -161,16 +163,21 @@ namespace
         return HoldInPlace(bot, r) && bot->IsAlive() && !bot->IsInCombat() && ai->CanMove();
     }
 
+    // Puts the bot where players have it. Counted like every move of a world turn without the core's hook.
+    void PutAt(Player* bot, TJ::Point const& at)
+    {
+        if (TortoiseBots::T4::PhaseBot().tier && TortoiseBots::T4::ReportingPhase())
+            TortoiseBots::T5::Relocs().Add(TortoiseBots::T5::Reloc::Jump, bot->GetPositionX(), bot->GetPositionY(), at.x, at.y);
+        bot->Relocate(at.x, at.y, at.z);
+    }
+
     // The held path does not go out. The bot stays where players have it by now.
     void DropHold(Player* bot, JR::State& r, uint32 now)
     {
         if (!r.hold)
             return;
         if (r.runsOn && HoldInPlace(bot, r))
-        {
-            TJ::Point const at = OnHold(bot, r, now).at;
-            bot->Relocate(at.x, at.y, at.z);
-        }
+            PutAt(bot, OnHold(bot, r, now).at);
         r.hold = false;
         JR::Count(JR::Counters().heldAway);
     }
@@ -327,7 +334,7 @@ namespace
         TJ::Point const from = spot, was{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()};
         float const homeO = bot->GetOrientation();
         if (moved)
-            bot->Relocate(spot.x, spot.y, spot.z);
+            PutAt(bot, spot);
         if (run)
         {
             run->style = RunStyle();
@@ -340,7 +347,7 @@ namespace
         if (!jumped)
         {
             if (moved)
-                bot->Relocate(was.x, was.y, was.z);
+                PutAt(bot, was);
             return false;
         }
         if (run)
@@ -636,7 +643,7 @@ namespace
     {
         if (!unit.IsPlayer())
             return false;
-        PlayerbotAI* ai = GET_PLAYERBOT_AI(static_cast<Player const*>(&unit));
+        PlayerbotAI* ai = GET_PLAYERBOT_AI(static_cast<Player*>(const_cast<Unit*>(&unit)));
         if (!ai)
             return false;
         JR::State& r = RunState(ai);
@@ -803,6 +810,8 @@ void ai::JumpRunDrive(PlayerbotAI* ai)
             }
             if (route.empty())
             {
+                if (held)
+                    PutAt(bot, at); // the stop says where it stands: not back at the landing
                 if (r.clientRuns)
                     SendStop(bot, r);
                 break;
@@ -810,7 +819,7 @@ void ai::JumpRunDrive(PlayerbotAI* ai)
             route.insert(route.begin(), at);
             if (!held)
                 bot->movespline->_Interrupt(); // else the new path starts where the server is
-            bot->Relocate(at.x, at.y, at.z);
+            PutAt(bot, at);
             if (held)
             {
                 TJ::Counters().resumeGap.Add(now - r.holdLandAtMs);

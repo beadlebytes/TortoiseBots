@@ -547,6 +547,8 @@ A player's client plays jumps and landings a little later, by their time stamp. 
 
 A bot takes a new style at its next jump or landing. A bot in a hidden run when the style, `TravelJump` or `ShowJumpsToPlayers` is switched off gets its path or a stop within a turn.
 
+A player who comes into view during a hidden run gets the bot with its whole path, because the core puts it into the packet for a new object, and the places after that on top of it.
+
 `JUMPRUN style <n> | take-offs <n>, landings <n> (run on <n>) | paths held <n> (never sent <n>), hidden <n> (stops <n>, spare <n>), shown again <n> | places <n>, stops <n> | paths soon after a landing <n> (<name> <n>, ..., other <n>)` is written every minute once the style was above 0 since the start, also when all are 0. It counts all bots in a burst, also those no player sees.
 
 - `take-offs`: jumps out of the run in style 1 or 2. `landings`: landings of those bursts after which the bot goes on. `run on`: with "forward" on; the rest had too short a way left, or could not move.
