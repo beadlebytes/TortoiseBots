@@ -46,7 +46,7 @@ struct Settings
     uint32_t max = 10;
     uint32_t landMinYards = 100;
     uint32_t landMaxYards = 300;
-    uint32_t fightYards = 60;
+    uint32_t fightYards = 150;
 };
 
 // get(name): the setting's text, empty when it is not set.
