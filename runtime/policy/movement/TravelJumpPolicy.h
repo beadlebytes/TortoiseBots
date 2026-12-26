@@ -175,7 +175,21 @@ namespace ai::TravelJumpPolicy
     {
         TurnNone = 0, // looks ahead
         TurnSmall,    // out to one side and back
+        TurnBack,     // round until its back is ahead, and part of the way back again
+        TurnTwirl,    // round and round, short of the full circle
         TurnKinds
+    };
+
+    // Why a TurnBack or a TurnTwirl became a small turn. They land turned and run back onto the route in a curve.
+    enum Drop : int
+    {
+        DropRunStyle = 0, // the curve needs ShowJumpRunStyle 2
+        DropMounted,
+        DropShort,        // not enough time in the air at the top speed
+        DropBend,         // the route is not straight for long enough after the landing
+        DropBlocked,      // the walking map has no free way along the curve
+        DropHeight,       // up or down on the curve
+        DropCount
     };
 
     // A turn of style 1 is drawn at take-off as a line through these: this far round, this long after take-off.
@@ -190,6 +204,10 @@ namespace ai::TravelJumpPolicy
     constexpr float kStepDeg = 30.0f;            // no two steps of a turn much further apart
     constexpr std::uint32_t kSpinMinStepMs = 25;
     constexpr std::uint32_t kLateMs = 50;        // a step can come a server update late
+    constexpr std::uint32_t kBigLeadMs = 50;     // a TurnBack or TurnTwirl starts this long after take-off
+    constexpr std::uint32_t kBigMinAirMs = 780;
+    constexpr float kBackMinDeg = 150.0f, kBackMaxDeg = 180.0f;
+    constexpr float kLandMinDeg = 40.0f, kLandMaxDeg = 70.0f; // off the route at the landing
 
     // One full turn during one jump, or a turn of style 1 (knotCount > 0). The jump itself (its direction, speed and
     // landing) is not changed: only where the bot looks while it is in the air.
@@ -208,6 +226,8 @@ namespace ai::TravelJumpPolicy
         Knot knots[4];
         int knotCount = 0;             // 0 = the full turn
         std::uint32_t lastMs = 0;      // the last step, after take-off (style 1)
+        bool turned = false;           // it lands turned, the landing is its last step
+        bool curved = false;           // and it ran on along its curve
     };
 
     // Time in the air by the arc itself, not by the jump timer (that one waits up to
@@ -231,6 +251,7 @@ namespace ai::TravelJumpPolicy
         s.done = false;
         s.knotCount = 0;
         s.lastMs = 0;
+        s.turned = s.curved = false;
         s.on = s.airMs >= kSpinMinAirMs;
         return s.on;
     }
@@ -283,6 +304,130 @@ namespace ai::TravelJumpPolicy
         s.nextAtMs = s.takeoffMs + NextStepMs(s, kSpinLeadMs);
     }
 
+    // Turns the started full turn into a TurnBack that lands landRad off the route, on the side it turned to. bendRad: the
+    // route after the landing against the facing at take-off. part 0..1 picks how far round. False: no time for it.
+    inline bool MakeBack(Spin& s, float part, float landRad, float bendRad, float degPerSec)
+    {
+        if (s.airMs < kBigMinAirMs)
+            return false;
+        float const perMs = degPerSec * kDeg / 1000.0f, end = landRad + s.dir * bendRad;
+        // a moment with the back ahead, so that a late step there does not have to be made up for
+        float const most = std::min(kBackMaxDeg * kDeg, (perMs * static_cast<float>(s.airMs - kBigLeadMs - kLateMs - 2) + end) / 2.0f);
+        float const least = kBackMinDeg * kDeg;
+        if (most < least)
+            return false;
+        float const peak = least + (most - least) * part;
+        s.knots[0] = {kBigLeadMs, 0.0f};
+        s.knots[1] = {kBigLeadMs + static_cast<std::uint32_t>(std::ceil(peak / perMs)), peak};
+        s.knots[2] = {s.airMs - static_cast<std::uint32_t>(std::ceil((peak - end) / perMs)), peak};
+        s.knots[3] = {s.airMs, end};
+        s.knotCount = 4;
+        s.turned = true;
+        s.nextAtMs = s.takeoffMs + NextStepMs(s, kBigLeadMs);
+        return true;
+    }
+
+    // The same for a TurnTwirl. It lands short of the full circle, so on the other side; landRad is set to how far.
+    inline bool MakeTwirl(Spin& s, float part, float& landRad, float bendRad, float degPerSec)
+    {
+        if (s.airMs < kBigMinAirMs)
+            return false;
+        float const round = kFullTurn + s.dir * bendRad;
+        float const least = std::max(kLandMinDeg * kDeg, round - degPerSec * kDeg / 1000.0f * static_cast<float>(s.airMs - kBigLeadMs));
+        float const most = kLandMaxDeg * kDeg;
+        if (least > most)
+            return false;
+        landRad = least + (most - least) * part;
+        s.knots[0] = {kBigLeadMs, 0.0f};
+        s.knots[1] = {s.airMs, round - landRad};
+        s.knotCount = 2;
+        s.turned = true;
+        s.nextAtMs = s.takeoffMs + NextStepMs(s, kBigLeadMs);
+        return true;
+    }
+
+    // Every step that mattered was sent. A turned one ends with the landing itself.
+    inline bool Whole(Spin const& s)
+    {
+        return s.turned ? s.lastMs + kSpinStepMs + kLateMs >= s.airMs : s.done;
+    }
+
+    // ---- the curve after a turned landing ---------------------------------
+
+    constexpr float kJoinYd = 5.0f;     // it is back on the route this far on
+    constexpr float kAheadYd = 2.0f;    // and bends toward the point this far ahead of the bot
+    constexpr int kCurvePoints = 8;
+    constexpr float kCurveSideYd = 0.25f; // route points up to here beside the line are straight
+    constexpr float kCurveBendDeg = 5.0f; // and the route may lead this far off the jump
+    constexpr float kCurveUpYd = 1.0f;
+    constexpr float kCurveLateYd = 1.2f;    // a late landing comes down this much further on at most: 170 ms on foot
+    constexpr float kCurveOffYd = 0.15f;    // and this far beside the line of the route
+
+    // Whether the route points up to the join lie on the line from the landing to it. heading: where that leads.
+    inline bool CurveRoute(Point const& land, std::vector<Point> const& route, std::size_t upTo, Point const& join, float homeO,
+        float& heading, float& bendRad)
+    {
+        float const dx = join.x - land.x, dy = join.y - land.y, yd = std::sqrt(dx * dx + dy * dy);
+        if (yd < kJoinYd * 0.9f)
+            return false;
+        for (std::size_t i = 0; i < upTo && i < route.size(); ++i)
+            if (std::fabs((route[i].x - land.x) * dy - (route[i].y - land.y) * dx) / yd > kCurveSideYd)
+                return false;
+        heading = std::atan2(dy, dx);
+        bendRad = std::remainder(heading - homeO, kFullTurn);
+        return std::fabs(bendRad) <= kCurveBendDeg * kDeg;
+    }
+
+    // The points of the curve after the landing, the join last. Its first piece leads offRad to the left of heading
+    // (negative: right), so that is how the bot lands.
+    inline std::vector<Point> Curve(Point const& land, Point const& join, float heading, float offRad)
+    {
+        // toward the point ahead a little steeper than offRad: the first piece already bends back
+        float const t1 = 1.0f / kCurvePoints;
+        float const share = t1 * t1 * std::hypot(join.x - land.x, join.y - land.y) / (2.0f * t1 * (1.0f - t1) * kAheadYd);
+        float const toward = heading + offRad + std::asin(share * std::sin(offRad));
+        float const cx = land.x + kAheadYd * std::cos(toward), cy = land.y + kAheadYd * std::sin(toward);
+        std::vector<Point> out;
+        for (int i = 1; i <= kCurvePoints; ++i)
+        {
+            float const t = static_cast<float>(i) * t1, a = (1.0f - t) * (1.0f - t), b = 2.0f * t * (1.0f - t), c = t * t;
+            out.push_back({a * land.x + b * cx + c * join.x, a * land.y + b * cy + c * join.y, land.z + (join.z - land.z) * t});
+        }
+        return out;
+    }
+
+    // The way on from a turned landing: out gets the curve from where the bot came down to the same point of the route, and
+    // the route from there. It leads off the way it was planned to, also after a late landing, which is further along the
+    // flight. way: the planned landing, its curve and the route after it. False: too far from the plan for a curve.
+    inline bool LandOnCurve(std::vector<Point> const& way, float heading, float offRad, Point const& at, std::vector<Point>& out)
+    {
+        if (way.size() <= static_cast<std::size_t>(kCurvePoints))
+            return false;
+        Point const& land = way[0];
+        float const c = std::cos(heading), n = std::sin(heading);
+        auto const along = [&](Point const& p) { return (p.x - land.x) * c + (p.y - land.y) * n; };
+        float const late = along(at), beside = (at.y - land.y) * c - (at.x - land.x) * n;
+        if (late < -0.1f || late > kCurveLateYd + 0.01f || std::fabs(beside) > kCurveOffYd)
+            return false;
+        std::vector<Point> curve = Curve(at, way[kCurvePoints], heading, offRad);
+        for (Point& p : curve) // the floor as it was found at take-off
+        {
+            float const yd = along(p);
+            for (int i = 1; i <= kCurvePoints; ++i)
+            {
+                float const a = along(way[i - 1]), b = along(way[i]);
+                if (yd > b && i < kCurvePoints)
+                    continue;
+                float const part = b - a > 0.01f ? std::min(std::max((yd - a) / (b - a), 0.0f), 1.0f) : 1.0f;
+                p.z = way[i - 1].z + (way[i].z - way[i - 1].z) * part;
+                break;
+            }
+        }
+        curve.insert(curve.end(), way.begin() + kCurvePoints + 1, way.end());
+        out.swap(curve);
+        return true;
+    }
+
     // The next turn mostly goes the other way. roll 0..9999.
     inline float NextDir(float last, std::uint32_t otherWayPer10k, std::uint32_t roll)
     {
@@ -297,9 +442,8 @@ namespace ai::TravelJumpPolicy
         {
             float turned = Turned(s, elapsedMs);
             // the largest swing is always shown, also when its step came late
-            for (int i = 1; i + 1 < s.knotCount; ++i)
-                if (s.lastMs < s.knots[i].ms && s.knots[i].ms <= elapsedMs)
-                    turned = std::max(turned, s.knots[i].rad);
+            if (s.knotCount > 2 && s.lastMs < s.knots[1].ms && s.knots[1].ms <= elapsedMs)
+                turned = s.knots[1].rad;
             float o = std::fmod(s.homeO + s.dir * turned, kFullTurn);
             if (o < 0.0f)
                 o += kFullTurn;
@@ -341,7 +485,7 @@ namespace ai::TravelJumpPolicy
         if (s.knotCount)
         {
             std::uint32_t const elapsed = nowMs - s.takeoffMs;
-            bool const late = elapsed > s.knots[s.knotCount - 2].ms && s.lastMs < s.knots[s.knotCount - 2].ms;
+            bool const late = s.lastMs < s.knots[1].ms && s.knots[1].ms < elapsed;
             s.lastMs = elapsed;
             if (elapsed >= s.knots[s.knotCount - 1].ms && !late)
                 s.done = true;
@@ -378,6 +522,8 @@ namespace ai::TravelJumpPolicy
         std::uint32_t mapId = 0;
         std::vector<Point> points;
         Spin spin; // the turn of the jump in the air
+        std::vector<Point> curve; // after a turned one: the planned landing, the curve and the route from there
+        float curveO = 0.0f, curveOff = 0.0f; // the way of the route there, and how far off it lands (left positive)
         // route searches after a burst are counted until this (10 s after its end)
         std::uint32_t recentUntilMs = 0;
     };
@@ -484,6 +630,8 @@ namespace ai::TravelJumpPolicy
         {
             kindPer10k[TurnNone].store(3000, std::memory_order_relaxed);
             kindPer10k[TurnSmall].store(5000, std::memory_order_relaxed);
+            kindPer10k[TurnBack].store(1000, std::memory_order_relaxed);
+            kindPer10k[TurnTwirl].store(1000, std::memory_order_relaxed);
         }
     };
 
@@ -531,12 +679,13 @@ namespace ai::TravelJumpPolicy
         else if (suffix == "TurnMaxDegPerSec")
             c.maxDegPerSec.store(std::min(std::max(u, 100u), 1000u));
         else if (suffix == "JumpyShare" || suffix == "TurnShare" || suffix == "TurnNoneShare" || suffix == "TurnSmallShare" ||
-            suffix == "TurnOtherWayShare")
+            suffix == "TurnBackShare" || suffix == "TurnTwirlShare" || suffix == "TurnOtherWayShare")
         {
             double const share = std::atof(value.c_str());
             double const clamped = share < 0.0 ? 0.0 : share > 1.0 ? 1.0 : share;
             (suffix == "TurnShare" ? c.turnSharePer10k : suffix == "TurnNoneShare" ? c.kindPer10k[TurnNone] :
-                suffix == "TurnSmallShare" ? c.kindPer10k[TurnSmall] : suffix == "TurnOtherWayShare" ? c.otherWayPer10k : c.sharePer10k)
+                suffix == "TurnSmallShare" ? c.kindPer10k[TurnSmall] : suffix == "TurnBackShare" ? c.kindPer10k[TurnBack] :
+                suffix == "TurnTwirlShare" ? c.kindPer10k[TurnTwirl] : suffix == "TurnOtherWayShare" ? c.otherWayPer10k : c.sharePer10k)
                 .store(static_cast<std::uint32_t>(clamped * 10000.0 + 0.5));
         }
         else if (suffix == "BurstEveryMinSec")
@@ -630,6 +779,8 @@ namespace ai::TravelJumpPolicy
         std::atomic<std::uint32_t> turnsCut{0};      // the jump itself was replaced (knockback, teleport)
         std::atomic<std::uint32_t> turnsOff{0};      // landed over 1 yd from the plan, or not facing home
         std::atomic<std::uint32_t> kinds[TurnKinds]; // jumps of style 1 by what they did in the air
+        std::atomic<std::uint32_t> drops[DropCount]; // drawn as TurnBack or TurnTwirl, made small
+        std::atomic<std::uint32_t> curvesLost{0};    // landed turned, but could not run on along the curve
         Hist landToNext; // mounted chain: landing -> next jump
         Hist resumeGap;  // landing -> travel path re-launched
 
@@ -639,6 +790,8 @@ namespace ai::TravelJumpPolicy
                 s.store(0, std::memory_order_relaxed);
             for (auto& k : kinds)
                 k.store(0, std::memory_order_relaxed);
+            for (auto& d : drops)
+                d.store(0, std::memory_order_relaxed);
         }
     };
 
@@ -691,18 +844,24 @@ namespace ai::TravelJumpPolicy
         std::uint32_t kinds[TurnKinds];
         for (int i = 0; i < TurnKinds; ++i)
             kinds[i] = s.kinds[i].exchange(0, std::memory_order_relaxed);
+        std::uint32_t drops[DropCount];
+        for (int i = 0; i < DropCount; ++i)
+            drops[i] = s.drops[i].exchange(0, std::memory_order_relaxed);
+        std::uint32_t const lost = s.curvesLost.exchange(0, std::memory_order_relaxed);
 
-        char buf[1024];
+        char buf[1280];
         std::snprintf(buf, sizeof(buf),
             "TRAVELJUMP bursts %u (foot %u, mounted %u) jumps %u | ended early: water %u, combat %u, noPlayer %u, "
             "notMoving %u, transport %u, other %u | corner skips %u | idleJumps %u, fightJumps %u | landing->next jump p50/p95/max %u/%u/%u ms "
             "(mounted) | resume gap p50/p95/max %u/%u/%u ms, failed %u, repaths %u (after the burst %u) | "
-            "air turns %u (steps %u, unfinished %u, cut %u, landed off %u) | mix: none %u, small %u",
+            "air turns %u (steps %u, unfinished %u, cut %u, landed off %u) | mix: none %u, small %u, back %u, twirl %u "
+            "(made small: runStyle %u, mounted %u, short %u, bend %u, blocked %u, height %u), curves lost %u",
             foot + mounted, foot, mounted, jumps, stops[StopWater], stops[StopCombat], stops[StopNoPlayer],
             stops[StopNotMoving], stops[StopTransport], stops[StopOther], corners, idle, fight,
             Hist::Percentile(land, 50), Hist::Percentile(land, 95), landMax, Hist::Percentile(gap, 50),
             Hist::Percentile(gap, 95), gapMax, failed, repaths, after, turns, turnSteps, unfinished, cut, off,
-            kinds[TurnNone], kinds[TurnSmall]);
+            kinds[TurnNone], kinds[TurnSmall], kinds[TurnBack], kinds[TurnTwirl], drops[DropRunStyle], drops[DropMounted],
+            drops[DropShort], drops[DropBend], drops[DropBlocked], drops[DropHeight], lost);
         return buf;
     }
 }

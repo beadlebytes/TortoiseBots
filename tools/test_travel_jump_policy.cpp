@@ -5,6 +5,7 @@
 //   ./test_travel_jump_policy
 
 #include "../runtime/policy/movement/TravelJumpPolicy.h"
+#include "../runtime/policy/movement/JumpRunPolicy.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -401,6 +402,169 @@ static void TestSmallTurns()
     CHECK(NextDir(1.0f, 7000, 6999) == -1.0f && NextDir(1.0f, 7000, 7000) == 1.0f && NextDir(-1.0f, 7000, 0) == 1.0f);
 }
 
+// One jump that lands turned and the run after it, with bot turns lateMs late at worst and the landing landLateMs late, as
+// jump-turn-mix.py measures it.
+static void TestBigTurn(bool twirl, std::uint32_t airMs, std::uint32_t lateMs, std::uint32_t landLateMs, float part, float offPart, float dir, float bendDeg)
+{
+    namespace JR = ai::JumpRunPolicy;
+    Spin s = LevelSpin(dir);
+    s.land = {s.from.x, s.from.y + 7.0f * (airMs + 0.5f) / 1000.0f, s.from.z};
+    CHECK(StartSpin(s, 1000) && s.airMs >= airMs - 1 && s.airMs <= airMs + 1);
+    float const bend = bendDeg * kDeg;
+    float off = (kLandMinDeg + (kLandMaxDeg - kLandMinDeg) * offPart) * kDeg;
+    CHECK(twirl ? MakeTwirl(s, part, off, bend, 400.0f) : MakeBack(s, part, off, bend, 400.0f));
+    CHECK(s.turned && off >= 39.9f * kDeg && off <= 70.1f * kDeg);
+    if (!twirl)
+        CHECK(s.knots[1].rad >= 149.9f * kDeg && s.knots[1].rad <= 180.1f * kDeg && s.knots[2].ms >= s.knots[1].ms + kLateMs);
+    for (int i = 1; i < s.knotCount; ++i)
+        CHECK(s.knots[i].ms > s.knots[i - 1].ms);
+    CHECK(s.knots[s.knotCount - 1].ms == s.airMs);
+
+    struct Sent
+    {
+        std::uint32_t ms;
+        float deg; // added up step by step
+        float o;
+    };
+    std::vector<Sent> sent{{0u, 0.0f, s.homeO}};
+    auto const send = [&](std::uint32_t ms, float o)
+    {
+        sent.push_back({ms, sent.back().deg + std::remainder(o - sent.back().o, kFullTurn) / kDeg, o});
+    };
+    while (s.nextAtMs + lateMs < 1000 + s.airMs)
+    {
+        std::uint32_t const now = s.nextAtMs + lateMs;
+        CHECK(SpinDue(s, now) && now - 1000 > sent.back().ms);
+        CHECK(now - 1000 - sent.back().ms <= 150 + lateMs);
+        send(now - 1000, SpinFacing(s, now - 1000));
+        SpinStepped(s, now);
+    }
+    CHECK(Whole(s));
+    float peak = 0.0f, backMs = 0.0f;
+    for (std::size_t i = 1; i < sent.size(); ++i)
+        peak = std::max(peak, std::fabs(sent[i].deg));
+
+    // the landing, further along the flight when it is late
+    std::uint32_t const landMs = s.airMs + landLateMs;
+    float const lateYd = 7.0f * landLateMs / 1000.0f;
+    float const heading = s.homeO + bend, side = twirl ? -dir : dir;
+    Point const join{s.land.x + kJoinYd * std::cos(heading), s.land.y + kJoinYd * std::sin(heading), s.land.z + 0.5f};
+    std::vector<Point> const plan = Curve(s.land, join, heading, side * off);
+    CHECK(plan.size() == static_cast<std::size_t>(kCurvePoints) && Close(plan.back().x, join.x, 0.001f) && Close(plan.back().y, join.y, 0.001f));
+    std::vector<Point> way{s.land};
+    way.insert(way.end(), plan.begin(), plan.end());
+    way.push_back({join.x + 20.0f * std::cos(heading), join.y + 20.0f * std::sin(heading), join.z});
+    Point const at{s.land.x + lateYd * std::cos(s.homeO), s.land.y + lateYd * std::sin(s.homeO), s.land.z};
+    std::vector<Point> curve;
+    CHECK(LandOnCurve(way, heading, side * off, at, curve) && curve.size() == way.size() - 1);
+    CHECK(Close(curve[kCurvePoints - 1].x, join.x, 0.001f) && Close(curve[kCurvePoints - 1].y, join.y, 0.001f));
+    std::vector<Point> route{at};
+    route.insert(route.end(), curve.begin(), curve.end());
+    float lateral = 0.0f;
+    for (Point const& p : curve)
+        lateral = std::max(lateral, std::fabs((p.x - s.land.x) * std::sin(heading) - (p.y - s.land.y) * std::cos(heading)));
+    CHECK(lateral <= (landLateMs ? 1.1f : 1.0f) && lateral > 0.3f); // a late one can land beside the route already
+    JR::Place p = JR::Along(route, 0.0f);
+    // it lands the way the turn ends, so nothing jumps
+    CHECK(std::fabs(std::remainder(p.facing - SpinFacing(s, s.airMs), kFullTurn)) < 0.2f * kDeg);
+    send(landMs, p.facing);
+    CHECK(std::fabs(std::remainder(p.facing - s.homeO, kFullTurn)) <= 75.1f * kDeg);
+    peak = std::max(peak, std::fabs(sent.back().deg));
+    CHECK(twirl ? peak > 280.0f && peak < 326.0f : peak >= 149.0f && peak <= 181.0f);
+    for (std::size_t i = 1; i < sent.size(); ++i)
+        for (int k = 0; k < 10; ++k)
+        {
+            float const at = std::fabs(sent[i - 1].deg + (sent[i].deg - sent[i - 1].deg) * (k + 0.5f) / 10.0f);
+            if (at > 120.0f && at < 240.0f)
+                backMs += static_cast<float>(sent[i].ms - sent[i - 1].ms) / 10.0f;
+        }
+    if (!twirl)
+        CHECK(backMs >= 100.0f);
+
+    // and runs on: a place at each bend, each up to lateMs late, straight on in between
+    std::uint32_t ms = 0, home = 0;
+    while (!home && ms < 1000)
+    {
+        ms += JR::NextPlaceMs(route, p, 7.0f, 500) + lateMs;
+        p = JR::Along(route, 7.0f * ms / 1000.0f);
+        send(landMs + ms, p.facing);
+        if (std::fabs(std::remainder(p.facing - s.homeO, kFullTurn)) <= 20.0f * kDeg)
+            home = ms;
+    }
+    CHECK(home && home <= 400);
+    for (std::size_t i = 0; i < sent.size(); ++i)
+        for (std::size_t k = i + 1; k < sent.size(); ++k)
+            if (sent[k].ms - sent[i].ms >= 200)
+            {
+                CHECK(std::fabs(sent[k].deg - sent[i].deg) * 1000.0f / (sent[k].ms - sent[i].ms) <= 440.0f);
+                break;
+            }
+}
+
+static void TestBigTurns()
+{
+    for (bool twirl : {false, true})
+        for (std::uint32_t airMs : {785u, 825u, 900u, 1100u})
+            for (std::uint32_t lateMs : {0u, 20u, 50u})
+                for (float part : {0.0f, 0.5f, 1.0f})
+                    for (float offPart : {0.0f, 0.5f, 1.0f})
+                      for (std::uint32_t landLateMs : {0u, 40u, 100u, 165u})
+                        for (float dir : {1.0f, -1.0f})
+                            for (float bend : {-5.0f, 0.0f, 5.0f})
+                            {
+                                if (airMs == 785 && ((twirl && bend * dir > 0.0f) || (!twirl && bend * dir < 0.0f)))
+                                    continue; // may not fit, see below
+                                TestBigTurn(twirl, airMs, lateMs, landLateMs, part, offPart, dir, bend);
+                            }
+
+    // too short in the air, or too slow: refused, and still good for a small turn
+    Spin s = LevelSpin(1.0f);
+    float off = 50.0f * kDeg;
+    s.land.y = s.from.y + 7.0f * 0.7f;
+    StartSpin(s, 1000);
+    CHECK(!MakeBack(s, 0.5f, off, 0.0f, 400.0f) && !MakeTwirl(s, 0.5f, off, 0.0f, 400.0f) && !s.turned);
+    s = LevelSpin(1.0f);
+    StartSpin(s, 1000);
+    CHECK(!MakeBack(s, 0.5f, off, 0.0f, 200.0f) && !MakeTwirl(s, 0.5f, off, 0.0f, 200.0f) && !s.turned);
+    MakeSmall(s, 0.5f, 60.0f, 400.0f);
+    CHECK(s.knotCount == 3 && !Whole(s));
+    // the bot's turns came too late to show the turn: not whole
+    StartSpin(s, 1000);
+    CHECK(MakeTwirl(s, 0.5f, off, 0.0f, 400.0f) && !Whole(s));
+    SpinStepped(s, 1300);
+    CHECK(!Whole(s));
+    StartSpin(s, 5000);
+    CHECK(!s.turned);
+
+    // a landing too late, too early or beside the plan gets no curve, and the way stays as it was
+    std::vector<Point> way{{0, 0, 10}};
+    for (Point const& p : Curve({0, 0, 10}, {5, 0, 10}, 0.0f, 1.0f))
+        way.push_back(p);
+    way[4].z = 10.5f; // a step the walking map found there
+    way.push_back({9, 0, 10});
+    std::vector<Point> out{{1, 2, 3}};
+    CHECK(!LandOnCurve(way, 0.0f, 1.0f, {7.0f * 0.3f, 0, 10}, out) && !LandOnCurve(way, 0.0f, 1.0f, {-0.3f, 0, 10}, out));
+    CHECK(!LandOnCurve(way, 0.0f, 1.0f, {0.3f, 0.3f, 10}, out) && !LandOnCurve({{0, 0, 0}}, 0.0f, 1.0f, {0, 0, 0}, out));
+    CHECK(out.size() == 1 && out[0].z == 3.0f);
+    CHECK(LandOnCurve(way, 0.0f, 1.0f, way[0], out) && out.size() == 9);
+    for (std::size_t i = 0; i < out.size(); ++i) // on time: the plan
+        CHECK(Close(out[i].x, way[i + 1].x, 0.001f) && Close(out[i].y, way[i + 1].y, 0.001f) && Close(out[i].z, way[i + 1].z, 0.01f));
+    CHECK(LandOnCurve(way, 0.0f, 1.0f, {7.0f * 0.1f, 0, 10}, out) && out.back().x == 9.0f);
+    float top = 0.0f;
+    for (Point const& p : out)
+        top = std::max(top, p.z);
+    CHECK(top > 10.2f && top <= 10.5f); // the step is still there
+
+    // the route after the landing
+    float heading = 9.0f, bend = 9.0f;
+    std::vector<Point> route{{0, 0, 0}, {2, 0.1f, 0}, {4, -0.1f, 0}, {30, 0, 0}};
+    CHECK(CurveRoute({0, 0, 0}, route, 3, {5, 0, 0}, 0.05f, heading, bend) && Close(heading, 0.0f, 0.001f) && Close(bend, -0.05f, 0.001f));
+    CHECK(!CurveRoute({0, 0, 0}, route, 3, {5, 0, 0}, 0.2f, heading, bend));  // leads off the jump
+    CHECK(!CurveRoute({0, 0, 0}, route, 3, {3, 0, 0}, 0.0f, heading, bend));  // over too soon
+    route[1].y = 0.5f;
+    CHECK(!CurveRoute({0, 0, 0}, route, 3, {5, 0, 0}, 0.0f, heading, bend));  // not straight
+}
+
 static void TestMix()
 {
     Config c;
@@ -408,7 +572,10 @@ static void TestMix()
     int n[TurnKinds] = {};
     for (std::uint32_t r = 0; r < 8000; ++r)
         ++n[PickTurn(c, r)];
-    CHECK(n[TurnNone] == 3000 && n[TurnSmall] == 5000); // 0.3 and 0.5, scaled
+    CHECK(n[TurnNone] == 3000 && n[TurnSmall] == 5000 && n[TurnBack] == 0);
+    CHECK(PickTurn(c, 8000) == TurnBack && PickTurn(c, 9000) == TurnTwirl && PickTurn(c, 10000) == TurnNone);
+    CHECK(ApplyKey(c, "TurnBackShare", "0") && PickTurn(c, 8000) == TurnTwirl && PickTurn(c, 9000) == TurnNone); // scaled
+    CHECK(ApplyKey(c, "TurnTwirlShare", "0") && PickTurn(c, 7999) == TurnSmall && PickTurn(c, 8000) == TurnNone);
     CHECK(ApplyKey(c, "TurnNoneShare", "0") && PickTurn(c, 0) == TurnSmall);
     CHECK(ApplyKey(c, "TurnSmallShare", "0") && PickTurn(c, 123) == TurnNone);
     CHECK(ApplyKey(c, "TurnStyle", "5") && c.turnStyle.load() == 1);
@@ -473,13 +640,17 @@ static void TestHistAndLine()
     Count(s.turnSteps);
     Count(s.turnsCut);
     Count(s.kinds[TurnSmall]);
+    Count(s.kinds[TurnTwirl]);
+    Count(s.drops[DropBend]);
+    Count(s.curvesLost);
     std::string const line = TakeLine(s);
     CHECK(line.find("TRAVELJUMP bursts 2 (foot 1, mounted 1) jumps 1") == 0);
     CHECK(line.find("water 1,") != std::string::npos);
     CHECK(line.find("| idleJumps 1, fightJumps 2 |") != std::string::npos);
     CHECK(line.find("p50/p95/max 50/50/900 ms (mounted)") != std::string::npos);
     CHECK(line.find("resume gap p50/p95/max 2010/2010/5000 ms") != std::string::npos);
-    CHECK(line.find("| air turns 1 (steps 2, unfinished 0, cut 1, landed off 0) | mix: none 0, small 1") != std::string::npos);
+    CHECK(line.find("| air turns 1 (steps 2, unfinished 0, cut 1, landed off 0) | mix: none 0, small 1, back 0, twirl 1 "
+        "(made small: runStyle 0, mounted 0, short 0, bend 1, blocked 0, height 0), curves lost 1") != std::string::npos);
     // not cut short by the buffer, even with every number at its longest
     Stats big;
     for (auto* n : {&big.burstsFoot, &big.burstsMounted, &big.jumps, &big.cornerSkips, &big.idleJumps, &big.fightJumps, &big.resumesFailed, &big.repaths, &big.repathsAfter, &big.turns,
@@ -487,10 +658,13 @@ static void TestHistAndLine()
         n->store(4000000000u);
     for (auto& n : big.stops)
         n.store(4000000000u);
-    big.kinds[TurnNone] = 4000000000u;
-    big.kinds[TurnSmall] = 4000000001u;
+    for (auto& n : big.kinds)
+        n.store(4000000000u);
+    for (auto& n : big.drops)
+        n.store(4000000000u);
+    big.curvesLost = 4000000001u;
     std::string const full = TakeLine(big);
-    CHECK(full.find("small 4000000001") + 16 == full.size());
+    CHECK(full.find("curves lost 4000000001") + 22 == full.size());
     // taken: the next line is all zeros
     std::string const empty = TakeLine(s);
     CHECK(empty.find("bursts 0 (foot 0, mounted 0) jumps 0") != std::string::npos);
@@ -515,6 +689,7 @@ int main()
     TestTurnWait();
     TestSpin();
     TestSmallTurns();
+    TestBigTurns();
     TestMix();
     TestLandingAndRepaths();
     TestHistAndLine();

@@ -89,9 +89,8 @@ namespace
 
     // Drops the route points the bot has already passed (nearer than the next one
     // and behind it), so a resumed path never walks back.
-    void TrimPassed(Player* bot, std::vector<TJ::Point>& pts)
+    void TrimPassed(float bx, float by, std::vector<TJ::Point>& pts)
     {
-        float const bx = bot->GetPositionX(), by = bot->GetPositionY();
         while (pts.size() > 1)
         {
             float const ax = pts[0].x - bx, ay = pts[0].y - by;
@@ -102,6 +101,11 @@ namespace
             else
                 break;
         }
+    }
+
+    void TrimPassed(Player* bot, std::vector<TJ::Point>& pts)
+    {
+        TrimPassed(bot->GetPositionX(), bot->GetPositionY(), pts);
     }
 
     bool RunHidden(Player* bot, JR::State const& r)
@@ -233,6 +237,61 @@ namespace
         return TJ::StartSpin(spin, now);
     }
 
+    // Makes the started turn one that lands turned, with its curve back onto the kept route. Else why not.
+    int BigTurn(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, TJ::Turn kind, float degPerSec)
+    {
+        if (RunStyle() != 2 || RunState(ai).style != 2)
+            return TJ::DropRunStyle;
+        if (s.mounted || bot->IsMounted())
+            return TJ::DropMounted;
+        if (s.spin.airMs < TJ::kBigMinAirMs)
+            return TJ::DropShort;
+        TJ::Point const land = s.spin.land;
+        std::vector<TJ::Point> route = s.points;
+        TrimPassed(land.x, land.y, route);
+        route.insert(route.begin(), land);
+        JR::Place const join = JR::Along(route, TJ::kJoinYd);
+        float heading = 0.0f, bend = 0.0f;
+        if (!TJ::CurveRoute(land, route, join.next, join.at, s.spin.homeO, heading, bend))
+            return TJ::DropBend;
+        auto const part = [] { return static_cast<float>(urand(0, 10000)) / 10000.0f; };
+        float off = (TJ::kLandMinDeg + (TJ::kLandMaxDeg - TJ::kLandMinDeg) * part()) * TJ::kDeg;
+        if (!(kind == TJ::TurnBack ? TJ::MakeBack(s.spin, part(), off, bend, degPerSec) : TJ::MakeTwirl(s.spin, part(), off, bend, degPerSec)))
+            return TJ::DropShort;
+        s.curveO = heading;
+        s.curveOff = kind == TJ::TurnBack ? s.spin.dir * off : -s.spin.dir * off;
+        std::vector<TJ::Point> curve = TJ::Curve(land, join.at, heading, s.curveOff);
+        Map const* map = bot->FindMap();
+        if (!map)
+            return TJ::DropBlocked;
+        float low = land.z, high = land.z;
+        auto const walk = [&](TJ::Point from, TJ::Point* p, int count)
+        {
+            for (; count > 0; --count, ++p)
+            {
+                float x = p->x, y = p->y, z = p->z;
+                if (!map->GetWalkHitPosition(nullptr, from.x, from.y, from.z, x, y, z, NAV_GROUND, 2.0f, false) ||
+                    std::hypot(x - p->x, y - p->y) > 0.2f)
+                    return false;
+                p->z = z;
+                low = std::min(low, z);
+                high = std::max(high, z);
+                from = *p;
+            }
+            return true;
+        };
+        if (!walk(land, curve.data(), TJ::kCurvePoints))
+            return TJ::DropBlocked;
+        s.curve.assign(1, land);
+        s.curve.insert(s.curve.end(), curve.begin(), curve.end());
+        s.curve.insert(s.curve.end(), route.begin() + std::min(join.next, route.size()), route.end());
+        // The same for the latest landing that still gets a curve. What lies in between is free then too, or nearly so.
+        TJ::Point last{land.x + TJ::kCurveLateYd * std::cos(heading), land.y + TJ::kCurveLateYd * std::sin(heading), land.z};
+        if (!walk(land, &last, 1) || !TJ::LandOnCurve(s.curve, heading, s.curveOff, last, curve) || !walk(last, curve.data(), TJ::kCurvePoints))
+            return TJ::DropBlocked;
+        return high - low >= TJ::kCurveUpYd ? TJ::DropHeight : -1;
+    }
+
     // TravelJumpTurnStyle 1
     void MixTurn(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, TJ::Point const& from, float homeO, uint32 now)
     {
@@ -246,13 +305,28 @@ namespace
             if (last != 0.0f)
                 s.spin.dir = last;
         }
-        TJ::Count(stats.kinds[kind]);
         if (kind == TJ::TurnNone)
+        {
+            TJ::Count(stats.kinds[kind]);
             return;
+        }
         if (last != 0.0f)
             s.spin.dir = TJ::NextDir(last, c.otherWayPer10k.load(std::memory_order_relaxed), urand(0, 9999));
-        TJ::MakeSmall(s.spin, static_cast<float>(urand(0, 10000)) / 10000.0f,
-            static_cast<float>(c.smallMaxDeg.load(std::memory_order_relaxed)), static_cast<float>(c.maxDegPerSec.load(std::memory_order_relaxed)));
+        float const degPerSec = static_cast<float>(c.maxDegPerSec.load(std::memory_order_relaxed));
+        if (kind != TJ::TurnSmall)
+        {
+            int const why = BigTurn(ai, bot, s, kind, degPerSec);
+            if (why >= 0)
+            {
+                TJ::Count(stats.drops[why]);
+                kind = TJ::TurnSmall;
+                s.spin.turned = false;
+            }
+        }
+        TJ::Count(stats.kinds[kind]);
+        if (kind == TJ::TurnSmall)
+            TJ::MakeSmall(s.spin, static_cast<float>(urand(0, 10000)) / 10000.0f,
+                static_cast<float>(c.smallMaxDeg.load(std::memory_order_relaxed)), degPerSec);
         TJ::Count(stats.turns);
     }
 
@@ -308,8 +382,10 @@ namespace
         if (!spin.on)
             return;
         spin.on = false;
-        if (!spin.done)
+        if (!TJ::Whole(spin))
             TJ::Count(unfinished);
+        if (spin.turned && !spin.curved)
+            TJ::Count(TJ::Counters().curvesLost);
         float const dx = bot->GetPositionX() - spin.land.x, dy = bot->GetPositionY() - spin.land.y;
         if (dx * dx + dy * dy > 1.0f || std::cos(bot->GetOrientation() - spin.homeO) < 0.99f)
             TJ::Count(off);
@@ -850,6 +926,9 @@ bool ai::JumpRunLanding(PlayerbotAI* ai)
     JR::Count(JR::Counters().landings);
     if (!s.pathSaved || s.points.empty() || s.mapId != bot->GetMapId() || bot->HasUnitState(UNIT_STAT_CAN_NOT_MOVE))
         return false;
+    // A turned landing, on time or a little late: the curve leads back onto the route, its first piece the way the bot faces.
+    if (s.spin.on && s.spin.turned && r.style == 2 && !bot->IsMounted())
+        s.spin.curved = TJ::LandOnCurve(s.curve, s.curveO, s.curveOff, {bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()}, s.points);
     TrimPassed(bot, s.points);
     std::vector<TJ::Point> route{{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()}};
     route.insert(route.end(), s.points.begin(), s.points.end());
@@ -1210,9 +1289,9 @@ void ai::TravelJumpReloadConfig()
 {
     static char const* const kSuffixes[] = {"", "MountedChain", "JumpyShare", "BurstEveryMinSec", "BurstEveryMaxSec",
         "BurstMinMs", "BurstMaxMs", "GapMinMs", "GapMaxMs", "TurnShare", "TurnStyle", "TurnNoneShare", "TurnSmallShare",
-        "TurnSmallMaxDeg", "TurnMaxDegPerSec", "TurnOtherWayShare"};
+        "TurnSmallMaxDeg", "TurnMaxDegPerSec", "TurnOtherWayShare", "TurnBackShare", "TurnTwirlShare"};
     static char const* const kDefaults[] = {"0", "0", "0.25", "60", "120", "3000", "5000", "100", "500", "0",
-        "0", "0.3", "0.5", "60", "400", "0.7"};
+        "0", "0.3", "0.5", "60", "400", "0.7", "0.1", "0.1"};
     auto const entries = sPlayerbotAIConfig.FindConfigEntries("TravelJump");
     for (size_t i = 0; i < sizeof(kSuffixes) / sizeof(kSuffixes[0]); ++i)
     {
