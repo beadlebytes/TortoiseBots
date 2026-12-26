@@ -830,13 +830,15 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
                 QueuePacket(stop);
             }
 
-            bot->m_movementInfo.SetMovementFlags(MOVEFLAG_NONE);
+            // ShowJumpRunStyle: a bot that runs on lands with "forward" on, for the players only.
+            bot->m_movementInfo.SetMovementFlags(ai::JumpRunLanding(this) ? MOVEFLAG_FORWARD : MOVEFLAG_NONE);
             bot->m_movementInfo.jump = MovementInfo::JumpInfo();
 
             WorldPacket land(MSG_MOVE_FALL_LAND);
             land << bot->m_movementInfo;
             if (!ai::ShowJumpMove(bot, MSG_MOVE_FALL_LAND, bot->m_movementInfo, ai::JumpShowPolicy::MoveLand))
                 QueuePacket(land);
+            bot->m_movementInfo.SetMovementFlags(MOVEFLAG_NONE);
             sLog.outDetail("%s: Jump: Landed, landTime: %u", bot->GetName(), curTime);
 
             // Player::IsFalling() (m_fallStartZ != 0, set by SetFallInformation() above
@@ -880,6 +882,9 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         if (travelJumpDelay >= 0)
             SetAIInternalUpdateDelay(static_cast<uint32>(travelJumpDelay));
     }
+    // What players see between two running jumps, also when the burst or the setting ended in the middle of it.
+    if (ai::JumpRunPolicy::Cfg().used.load(std::memory_order_relaxed))
+        ai::JumpRunDrive(this);
     // Hops while the bot waits: the engine waits for the landing, a longer wait it has stays.
     if (ai::IdleHopPolicy::Cfg().used.load(std::memory_order_relaxed))
     {
@@ -5630,7 +5635,7 @@ bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShow
         JS::Refuse(stats, kind, JS::OnTransport);
         return true;
     }
-    if (!bot->movespline->Finalized())
+    if (!bot->movespline->Finalized() && !JumpRunHidden(bot))
     {
         JS::Refuse(stats, kind, JS::OnPath);
         return true;
@@ -5665,6 +5670,7 @@ bool ShowJumpMove(Player* bot, uint16 opcode, MovementInfo const& move, JumpShow
         ++players;
     }
     JS::Sent(stats, kind, players);
+    JumpRunTold(bot, info.HasMovementFlag(MOVEFLAG_FORWARD));
     if (players)
         IdleHopSeen(bot, kind);
     return true;
@@ -6965,6 +6971,7 @@ void PlayerbotAI::StopMoving()
         bot->m_movementInfo.SetMovementFlags(MOVEFLAG_NONE);
 
     bot->StopMoving();
+    ai::JumpRunStopped(this);
     MovementInfo mInfo = bot->m_movementInfo;
     float x, y, z;
     bot->GetPosition(x, y, z);

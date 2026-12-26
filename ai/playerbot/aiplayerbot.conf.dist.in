@@ -5130,6 +5130,21 @@ AiPlayerbot.JumpInBg = 0
 # start with a wall in the way. Minute lines: "JUMPSHOW sent to players: ..." and
 # "JUMPLAND ..." (how late landings are and how far they pull the bot back).
 #AiPlayerbot.ShowJumpsToPlayers = 0
+# What players see between two running jumps of TravelJump. Needs ShowJumpsToPlayers 1.
+# 0 = a stop, a start and a jump, and a new path right at the landing: the game client
+#     drops about half of the landings, and the run looks choppy.
+# 1 = the bot runs into the jump and out of the landing, its next path goes out
+#     ShowJumpPathHoldMs later.
+# 2 = as 1, and between two jumps players get no path at all but the bot's place, as from
+#     another player: at each bend and slope, at least every ShowJumpHeartbeatMs.
+# All three live on `.reload config`; a bot takes a new style at its next jump or landing.
+# Minute line: "JUMPRUN style ...".
+#AiPlayerbot.ShowJumpRunStyle = 0
+# The least time from a landing to the next path players get, 0 to 1000 ms.
+#AiPlayerbot.ShowJumpPathHoldMs = 150
+# Style 2: the longest time between two places, 100 to 2000 ms. Try 250 when bots sink into
+# or float over stairs.
+#AiPlayerbot.ShowJumpHeartbeatMs = 500
 # R7 travel jumps: out of combat a "jumpy" bot (a share of bots, by guid) jumps
 # only in bursts while it travels near a player, straight along its path, and
 # resumes the same path on landing. Random out-of-combat jumps stop meanwhile;

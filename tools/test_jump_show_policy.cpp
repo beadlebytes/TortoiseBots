@@ -34,7 +34,9 @@ int main()
         " jumps 0 (packets 0; not sent: noPlayer 0, teleporting 0, onTransport 0, onPath 0, badPlace 0) |"
         " turns 0 (packets 0; not sent: noPlayer 0, teleporting 0, onTransport 0, onPath 0, badPlace 0) |"
         " landings 0 (packets 0; not sent: noPlayer 0, teleporting 0, onTransport 0, onPath 0, badPlace 0) |"
-        " run-ups 0 (packets 0; not sent: noPlayer 0, teleporting 0, onTransport 0, onPath 0, badPlace 0)";
+        " run-ups 0 (packets 0; not sent: noPlayer 0, teleporting 0, onTransport 0, onPath 0, badPlace 0) |"
+        " places 0 (packets 0; not sent: noPlayer 0, teleporting 0, onTransport 0, onPath 0, badPlace 0) |"
+        " stops 0 (packets 0; not sent: noPlayer 0, teleporting 0, onTransport 0, onPath 0, badPlace 0)";
     Stats s;
     CHECK(TakeLine(s) == empty);
 

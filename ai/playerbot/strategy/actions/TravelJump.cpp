@@ -11,10 +11,15 @@
 #include "Movement/MotionMaster.h"
 #include "Movement/spline/MoveSplineInit.h"
 #include "Movement/spline/MoveSpline.h"
+#if __has_include("Movement/spline/HiddenPath.h")
+#include "Movement/spline/HiddenPath.h"
+#define JUMP_RUN_CORE_HOOK 1 // an older core sends every path: ShowJumpRunStyle stays 0 there
+#endif
 
 using namespace ai;
 namespace TJ = ai::TravelJumpPolicy;
 namespace IH = ai::IdleHopPolicy;
+namespace JR = ai::JumpRunPolicy;
 
 namespace
 {
@@ -28,6 +33,22 @@ namespace
     IH::State& HopState(PlayerbotAI* ai)
     {
         return ai->GetAiObjectContext()->GetValue<IH::State&>("idle hop state")->Get();
+    }
+
+    JR::State& RunState(PlayerbotAI* ai)
+    {
+        return ai->GetAiObjectContext()->GetValue<JR::State&>("jump run state")->Get();
+    }
+
+    bool RunUsed()
+    {
+        return JR::Cfg().used.load(std::memory_order_relaxed);
+    }
+
+    // The style the next jump or landing gets.
+    uint32 RunStyle()
+    {
+        return JumpShowPolicy::On().load(std::memory_order_relaxed) ? JR::Cfg().style.load(std::memory_order_relaxed) : 0;
     }
 
     TJ::GateFacts Facts(PlayerbotAI* ai, Player* bot)
@@ -79,6 +100,108 @@ namespace
             else
                 break;
         }
+    }
+
+    bool RunHidden(Player* bot, JR::State const& r)
+    {
+        return r.pathHidden && !bot->movespline->Finalized() && bot->movespline->GetId() == r.pathId;
+    }
+
+    // Where the bot is on its path by the clock, and the points after that. The server itself is up to one update further:
+    // it moves a new path on by the whole update the path was launched in.
+    bool OnPath(Player* bot, JR::State const& r, uint32 now, TJ::Point& at, std::vector<TJ::Point>& ahead)
+    {
+        Movement::MoveSpline const& ms = *bot->movespline;
+        if (ms.Finalized() || ms.isCyclic() || ms.GetTransportGuid() || ms.GetId() != r.pathId)
+            return false;
+        auto const& spline = ms._Spline();
+        int32 const passed = static_cast<int32>(now - r.pathMs), last = spline.last();
+        int32 i = spline.first();
+        while (i + 1 < last && spline.length(i + 1) <= passed)
+            ++i;
+        G3D::Vector3 const a = ms.GetPoint(i), b = ms.GetPoint(i + 1);
+        int32 const legMs = spline.length(i + 1) - spline.length(i);
+        float const part = legMs > 0 ? std::min(std::max(static_cast<float>(passed - spline.length(i)) / legMs, 0.0f), 1.0f) : 1.0f;
+        at = {a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part, a.z + (b.z - a.z) * part};
+        ahead.clear();
+        for (int32 n = i + 1; n <= last; ++n)
+        {
+            G3D::Vector3 const p = ms.GetPoint(n);
+            ahead.push_back({p.x, p.y, p.z});
+        }
+        return true;
+    }
+
+    // Where players have the bot while its path is held: it runs on from the landing, or stands there.
+    JR::Place OnHold(Player* bot, JR::State const& r, uint32 now)
+    {
+        return JR::Along(r.route, r.runsOn ? bot->GetSpeed(MOVE_RUN) * static_cast<float>(now - r.landMs) / 1000.0f : 0.0f);
+    }
+
+    // Either of the two. False when neither runs: the bot's own place is right.
+    bool TrueSpot(Player* bot, JR::State const& r, uint32 now, TJ::Point& at, std::vector<TJ::Point>& ahead)
+    {
+        if (!r.hold)
+            return bot->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE && OnPath(bot, r, now, at, ahead);
+        JR::Place const p = OnHold(bot, r, now);
+        at = p.at;
+        ahead.assign(r.route.begin() + std::min(p.next, r.route.size()), r.route.end());
+        return true;
+    }
+
+    bool HoldInPlace(Player* bot, JR::State const& r)
+    {
+        return !r.route.empty() && bot->IsInWorld() && !bot->IsBeingTeleported() && bot->GetMapId() == r.mapId && !bot->GetTransport() &&
+            std::hypot(bot->GetPositionX() - r.route[0].x, bot->GetPositionY() - r.route[0].y) < 1.0f;
+    }
+
+    // The bot can still go on along its held path.
+    bool HoldGood(PlayerbotAI* ai, Player* bot, JR::State const& r)
+    {
+        return HoldInPlace(bot, r) && bot->IsAlive() && !bot->IsInCombat() && ai->CanMove();
+    }
+
+    // The held path does not go out. The bot stays where players have it by now.
+    void DropHold(Player* bot, JR::State& r, uint32 now)
+    {
+        if (!r.hold)
+            return;
+        if (r.runsOn && HoldInPlace(bot, r))
+        {
+            TJ::Point const at = OnHold(bot, r, now).at;
+            bot->Relocate(at.x, at.y, at.z);
+        }
+        r.hold = false;
+        JR::Count(JR::Counters().heldAway);
+    }
+
+    void LaunchRoute(Player* bot, std::vector<TJ::Point> const& route, char const* origin, bool hidden)
+    {
+        Movement::PointsArray path;
+        path.reserve(route.size());
+        for (TJ::Point const& p : route)
+            path.push_back(G3D::Vector3(p.x, p.y, p.z));
+        Movement::MoveSplineInit init(*bot, origin);
+        init.MovebyPath(path);
+        init.SetWalk(false);
+        JumpRunHide const hide(hidden ? bot : nullptr);
+        init.Launch();
+    }
+
+    // Resume's pair of a point generator and the kept route, with only the route for players, if anything.
+    void LaunchKept(Player* bot, uint32 mapId, std::vector<TJ::Point> const& route, char const* origin, bool hidden)
+    {
+        {
+            JumpRunHide const spare(bot, true);
+            bot->GetMotionMaster()->MovePoint(mapId, route.back().x, route.back().y, route.back().z, MOVE_RUN_MODE);
+        }
+        LaunchRoute(bot, route, origin, hidden);
+    }
+
+    void NextPlace(Player* bot, JR::State& r, std::vector<TJ::Point> const& route, uint32 now)
+    {
+        r.nextPlaceMs = now + JR::NextPlaceMs(route, JR::Along(route, 0.0f), bot->GetSpeed(MOVE_RUN),
+            JR::Cfg().heartbeatMs.load(std::memory_order_relaxed));
     }
 
     float JumpLengthYd(Player* bot)
@@ -164,15 +287,23 @@ namespace
         TJ::Config& c = TJ::Cfg();
         s.nextJumpAtMs = now + TJ::Pick(c.gapMinMs.load(std::memory_order_relaxed),
             c.gapMaxMs.load(std::memory_order_relaxed), urand(0, 0x7fffffff));
-        std::vector<TJ::Point> pts = LiveRoute(bot);
-        if (pts.empty() && s.pathSaved)
-            pts = s.points;
-        TrimPassed(bot, pts);
+        // Styles 1 and 2 take off from where players have the bot, not from where the server is already.
+        JR::State* const run = RunStyle() ? &RunState(ai) : nullptr;
+        std::vector<TJ::Point> pts;
+        TJ::Point spot{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()};
+        bool const moved = run && TrueSpot(bot, *run, now, spot, pts);
+        if (!moved)
+        {
+            pts = LiveRoute(bot);
+            if (pts.empty() && s.pathSaved)
+                pts = s.points;
+            TrimPassed(bot, pts);
+        }
         if (pts.empty())
             return false;
 
         float const minAhead = TJ::MinAheadYd(s.mounted, JumpLengthYd(bot));
-        float const bx = bot->GetPositionX(), by = bot->GetPositionY();
+        float const bx = spot.x, by = spot.y;
         bool straight = false;
         for (TJ::Point const& p : pts)
         {
@@ -193,11 +324,27 @@ namespace
             return false;
         // DoJump stops the bot (clears the spline), so the route is kept first.
         uint32 const mapId = bot->GetMapId();
-        TJ::Point const from{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()};
+        TJ::Point const from = spot, was{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()};
         float const homeO = bot->GetOrientation();
+        if (moved)
+            bot->Relocate(spot.x, spot.y, spot.z);
+        if (run)
+        {
+            run->style = RunStyle();
+            run->takeOff = true;
+        }
         Event e("travel jump", "travel");
-        if (!jump->Execute(e))
+        bool const jumped = jump->Execute(e);
+        if (run)
+            run->takeOff = false;
+        if (!jumped)
+        {
+            if (moved)
+                bot->Relocate(was.x, was.y, was.z);
             return false;
+        }
+        if (run)
+            JR::Count(JR::Counters().takeOffs);
         s.pathSaved = true;
         s.mapId = mapId;
         s.points.swap(pts);
@@ -229,6 +376,39 @@ namespace
         init.MovebyPath(path);
         init.SetWalk(false);
         init.Launch();
+        return true;
+    }
+
+    // The trip goes on after a landing: Resume in style 0. Style 1 holds the path back, style 2 runs it hidden.
+    bool GoOn(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, uint32 landAtMs, uint32 now)
+    {
+        JR::State* const r = RunUsed() ? &RunState(ai) : nullptr;
+        if (!r || !r->style)
+        {
+            if (!Resume(bot, s))
+                return false;
+            TJ::Counters().resumeGap.Add(now - landAtMs);
+            return true;
+        }
+        if (!s.pathSaved || s.points.empty() || s.mapId != bot->GetMapId())
+            return false;
+        TrimPassed(bot, s.points);
+        std::vector<TJ::Point> route{{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()}};
+        route.insert(route.end(), s.points.begin(), s.points.end());
+        if (r->style == 2 && r->runsOn)
+        {
+            LaunchKept(bot, s.mapId, route, "TravelJumpRun", true);
+            TJ::Counters().resumeGap.Add(now - landAtMs);
+        }
+        else
+        {
+            r->hold = true;
+            r->mapId = s.mapId;
+            r->holdLandAtMs = landAtMs;
+            r->route = route;
+            JR::Count(JR::Counters().held);
+        }
+        NextPlace(bot, *r, route, now);
         return true;
     }
 
@@ -327,16 +507,31 @@ namespace
                 TJ::Counters().landToNext.Add(now - landAtMs);
                 return true;
             }
-            if (Resume(bot, s))
-                TJ::Counters().resumeGap.Add(now - landAtMs);
-            else
+            if (!GoOn(ai, bot, s, landAtMs, now))
                 TJ::Count(TJ::Counters().resumesFailed);
-            if (!timeLeft)
+            // A held path keeps the burst until it is out, else the engine would send one of its own.
+            if (!timeLeft && !(RunUsed() && RunState(ai).hold))
             {
                 TJ::EndBurst(s, now);
                 return false;
             }
             s.nextJumpAtMs = now + TJ::Pick(c.gapMinMs.load(std::memory_order_relaxed), c.gapMaxMs.load(std::memory_order_relaxed), TravelJumpRoll());
+            return true;
+        }
+
+        if (RunUsed() && RunState(ai).hold)
+        {
+            // The bot waits for its path: not moving is no reason to stop here.
+            int const why = TJ::LandingStop(Facts(ai, bot));
+            if (why >= 0 && why != TJ::StopNoPlayer)
+            {
+                TJ::Count(TJ::Counters().stops[why]);
+                DropHold(bot, RunState(ai), now);
+                TJ::EndBurst(s, now);
+                return false;
+            }
+            if (why < 0 && !TJ::Reached(now, s.burstEndMs) && TJ::Reached(now, s.nextJumpAtMs))
+                TryJump(ai, bot, s, now);
             return true;
         }
 
@@ -423,6 +618,294 @@ void ai::JumpArcLand(PlayerbotAI* ai, uint32 landAtMs)
     ai->SetJumpDestination(WorldPosition(mapId, at.x, at.y, at.z));
     if (State(ai).spin.on)
         State(ai).spin.land = at; // "landed off" asks for the place the bot was really put at
+}
+
+namespace
+{
+    struct HideScope
+    {
+        Unit const* unit = nullptr;
+        bool spare = false;
+    };
+    thread_local HideScope t_hide; // T4: each thread its own
+
+#ifdef JUMP_RUN_CORE_HOOK
+    // The core asks before players get a path or a stop (HiddenPath.h). Notes every path of a bot, hides those in a
+    // JumpRunHide, and takes any other one as the end of a hidden run or a held path.
+    bool HidePath(Unit const& unit, char const* origin, Movement::PathPart part)
+    {
+        if (!unit.IsPlayer())
+            return false;
+        PlayerbotAI* ai = GET_PLAYERBOT_AI(static_cast<Player const*>(&unit));
+        if (!ai)
+            return false;
+        JR::State& r = RunState(ai);
+        JR::Stats& stats = JR::Counters();
+        uint32 const now = WorldTimer::getMSTime();
+        bool const hide = t_hide.unit == &unit && part != Movement::PathPart::Rest;
+        if (part != Movement::PathPart::Rest)
+        {
+            r.pathId = unit.movespline->GetId();
+            r.pathMs = now;
+            r.pathHidden = hide && part == Movement::PathPart::Path;
+        }
+        if (hide)
+        {
+            JR::Count(t_hide.spare ? stats.spare : part == Movement::PathPart::Stop ? stats.hiddenStops : stats.hidden);
+            return true;
+        }
+        r.clientRuns = false;
+        if (r.hold)
+        {
+            r.hold = false;
+            JR::Count(stats.heldAway);
+        }
+        if (r.style && r.landed && now - r.landMs < JR::Cfg().holdMs.load(std::memory_order_relaxed))
+            JR::Soon(stats, origin);
+        return false;
+    }
+#endif
+
+    JR::Do AskRun(PlayerbotAI* ai, Player* bot, JR::State const& r, uint32 now, uint32& waitMs)
+    {
+        JR::Facts f;
+        f.airborne = ai->IsJumping();
+        f.sendable = bot->IsInWorld() && !bot->IsBeingTeleported();
+        f.holdGood = r.hold && HoldGood(ai, bot, r);
+        f.hiddenRun = RunHidden(bot, r);
+        f.atEnd = f.hiddenRun && now - r.pathMs >= static_cast<uint32>(std::max(bot->movespline->Duration(), 0));
+        f.keepHidden = f.hiddenRun && r.style == 2 && RunStyle() == 2 && !bot->GetTransport() &&
+            TJ::Cfg().on.load(std::memory_order_relaxed) && State(ai).inBurst;
+        return JR::Next(r, f, now, JR::Cfg().holdMs.load(std::memory_order_relaxed), waitMs);
+    }
+
+    // The place of the bot on a path players did not get, as its own client would send it.
+    void SendPlace(Player* bot, JR::State& r, uint32 now)
+    {
+        TJ::Point at;
+        std::vector<TJ::Point> route;
+        if (!TrueSpot(bot, r, now, at, route))
+        {
+            r.nextPlaceMs = now + JR::kMinPlaceMs;
+            return;
+        }
+        route.insert(route.begin(), at);
+        JR::Place const p = JR::Along(route, 0.0f);
+        MovementInfo info = bot->m_movementInfo;
+        info.SetMovementFlags(MOVEFLAG_FORWARD);
+        info.jump = MovementInfo::JumpInfo();
+        info.ChangePosition(at.x, at.y, at.z, p.faces ? p.facing : bot->GetOrientation());
+        ShowJumpMove(bot, MSG_MOVE_HEARTBEAT, info, JumpShowPolicy::MovePlace);
+        JR::Count(JR::Counters().places);
+        NextPlace(bot, r, route, now);
+    }
+
+    // Nothing else told players that the bot does not run any more.
+    void SendStop(Player* bot, JR::State& r)
+    {
+        MovementInfo info = bot->m_movementInfo;
+        info.SetMovementFlags(MOVEFLAG_NONE);
+        info.jump = MovementInfo::JumpInfo();
+        if (RunHidden(bot, r)) // over by the clock, the server has not moved it there yet
+        {
+            G3D::Vector3 const end = bot->movespline->FinalDestination();
+            info.ChangePosition(end.x, end.y, end.z, bot->GetOrientation());
+        }
+        ShowJumpMove(bot, MSG_MOVE_STOP, info, JumpShowPolicy::MoveStop);
+        if (r.clientRuns) // on a ship, or ShowJumpsToPlayers went off
+            bot->StopMoving(true);
+        r.clientRuns = false;
+        JR::Count(JR::Counters().stops);
+    }
+}
+
+ai::JumpRunHide::JumpRunHide(Unit const* unit, bool spare) : before(t_hide.unit), spareBefore(t_hide.spare)
+{
+    t_hide = {unit, spare};
+}
+
+ai::JumpRunHide::~JumpRunHide()
+{
+    t_hide = {before, spareBefore};
+}
+
+bool ai::JumpRunLanding(PlayerbotAI* ai)
+{
+    if (!RunUsed())
+        return false;
+    Player* bot = ai->GetBot();
+    JR::State& r = RunState(ai);
+    TJ::BurstState& s = State(ai);
+    r.style = 0;
+    r.runsOn = r.landed = r.hold = false;
+    if (!RunStyle() || !TJ::Cfg().on.load(std::memory_order_relaxed) || !s.inBurst || TJ::LandingStop(Facts(ai, bot)) >= 0)
+        return false; // it stays, or nobody is there: as style 0
+    r.style = RunStyle();
+    r.landed = true;
+    r.landMs = WorldTimer::getMSTime();
+    JR::Count(JR::Counters().landings);
+    if (!s.pathSaved || s.points.empty() || s.mapId != bot->GetMapId() || bot->HasUnitState(UNIT_STAT_CAN_NOT_MOVE))
+        return false;
+    TrimPassed(bot, s.points);
+    std::vector<TJ::Point> route{{bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()}};
+    route.insert(route.end(), s.points.begin(), s.points.end());
+    JR::Place const p = JR::Along(route, 0.0f);
+    // Not when the trip is over before the path would go out: the client would run past its end.
+    float const holdYd = bot->GetSpeed(MOVE_RUN) * JR::Cfg().holdMs.load(std::memory_order_relaxed) / 1000.0f;
+    if (!p.faces || JR::Length(route) < holdYd + 1.0f)
+        return false;
+    r.runsOn = true;
+    bot->SetOrientation(p.facing);
+    if (s.spin.on)
+        s.spin.homeO = p.facing; // "landed off" asks for the way it was really put
+    JR::Count(JR::Counters().runOn);
+    return true;
+}
+
+bool ai::JumpRunTakesOff(PlayerbotAI* ai)
+{
+    if (!RunUsed())
+        return false;
+    JR::State& r = RunState(ai);
+    if (!r.takeOff)
+        r.style = 0; // any other jump looks as before
+    return r.takeOff;
+}
+
+void ai::JumpRunDrive(PlayerbotAI* ai)
+{
+    Player* bot = ai->GetBot();
+    if (!bot)
+        return;
+    JR::State& r = RunState(ai);
+    if (!r.hold && !r.clientRuns && !r.pathHidden)
+        return;
+    uint32 const now = WorldTimer::getMSTime();
+    if (r.pathHidden && !RunHidden(bot, r))
+        r.pathHidden = false; // it arrived, or something ended it without a word to the players
+    if (r.hold && !ai->IsJumping() && !HoldGood(ai, bot, r))
+        DropHold(bot, r, now);
+    uint32 wait = 0;
+    switch (AskRun(ai, bot, r, now, wait))
+    {
+        case JR::Do::Resume:
+        case JR::Do::ShowPath:
+        {
+            bool const held = r.hold;
+            TJ::Point at;
+            std::vector<TJ::Point> route;
+            bool const known = TrueSpot(bot, r, now, at, route);
+            r.hold = false;
+            if (!held && (!known || bot->GetTransport()))
+            {
+                bot->StopMoving(true); // no path to show: the core's own stop ends both sides
+                break;
+            }
+            if (route.empty())
+            {
+                if (r.clientRuns)
+                    SendStop(bot, r);
+                break;
+            }
+            route.insert(route.begin(), at);
+            if (!held)
+                bot->movespline->_Interrupt(); // else the new path starts where the server is
+            bot->Relocate(at.x, at.y, at.z);
+            if (held)
+            {
+                TJ::Counters().resumeGap.Add(now - r.holdLandAtMs);
+                LaunchKept(bot, r.mapId, route, "TravelJumpResume", false);
+            }
+            else
+            {
+                JR::Count(JR::Counters().shown);
+                LaunchRoute(bot, route, "TravelJumpShow", false);
+            }
+            break;
+        }
+        case JR::Do::SendPlace:
+            SendPlace(bot, r, now);
+            break;
+        case JR::Do::SendStop:
+            SendStop(bot, r);
+            break;
+        case JR::Do::Nothing:
+            break;
+    }
+}
+
+uint32 ai::JumpRunTurnWaitMs(PlayerbotAI* ai, uint32 delayMs)
+{
+    if (!RunUsed())
+        return delayMs;
+    Player* bot = ai->GetBot();
+    if (!bot)
+        return delayMs;
+    JR::State const& r = RunState(ai);
+    if (!r.hold && !r.clientRuns && !r.pathHidden)
+        return delayMs;
+    uint32 wait = 0;
+    if (AskRun(ai, bot, r, WorldTimer::getMSTime(), wait) != JR::Do::Nothing)
+        wait = TJ::kTurnPollMs;
+    return wait ? std::min(delayMs, wait) : delayMs;
+}
+
+void ai::JumpRunStopped(PlayerbotAI* ai)
+{
+    if (!RunUsed())
+        return;
+    Player* bot = ai->GetBot();
+    JR::State& r = RunState(ai);
+    if (!r.hold)
+        return;
+    if (r.takeOff)
+    {
+        r.hold = false; // the next jump goes from here, TryJump has put the bot there
+        JR::Count(JR::Counters().heldAway);
+        return;
+    }
+    DropHold(bot, r, WorldTimer::getMSTime());
+    if (r.clientRuns && !ai->IsJumping() && !bot->IsBeingTeleported())
+        SendStop(bot, r);
+}
+
+bool ai::JumpRunHidden(Player* bot)
+{
+    if (!RunUsed())
+        return false;
+    PlayerbotAI* ai = GET_PLAYERBOT_AI(bot);
+    return ai && RunHidden(bot, RunState(ai));
+}
+
+void ai::JumpRunTold(Player* bot, bool forward)
+{
+    if (!RunUsed())
+        return;
+    if (PlayerbotAI* ai = GET_PLAYERBOT_AI(bot))
+    {
+        JR::State& r = RunState(ai);
+        r.clientRuns = forward && r.style;
+    }
+}
+
+void ai::JumpRunReloadConfig()
+{
+    static char const* const kKeys[] = {"AiPlayerbot.ShowJumpRunStyle", "AiPlayerbot.ShowJumpPathHoldMs", "AiPlayerbot.ShowJumpHeartbeatMs"};
+    std::string value[3];
+    auto const entries = sPlayerbotAIConfig.FindConfigEntries("ShowJump");
+    for (int i = 0; i < 3; ++i)
+    {
+        for (auto const& e : entries)
+            if (e.first == kKeys[i])
+                value[i] = e.second;
+        if (value[i].empty())
+            value[i] = sConfig.GetStringDefault(kKeys[i], "");
+    }
+#ifdef JUMP_RUN_CORE_HOOK
+    JR::Apply(JR::Cfg(), value[0], value[1], value[2]);
+    if (RunUsed())
+        Movement::HidePathHook().store(&HidePath, std::memory_order_release);
+#endif
 }
 
 uint32 ai::TravelJumpTurnWaitMs(PlayerbotAI* ai, uint32 delayMs)

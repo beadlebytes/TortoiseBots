@@ -517,12 +517,13 @@ A turn in which the bot tried to jump ends with `jump <n> (<ms>, slowest <kind> 
 
 A bot's jump, turn in the air and landing used to go through the bot's own session, where the core drops them because a packet a bot makes has no receive time. The server moved the bot, but no player saw it leave the ground. With `1` each of them goes straight to the real players that have the bot in sight, for every kind of jump. The bot itself moves as before.
 
-`JUMPSHOW sent to players: jumps <n> (packets <n>; not sent: noPlayer <n>, teleporting <n>, onTransport <n>, onPath <n>, badPlace <n>) | turns ... | landings ... | run-ups ...` is written every minute while it is on, also when all are 0. It counts where a packet is handed to a real player's connection, so it is the proof that a client got it; `jumps` in the `TRAVELJUMP` line only says that the bot jumped.
+`JUMPSHOW sent to players: jumps <n> (packets <n>; not sent: noPlayer <n>, teleporting <n>, onTransport <n>, onPath <n>, badPlace <n>) | turns ... | landings ... | run-ups ... | places ... | stops ...` is written every minute while it is on, also when all are 0. It counts where a packet is handed to a real player's connection, so it is the proof that a client got it; `jumps` in the `TRAVELJUMP` line only says that the bot jumped.
 
 - The first number is the moves that at least one player got, `packets` one per player.
 - `noPlayer`: no real player has the bot in sight. A test anchor counts as nobody.
 - `teleporting`: the bot was being teleported or not in the world. `onTransport`: it was on a ship or zeppelin, where players do not see jumps. `onPath`: a server path was moving it. `badPlace`: coordinates outside the map.
 - `turns` are the steps of a turn in the air, up to a few per jump. `run-ups` are the run that starts with a jump; a jump on the spot has none.
+- `places` and `stops` are sent between two running jumps and stay 0 without `ShowJumpRunStyle` 1 or 2. Out of a run a jump then has no run-up either.
 - A bot that is in the air when the switch goes to 0 lands unseen; its next walk puts it right.
 - `landings` includes those after a knockback, so it can be above `jumps`. Well below `jumps` means that players see bots leave the ground and not come down.
 
@@ -534,6 +535,26 @@ A player's client flies a jumping bot along the arc of its speeds until the land
 - `cut short`: late, and the way on was not free all the way. These make up the pull-back.
 - `blocked`: jumps not started, because a wall or another thing ends them before the client's arc comes down, or because the arc ends in a gap, in lava or slime, or (on a fast mount) a steep way down. `plan kept`: the same for a jump to a chosen spot or on a player's order; it starts and lands as before, and is not in `pull-back`.
 - `replaced`: another jump took over in the air (knockback, teleport), or `JumpFloorGuard` moved the landing.
+
+### Running jumps line (`AiPlayerbot.ShowJumpRunStyle`)
+
+**Default:** `0` (as before) · **Restart:** not needed, `.reload config` · **Needs:** `TravelJump`, `ShowJumpsToPlayers` 1, a core with `Movement/spline/HiddenPath.h` (without it the style stays 0)
+
+A player's client plays jumps and landings a little later, by their time stamp. A server path starts at once and throws away what still waits. With style 0 a bot's next path goes out right at its landing, so about half of the landings never play and the run looks choppy.
+
+- `1`: the jump and the landing keep "forward" on, the stop before the jump is not sent, and the next path goes out `ShowJumpPathHoldMs` (150) after the landing.
+- `2`: as 1, and between two jumps players get no path, only the bot's place: at each bend, each half yard up or down, and at least every `ShowJumpHeartbeatMs` (500). When the jumps end the path goes out again.
+
+A bot takes a new style at its next jump or landing. A bot in a hidden run when the style, `TravelJump` or `ShowJumpsToPlayers` is switched off gets its path or a stop within a turn.
+
+`JUMPRUN style <n> | take-offs <n>, landings <n> (run on <n>) | paths held <n> (never sent <n>), hidden <n> (stops <n>, spare <n>), shown again <n> | places <n>, stops <n> | paths soon after a landing <n> (<name> <n>, ..., other <n>)` is written every minute once the style was above 0 since the start, also when all are 0. It counts all bots in a burst, also those no player sees.
+
+- `take-offs`: jumps out of the run in style 1 or 2. `landings`: landings of those bursts after which the bot goes on. `run on`: with "forward" on; the rest had too short a way left, or could not move.
+- `paths held`: held back after a landing. `never sent`: the next jump came first, or the bot was stopped, attacked or teleported.
+- `hidden`: paths of style 2 that players did not get. `stops`: the stops before a jump. `spare`: the straight path that comes with every kept route and used to go out right before it.
+- `shown again`: hidden runs that ended with their path sent.
+- `places`: places sent in a run. `stops`: stops sent because nothing else had told players that the bot stands. The `JUMPSHOW` line has the same two, with what players really got.
+- `paths soon after a landing`: paths and stops that went out within `ShowJumpPathHoldMs` of a landing in style 1 or 2, by the name of what sent them. These can still swallow a landing. Without any, the brackets are missing.
 
 ### Hops while waiting line (`AiPlayerbot.LivingWaitJumpShare`)
 

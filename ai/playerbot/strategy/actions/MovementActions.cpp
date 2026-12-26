@@ -7725,7 +7725,11 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         ai->SetFallAfterJump();
 
     ai->InterruptSpell(false, "jump");
-    ai->StopMoving();
+    bool const runJump = JumpRunTakesOff(ai);
+    {
+        JumpRunHide const quiet(runJump ? bot : nullptr);
+        ai->StopMoving();
+    }
     ai->SetJumpStart(jumpStart());
     ai->SetJumpDestination(landing);
     bot->SetFallInformation(maxHeight);
@@ -7740,8 +7744,11 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         WorldPacket move(jumpBackward ? MSG_MOVE_START_BACKWARD : MSG_MOVE_START_FORWARD);
 // write packet info
         move << bot->m_movementInfo;
-        if (!ShowJumpMove(bot, move.GetOpcode(), bot->m_movementInfo, JumpShowPolicy::MoveRun))
-            ai->QueuePacket(move);
+        if (!runJump) // out of the run: the jump itself says "forward"
+        {
+            if (!ShowJumpMove(bot, move.GetOpcode(), bot->m_movementInfo, JumpShowPolicy::MoveRun))
+                ai->QueuePacket(move);
+        }
     }
 
     float vsin = jumpInPlace ? 0 : sin(angle);

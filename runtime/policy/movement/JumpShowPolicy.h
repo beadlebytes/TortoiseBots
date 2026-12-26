@@ -33,6 +33,8 @@ namespace ai::JumpShowPolicy
         MoveTurn, // facing in the air
         MoveLand,
         MoveRun,  // the start of the run that goes with a jump
+        MovePlace, // where the bot is on a path players did not get (JumpRunPolicy.h)
+        MoveStop,  // the end of a run players were left with
         MoveCount
     };
 
@@ -91,7 +93,7 @@ namespace ai::JumpShowPolicy
     // The minute line; takes (clears) every counter.
     inline std::string TakeLine(Stats& s)
     {
-        static char const* const names[MoveCount] = {"jumps", "turns", "landings", "run-ups"};
+        static char const* const names[MoveCount] = {"jumps", "turns", "landings", "run-ups", "places", "stops"};
         std::string line = "JUMPSHOW sent to players:";
         char buf[200];
         for (int m = 0; m < MoveCount; ++m)

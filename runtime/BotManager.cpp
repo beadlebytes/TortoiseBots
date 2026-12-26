@@ -7888,6 +7888,7 @@ void BotManager::UpdateBots(uint32_t diff)
                     ai::turndeadline::TheStats().overrunNoFollowUp.fetch_add(1, std::memory_order_relaxed);
                 // R7: a jump burst holds the engine with a long AI delay; its turns come at each landing and jump.
                 aiDelayMs = ai::IdleHopTurnWaitMs(stepAi, ai::TravelJumpTurnWaitMs(stepAi, aiDelayMs));
+                aiDelayMs = ai::JumpRunTurnWaitMs(stepAi, aiDelayMs);
                 ::Player* const turnBot = sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid);
                 entry.turnSituation = TurnSituationOf(turnBot, stepAi, entry.passiveAllowed);
                 // A fight this turn started is not a wake (wakeWait).

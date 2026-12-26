@@ -384,6 +384,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
         ai::TravelJumpReloadConfig();
         ai::JumpSearchReloadConfig();
         ai::JumpShowReloadConfig();
+        ai::JumpRunReloadConfig();
         ai::IdleHopReloadConfig();
     }
     if (s_turnCapKeysDue.exchange(false))
@@ -443,6 +444,21 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("%s", line.c_str());
             std::string const landings = ai::JumpArcPolicy::TakeLine(ai::JumpArcPolicy::Counters());
             TB_LOG_BASIC("%s", landings.c_str());
+        }
+    }
+    // The "JUMPRUN" minute line once AiPlayerbot.ShowJumpRunStyle was above 0, also when all 0.
+    if (ai::JumpRunPolicy::Cfg().used.load(std::memory_order_relaxed))
+    {
+        static uint32 s_jumpRunLineMs = 0; // T4: world-thread
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (!s_jumpRunLineMs)
+            s_jumpRunLineMs = nowMs ? nowMs : 1;
+        else if (WorldTimer::getMSTimeDiff(s_jumpRunLineMs, nowMs) >= 60000)
+        {
+            s_jumpRunLineMs = nowMs ? nowMs : 1;
+            std::string const line = ai::JumpRunPolicy::TakeLine(ai::JumpRunPolicy::Counters(),
+                ai::JumpRunPolicy::Cfg().style.load(std::memory_order_relaxed));
+            TB_LOG_BASIC("%s", line.c_str());
         }
     }
     // The "IDLEHOP" minute line while AiPlayerbot.LivingWaitJumpShare is above 0, also when all 0.

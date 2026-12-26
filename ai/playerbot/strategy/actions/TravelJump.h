@@ -16,12 +16,14 @@
 #include "playerbot/strategy/Value.h"
 #include "../../../../runtime/policy/movement/IdleHopPolicy.h"
 #include "../../../../runtime/policy/movement/JumpArcPolicy.h"
+#include "../../../../runtime/policy/movement/JumpRunPolicy.h"
 #include "../../../../runtime/policy/movement/JumpShowPolicy.h"
 #include "../../../../runtime/policy/movement/TravelJumpPolicy.h"
 
 class MovementInfo;
 class Player;
 class PlayerbotAI;
+class Unit;
 
 namespace ai
 {
@@ -50,6 +52,15 @@ namespace ai
         JumpArcStateValue(PlayerbotAI* ai) : ManualSetValue<JumpArcPolicy::Arc&>(ai, data, "jump arc state") {}
     private:
         JumpArcPolicy::Arc data;
+    };
+
+    // What players were told about the bot's run between two jumps (runtime/policy/movement/JumpRunPolicy.h).
+    class JumpRunStateValue : public ManualSetValue<JumpRunPolicy::State&>
+    {
+    public:
+        JumpRunStateValue(PlayerbotAI* ai) : ManualSetValue<JumpRunPolicy::State&>(ai, data, "jump run state") {}
+    private:
+        JumpRunPolicy::State data;
     };
 
     class TravelJumpTrigger : public Trigger
@@ -120,6 +131,47 @@ namespace ai
 
     // The same for AiPlayerbot.ShowJumpsToPlayers (runtime/policy/movement/JumpShowPolicy.h).
     void JumpShowReloadConfig();
+
+    // --- the run between two jumps (AiPlayerbot.ShowJumpRunStyle, JumpRunPolicy.h) ---
+
+    // While one lives, players do not get the paths and stops this thread launches for the bot. Null: hides nothing.
+    class JumpRunHide
+    {
+    public:
+        explicit JumpRunHide(Unit const* unit, bool spare = false);
+        ~JumpRunHide();
+        JumpRunHide(JumpRunHide const&) = delete;
+        JumpRunHide& operator=(JumpRunHide const&) = delete;
+    private:
+        Unit const* before;
+        bool spareBefore;
+    };
+
+    // Landing step, right before the landing packet: true when the bot runs on, so the landing keeps "forward" on. The bot
+    // then faces the way it goes on.
+    bool JumpRunLanding(PlayerbotAI* ai);
+
+    // DoJump, right before it stops the bot: true for a jump out of the run, which needs no stop and no start forward.
+    bool JumpRunTakesOff(PlayerbotAI* ai);
+
+    // UpdateAI hook after TravelJumpDrive, once a style above 0 was set: sends the held path, the places of a hidden run,
+    // the path when that run ends, and a stop when nothing else ended it.
+    void JumpRunDrive(PlayerbotAI* ai);
+
+    // The wait until the bot's next turn, as TravelJumpTurnWaitMs: back for the next of those.
+    uint32 JumpRunTurnWaitMs(PlayerbotAI* ai, uint32 delayMs);
+
+    // PlayerbotAI::StopMoving stopped the bot: a held path does not go out any more.
+    void JumpRunStopped(PlayerbotAI* ai);
+
+    // The bot moves on a path that players did not get.
+    bool JumpRunHidden(Player* bot);
+
+    // Players were sent this move (ShowJumpMove): does it leave the bot running on their screen?
+    void JumpRunTold(Player* bot, bool forward);
+
+    // Re-reads AiPlayerbot.ShowJumpRunStyle, ShowJumpPathHoldMs and ShowJumpHeartbeatMs.
+    void JumpRunReloadConfig();
 
     // Sends one movement packet of a bot's jump, any jump, to the real players that see the bot, and counts it
     // (PlayerbotAI.cpp). False with ShowJumpsToPlayers off: the caller then does what it always did.

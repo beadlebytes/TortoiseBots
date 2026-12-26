@@ -1,0 +1,88 @@
+"""AiPlayerbot.ShowJumpRunStyle: where the run between two jumps is hidden, held and shown again.
+
+What to do when is tested in test_jump_run_policy.cpp; this checks that the module asks it at the right places."""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+BOT = ROOT / "ai" / "playerbot"
+KEYS = ("AiPlayerbot.ShowJumpRunStyle", "AiPlayerbot.ShowJumpPathHoldMs", "AiPlayerbot.ShowJumpHeartbeatMs")
+
+
+def read(path):
+    return path.read_text(encoding="utf-8")
+
+
+def body(text, start, end="\n}\n"):
+    i = text.index(start)
+    return text[i:text.index(end, i + len(start))]
+
+
+AI = read(BOT / "PlayerbotAI.cpp")
+JUMP = body(read(BOT / "strategy/actions/MovementActions.cpp"), "bool JumpAction::DoJump(")
+TRAVEL = read(BOT / "strategy/actions/TravelJump.cpp")
+HOST = read(ROOT / "host" / "BotHostAdapter.cpp")
+
+
+class JumpRunWiringTest(unittest.TestCase):
+    def in_order(self, text, parts):
+        for part in parts:
+            self.assertIn(part, text)
+        self.assertEqual(sorted(parts, key=text.index), parts)
+
+    def test_landing_keeps_forward_for_the_packet_only(self):
+        self.in_order(AI, ["SetMovementFlags(ai::JumpRunLanding(this) ? MOVEFLAG_FORWARD : MOVEFLAG_NONE);",
+                           "ShowJumpMove(bot, MSG_MOVE_FALL_LAND, bot->m_movementInfo",
+                           "QueuePacket(land);\n            bot->m_movementInfo.SetMovementFlags(MOVEFLAG_NONE);",
+                           "travelJumpLanded = true;"])
+
+    def test_drive_runs_after_the_burst_also_with_the_setting_off(self):
+        self.in_order(AI, ["ai::TravelJumpDrive(this", "if (ai::JumpRunPolicy::Cfg().used.load(std::memory_order_relaxed))\n"
+                           "        ai::JumpRunDrive(this);", "ai::IdleHopDrive(this"])
+
+    def test_take_off_hides_only_its_own_stop(self):
+        self.assertRegex(JUMP, r"\{\n\s+JumpRunHide const quiet\(runJump \? bot : nullptr\);\n\s+ai->StopMoving\(\);\n\s+\}")
+        self.assertEqual(JUMP.count("JumpRunHide"), 1)
+        self.assertRegex(JUMP, r"if \(!runJump\)[^\n]*\n\s+\{\n\s+if \(!ShowJumpMove\(bot, move.GetOpcode\(\)")
+
+    def test_a_stop_drops_the_held_path(self):
+        self.in_order(body(AI, "void PlayerbotAI::StopMoving()"), ["bot->StopMoving();", "ai::JumpRunStopped(this);"])
+
+    def test_what_players_were_told_is_kept(self):
+        show = body(AI, "bool ShowJumpMove(")
+        self.in_order(show, ["!JumpRunHidden(bot)", "JS::Sent(stats, kind, players);", "JumpRunTold(bot, info.HasMovementFlag(MOVEFLAG_FORWARD));"])
+
+    def test_style_0_goes_the_old_way(self):
+        go = body(TRAVEL, "bool GoOn(", "\n    }\n")
+        self.assertRegex(go, r"if \(!r \|\| !r->style\)\n\s+\{\n\s+if \(!Resume\(bot, s\)\)")
+        for name in ("bool ai::JumpRunLanding(", "bool ai::JumpRunTakesOff(", "void ai::JumpRunStopped(", "bool ai::JumpRunHidden(",
+                     "void ai::JumpRunTold(", "uint32 ai::JumpRunTurnWaitMs("):
+            self.assertRegex(body(TRAVEL, name), r"^[^\n]*\n\{\n    if \(!RunUsed\(\)\)\n", name)
+
+    def test_the_hook_is_set_only_once_a_style_is(self):
+        self.assertEqual(TRAVEL.count("HidePathHook()"), 1)
+        self.assertRegex(TRAVEL, r"if \(RunUsed\(\)\)\n\s+Movement::HidePathHook\(\)\.store\(&HidePath")
+
+    def test_a_path_from_elsewhere_ends_the_run(self):
+        hook = body(TRAVEL, "bool HidePath(", "\n    }\n#endif")
+        self.in_order(hook, ["if (hide)", "return true;", "r.clientRuns = false;", "r.hold = false;", "JR::Soon(stats, origin);"])
+        self.assertTrue(hook.rstrip().endswith("return false;"))
+
+    def test_turns_come_in_time(self):
+        self.assertIn("aiDelayMs = ai::JumpRunTurnWaitMs(stepAi, aiDelayMs);", read(ROOT / "runtime" / "BotManager.cpp"))
+
+    def test_settings_live_and_documented(self):
+        self.in_order(HOST, ["ai::JumpShowReloadConfig();", "ai::JumpRunReloadConfig();"])
+        self.assertIn("ai::JumpRunPolicy::TakeLine(", HOST)
+        dist, header = read(BOT / "aiplayerbot.conf.dist.in"), read(BOT / "PlayerbotAIConfig.h")
+        docs = read(ROOT / "docs/server/settings/logging.md")
+        for key, value in zip(KEYS, ("0", "150", "500")):
+            self.assertIn(f'"{key}"', TRAVEL)
+            self.assertRegex(dist, rf"(?m)^#{re.escape(key)} = {value}$")
+            self.assertIn(key.split(".")[1], docs)
+            self.assertNotIn(key.split(".")[1], header)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -237,6 +237,7 @@ namespace ai
             creators["travel jump state"] = [](PlayerbotAI* ai) { return new TravelJumpStateValue(ai); };
             creators["idle hop state"] = [](PlayerbotAI* ai) { return new IdleHopStateValue(ai); };
             creators["jump arc state"] = [](PlayerbotAI* ai) { return new JumpArcStateValue(ai); };
+            creators["jump run state"] = [](PlayerbotAI* ai) { return new JumpRunStateValue(ai); };
             creators["stay time"] = [](PlayerbotAI* ai) { return new StayTimeValue(ai); };
             creators["last taxi"] = [](PlayerbotAI* ai) { return new LastMovementValue(ai); };
             creators["last area trigger"] = [](PlayerbotAI* ai) { return new LastMovementValue(ai); };

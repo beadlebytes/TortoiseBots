@@ -1,0 +1,360 @@
+#pragma once
+
+// What players see between two running jumps (AiPlayerbot.ShowJumpRunStyle, default 0). Pure policy, no core types, so
+// tools/test_jump_run_policy.cpp builds it standalone.
+//
+// A game client plays the movements of a player (jump, landing, place) a little later, by their time stamp. A server path
+// starts at once and throws away what still waits. A jumping bot sent its next path within 1 ms of each landing, so about
+// half of the landings never played, and the path's stop at the next take-off pulled the bot to the server's spot
+// (2026-12-26). So:
+//  0  as before: a stop, a start forward and a jump; a landing and at once two paths.
+//  1  the jump and the landing keep "forward" on, so the client runs the bot on by itself. The take-off's stop is not
+//     sent, and the next path goes out PathHoldMs after the landing, from the spot the bot has reached by then.
+//  2  the path between two jumps is not sent at all. The client gets the bot's place instead, as from a player's client:
+//     at each bend, each half yard up or down, and at least every HeartbeatMs. The path is sent again when the jumps end.
+//
+// With "forward" on the client runs the bot straight on until it hears something else. clientRuns remembers that, and
+// Next() pays it back on every way out: a place, a path or a stop.
+//
+// State is per bot (an AI value). It is written by the bot's own turn and by the path hook, on the thread that moves the
+// bot. Config and counters are shared, and atomics.
+
+#include "TravelJumpPolicy.h"
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+#include <vector>
+
+namespace ai::JumpRunPolicy
+{
+    using TravelJumpPolicy::Point;
+    using TravelJumpPolicy::Reached;
+    using TravelJumpPolicy::Until;
+
+    // ---- config (re-read live on `.reload config`) -------------------------
+
+    constexpr std::uint32_t kMaxHoldMs = 1000;
+    constexpr std::uint32_t kMinHeartbeatMs = 100;
+    constexpr std::uint32_t kMaxHeartbeatMs = 2000;
+
+    struct Config
+    {
+        std::atomic<std::uint32_t> style{0};
+        std::atomic<std::uint32_t> holdMs{150};
+        std::atomic<std::uint32_t> heartbeatMs{500};
+        // A style above 0 was set since the start: until then nothing here runs, and after a switch back to 0 the bots
+        // that still run hidden are put right.
+        std::atomic<bool> used{false};
+    };
+
+    inline Config& Cfg()
+    {
+        static Config c;
+        return c;
+    }
+
+    inline std::uint32_t ParseClamped(std::string const& value, std::uint32_t lo, std::uint32_t hi, std::uint32_t fallback)
+    {
+        if (value.empty())
+            return fallback;
+        long const n = std::atol(value.c_str());
+        return n <= static_cast<long>(lo) ? lo : n >= static_cast<long>(hi) ? hi : static_cast<std::uint32_t>(n);
+    }
+
+    inline void Apply(Config& c, std::string const& style, std::string const& hold, std::string const& heartbeat)
+    {
+        c.holdMs.store(ParseClamped(hold, 0, kMaxHoldMs, 150), std::memory_order_relaxed);
+        c.heartbeatMs.store(ParseClamped(heartbeat, kMinHeartbeatMs, kMaxHeartbeatMs, 500), std::memory_order_relaxed);
+        std::uint32_t const s = ParseClamped(style, 0, 2, 0);
+        c.style.store(s, std::memory_order_relaxed);
+        if (s)
+            c.used.store(true, std::memory_order_relaxed);
+    }
+
+    // ---- a place on the route ----------------------------------------------
+
+    constexpr float kMinLegYd = 0.05f; // shorter, flat: no direction of its own
+    constexpr float kBendRad = 0.05f;  // about 3 degrees
+    constexpr float kSlopeYd = 0.5f;
+    constexpr std::uint32_t kMinPlaceMs = 50; // no two places closer than a server update
+
+    inline float Length(Point const& a, Point const& b)
+    {
+        return std::sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y) + (b.z - a.z) * (b.z - a.z));
+    }
+
+    inline float Length(std::vector<Point> const& pts)
+    {
+        float yd = 0.0f;
+        for (std::size_t i = 1; i < pts.size(); ++i)
+            yd += Length(pts[i - 1], pts[i]);
+        return yd;
+    }
+
+    // Where a leg from here leads. False when it is too short to say.
+    inline bool Heading(Point const& a, Point const& b, float& facing)
+    {
+        if (std::hypot(b.x - a.x, b.y - a.y) < kMinLegYd)
+            return false;
+        facing = std::atan2(b.y - a.y, b.x - a.x);
+        if (facing < 0.0f)
+            facing += TravelJumpPolicy::kFullTurn;
+        return true;
+    }
+
+    inline float Between(float a, float b)
+    {
+        return std::fabs(std::remainder(a - b, TravelJumpPolicy::kFullTurn));
+    }
+
+    struct Place
+    {
+        Point at{0.0f, 0.0f, 0.0f};
+        float facing = 0.0f;
+        bool faces = false;   // there is a direction to run in
+        std::size_t next = 0; // the first point still ahead, pts.size() at the end
+    };
+
+    // The spot this far along the route pts, and where the bot runs from there.
+    inline Place Along(std::vector<Point> const& pts, float yd)
+    {
+        Place p;
+        if (pts.empty())
+            return p;
+        p.at = pts[0];
+        p.next = 1;
+        float left = std::max(yd, 0.0f);
+        for (; p.next < pts.size(); ++p.next)
+        {
+            Point const& to = pts[p.next];
+            float const leg = Length(p.at, to);
+            if (left < leg)
+            {
+                float const part = left / leg;
+                p.at = {p.at.x + (to.x - p.at.x) * part, p.at.y + (to.y - p.at.y) * part, p.at.z + (to.z - p.at.z) * part};
+                break;
+            }
+            left -= leg;
+            p.at = to;
+        }
+        for (std::size_t i = p.next; i < pts.size() && !p.faces; ++i)
+            p.faces = Heading(p.at, pts[i], p.facing);
+        return p;
+    }
+
+    // How long the client may run on by itself after it got the place p: until the next bend, half a yard up or down, or the
+    // heartbeat, whichever is first.
+    inline std::uint32_t NextPlaceMs(std::vector<Point> const& pts, Place const& p, float speed, std::uint32_t heartbeatMs)
+    {
+        if (!(speed > 0.1f))
+            return heartbeatMs;
+        float const limit = speed * static_cast<float>(heartbeatMs) / 1000.0f;
+        float yd = 0.0f;
+        Point from = p.at;
+        for (std::size_t i = p.next; i < pts.size() && yd < limit; ++i)
+        {
+            Point const& to = pts[i];
+            float facing = 0.0f;
+            if (Heading(from, to, facing) && Between(facing, p.facing) > kBendRad)
+                break;
+            float const leg = Length(from, to), rise = to.z - from.z;
+            float const off = from.z - p.at.z;
+            if (std::fabs(off + rise) > kSlopeYd)
+            {
+                float const room = (rise > 0.0f ? kSlopeYd : -kSlopeYd) - off;
+                yd += leg * std::min(std::max(room / rise, 0.0f), 1.0f);
+                break;
+            }
+            yd += leg;
+            from = to;
+        }
+        return std::max(static_cast<std::uint32_t>(std::ceil(std::min(yd, limit) * 1000.0f / speed)), kMinPlaceMs);
+    }
+
+    // ---- per-bot state ----------------------------------------------------
+
+    struct State
+    {
+        std::uint32_t style = 0;  // of this burst: picked at its first jump and again at each landing
+        bool takeOff = false;     // the jump being made goes on from the run: no stop, no start forward
+        bool runsOn = false;      // the last landing kept "forward" on
+        bool clientRuns = false;  // the last thing players were told lets the bot run on by itself
+        // the bot's last path, sent or not
+        std::uint32_t pathId = 0;
+        std::uint32_t pathMs = 0; // when it was launched, by the clock (the server moves a new path on by a whole update)
+        bool pathHidden = false;
+        bool landed = false;
+        std::uint32_t landMs = 0;
+        std::uint32_t nextPlaceMs = 0;
+        // a path held back after a landing: the route from there
+        bool hold = false;
+        std::uint32_t mapId = 0;
+        std::vector<Point> route; // the landing spot first
+        std::uint32_t holdLandAtMs = 0; // for the resume gap in TRAVELJUMP
+    };
+
+    // ---- what to do now ----------------------------------------------------
+
+    enum class Do
+    {
+        Nothing,
+        Resume,    // the held path goes out, from where the client has the bot
+        ShowPath,  // the hidden path goes out
+        SendPlace,
+        SendStop
+    };
+
+    struct Facts
+    {
+        bool airborne = false;   // the landing comes first
+        bool sendable = true;    // in the world and not being teleported
+        bool holdGood = true;    // the bot still stands where it landed, and can move
+        bool hiddenRun = false;  // the server moves it on a path players did not get
+        bool atEnd = false;      // and that path is over by the clock
+        bool keepHidden = false; // style 2, everything it needs is on, and the burst goes on
+    };
+
+    // waitMs: how soon to ask again at the latest; 0 = no need to.
+    inline Do Next(State const& s, Facts const& f, std::uint32_t nowMs, std::uint32_t holdMs, std::uint32_t& waitMs)
+    {
+        waitMs = 0;
+        if (f.airborne)
+            return Do::Nothing;
+        if (!f.sendable)
+        {
+            if (s.clientRuns)
+                waitMs = TravelJumpPolicy::kTurnPollMs;
+            return Do::Nothing;
+        }
+        std::uint32_t const holdEnd = s.landed ? s.landMs + holdMs : nowMs;
+        if (s.hold && f.holdGood)
+        {
+            if (Reached(nowMs, holdEnd))
+                return Do::Resume;
+            waitMs = Until(nowMs, holdEnd);
+            if (!s.clientRuns)
+                return Do::Nothing;
+            if (Reached(nowMs, s.nextPlaceMs)) // a bend this soon after the landing
+                return Do::SendPlace;
+            waitMs = std::min(waitMs, Until(nowMs, s.nextPlaceMs));
+            return Do::Nothing;
+        }
+        if (f.hiddenRun)
+        {
+            if (f.atEnd)
+            {
+                waitMs = TravelJumpPolicy::kTurnPollMs;
+                return s.clientRuns ? Do::SendStop : Do::Nothing;
+            }
+            if (!f.keepHidden || !s.clientRuns)
+            {
+                if (Reached(nowMs, holdEnd))
+                    return Do::ShowPath;
+                waitMs = Until(nowMs, holdEnd);
+                return Do::Nothing;
+            }
+            if (Reached(nowMs, s.nextPlaceMs))
+                return Do::SendPlace;
+            waitMs = Until(nowMs, s.nextPlaceMs);
+            return Do::Nothing;
+        }
+        return s.clientRuns ? Do::SendStop : Do::Nothing;
+    }
+
+    // ---- minute counters ----------------------------------------------------
+
+    constexpr int kNames = 8;
+
+    struct Stats
+    {
+        std::atomic<std::uint32_t> takeOffs{0};  // jumps out of the run
+        std::atomic<std::uint32_t> landings{0};  // landings of a burst
+        std::atomic<std::uint32_t> runOn{0};     // that kept "forward" on
+        std::atomic<std::uint32_t> held{0};      // paths held back
+        std::atomic<std::uint32_t> heldAway{0};  // and never sent: the next jump came first, or the bot could not go on
+        std::atomic<std::uint32_t> hidden{0};    // paths players did not get, counted where the core asks
+        std::atomic<std::uint32_t> hiddenStops{0};
+        std::atomic<std::uint32_t> spare{0};     // the straight path that comes with a kept route, never sent
+        std::atomic<std::uint32_t> shown{0};     // hidden paths sent after all
+        std::atomic<std::uint32_t> places{0};
+        std::atomic<std::uint32_t> stops{0};
+        std::atomic<std::uint32_t> soon{0};      // paths and stops sent within the hold time of a landing
+        // by the name of what sent them: string literals of the core and the module
+        std::atomic<char const*> name[kNames];
+        std::atomic<std::uint32_t> named[kNames];
+
+        Stats()
+        {
+            for (int i = 0; i < kNames; ++i)
+            {
+                name[i].store(nullptr, std::memory_order_relaxed);
+                named[i].store(0, std::memory_order_relaxed);
+            }
+        }
+    };
+
+    inline Stats& Counters()
+    {
+        static Stats s;
+        return s;
+    }
+
+    inline void Count(std::atomic<std::uint32_t>& c)
+    {
+        c.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // A name keeps its slot for good; one without a slot is in the total only ("other").
+    inline void Soon(Stats& s, char const* origin)
+    {
+        Count(s.soon);
+        if (!origin)
+            return;
+        for (int i = 0; i < kNames; ++i)
+        {
+            char const* have = s.name[i].load(std::memory_order_relaxed);
+            if (!have && s.name[i].compare_exchange_strong(have, origin, std::memory_order_relaxed))
+                have = origin;
+            if (have == origin)
+            {
+                Count(s.named[i]);
+                return;
+            }
+        }
+    }
+
+    // The minute line; takes (clears) every counter.
+    inline std::string TakeLine(Stats& s, std::uint32_t style)
+    {
+        auto const take = [](std::atomic<std::uint32_t>& c) { return c.exchange(0, std::memory_order_relaxed); };
+        char buf[400];
+        std::uint32_t const takeOffs = take(s.takeOffs), landings = take(s.landings), runOn = take(s.runOn), held = take(s.held),
+            heldAway = take(s.heldAway), hidden = take(s.hidden), hiddenStops = take(s.hiddenStops), spare = take(s.spare), shown = take(s.shown),
+            places = take(s.places), stops = take(s.stops), soon = take(s.soon);
+        std::snprintf(buf, sizeof(buf),
+            "JUMPRUN style %u | take-offs %u, landings %u (run on %u) | paths held %u (never sent %u), hidden %u (stops %u, spare %u), "
+            "shown again %u | places %u, stops %u | paths soon after a landing %u",
+            style, takeOffs, landings, runOn, held, heldAway, hidden, hiddenStops, spare, shown, places, stops, soon);
+        std::string line = buf;
+        std::uint32_t rest = soon;
+        std::string by;
+        for (int i = 0; i < kNames; ++i)
+        {
+            std::uint32_t const n = take(s.named[i]);
+            char const* name = s.name[i].load(std::memory_order_relaxed);
+            if (!n || !name)
+                continue;
+            std::snprintf(buf, sizeof(buf), "%s%.80s %u", by.empty() ? "" : ", ", name, n);
+            by += buf;
+            rest -= std::min(rest, n);
+        }
+        if (rest)
+            by += (by.empty() ? "other " : ", other ") + std::to_string(rest);
+        return by.empty() ? line : line + " (" + by + ")";
+    }
+}
