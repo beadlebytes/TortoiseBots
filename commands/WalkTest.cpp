@@ -1270,8 +1270,9 @@ namespace
             ai::TravelTarget* const aim = TravelTargetOf(ai);
             Action const* const did = ai->GetLastExecutedAction(BotState::BOT_STATE_NON_COMBAT);
             uint32 const maxMana = bot->GetMaxPower(POWER_MANA);
-            sLog.outString("TRAVELWALKTEST no first step zone=[%s] label=[%s] after=%.1fs aiwait=%u minimal=%s once=%s target=%d state=%d eats=%s drinks=%s casts=%s health=%u%% mana=%d%% last=[%s] bot=%s",
-                test.pair.zone.c_str(), test.pair.label.c_str(), (now - test.startedMs) / 1000.0f, ai->GetAIInternalUpdateDelay(),
+            sLog.outString("TRAVELWALKTEST no first step zone=[%s] label=[%s] after=%.1fs unserved=%u late=%u aiwait=%u minimal=%s once=%s target=%d state=%d eats=%s drinks=%s casts=%s health=%u%% mana=%d%% last=[%s] bot=%s",
+                test.pair.zone.c_str(), test.pair.label.c_str(), (now - test.startedMs) / 1000.0f,
+                test.unservedMs, BotManager::Instance().PoolTurnLateMs(test.bot, now), ai->GetAIInternalUpdateDelay(),
                 ai->LastTurnWasMinimal() ? "yes" : "no", ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT) ? "yes" : "no",
                 aim ? static_cast<int>(aim->GetStatus()) : -1, static_cast<int>(ai->GetState()),
                 ai->HasSeatedMeal(false) ? "yes" : "no", ai->HasSeatedMeal(true) ? "yes" : "no",
