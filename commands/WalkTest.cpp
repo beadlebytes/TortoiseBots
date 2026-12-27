@@ -532,6 +532,7 @@ namespace
         if (!Trace().wake)
             return;
         ai->AllowActivity(ALL_ACTIVITY, true);
+        ai->AllowActivity(TRAVEL_ACTIVITY, true); // the travel action asks this one, kept on its own
         ai->ClearActionClock();
         ai->RequestTurnWake();
     }
