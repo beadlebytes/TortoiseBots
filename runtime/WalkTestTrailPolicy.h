@@ -2,7 +2,7 @@
 
 // The walk test's finer trail and settable arrival distance (2026-12-27, doorway test: a farmhouse room is about
 // 11 yd deep and a walk counted as arrived 12 yd before its goal, with a trail line every 2 s at most).
-// AiPlayerbot.TravelWalkTestNearTrailMs / NearTrailYd / ArriveYd, read at each ".bot walktest start".
+// AiPlayerbot.TravelWalkTestNearTrailMs / NearTrailYd / ArriveYd / Wake, read at each ".bot walktest start".
 //
 // Pure: no core includes. Test: tools/test_walktest_trail_policy.cpp.
 
@@ -21,6 +21,7 @@ struct Settings
     uint32_t nearMs = 0;    // 0: no finer trail
     float nearYd = 15.0f;
     float arriveYd = kDefaultArriveYd;
+    bool wake = false;      // a bot that has landed at its start takes its next turn at once
 };
 
 // Values out of range are pulled to the nearest sensible one. A trail step under 50 ms is finer than the server's own

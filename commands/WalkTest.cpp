@@ -27,7 +27,8 @@
 // Every borrowed bot also leaves a trail in LogsDir/walktest_trail.csv: a line about every two
 // seconds or ten yards, whichever comes first, and one at each landing, hop and result.
 // Finer near the start and the goal with AiPlayerbot.TravelWalkTestNearTrailMs (off by default),
-// and AiPlayerbot.TravelWalkTestArriveYd sets how near the goal counts as there.
+// AiPlayerbot.TravelWalkTestArriveYd sets how near the goal counts as there, and
+// AiPlayerbot.TravelWalkTestWake (off by default) wakes a bot at rest as soon as it has landed.
 //
 // Log only: nothing is written to the world database. Bots are moved, so their saved positions
 // (characters database) change while a test runs and are restored after it.
@@ -168,7 +169,8 @@ namespace
             std::atoi(read("TravelWalkTestNearTrailMs", "AiPlayerbot.TravelWalkTestNearTrailMs", "0").c_str()),
             static_cast<float>(std::atof(read("TravelWalkTestNearTrailYd", "AiPlayerbot.TravelWalkTestNearTrailYd", "15").c_str())),
             static_cast<float>(std::atof(read("TravelWalkTestArriveYd", "AiPlayerbot.TravelWalkTestArriveYd", "12").c_str())));
-        sLog.outString("TRAVELWALKTEST run settings: arrival within %.1f yd; %s", Trace().arriveYd,
+        Trace().wake = std::atoi(read("TravelWalkTestWake", "AiPlayerbot.TravelWalkTestWake", "0").c_str()) != 0;
+        sLog.outString("TRAVELWALKTEST run settings: arrival within %.1f yd; wake at the start %s; %s", Trace().arriveYd, Trace().wake ? "on" : "off",
             Trace().nearMs ? ("a trail line every " + std::to_string(Trace().nearMs) + " ms within " +
                 std::to_string(static_cast<int>(Trace().nearYd)) + " yd of start and goal").c_str() : "no finer trail");
     }
@@ -519,6 +521,19 @@ namespace
         target->SetForced(true); // no expiry, and none of the pool's stuck-travel teleports
         if (!ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
             ai->ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT);
+    }
+
+    // A pool bot at rest takes its first turn after the landing as a short one, before it has the walk test's strategy,
+    // and then waits PassiveDelay (10 s): 49 of 135 walks set off 9 to 12 s late (2026-12-27). With the strategy it counts
+    // as always active, so ask afresh (the old answer is kept for 5 s) and give it its next turn now.
+    // AiPlayerbot.TravelWalkTestWake; call it after GiveTarget.
+    void WakeForWalk(PlayerbotAI* ai)
+    {
+        if (!Trace().wake)
+            return;
+        ai->AllowActivity(ALL_ACTIVITY, true);
+        ai->ClearActionClock();
+        ai->RequestTurnWake();
     }
 
     // Puts a borrowed bot back as it was found, whether or not it is where the test left it.
@@ -1124,6 +1139,7 @@ namespace
             // ground within 4 yd, the floor at or below it first, then any. Logged past 1 yd.
             SettleOntoMesh(test, bot);
             GiveTarget(ai, test.pair);
+            WakeForWalk(ai);
             test.stage = Stage::Walking;
             test.stageSinceMs = test.markMs = now;
             test.bestMs = 0;

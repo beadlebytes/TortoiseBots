@@ -4453,9 +4453,11 @@ AiPlayerbot.TargetWorldTickMs = 100
 # ArriveYd: how near the goal counts as arrived (1 to 50 yd, 12 as before; 2 for rooms). Below 12 it is measured from the
 # bot's centre, and the height may differ by no more than that distance (10 yd at most); a bot is also put down on a floor
 # at most 1 yd over the listed start where there is one, not on the floor above the room.
+# Wake: 1 = a bot that has landed at its start sets off at once; 0 = as before, one at rest may first wait out its 10 s sleep.
 # AiPlayerbot.TravelWalkTestNearTrailMs = 0
 # AiPlayerbot.TravelWalkTestNearTrailYd = 15
 # AiPlayerbot.TravelWalkTestArriveYd = 12
+# AiPlayerbot.TravelWalkTestWake = 0
 
 # H6, the dungeon safe drop (read once at the first use). Yards, 0 = off (the ledge step-down keeps its 2-8 yd island
 # drop). N (up to 40): in dungeons only, a bot drops off a ledge or deck up to N yd towards its leader or target, the way

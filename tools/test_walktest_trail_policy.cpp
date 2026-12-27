@@ -49,6 +49,7 @@ int main()
 {
     // 0 adds no line: the same file as a walk with the old rule alone.
     Settings const off = Clean(0, 15.0f, 12.0f);
+    CHECK(!off.wake && !Clean(250, 15.0f, 2.0f).wake); // off unless the setting says so
     CHECK(!NearLineDue(off, 100000, 0.0f, 0.0f));
     for (Line const& line : Walk(off, 200.0f, 50))
         CHECK(line.ms % 1000 == 0);
