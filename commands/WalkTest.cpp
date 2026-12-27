@@ -132,6 +132,7 @@ namespace
         bool farTeleport = false;                    // the teleport to A changes map
         uint32 landingRetries = 0;                   // teleports to A sent again after another one overrode it
         bool castLogged = false;
+        uint8 noStepLines = 0; // the "no first step" lines written for this leg (after 3 s and after 15 s)
         std::vector<std::pair<float, float>> stuckAt; // where this leg's hops left from
         uint32 id = 0;                               // number of the test in this run, for the trail file
         float trailX = 0, trailY = 0;
@@ -809,6 +810,7 @@ namespace
         test.unservedMs = test.checkMs = 0;
         test.hopLanding = false;
         test.castLogged = false;
+        test.noStepLines = 0;
         test.aimSeen = false;
         test.farTeleport = bot->GetMapId() != test.pair.mapId;
         test.landingRetries = 0;
@@ -1241,6 +1243,25 @@ namespace
             if (BOnNavIsland(bot, test.pair))
                 return drop("island", kIslandWhy);
             return drop("failed", ("out of time" + heightNote).c_str());
+        }
+
+        // A walk that has not taken its first step (2026-12-27: 49 of 135 started after about 10 s, 4 not before the
+        // first hop): what the bot waits for, 3 s and 15 s after the landing. Log only.
+        if (!test.hops && test.yards < 0.5f && !bot->IsMoving() && test.noStepLines < 2 &&
+            now - test.startedMs >= (test.noStepLines ? 15000u : 3000u))
+        {
+            ++test.noStepLines;
+            ai::TravelTarget* const aim = TravelTargetOf(ai);
+            Action const* const did = ai->GetLastExecutedAction(BotState::BOT_STATE_NON_COMBAT);
+            uint32 const maxMana = bot->GetMaxPower(POWER_MANA);
+            sLog.outString("TRAVELWALKTEST no first step zone=[%s] label=[%s] after=%.1fs aiwait=%u minimal=%s once=%s target=%d state=%d eats=%s drinks=%s casts=%s health=%u%% mana=%d%% last=[%s] bot=%s",
+                test.pair.zone.c_str(), test.pair.label.c_str(), (now - test.startedMs) / 1000.0f, ai->GetAIInternalUpdateDelay(),
+                ai->LastTurnWasMinimal() ? "yes" : "no", ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT) ? "yes" : "no",
+                aim ? static_cast<int>(aim->GetStatus()) : -1, static_cast<int>(ai->GetState()),
+                ai->HasSeatedMeal(false) ? "yes" : "no", ai->HasSeatedMeal(true) ? "yes" : "no",
+                bot->IsNonMeleeSpellCasted(true) ? "yes" : "no", static_cast<uint32>(bot->GetHealthPercent()),
+                maxMana ? static_cast<int>(bot->GetPower(POWER_MANA) * 100 / maxMana) : -1,
+                did ? const_cast<Action*>(did)->getName().c_str() : "-", test.botName.c_str());
         }
 
         // The travel action drops a target it has given up on; the walk test hands it back.
