@@ -4447,6 +4447,15 @@ AiPlayerbot.TargetWorldTickMs = 100
 # ("minimal move: ... skipped" line) and cuts the walked steps by position. 0: as before.
 # AiPlayerbot.MinimalMoveHopCut = 0
 
+# The walk test (".bot walktest"), read at each start of a run (after ".reload config" is enough).
+# NearTrailMs: a line in walktest_trail.csv every that many ms while a bot is within NearTrailYd yards of its start or
+# its goal (try 250, 50 to 2000). 0: every 2 s or 10 yd only, as before.
+# ArriveYd: how near the goal counts as arrived (1 to 50 yd, 12 as before; 2 for rooms). Below 12 it is measured from the
+# bot's centre, and the height may differ by no more than that distance (10 yd at most).
+# AiPlayerbot.TravelWalkTestNearTrailMs = 0
+# AiPlayerbot.TravelWalkTestNearTrailYd = 15
+# AiPlayerbot.TravelWalkTestArriveYd = 12
+
 # H6, the dungeon safe drop (read once at the first use). Yards, 0 = off (the ledge step-down keeps its 2-8 yd island
 # drop). N (up to 40): in dungeons only, a bot drops off a ledge or deck up to N yd towards its leader or target, the way
 # a player hops down: when it is stuck on a navmesh island, or when the goal is more than 4 yd lower and the full path

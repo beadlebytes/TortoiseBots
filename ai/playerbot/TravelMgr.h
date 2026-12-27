@@ -168,6 +168,8 @@ namespace ai
 		float DistanceTo(const WorldPosition& pos) const { return sqrt(sqDistance(pos)); }
 
 		float GetRadiusMin() { return radiusMin; }
+		// How near its point a destination counts as reached, and how far beside it a bot aims. For the walk test's own goals.
+		void SetRadiusMin(float yards) { radiusMin = yards; }
 
 		virtual bool IsPossible(const PlayerTravelInfo& info) const { return false; }
 		virtual bool IsActive(Player* bot, const PlayerTravelInfo& info) const { return false; }

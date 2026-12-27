@@ -26,6 +26,8 @@
 //
 // Every borrowed bot also leaves a trail in LogsDir/walktest_trail.csv: a line about every two
 // seconds or ten yards, whichever comes first, and one at each landing, hop and result.
+// Finer near the start and the goal with AiPlayerbot.TravelWalkTestNearTrailMs (off by default),
+// and AiPlayerbot.TravelWalkTestArriveYd sets how near the goal counts as there.
 //
 // Log only: nothing is written to the world database. Bots are moved, so their saved positions
 // (characters database) change while a test runs and are restored after it.
@@ -38,10 +40,12 @@
 #include "../runtime/BotOverrides.h"
 #include "../runtime/PlayerbotAIStorage.h"
 #include "../runtime/DungeonRunPolicy.h"
+#include "../runtime/WalkTestTrailPolicy.h"
 #include "../ai/playerbot/UnreachablePointPolicy.h"
 #include "Maps/PathFinder.h"
 #include "Maps/MoveMap.h"
 #include "../ai/playerbot/PlayerbotAI.h"
+#include "../ai/playerbot/PlayerbotAIConfig.h"
 #include "../ai/playerbot/BotState.h"
 #include "../ai/playerbot/TravelMgr.h"
 #include "../ai/playerbot/TravelNode.h"
@@ -59,6 +63,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <ctime>
 #include <deque>
 #include <fstream>
@@ -72,10 +77,10 @@ namespace TortoiseBots {
 namespace BotCommands {
 namespace
 {
-    constexpr float kArriveYards = 12.0f;     // this near B (flat) counts as there
-    constexpr float kArriveHeight = 10.0f;    // ... and no more than this above or below it (2026-12-15:
-                                              // bots on the hill over Dawning Wood Catacombs counted as
-                                              // arrived at the crypt floor 40 yd below)
+    // How near B (flat) counts as there: Trace().arriveYd, 12 by default, and no more than ArriveHeight above
+    // or below it (2026-12-15: bots on the hill over Dawning Wood Catacombs counted as arrived at the crypt
+    // floor 40 yd below).
+    constexpr float kByBYards = 12.0f;        // a hop that lands this near B lands on B's own level
     constexpr float kMovedYards = 3.0f;       // less than this in kStuckMs is "stuck"
     constexpr uint32 kStuckMs = 20000;
     // Moving but getting no nearer B counts as stuck too (2026-12-15: bots swam to and fro in
@@ -130,12 +135,42 @@ namespace
         std::vector<std::pair<float, float>> stuckAt; // where this leg's hops left from
         uint32 id = 0;                               // number of the test in this run, for the trail file
         float trailX = 0, trailY = 0;
+        float startX = 0, startY = 0;                // where this leg's walk began, for the finer trail
+        bool aimSeen = false;
+        float aimX = 0, aimY = 0, aimZ = 0;          // where the bot's last route ended: the spot it aimed at
         uint32 trailMs = 0;
         float appliedRun = 0;                        // the run rate this test last set (WalkSpeed)
         uint32 lookMs = 0;                           // the last walking look, for the time spent swimming; 0 = none yet
         uint32 unservedMs = 0;                       // walking time the bot's turn was overdue, left out of the clocks
         uint32 checkMs = 0;                          // the last walking check, for unservedMs
     };
+
+    // The settings of the run in hand (WalkTestTrailPolicy.h). World thread only.
+    WalkTestTrail::Settings& Trace()
+    {
+        static WalkTestTrail::Settings settings; // T4: world-thread
+        return settings;
+    }
+
+    // From aiplayerbot.conf, else mangosd.conf; read at each start of a run, so a .reload config before it is enough.
+    void ReadTrace()
+    {
+        auto const read = [](char const* key, char const* name, char const* fallback)
+        {
+            std::string value;
+            for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(key))
+                if (entry.first == name)
+                    value = entry.second;
+            return value.empty() ? sConfig.GetStringDefault(name, fallback) : value;
+        };
+        Trace() = WalkTestTrail::Clean(
+            std::atoi(read("TravelWalkTestNearTrailMs", "AiPlayerbot.TravelWalkTestNearTrailMs", "0").c_str()),
+            static_cast<float>(std::atof(read("TravelWalkTestNearTrailYd", "AiPlayerbot.TravelWalkTestNearTrailYd", "15").c_str())),
+            static_cast<float>(std::atof(read("TravelWalkTestArriveYd", "AiPlayerbot.TravelWalkTestArriveYd", "12").c_str())));
+        sLog.outString("TRAVELWALKTEST run settings: arrival within %.1f yd; %s", Trace().arriveYd,
+            Trace().nearMs ? ("a trail line every " + std::to_string(Trace().nearMs) + " ms within " +
+                std::to_string(static_cast<int>(Trace().nearYd)) + " yd of start and goal").c_str() : "no finer trail");
+    }
 
     // Walk-test bots run this many times their normal speed (".bot walktest speed", Jeff
     // 2026-12-15: the run is bound by walking time; the paths are the same at any speed). The
@@ -421,7 +456,7 @@ namespace
     }
 
     // state: landed, moving, still, stuck (the place a hop leaves from), hopped (where it lands), arrived, failed.
-    void Trail(Test& test, ::Player* bot, char const* state, uint32 now)
+    void Trail(Test& test, ::Player* bot, char const* state, uint32 now, bool fine = false)
     {
         std::ofstream& file = TrailFile();
         if (!bot || !file.is_open())
@@ -430,7 +465,7 @@ namespace
         std::replace(label.begin(), label.end(), ',', ';');
         std::replace(zone.begin(), zone.end(), ',', ';');
         char numbers[160];
-        snprintf(numbers, sizeof(numbers), "%.1f,%u,%.2f,%.2f,%.2f", (now - test.startedMs) / 1000.0f, bot->GetMapId(),
+        snprintf(numbers, sizeof(numbers), fine ? "%.2f,%u,%.2f,%.2f,%.2f" : "%.1f,%u,%.2f,%.2f,%.2f", (now - test.startedMs) / 1000.0f, bot->GetMapId(),
             bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
         file << static_cast<unsigned long long>(time(nullptr)) << ',' << test.id << ',' << zone << ',' << label << ','
             << bot->GetGUIDLow() << ',' << test.botName << ',' << numbers << ',' << state << ',' << test.hops << '\n';
@@ -478,6 +513,7 @@ namespace
                 ai->ChangeStrategy("-travel once", BotState::BOT_STATE_NON_COMBAT); // StateGuard: the former owner's
         // Owned by the travel target from here: SetTarget deletes a temporary destination it replaces.
         ai::TemporaryTravelDestination* destination = new ai::TemporaryTravelDestination(WorldPosition(pair.mapId, pair.bx, pair.by, pair.bz));
+        destination->SetRadiusMin(WalkTestTrail::AimRadius(Trace(), destination->GetRadiusMin()));
         target->SetTarget(destination, destination->getPosition());
         target->SetForced(true); // no expiry, and none of the pool's stuck-travel teleports
         if (!ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
@@ -648,6 +684,16 @@ namespace
             (WorldTimer::getMSTime() - test.startedMs) / 1000, test.unservedMs / 1000, test.yards, straight, left,
             bot ? bot->GetPositionX() : 0.0f, bot ? bot->GetPositionY() : 0.0f, bot ? bot->GetPositionZ() : 0.0f,
             test.botName.c_str(), why[0] ? " why=" : "", why);
+        if (WalkTestTrail::LogAim(Trace()))
+        {
+            float const ax = test.aimX - test.pair.bx, ay = test.aimY - test.pair.by;
+            char aim[96] = "none seen";
+            if (test.aimSeen)
+                snprintf(aim, sizeof(aim), "(%.2f %.2f %.2f), %.2f yd from the goal, %.2f yd above it", test.aimX, test.aimY, test.aimZ,
+                    std::sqrt(ax * ax + ay * ay), test.aimZ - test.pair.bz);
+            sLog.outString("TRAVELWALKTEST aim zone=[%s] label=[%s] test=%u goal=(%.2f %.2f %.2f) aimed at %s", test.pair.zone.c_str(),
+                test.pair.label.c_str(), test.id, test.pair.bx, test.pair.by, test.pair.bz, aim);
+        }
         ZoneTally* tallies[2] = { &run.tallies[test.pair.zone], &run.total };
         for (ZoneTally* tally : tallies)
         {
@@ -761,6 +807,7 @@ namespace
         test.unservedMs = test.checkMs = 0;
         test.hopLanding = false;
         test.castLogged = false;
+        test.aimSeen = false;
         test.farTeleport = bot->GetMapId() != test.pair.mapId;
         test.landingRetries = 0;
         test.stuckAt.clear();
@@ -779,8 +826,8 @@ namespace
         {
             GiveTarget(ai, test.pair);
             test.stage = Stage::Walking;
-            test.lastX = test.markX = bot->GetPositionX();
-            test.lastY = test.markY = bot->GetPositionY();
+            test.lastX = test.markX = test.startX = bot->GetPositionX();
+            test.lastY = test.markY = test.startY = bot->GetPositionY();
             test.lastZ = bot->GetPositionZ();
             Trail(test, bot, "walks on", now);
             return true;
@@ -913,7 +960,7 @@ namespace
             // no ground within a step-up of the bot (a slope rising more than that over the hop).
             // A hop that lands by B looks from B's height when B is higher: B on a ledge or a
             // building floor is then reached on its own level (wow review).
-            bool const byB = flat - step < kArriveYards;
+            bool const byB = flat - step < kByBYards;
             // By B, land on B's own level, on ground the navmesh walks: looking down from the bot's height
             // found the roof of the cave over B (Hatecrest 2026-12-17: the roof 30 yd over B's floor, and the
             // next hop had "no place to hop to"). Down from B.z + 6 first, kept only with a poly within 2 yd
@@ -1079,8 +1126,8 @@ namespace
             test.startedMs = now; // the time allowed counts from the landing, however long the teleport took
             test.lookMs = 0;
             test.checkMs = 0;
-            test.lastX = test.markX = bot->GetPositionX();
-            test.lastY = test.markY = bot->GetPositionY();
+            test.lastX = test.markX = test.startX = bot->GetPositionX();
+            test.lastY = test.markY = test.startY = bot->GetPositionY();
             test.lastZ = bot->GetPositionZ();
             Trail(test, bot, "landed", now);
             return;
@@ -1160,8 +1207,22 @@ namespace
                 Trail(test, bot, bot->IsMoving() ? "moving" : "still", now);
         }
 
-        bool const overB = bot->GetDistance2d(test.pair.bx, test.pair.by) <= kArriveYards;
-        if (overB && std::fabs(bot->GetPositionZ() - test.pair.bz) <= kArriveHeight)
+        if (WalkTestTrail::LogAim(Trace()) && ai->GetAiObjectContext())
+        {
+            LastMovement& last = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
+            if (!last.lastPath.empty() && last.lastPath.GetBack().GetMapId() == test.pair.mapId)
+            {
+                WorldPosition const aim = last.lastPath.GetBack();
+                test.aimSeen = true;
+                test.aimX = aim.getX();
+                test.aimY = aim.getY();
+                test.aimZ = aim.getZ();
+            }
+        }
+
+        bool const overB = bot->GetDistance2d(test.pair.bx, test.pair.by,
+            WalkTestTrail::FromCentre(Trace()) ? SizeFactor::None : SizeFactor::BoundingRadius) <= Trace().arriveYd;
+        if (overB && std::fabs(bot->GetPositionZ() - test.pair.bz) <= WalkTestTrail::ArriveHeight(Trace()))
             return drop(test.hops ? "arrived-with-hops" : "arrived", "");
         // A failure at B's spot on the map but at another height says so, with the gap: a listed
         // B height that is wrong then shows as this reason on the same row in every run.
@@ -1223,6 +1284,27 @@ namespace
         test.bestMs = 0; // progress counts afresh from where the hop put it
         test.markX = bot->GetPositionX();
         test.markY = bot->GetPositionY();
+    }
+
+    // The finer trail lines near a walk's start and goal (AiPlayerbot.TravelWalkTestNearTrailMs), looked at every
+    // world update; UpdateTest looks once a second only. Log only.
+    void NearTrail(Run& run)
+    {
+        if (!Trace().nearMs)
+            return;
+        uint32 const now = WorldTimer::getMSTime();
+        for (Test& test : run.tests)
+        {
+            if (test.stage != Stage::Walking || test.hopLanding || now - test.trailMs < Trace().nearMs)
+                continue;
+            ::Player* const bot = sObjectAccessor.FindPlayer(test.bot);
+            if (!bot || !bot->IsInWorld() || bot->IsBeingTeleported() || bot->GetMapId() != test.pair.mapId)
+                continue;
+            float const sx = bot->GetPositionX() - test.startX, sy = bot->GetPositionY() - test.startY;
+            float const gx = bot->GetPositionX() - test.pair.bx, gy = bot->GetPositionY() - test.pair.by;
+            if (WalkTestTrail::NearLineDue(Trace(), now - test.trailMs, std::sqrt(sx * sx + sy * sy), std::sqrt(gx * gx + gy * gy)))
+                Trail(test, bot, bot->IsMoving() ? "moving" : "still", now, true);
+        }
     }
 
     void StopRun(Run& run, char const* why)
@@ -1345,6 +1427,7 @@ void UpdateWalkTest(uint32_t diff)
     Run& run = TheRun();
     if (!run.active)
         return;
+    NearTrail(run);
     run.sinceCheckMs += diff;
     if (run.sinceCheckMs < kCheckEveryMs)
         return;
@@ -1503,6 +1586,7 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
         fresh.botsAtOnce = bots;
         fresh.perZone = perZone;
         run = fresh;
+        ReadTrace();
         OpenTrail();
         OpenGapFile();
         sLog.outString("TRAVELWALKTEST run speed factor %.1f", WalkSpeed());

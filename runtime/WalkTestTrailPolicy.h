@@ -1,0 +1,64 @@
+#pragma once
+
+// The walk test's finer trail and settable arrival distance (2026-12-27, doorway test: a farmhouse room is about
+// 11 yd deep and a walk counted as arrived 12 yd before its goal, with a trail line every 2 s at most).
+// AiPlayerbot.TravelWalkTestNearTrailMs / NearTrailYd / ArriveYd, read at each ".bot walktest start".
+//
+// Pure: no core includes. Test: tools/test_walktest_trail_policy.cpp.
+
+#include <cstdint>
+
+namespace TortoiseBots
+{
+namespace WalkTestTrail
+{
+
+constexpr float kDefaultArriveYd = 12.0f;
+constexpr float kDefaultArriveHeightYd = 10.0f;
+
+struct Settings
+{
+    uint32_t nearMs = 0;    // 0: no finer trail
+    float nearYd = 15.0f;
+    float arriveYd = kDefaultArriveYd;
+};
+
+// Values out of range are pulled to the nearest sensible one. A trail step under 50 ms is finer than the server's own
+// steps; an arrival distance under 1 yd is nearer than bots stop.
+inline Settings Clean(int nearMs, float nearYd, float arriveYd)
+{
+    Settings s;
+    s.nearMs = nearMs <= 0 ? 0u : nearMs < 50 ? 50u : nearMs > 2000 ? 2000u : static_cast<uint32_t>(nearMs);
+    s.nearYd = nearYd >= 0.0f ? (nearYd > 100.0f ? 100.0f : nearYd) : 0.0f;
+    s.arriveYd = arriveYd >= 1.0f ? (arriveYd > 50.0f ? 50.0f : arriveYd) : arriveYd < 1.0f ? 1.0f : kDefaultArriveYd;
+    return s;
+}
+
+// A finer trail line is due: near the walk's start or its goal (flat yards) and the last line is nearMs old.
+inline bool NearLineDue(Settings const& s, uint32_t sinceLastMs, float fromStartYd, float toGoalYd)
+{
+    return s.nearMs && sinceLastMs >= s.nearMs && (fromStartYd <= s.nearYd || toGoalYd <= s.nearYd);
+}
+
+// Below the default the distance is measured from the bot's centre, so 2 means 2; from the default up it is measured
+// from the edge of its body, as it always was.
+inline bool FromCentre(Settings const& s) { return s.arriveYd < kDefaultArriveYd; }
+
+// How far above or below the goal still counts: never more than the arrival distance itself.
+inline float ArriveHeight(Settings const& s)
+{
+    return s.arriveYd < kDefaultArriveHeightYd ? s.arriveYd : kDefaultArriveHeightYd;
+}
+
+// How far beside the goal the travel action may aim (TravelDestination's radiusMin, 5 yd as a rule, a fixed spot per
+// bot and goal). Below the default arrival distance: half of it, so a bot that reaches its own spot is there.
+inline float AimRadius(Settings const& s, float standardYd)
+{
+    return FromCentre(s) && s.arriveYd * 0.5f < standardYd ? s.arriveYd * 0.5f : standardYd;
+}
+
+// The spot a walk aimed at is logged only when a setting differs from the default: the old log stays as it was.
+inline bool LogAim(Settings const& s) { return s.nearMs || s.arriveYd != kDefaultArriveYd; }
+
+} // namespace WalkTestTrail
+} // namespace TortoiseBots

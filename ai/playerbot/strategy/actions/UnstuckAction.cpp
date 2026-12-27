@@ -18,7 +18,7 @@ using namespace ai;
 // R152 crash (2026-12-19 21:57, bad_alloc from a freed destination's vtable): a TemporaryTravelDestination is owned
 // by the target that holds it, and Reset(true) (SetNullTravelTarget -> SetTarget) deletes it. The stuck-keep paths
 // below save the destination, reset and put it back, so a steered bot (the director's forced trips) kept a freed
-// pointer. Hold a copy instead: position only, as the director builds them; pos follows the copy when it pointed
+// pointer. Hold a copy instead: position and radius only, as the director builds them; pos follows the copy when it pointed
 // inside the old one.
 static void DetachTemporaryDestination(TravelDestination*& dest, WorldPosition*& pos)
 {
@@ -27,6 +27,7 @@ static void DetachTemporaryDestination(TravelDestination*& dest, WorldPosition*&
         return;
     bool const posInside = pos == temp->getPosition();
     auto* const copy = new TemporaryTravelDestination(*temp->getPosition());
+    copy->SetRadiusMin(temp->GetRadiusMin()); // the walk test sets its own
     if (posInside)
         pos = copy->getPosition();
     dest = copy;
