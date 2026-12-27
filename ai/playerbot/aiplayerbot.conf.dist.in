@@ -4452,7 +4452,7 @@ AiPlayerbot.TargetWorldTickMs = 100
 # its goal (try 250, 50 to 2000). 0: every 2 s or 10 yd only, as before.
 # ArriveYd: how near the goal counts as arrived (1 to 50 yd, 12 as before; 2 for rooms). Below 12 it is measured from the
 # bot's centre, and the height may differ by no more than that distance (10 yd at most); a bot is also put down on a floor
-# at most 1 yd over the listed start, not on the floor above the room.
+# at most 1 yd over the listed start where there is one, not on the floor above the room.
 # AiPlayerbot.TravelWalkTestNearTrailMs = 0
 # AiPlayerbot.TravelWalkTestNearTrailYd = 15
 # AiPlayerbot.TravelWalkTestArriveYd = 12

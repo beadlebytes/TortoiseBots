@@ -106,6 +106,8 @@ int main()
         }
         floors = { 100.8f };                  // the list a little low
         CHECK(at(StartHeight(fine, 100.0f, from), 101.3f) && at(StartHeight(off, 100.0f, from), 101.3f));
+        floors = { 101.5f };                  // the list under the only ground: up onto it, as before
+        CHECK(at(StartHeight(fine, 100.0f, from), 102.0f) && at(StartHeight(off, 100.0f, from), 102.0f));
         floors = { 90.0f };                   // the list in the air: down to the ground, as before
         CHECK(at(StartHeight(fine, 100.0f, from), 90.5f) && at(StartHeight(off, 100.0f, from), 90.5f));
         floors = { 80.0f };
