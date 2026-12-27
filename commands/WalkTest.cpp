@@ -779,11 +779,13 @@ namespace
 
     // The height to put a bot at for a listed A: the ground found within a few yards of the
     // listed z when the map knows one there (a guessed z otherwise leaves the bot in the air or
-    // under the floor), else the listed z.
+    // under the floor), else the listed z. In a small room not the floor above it (WalkTestTrailPolicy.h).
     float StartHeight(Pair const& pair)
     {
-        float const ground = WorldPosition(pair.mapId, pair.ax, pair.ay, pair.az + 5.0f).getHeight();
-        return ground > pair.az - 15.0f && ground < pair.az + 5.5f ? ground + 0.5f : pair.az;
+        return WalkTestTrail::StartHeight(Trace(), pair.az, [&pair](float z)
+        {
+            return WorldPosition(pair.mapId, pair.ax, pair.ay, z).getHeight();
+        });
     }
 
     uint32 AllowedMs(Pair const& pair)

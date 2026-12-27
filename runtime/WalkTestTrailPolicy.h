@@ -57,6 +57,27 @@ inline float AimRadius(Settings const& s, float standardYd)
     return FromCentre(s) && s.arriveYd * 0.5f < standardYd ? s.arriveYd * 0.5f : standardYd;
 }
 
+// The height to put a bot at for a listed start. groundFrom(z) is the core's height lookup, which itself starts 2 yd above
+// z. At the default arrival distance: the highest ground up to 5.5 yd over the listed z, as it always was. Below it (small
+// rooms) that is the floor or beam above the room, so ground more than 1 yd over the listed z is passed over and the
+// lookup goes on from lower down. No ground that fits: the listed z.
+template <class GroundFrom>
+inline float StartHeight(Settings const& s, float listedZ, GroundFrom groundFrom)
+{
+    if (!FromCentre(s))
+    {
+        float const ground = groundFrom(listedZ + 5.0f);
+        return ground > listedZ - 15.0f && ground < listedZ + 5.5f ? ground + 0.5f : listedZ;
+    }
+    for (float const from : { 1.0f, 0.0f, -1.0f })
+    {
+        float const ground = groundFrom(listedZ + from);
+        if (ground > listedZ - 15.0f && ground <= listedZ + 1.0f)
+            return ground + 0.5f;
+    }
+    return listedZ;
+}
+
 // The spot a walk aimed at is logged only when a setting differs from the default: the old log stays as it was.
 inline bool LogAim(Settings const& s) { return s.nearMs || s.arriveYd != kDefaultArriveYd; }
 

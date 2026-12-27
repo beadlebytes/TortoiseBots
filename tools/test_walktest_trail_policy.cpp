@@ -85,6 +85,35 @@ int main()
     CHECK(AimRadius(off, 5.0f) == 5.0f && AimRadius(fine, 5.0f) == 1.0f && AimRadius(Clean(0, 15, 11), 5.0f) == 5.0f);
     CHECK(!LogAim(off) && LogAim(fine) && LogAim(Clean(250, 15, 12)) && LogAim(Clean(0, 15, 2)));
 
+    // The start height. A lookup from z sees the highest floor at or below z + 2, as the core's does.
+    {
+        std::vector<float> floors;
+        auto const from = [&floors](float z)
+        {
+            float best = -200000.0f;
+            for (float const f : floors)
+                if (f <= z + 2.0f && f > best)
+                    best = f;
+            return best;
+        };
+        auto const at = [](float a, float b) { return std::fabs(a - b) < 0.001f; };
+        floors = { 100.0f, 105.0f };          // a room with a floor above: the farmhouse
+        CHECK(at(StartHeight(off, 100.0f, from), 105.5f) && at(StartHeight(fine, 100.0f, from), 100.5f));
+        for (float over = 1.1f; over < 8.0f; over += 0.1f) // a beam at any height over the room
+        {
+            floors = { 100.0f, 100.0f + over };
+            CHECK(at(StartHeight(fine, 100.0f, from), 100.5f));
+        }
+        floors = { 100.8f };                  // the list a little low
+        CHECK(at(StartHeight(fine, 100.0f, from), 101.3f) && at(StartHeight(off, 100.0f, from), 101.3f));
+        floors = { 90.0f };                   // the list in the air: down to the ground, as before
+        CHECK(at(StartHeight(fine, 100.0f, from), 90.5f) && at(StartHeight(off, 100.0f, from), 90.5f));
+        floors = { 80.0f };
+        CHECK(at(StartHeight(fine, 100.0f, from), 100.0f) && at(StartHeight(off, 100.0f, from), 100.0f));
+        floors = {};
+        CHECK(at(StartHeight(fine, 100.0f, from), 100.0f) && at(StartHeight(off, 100.0f, from), 100.0f));
+    }
+
     // Odd values.
     CHECK(Clean(-5, 15, 12).nearMs == 0 && Clean(1, 15, 12).nearMs == 50 && Clean(9000, 15, 12).nearMs == 2000);
     CHECK(Clean(250, -1, 12).nearYd == 0.0f && Clean(250, 900, 12).nearYd == 100.0f);
