@@ -26,6 +26,7 @@
 #include "../runtime/HostPerf.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "../ai/playerbot/policy/travel/EliteStepAwayPolicy.h"
+#include "../ai/playerbot/policy/travel/FlightPlanGoalPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
@@ -216,6 +217,10 @@ static void ReloadTurnCapKeys()
     uint32 const standSec = ai::TravelStand::ClampCountSec(ReadLiveConfUint("TravelStandCountSec", "AiPlayerbot.TravelStandCountSec"));
     if (standSec != ai::TravelStand::CountSec().exchange(standSec))
         TB_LOG_BASIC("TortoiseBots: standing that counts as one failed travel move (AiPlayerbot.TravelStandCountSec): %u s", standSec);
+    uint32 const flightGoalYd = ReadLiveConfUint("FlightPlanGoalYd", "AiPlayerbot.FlightPlanGoalYd");
+    if (flightGoalYd != ai::FlightPlanGoal::GoalYd().exchange(flightGoalYd))
+        TB_LOG_BASIC("TortoiseBots: a flight plan counts within this many yards of its own goal (AiPlayerbot.FlightPlanGoalYd): %u yd%s",
+            flightGoalYd, flightGoalYd ? "" : " (always)");
     uint32 const triggerCheck = ReadLiveConfUint("TravelTriggerCheck", "AiPlayerbot.TravelTriggerCheck") ? 1 : 0;
     if (triggerCheck != ai::TravelTrigger::Check().exchange(triggerCheck))
         TB_LOG_BASIC("TortoiseBots: ask every teleport trigger's condition with the bot's own map (AiPlayerbot.TravelTriggerCheck): %u", triggerCheck);
@@ -533,7 +538,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
-    // The "jump searches", "elite step away", "travel stands" and "travel routes" lines every five minutes, whatever their
+    // The "jump searches", "elite step away", "travel stands", "travel routes" and "flight plans" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
@@ -556,6 +561,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace TT = ai::TravelTrigger;
                 std::string const routeLine = TT::TakeLine(TT::Counters(), sinceMs / 1000, TT::Check().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", routeLine.c_str());
+                namespace FP = ai::FlightPlanGoal;
+                std::string const planLine = FP::TakeLine(FP::Counters(), sinceMs / 1000, FP::GoalYd().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", planLine.c_str());
             }
             s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }

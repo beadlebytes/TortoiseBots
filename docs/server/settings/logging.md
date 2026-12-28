@@ -620,6 +620,17 @@ The times are the walk check and the search, without the move after it. After a 
 
 After a `.reload config` the next line covers both values of the setting.
 
+### Flight plan lines
+
+`TortoiseBots: flight plans (<s> s, FlightPlanGoalYd <n>): made <n>, boarded <n>, dropped <n> (go <n>, world buff <n>, walk test <n>, new point <n>, other <n>)` is written every five minutes, also when all are 0.
+- `made`: trips picked with a flight in them.
+- `boarded`: flights taken. A flight made before the line can be boarded in the next one. Flights that a bot took in another way, such as with a party, are not counted.
+- `dropped`: flights forgotten because the bot has another goal now. Always 0 with `FlightPlanGoalYd` 0. The brackets say who set that goal: a `go`, a world buff trip, the walk test, `new point` (another place of the same destination) or `other`. With `AiPlayerbot.LivingWorld` 0 the first three are counted as `new point` or `other`.
+
+Flights lost for other reasons, for example a new trip before the bot reached the flight master, are in none of the counts.
+
+`TortoiseBots: flight plan dropped bot=<name> nodes=<from>><to> then=map <id> (<x> <y> <z>) now=map <id> (<x> <y> <z>) yards=<n> by=<who> reason=<text>` is written for each dropped flight. `then` is the goal it was made for, `now` the bot's goal, `yards` the distance between them, -1 on another map. `reason` is what the bot was sent for (`-` = nothing on record). `then=map -1` means that no goal was stored.
+
 ### Travel route lines (no setting)
 
 `TortoiseBots: travel routes (<s> s, TravelTriggerCheck <n>): plans <n>, over a stub link <n>, bots <n>, top <from>-<to> x<n> ..., over a trigger on the bot's map it may not use <n>, refused by the check <n>` is written every five minutes, also when all are 0. It counts the route plans of travel moves; a kept route, a plan that is still running and one that ran out of time are not plans.

@@ -16,6 +16,7 @@
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/TravelLegChainPolicy.h"
 #include "playerbot/policy/travel/FlightErrandPolicy.h"
+#include "playerbot/policy/travel/FlightPlanGoalPolicy.h"
 #include "playerbot/policy/travel/OrderFocusPolicy.h"
 #include "playerbot/policy/travel/MesaLiftPolicy.h"
 #include "playerbot/UndercityLiftTops.h"
@@ -28,6 +29,7 @@
 #include "runtime/GuildOrderStore.h"
 #include "runtime/HireLifecycle.h"
 #include "runtime/AltBotService.h"
+#include "runtime/BotOverrides.h"
 #include <cstdlib>
 #include <iomanip>
 #include "playerbot/MmapGate.h"
@@ -648,6 +650,51 @@ static void ClearFlightPlan(PlayerbotAI* ai)
     SET_AI_VALUE2(int32, "manual int", "flight to node", (int32)0);
 }
 
+// The goal a plan is made for, beside its two nodes ("flight goal map" is the map id + 1, 0 = none), and what kind of
+// destination it was. Only read while there is a plan, so clearing the nodes is enough to drop it all.
+static void StoreFlightGoal(PlayerbotAI* ai, TravelTarget const* target, WorldPosition const& goal)
+{
+    AiObjectContext* context = ai->GetAiObjectContext();
+    TravelDestination const* const destination = target->GetDestination();
+    SET_AI_VALUE2(int32, "manual int", "flight goal map", (int32)goal.GetMapId() + 1);
+    SET_AI_VALUE2(int32, "manual int", "flight goal x", (int32)std::lround(goal.getX()));
+    SET_AI_VALUE2(int32, "manual int", "flight goal y", (int32)std::lround(goal.getY()));
+    SET_AI_VALUE2(int32, "manual int", "flight goal z", (int32)std::lround(goal.getZ()));
+    SET_AI_VALUE2(int32, "manual int", "flight goal entry", destination ? destination->GetEntry() : (int32)0);
+    SET_AI_VALUE2(int32, "manual int", "flight goal purpose", destination ? (int32)destination->GetPurpose() : (int32)0);
+}
+
+// AiPlayerbot.FlightPlanGoalYd: drops a plan that was made for another goal than the bot has now (FlightPlanGoalPolicy.h).
+static void DropForeignFlightPlan(PlayerbotAI* ai, Player* bot, TravelTarget const* target, WorldPosition const& location)
+{
+    namespace FP = ai::FlightPlanGoal;
+    uint32 const goalYd = FP::GoalYd().load(std::memory_order_relaxed);
+    uint32 fromNode = 0;
+    uint32 toNode = 0;
+    if (!goalYd || !ReadFlightPlan(ai, fromNode, toNode))
+        return;
+    AiObjectContext* context = ai->GetAiObjectContext();
+    int32 const map = AI_VALUE2(int32, "manual int", "flight goal map");
+    FP::Goal const plan{ map > 0, map > 0 ? (uint32)(map - 1) : 0, (float)AI_VALUE2(int32, "manual int", "flight goal x"),
+        (float)AI_VALUE2(int32, "manual int", "flight goal y"), (float)AI_VALUE2(int32, "manual int", "flight goal z") };
+    FP::Goal const now{ true, location.GetMapId(), location.getX(), location.getY(), location.getZ() };
+    if (FP::Counts(goalYd, plan, now))
+        return;
+    ClearFlightPlan(ai);
+
+    TravelDestination const* const destination = target->GetDestination();
+    bool const sameDestination = destination && destination->GetEntry() == AI_VALUE2(int32, "manual int", "flight goal entry") &&
+        (int32)destination->GetPurpose() == AI_VALUE2(int32, "manual int", "flight goal purpose") &&
+        (destination->GetEntry() || (int32)destination->GetPurpose());
+    TortoiseBots::Overrides::Record record;
+    std::string const reason = TortoiseBots::Overrides::Service::Instance().Find(bot->GetGUIDLow(), record) ? record.reason : "";
+    FP::By const by = FP::WhoSet(reason, sameDestination);
+    FP::Dropped(FP::Counters(), by);
+    TB_LOG_BASIC("TortoiseBots: flight plan dropped bot=%s nodes=%u>%u then=map %d (%d %d %d) now=map %u (%d %d %d) yards=%d by=%s reason=%s",
+        bot->GetName(), fromNode, toNode, map - 1, (int)plan.x, (int)plan.y, (int)plan.z, now.mapId, (int)now.x, (int)now.y, (int)now.z,
+        (int)FP::YardsBetween(plan, now), FP::Name(by), reason.empty() ? "-" : reason.c_str());
+}
+
 // Decide-once evaluation for the CURRENT travel target. Called exactly when
 // a new target is set (ChooseTravelTargetAction::setNewTarget), never on
 // travel ticks. Uses the startup taxi-node zone cache and validated area
@@ -724,6 +771,8 @@ void ai::DecideFlightPlanForTarget(PlayerbotAI* ai, Player* bot, TravelTarget co
 
     SET_AI_VALUE2(int32, "manual int", "flight from node", (int32)fromNode);
     SET_AI_VALUE2(int32, "manual int", "flight to node", (int32)toNode);
+    StoreFlightGoal(ai, target, location);
+    ai::FlightPlanGoal::Add(ai::FlightPlanGoal::Counters().made);
 }
 
 static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* target,
@@ -794,6 +843,7 @@ static bool TryBoardFlightToTarget(PlayerbotAI* ai, Player* bot, TravelTarget* t
         return false;
     }
     ai::BotInstantFlightFinish(bot, { fromNode, toNode });
+    ai::FlightPlanGoal::Add(ai::FlightPlanGoal::Counters().boarded);
 
     sPlayerbotAIConfig.logEvent(ai, "TaxiFlight", fromEntry->name[LOCALE_enUS], toEntry->name[LOCALE_enUS]);
     ClearFlightPlan(ai);
@@ -1209,6 +1259,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
     float mapId = location.GetMapId();
     uint32 planFrom = 0;
     uint32 planTo = 0;
+    DropForeignFlightPlan(ai, bot, target, location);
     // Re-read after a possible clear above: a stale plan drops out here
     // and the walk below targets the final destination.
     bool hasFlightPlan = ReadFlightPlan(ai, planFrom, planTo);

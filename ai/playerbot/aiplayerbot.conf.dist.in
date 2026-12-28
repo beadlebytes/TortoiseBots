@@ -347,6 +347,13 @@ AiPlayerbot.StuckTravelTeleport = 1
 # ever gives up. Live on `.reload config`. Line every five minutes: "travel stands ...".
 # AiPlayerbot.TravelStandCountSec = 0
 
+# A bot picks its flight once, together with its trip. Sent somewhere else afterwards (`go`, a world buff), it still walks
+# to that flight master first. With a number of yards here the flight counts only while the bot's goal is on the same map
+# and this near the goal it was picked for; else the bot forgets it and walks. A new place of the same destination, such as
+# the next camp of a quest, should stay within it: try 500. 0 = as before, it counts for any goal. Live on
+# `.reload config`. Lines: "flight plan dropped ..." each time, "flight plans ..." every five minutes.
+# AiPlayerbot.FlightPlanGoalYd = 0
+
 # Bots leave a teleport trigger alone when they do not meet its condition (an item, a quest), also a round one. Without
 # this the route planner never asks for the round ones, such as the transporter pads of Booty Bay and Gnomeregan (Goblin
 # Transponder), and a pool bot that the server refuses there teleports itself across. 1 = the planner asks for every
