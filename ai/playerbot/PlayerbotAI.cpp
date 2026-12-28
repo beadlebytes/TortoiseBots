@@ -6869,65 +6869,66 @@ bool PlayerbotAI::ReturnHeld()
         WorldTimer::getMSTime());
 }
 
-bool PlayerbotAI::CanMove(bool ignoreReturnHold)
+ai::MoveFreeze::Block PlayerbotAI::WhyNotMove(bool ignoreReturnHold)
 {
+    using ai::MoveFreeze::Block;
     // No follow, walk, chase or pull while the run brings the bot back: it fights from where it stands. The mark is
     // only written with the revive hold key on (Commander's SyncReturnHolds), so the lookup itself waits for it.
     if (!ignoreReturnHold && sPlayerbotAIConfig.dungeonReviveHoldYd > 0.0f && ReturnHeld())
     {
-        return false;
+        return Block::ReturnHold;
     }
     if (sServerFacade.IsFrozen(bot))
     {
-        return false;
+        return Block::FrozenMark;
     }
     if (sServerFacade.IsInRoots(bot))
     {
-        return false;
+        return Block::Roots;
     }
     if (sServerFacade.IsFeared(bot))
     {
-        return false;
+        return Block::Fear;
     }
     if (sServerFacade.IsCharmed(bot))
     {
-        return false;
+        return Block::Charm;
     }
     if (bot->HasUnitState(UNIT_STAT_STUNNED))
     {
-        return false;
+        return Block::StunState;
     }
     if (bot->HasAuraType(SPELL_AURA_SPIRIT_OF_REDEMPTION))
     {
-        return false;
+        return Block::Redemption;
     }
     if (bot->IsPolymorphed())
     {
-        return false;
+        return Block::Polymorph;
     }
     if (bot->IsTaxiFlying())
     {
-        return false;
+        return Block::Taxi;
     }
     if (sServerFacade.UnitIsDead(bot) && !bot->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_GHOST))
     {
-        return false;
+        return Block::Dead;
     }
     if (bot->IsBeingTeleported())
     {
-        return false;
+        return Block::Teleport;
     }
     if (bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL))
     {
-        return false;
+        return Block::LostControl;
     }
     if (IsJumping())
     {
-        return false;
+        return Block::Jumping;
     }
     if (bot->IsFalling())
     {
-        return false;
+        return Block::Falling;
     }
 
     MotionMaster& mm = *bot->GetMotionMaster();
@@ -6936,16 +6937,72 @@ bool PlayerbotAI::CanMove(bool ignoreReturnHold)
 #ifdef CMANGOS
     if (currentMotion == TAXI_MOTION_TYPE)
     {
-        return false;
+        return Block::Taxi;
     }
 #endif
 #ifdef MANGOS
     if (currentMotion == FLIGHT_MOTION_TYPE)
     {
-        return false;
+        return Block::FlightMotion;
     }
 #endif
-    return true;
+    return Block::None;
+}
+
+bool PlayerbotAI::CanMoveFor(Action* action)
+{
+    namespace MF = ai::MoveFreeze;
+    MF::Block const block = WhyNotMove();
+    if (block == MF::Block::None)
+    {
+        m_moveFreeze.open = false;
+        return true;
+    }
+    uint32 const limitSec = MF::LimitSec().load(std::memory_order_relaxed);
+    if (!limitSec)
+        return false;
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (m_moveFreeze.Blocked(MF::Counters(), MoveFreezeKind(block), nowMs, jumpTime, limitSec * IN_MILLISECONDS))
+        sLog.outString("TortoiseBots: frozen bot bot=%s sec=%.1f wants=[%s] %s", bot->GetName(), m_moveFreeze.Ms(nowMs) / 1000.0f,
+            action->getName().c_str(), MoveFreezeFacts().c_str());
+    return false;
+}
+
+// Asked only of a bot that cannot move.
+ai::MoveFreeze::Kind PlayerbotAI::MoveFreezeKind(ai::MoveFreeze::Block block) const
+{
+    ai::MoveFreeze::Facts facts;
+    facts.dead = sServerFacade.UnitIsDead(bot) && !bot->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_GHOST);
+    facts.flying = bot->IsTaxiFlying() || bot->IsBeingTeleported();
+    for (AuraType const type : { SPELL_AURA_MOD_ROOT, SPELL_AURA_MOD_STUN, SPELL_AURA_MOD_FEAR, SPELL_AURA_MOD_CONFUSE,
+             SPELL_AURA_MOD_CHARM, SPELL_AURA_MOD_POSSESS, SPELL_AURA_FEIGN_DEATH, SPELL_AURA_SPIRIT_OF_REDEMPTION })
+        facts.controlled = facts.controlled || bot->HasAuraType(type);
+    facts.boat = bot->GetTransport() != nullptr;
+    facts.meal = bot->IsSittingDown() && (HasSeatedMeal(false) || HasSeatedMeal(true));
+    return ai::MoveFreeze::KindOf(block, facts);
+}
+
+std::string PlayerbotAI::MoveFreezeFacts()
+{
+    static char const* const outcomes[] = { "executed", "failed", "impossible", "vetoed", "useless", "prerequisite", "pre-empted", "-" };
+    static_assert(sizeof(outcomes) / sizeof(outcomes[0]) == TortoiseBots::RO_COUNT + 1, "a name for each outcome");
+    time_t const now = time(0);
+    auto const age = [&](time_t at) { return at ? std::to_string(static_cast<long long>(now - at)) + "s" : std::string("-"); };
+    int32 const jumpLeftMs = jumpTime ? static_cast<int32>(jumpTime - WorldTimer::getMSTime()) : 0;
+    char part[400];
+    snprintf(part, sizeof(part), "blocked=%s at=map %u (%.2f %.2f %.2f) unitstate=0x%x moveflags=0x%x motion=%u stopped=%d stand=%u "
+        "jump=%d/%dms fallafter=%d fall=%d frozenmark=%d transform=%u charmer=%s boat=%d", ai::MoveFreeze::Name(WhyNotMove()),
+        bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetUnitState(),
+        static_cast<uint32>(bot->m_movementInfo.GetMovementFlags()),
+        static_cast<uint32>(bot->GetMotionMaster()->GetCurrentMovementGeneratorType()), bot->IsStopped() ? 1 : 0,
+        static_cast<uint32>(bot->GetStandState()), jumpTime ? 1 : 0, jumpLeftMs, fallAfterJump ? 1 : 0, bot->IsFalling() ? 1 : 0,
+        sServerFacade.IsFrozen(bot) ? 1 : 0, bot->GetTransForm(), std::to_string(bot->GetCharmerGuid().GetRawValue()).c_str(),
+        bot->GetTransport() ? 1 : 0);
+    std::string out = part;
+    out += std::string(" lastair=") + (m_lastAirHow ? m_lastAirHow : "-") + "/" + age(m_lastAirAt);
+    out += std::string(" travelmove=") + outcomes[m_lastTravelOutcome] + "/" + age(m_lastTravelOutcomeAt);
+    out += " last15min " + m_recentOutcomes.Format(static_cast<uint32>(now / 60));
+    return out;
 }
 
 bool PlayerbotAI::StopForObjectCast()

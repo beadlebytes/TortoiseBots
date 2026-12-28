@@ -26,6 +26,7 @@
 #include "playerbot/FollowTrailPolicy.h"
 #include "../../runtime/PublicNotePolicy.h"
 #include "../../runtime/policy/movement/JumpFloorPolicy.h"
+#include "../../runtime/policy/movement/MoveFreezePolicy.h"
 #include "../../runtime/BotManager.h"
 #include "../../runtime/RecentWindowPolicy.h"
 
@@ -886,12 +887,24 @@ public:
     };
     // The start of an arc from where the bot is now. Call it before the bot is moved along the arc.
     JumpStart MakeJumpStart(char const* how, float dirCos, float dirSin, float hSpeed, float vSpeed) const;
-    void SetJumpStart(JumpStart const& start) { jumpStart = start; }
+    void SetJumpStart(JumpStart const& start)
+    {
+        jumpStart = start;
+        m_lastAirHow = start.how;
+        m_lastAirAt = time(0);
+    }
     // AiPlayerbot.JumpFloorGuard, before a jump starts: what to do about its landing. fall: it hits something and falls from
     // landing. ToFloor sets landing to the floor to land on.
     ai::JumpFloorPolicy::Act GuardJumpStart(JumpStart const& start, WorldPosition& landing, bool fall);
     // ignoreReturnHold: the body's own state only (facing an attacker is no move).
-    bool CanMove(bool ignoreReturnHold = false);
+    bool CanMove(bool ignoreReturnHold = false) { return WhyNotMove(ignoreReturnHold) == ai::MoveFreeze::Block::None; }
+    // The test that says no, None if the bot can move.
+    ai::MoveFreeze::Block WhyNotMove(bool ignoreReturnHold = false);
+    // CanMove() for an action that is about to move the bot: a no is noted (MoveFreezePolicy.h). This bot's own turn only.
+    bool CanMoveFor(Action* action);
+    // What could keep the bot from moving: CanMove()'s answer, movement and state marks, the last jump or knockback, and what
+    // became of "move to travel target".
+    std::string MoveFreezeFacts();
     // The UpdateAI call this is (a scan cache's key): one bot updates at a time on a thread.
     uint32 UpdateTick() const { return aiUpdateTick; }
     // A dungeon run is bringing this bot back (or it was revived far from the run): it stands still
@@ -1323,6 +1336,12 @@ protected:
     uint8 m_cadBand = 3;
     TortoiseBots::RecentWindow m_recentTurns;
     TortoiseBots::RecentOutcomes m_recentOutcomes; // H-mover diag: the watched movers' outcomes
+    TortoiseBots::RecentOutcome m_lastTravelOutcome = TortoiseBots::RO_COUNT; // none yet
+    time_t m_lastTravelOutcomeAt = 0;
+    ai::MoveFreeze::Watch m_moveFreeze;
+    char const* m_lastAirHow = nullptr; // the last jump, knockback or teleport fall, kept after its landing
+    time_t m_lastAirAt = 0;
+    ai::MoveFreeze::Kind MoveFreezeKind(ai::MoveFreeze::Block block) const;
     Action* m_lastActions[3] = {};
     uint8 m_lastActionAt = 0;
     uint32 m_cadTiersReadMs = 0;
@@ -1355,7 +1374,13 @@ public:
     TortoiseBots::RecentOutcomes const& RecentMoverOutcomes() const { return m_recentOutcomes; }
     void NoteMoverOutcome(std::uint32_t action, TortoiseBots::RecentOutcome outcome)
     {
-        m_recentOutcomes.Note(static_cast<std::uint32_t>(time(0) / 60), action, outcome);
+        time_t const now = time(0);
+        m_recentOutcomes.Note(static_cast<std::uint32_t>(now / 60), action, outcome);
+        if (action == 0) // "move to travel target"
+        {
+            m_lastTravelOutcome = outcome;
+            m_lastTravelOutcomeAt = now;
+        }
     }
 protected:
     void CadenceWake(uint8 reason);

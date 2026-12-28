@@ -366,6 +366,11 @@ AiPlayerbot.StuckTravelTeleport = 1
 # Line every five minutes: "path floor lookups ...".
 # AiPlayerbot.PathFloorLookUpYd = 2
 
+# Seconds a bot must want to move and be unable to before it counts as frozen (0 to 600, 0 = off). Log only: one "frozen bot"
+# line a freeze. A bot that is dead, held by a spell, eating, on a boat or in flight is only counted.
+# Line every five minutes: "frozen bots ...". Temporary. Live on `.reload config`.
+# AiPlayerbot.FrozenBotLogSec = 10
+
 # LandWalkFloorLines: 1 = a log line for every stop of a bot on land ("stop on land"): where it stands and where its last
 # path ended. Many lines: only for short tests with few bots. Temporary. Read again at .reload config.
 # AiPlayerbot.LandWalkFloorLines = 0

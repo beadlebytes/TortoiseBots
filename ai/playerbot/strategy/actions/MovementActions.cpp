@@ -459,7 +459,7 @@ void MovementAction::CreateWp(Player* wpOwner, float x, float y, float z, float 
 
 bool MovementAction::isPossible()
 {
-    return ai->CanMove();
+    return ai->CanMoveFor(this);
 }
 
 bool MovementAction::isUseful()

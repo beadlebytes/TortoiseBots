@@ -1369,14 +1369,15 @@ namespace
             Action const* const did = ai->GetLastExecutedAction(BotState::BOT_STATE_NON_COMBAT);
             std::string const left = Leftovers(ai, bot); // before "group ready" is asked, which may work the answers out
             bool const groupReady = ai->GetAiObjectContext()->GetValue<bool>("group ready")->Get();
-            sLog.outString("TRAVELWALKTEST no first step zone=[%s] label=[%s] after=%.1fs unserved=%u late=%u aiwait=%u minimal=%s once=%s target=%d entry=%d state=%d eats=%s drinks=%s casts=%s last=[%s] groupready=%s (asked now) %s bot=%s",
+            sLog.outString("TRAVELWALKTEST no first step zone=[%s] label=[%s] after=%.1fs unserved=%u late=%u aiwait=%u minimal=%s once=%s target=%d entry=%d state=%d eats=%s drinks=%s casts=%s last=[%s] groupready=%s (asked now) %s %s bot=%s",
                 test.pair.zone.c_str(), test.pair.label.c_str(), (now - test.startedMs) / 1000.0f,
                 test.unservedMs, BotManager::Instance().PoolTurnLateMs(test.bot, now), ai->GetAIInternalUpdateDelay(),
                 ai->LastTurnWasMinimal() ? "yes" : "no", ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT) ? "yes" : "no",
                 aim ? static_cast<int>(aim->GetStatus()) : -1, aim ? static_cast<int>(aim->GetEntry()) : 0, static_cast<int>(ai->GetState()),
                 ai->HasSeatedMeal(false) ? "yes" : "no", ai->HasSeatedMeal(true) ? "yes" : "no",
                 bot->IsNonMeleeSpellCasted(true) ? "yes" : "no",
-                did ? const_cast<Action*>(did)->getName().c_str() : "-", groupReady ? "yes" : "no", left.c_str(), test.botName.c_str());
+                did ? const_cast<Action*>(did)->getName().c_str() : "-", groupReady ? "yes" : "no", left.c_str(),
+                ai->MoveFreezeFacts().c_str(), test.botName.c_str());
         }
 
         // The travel action drops a target it has given up on; the walk test hands it back.

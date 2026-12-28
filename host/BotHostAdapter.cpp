@@ -30,6 +30,7 @@
 #include "../ai/playerbot/policy/travel/OldFightAnswerPolicy.h"
 #include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
 #include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
+#include "../runtime/policy/movement/MoveFreezePolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
@@ -247,6 +248,11 @@ static void ReloadTurnCapKeys()
     if (floorLookUp != ai::PathFloorLook::UpYd().exchange(floorLookUp))
         TB_LOG_BASIC("TortoiseBots: the search for a path point's floor starts this far above it (AiPlayerbot.PathFloorLookUpYd): %.2f yd%s",
             floorLookUp, floorLookUp < ai::PathFloorLook::kCoreUpYd ? "" : " (the core's own)");
+    uint32 const frozenSec = ai::MoveFreeze::ClampSec(ReadLiveConfUint("FrozenBotLogSec", "AiPlayerbot.FrozenBotLogSec",
+        ai::MoveFreeze::kDefaultSec));
+    if (frozenSec != ai::MoveFreeze::LimitSec().exchange(frozenSec))
+        TB_LOG_BASIC("TortoiseBots: a bot that wants to move and cannot counts as frozen after (AiPlayerbot.FrozenBotLogSec): %u s%s",
+            frozenSec, frozenSec ? "" : " (off)");
     uint32 const triggerCheck = ReadLiveConfUint("TravelTriggerCheck", "AiPlayerbot.TravelTriggerCheck") ? 1 : 0;
     if (triggerCheck != ai::TravelTrigger::Check().exchange(triggerCheck))
         TB_LOG_BASIC("TortoiseBots: ask every teleport trigger's condition with the bot's own map (AiPlayerbot.TravelTriggerCheck): %u", triggerCheck);
@@ -564,7 +570,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
-    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers" and "walks on the floor" lines every five minutes, whatever their
+    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor" and "frozen bots" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
@@ -599,6 +605,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace PF = ai::PathFloorLook;
                 std::string const lookLine = PF::TakeLine(PF::Counters(), sinceMs / 1000, PF::UpYd().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", lookLine.c_str());
+                namespace MF = ai::MoveFreeze;
+                std::string const frozenLine = MF::TakeLine(MF::Counters(), sinceMs / 1000, MF::LimitSec().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", frozenLine.c_str());
             }
             s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }

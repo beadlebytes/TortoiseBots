@@ -1,0 +1,108 @@
+// AiPlayerbot.FrozenBotLogSec: when a bot that cannot move counts as frozen, what explains it, and the five-minute line.
+//   cl /EHsc /std:c++17 /I. tools\test_move_freeze.cpp
+#include "../runtime/policy/movement/MoveFreezePolicy.h"
+
+#include <cstdio>
+#include <string>
+
+static int fails = 0, checks = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++fails; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+using namespace ai::MoveFreeze;
+constexpr std::uint32_t kLimit = 10000;
+
+static bool Has(std::string const& line, char const* part) { return line.find(part) != std::string::npos; }
+
+int main()
+{
+    // What explains a no.
+    {
+        Facts none;
+        CHECK(KindOf(Block::Falling, none) == Kind::Real);
+        CHECK(KindOf(Block::StunState, none) == Kind::Real); // the mark without a spell
+        CHECK(KindOf(Block::ReturnHold, none) == Kind::Hold);
+        Facts f;
+        f.meal = true;
+        CHECK(KindOf(Block::Falling, f) == Kind::Meal);
+        f.boat = true;
+        CHECK(KindOf(Block::Falling, f) == Kind::Boat);
+        f.controlled = true;
+        CHECK(KindOf(Block::StunState, f) == Kind::Spell);
+        f.flying = true;
+        CHECK(KindOf(Block::Taxi, f) == Kind::Flight);
+        f.dead = true;
+        CHECK(KindOf(Block::Dead, f) == Kind::Dead);
+        CHECK(std::string(Name(Block::FrozenMark)) == "frozen-mark");
+        CHECK(std::string(Name(Block::FlightMotion)) == "flight-motion");
+        CHECK(std::string(Name(Block::Count)) == "?");
+    }
+    // One line a freeze, at the limit and not before.
+    {
+        Stats s;
+        Watch w;
+        CHECK(!w.Blocked(s, Kind::Real, 1000, 0, kLimit));
+        CHECK(!w.Blocked(s, Kind::Real, 10999, 0, kLimit));
+        CHECK(w.Blocked(s, Kind::Real, 11000, 0, kLimit));
+        CHECK(w.Ms(11000) == 10000);
+        CHECK(!w.Blocked(s, Kind::Real, 12000, 0, kLimit));
+        CHECK(!w.Blocked(s, Kind::Real, 40000, 0, kLimit));
+        CHECK(s.waits == 1 && s.realTotal == 1 && s.kinds[0] == 1 && s.longestMs == 39000);
+    }
+    // A yes in between (PlayerbotAI::CanMoveFor closes the watch) and a long time without a wish to move start over.
+    {
+        Stats s;
+        Watch w;
+        w.Blocked(s, Kind::Real, 1000, 0, kLimit);
+        w.open = false;
+        CHECK(!w.Blocked(s, Kind::Real, 12000, 0, kLimit));
+        CHECK(w.Ms(12000) == 0);
+        CHECK(!w.Blocked(s, Kind::Real, 12000 + kGapMs + 1, 0, kLimit));
+        CHECK(w.Blocked(s, Kind::Real, 12000 + 2 * kGapMs + 1, 0, kLimit)); // exactly the gap is still the same wait
+        CHECK(s.waits == 3);
+    }
+    // A bot that hops on the spot is not frozen; one that hangs in the same jump is.
+    {
+        Stats s;
+        Watch hops;
+        for (std::uint32_t t = 1000; t < 60000; t += 1000)
+            CHECK(!hops.Blocked(s, Kind::Real, t, t + 700, kLimit));
+        CHECK(s.realTotal == 0);
+        Watch hangs;
+        CHECK(!hangs.Blocked(s, Kind::Real, 1000, 99000, kLimit));
+        CHECK(hangs.Blocked(s, Kind::Real, 11000, 99000, kLimit));
+    }
+    // An explained wait is counted apart and never told; when the spell ends and the bot still cannot move, that is a new wait.
+    {
+        Stats s;
+        Watch w;
+        CHECK(!w.Blocked(s, Kind::Spell, 1000, 0, kLimit));
+        CHECK(!w.Blocked(s, Kind::Spell, 15000, 0, kLimit));
+        CHECK(s.kinds[static_cast<int>(Kind::Spell)] == 1 && s.realTotal == 0 && s.longestMs == 0);
+        CHECK(!w.Blocked(s, Kind::Real, 16000, 0, kLimit));
+        CHECK(w.Blocked(s, Kind::Real, 26000, 0, kLimit));
+    }
+    // The clock's wrap.
+    {
+        Stats s;
+        Watch w;
+        CHECK(!w.Blocked(s, Kind::Real, 0xFFFFFFFFu - 4999u, 0, kLimit));
+        CHECK(w.Blocked(s, Kind::Real, 5000, 0, kLimit));
+    }
+    // The line: also with all 0; the window starts over, the total stays.
+    {
+        Stats s;
+        CHECK(Has(TakeLine(s, 0, 10), "frozen=0 hours=0.00 perhour=0.0"));
+        Watch w;
+        w.Blocked(s, Kind::Real, 1000, 0, kLimit);
+        w.Blocked(s, Kind::Real, 14000, 0, kLimit);
+        std::string const first = TakeLine(s, 1800, 10);
+        CHECK(Has(first, "frozen bots sec=1800 limit=10 waits=1 frozen=1 longest=13s explained: dead=0"));
+        CHECK(Has(first, "frozen=1 hours=0.50 perhour=2.0"));
+        std::string const second = TakeLine(s, 1800, 10);
+        CHECK(Has(second, "waits=0 frozen=0 longest=0s"));
+        CHECK(Has(second, "frozen=1 hours=1.00 perhour=1.0"));
+    }
+    CHECK(ClampSec(0) == 0 && ClampSec(10) == 10 && ClampSec(9999) == 600);
+    std::printf("%d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}
