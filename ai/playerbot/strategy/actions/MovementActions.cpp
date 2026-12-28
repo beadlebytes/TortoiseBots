@@ -757,9 +757,10 @@ void MovementAction::NoteFloorAtRest(Player* bot, LastMovement& lastMove)
     {
         G3D::Vector3 const pathEnd = bot->movespline->FinalDestination();
         LandWalkFloor::Mark const& own = lastMove.floorMark;
-        TB_LOG_BASIC("TortoiseBots: stop on land bot=%s walk=%s over=%.2f at=map %u (%.2f %.2f %.2f) path %u end=(%.2f %.2f %.2f) own path %u end=(%.2f %.2f %.2f)",
+        char const* const by = bot->movespline->GetMovementOrigin();
+        TB_LOG_BASIC("TortoiseBots: stop on land bot=%s walk=%s over=%.2f at=map %u (%.2f %.2f %.2f) path %u by=%s end=(%.2f %.2f %.2f) own path %u end=(%.2f %.2f %.2f)",
             bot->GetName(), LandWalkFloor::Name(stop), z - floorZ, bot->GetMapId(), x, y, z, bot->movespline->GetId(),
-            pathEnd.x, pathEnd.y, pathEnd.z, own.spline, own.x, own.y, own.z);
+            by && *by ? by : "-", pathEnd.x, pathEnd.y, pathEnd.z, own.spline, own.x, own.y, own.z);
     }
     if (LandWalkFloor::CountStop(LandWalkFloor::Counters(), stop, z - floorZ) &&
         lastMove.floorMark.LineDue(WorldTimer::getMSTime()))
