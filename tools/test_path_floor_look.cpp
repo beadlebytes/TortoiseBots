@@ -1,5 +1,6 @@
 // AiPlayerbot.PathFloorLookUpYd: the floor of a path point with a lower start of the search, and the five-minute line.
 //   cl /EHsc /std:c++17 /I. tools\test_path_floor_look.cpp
+#include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
 #include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
 
 #include <cmath>
@@ -93,6 +94,29 @@ int main()
     Answer const wetCore = pier.At(10.5f, 2.0f), wet = pier.At(10.5f, 1.0f);
     CHECK(Near(wetCore.z, 10.35f) && Near(wetCore.ground, 12.3f));
     CHECK(Near(wet.z, 10.35f) && Near(wet.ground, 10.0f) && Near(wet.maxZ, 10.35f) && wet.again && !wet.other);
+
+    // The short walk's shallow-water step comes after the search (PutPathOnFloor): it lifts a point under its ground.
+    auto const step = [](Answer const& found, float z, float ground)
+    {
+        return found.z < z ? ai::LandWalkFloor::OutOfTheGround(found.z, z, ground) : found.z;
+    };
+    // The dock house: with the floor of the search the point stays down; the core's ground, asked again, is the planks.
+    a = dock.At(7.69f, 1.0f);
+    CHECK(Near(step(a, 7.69f, a.ground), 7.06f));
+    CHECK(Near(step(a, 7.69f, dock.CoreGround(7.69f)), 9.35f)); // what the step did with a second call
+    a = dock.At(7.69f, 2.0f);
+    CHECK(Near(step(a, 7.69f, a.ground), 9.35f)); // as today
+    // Under the dock in water: today the step lifts the point onto the dock, with 1 it stays under it.
+    CHECK(Near(step(wetCore, 10.5f, wetCore.ground), 12.3f));
+    CHECK(Near(step(wet, 10.5f, wet.ground), 10.35f));
+    // Shallow water on open ground: up on the bed at both.
+    Place const ford{{}, 10.0f, 11.0f};
+    for (float up : {1.0f, 2.0f})
+    {
+        a = ford.At(10.5f, up);
+        CHECK(Near(a.z, 9.0f));
+        CHECK(Near(step(a, 10.5f, a.ground), 10.0f));
+    }
 
     // Every place with two surfaces and ground on a grid: 2 is the core, 1 is the highest floor up to 1 yd over the point.
     int wrong = 0, places = 0;
