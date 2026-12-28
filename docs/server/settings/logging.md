@@ -633,16 +633,19 @@ Flights lost for other reasons, for example a new trip before the bot reached th
 
 ### Floor lines
 
-`TortoiseBots: walks on the floor (<s> s, LandWalkFloor <n>): short walks <n>, points <n>, lowered <n>, too far down <n>, over magma <n>, in shallow water <n>, as before <n>; high of stops: main <n> of <n>, main again <n> of <n>, short <n> of <n>, short again <n> of <n>, other <n> of <n>, no floor <n>` is written every five minutes, also when all are 0.
+`TortoiseBots: walks on the floor (<s> s, LandWalkFloor <n>): short walks <n>, points <n>, lowered <n>, too far down <n>, over magma <n>, in shallow water <n>, as before <n>; high of stops: main <n> of <n>, main again <n> of <n>, short <n> of <n>, short again <n> of <n>, other <n> of <n>, no floor <n>; under the ground: main points <n> in shallow water, <n> under a floor over water, stops <n> and <n> of <n>` is written every five minutes, also when all are 0.
 - `short walks`: checked short walks that began, at either setting. The next six are 0 with `LandWalkFloor` 0.
 - `points`: path points looked at. `lowered`: points set lower. `too far down`: points left where they were because the floor below was more than 4 yards down, as on stairs. `over magma`: points kept on the floor over magma. `in shallow water`: points put on the ground because the core's answer, 2 yards under the surface, lay below it.
 - `as before`: walks that went as at `LandWalkFloor` 0 because a point would have sunk into magma.
 - `high of stops`: stops on land after which the bot stood .4 yards or more above the floor, and all stops, by the walk before them. `main` is the usual walk, `short` the short checked one. `again`: the bot came to the end of that walk on another path than the walk's own, for example one the core drew anew when the bot's speed changed. `other`: any other movement, and walks stopped on their way.
 - `no floor`: stops where the floor below was more than 4 yards down. They are in none of the other counts.
+- `under the ground`: the server keeps a bot 2 yards under the surface of any water. In water less deep than that, and on a bridge or dock over water, that is under what the bot should stand on. Counted at any setting, from .3 yards on. `main points`: path points of the usual walk that lie there, in shallow water and under a floor over water. `stops`: bots that came to rest there, the same two cases, of all stops in water less than 2 yards deep or under such a floor. Points over magma or slime are not counted.
 
 The floor is the module's own lookup, the one that sets the paths. A stop is looked at in the bot's next turn; one that ends and begins again before that is missed.
 
 `TortoiseBots: stopped above the floor bot=<name> walk=<main|main again|short|short again|other> over=<yd> at=map <id> (<x> <y> <z>)` names such a bot, once a minute per bot at most.
+
+`TortoiseBots: stopped under the ground bot=<name> walk=<as above> under=<yd> depth=<yd> at=map <id> (<x> <y> <z>)` names a bot at rest under the ground in water, within the same limit. `depth` is the water over the ground; 0 or less: a floor over water.
 
 ### Old fight answer lines (no setting)
 

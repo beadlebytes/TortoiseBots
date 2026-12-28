@@ -57,6 +57,13 @@ class LandWalkFloorWiring(unittest.TestCase):
         self.assertLess(i, FLOOR.index("++done.lowered;"))
         self.assertEqual(MOVES.count("LandWalkFloor::OutOfTheGround("), 1)
 
+    def test_the_main_walk_only_counts_points_under_the_ground(self):
+        i = FLOOR.index("if (refuse && !bot->GetTransport() && navmeshZ - p.z > LandWalkFloor::kLookYd && !magmaFloorClampedWet)")
+        block = FLOOR[i:FLOOR.index("\n        }\n", i)]
+        self.assertNotRegex(block, r"p\.z\s*=[^=]")
+        self.assertIn("LandWalkFloor::CountUnder(LandWalkFloor::Counters(), floorPoints);", MAIN)
+        self.assertNotIn("CountUnder(", LAND)
+
     def test_the_point_movement_gets_the_same_end(self):
         self.assertLess(LAND.index("reachedZ = pointPath.back().z;"), LAND.index("->MovePoint(endPos.GetMapId(), reachedX, reachedY, reachedZ,"))
         self.assertIn("init.MovebyPath(pointPath);", LAND)
@@ -82,6 +89,8 @@ class LandWalkFloorWiring(unittest.TestCase):
         log = read("docs/server/settings/logging.md")
         self.assertIn("walks on the floor (", log)
         self.assertIn("stopped above the floor bot=", log)
+        self.assertIn("stopped under the ground bot=", log)
+        self.assertIn("under the ground: main points <n> in shallow water, <n> under a floor over water, stops <n> and <n> of <n>", log)
         self.assertTrue(re.search(r"AiPlayerbot\.LandWalkFloor", read("CHANGELOG.md")))
 
 

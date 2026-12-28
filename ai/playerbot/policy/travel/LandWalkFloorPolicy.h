@@ -47,6 +47,23 @@ namespace LandWalkFloor
         return z < groundZ && mapZ - groundZ <= kNoFloorYd ? groundZ : z;
     }
 
+    constexpr float kSunkYd = 0.3f;       // this far under the ground counts as under it
+    constexpr float kSwimYd = 2.0f;       // where the core keeps a player: this far under the surface
+
+    enum Under : std::uint32_t { kNotUnder = 0, kUnderShallow, kUnderFloor };
+
+    // Is z the core's answer for water (2 yd under the surface) and does that lie under the ground? UnderFloor: the ground
+    // is above the surface, a bridge or a dock over water.
+    inline Under UnderTheGround(float z, float coreZ, float mapZ, float groundZ)
+    {
+        if (groundZ - z <= kSunkYd || mapZ - groundZ > kNoFloorYd || coreZ >= groundZ)
+            return kNotUnder;
+        return coreZ + kSwimYd > groundZ ? kUnderShallow : kUnderFloor;
+    }
+
+    // Cheap test before the ground lookup: a point set lower by no more than this is on dry ground or close to it.
+    constexpr float kLookYd = 0.5f + kSunkYd;
+
     // The last walk the module started and the last stop it looked at.
     struct Mark
     {
@@ -99,12 +116,15 @@ namespace LandWalkFloor
     struct Points
     {
         std::uint32_t all = 0, lowered = 0, tooBig = 0, overMagma = 0, shallow = 0;
+        std::uint32_t underShallow = 0, underFloor = 0; // main walk only, at any setting
     };
 
     struct Stats
     {
         std::atomic<std::uint32_t> walks{0}, points{0}, lowered{0}, tooBig{0}, overMagma{0}, shallow{0}, asBefore{0}, noFloor{0};
         std::atomic<std::uint32_t> stops[kStops]{}, high[kStops]{};
+        // Under the ground: main walk points, and stops in water.
+        std::atomic<std::uint32_t> pointsShallow{0}, pointsFloor{0}, restShallow{0}, restFloor{0}, restWater{0};
     };
 
     inline Stats& Counters()
@@ -122,6 +142,26 @@ namespace LandWalkFloor
         Add(s.tooBig, p.tooBig);
         Add(s.overMagma, p.overMagma);
         Add(s.shallow, p.shallow);
+    }
+
+    inline void CountUnder(Stats& s, Points const& p)
+    {
+        if (p.underShallow)
+            Add(s.pointsShallow, p.underShallow);
+        if (p.underFloor)
+            Add(s.pointsFloor, p.underFloor);
+    }
+
+    // A stop in water less than 2 yd deep, or under a floor over water. True: the bot is under the ground.
+    inline bool CountWaterStop(Stats& s, float z, float coreZ, float groundZ)
+    {
+        if (coreZ >= groundZ || z - groundZ > kNoFloorYd)
+            return false;
+        Add(s.restWater);
+        Under const under = UnderTheGround(z, coreZ, z, groundZ);
+        if (under != kNotUnder)
+            Add(under == kUnderShallow ? s.restShallow : s.restFloor);
+        return under != kNotUnder;
     }
 
     // over: yards above the module's own floor lookup. True: the bot stands high.
@@ -158,7 +198,10 @@ namespace LandWalkFloor
             std::snprintf(buf, sizeof(buf), "%s %s %u of %u", i ? "," : "", Name(static_cast<Stop>(i)), high, stops);
             line += buf;
         }
-        std::snprintf(buf, sizeof(buf), ", no floor %u", take(s.noFloor));
+        std::uint32_t const noFloor = take(s.noFloor), pointsShallow = take(s.pointsShallow), pointsFloor = take(s.pointsFloor);
+        std::uint32_t const restShallow = take(s.restShallow), restFloor = take(s.restFloor), restWater = take(s.restWater);
+        std::snprintf(buf, sizeof(buf), ", no floor %u; under the ground: main points %u in shallow water, %u under a floor over water, "
+            "stops %u and %u of %u", noFloor, pointsShallow, pointsFloor, restShallow, restFloor, restWater);
         return line + buf;
     }
 }

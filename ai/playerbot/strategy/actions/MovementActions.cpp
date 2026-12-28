@@ -634,6 +634,15 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
                 ++done.shallow;
             }
         }
+        // Counted for the main walk, which still takes the core's answer in shallow water.
+        if (refuse && !bot->GetTransport() && navmeshZ - p.z > LandWalkFloor::kLookYd && !magmaFloorClampedWet)
+        {
+            float groundZ = p.z;
+            float const coreZ = dispatchTerrain->GetWaterOrGroundLevel(p.x, p.y, navmeshZ, &groundZ, true);
+            LandWalkFloor::Under const under = LandWalkFloor::UnderTheGround(p.z, coreZ, navmeshZ, groundZ);
+            done.underShallow += under == LandWalkFloor::kUnderShallow;
+            done.underFloor += under == LandWalkFloor::kUnderFloor;
+        }
         if (p.z < navmeshZ)
             ++done.lowered;
         if (bot->GetTransport())
@@ -703,14 +712,25 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
 }
 
 // Counts each stop of a bot on land once, by the walk that brought it there, and names those that end above the floor.
+// A stop in shallow water, or under a bridge or dock, is counted apart, and named when the bot is under the ground there.
 void MovementAction::NoteFloorAtRest(Player* bot, LastMovement& lastMove)
 {
     if (!lastMove.floorMark.NewStop(bot->movespline->GetId(), bot->movespline->Finalized()))
         return;
-    if (!bot->IsAlive() || bot->IsFlying() || bot->IsTaxiFlying() || bot->GetTransport() || bot->IsInWater() ||
-        bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING))
+    if (!bot->IsAlive() || bot->IsFlying() || bot->IsTaxiFlying() || bot->GetTransport())
         return;
     float const x = bot->GetPositionX(), y = bot->GetPositionY(), z = bot->GetPositionZ();
+    if (bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING))
+    {
+        float groundZ = z;
+        float const coreZ = bot->GetMap()->GetTerrain()->GetWaterOrGroundLevel(x, y, z, &groundZ, true);
+        if (LandWalkFloor::CountWaterStop(LandWalkFloor::Counters(), z, coreZ, groundZ) &&
+            lastMove.floorMark.LineDue(WorldTimer::getMSTime()))
+            TB_LOG_DETAIL("TortoiseBots: stopped under the ground bot=%s walk=%s under=%.2f depth=%.2f at=map %u (%.1f %.1f %.1f)",
+                bot->GetName(), LandWalkFloor::Name(lastMove.floorMark.From(bot->movespline->GetId(), x, y)), groundZ - z,
+                coreZ + LandWalkFloor::kSwimYd - groundZ, bot->GetMapId(), x, y, z);
+        return;
+    }
     float floorZ = z;
     bot->UpdateAllowedPositionZ(x, y, floorZ);
     // Where it stands, not where the path should have ended: a stopped path keeps its old end.
@@ -2224,6 +2244,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     LandWalkFloor::Points floorPoints;
     if (!PutPathOnFloor(bot, dispatchMove, pointPath, true, floorPoints))
         return false;
+    LandWalkFloor::CountUnder(LandWalkFloor::Counters(), floorPoints);
 
     // The spline below is what moves the bot. The point generator stays under
     // it, aimed at the last CHECKED point: code that asks "is a walk in
