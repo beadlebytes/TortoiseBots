@@ -60,16 +60,65 @@ int main()
         CHECK(w.Blocked(s, Block::Falling, Kind::Real, 12000 + 2 * kGapMs + 1, 0, kLimit)); // exactly the gap is still the same wait
         CHECK(s.waits == 3);
     }
-    // A bot that hops on the spot is not frozen; one that hangs in the same jump is.
+    // Jump after jump without a yes for 59 s: one start line, kind=air, with the count, apart from the real ones.
     {
         Stats s;
-        Watch hops;
-        for (std::uint32_t t = 1000; t < 60000; t += 1000)
-            CHECK(!hops.Blocked(s, Block::Falling, Kind::Real, t, t + 700, kLimit));
-        CHECK(s.realTotal == 0);
+        Watch w;
+        int starts = 0;
+        std::uint32_t moves = 7;
+        for (std::uint32_t t = 1000; t <= 60000; t += 1000)
+        {
+            starts += w.Blocked(s, t % 2000 ? Block::Jumping : Block::Falling, Kind::Real, t, moves, kLimit);
+            if (starts == 1 && t == 11000)
+                CHECK(w.kind == Kind::Air && w.jumps == 6);
+            if (t % 2000 == 0)
+                ++moves;
+        }
+        CHECK(starts == 1 && w.jumps == 30 && s.waits == 1);
+        CHECK(Names<Kind>(w.Kinds()) == "air" && w.RealMs(60000) == 0);
+        CHECK(s.realTotal == 0 && s.longestMs == 0 && s.kinds[static_cast<int>(Kind::Air)] == 1);
+        CHECK(Has(TakeLine(s, 300, 10), "frozen=0 longest=0s air=1 explained"));
+    }
+    // The same with a yes between the jumps: none.
+    {
+        Stats s;
+        Watch w;
+        for (std::uint32_t t = 1000, moves = 1; t <= 60000; t += 1000)
+        {
+            CHECK(!w.Blocked(s, Block::Jumping, Kind::Real, t, moves, kLimit));
+            if (t % 2000 == 0)
+            {
+                w = Watch(); // PlayerbotAI::EndMoveFreeze
+                ++moves;
+            }
+        }
+        CHECK(s.kinds[static_cast<int>(Kind::Air)] == 0 && s.realTotal == 0);
+    }
+    // One jump it hangs in is real; so are two jumps when something else said no as well.
+    {
+        Stats s;
         Watch hangs;
-        CHECK(!hangs.Blocked(s, Block::Falling, Kind::Real, 1000, 99000, kLimit));
-        CHECK(hangs.Blocked(s, Block::Falling, Kind::Real, 11000, 99000, kLimit));
+        CHECK(!hangs.Blocked(s, Block::Jumping, Kind::Real, 1000, 5, kLimit));
+        CHECK(hangs.Blocked(s, Block::Falling, Kind::Real, 11000, 5, kLimit));
+        CHECK(hangs.kind == Kind::Real && hangs.jumps == 1);
+        // It stays what it was told as, whatever comes after.
+        CHECK(!hangs.Blocked(s, Block::Jumping, Kind::Real, 30000, 9, kLimit));
+        CHECK(hangs.kind == Kind::Real && hangs.jumps == 5 && hangs.RealMs(30000) == 29000);
+        Watch mark;
+        CHECK(!mark.Blocked(s, Block::StunState, Kind::Real, 1000, 5, kLimit));
+        CHECK(mark.Blocked(s, Block::Jumping, Kind::Real, 11000, 7, kLimit));
+        CHECK(mark.kind == Kind::Real && mark.jumps == 2);
+    }
+    // Rooted for 11 s, then dead for 5 minutes: nothing of it real.
+    {
+        Stats s;
+        Watch w;
+        w.Blocked(s, Block::Roots, Kind::Spell, 1000, 0, kLimit);
+        CHECK(w.Blocked(s, Block::Roots, Kind::Spell, 12000, 0, kLimit));
+        w.Blocked(s, Block::Dead, Kind::Dead, 12500, 0, kLimit);
+        w.Blocked(s, Block::Dead, Kind::Dead, 312000, 0, kLimit);
+        CHECK(w.Ms(312000) == 311000 && w.RealMs(312000) == 0 && s.realTotal == 0);
+        CHECK(Names<Kind>(w.Kinds()) == "dead+spell");
     }
     // Dead, eating, on a boat, in flight: counted, never a line. When that ends and the bot still cannot move, that is a new wait.
     for (Kind quiet : { Kind::Dead, Kind::Meal, Kind::Boat, Kind::Flight })
@@ -91,7 +140,7 @@ int main()
         for (std::uint32_t t = 1000; t <= 16000; t += 500)
             starts += w.Blocked(s, Block::ReturnHold, Kind::Hold, t, 0, kLimit);
         CHECK(starts == 1 && w.told && w.Ms(16000) == 15000);
-        CHECK(Names<Block>(w.blocks) == "return-hold" && Names<Kind>(w.kinds) == "hold");
+        CHECK(Names<Block>(w.blocks) == "return-hold" && Names<Kind>(w.Kinds()) == "hold");
         CHECK(s.realTotal == 0 && s.kinds[static_cast<int>(Kind::Hold)] == 1);
         Watch brief;
         for (std::uint32_t t = 1000; t <= 6000; t += 500)
@@ -113,7 +162,8 @@ int main()
         CHECK(!w.Blocked(s, Block::Falling, Kind::Real, 106000, 0, kLimit));
         CHECK(s.realTotal == 1 && s.kinds[static_cast<int>(Kind::Spell)] == 1);
         CHECK(w.Ms(106000) == 105000);
-        CHECK(Names<Block>(w.blocks) == "roots+stun-state+falling" && Names<Kind>(w.kinds) == "real+spell");
+        CHECK(w.RealMs(106000) == 69000 + 11000);
+        CHECK(Names<Block>(w.blocks) == "roots+stun-state+falling" && Names<Kind>(w.Kinds()) == "real+spell");
         CHECK(Names<Block>(0) == "-");
     }
     // The clock's wrap.

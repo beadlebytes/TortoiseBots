@@ -53,6 +53,12 @@ class MoveFreezeWiringTest(unittest.TestCase):
         self.assertEqual(turn.count("WhyNotMove()"), 1)
         self.assertIn("if (m_moveFreeze.told)\n    {\n        ai::MoveFreeze::Block const block = WhyNotMove();", turn)
 
+    def test_each_jump_knockback_and_teleport_fall_counts_once(self):
+        # jumpTime is set again by the fall after a jump, so the watch gets the count kept where each one starts.
+        start = HEADER[HEADER.index("void SetJumpStart(JumpStart const& start)"):]
+        self.assertIn("++m_airMoves;", start[:start.index("    }\n")])
+        self.assertIn("nowMs, m_airMoves, limitSec * IN_MILLISECONDS", AI)
+
     def test_the_end_line(self):
         end = body("void PlayerbotAI::EndMoveFreeze(char const* how)")
         self.assertLess(end.index("if (m_moveFreeze.told)"), end.index("frozen bot end"))

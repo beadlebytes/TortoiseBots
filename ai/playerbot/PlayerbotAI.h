@@ -892,6 +892,7 @@ public:
         jumpStart = start;
         m_lastAirHow = start.how;
         m_lastAirAt = time(0);
+        ++m_airMoves;
     }
     // AiPlayerbot.JumpFloorGuard, before a jump starts: what to do about its landing. fall: it hits something and falls from
     // landing. ToFloor sets landing to the floor to land on.
@@ -1343,6 +1344,7 @@ protected:
     ai::MoveFreeze::Watch m_moveFreeze;
     char const* m_lastAirHow = nullptr; // the last jump, knockback or teleport fall, kept after its landing
     time_t m_lastAirAt = 0;
+    uint32 m_airMoves = 0; // how many of them so far
     ai::MoveFreeze::Kind MoveFreezeKind(ai::MoveFreeze::Block block) const;
     void NoteMoveFreeze(ai::MoveFreeze::Block block, Action* action); // action: what wants to move, null = the turn's own look
     Action* m_lastActions[3] = {};
