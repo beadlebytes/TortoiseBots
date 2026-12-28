@@ -54,16 +54,25 @@ int main()
     CHECK(!CountStop(s, kStopOther, 4.1f));
     CHECK(!CountStop(s, kStops, 1.0f));
 
+    // Shallow water: ground at 10, map point half a yard up, the core answers 2 yd under the surface.
+    CHECK(OutOfTheGround(8.3f, 10.5f, 10.0f) == 10.0f);  // .3 yd of water
+    CHECK(OutOfTheGround(9.9f, 10.5f, 10.0f) == 10.0f);  // 1.9 yd
+    CHECK(OutOfTheGround(10.2f, 10.5f, 10.0f) == 10.2f); // 2.2 yd: swims, as the core says
+    CHECK(OutOfTheGround(10.0f, 10.5f, 10.0f) == 10.0f); // dry
+    CHECK(OutOfTheGround(9.0f, 10.0f, 10.4f) == 10.4f);  // the map a little under the ground
+    CHECK(OutOfTheGround(3.0f, 10.0f, 5.0f) == 3.0f);    // ground 5 yd down: a missed lookup
+    CHECK(OutOfTheGround(8.3f, 10.5f, -200000.0f) == 8.3f);
+
     Points p;
-    p.all = 9; p.lowered = 7; p.tooBig = 1; p.overMagma = 1;
+    p.all = 9; p.lowered = 7; p.tooBig = 1; p.overMagma = 1; p.shallow = 2;
     CountPath(s, p);
     CountPath(s, p);
     Add(s.walks, 3);
     Add(s.asBefore);
     CHECK(TakeLine(s, 300, 1) == "walks on the floor (300 s, LandWalkFloor 1): short walks 3, points 18, lowered 14, too far down 2, "
-        "over magma 2, as before 1; high of stops: main 0 of 3, main again 0 of 0, short 1 of 1, short again 1 of 1, other 1 of 1, no floor 1");
+        "over magma 2, in shallow water 4, as before 1; high of stops: main 0 of 3, main again 0 of 0, short 1 of 1, short again 1 of 1, other 1 of 1, no floor 1");
     CHECK(TakeLine(s, 301, 0) == "walks on the floor (301 s, LandWalkFloor 0): short walks 0, points 0, lowered 0, too far down 0, "
-        "over magma 0, as before 0; high of stops: main 0 of 0, main again 0 of 0, short 0 of 0, short again 0 of 0, other 0 of 0, no floor 0");
+        "over magma 0, in shallow water 0, as before 0; high of stops: main 0 of 0, main again 0 of 0, short 0 of 0, short again 0 of 0, other 0 of 0, no floor 0");
 
     std::printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

@@ -39,6 +39,14 @@ namespace LandWalkFloor
         return stop < kStops ? names[stop] : "?";
     }
 
+    // The core keeps a player 2 yd under the surface wherever there is water over the ground; in water less deep than that
+    // the height it answers lies under the ground. The short walk takes the ground there, as on dry land. A floor over
+    // kNoFloorYd down is a missed lookup, the stairs rule's case.
+    inline float OutOfTheGround(float z, float mapZ, float groundZ)
+    {
+        return z < groundZ && mapZ - groundZ <= kNoFloorYd ? groundZ : z;
+    }
+
     // The last walk the module started and the last stop it looked at.
     struct Mark
     {
@@ -90,12 +98,12 @@ namespace LandWalkFloor
     // What PutPathOnFloor did to one path.
     struct Points
     {
-        std::uint32_t all = 0, lowered = 0, tooBig = 0, overMagma = 0;
+        std::uint32_t all = 0, lowered = 0, tooBig = 0, overMagma = 0, shallow = 0;
     };
 
     struct Stats
     {
-        std::atomic<std::uint32_t> walks{0}, points{0}, lowered{0}, tooBig{0}, overMagma{0}, asBefore{0}, noFloor{0};
+        std::atomic<std::uint32_t> walks{0}, points{0}, lowered{0}, tooBig{0}, overMagma{0}, shallow{0}, asBefore{0}, noFloor{0};
         std::atomic<std::uint32_t> stops[kStops]{}, high[kStops]{};
     };
 
@@ -113,6 +121,7 @@ namespace LandWalkFloor
         Add(s.lowered, p.lowered);
         Add(s.tooBig, p.tooBig);
         Add(s.overMagma, p.overMagma);
+        Add(s.shallow, p.shallow);
     }
 
     // over: yards above the module's own floor lookup. True: the bot stands high.
@@ -137,11 +146,11 @@ namespace LandWalkFloor
     {
         auto const take = [](std::atomic<std::uint32_t>& n) { return n.exchange(0, std::memory_order_relaxed); };
         std::uint32_t const walks = take(s.walks), points = take(s.points), lowered = take(s.lowered);
-        std::uint32_t const tooBig = take(s.tooBig), magma = take(s.overMagma), asBefore = take(s.asBefore);
+        std::uint32_t const tooBig = take(s.tooBig), magma = take(s.overMagma), shallow = take(s.shallow), asBefore = take(s.asBefore);
         char buf[256];
         std::snprintf(buf, sizeof(buf),
             "walks on the floor (%u s, LandWalkFloor %u): short walks %u, points %u, lowered %u, too far down %u, over magma %u, "
-            "as before %u; high of stops:", seconds, on, walks, points, lowered, tooBig, magma, asBefore);
+            "in shallow water %u, as before %u; high of stops:", seconds, on, walks, points, lowered, tooBig, magma, shallow, asBefore);
         std::string line = buf;
         for (std::uint32_t i = 0; i < kStops; ++i)
         {

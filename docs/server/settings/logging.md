@@ -633,9 +633,9 @@ Flights lost for other reasons, for example a new trip before the bot reached th
 
 ### Floor lines
 
-`TortoiseBots: walks on the floor (<s> s, LandWalkFloor <n>): short walks <n>, points <n>, lowered <n>, too far down <n>, over magma <n>, as before <n>; high of stops: main <n> of <n>, main again <n> of <n>, short <n> of <n>, short again <n> of <n>, other <n> of <n>, no floor <n>` is written every five minutes, also when all are 0.
-- `short walks`: checked short walks that began, at either setting. The next five are 0 with `LandWalkFloor` 0.
-- `points`: path points looked at. `lowered`: points set lower. `too far down`: points left where they were because the floor below was more than 4 yards down, as on stairs. `over magma`: points kept on the floor over magma.
+`TortoiseBots: walks on the floor (<s> s, LandWalkFloor <n>): short walks <n>, points <n>, lowered <n>, too far down <n>, over magma <n>, in shallow water <n>, as before <n>; high of stops: main <n> of <n>, main again <n> of <n>, short <n> of <n>, short again <n> of <n>, other <n> of <n>, no floor <n>` is written every five minutes, also when all are 0.
+- `short walks`: checked short walks that began, at either setting. The next six are 0 with `LandWalkFloor` 0.
+- `points`: path points looked at. `lowered`: points set lower. `too far down`: points left where they were because the floor below was more than 4 yards down, as on stairs. `over magma`: points kept on the floor over magma. `in shallow water`: points put on the ground because the core's answer, 2 yards under the surface, lay below it.
 - `as before`: walks that went as at `LandWalkFloor` 0 because a point would have sunk into magma.
 - `high of stops`: stops on land after which the bot stood .4 yards or more above the floor, and all stops, by the walk before them. `main` is the usual walk, `short` the short checked one. `again`: the bot came to the end of that walk on another path than the walk's own, for example one the core drew anew when the bot's speed changed. `other`: any other movement, and walks stopped on their way.
 - `no floor`: stops where the floor below was more than 4 yards down. They are in none of the other counts.
@@ -653,7 +653,7 @@ The floor is the module's own lookup, the one that sets the paths. A stop is loo
 - `no twice`: waits with two fresh noes in a row, so the bot was held for about 10 s or more by an answer that is no longer true.
 - `longest`: the longest wait so far. `oldest wrong answer`: how old the kept answer was at a fresh no, an hour at most.
 
-`TortoiseBots: old fight answer bot=<name> health=<n>% held=<n>s attackers=<n>s enemies=<n>s target=<n>s fresh=no` is written at the first fresh no of a wait. The last three are the ages of the kept answers that say yes, `-1s` = that one is no or was never asked.
+`TortoiseBots: old fight answer bot=<name> health=<n>% held=<n>s attackers=<n>s enemies=<n>s target=<n>s fresh=no` is written at the first fresh no of a wait. The last three are the ages of the kept answers that say yes, `-1s` = that one is no or was never asked. A no can also mean that the bot was not allowed to look: with its activity off, attackers, enemy players and targets come back empty. Read the count beside the bots' activity before a fix is chosen from it.
 
 ### Travel route lines (no setting)
 

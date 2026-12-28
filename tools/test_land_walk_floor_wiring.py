@@ -49,6 +49,14 @@ class LandWalkFloorWiring(unittest.TestCase):
         self.assertLess(quiet, FLOOR.index('walkingOut ? "walking out" : "clamped waypoint"'))
         self.assertLess(quiet, FLOOR.index("RefuseMagmaMove("))
 
+    def test_shallow_water_is_for_the_short_walk_and_never_over_magma(self):
+        i = FLOOR.index("LandWalkFloor::OutOfTheGround(")
+        gate = FLOOR.rindex("if (", 0, i)
+        self.assertIn("if (!refuse && !bot->GetTransport() && p.z < navmeshZ && !magmaFloorClampedWet)", FLOOR[gate:i])
+        self.assertLess(FLOOR.index("RefuseMagmaMove("), gate)
+        self.assertLess(i, FLOOR.index("++done.lowered;"))
+        self.assertEqual(MOVES.count("LandWalkFloor::OutOfTheGround("), 1)
+
     def test_the_point_movement_gets_the_same_end(self):
         self.assertLess(LAND.index("reachedZ = pointPath.back().z;"), LAND.index("->MovePoint(endPos.GetMapId(), reachedX, reachedY, reachedZ,"))
         self.assertIn("init.MovebyPath(pointPath);", LAND)

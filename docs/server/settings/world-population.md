@@ -998,7 +998,7 @@ A bot picks its flight once, together with its trip. When it is then sent somewh
 Whether the short checked walks go on the floor instead of half a yard above it.
 **Default:** `0` (as before) · **Values:** `0` or `1` · **Restart:** not needed, `.reload config`
 
-The core draws every path half a yard above the walking map. The bots' main walk sets its path on the floor, but the short walks, for example to a vendor or a door, did not, so some bots came to rest in the air. `1` treats them the same way, with the same rules for stairs and for floors over magma. Where those rules would refuse the walk, it goes as it does at `0`. When a bot's speed changes on its way, the core draws the rest of the path anew, half a yard up again: this setting does not change that. See the floor lines in [Logging](logging.md).
+The core draws every path half a yard above the walking map. The bots' main walk sets its path on the floor, but the short walks, for example to a vendor or a door, did not, so some bots came to rest in the air. `1` treats them the same way, with the same rules for stairs and for floors over magma. In water less than 2 yards deep the short walk stays on the ground; the core's own answer there is under it. Where those rules would refuse the walk, it goes as it does at `0`. When a bot's speed changes on its way, the core draws the rest of the path anew, half a yard up again: this setting does not change that. See the floor lines in [Logging](logging.md).
 
 ### `AiPlayerbot.TravelTriggerCheck`
 Whether bots leave a teleport trigger alone when they do not meet its condition, also a round one.

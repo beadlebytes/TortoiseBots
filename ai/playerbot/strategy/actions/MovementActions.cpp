@@ -472,7 +472,8 @@ bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float dis
 // Puts the points of a path on the floor: the core sets each one half a yard above the walking map. The stairs and magma
 // rules are in here, for the main walk (DispatchMovement) and the short one (LaunchLandWalk, AiPlayerbot.LandWalkFloor).
 // False: a point would sink into magma. With `refuse` that is the whole move's answer, logged and remembered; without it
-// nothing is written and the caller goes by a path of its own (`pointPath` is then changed up to that point).
+// nothing is remembered and the caller goes by a path of its own (`pointPath` is then changed up to that point); a point
+// kept over magma still writes its line. Without it a point in shallow water also stays on the ground, not under it.
 static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<G3D::Vector3>& pointPath, bool refuse,
     LandWalkFloor::Points& done)
 {
@@ -620,6 +621,17 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
                     // so a refused waypoint launches nothing at all.
                     return false;
                 }
+            }
+        }
+        if (!refuse && !bot->GetTransport() && p.z < navmeshZ && !magmaFloorClampedWet)
+        {
+            float groundZ = p.z;
+            dispatchTerrain->GetWaterOrGroundLevel(p.x, p.y, navmeshZ, &groundZ, true);
+            float const onGround = LandWalkFloor::OutOfTheGround(p.z, navmeshZ, groundZ);
+            if (onGround > p.z)
+            {
+                p.z = onGround;
+                ++done.shallow;
             }
         }
         if (p.z < navmeshZ)
