@@ -8,6 +8,7 @@
 #include "playerbot/playerbot.h"
 #include "playerbot/LootObjectStack.h"
 #include "Maps/PathFinder.h"
+#include "Maps/NavMeshGate.h"
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "ChooseTravelTargetAction.h"
 #include "FishAction.h"
@@ -75,18 +76,27 @@ namespace
     // The search reads terrain, so the pool only takes it when terrain is
     // preloaded (ThinkPool::TerrainSafe); the consumer below already handles
     // a future that is not ready yet by trying again next turn.
+    // On a thread of its own (pool or fresh) it holds the navmesh gate, so no square is replaced under it. Not the
+    // deferred one: that runs inside the world tick, which needs no gate and must not wait at one.
     template <class Search>
     FutureDestinations LaunchTravelSearch(Search&& search)
     {
         std::decay_t<Search> job(std::forward<Search>(search));
+        auto offTick = [job]() mutable
+        {
+            MMAP::NavMeshGate::OffTickRead navMeshRead;
+            return job();
+        };
         TortoiseBots::ThinkPool& pool = TortoiseBots::ThinkPool::Instance();
         if (pool.TerrainSafe())
         {
-            FutureDestinations onPool = pool.TryLaunch(job);
+            FutureDestinations onPool = pool.TryLaunch(offTick);
             if (onPool.valid())
                 return onPool;
         }
-        return std::async(sPlayerbotAIConfig.asyncTravelPartitions ? std::launch::async : std::launch::deferred, std::move(job));
+        if (sPlayerbotAIConfig.asyncTravelPartitions)
+            return std::async(std::launch::async, offTick);
+        return std::async(std::launch::deferred, std::move(job));
     }
 
     bool IsGuildBankerDestination(EntryTravelDestination* dest)
