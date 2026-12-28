@@ -30,6 +30,7 @@
 // AiPlayerbot.TravelWalkTestArriveYd sets how near the goal counts as there, and
 // AiPlayerbot.TravelWalkTestWake (off by default) wakes a bot at rest as soon as it has landed, and
 // AiPlayerbot.TravelWalkTestCleanStart (off by default) drops the flight plan of its old trip and fills it up.
+// The errand of that trip (purpose, conditions) is dropped before every walk, whatever that setting says.
 //
 // Log only: nothing is written to the world database. Bots are moved, so their saved positions
 // (characters database) change while a test runs and are restored after it.
@@ -526,7 +527,8 @@ namespace
         return std::string(value->LazyGet() ? "yes/" : "no/") + std::to_string(age) + "s";
     }
 
-    // The wait in place of a skipped walk (LastMovement::nextTeleport): the seconds left, who set it and how long ago.
+    // The wait in place of a skipped walk (LastMovement::nextTeleport): the seconds left ("off": MoveTo2 took it
+    // back early), who set it and how long ago.
     std::string TeleportWait(ai::LastMovement const& move)
     {
         if (move.nextTeleportBy == ai::NextTeleportBy::None)
@@ -534,7 +536,9 @@ namespace
         time_t const now = time(nullptr);
         char const* const by = move.nextTeleportBy == ai::NextTeleportBy::Passive ? "passive" :
             move.nextTeleportBy == ai::NextTeleportBy::Hop ? "hop" : "far";
-        return std::to_string(move.nextTeleport > now ? static_cast<long long>(move.nextTeleport - now) : 0LL) + "s/" + by + "/" +
+        std::string const left = !move.nextTeleport ? "off" :
+            std::to_string(move.nextTeleport > now ? static_cast<long long>(move.nextTeleport - now) : 0LL) + "s";
+        return left + "/" + by + "/" +
             std::to_string(static_cast<long long>(now - move.nextTeleportSetAt)) + "s";
     }
 
@@ -549,7 +553,7 @@ namespace
         std::ostringstream out;
         ai::TravelTarget* const target = TravelTargetOf(ai);
         std::string const purpose = context->GetValue<std::string>("manual string", "future travel purpose")->Get();
-        out << "purpose=[" << (purpose.empty() ? "-" : purpose) << "] entry=" << (target ? target->GetEntry() : 0) << " conditions=";
+        out << "purpose=[" << (purpose.empty() ? "-" : purpose) << "] conditions=";
         if (target && !target->GetConditions().empty())
             for (std::string const& condition : target->GetConditions())
                 out << "[" << condition << "]";
@@ -1365,11 +1369,11 @@ namespace
             Action const* const did = ai->GetLastExecutedAction(BotState::BOT_STATE_NON_COMBAT);
             std::string const left = Leftovers(ai, bot); // before "group ready" is asked, which may work the answers out
             bool const groupReady = ai->GetAiObjectContext()->GetValue<bool>("group ready")->Get();
-            sLog.outString("TRAVELWALKTEST no first step zone=[%s] label=[%s] after=%.1fs unserved=%u late=%u aiwait=%u minimal=%s once=%s target=%d state=%d eats=%s drinks=%s casts=%s last=[%s] groupready=%s (asked now) %s bot=%s",
+            sLog.outString("TRAVELWALKTEST no first step zone=[%s] label=[%s] after=%.1fs unserved=%u late=%u aiwait=%u minimal=%s once=%s target=%d entry=%d state=%d eats=%s drinks=%s casts=%s last=[%s] groupready=%s (asked now) %s bot=%s",
                 test.pair.zone.c_str(), test.pair.label.c_str(), (now - test.startedMs) / 1000.0f,
                 test.unservedMs, BotManager::Instance().PoolTurnLateMs(test.bot, now), ai->GetAIInternalUpdateDelay(),
                 ai->LastTurnWasMinimal() ? "yes" : "no", ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT) ? "yes" : "no",
-                aim ? static_cast<int>(aim->GetStatus()) : -1, static_cast<int>(ai->GetState()),
+                aim ? static_cast<int>(aim->GetStatus()) : -1, aim ? static_cast<int>(aim->GetEntry()) : 0, static_cast<int>(ai->GetState()),
                 ai->HasSeatedMeal(false) ? "yes" : "no", ai->HasSeatedMeal(true) ? "yes" : "no",
                 bot->IsNonMeleeSpellCasted(true) ? "yes" : "no",
                 did ? const_cast<Action*>(did)->getName().c_str() : "-", groupReady ? "yes" : "no", left.c_str(), test.botName.c_str());

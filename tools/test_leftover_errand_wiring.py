@@ -48,6 +48,12 @@ class LeftoverErrandWiring(unittest.TestCase):
     def test_every_drop_asks_whether_it_parks(self):
         self.assertEqual(TRAVEL.count("DropParksPurpose("), 1)
         self.assertEqual(UNSTUCK.count("DropParksPurpose("), 2)
+        # and the answer decides: right after it the keys are shut, nowhere else in these files
+        for text, flags in ((TRAVEL, ["parks"]), (UNSTUCK, ["parks", "combatParks"])):
+            shut = re.findall(r'if \((\w+)\)\n\s+\{\n(?:\s+std::string const parkKey = [^\n]*\n)?'
+                              r'\s+SET_AI_VALUE2\(bool, "no active travel destinations"', text)
+            self.assertEqual(shut, flags)
+            self.assertEqual(text.count('SET_AI_VALUE2(bool, "no active travel destinations"'), len(flags))
         for text in (TRAVEL, UNSTUCK):  # asked before the target, and with it the point, is gone
             for m in re.finditer(r"DropParksPurpose\(", text):
                 self.assertIn("sTravelMgr.SetNullTravelTarget(", text[m.start():m.start() + 400])
@@ -58,7 +64,8 @@ class LeftoverErrandWiring(unittest.TestCase):
 
     def test_the_lines_show_it(self):
         left = body(WALK, "    std::string Leftovers(", "\n    }\n")
-        for field in ("purpose=[", "entry=", "conditions=", "nextteleport="):
+        self.assertIn(" target=%d entry=%d ", WALK)
+        for field in ("purpose=[", "conditions=", "nextteleport="):
             self.assertIn(field, left)
             self.assertIn(field.rstrip("=["), read("CHANGELOG.md"))
 
