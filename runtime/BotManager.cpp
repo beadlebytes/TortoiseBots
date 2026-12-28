@@ -7698,7 +7698,7 @@ void BotManager::UpdateBots(uint32_t diff)
 
     // Navmesh squares were replaced (core "mmaps reload"): what all bots remember as "nobody can walk there" was the old
     // one's answer. World thread, before any turn of this pass. What one bot or guild order remembers runs out by itself (5 to 30 minutes).
-    static uint32_t navSwapSeen = 0;
+    static uint32_t navSwapSeen = 0; // T4: world-thread
     uint32_t const navSwaps = MMAP::NavMeshSwap::Instance().Count();
     if (navSwapSeen != navSwaps)
     {
