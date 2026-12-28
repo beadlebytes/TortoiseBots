@@ -1,5 +1,6 @@
 #pragma once
-// What a service does when it puts its own walk in place of a pool bot's trip (TownDuelService, OpenGroupService).
+// What a service does when it puts its own walk in place of a pool bot's trip (TownDuelService, OpenGroupService,
+// EventHelpService, the director's steer in BotManager, the walk test).
 // World thread. The includer has playerbot.h, TravelMgr.h, WorldPosition.h and strategy/values/TravelValues.h.
 
 #include <string>
@@ -22,17 +23,24 @@ inline void ForgetFlags(::PlayerbotAI* ai)
     ai->GetAiObjectContext()->GetValue<bool>("travel target traveling")->Reset();
 }
 
-// What the bot's old trip leaves behind when another target takes its place; the walk would still act on it.
-inline void DropOld(::PlayerbotAI* ai, ai::TravelTarget* target)
+// The errand of the bot's old trip, for a target that is a point and no errand of its own.
+inline void DropErrand(::PlayerbotAI* ai, ai::TravelTarget* target)
 {
     // A condition that turns false, or a group member now in another group, ends the walk.
     target->SetConditions({});
     target->SetGroupCopy(ai::GuidPosition());
-    // A flight plan sends it to the flight master, and a service purpose stops it up to 10 yd short of the point.
+    // A service purpose (mail, vendor, ...) counts the point as reached up to 10 yd short of it (ServiceTripAtPoint).
+    ai->GetAiObjectContext()->GetValue<std::string>("manual string", "future travel purpose")->Reset();
+}
+
+// What the bot's old trip leaves behind when another target takes its place; the walk would still act on it.
+inline void DropOld(::PlayerbotAI* ai, ai::TravelTarget* target)
+{
+    DropErrand(ai, target);
+    // A flight plan sends it to the flight master.
     ai::AiObjectContext* const context = ai->GetAiObjectContext();
     context->GetValue<int32>("manual int", "flight from node")->Set(0);
     context->GetValue<int32>("manual int", "flight to node")->Set(0);
-    context->GetValue<std::string>("manual string", "future travel purpose")->Reset();
 }
 
 // No trip at all: the bot chooses its next one itself.

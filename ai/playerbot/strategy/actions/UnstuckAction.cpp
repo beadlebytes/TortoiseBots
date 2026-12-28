@@ -478,15 +478,19 @@ bool UnstuckAction::Execute(Event& event)
             // other purposes.
             std::string const purpose = AI_VALUE2(std::string, "manual string", "future travel purpose");
             std::string const parkKey = TravelPurposeParkKey(purpose);
+            bool const parks = DropParksPurpose(purpose, dynamic_cast<TemporaryTravelDestination*>(travelTarget->GetDestination()) != nullptr);
             sTravelMgr.SetNullTravelTarget(travelTarget);
             RESET_AI_VALUE(bool, "travel target active");
-            SET_AI_VALUE2(bool, "no active travel destinations", parkKey, true);
-            std::string const fullParkKey = "no travel purpose until::" + parkKey;
-            time_t const parkUntil = time(0) + 5 * MINUTE;
-            SET_AI_VALUE2(time_t, "manual time", fullParkKey, parkUntil);
-            SET_AI_VALUE2(time_t, "manual time", UnstuckParkMarkKey(fullParkKey), parkUntil); // StateGuard leaves it shut
-            if (DropParkClearsTrainerMoneyPark(parkKey))
-                SET_AI_VALUE2(bool, "manual bool", "trainer park needs money", false);
+            if (parks)
+            {
+                SET_AI_VALUE2(bool, "no active travel destinations", parkKey, true);
+                std::string const fullParkKey = "no travel purpose until::" + parkKey;
+                time_t const parkUntil = time(0) + 5 * MINUTE;
+                SET_AI_VALUE2(time_t, "manual time", fullParkKey, parkUntil);
+                SET_AI_VALUE2(time_t, "manual time", UnstuckParkMarkKey(fullParkKey), parkUntil); // StateGuard leaves it shut
+                if (DropParkClearsTrainerMoneyPark(parkKey))
+                    SET_AI_VALUE2(bool, "manual bool", "trainer park needs money", false);
+            }
             SET_AI_VALUE2(int32, "manual int", "stuck keep count", 0);
             ai->TellDebug(master, "Unstuck: retiring travel target after 3 stuck keeps without progress.", "debug unstuck");
             return ai->DoSpecificAction("reset", event, true);
@@ -575,13 +579,17 @@ bool UnstuckAction::Execute(Event& event)
             // drop path in MoveToTravelTargetAction).
             std::string const combatPurpose = AI_VALUE2(std::string, "manual string", "future travel purpose");
             std::string const combatParkKey = TravelPurposeParkKey(combatPurpose);
+            bool const combatParks = DropParksPurpose(combatPurpose, dynamic_cast<TemporaryTravelDestination*>(combatTarget->GetDestination()) != nullptr);
             sTravelMgr.SetNullTravelTarget(combatTarget);
             RESET_AI_VALUE(bool, "travel target active");
-            SET_AI_VALUE2(bool, "no active travel destinations", combatParkKey, true);
-            std::string const fullCombatParkKey = "no travel purpose until::" + combatParkKey;
-            time_t const combatParkUntil = time(0) + 5 * MINUTE;
-            SET_AI_VALUE2(time_t, "manual time", fullCombatParkKey, combatParkUntil);
-            SET_AI_VALUE2(time_t, "manual time", UnstuckParkMarkKey(fullCombatParkKey), combatParkUntil); // as above
+            if (combatParks)
+            {
+                SET_AI_VALUE2(bool, "no active travel destinations", combatParkKey, true);
+                std::string const fullCombatParkKey = "no travel purpose until::" + combatParkKey;
+                time_t const combatParkUntil = time(0) + 5 * MINUTE;
+                SET_AI_VALUE2(time_t, "manual time", fullCombatParkKey, combatParkUntil);
+                SET_AI_VALUE2(time_t, "manual time", UnstuckParkMarkKey(fullCombatParkKey), combatParkUntil); // as above
+            }
             SET_AI_VALUE2(int32, "manual int", "stuck keep count", 0);
             ai->TellDebug(master, "Unstuck: retiring travel target after 3 stuck keeps without progress.", "debug unstuck");
             return ai->DoSpecificAction("reset", event, true);

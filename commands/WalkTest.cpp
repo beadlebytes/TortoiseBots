@@ -54,6 +54,8 @@
 #include "../ai/playerbot/WorldPosition.h"
 #include "../ai/playerbot/strategy/AiObjectContext.h"
 #include "../ai/playerbot/strategy/values/LastMovementValue.h"
+#include "../ai/playerbot/strategy/values/TravelValues.h"
+#include "../runtime/ServiceTrip.h"
 #include "Chat.h"
 #include "Config/Config.h"
 #include "Log.h"
@@ -524,15 +526,37 @@ namespace
         return std::string(value->LazyGet() ? "yes/" : "no/") + std::to_string(age) + "s";
     }
 
-    // What the bot's own life left behind and a walk still acts on: the flight plan of its old trip (the travel action walks to
-    // that flight master first), and what "group ready" reads: health, mana and the three fight answers, however old.
+    // The wait in place of a skipped walk (LastMovement::nextTeleport): the seconds left, who set it and how long ago.
+    std::string TeleportWait(ai::LastMovement const& move)
+    {
+        if (move.nextTeleportBy == ai::NextTeleportBy::None)
+            return "-";
+        time_t const now = time(nullptr);
+        char const* const by = move.nextTeleportBy == ai::NextTeleportBy::Passive ? "passive" :
+            move.nextTeleportBy == ai::NextTeleportBy::Hop ? "hop" : "far";
+        return std::to_string(move.nextTeleport > now ? static_cast<long long>(move.nextTeleport - now) : 0LL) + "s/" + by + "/" +
+            std::to_string(static_cast<long long>(now - move.nextTeleportSetAt)) + "s";
+    }
+
+    // What the bot's own life left behind and a walk still acts on: the errand of its old trip (a service purpose ends a walk
+    // of up to 10 yd at once), the flight plan of that trip (the travel action walks to that flight master first), and what
+    // "group ready" reads: health, mana and the three fight answers, however old.
     std::string Leftovers(PlayerbotAI* ai, ::Player* bot)
     {
         ai::AiObjectContext* const context = ai->GetAiObjectContext();
         int32 const from = context->GetValue<int32>("manual int", "flight from node")->Get();
         int32 const to = context->GetValue<int32>("manual int", "flight to node")->Get();
         std::ostringstream out;
-        out << "flight=" << from << ">" << to;
+        ai::TravelTarget* const target = TravelTargetOf(ai);
+        std::string const purpose = context->GetValue<std::string>("manual string", "future travel purpose")->Get();
+        out << "purpose=[" << (purpose.empty() ? "-" : purpose) << "] entry=" << (target ? target->GetEntry() : 0) << " conditions=";
+        if (target && !target->GetConditions().empty())
+            for (std::string const& condition : target->GetConditions())
+                out << "[" << condition << "]";
+        else
+            out << "-";
+        out << " nextteleport=" << TeleportWait(context->GetValue<ai::LastMovement&>("last movement")->Get());
+        out << " flight=" << from << ">" << to;
         if (TaxiNodesEntry const* const node = from > 0 ? sObjectMgr.GetTaxiNodeEntry(from) : nullptr)
             out << " master=map " << node->map_id << " (" << static_cast<int>(node->x) << " " << static_cast<int>(node->y) << " "
                 << static_cast<int>(node->z) << ") known=" << (bot->GetTaxi().IsTaximaskNodeKnown(from) ? "yes" : "no");
@@ -586,6 +610,7 @@ namespace
         destination->SetRadiusMin(WalkTestTrail::AimRadius(Trace(), destination->GetRadiusMin()));
         target->SetTarget(destination, destination->getPosition());
         target->SetForced(true); // no expiry, and none of the pool's stuck-travel teleports
+        ServiceTrip::DropErrand(ai, target); // whatever TravelWalkTestCleanStart says: the last errand is no part of this walk
         if (!ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
             ai->ChangeStrategy("+travel once", BotState::BOT_STATE_NON_COMBAT);
     }

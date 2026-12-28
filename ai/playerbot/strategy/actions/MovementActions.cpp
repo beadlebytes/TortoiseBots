@@ -1535,7 +1535,7 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
     if (lastMove.nextTeleport > now)
         return false;
 
-    lastMove.nextTeleport = now + sPlayerbotAIConfig.passiveDelay/1000; //For teleports/transports/ect
+    lastMove.SetNextTeleport(now + sPlayerbotAIConfig.passiveDelay/1000, now, NextTeleportBy::Passive); //For teleports/transports/ect
 
     std::vector<PathNodePoint>& path = lastMove.lastPath.GetPath();
 
@@ -1782,7 +1782,7 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
             break;
     }
 
-    lastMove.nextTeleport = now + (time / 1000);
+    lastMove.SetNextTeleport(now + (time / 1000), now, NextTeleportBy::Hop);
 
     // By position (MinimalMoveHopCut): cutTo finds the step by value and stops at the first copy of a repeated point.
     if (hopCut)
@@ -3324,7 +3324,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
             !ai->HasPlayerNearby(teleportPosition) && !ai->HasPlayerNearby(startPos))
         {
             time_t now = time(0);
-            lastMove.nextTeleport = now + (time_t)MoveDelay(startPos.distance(teleportPosition));
+            lastMove.SetNextTeleport(now + (time_t)MoveDelay(startPos.distance(teleportPosition)), now, NextTeleportBy::Far);
             return bot->TeleportTo(teleportPosition.GetMapId(),
                 teleportPosition.getX(),
                 teleportPosition.getY(),

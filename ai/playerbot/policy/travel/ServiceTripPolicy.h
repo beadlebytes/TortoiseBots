@@ -71,6 +71,15 @@ namespace ai
         return (std::stoul(purpose) & SERVICE_TRIP_PURPOSE_BITS) != 0;
     }
 
+    // A trip to a bare point (target entry 0, no NPC or mailbox): with a service
+    // purpose the point counts as reached from counter range. The purpose must be
+    // the trip's own: one left over from the bot's last errand ends any walk of
+    // up to 10 yd before its first step (2026-12-28, walk test: 9 of 348).
+    inline bool ServiceTripAtPoint(std::string const& purpose, int32_t entry, bool sameMap, float yards)
+    {
+        return entry == 0 && sameMap && yards <= SERVICE_TRIP_COUNTER_ARRIVAL_YD && ServiceTripIsServicePurpose(purpose);
+    }
+
     // Arrival radius for a service NPC by its npc_flags (UNIT_NPC_FLAG_*).
     // Banker/battlemaster halls are rooms; everything else (auctioneer,
     // vendor, trainer, mailbox) is a counter. Flags arrive as 0 for an

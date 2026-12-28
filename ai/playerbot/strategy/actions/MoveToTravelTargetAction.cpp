@@ -260,9 +260,7 @@ bool MoveToTravelTargetAction::CheckServiceArrival(TravelTarget* target, std::st
 
     if (entry == 0)
     {
-        if (location.GetMapId() != bot->GetMapId())
-            return false;
-        if (WorldPosition(bot).distance(location) > SERVICE_TRIP_COUNTER_ARRIVAL_YD)
+        if (!ServiceTripAtPoint(purpose, entry, location.GetMapId() == bot->GetMapId(), WorldPosition(bot).distance(location)))
             return false;
         target->SetStatus(TravelStatus::TRAVEL_STATUS_WORK);
         return true;
@@ -1685,6 +1683,7 @@ bool MoveToTravelTargetAction::Execute(Event& event)
             if (ai::FocusDropMarksSpot(orderFocusTrip, botLocation.distance(location)))
                 ai->MarkUnreachableFocusSpot(location.GetMapId(), location.getX(), location.getY(),
                     WorldTimer::getMSTime());
+            bool const parks = DropParksPurpose(purpose, dynamic_cast<TemporaryTravelDestination*>(target->GetDestination()) != nullptr);
             target->SetForced(false);
             sTravelMgr.SetNullTravelTarget(target);
             RESET_AI_VALUE(bool, "travel target active");
@@ -1700,12 +1699,16 @@ bool MoveToTravelTargetAction::Execute(Event& event)
             // A stuck drop is not an arrival: the bot never reached the
             // destination, so the auction-leg visit count stays untouched.
             // Real arrivals count (and exit) in CountGuildOrderAuctionArrival.
-            std::string const parkKey = TravelPurposeParkKey(purpose);
-            SET_AI_VALUE2(bool, "no active travel destinations", parkKey, true);
-            SET_AI_VALUE2(time_t, "manual time", "no travel purpose until::" + parkKey,
-                time(0) + (orderFocusTrip ? ai::ORDER_FOCUS_PARK_SECONDS : orderLeg ? TortoiseBots::GuildOrders::kOrderLegParkSeconds : 5 * MINUTE));
-            if (DropParkClearsTrainerMoneyPark(parkKey))
-                SET_AI_VALUE2(bool, "manual bool", "trainer park needs money", false);
+            // A walk to a bare point with no purpose parks nothing.
+            if (parks)
+            {
+                std::string const parkKey = TravelPurposeParkKey(purpose);
+                SET_AI_VALUE2(bool, "no active travel destinations", parkKey, true);
+                SET_AI_VALUE2(time_t, "manual time", "no travel purpose until::" + parkKey,
+                    time(0) + (orderFocusTrip ? ai::ORDER_FOCUS_PARK_SECONDS : orderLeg ? TortoiseBots::GuildOrders::kOrderLegParkSeconds : 5 * MINUTE));
+                if (DropParkClearsTrainerMoneyPark(parkKey))
+                    SET_AI_VALUE2(bool, "manual bool", "trainer park needs money", false);
+            }
         }
     }
     else if (TS::TakesFailureOff(standMove, standSec))

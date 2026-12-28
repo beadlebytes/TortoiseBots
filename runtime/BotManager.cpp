@@ -132,6 +132,7 @@
 #include "ArrivalSpots.h"
 #include "EmptyTown.h"
 #include "NearStay.h"
+#include "ServiceTrip.h"
 #include "TownVisitLog.h"
 #include "JumpFloor.h"
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
@@ -2382,11 +2383,10 @@ ai::TravelTarget* DirectorTravelTarget(PlayerbotAI* ai)
     auto* const destination = new ai::TemporaryTravelDestination(point);
     target->SetTarget(destination, destination->getPosition());
     target->SetForced(true); // a temporary destination is only kept while forced; the trip timer lets it go
-    // SetTarget keeps the old trip's flight plan, and the walk would follow it to the flight master.
-    ai->GetAiObjectContext()->GetValue<int32>("manual int", "flight from node")->Set(0);
-    ai->GetAiObjectContext()->GetValue<int32>("manual int", "flight to node")->Set(0);
-    ai->GetAiObjectContext()->GetValue<bool>("travel target active")->Reset();
-    ai->GetAiObjectContext()->GetValue<bool>("travel target traveling")->Reset();
+    // SetTarget keeps the old trip's flight plan and errand: the walk would go to the flight master, or stop up to 10 yd
+    // short. Every steer goes to a point, never to an errand, so there is no purpose of its own to keep.
+    ServiceTrip::DropOld(ai, target);
+    ServiceTrip::ForgetFlags(ai);
     // R153 (no steered bot ever arrived in 42 min): a pool bot away from players is "alone" and
     // only botActiveAlone percent of them run their AI (activity priorities), so most steered bots
     // never walked. "travel once" makes a bot IS_ALWAYS_ACTIVE while it travels, as GoAction and

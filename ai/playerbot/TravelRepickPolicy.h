@@ -45,6 +45,14 @@ namespace ai
         return futurePurpose.empty() ? "quest" : futurePurpose;
     }
 
+    // A dropped trip to a bare point that carries no purpose (a director's steer,
+    // a helper's walk, the walk test) was nobody's errand: there is no kind to
+    // park, and the empty key would close the quest errand for it.
+    inline bool DropParksPurpose(const std::string& futurePurpose, bool pointTrip)
+    {
+        return !futurePurpose.empty() || !pointTrip;
+    }
+
     // "manual time" key that marks a park as Unstuck's own: it holds the
     // same end time as the park it was set with ("no travel purpose
     // until::<key>", given in full). StateGuard opens the other parks of an

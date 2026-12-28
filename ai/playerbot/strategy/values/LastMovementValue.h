@@ -119,6 +119,15 @@ namespace ai
         WorldPosition homeBind; // set only when the plan could use the hearthstone
     };
 
+    // Who set LastMovement::nextTeleport last (the walk test's `no first step` line). Temporary, log only.
+    enum class NextTeleportBy : uint8
+    {
+        None = 0,
+        Passive, // MinimalMove: the look at a stored path, PassiveDelay
+        Hop,     // MinimalMove: a hop along that path, the run time of what it skipped
+        Far      // MoveTo2: a teleport in place of a long leg
+    };
+
     class LastMovement
     {
     public:
@@ -139,6 +148,8 @@ namespace ai
             routeCacheStub = other.routeCacheStub;
             lastMoveShort = other.lastMoveShort;
             nextTeleport = other.nextTeleport;
+            nextTeleportBy = other.nextTeleportBy;
+            nextTeleportSetAt = other.nextTeleportSetAt;
             fleeCount = other.fleeCount;
             lastFleeAttempt = other.lastFleeAttempt;
             fleeFailures = other.fleeFailures;
@@ -193,6 +204,8 @@ namespace ai
             fleeNoSpotMs = 0;
             lastMoveShort = WorldPosition();
             nextTeleport = 0;
+            nextTeleportBy = NextTeleportBy::None;
+            nextTeleportSetAt = 0;
             moveFailReason = 0;
             movePathType = 0;
             positionMoveFailMs = 0;
@@ -247,6 +260,14 @@ namespace ai
         TravelPath routeCacheStub;
         WorldPosition lastMoveShort;
         time_t nextTeleport;
+        NextTeleportBy nextTeleportBy = NextTeleportBy::None; // log only, with the time it was set
+        time_t nextTeleportSetAt = 0;
+        void SetNextTeleport(time_t until, time_t now, NextTeleportBy by)
+        {
+            nextTeleport = until;
+            nextTeleportBy = by;
+            nextTeleportSetAt = now;
+        }
         // MoveFailReason above: which return-false site fired last (0 = none
         // yet / last move dispatched fine). Stamped right before each
         // `return false` so the TravelMoveFailed row can say more than the
