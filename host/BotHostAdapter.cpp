@@ -223,6 +223,7 @@ static void ReloadTurnCapKeys()
     if (flightGoalYd != ai::FlightPlanGoal::GoalYd().exchange(flightGoalYd))
         TB_LOG_BASIC("TortoiseBots: a flight plan counts within this many yards of its own goal (AiPlayerbot.FlightPlanGoalYd): %u yd%s",
             flightGoalYd, flightGoalYd ? "" : " (always)");
+    ai::LandWalkFloor::Lines().store(ReadLiveConfUint("LandWalkFloorLines", "AiPlayerbot.LandWalkFloorLines") ? 1 : 0, std::memory_order_relaxed);
     uint32 const landFloor = ReadLiveConfUint("LandWalkFloor", "AiPlayerbot.LandWalkFloor") ? 1 : 0;
     if (landFloor != ai::LandWalkFloor::On().exchange(landFloor))
         TB_LOG_BASIC("TortoiseBots: short walks go on the floor, not half a yard above it (AiPlayerbot.LandWalkFloor): %u", landFloor);

@@ -28,6 +28,13 @@ namespace LandWalkFloor
         return on;
     }
 
+    // AiPlayerbot.LandWalkFloorLines: a line for every stop on land, for short tests.
+    inline std::atomic<std::uint32_t>& Lines()
+    {
+        static std::atomic<std::uint32_t> lines{0}; // T4: locked (atomic)
+        return lines;
+    }
+
     enum Kind : std::uint32_t { kNone = 0, kMain, kLand };
 
     // Which walk a stop came from. Other: any other movement, and a walk that was stopped on its way.
@@ -69,17 +76,18 @@ namespace LandWalkFloor
     {
         std::uint32_t kind = kNone;
         std::uint32_t spline = 0; // 0 = the core refused the walk's own path
-        float x = 0.0f, y = 0.0f;
+        float x = 0.0f, y = 0.0f, z = 0.0f; // the end of the walk's own path
         std::uint32_t seen = 0;   // spline of the last stop looked at
         std::uint32_t lineMs = 0; // 0 = no line yet
 
         // before and after: the spline ids around the launch of the walk's own path.
-        void Walk(Kind walk, std::uint32_t before, std::uint32_t after, float endX, float endY)
+        void Walk(Kind walk, std::uint32_t before, std::uint32_t after, float endX, float endY, float endZ = 0.0f)
         {
             kind = walk;
             spline = after != before ? after : 0;
             x = endX;
             y = endY;
+            z = endZ;
         }
 
         // True once for each path that has ended.

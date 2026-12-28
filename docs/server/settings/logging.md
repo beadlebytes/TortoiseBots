@@ -645,6 +645,8 @@ The floor is the module's own lookup, the one that sets the paths; on a dock or 
 
 `TortoiseBots: stopped above the floor bot=<name> walk=<main|main again|short|short again|other> over=<yd> at=map <id> (<x> <y> <z>)` names such a bot, once a minute per bot at most.
 
+`TortoiseBots: stop on land bot=<name> walk=<as above> over=<yd> at=map <id> (<x> <y> <z>) path <n> end=(<x> <y> <z>) own path <n> end=(<x> <y> <z>)` is written for every stop on land, high or not and without a limit, with `AiPlayerbot.LandWalkFloorLines` 1. `path`: the path the bot moved on last, by any movement. `own path`: the last walk the module began; 0 = the server refused its path, or none yet. The same number twice: the bot stands at the end of the module's own walk, so a wrong height was sent by the module. Two numbers: the server drew the later path. Temporary: it answers which walk leaves bots above the floor indoors.
+
 `TortoiseBots: stopped under the ground bot=<name> walk=<as above> under=<yd> depth=<yd> at=map <id> (<x> <y> <z>)` names a bot at rest under the ground in water, within the same limit. `depth` is the water over the ground; 0 or less: a floor over water.
 
 ### Old fight answer lines (no setting)

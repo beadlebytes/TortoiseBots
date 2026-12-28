@@ -707,7 +707,7 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
     init.MovebyPath(pointPath);
     init.SetWalk(walk);
     init.Launch();
-    lastMove.floorMark.Walk(LandWalkFloor::kLand, firstId, bot->movespline->GetId(), pointPath.back().x, pointPath.back().y);
+    lastMove.floorMark.Walk(LandWalkFloor::kLand, firstId, bot->movespline->GetId(), pointPath.back().x, pointPath.back().y, pointPath.back().z);
     return true;
 }
 
@@ -753,6 +753,14 @@ void MovementAction::NoteFloorAtRest(Player* bot, LastMovement& lastMove)
     }
     // Where it stands, not where the path should have ended: a stopped path keeps its old end.
     LandWalkFloor::Stop const stop = lastMove.floorMark.From(bot->movespline->GetId(), x, y);
+    if (LandWalkFloor::Lines().load(std::memory_order_relaxed))
+    {
+        G3D::Vector3 const pathEnd = bot->movespline->FinalDestination();
+        LandWalkFloor::Mark const& own = lastMove.floorMark;
+        TB_LOG_BASIC("TortoiseBots: stop on land bot=%s walk=%s over=%.2f at=map %u (%.2f %.2f %.2f) path %u end=(%.2f %.2f %.2f) own path %u end=(%.2f %.2f %.2f)",
+            bot->GetName(), LandWalkFloor::Name(stop), z - floorZ, bot->GetMapId(), x, y, z, bot->movespline->GetId(),
+            pathEnd.x, pathEnd.y, pathEnd.z, own.spline, own.x, own.y, own.z);
+    }
     if (LandWalkFloor::CountStop(LandWalkFloor::Counters(), stop, z - floorZ) &&
         lastMove.floorMark.LineDue(WorldTimer::getMSTime()))
         TB_LOG_DETAIL("TortoiseBots: stopped above the floor bot=%s walk=%s over=%.2f at=map %u (%.1f %.1f %.1f)",
@@ -2290,7 +2298,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     if (bot->GetTransport())
         init.SetTransport(bot->GetTransport()->GetGUIDLow());
     init.Launch();
-    dispatchMove.floorMark.Walk(LandWalkFloor::kMain, firstId, bot->movespline->GetId(), pointPath.back().x, pointPath.back().y);
+    dispatchMove.floorMark.Walk(LandWalkFloor::kMain, firstId, bot->movespline->GetId(), pointPath.back().x, pointPath.back().y, pointPath.back().z);
     if (onePath)
     {
         WalkPathPolicy::Count(WalkPathPolicy::Counters().walks);

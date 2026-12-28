@@ -360,6 +360,10 @@ AiPlayerbot.StuckTravelTeleport = 1
 # "stopped above the floor ..." for a bot, once a minute at most.
 # AiPlayerbot.LandWalkFloor = 0
 
+# LandWalkFloorLines: 1 = a log line for every stop of a bot on land ("stop on land"): where it stands and where its last
+# path ended. Many lines: only for short tests with few bots. Temporary. Read again at .reload config.
+# AiPlayerbot.LandWalkFloorLines = 0
+
 # Bots leave a teleport trigger alone when they do not meet its condition (an item, a quest), also a round one. Without
 # this the route planner never asks for the round ones, such as the transporter pads of Booty Bay and Gnomeregan (Goblin
 # Transponder), and a pool bot that the server refuses there teleports itself across. 1 = the planner asks for every
