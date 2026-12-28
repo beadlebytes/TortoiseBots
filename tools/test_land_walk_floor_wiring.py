@@ -51,7 +51,7 @@ class LandWalkFloorWiring(unittest.TestCase):
 
     def test_shallow_water_is_for_the_short_walk_and_never_over_magma(self):
         i = FLOOR.index("LandWalkFloor::OutOfTheGround(")
-        gate = FLOOR.rindex("if (", 0, i)
+        gate = FLOOR.rindex("        if (!refuse", 0, i)
         self.assertIn("if (!refuse && !bot->GetTransport() && p.z < navmeshZ && !magmaFloorClampedWet)", FLOOR[gate:i])
         self.assertLess(FLOOR.index("RefuseMagmaMove("), gate)
         self.assertLess(i, FLOOR.index("++done.lowered;"))

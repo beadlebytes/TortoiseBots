@@ -360,6 +360,12 @@ AiPlayerbot.StuckTravelTeleport = 1
 # "stopped above the floor ..." for a bot, once a minute at most.
 # AiPlayerbot.LandWalkFloor = 0
 
+# How far above a path point the search for its floor starts, in yards (0.5 to 2). A path point lies half a yard over the
+# walking map. At 2, the core's own height, a bot under a low upper floor could be put on that floor's planks: try 1.
+# Holds for the main walk, and for short walks with LandWalkFloor 1. 2 = as before. Live on `.reload config`.
+# Line every five minutes: "path floor lookups ...".
+# AiPlayerbot.PathFloorLookUpYd = 2
+
 # LandWalkFloorLines: 1 = a log line for every stop of a bot on land ("stop on land"): where it stands and where its last
 # path ended. Many lines: only for short tests with few bots. Temporary. Read again at .reload config.
 # AiPlayerbot.LandWalkFloorLines = 0

@@ -1,0 +1,50 @@
+"""AiPlayerbot.PathFloorLookUpYd: at 2 the core's own call, below 2 one search whose floor the later rules use too.
+
+    PYTHONUTF8=1 python -m pytest -q tools/test_path_floor_look_wiring.py
+"""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def read(path):
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+MOVES = read("ai/playerbot/strategy/actions/MovementActions.cpp")
+FLOOR = MOVES[MOVES.index("static bool PutPathOnFloor("):]
+FLOOR = FLOOR[:FLOOR.index("\n}\n")]
+
+
+class PathFloorLookWiring(unittest.TestCase):
+    def test_at_two_the_core_call_stands(self):
+        self.assertIn("lookUp < PathFloorLook::kCoreUpYd && !bot->GetTransport()", FLOOR)
+        self.assertIn("        else\n            bot->UpdateAllowedPositionZ(p.x, p.y, p.z);", FLOOR)
+        self.assertEqual(FLOOR.count("UpdateAllowedPositionZ(p.x"), 1)
+
+    def test_later_rules_never_ask_the_core_again_below_two(self):
+        after = FLOOR[FLOOR.index("p.z = look.z;"):]
+        self.assertEqual(after.count("GetWaterOrGroundLevel("), 2)
+        self.assertIn("if (!ownLook)\n                dispatchTerrain->GetWaterOrGroundLevel(", after)
+        self.assertIn("ownLook ? look.maxZ :\n                dispatchTerrain->GetWaterOrGroundLevel(", after)
+        self.assertEqual(after.count("float groundZ = ownLook ? look.ground : p.z;"), 2)
+
+    def test_same_limit_as_the_stairs_rule(self):
+        self.assertIn("kMaxWaypointDrop = 4.0f;", MOVES)
+        self.assertIn("kDownYd = 4.0f;", read("ai/playerbot/policy/travel/PathFloorLookPolicy.h"))
+
+    def test_setting_is_live_and_written_down(self):
+        host = read("host/BotHostAdapter.cpp")
+        keys = host[host.index("static void ReloadTurnCapKeys()"):]
+        keys = keys[:keys.index("\n}\n")]
+        self.assertIn('ReadLiveConfFloat("PathFloorLookUpYd", "AiPlayerbot.PathFloorLookUpYd"', keys)
+        self.assertIn("PF::TakeLine(PF::Counters()", host)
+        self.assertIn("\n# AiPlayerbot.PathFloorLookUpYd = 2\n", read("ai/playerbot/aiplayerbot.conf.dist.in"))
+        self.assertIn("### `AiPlayerbot.PathFloorLookUpYd`", read("docs/server/settings/world-population.md"))
+        self.assertIn("path floor lookups (", read("docs/server/settings/logging.md"))
+        self.assertIn("AiPlayerbot.PathFloorLookUpYd", read("CHANGELOG.md"))
+
+
+if __name__ == "__main__":
+    unittest.main()

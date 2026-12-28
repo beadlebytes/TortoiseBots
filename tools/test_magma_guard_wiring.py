@@ -127,7 +127,8 @@ class MagmaGuardWiringTest(unittest.TestCase):
         clamped = at(f, "WorldPosition(bot->GetMapId(), p.x, p.y, clampedZ).isInMagma(dispatchTerrain)")
         slime = at(f, "WorldPosition(bot->GetMapId(), p.x, p.y, clampedZ).isInSlime(dispatchTerrain)")
         navmesh = at(f, "WorldPosition(bot->GetMapId(), p.x, p.y, navmeshZ).isInMagma(dispatchTerrain)")
-        vmap = at(f, "VMAP::VMapFactory::createOrGetVMapManager()->getHeight(")
+        # The first such query belongs to the floor search (PathFloorLookUpYd), before the clamp.
+        vmap = at(f[clampedAt:], "VMAP::VMapFactory::createOrGetVMapManager()->getHeight(") + clampedAt
         restore = at(f[keep:], "p.z = navmeshZ;") + keep
         self.assertLess(clampedAt, clamped)
         self.assertLess(clampedAt, slime)

@@ -81,6 +81,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.TravelStandCountSec`](#aiplayerbottravelstandcountsec) | `0` | Seconds of standing still on a trip that count as one failed move; six give the target up. |
 | [`AiPlayerbot.FlightPlanGoalYd`](#aiplayerbotflightplangoalyd) | `0` | How near its goal must be to the one its flight was picked for, in yards, for the flight to count. |
 | [`AiPlayerbot.LandWalkFloor`](#aiplayerbotlandwalkfloor) | `0` | Short walks go on the floor instead of half a yard above it. |
+| [`AiPlayerbot.PathFloorLookUpYd`](#aiplayerbotpathfloorlookupyd) | `2` | How far above a path point the search for its floor starts, in yards. |
 | [`AiPlayerbot.TravelTriggerCheck`](#aiplayerbottraveltriggercheck) | `0` | Bots leave teleport triggers alone whose condition they do not meet, also the round ones. |
 | [`AiPlayerbot.UnstuckHearthMinDistance`](#aiplayerbotunstuckhearthmindistance) | `300` | Minimum distance from bind point before an unstuck bot casts hearthstone. |
 | [`AiPlayerbot.BotQuestLogUpkeep`](#aiplayerbotbotquestlogupkeep) | `1` | Enables autonomous quest log pruning, turn-in prioritization, and cleanup. |
@@ -999,6 +1000,12 @@ Whether the short checked walks go on the floor instead of half a yard above it.
 **Default:** `0` (as before) · **Values:** `0` or `1` · **Restart:** not needed, `.reload config`
 
 The core draws every path half a yard above the walking map. The bots' main walk sets its path on the floor, but the short walks, for example to a vendor or a door, did not, so some bots came to rest in the air. `1` treats them the same way, with the same rules for stairs and for floors over magma. In water less than 2 yards deep the short walk stays on the ground; the core's own answer there is under it. Where those rules would refuse the walk, it goes as it does at `0`. When a bot's speed changes on its way, the core draws the rest of the path anew, half a yard up again: this setting does not change that. See the floor lines in [Logging](logging.md).
+
+### `AiPlayerbot.PathFloorLookUpYd`
+How far above a path point the search for its floor starts, in yards.
+**Default:** `2` (as before) · **Values:** `0.5` to `2`, try `1`; 0 or less counts as 2 · **Restart:** not needed, `.reload config`
+
+A path point lies half a yard over the walking map, and the core looks for the floor from 2 yards above it. Where the next storey is lower than about 2.5 yards over the ground, as in a dock house, that search begins over its planks, and the bot is put up there instead of on the ground. With `1` the floor is the highest building surface or open ground up to 1 yard above the point; with none within 4 yards below, the point stays at the walking map's height. The rules for stairs, water and floors over magma stay the same. It holds for the main walk, and for the short walks while `AiPlayerbot.LandWalkFloor` is `1`. Paths that the core draws anew when a bot's speed changes are not touched. See the path floor line in [Logging](logging.md).
 
 ### `AiPlayerbot.TravelTriggerCheck`
 Whether bots leave a teleport trigger alone when they do not meet its condition, also a round one.

@@ -1,0 +1,136 @@
+// AiPlayerbot.PathFloorLookUpYd: the floor of a path point with a lower start of the search, and the five-minute line.
+//   cl /EHsc /std:c++17 /I. tools\test_path_floor_look.cpp
+#include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
+
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <vector>
+
+static int fails = 0, checks = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++fails; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+using namespace ai::PathFloorLook;
+constexpr float kNone = -200000.0f;
+
+// Building surfaces, open ground and a water surface (kNone = dry), looked up as the core does.
+struct Place
+{
+    std::vector<float> surfaces;
+    float mapZ = kNone;
+    float water = kNone;
+    mutable int searches = 0;
+
+    float Below(float start, float dist) const
+    {
+        float best = kNone;
+        for (float s : surfaces)
+            if (s <= start && s >= start - dist && s > best)
+                best = s;
+        return best;
+    }
+    float CoreGround(float z) const // GetHeightStatic
+    {
+        float const v = Below(z + 2.0f, 10000.0f);
+        if (v <= kNoHeight)
+            return mapZ;
+        return mapZ <= kNoHeight || z < mapZ || v > mapZ ? v : mapZ;
+    }
+    float Water(float floorZ) const { return water > floorZ ? water - 2.0f : floorZ; }
+    Answer At(float z, float up) const
+    {
+        searches = 0;
+        float const ground = CoreGround(z);
+        return Look(z, up, Water(ground), ground, mapZ, [&](float s, float d) { ++searches; return Below(s, d); },
+            [&](float f) { return Water(f); });
+    }
+};
+
+static bool Near(float a, float b) { return std::fabs(a - b) < 0.005f; }
+
+int main()
+{
+    CHECK(UpYd().load() == 2.0f); // the core's own until the setting is read
+    CHECK(ClampUpYd(1.0f) == 1.0f && ClampUpYd(0.1f) == 0.5f && ClampUpYd(3.0f) == 2.0f);
+    CHECK(ClampUpYd(0.0f) == 2.0f && ClampUpYd(-1.0f) == 2.0f && ClampUpYd(std::numeric_limits<float>::quiet_NaN()) == 2.0f);
+
+    // The dock house of Lakeshire: ground 7.06, planks of the upper floor 9.35 to 10.2, path point 7.69.
+    Place dock{{7.06f, 9.35f, 10.2f}, 5.0f};
+    Answer a = dock.At(7.69f, 2.0f);
+    CHECK(Near(a.z, 9.35f) && !a.again && !a.other && dock.searches == 0);
+    a = dock.At(7.69f, 1.0f);
+    CHECK(Near(a.z, 7.06f) && Near(a.ground, 7.06f) && a.again && a.other && Near(a.byYd, 2.29f) && dock.searches == 1);
+    // A beam 1.1 yd over the ground is still in reach of 1.
+    CHECK(Near(Place{{7.06f, 8.18f, 9.35f}, 5.0f}.At(7.75f, 1.0f).z, 8.18f));
+
+    // The usual point: same floor, no second search.
+    Place room{{10.0f, 14.0f}, 9.5f};
+    a = room.At(10.5f, 1.0f);
+    CHECK(Near(a.z, 10.0f) && !a.again && room.searches == 0);
+    // A step or a walking map under the floor: raised as before.
+    CHECK(Near(Place{{10.9f}, 5.0f}.At(10.1f, 1.0f).z, 10.9f));
+
+    // Open ground between the point and the start: the core takes the cellar floor under it.
+    Place cellar{{9.0f}, 10.8f};
+    CHECK(Near(cellar.At(10.5f, 2.0f).z, 9.0f));
+    a = cellar.At(10.5f, 1.0f);
+    CHECK(Near(a.z, 10.8f) && a.other);
+    // Higher than the start: it does not count, and nothing is searched.
+    CHECK(Near(Place{{10.0f}, 11.6f}.At(10.5f, 1.0f).z, 10.0f));
+
+    // Only a floor too high above and none within 4 yd below: the walking map's height stands.
+    a = Place{{12.0f, 3.0f}, 1.0f}.At(10.5f, 1.0f);
+    CHECK(Near(a.z, 10.5f) && Near(a.ground, 10.5f) && a.other);
+    a = Place{{}, 13.0f}.At(10.5f, 1.0f);
+    CHECK(Near(a.z, 10.5f));
+    // No height at all.
+    a = Place{}.At(10.5f, 1.0f);
+    CHECK(a.z == 10.5f && !a.again);
+
+    // Water under a low dock at 12.3, bed at 10: the core puts the point 2 yd under the surface but calls the dock the
+    // ground; with the lower start the bed is the ground.
+    Place pier{{12.3f}, 10.0f, 12.35f};
+    Answer const wetCore = pier.At(10.5f, 2.0f), wet = pier.At(10.5f, 1.0f);
+    CHECK(Near(wetCore.z, 10.35f) && Near(wetCore.ground, 12.3f));
+    CHECK(Near(wet.z, 10.35f) && Near(wet.ground, 10.0f) && Near(wet.maxZ, 10.35f) && wet.again && !wet.other);
+
+    // Every place with two surfaces and ground on a grid: 2 is the core, 1 is the highest floor up to 1 yd over the point.
+    int wrong = 0, places = 0;
+    for (int i = -60; i <= 30; ++i)
+        for (int j = i; j <= 30; ++j)
+            for (int k = -60; k <= 30; k += 3)
+            {
+                float const z = 100.0f, s = z + i * 0.1f + 0.05f, t = z + j * 0.1f + 0.05f, m = z + k * 0.1f + 0.02f;
+                Place const p{{s, t}, m};
+                float want = kNone;
+                for (float h : {s, t, m})
+                    if (h <= z + 1.0f && h > want)
+                        want = h;
+                if (want < z - kDownYd)
+                    want = z;
+                Answer const one = p.At(z, 1.0f), two = p.At(z, 2.0f);
+                float const got = z - one.z > kDownYd ? z : one.z; // the stairs rule follows in PutPathOnFloor
+                ++places;
+                wrong += std::fabs(got - want) > 0.001f || p.searches > 1 || two.again || two.z != p.CoreGround(z);
+            }
+    CHECK(places > 100000 && wrong == 0);
+
+    Stats s;
+    {
+        PathCount c(s);
+        c.points = 3;
+        c.Note(dock.At(7.69f, 1.0f));
+        c.Note(room.At(10.5f, 1.0f));
+        c.Note(wet);
+    }
+    { PathCount c(s); c.points = 1; c.Note(cellar.At(10.5f, 1.0f)); }
+    CHECK(s.ns.load() > 0);
+    s.ns = 6000;
+    CHECK(TakeLine(s, 300, 1.0f) == "path floor lookups (300 s, PathFloorLookUpYd 1.00): points 4, searched again 3, other floor 2, "
+        "at most 2.29 yd; 1500 us per 1000 points");
+    CHECK(TakeLine(s, 301, 2.0f) == "path floor lookups (301 s, PathFloorLookUpYd 2.00): points 0, searched again 0, other floor 0, "
+        "at most 0.00 yd; 0 us per 1000 points");
+
+    std::printf("%d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}

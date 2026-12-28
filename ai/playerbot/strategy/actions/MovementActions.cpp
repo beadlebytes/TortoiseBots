@@ -70,6 +70,7 @@
 #include "../../../../runtime/policy/movement/JumpSearchPolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/travel/MoveLegPolicy.h"
+#include "playerbot/policy/travel/PathFloorLookPolicy.h"
 #include "playerbot/SlowTurnNote.h"
 #include "../../../../runtime/ThinkPool.h"
 #include "../../../../runtime/GraphCacheLock.h"
@@ -474,6 +475,7 @@ bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float dis
 // False: a point would sink into magma. With `refuse` that is the whole move's answer, logged and remembered; without it
 // nothing is remembered and the caller goes by a path of its own (`pointPath` is then changed up to that point); a point
 // kept over magma still writes its line. Without it a point in shallow water also stays on the ground, not under it.
+// AiPlayerbot.PathFloorLookUpYd below 2 takes no floor from higher above the point than that (PathFloorLookPolicy.h).
 static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<G3D::Vector3>& pointPath, bool refuse,
     LandWalkFloor::Points& done)
 {
@@ -483,6 +485,10 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
     bool const dispatchMagmaGuard = ai::MagmaGuardApplies(bot->GetMap()->IsDungeon());
     bool botMagmaChecked = false;
     bool botInMagma = false;
+    float const lookUp = PathFloorLook::UpYd().load(std::memory_order_relaxed);
+    bool const ownLook = lookUp < PathFloorLook::kCoreUpYd && !bot->GetTransport();
+    bool const swims = ownLook && !bot->HasAuraType(SPELL_AURA_WATER_WALK);
+    PathFloorLook::PathCount lookCount(PathFloorLook::Counters());
 
     for (auto& p : pointPath)
     {
@@ -490,7 +496,31 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
             bot->GetTransport()->CalculatePassengerPosition(p.x, p.y, p.z);
         float const navmeshZ = p.z;
         ++done.all;
-        bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
+        ++lookCount.points;
+        PathFloorLook::Answer look;
+        if (ownLook)
+        {
+            // The core's own two steps (UpdateAllowedPositionZ), with the ground it found.
+            float coreGround = navmeshZ;
+            float const coreMaxZ = dispatchTerrain->GetWaterOrGroundLevel(p.x, p.y, navmeshZ, &coreGround, swims);
+            look = PathFloorLook::Look(navmeshZ, lookUp, coreMaxZ, coreGround,
+                dispatchTerrain->GetHeightStatic(p.x, p.y, navmeshZ, false),
+                [&](float startZ, float dist)
+                {
+                    return VMAP::VMapFactory::createOrGetVMapManager()->getHeight(bot->GetMapId(), p.x, p.y, startZ, dist);
+                },
+                [&](float floorZ)
+                {
+                    GridMapLiquidData liquid;
+                    if (!dispatchTerrain->getLiquidStatus(p.x, p.y, floorZ, MAP_ALL_LIQUIDS, &liquid))
+                        return floorZ;
+                    return swims ? liquid.level - 2.0f : liquid.level;
+                });
+            p.z = look.z;
+            lookCount.Note(look);
+        }
+        else
+            bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
         // ORIGINAL clamp, before either restore path below: the magma/slime
         // classification must see what the core produced, not what the
         // stair workaround already restored.
@@ -625,8 +655,10 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
         }
         if (!refuse && !bot->GetTransport() && p.z < navmeshZ && !magmaFloorClampedWet)
         {
-            float groundZ = p.z;
-            dispatchTerrain->GetWaterOrGroundLevel(p.x, p.y, navmeshZ, &groundZ, true);
+            // With a search of its own that floor counts: asked again, the core would answer the one above.
+            float groundZ = ownLook ? look.ground : p.z;
+            if (!ownLook)
+                dispatchTerrain->GetWaterOrGroundLevel(p.x, p.y, navmeshZ, &groundZ, true);
             float const onGround = LandWalkFloor::OutOfTheGround(p.z, navmeshZ, groundZ);
             if (onGround > p.z)
             {
@@ -637,8 +669,9 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
         // Counted for the main walk, which still takes the core's answer in shallow water.
         if (refuse && !bot->GetTransport() && navmeshZ - p.z > LandWalkFloor::kLookYd && !magmaFloorClampedWet)
         {
-            float groundZ = p.z;
-            float const coreZ = dispatchTerrain->GetWaterOrGroundLevel(p.x, p.y, navmeshZ, &groundZ, true);
+            float groundZ = ownLook ? look.ground : p.z;
+            float const coreZ = ownLook ? look.maxZ :
+                dispatchTerrain->GetWaterOrGroundLevel(p.x, p.y, navmeshZ, &groundZ, true);
             LandWalkFloor::Under const under = LandWalkFloor::UnderTheGround(p.z, coreZ, navmeshZ, groundZ);
             done.underShallow += under == LandWalkFloor::kUnderShallow;
             done.underFloor += under == LandWalkFloor::kUnderFloor;

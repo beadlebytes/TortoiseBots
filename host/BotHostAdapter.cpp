@@ -29,6 +29,7 @@
 #include "../ai/playerbot/policy/travel/FlightPlanGoalPolicy.h"
 #include "../ai/playerbot/policy/travel/OldFightAnswerPolicy.h"
 #include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
+#include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
@@ -166,6 +167,18 @@ static int32 ReadLiveConfInt(char const* shortName, char const* fullName, int32 
     return number < 0 ? -1 : number > 1000000 ? 1000000 : static_cast<int32>(number);
 }
 
+// The same for a number with decimals: unset gives defaultValue, text that is no number gives 0.
+static float ReadLiveConfFloat(char const* shortName, char const* fullName, float defaultValue)
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortName))
+        if (entry.first == fullName)
+            value = entry.second;
+    if (value.empty())
+        value = sConfig.GetStringDefault(fullName, "");
+    return value.empty() ? defaultValue : static_cast<float>(std::atof(value.c_str()));
+}
+
 // Whom a bot with the seek role attacks (AiPlayerbot.WorldPvpOdds*).
 static void ReloadWorldPvpOddsKeys()
 {
@@ -229,6 +242,11 @@ static void ReloadTurnCapKeys()
     uint32 const landFloor = ReadLiveConfUint("LandWalkFloor", "AiPlayerbot.LandWalkFloor") ? 1 : 0;
     if (landFloor != ai::LandWalkFloor::On().exchange(landFloor))
         TB_LOG_BASIC("TortoiseBots: short walks go on the floor, not half a yard above it (AiPlayerbot.LandWalkFloor): %u", landFloor);
+    float const floorLookUp = ai::PathFloorLook::ClampUpYd(ReadLiveConfFloat("PathFloorLookUpYd", "AiPlayerbot.PathFloorLookUpYd",
+        ai::PathFloorLook::kCoreUpYd));
+    if (floorLookUp != ai::PathFloorLook::UpYd().exchange(floorLookUp))
+        TB_LOG_BASIC("TortoiseBots: the search for a path point's floor starts this far above it (AiPlayerbot.PathFloorLookUpYd): %.2f yd%s",
+            floorLookUp, floorLookUp < ai::PathFloorLook::kCoreUpYd ? "" : " (the core's own)");
     uint32 const triggerCheck = ReadLiveConfUint("TravelTriggerCheck", "AiPlayerbot.TravelTriggerCheck") ? 1 : 0;
     if (triggerCheck != ai::TravelTrigger::Check().exchange(triggerCheck))
         TB_LOG_BASIC("TortoiseBots: ask every teleport trigger's condition with the bot's own map (AiPlayerbot.TravelTriggerCheck): %u", triggerCheck);
@@ -578,6 +596,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace LF = ai::LandWalkFloor;
                 std::string const floorLine = LF::TakeLine(LF::Counters(), sinceMs / 1000, LF::On().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", floorLine.c_str());
+                namespace PF = ai::PathFloorLook;
+                std::string const lookLine = PF::TakeLine(PF::Counters(), sinceMs / 1000, PF::UpYd().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", lookLine.c_str());
             }
             s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }

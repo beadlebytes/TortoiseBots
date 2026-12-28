@@ -643,6 +643,14 @@ Flights lost for other reasons, for example a new trip before the bot reached th
 
 The floor is the module's own lookup, the one that sets the paths; on a dock or bridge over water it is the planks. A stop is looked at in the bot's next turn; one that ends and begins again before that is missed.
 
+`TortoiseBots: path floor lookups (<s> s, PathFloorLookUpYd <yd>): points <n>, searched again <n>, other floor <n>, at most <yd> yd; <us> us per 1000 points` is written every five minutes, also when all are 0.
+- `points`: path points put on the floor, of the main walk and, with `LandWalkFloor` 1, of the short ones.
+- `searched again`: points where a lower start could change the core's answer. Always 0 at 2, like the next two.
+- `other floor`: points that got another height than the core's. `at most`: the biggest difference.
+- `us per 1000 points`: time of the whole step with its stairs and magma rules; compare the two settings in the same place. 0 = no points.
+
+The check of a stop (`walks on the floor`, `stop on land`) still asks the core from 2 yards up: under a low upper floor its `over` is below 0, and a bot that stands on such planks is not counted as high.
+
 `TortoiseBots: stopped above the floor bot=<name> walk=<main|main again|short|short again|other> over=<yd> at=map <id> (<x> <y> <z>)` names such a bot, once a minute per bot at most.
 
 `TortoiseBots: stop on land bot=<name> walk=<as above> over=<yd> at=map <id> (<x> <y> <z>) path <n> by=<origin> end=(<x> <y> <z>) own path <n> end=(<x> <y> <z>)` is written for every stop on land that a bot's own turn sees, high or not and without a limit, with `AiPlayerbot.LandWalkFloorLines` 1. A path that ends and is replaced before the bot's next turn leaves no line. `path`: the path the bot moved on last, by any movement; `by`: the server's name for what began it, `-` if it has none. `own path`: the last walk the module began; 0 = the server refused its path, or none yet. The module's own walk arrived only if both numbers are the same and `at` lies on `end`: then the module sent that height. The same number with `at` elsewhere: the server ended the walk halfway. Two numbers with `by=StopMoving`: the walk before it was cut short, and `end` is only where the bot stood. Two numbers with another name: the server drew the later path. A change of the setting writes a line too. Temporary: it answers which walk leaves bots above the floor indoors.
