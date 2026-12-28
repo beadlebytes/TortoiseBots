@@ -902,6 +902,8 @@ public:
     ai::MoveFreeze::Block WhyNotMove(bool ignoreReturnHold = false);
     // CanMove() for an action that is about to move the bot: a no is noted (MoveFreezePolicy.h). This bot's own turn only.
     bool CanMoveFor(Action* action);
+    // The "frozen bot end" line if the start line is out; then the wait is forgotten.
+    void EndMoveFreeze(char const* how);
     // What could keep the bot from moving: CanMove()'s answer, movement and state marks, the last jump or knockback, and what
     // became of "move to travel target".
     std::string MoveFreezeFacts();
@@ -1342,6 +1344,7 @@ protected:
     char const* m_lastAirHow = nullptr; // the last jump, knockback or teleport fall, kept after its landing
     time_t m_lastAirAt = 0;
     ai::MoveFreeze::Kind MoveFreezeKind(ai::MoveFreeze::Block block) const;
+    void NoteMoveFreeze(ai::MoveFreeze::Block block, Action* action); // action: what wants to move, null = the turn's own look
     Action* m_lastActions[3] = {};
     uint8 m_lastActionAt = 0;
     uint32 m_cadTiersReadMs = 0;

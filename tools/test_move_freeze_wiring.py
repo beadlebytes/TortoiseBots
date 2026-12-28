@@ -43,11 +43,22 @@ class MoveFreezeWiringTest(unittest.TestCase):
 
     def test_a_bot_that_moves_leaves_at_once(self):
         ask = body("bool PlayerbotAI::CanMoveFor(Action* action)")
-        yes = ask.index("return true;")
-        for work in ("LimitSec()", "getMSTime()", "MoveFreezeKind(", "MoveFreezeFacts()", "getName()"):
-            self.assertGreater(ask.index(work), yes, work)
+        self.assertIn("if (block == ai::MoveFreeze::Block::None)\n    {\n        if (m_moveFreeze.open)\n"
+                      '            EndMoveFreeze("can move");\n        return true;\n    }', ask)
         self.assertEqual(ask.count("return true;"), 1)
         self.assertTrue(ask.rstrip().endswith("return false;"))
+
+    def test_the_turn_looks_only_at_a_told_bot(self):
+        turn = body("void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)")
+        self.assertEqual(turn.count("WhyNotMove()"), 1)
+        self.assertIn("if (m_moveFreeze.told)\n    {\n        ai::MoveFreeze::Block const block = WhyNotMove();", turn)
+
+    def test_the_end_line(self):
+        end = body("void PlayerbotAI::EndMoveFreeze(char const* how)")
+        self.assertLess(end.index("if (m_moveFreeze.told)"), end.index("frozen bot end"))
+        self.assertTrue(end.rstrip().endswith("m_moveFreeze = MF::Watch();"))
+        logout = read("runtime/BotManager.cpp")
+        self.assertIn('ai->AbandonCamp("logout");\n            ai->EndMoveFreeze("logout");', logout)
 
     def test_the_movement_actions_ask_through_it(self):
         moves = read("ai/playerbot/strategy/actions/MovementActions.cpp")

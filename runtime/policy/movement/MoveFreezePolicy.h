@@ -4,8 +4,9 @@
 //
 // Two walk tests on 2026-12-28 had a bot that chose trips and targets for four minutes and never took a step. A movement
 // action asks PlayerbotAI::CanMove() first, and a no leaves no trace. Each no to a bot that wants to move is noted here; at
-// AiPlayerbot.FrozenBotLogSec without a yes in between it is a freeze: one "frozen bot" line, or, if something explains it
-// (dead, a spell, a meal, a boat, a flight, a dungeon run's hold), only a count.
+// AiPlayerbot.FrozenBotLogSec without a yes in between comes a "frozen bot start" line, and a "frozen bot end" line with the
+// seconds and every reason once it can move or logs out. kind=real: nothing explains it. kind=spell and kind=hold (a dungeon
+// run's hold) get lines too but count apart; dead, eating, on a boat or in flight is only counted.
 // Question to settle: which test of CanMove() says no, and how often an hour? Then the line goes, with the fix.
 // Watch is one bot's, touched only in its own turn. The counters are atomics. Tested in tools/test_move_freeze.cpp.
 
@@ -36,6 +37,13 @@ namespace MoveFreeze
 
     // Real: nothing explains the no.
     enum class Kind : std::uint8_t { Real, Dead, Spell, Meal, Boat, Flight, Hold, Count };
+
+    inline char const* Name(Kind kind)
+    {
+        static char const* const names[] = { "real", "dead", "spell", "meal", "boat", "flight", "hold" };
+        static_assert(sizeof(names) / sizeof(names[0]) == static_cast<std::size_t>(Kind::Count), "a name for each kind");
+        return kind < Kind::Count ? names[static_cast<std::uint8_t>(kind)] : "?";
+    }
 
     struct Facts
     {
@@ -93,46 +101,76 @@ namespace MoveFreeze
         while (seen < value && !most.compare_exchange_weak(seen, value, std::memory_order_relaxed)) {}
     }
 
+    // A start and an end line? A spell's hold is shown too, but never counted as a real freeze.
+    inline bool Shown(Kind kind) { return kind == Kind::Real || kind == Kind::Spell || kind == Kind::Hold; }
+
     struct Watch
     {
         bool open = false;
-        bool told = false;
+        bool told = false; // the start line is out; from here only a yes, a logout or the setting ends the wait
         Kind kind = Kind::Real;
         std::uint32_t startMs = 0;
+        std::uint32_t kindMs = 0; // since when this kind holds
         std::uint32_t lastMs = 0;
         std::uint32_t jumpMs = 0;
+        std::uint32_t blocks = 0;  // a bit for each test that said no
+        std::uint32_t kinds = 0;   // a bit for each kind seen
+        std::uint32_t counted = 0; // a bit for each kind already counted in this wait
 
-        // The bot wanted to move and could not. jumpMs: when its jump lands, 0 = none; another jump is another wait, so a bot
-        // that hops on the spot never adds up. True once a wait, when it reaches the limit with nothing to explain it.
-        bool Blocked(Stats& s, Kind now, std::uint32_t nowMs, std::uint32_t jumpLandsMs, std::uint32_t limitMs)
+        // The bot wanted to move and could not, or (told) still cannot. jumpMs: when its jump lands, 0 = none; before the start
+        // line another jump or another kind is another wait, so a bot that hops on the spot never adds up. True once a wait: the
+        // start line is due.
+        bool Blocked(Stats& s, Block block, Kind now, std::uint32_t nowMs, std::uint32_t jumpLandsMs, std::uint32_t limitMs)
         {
-            if (!open || now != kind || nowMs - lastMs > kGapMs || (jumpLandsMs && jumpLandsMs != jumpMs))
+            if (!open || (!told && (now != kind || nowMs - lastMs > kGapMs || (jumpLandsMs && jumpLandsMs != jumpMs))))
             {
                 *this = Watch();
                 open = true;
                 kind = now;
-                startMs = nowMs;
+                startMs = kindMs = nowMs;
                 s.waits.fetch_add(1, std::memory_order_relaxed);
+            }
+            else if (now != kind)
+            {
+                kind = now;
+                kindMs = nowMs;
             }
             lastMs = nowMs;
             jumpMs = jumpLandsMs;
-            std::uint32_t const sinceMs = nowMs - startMs;
+            std::uint32_t const kindBit = 1u << static_cast<std::uint32_t>(kind);
+            blocks |= 1u << static_cast<std::uint32_t>(block);
+            kinds |= kindBit;
+            std::uint32_t const sinceMs = nowMs - kindMs;
             if (sinceMs < limitMs)
                 return false;
             if (kind == Kind::Real)
                 Raise(s.longestMs, sinceMs);
-            if (told)
+            if (!(counted & kindBit))
+            {
+                counted |= kindBit;
+                s.kinds[static_cast<std::size_t>(kind)].fetch_add(1, std::memory_order_relaxed);
+                if (kind == Kind::Real)
+                    s.realTotal.fetch_add(1, std::memory_order_relaxed);
+            }
+            if (told || !Shown(kind))
                 return false;
             told = true;
-            s.kinds[static_cast<std::size_t>(kind)].fetch_add(1, std::memory_order_relaxed);
-            if (kind != Kind::Real)
-                return false;
-            s.realTotal.fetch_add(1, std::memory_order_relaxed);
             return true;
         }
 
         std::uint32_t Ms(std::uint32_t nowMs) const { return open ? nowMs - startMs : 0; }
     };
+
+    // "falling+stun-state": the name of each bit set.
+    template <class T>
+    std::string Names(std::uint32_t bits)
+    {
+        std::string out;
+        for (std::uint32_t i = 0; i < static_cast<std::uint32_t>(T::Count); ++i)
+            if (bits & (1u << i))
+                out += (out.empty() ? "" : "+") + std::string(Name(static_cast<T>(i)));
+        return out.empty() ? "-" : out;
+    }
 
     // The five-minute line; the counts start over, except total and hours.
     inline std::string TakeLine(Stats& s, std::uint32_t sec, std::uint32_t limitSec)

@@ -571,6 +571,16 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         }
     }
 
+    // A bot whose "frozen bot start" line is out: when it can move again, and every reason until then. No other bot pays.
+    if (m_moveFreeze.told)
+    {
+        ai::MoveFreeze::Block const block = WhyNotMove();
+        if (block == ai::MoveFreeze::Block::None)
+            EndMoveFreeze("can move");
+        else
+            NoteMoveFreeze(block, nullptr);
+    }
+
     // Issue #846: after the master check, so the gate sees the live master.
     {
         static uint16_t profPartSlot = 0;
@@ -6951,21 +6961,41 @@ ai::MoveFreeze::Block PlayerbotAI::WhyNotMove(bool ignoreReturnHold)
 
 bool PlayerbotAI::CanMoveFor(Action* action)
 {
-    namespace MF = ai::MoveFreeze;
-    MF::Block const block = WhyNotMove();
-    if (block == MF::Block::None)
+    ai::MoveFreeze::Block const block = WhyNotMove();
+    if (block == ai::MoveFreeze::Block::None)
     {
-        m_moveFreeze.open = false;
+        if (m_moveFreeze.open)
+            EndMoveFreeze("can move");
         return true;
     }
+    NoteMoveFreeze(block, action);
+    return false;
+}
+
+void PlayerbotAI::NoteMoveFreeze(ai::MoveFreeze::Block block, Action* action)
+{
+    namespace MF = ai::MoveFreeze;
     uint32 const limitSec = MF::LimitSec().load(std::memory_order_relaxed);
     if (!limitSec)
-        return false;
+    {
+        EndMoveFreeze("setting off");
+        return;
+    }
     uint32 const nowMs = WorldTimer::getMSTime();
-    if (m_moveFreeze.Blocked(MF::Counters(), MoveFreezeKind(block), nowMs, jumpTime, limitSec * IN_MILLISECONDS))
-        sLog.outString("TortoiseBots: frozen bot bot=%s sec=%.1f wants=[%s] %s", bot->GetName(), m_moveFreeze.Ms(nowMs) / 1000.0f,
-            action->getName().c_str(), MoveFreezeFacts().c_str());
-    return false;
+    if (m_moveFreeze.Blocked(MF::Counters(), block, MoveFreezeKind(block), nowMs, jumpTime, limitSec * IN_MILLISECONDS))
+        sLog.outString("TortoiseBots: frozen bot start bot=%s kind=%s sec=%.1f wants=[%s] %s", bot->GetName(),
+            MF::Name(m_moveFreeze.kind), m_moveFreeze.Ms(nowMs) / 1000.0f, action ? action->getName().c_str() : "-",
+            MoveFreezeFacts().c_str());
+}
+
+void PlayerbotAI::EndMoveFreeze(char const* how)
+{
+    namespace MF = ai::MoveFreeze;
+    if (m_moveFreeze.told)
+        sLog.outString("TortoiseBots: frozen bot end bot=%s kind=%s sec=%.1f reasons=%s how=[%s]", bot->GetName(),
+            MF::Names<MF::Kind>(m_moveFreeze.kinds).c_str(), m_moveFreeze.Ms(WorldTimer::getMSTime()) / 1000.0f,
+            MF::Names<MF::Block>(m_moveFreeze.blocks).c_str(), how);
+    m_moveFreeze = MF::Watch();
 }
 
 // Asked only of a bot that cannot move.
@@ -6989,15 +7019,15 @@ std::string PlayerbotAI::MoveFreezeFacts()
     time_t const now = time(0);
     auto const age = [&](time_t at) { return at ? std::to_string(static_cast<long long>(now - at)) + "s" : std::string("-"); };
     int32 const jumpLeftMs = jumpTime ? static_cast<int32>(jumpTime - WorldTimer::getMSTime()) : 0;
-    char part[400];
+    char part[480];
     snprintf(part, sizeof(part), "blocked=%s at=map %u (%.2f %.2f %.2f) unitstate=0x%x moveflags=0x%x motion=%u stopped=%d stand=%u "
-        "jump=%d/%dms fallafter=%d fall=%d frozenmark=%d transform=%u charmer=%s boat=%d", ai::MoveFreeze::Name(WhyNotMove()),
+        "jump=%d/%dms fallafter=%d fall=%d frozenmark=%d transform=%u charmer=%s boat=%d playernear=%d", ai::MoveFreeze::Name(WhyNotMove()),
         bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->GetUnitState(),
         static_cast<uint32>(bot->m_movementInfo.GetMovementFlags()),
         static_cast<uint32>(bot->GetMotionMaster()->GetCurrentMovementGeneratorType()), bot->IsStopped() ? 1 : 0,
         static_cast<uint32>(bot->GetStandState()), jumpTime ? 1 : 0, jumpLeftMs, fallAfterJump ? 1 : 0, bot->IsFalling() ? 1 : 0,
         sServerFacade.IsFrozen(bot) ? 1 : 0, bot->GetTransForm(), std::to_string(bot->GetCharmerGuid().GetRawValue()).c_str(),
-        bot->GetTransport() ? 1 : 0);
+        bot->GetTransport() ? 1 : 0, HasPlayerNearby() ? 1 : 0);
     std::string out = part;
     out += std::string(" lastair=") + (m_lastAirHow ? m_lastAirHow : "-") + "/" + age(m_lastAirAt);
     out += std::string(" travelmove=") + outcomes[m_lastTravelOutcome] + "/" + age(m_lastTravelOutcomeAt);
