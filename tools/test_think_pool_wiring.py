@@ -48,7 +48,11 @@ class ThinkPoolWiringTest(unittest.TestCase):
 
     def test_every_travel_search_goes_through_the_launcher(self):
         code = strip_comments(CHOOSE)
-        self.assertEqual(len(re.findall(r"std::async\(", code)), 1)  # the launcher's own fallback
+        # The launcher's own two fallbacks: a fresh thread holds the navmesh gate, a deferred search runs in the tick without it.
+        launcher = code[code.index("FutureDestinations LaunchTravelSearch("):code.index("bool IsGuildBankerDestination(")]
+        self.assertEqual(len(re.findall(r"std::async\(", code)), 2)
+        self.assertIn("std::async(std::launch::async, offTick)", launcher)
+        self.assertIn("std::async(std::launch::deferred, std::move(job))", launcher)
         self.assertEqual(len(re.findall(r"= LaunchTravelSearch\(", code)), 16)
 
     def test_broken_promise_is_an_empty_list(self):
