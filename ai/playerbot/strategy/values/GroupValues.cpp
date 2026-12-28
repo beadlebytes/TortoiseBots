@@ -4,6 +4,10 @@
 #include "GroupValues.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/TravelMgr.h"
+#include "AttackerCountValues.h"
+#include "DpsTargetValue.h"
+#include "EnemyPlayerValue.h"
+#include "host/ModuleLog.h"
 
 using namespace ai;
 
@@ -119,6 +123,44 @@ bool GroupBoolORValue::Calculate()
     return false;
 };
 
+namespace
+{
+    // A kept yes, without working anything out: its age in whole seconds up to an hour, -1 = no or nothing kept.
+    template <class T>
+    int32 KeptYesAge(AiObjectContext* context, char const* name)
+    {
+        auto* const value = dynamic_cast<CalculatedValue<T>*>(context->GetValue<T>(name));
+        if (!value || !value->HasCachedValue() || !value->LazyGet())
+            return -1;
+        uint32 low = 0, high = HOUR;
+        while (low < high)
+        {
+            uint32 const mid = low + (high - low + 1) / 2;
+            if (value->Expired(mid))
+                low = mid;
+            else
+                high = mid - 1;
+        }
+        return (int32)low;
+    }
+}
+
+void GroupReadyValue::CountOldFightAnswer(bool held)
+{
+    namespace OF = ai::OldFightAnswer;
+    if (!oldFight.Check(OF::Counters(), held, WorldTimer::getMSTime()))
+        return;
+    int32 const attackers = KeptYesAge<bool>(context, "has attackers");
+    int32 const enemies = KeptYesAge<bool>(context, "has enemy player targets");
+    int32 const target = KeptYesAge<Unit*>(context, "dps target");
+    // Values of their own, so the kept answers stay as they are.
+    bool const yes = HasAttackersValue(ai).Get() || HasEnemyPlayersValue(ai).Get() || DpsTargetValue(ai).Get();
+    int32 const age = std::max(attackers, std::max(enemies, target));
+    if (oldFight.Asked(OF::Counters(), yes, age > 0 ? (uint32)age : 0))
+        TB_LOG_BASIC("TortoiseBots: old fight answer bot=%s health=%u%% held=%us attackers=%ds enemies=%ds target=%ds fresh=no",
+            bot->GetName(), (uint32)bot->GetHealthPercent(), oldFight.HeldMs() / 1000, attackers, enemies, target);
+}
+
 bool GroupReadyValue::Calculate()
 {
     bool inDungeon = !WorldPosition(bot).isOverworld();
@@ -157,7 +199,12 @@ bool GroupReadyValue::Calculate()
         // old attacker-gated wait.
         bool const holdForRegen = bot->GetGroup() ||
             AI_VALUE_LAZY(bool, "has attackers") || AI_VALUE_LAZY(bool, "has enemy player targets") || AI_VALUE_LAZY(Unit*, "dps target");
-        if (holdForRegen && member->GetHealthPercent() < sPlayerbotAIConfig.almostFullHealth && !member->IsInCombat())
+        bool const heldForRegen = holdForRegen && member->GetHealthPercent() < sPlayerbotAIConfig.almostFullHealth && !member->IsInCombat();
+        // Low mana holds a bot without a group whatever the answers say (below), so that is not counted.
+        if (!inDungeon && member == bot && !bot->GetGroup())
+            CountOldFightAnswer(heldForRegen && (!bot->GetPower(POWER_MANA) ||
+                bot->GetPower(POWER_MANA) * 100.0f / bot->GetMaxPower(POWER_MANA) >= sPlayerbotAIConfig.mediumMana));
+        if (heldForRegen)
             return false;
 
         if (!member->GetPower(POWER_MANA))

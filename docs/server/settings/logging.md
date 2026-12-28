@@ -631,6 +631,17 @@ Flights lost for other reasons, for example a new trip before the bot reached th
 
 `TortoiseBots: flight plan dropped bot=<name> nodes=<from>><to> then=map <id> (<x> <y> <z>) now=map <id> (<x> <y> <z>) yards=<n> by=<who> reason=<text>` is written for each dropped flight. `then` is the goal it was made for, `now` the bot's goal, `yards` the distance between them, -1 on another map. `reason` is what the bot was sent for (`-` = nothing on record). `then=map -1` means that no goal was stored.
 
+### Old fight answer lines (no setting)
+
+`TortoiseBots: old fight answers (<s> s): held <n>, over 10 s <n>, fresh no <n>, no twice <n>, longest <n> s, oldest wrong answer <n> s` is written every five minutes, also when all are 0. It counts bots without a group, outside dungeons, that are below `AiPlayerbot.AlmostFullHealth` and do not travel on because one of three kept answers says yes: attackers, an enemy player near, a target. Every 10 s of such a wait the three are worked out afresh, only for this count.
+- `held`: waits that began.
+- `over 10 s`: waits that passed 10 seconds. It is counted when it happens, so one can appear in a later line than its wait.
+- `fresh no`: waits in which a fresh answer was no at least once: from then on only the old answer held the bot.
+- `no twice`: waits with two fresh noes in a row, so the bot was held for about 10 s or more by an answer that is no longer true.
+- `longest`: the longest wait so far. `oldest wrong answer`: how old the kept answer was at a fresh no, an hour at most.
+
+`TortoiseBots: old fight answer bot=<name> health=<n>% held=<n>s attackers=<n>s enemies=<n>s target=<n>s fresh=no` is written at the first fresh no of a wait. The last three are the ages of the kept answers that say yes, `-1s` = that one is no or was never asked.
+
 ### Travel route lines (no setting)
 
 `TortoiseBots: travel routes (<s> s, TravelTriggerCheck <n>): plans <n>, over a stub link <n>, bots <n>, top <from>-<to> x<n> ..., over a trigger on the bot's map it may not use <n>, refused by the check <n>` is written every five minutes, also when all are 0. It counts the route plans of travel moves; a kept route, a plan that is still running and one that ran out of time are not plans.

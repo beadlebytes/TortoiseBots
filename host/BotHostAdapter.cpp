@@ -27,6 +27,7 @@
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "../ai/playerbot/policy/travel/EliteStepAwayPolicy.h"
 #include "../ai/playerbot/policy/travel/FlightPlanGoalPolicy.h"
+#include "../ai/playerbot/policy/travel/OldFightAnswerPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
@@ -538,7 +539,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
-    // The "jump searches", "elite step away", "travel stands", "travel routes" and "flight plans" lines every five minutes, whatever their
+    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans" and "old fight answers" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
@@ -564,6 +565,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace FP = ai::FlightPlanGoal;
                 std::string const planLine = FP::TakeLine(FP::Counters(), sinceMs / 1000, FP::GoalYd().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", planLine.c_str());
+                namespace OF = ai::OldFightAnswer;
+                std::string const fightLine = OF::TakeLine(OF::Counters(), sinceMs / 1000);
+                TB_LOG_BASIC("TortoiseBots: %s", fightLine.c_str());
             }
             s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }

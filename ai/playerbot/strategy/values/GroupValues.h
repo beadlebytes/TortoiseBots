@@ -1,5 +1,6 @@
 #pragma once
 #include "playerbot/PlayerbotAI.h"
+#include "playerbot/policy/travel/OldFightAnswerPolicy.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
 
@@ -52,5 +53,10 @@ namespace ai
     public:
         GroupReadyValue(PlayerbotAI* ai) : BoolCalculatedValue(ai, "group ready", 2), Qualified() {}
         virtual bool Calculate() override;
+
+    private:
+        // Counts only (OldFightAnswerPolicy.h): held = the kept fight answers alone hold this bot back.
+        void CountOldFightAnswer(bool held);
+        OldFightAnswer::Watch oldFight;
     };
 }
