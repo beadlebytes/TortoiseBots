@@ -28,7 +28,8 @@
 // seconds or ten yards, whichever comes first, and one at each landing, hop and result.
 // Finer near the start and the goal with AiPlayerbot.TravelWalkTestNearTrailMs (off by default),
 // AiPlayerbot.TravelWalkTestArriveYd sets how near the goal counts as there, and
-// AiPlayerbot.TravelWalkTestWake (off by default) wakes a bot at rest as soon as it has landed.
+// AiPlayerbot.TravelWalkTestWake (off by default) wakes a bot at rest as soon as it has landed, and
+// AiPlayerbot.TravelWalkTestCleanStart (off by default) drops the flight plan of its old trip and fills it up.
 //
 // Log only: nothing is written to the world database. Bots are moved, so their saved positions
 // (characters database) change while a test runs and are restored after it.
@@ -58,6 +59,7 @@
 #include "Log.h"
 #include "Map.h"
 #include "ObjectAccessor.h"
+#include "ObjectMgr.h"
 #include "Player.h"
 #include "Spell.h"
 #include "Timer.h"
@@ -133,6 +135,7 @@ namespace
         bool farTeleport = false;                    // the teleport to A changes map
         uint32 landingRetries = 0;                   // teleports to A sent again after another one overrode it
         bool castLogged = false;
+        uint8 againLines = 0;  // the "start state" lines written for a goal handed back during this leg
         uint8 noStepLines = 0; // the "no first step" lines written for this leg (after 3 s and after 15 s)
         std::vector<std::pair<float, float>> stuckAt; // where this leg's hops left from
         uint32 id = 0;                               // number of the test in this run, for the trail file
@@ -170,7 +173,9 @@ namespace
             static_cast<float>(std::atof(read("TravelWalkTestNearTrailYd", "AiPlayerbot.TravelWalkTestNearTrailYd", "15").c_str())),
             static_cast<float>(std::atof(read("TravelWalkTestArriveYd", "AiPlayerbot.TravelWalkTestArriveYd", "12").c_str())));
         Trace().wake = std::atoi(read("TravelWalkTestWake", "AiPlayerbot.TravelWalkTestWake", "0").c_str()) != 0;
-        sLog.outString("TRAVELWALKTEST run settings: arrival within %.1f yd; wake at the start %s; %s", Trace().arriveYd, Trace().wake ? "on" : "off",
+        Trace().cleanStart = std::atoi(read("TravelWalkTestCleanStart", "AiPlayerbot.TravelWalkTestCleanStart", "0").c_str()) != 0;
+        sLog.outString("TRAVELWALKTEST run settings: arrival within %.1f yd; wake at the start %s; clean start %s; %s", Trace().arriveYd,
+            Trace().wake ? "on" : "off", Trace().cleanStart ? "on" : "off",
             Trace().nearMs ? ("a trail line every " + std::to_string(Trace().nearMs) + " ms within " +
                 std::to_string(static_cast<int>(Trace().nearYd)) + " yd of start and goal").c_str() : "no finer trail");
     }
@@ -505,11 +510,73 @@ namespace
             ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get().clear();
     }
 
-    void GiveTarget(PlayerbotAI* ai, Pair const& pair)
+    // An answer the bot's AI holds, and its age: "yes/12s", "-" when it holds none. Never works one out, which would change
+    // what the walk then acts on. A target that has never been looked for reads "no" with the time since the bot's AI began.
+    template <class T>
+    std::string HeldAnswer(ai::AiObjectContext* context, char const* name)
     {
+        if (!context->HasValue(name))
+            return "-";
+        auto* const value = dynamic_cast<ai::CalculatedValue<T>*>(context->GetValue<T>(name));
+        if (!value || !value->HasCachedValue())
+            return "-";
+        uint32 const age = WalkTestTrail::AgeSec([value](uint32 sec) { return value->Expired(sec); });
+        return std::string(value->LazyGet() ? "yes/" : "no/") + std::to_string(age) + "s";
+    }
+
+    // What the bot's own life left behind and a walk still acts on: the flight plan of its old trip (the travel action walks to
+    // that flight master first), and what "group ready" reads: health, mana and the three fight answers, however old.
+    std::string Leftovers(PlayerbotAI* ai, ::Player* bot)
+    {
+        ai::AiObjectContext* const context = ai->GetAiObjectContext();
+        int32 const from = context->GetValue<int32>("manual int", "flight from node")->Get();
+        int32 const to = context->GetValue<int32>("manual int", "flight to node")->Get();
+        std::ostringstream out;
+        out << "flight=" << from << ">" << to;
+        if (TaxiNodesEntry const* const node = from > 0 ? sObjectMgr.GetTaxiNodeEntry(from) : nullptr)
+            out << " master=map " << node->map_id << " (" << static_cast<int>(node->x) << " " << static_cast<int>(node->y) << " "
+                << static_cast<int>(node->z) << ") known=" << (bot->GetTaxi().IsTaximaskNodeKnown(from) ? "yes" : "no");
+        else
+            out << " master=- known=-";
+        uint32 const maxMana = bot->GetMaxPower(POWER_MANA);
+        out << " health=" << static_cast<uint32>(bot->GetHealthPercent()) << "% mana="
+            << (maxMana ? static_cast<int>(bot->GetPower(POWER_MANA) * 100 / maxMana) : -1)
+            << "% attackers=" << HeldAnswer<bool>(context, "has attackers")
+            << " enemies=" << HeldAnswer<bool>(context, "has enemy player targets")
+            << " dpstarget=" << HeldAnswer<Unit*>(context, "dps target");
+        return out.str();
+    }
+
+    // Logs what is left over (always, before anything is cleared) and, with AiPlayerbot.TravelWalkTestCleanStart, takes it away.
+    // The fight answers are not reset: that only has them worked out once more and kept again. With health and mana full
+    // "group ready" does not ask them. The bot keeps the health and mana it was given.
+    void CleanStart(Test& test, PlayerbotAI* ai, ::Player* bot, char const* why, bool again)
+    {
+        if (!again || test.againLines < 3)
+        {
+            test.againLines += again ? 1 : 0;
+            sLog.outString("TRAVELWALKTEST start state zone=[%s] label=[%s] test=%u why=%s clean=%s %s bot=%s", test.pair.zone.c_str(),
+                test.pair.label.c_str(), test.id, why, Trace().cleanStart ? "yes" : "no", Leftovers(ai, bot).c_str(), test.botName.c_str());
+        }
+        if (!Trace().cleanStart)
+            return;
+        ai::AiObjectContext* const context = ai->GetAiObjectContext();
+        context->GetValue<int32>("manual int", "flight from node")->Set(0);
+        context->GetValue<int32>("manual int", "flight to node")->Set(0);
+        bot->SetHealth(bot->GetMaxHealth());
+        if (uint32 const maxMana = bot->GetMaxPower(POWER_MANA))
+            bot->SetPower(POWER_MANA, maxMana);
+    }
+
+    // why: "start" after the teleport to A, "chain" for a leg walked on from the last one, "again" for a goal handed back.
+    void GiveTarget(Test& test, PlayerbotAI* ai, char const* why, bool again = false)
+    {
+        Pair const& pair = test.pair;
         ai::TravelTarget* target = TravelTargetOf(ai);
         if (!target)
             return;
+        if (::Player* const bot = ai->GetBot())
+            CleanStart(test, ai, bot, why, again);
         if (::Player* const bot = ai->GetBot())
             if (Overrides::Service::Instance().Register(bot->GetGUIDLow(), bot->GetName(), Overrides::Owner::WalkTest,
                 "walk-test", WorldTimer::getMSTime(), 0, false, true))
@@ -827,6 +894,7 @@ namespace
         test.hopLanding = false;
         test.castLogged = false;
         test.noStepLines = 0;
+        test.againLines = 0;
         test.aimSeen = false;
         test.farTeleport = bot->GetMapId() != test.pair.mapId;
         test.landingRetries = 0;
@@ -844,7 +912,7 @@ namespace
         }
         if (arrived && bot->GetMapId() == test.pair.mapId && bot->GetDistance2d(test.pair.ax, test.pair.ay) < 40.0f)
         {
-            GiveTarget(ai, test.pair);
+            GiveTarget(test, ai, "chain");
             test.stage = Stage::Walking;
             test.lastX = test.markX = test.startX = bot->GetPositionX();
             test.lastY = test.markY = test.startY = bot->GetPositionY();
@@ -1139,7 +1207,7 @@ namespace
             // from there needed a hop to start (rerun 2026-12-16, 48 of them). Settle the bot onto walkable
             // ground within 4 yd, the floor at or below it first, then any. Logged past 1 yd.
             SettleOntoMesh(test, bot);
-            GiveTarget(ai, test.pair);
+            GiveTarget(test, ai, "start");
             WakeForWalk(ai);
             test.stage = Stage::Walking;
             test.stageSinceMs = test.markMs = now;
@@ -1270,22 +1338,22 @@ namespace
             ++test.noStepLines;
             ai::TravelTarget* const aim = TravelTargetOf(ai);
             Action const* const did = ai->GetLastExecutedAction(BotState::BOT_STATE_NON_COMBAT);
-            uint32 const maxMana = bot->GetMaxPower(POWER_MANA);
-            sLog.outString("TRAVELWALKTEST no first step zone=[%s] label=[%s] after=%.1fs unserved=%u late=%u aiwait=%u minimal=%s once=%s target=%d state=%d eats=%s drinks=%s casts=%s health=%u%% mana=%d%% last=[%s] bot=%s",
+            std::string const left = Leftovers(ai, bot); // before "group ready" is asked, which may work the answers out
+            bool const groupReady = ai->GetAiObjectContext()->GetValue<bool>("group ready")->Get();
+            sLog.outString("TRAVELWALKTEST no first step zone=[%s] label=[%s] after=%.1fs unserved=%u late=%u aiwait=%u minimal=%s once=%s target=%d state=%d eats=%s drinks=%s casts=%s last=[%s] groupready=%s (asked now) %s bot=%s",
                 test.pair.zone.c_str(), test.pair.label.c_str(), (now - test.startedMs) / 1000.0f,
                 test.unservedMs, BotManager::Instance().PoolTurnLateMs(test.bot, now), ai->GetAIInternalUpdateDelay(),
                 ai->LastTurnWasMinimal() ? "yes" : "no", ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT) ? "yes" : "no",
                 aim ? static_cast<int>(aim->GetStatus()) : -1, static_cast<int>(ai->GetState()),
                 ai->HasSeatedMeal(false) ? "yes" : "no", ai->HasSeatedMeal(true) ? "yes" : "no",
-                bot->IsNonMeleeSpellCasted(true) ? "yes" : "no", static_cast<uint32>(bot->GetHealthPercent()),
-                maxMana ? static_cast<int>(bot->GetPower(POWER_MANA) * 100 / maxMana) : -1,
-                did ? const_cast<Action*>(did)->getName().c_str() : "-", test.botName.c_str());
+                bot->IsNonMeleeSpellCasted(true) ? "yes" : "no",
+                did ? const_cast<Action*>(did)->getName().c_str() : "-", groupReady ? "yes" : "no", left.c_str(), test.botName.c_str());
         }
 
         // The travel action drops a target it has given up on; the walk test hands it back.
         ai::TravelTarget* target = TravelTargetOf(ai);
         if (target && (!target->IsActive() || !target->IsForced()))
-            GiveTarget(ai, test.pair);
+            GiveTarget(test, ai, "again", true);
 
         float const leftNow = bot->GetDistance2d(test.pair.bx, test.pair.by);
         if (!test.bestMs || leftNow < test.bestLeft - kProgressYards)

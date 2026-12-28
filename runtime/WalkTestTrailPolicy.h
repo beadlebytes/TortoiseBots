@@ -2,7 +2,7 @@
 
 // The walk test's finer trail and settable arrival distance (2026-12-27, doorway test: a farmhouse room is about
 // 11 yd deep and a walk counted as arrived 12 yd before its goal, with a trail line every 2 s at most).
-// AiPlayerbot.TravelWalkTestNearTrailMs / NearTrailYd / ArriveYd / Wake, read at each ".bot walktest start".
+// AiPlayerbot.TravelWalkTestNearTrailMs / NearTrailYd / ArriveYd / Wake / CleanStart, read at each ".bot walktest start".
 //
 // Pure: no core includes. Test: tools/test_walktest_trail_policy.cpp.
 
@@ -22,6 +22,7 @@ struct Settings
     float nearYd = 15.0f;
     float arriveYd = kDefaultArriveYd;
     bool wake = false;      // a bot that has landed at its start takes its next turn at once
+    bool cleanStart = false; // each walk begins without the old trip's flight plan, at full health and mana
 };
 
 // Values out of range are pulled to the nearest sensible one. A trail step under 50 ms is finer than the server's own
@@ -75,6 +76,24 @@ inline float StartHeight(Settings const& s, float listedZ, GroundFrom groundFrom
         }
     float const ground = groundFrom(listedZ + 5.0f);
     return ground > listedZ - 15.0f && ground < listedZ + 5.5f ? ground + 0.5f : listedZ;
+}
+
+// The age in whole seconds of an answer that can only be asked "are you at least n seconds old?"; kMaxAgeSec or more reads
+// kMaxAgeSec.
+constexpr uint32_t kMaxAgeSec = 86400;
+template <class AtLeast>
+inline uint32_t AgeSec(AtLeast atLeast)
+{
+    uint32_t low = 0, high = kMaxAgeSec;
+    while (low < high)
+    {
+        uint32_t const mid = low + (high - low + 1) / 2;
+        if (atLeast(mid))
+            low = mid;
+        else
+            high = mid - 1;
+    }
+    return low;
 }
 
 // The spot a walk aimed at is logged only when a setting differs from the default: the old log stays as it was.

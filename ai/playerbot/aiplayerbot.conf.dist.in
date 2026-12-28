@@ -4454,10 +4454,14 @@ AiPlayerbot.TargetWorldTickMs = 100
 # bot's centre, and the height may differ by no more than that distance (10 yd at most); a bot is also put down on a floor
 # at most 1 yd over the listed start where there is one, not on the floor above the room.
 # Wake: 1 = a bot that has landed at its start sets off at once; 0 = as before, one at rest may first wait out its 10 s sleep.
+# CleanStart: 1 = each walk begins without the flight plan of the bot's old trip (it would walk to that flight master first)
+# and at full health and mana (a hurt bot with an old "in a fight" answer does not set off); it keeps that health and mana
+# afterwards. 0 = as before. The "start state" line shows what was left over, at 0 too.
 # AiPlayerbot.TravelWalkTestNearTrailMs = 0
 # AiPlayerbot.TravelWalkTestNearTrailYd = 15
 # AiPlayerbot.TravelWalkTestArriveYd = 12
 # AiPlayerbot.TravelWalkTestWake = 0
+# AiPlayerbot.TravelWalkTestCleanStart = 0
 
 # H6, the dungeon safe drop (read once at the first use). Yards, 0 = off (the ledge step-down keeps its 2-8 yd island
 # drop). N (up to 40): in dungeons only, a bot drops off a ledge or deck up to N yd towards its leader or target, the way
