@@ -31,6 +31,14 @@ def body(text, start, end):
     return text[i:text.index(end, i + len(start))]
 
 
+def dispatch_body():
+    """DispatchMovement with the floor step it calls (PutPathOnFloor, shared with LaunchLandWalk) written out in its place."""
+    f = body(MOVES, "bool MovementAction::DispatchMovement(", "\n}\n")
+    call = "if (!PutPathOnFloor(bot, dispatchMove, pointPath, true, floorPoints))\n        return false;\n"
+    assert f.count(call) == 1
+    return f.replace(call, body(MOVES, "static bool PutPathOnFloor(", "\n}\n"))
+
+
 def at(text, needle):
     i = text.find(needle)
     if i < 0:
@@ -97,7 +105,7 @@ class MagmaGuardWiringTest(unittest.TestCase):
         self.assertRegex(f[blocked:walk], r"isInMagma\(\s*bot->GetMap\(\)->GetTerrain\(\)\)\)\)\s*return;")
 
     def test_dispatch_keeps_the_confirmed_floor_only(self):
-        f = body(MOVES, "bool MovementAction::DispatchMovement(", "\n}\n")
+        f = dispatch_body()
         clampedAt = at(f, "float const clampedZ = p.z;")
         drop = at(f, "ai::KeepStairNavmeshZ(magmaFloorLowered,")
         keep = at(f, "ai::KeepNavmeshZOverMagma(dispatchMagmaGuard, magmaFloorLowered,")
@@ -343,7 +351,7 @@ class MagmaGuardWiringTest(unittest.TestCase):
         # movement that had already launched and the generator kept the
         # unvalidated endpoint. No generator exists until every waypoint has
         # passed the guard, and the one created takes the checked end z.
-        f = body(MOVES, "bool MovementAction::DispatchMovement(", "\n}\n")
+        f = dispatch_body()
         sink = at(f, "bool const magmaMoveSinks = magmaFloorClampedMagma && !stairRestore && !magmaFloorGuardFire;")
         plan = at(f, "ai::MagmaMoveZPlan const plan = ai::PlanMagmaMoveZ(true, move.moveInMagma,")
         keep = at(f[plan:], "p.z = navmeshZ;") + plan
@@ -375,7 +383,7 @@ class MagmaGuardWiringTest(unittest.TestCase):
         # waypoint guard, so a clipped route whose point clamps into lava
         # still moved. One shared verdict now runs on the ACTUAL dispatch
         # point before every move in DispatchMovement.
-        f = body(MOVES, "bool MovementAction::DispatchMovement(", "\n}\n")
+        f = dispatch_body()
         verdict = at(f, "if (!DispatchPointMagmaChecked(bot, dispatchMove, checkedX, checkedY, checkedZ, "
                         "\"dispatch point\"))")
         plain = at(f, "mm.MovePoint(movePosition.GetMapId(),")

@@ -45,6 +45,7 @@ namespace ai
         // route is a reuse, a call that plans the route again is a rebuild. BotManager
         // reads and resets both when it writes the BOTPERF line.
         static bool LaunchLandWalk(Player* bot, const WorldPosition& endPos, bool walk = false, uint32* pathTypeOut = nullptr);
+        static void NoteFloorAtRest(Player* bot, LastMovement& lastMove); // counts a stop once (LandWalkFloorPolicy.h)
         static std::atomic<uint32_t> routeReuseCount;
         static std::atomic<uint32_t> routeRebuildCount;
     protected:

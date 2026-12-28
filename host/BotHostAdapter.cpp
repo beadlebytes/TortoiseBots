@@ -28,6 +28,7 @@
 #include "../ai/playerbot/policy/travel/EliteStepAwayPolicy.h"
 #include "../ai/playerbot/policy/travel/FlightPlanGoalPolicy.h"
 #include "../ai/playerbot/policy/travel/OldFightAnswerPolicy.h"
+#include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
@@ -222,6 +223,9 @@ static void ReloadTurnCapKeys()
     if (flightGoalYd != ai::FlightPlanGoal::GoalYd().exchange(flightGoalYd))
         TB_LOG_BASIC("TortoiseBots: a flight plan counts within this many yards of its own goal (AiPlayerbot.FlightPlanGoalYd): %u yd%s",
             flightGoalYd, flightGoalYd ? "" : " (always)");
+    uint32 const landFloor = ReadLiveConfUint("LandWalkFloor", "AiPlayerbot.LandWalkFloor") ? 1 : 0;
+    if (landFloor != ai::LandWalkFloor::On().exchange(landFloor))
+        TB_LOG_BASIC("TortoiseBots: short walks go on the floor, not half a yard above it (AiPlayerbot.LandWalkFloor): %u", landFloor);
     uint32 const triggerCheck = ReadLiveConfUint("TravelTriggerCheck", "AiPlayerbot.TravelTriggerCheck") ? 1 : 0;
     if (triggerCheck != ai::TravelTrigger::Check().exchange(triggerCheck))
         TB_LOG_BASIC("TortoiseBots: ask every teleport trigger's condition with the bot's own map (AiPlayerbot.TravelTriggerCheck): %u", triggerCheck);
@@ -539,7 +543,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
-    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans" and "old fight answers" lines every five minutes, whatever their
+    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers" and "walks on the floor" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
@@ -568,6 +572,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace OF = ai::OldFightAnswer;
                 std::string const fightLine = OF::TakeLine(OF::Counters(), sinceMs / 1000);
                 TB_LOG_BASIC("TortoiseBots: %s", fightLine.c_str());
+                namespace LF = ai::LandWalkFloor;
+                std::string const floorLine = LF::TakeLine(LF::Counters(), sinceMs / 1000, LF::On().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", floorLine.c_str());
             }
             s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }

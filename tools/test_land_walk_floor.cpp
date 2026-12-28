@@ -1,0 +1,70 @@
+// AiPlayerbot.LandWalkFloor: which walk a stop came from, the counts and the five-minute line.
+//   cl /EHsc /std:c++17 /I. tools\test_land_walk_floor.cpp
+#include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
+
+#include <cstdio>
+
+static int fails = 0, checks = 0;
+#define CHECK(c) do { ++checks; if (!(c)) { ++fails; std::printf("FAIL line %d: %s\n", __LINE__, #c); } } while (0)
+
+using namespace ai::LandWalkFloor;
+
+int main()
+{
+    CHECK(On().load() == 0); // off until the setting is read
+
+    // One look per path, and only once it has ended.
+    Mark m;
+    CHECK(!m.NewStop(0, true)); // never moved
+    CHECK(!m.NewStop(7, false));
+    CHECK(m.NewStop(7, true));
+    CHECK(!m.NewStop(7, true));
+    CHECK(m.NewStop(8, true));
+
+    // Which walk it came from.
+    CHECK(m.From(8, 0.0f, 0.0f) == kStopOther); // no walk of the module yet
+    m.Walk(kLand, 10, 11, 100.0f, 50.0f);
+    CHECK(m.From(11, 100.0f, 50.0f) == kStopLand);
+    CHECK(m.From(12, 100.5f, 50.5f) == kStopLandAgain);
+    CHECK(m.From(12, 101.1f, 50.0f) == kStopOther);
+    m.Walk(kMain, 12, 13, -20.0f, 5.0f);
+    CHECK(m.From(13, 0.0f, 0.0f) == kStopMain); // its own path, wherever it ends
+    CHECK(m.From(14, -20.0f, 5.9f) == kStopMainAgain);
+    // The core refused the walk's own path: the bot is on the point movement's path.
+    m.Walk(kLand, 20, 20, 1.0f, 1.0f);
+    CHECK(m.From(20, 1.0f, 1.0f) == kStopLandAgain);
+
+    // One line a minute per bot, also when the clock is at 0 or goes round.
+    Mark l;
+    CHECK(l.LineDue(0));
+    CHECK(!l.LineDue(59999));
+    CHECK(l.LineDue(60001));
+    l.lineMs = 0xFFFFFF00u;
+    CHECK(!l.LineDue(100));
+    CHECK(l.LineDue(60000));
+
+    // Heights: the core's half yard is high, a floor over 4 yd down is no floor.
+    Stats s;
+    CHECK(!CountStop(s, kStopMain, 0.0f));
+    CHECK(!CountStop(s, kStopMain, -0.5f)); // below the floor is not high
+    CHECK(!CountStop(s, kStopMain, 0.39f));
+    CHECK(CountStop(s, kStopLand, 0.5f));
+    CHECK(CountStop(s, kStopLandAgain, 0.41f));
+    CHECK(CountStop(s, kStopOther, 4.0f));
+    CHECK(!CountStop(s, kStopOther, 4.1f));
+    CHECK(!CountStop(s, kStops, 1.0f));
+
+    Points p;
+    p.all = 9; p.lowered = 7; p.tooBig = 1; p.overMagma = 1;
+    CountPath(s, p);
+    CountPath(s, p);
+    Add(s.walks, 3);
+    Add(s.asBefore);
+    CHECK(TakeLine(s, 300, 1) == "walks on the floor (300 s, LandWalkFloor 1): short walks 3, points 18, lowered 14, too far down 2, "
+        "over magma 2, as before 1; high of stops: main 0 of 3, main again 0 of 0, short 1 of 1, short again 1 of 1, other 1 of 1, no floor 1");
+    CHECK(TakeLine(s, 301, 0) == "walks on the floor (301 s, LandWalkFloor 0): short walks 0, points 0, lowered 0, too far down 0, "
+        "over magma 0, as before 0; high of stops: main 0 of 0, main again 0 of 0, short 0 of 0, short again 0 of 0, other 0 of 0, no floor 0");
+
+    std::printf("%d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}

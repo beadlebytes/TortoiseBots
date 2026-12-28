@@ -4142,6 +4142,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
     // Sample actual separation before another flee/spread can replace its
     // pending observation. A new heading is never bad merely for being used.
     LastMovement& movement = aiObjectContext->GetValue<LastMovement&>("last movement")->Get();
+    MovementAction::NoteFloorAtRest(bot, movement); // before this turn can start the next walk
     if (movement.fleeFailures.IsPending() || movement.spreadFailures.IsPending())
     {
         bool const canObserve = sServerFacade.IsInCombat(bot) && CanMove();

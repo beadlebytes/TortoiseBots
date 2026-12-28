@@ -80,6 +80,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.StuckTravelTeleport`](#aiplayerbotstucktravelteleport) | `1` | Teleports long-stuck masterless bots directly to their travel destinations. |
 | [`AiPlayerbot.TravelStandCountSec`](#aiplayerbottravelstandcountsec) | `0` | Seconds of standing still on a trip that count as one failed move; six give the target up. |
 | [`AiPlayerbot.FlightPlanGoalYd`](#aiplayerbotflightplangoalyd) | `0` | How near its goal must be to the one its flight was picked for, in yards, for the flight to count. |
+| [`AiPlayerbot.LandWalkFloor`](#aiplayerbotlandwalkfloor) | `0` | Short walks go on the floor instead of half a yard above it. |
 | [`AiPlayerbot.TravelTriggerCheck`](#aiplayerbottraveltriggercheck) | `0` | Bots leave teleport triggers alone whose condition they do not meet, also the round ones. |
 | [`AiPlayerbot.UnstuckHearthMinDistance`](#aiplayerbotunstuckhearthmindistance) | `300` | Minimum distance from bind point before an unstuck bot casts hearthstone. |
 | [`AiPlayerbot.BotQuestLogUpkeep`](#aiplayerbotbotquestlogupkeep) | `1` | Enables autonomous quest log pruning, turn-in prioritization, and cleanup. |
@@ -992,6 +993,12 @@ How near a bot's goal must be to the goal its flight was picked for, in yards, f
 **Default:** `0` · **Values:** `0` off (it counts for any goal), yards, try `500` · **Restart:** not needed (`.reload config`)
 
 A bot picks its flight once, together with its trip. When it is then sent somewhere else, with `go` or for a world buff, it still walks to that flight master first. Above `0` it forgets the flight when its goal is on another map or farther than this from the old one, and walks to the new goal. See the flight plan lines in [Logging](logging.md).
+
+### `AiPlayerbot.LandWalkFloor`
+Whether the short checked walks go on the floor instead of half a yard above it.
+**Default:** `0` (as before) · **Values:** `0` or `1` · **Restart:** not needed, `.reload config`
+
+The core draws every path half a yard above the walking map. The bots' main walk sets its path on the floor, but the short walks, for example to a vendor or a door, did not, so some bots came to rest in the air. `1` treats them the same way, with the same rules for stairs and for floors over magma. Where those rules would refuse the walk, it goes as it does at `0`. When a bot's speed changes on its way, the core draws the rest of the path anew, half a yard up again: this setting does not change that. See the floor lines in [Logging](logging.md).
 
 ### `AiPlayerbot.TravelTriggerCheck`
 Whether bots leave a teleport trigger alone when they do not meet its condition, also a round one.

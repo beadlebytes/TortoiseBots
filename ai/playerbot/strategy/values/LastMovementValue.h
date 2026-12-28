@@ -8,6 +8,7 @@
 #include "playerbot/TravelRouteCachePolicy.h"
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
+#include "playerbot/policy/travel/LandWalkFloorPolicy.h"
 #include "../../../../runtime/StayArrivalPolicy.h"
 
 #include <future>
@@ -169,6 +170,7 @@ namespace ai
             teleportGenSeen = other.teleportGenSeen;
             lastHopTo = other.lastHopTo;
             lastHopSet = other.lastHopSet;
+            floorMark = other.floorMark;
             moveEvent = Event();
         }
 
@@ -304,6 +306,8 @@ namespace ai
         uint64_t teleportGenSeen = 0;
         WorldPosition lastHopTo;
         bool lastHopSet = false;
+        // The last walk and the last stop looked at (LandWalkFloorPolicy.h); clear() leaves it alone, it runs on arrival.
+        LandWalkFloor::Mark floorMark;
         // AiPlayerbot.AsyncMovePlan: the plan on the think pool, if one is out. The copy and clear() leave it
         // alone; AsyncMovePlanStep drops it when the bot or the move no longer matches (ai::asyncplan::CheckInstall).
         std::shared_ptr<AsyncMovePlanSlot> asyncPlan;

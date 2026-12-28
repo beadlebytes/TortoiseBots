@@ -354,6 +354,12 @@ AiPlayerbot.StuckTravelTeleport = 1
 # `.reload config`. Lines: "flight plan dropped ..." each time, "flight plans ..." every five minutes.
 # AiPlayerbot.FlightPlanGoalYd = 0
 
+# The core draws every path half a yard above the walking map. The bots' main walk sets its path on the floor; the short
+# checked walks (to a vendor, a door, a spot nearby) did not, and bots came to rest in the air. 1 = those too, by the same
+# rules for stairs and magma. 0 = as before. Live on `.reload config`. Lines: "walks on the floor ..." every five minutes,
+# "stopped above the floor ..." for a bot, once a minute at most.
+# AiPlayerbot.LandWalkFloor = 0
+
 # Bots leave a teleport trigger alone when they do not meet its condition (an item, a quest), also a round one. Without
 # this the route planner never asks for the round ones, such as the transporter pads of Booty Bay and Gnomeregan (Goblin
 # Transponder), and a pool bot that the server refuses there teleports itself across. 1 = the planner asks for every

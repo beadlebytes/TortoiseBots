@@ -631,6 +631,19 @@ Flights lost for other reasons, for example a new trip before the bot reached th
 
 `TortoiseBots: flight plan dropped bot=<name> nodes=<from>><to> then=map <id> (<x> <y> <z>) now=map <id> (<x> <y> <z>) yards=<n> by=<who> reason=<text>` is written for each dropped flight. `then` is the goal it was made for, `now` the bot's goal, `yards` the distance between them, -1 on another map. `reason` is what the bot was sent for (`-` = nothing on record). `then=map -1` means that no goal was stored.
 
+### Floor lines
+
+`TortoiseBots: walks on the floor (<s> s, LandWalkFloor <n>): short walks <n>, points <n>, lowered <n>, too far down <n>, over magma <n>, as before <n>; high of stops: main <n> of <n>, main again <n> of <n>, short <n> of <n>, short again <n> of <n>, other <n> of <n>, no floor <n>` is written every five minutes, also when all are 0.
+- `short walks`: checked short walks that began, at either setting. The next five are 0 with `LandWalkFloor` 0.
+- `points`: path points looked at. `lowered`: points set lower. `too far down`: points left where they were because the floor below was more than 4 yards down, as on stairs. `over magma`: points kept on the floor over magma.
+- `as before`: walks that went as at `LandWalkFloor` 0 because a point would have sunk into magma.
+- `high of stops`: stops on land after which the bot stood .4 yards or more above the floor, and all stops, by the walk before them. `main` is the usual walk, `short` the short checked one. `again`: the bot came to the end of that walk on another path than the walk's own, for example one the core drew anew when the bot's speed changed. `other`: any other movement, and walks stopped on their way.
+- `no floor`: stops where the floor below was more than 4 yards down. They are in none of the other counts.
+
+The floor is the module's own lookup, the one that sets the paths. A stop is looked at in the bot's next turn; one that ends and begins again before that is missed.
+
+`TortoiseBots: stopped above the floor bot=<name> walk=<main|main again|short|short again|other> over=<yd> at=map <id> (<x> <y> <z>)` names such a bot, once a minute per bot at most.
+
 ### Old fight answer lines (no setting)
 
 `TortoiseBots: old fight answers (<s> s): held <n>, over 10 s <n>, fresh no <n>, no twice <n>, longest <n> s, oldest wrong answer <n> s` is written every five minutes, also when all are 0. It counts bots without a group, outside dungeons, that are below `AiPlayerbot.AlmostFullHealth` and do not travel on because one of three kept answers says yes: attackers, an enemy player near, a target. Every 10 s of such a wait the three are worked out afresh, only for this count.

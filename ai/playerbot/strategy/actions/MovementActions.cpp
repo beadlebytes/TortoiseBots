@@ -469,6 +469,167 @@ bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float dis
     return MoveTo(mapId, x + cos(angle) * distance, y + sin(angle) * distance, z);
 }
 
+// Puts the points of a path on the floor: the core sets each one half a yard above the walking map. The stairs and magma
+// rules are in here, for the main walk (DispatchMovement) and the short one (LaunchLandWalk, AiPlayerbot.LandWalkFloor).
+// False: a point would sink into magma. With `refuse` that is the whole move's answer, logged and remembered; without it
+// nothing is written and the caller goes by a path of its own (`pointPath` is then changed up to that point).
+static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<G3D::Vector3>& pointPath, bool refuse,
+    LandWalkFloor::Points& done)
+{
+    // Hoisted for the magma floor guard below: the loop runs per path
+    // point, the two liquid lookups only on a lowered point.
+    TerrainInfo const* dispatchTerrain = bot->GetMap()->GetTerrain();
+    bool const dispatchMagmaGuard = ai::MagmaGuardApplies(bot->GetMap()->IsDungeon());
+    bool botMagmaChecked = false;
+    bool botInMagma = false;
+
+    for (auto& p : pointPath)
+    {
+        if (bot->GetTransport())
+            bot->GetTransport()->CalculatePassengerPosition(p.x, p.y, p.z);
+        float const navmeshZ = p.z;
+        ++done.all;
+        bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
+        // ORIGINAL clamp, before either restore path below: the magma/slime
+        // classification must see what the core produced, not what the
+        // stair workaround already restored.
+        float const clampedZ = p.z;
+        bool const magmaFloorLowered = clampedZ < navmeshZ;
+        // Cheap first: the clamped point's liquid status is usually dry, so
+        // it gates the navmesh lookup and the vmap query behind it. Both
+        // WorldPosition overloads are null-terrain safe.
+        bool magmaFloorClampedWet = false;
+        bool magmaFloorClampedMagma = false;
+        bool magmaFloorNavmeshWet = false;
+        if (!bot->GetTransport() && magmaFloorLowered && dispatchMagmaGuard)
+        {
+            bool const clampedMagma =
+                WorldPosition(bot->GetMapId(), p.x, p.y, clampedZ).isInMagma(dispatchTerrain);
+            bool const clampedSlime = !clampedMagma &&
+                WorldPosition(bot->GetMapId(), p.x, p.y, clampedZ).isInSlime(dispatchTerrain);
+            if (clampedMagma || clampedSlime)
+            {
+                magmaFloorClampedWet = true;
+                magmaFloorClampedMagma = clampedMagma;
+                magmaFloorNavmeshWet =
+                    WorldPosition(bot->GetMapId(), p.x, p.y, navmeshZ).isInMagma(dispatchTerrain);
+            }
+        }
+        // Crypt stairs (issue #217): a 3D navmesh waypoint carries the true
+        // floor elevation. UpdateAllowedPositionZ re-derives the floor with a
+        // downward raycast; when that ray starts underneath an uphill step it
+        // misses the structure and the waypoint is clamped to the
+        // subterranean terrain fallback - the bot then walks through the
+        // floor. Keep the navmesh elevation on a big dry drop only: a big
+        // drop into magma/slime (an unconfirmed polygon over a hole or an
+        // open liquid pool) needs the confirmed-floor path below instead.
+        bool const stairRestore = ai::KeepStairNavmeshZ(magmaFloorLowered,
+            navmeshZ - clampedZ > kMaxWaypointDrop, magmaFloorClampedWet);
+        if (stairRestore)
+        {
+            p.z = navmeshZ;
+            ++done.tooBig;
+        }
+        // Thin floor over magma (specs/dmr-step453.md Fix B): over a WMO
+        // magma bed under a floor the core's GetWaterOrGroundLevel answers
+        // liquid level - 2 (swim=true, LIQUID_MAP_ABOVE_WATER), inside the
+        // magma; the 2.35 yd drop there is under the stair limit above.
+        // Keep the navmesh floor only when the core's COLLISION (vmap-only,
+        // no .map terrain, no dynamic tree) height confirms a real floor at
+        // the navmesh point: a dry navmesh z alone is no proof (bridged or
+        // eroded point over a hole, or a polygon a little above open lava).
+        // The vmap query runs only on the guard path that would otherwise
+        // restore — small drops want it (the thin floor), big drops too
+        // (the hole the stair path above refused to restore blindly).
+        bool magmaFloorConfirmed = false;
+        bool magmaFloorGuardFire = false;
+        if (!bot->GetTransport() && magmaFloorLowered && dispatchMagmaGuard && magmaFloorClampedWet &&
+            !magmaFloorNavmeshWet && !stairRestore)
+        {
+            // VMapManager2::getHeight is a pure vmap raycast down from
+            // navmeshZ + 1.0 over 2.0 yd: it reaches a thin floor at the
+            // navmesh point but not the lava bed or a deck far below/above.
+            // VMAP_INVALID_HEIGHT_VALUE (IVMapManager.h) means no hit.
+            float const collisionFloor = VMAP::VMapFactory::createOrGetVMapManager()->getHeight(
+                bot->GetMapId(), p.x, p.y, navmeshZ + kMagmaFloorProbeAboveZ, kMagmaFloorSearchDistZ);
+            magmaFloorConfirmed = collisionFloor > VMAP_INVALID_HEIGHT_VALUE &&
+                fabs(collisionFloor - navmeshZ) <= kMagmaFloorWindowZ;
+            magmaFloorGuardFire = ai::KeepNavmeshZOverMagma(dispatchMagmaGuard, magmaFloorLowered,
+                true, false, magmaFloorConfirmed);
+        }
+        if (magmaFloorGuardFire)
+        {
+            p.z = navmeshZ;
+            ++done.overMagma;
+            time_t const now = time(nullptr);
+            if (!dispatchMove.magmaLogAt || now - dispatchMove.magmaLogAt >= kMagmaLogSeconds)
+            {
+                dispatchMove.magmaLogAt = now;
+                TB_LOG_DETAIL("TortoiseBots: %s: waypoint kept on the floor over magma at %.1f %.1f %.1f (clamp %.2f)",
+                    bot->GetName(), p.x, p.y, navmeshZ, clampedZ);
+            }
+        }
+        // The spline sends this z, and the core's clamp put it in the magma:
+        // over a thin floor above liquid, UpdateAllowedPositionZ answers
+        // liquid level - 2 (GetWaterOrGroundLevel, swim=true), while the
+        // navmesh floor the leader walks is 2 yd up (RFC first-bridge deaths
+        // 2026-11-14: the follower died at surface - 2). Send the dry navmesh
+        // z when it is above the clamp (the floor the leader uses), and
+        // refuse the whole move otherwise: never launch a spline into lava.
+        bool const magmaMoveSinks = magmaFloorClampedMagma && !stairRestore && !magmaFloorGuardFire;
+        if (magmaMoveSinks && dispatchMagmaGuard)
+        {
+            ai::MagmaMoveProbe move;
+            move.navmeshZ = navmeshZ;
+            move.moveZ = clampedZ;
+            move.moveInMagma = true;
+            move.navmeshDry = !magmaFloorNavmeshWet;
+            move.navmeshOverrides = move.navmeshDry &&
+                navmeshZ - clampedZ > ai::kMagmaDryFloorAboveYd;
+            ai::MagmaMoveZPlan const plan = ai::PlanMagmaMoveZ(true, move.moveInMagma,
+                move.navmeshDry, move.navmeshZ, move.moveZ);
+            if (plan == ai::MagmaMoveZPlan::KeepNavmeshZ)
+            {
+                p.z = navmeshZ;
+                ++done.overMagma;
+                LogMagmaMoveZ(bot, dispatchMove, "clamped waypoint", p.x, p.y, move);
+            }
+            else
+            {
+                // A bot already standing in lava walks out: the route's first
+                // points are wet because it walks them, and refusing them
+                // would trap it there. Only points away from its own spot
+                // (the ones it would newly walk into) are refused.
+                if (!botMagmaChecked)
+                {
+                    botMagmaChecked = true;
+                    botInMagma = WorldPosition(bot).isInMagma(dispatchTerrain);
+                }
+                float const dx = p.x - bot->GetPositionX();
+                float const dy = p.y - bot->GetPositionY();
+                bool const walkingOut = botInMagma &&
+                    dx * dx + dy * dy <= kMagmaWalkOutYd * kMagmaWalkOutYd;
+                if (!walkingOut && !refuse)
+                    return false;
+                LogMagmaMoveZ(bot, dispatchMove, walkingOut ? "walking out" : "clamped waypoint", p.x, p.y, move);
+                if (!walkingOut)
+                {
+                    WorldPosition const magmaAt(bot->GetMapId(), p.x, p.y, clampedZ);
+                    RefuseMagmaMove(bot, dispatchMove, magmaAt, magmaAt, nullptr, "clamped waypoint");
+                    // The route is checked whole before any generator exists,
+                    // so a refused waypoint launches nothing at all.
+                    return false;
+                }
+            }
+        }
+        if (p.z < navmeshZ)
+            ++done.lowered;
+        if (bot->GetTransport())
+            bot->GetTransport()->CalculatePassengerOffset(p.x, p.y, p.z);
+    }
+    return true;
+}
+
 // A short walk that never leaves the navmesh: the path comes from the same
 // query the routes use (steep ground excluded, stairs allowed), and with no
 // real path the bot does not move. The point generator under the spline only
@@ -501,13 +662,51 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
     if (!DispatchPointMagmaChecked(bot, lastMove, reachedX, reachedY, reachedZ, "land walk"))
         return false;
 
+    std::vector<G3D::Vector3> pointPath = WorldPosition().toPointsArray(path);
+    LandWalkFloor::Stats& floorStats = LandWalkFloor::Counters();
+    LandWalkFloor::Add(floorStats.walks);
+    if (LandWalkFloor::On().load(std::memory_order_relaxed))
+    {
+        std::vector<G3D::Vector3> onFloor = pointPath;
+        LandWalkFloor::Points floorPoints;
+        if (PutPathOnFloor(bot, lastMove, onFloor, false, floorPoints))
+        {
+            pointPath = std::move(onFloor);
+            reachedZ = pointPath.back().z;
+        }
+        else // a point over magma: the end was checked above, so the walk goes as it does without the setting
+            LandWalkFloor::Add(floorStats.asBefore);
+        LandWalkFloor::CountPath(floorStats, floorPoints);
+    }
+
     bot->GetMotionMaster()->MovePoint(endPos.GetMapId(), reachedX, reachedY, reachedZ,
         (walk ? MOVE_WALK_MODE : MOVE_RUN_MODE) | MOVE_PATHFINDING);
+    uint32 const firstId = bot->movespline->GetId();
     Movement::MoveSplineInit init(*bot, "LandWalk");
-    init.MovebyPath(WorldPosition().toPointsArray(path));
+    init.MovebyPath(pointPath);
     init.SetWalk(walk);
     init.Launch();
+    lastMove.floorMark.Walk(LandWalkFloor::kLand, firstId, bot->movespline->GetId(), pointPath.back().x, pointPath.back().y);
     return true;
+}
+
+// Counts each stop of a bot on land once, by the walk that brought it there, and names those that end above the floor.
+void MovementAction::NoteFloorAtRest(Player* bot, LastMovement& lastMove)
+{
+    if (!lastMove.floorMark.NewStop(bot->movespline->GetId(), bot->movespline->Finalized()))
+        return;
+    if (!bot->IsAlive() || bot->IsFlying() || bot->IsTaxiFlying() || bot->GetTransport() || bot->IsInWater() ||
+        bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING))
+        return;
+    float const x = bot->GetPositionX(), y = bot->GetPositionY(), z = bot->GetPositionZ();
+    float floorZ = z;
+    bot->UpdateAllowedPositionZ(x, y, floorZ);
+    // Where it stands, not where the path should have ended: a stopped path keeps its old end.
+    LandWalkFloor::Stop const stop = lastMove.floorMark.From(bot->movespline->GetId(), x, y);
+    if (LandWalkFloor::CountStop(LandWalkFloor::Counters(), stop, z - floorZ) &&
+        lastMove.floorMark.LineDue(WorldTimer::getMSTime()))
+        TB_LOG_DETAIL("TortoiseBots: stopped above the floor bot=%s walk=%s over=%.2f at=map %u (%.1f %.1f %.1f)",
+            bot->GetName(), LandWalkFloor::Name(stop), z - floorZ, bot->GetMapId(), x, y, z);
 }
 
 bool ai::LaunchLiftCrossing(Player* bot, float x, float y, float z)
@@ -2010,147 +2209,9 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     std::vector<G3D::Vector3> pointPath = WorldPosition().toPointsArray(path);
     float size = WorldPosition().GetPathLength(path);
 
-    // Hoisted for the magma floor guard below: the loop runs per path
-    // point, the two liquid lookups only on a lowered point.
-    TerrainInfo const* dispatchTerrain = bot->GetMap()->GetTerrain();
-    bool const dispatchMagmaGuard = ai::MagmaGuardApplies(bot->GetMap()->IsDungeon());
-    bool botMagmaChecked = false;
-    bool botInMagma = false;
-
-    for (auto& p : pointPath)
-    {
-        if (bot->GetTransport())
-            bot->GetTransport()->CalculatePassengerPosition(p.x, p.y, p.z);
-        float const navmeshZ = p.z;
-        bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
-        // ORIGINAL clamp, before either restore path below: the magma/slime
-        // classification must see what the core produced, not what the
-        // stair workaround already restored.
-        float const clampedZ = p.z;
-        bool const magmaFloorLowered = clampedZ < navmeshZ;
-        // Cheap first: the clamped point's liquid status is usually dry, so
-        // it gates the navmesh lookup and the vmap query behind it. Both
-        // WorldPosition overloads are null-terrain safe.
-        bool magmaFloorClampedWet = false;
-        bool magmaFloorClampedMagma = false;
-        bool magmaFloorNavmeshWet = false;
-        if (!bot->GetTransport() && magmaFloorLowered && dispatchMagmaGuard)
-        {
-            bool const clampedMagma =
-                WorldPosition(bot->GetMapId(), p.x, p.y, clampedZ).isInMagma(dispatchTerrain);
-            bool const clampedSlime = !clampedMagma &&
-                WorldPosition(bot->GetMapId(), p.x, p.y, clampedZ).isInSlime(dispatchTerrain);
-            if (clampedMagma || clampedSlime)
-            {
-                magmaFloorClampedWet = true;
-                magmaFloorClampedMagma = clampedMagma;
-                magmaFloorNavmeshWet =
-                    WorldPosition(bot->GetMapId(), p.x, p.y, navmeshZ).isInMagma(dispatchTerrain);
-            }
-        }
-        // Crypt stairs (issue #217): a 3D navmesh waypoint carries the true
-        // floor elevation. UpdateAllowedPositionZ re-derives the floor with a
-        // downward raycast; when that ray starts underneath an uphill step it
-        // misses the structure and the waypoint is clamped to the
-        // subterranean terrain fallback - the bot then walks through the
-        // floor. Keep the navmesh elevation on a big dry drop only: a big
-        // drop into magma/slime (an unconfirmed polygon over a hole or an
-        // open liquid pool) needs the confirmed-floor path below instead.
-        bool const stairRestore = ai::KeepStairNavmeshZ(magmaFloorLowered,
-            navmeshZ - clampedZ > kMaxWaypointDrop, magmaFloorClampedWet);
-        if (stairRestore)
-            p.z = navmeshZ;
-        // Thin floor over magma (specs/dmr-step453.md Fix B): over a WMO
-        // magma bed under a floor the core's GetWaterOrGroundLevel answers
-        // liquid level - 2 (swim=true, LIQUID_MAP_ABOVE_WATER), inside the
-        // magma; the 2.35 yd drop there is under the stair limit above.
-        // Keep the navmesh floor only when the core's COLLISION (vmap-only,
-        // no .map terrain, no dynamic tree) height confirms a real floor at
-        // the navmesh point: a dry navmesh z alone is no proof (bridged or
-        // eroded point over a hole, or a polygon a little above open lava).
-        // The vmap query runs only on the guard path that would otherwise
-        // restore — small drops want it (the thin floor), big drops too
-        // (the hole the stair path above refused to restore blindly).
-        bool magmaFloorConfirmed = false;
-        bool magmaFloorGuardFire = false;
-        if (!bot->GetTransport() && magmaFloorLowered && dispatchMagmaGuard && magmaFloorClampedWet &&
-            !magmaFloorNavmeshWet && !stairRestore)
-        {
-            // VMapManager2::getHeight is a pure vmap raycast down from
-            // navmeshZ + 1.0 over 2.0 yd: it reaches a thin floor at the
-            // navmesh point but not the lava bed or a deck far below/above.
-            // VMAP_INVALID_HEIGHT_VALUE (IVMapManager.h) means no hit.
-            float const collisionFloor = VMAP::VMapFactory::createOrGetVMapManager()->getHeight(
-                bot->GetMapId(), p.x, p.y, navmeshZ + kMagmaFloorProbeAboveZ, kMagmaFloorSearchDistZ);
-            magmaFloorConfirmed = collisionFloor > VMAP_INVALID_HEIGHT_VALUE &&
-                fabs(collisionFloor - navmeshZ) <= kMagmaFloorWindowZ;
-            magmaFloorGuardFire = ai::KeepNavmeshZOverMagma(dispatchMagmaGuard, magmaFloorLowered,
-                true, false, magmaFloorConfirmed);
-        }
-        if (magmaFloorGuardFire)
-        {
-            p.z = navmeshZ;
-            time_t const now = time(nullptr);
-            if (!dispatchMove.magmaLogAt || now - dispatchMove.magmaLogAt >= kMagmaLogSeconds)
-            {
-                dispatchMove.magmaLogAt = now;
-                TB_LOG_DETAIL("TortoiseBots: %s: waypoint kept on the floor over magma at %.1f %.1f %.1f (clamp %.2f)",
-                    bot->GetName(), p.x, p.y, navmeshZ, clampedZ);
-            }
-        }
-        // The spline sends this z, and the core's clamp put it in the magma:
-        // over a thin floor above liquid, UpdateAllowedPositionZ answers
-        // liquid level - 2 (GetWaterOrGroundLevel, swim=true), while the
-        // navmesh floor the leader walks is 2 yd up (RFC first-bridge deaths
-        // 2026-11-14: the follower died at surface - 2). Send the dry navmesh
-        // z when it is above the clamp (the floor the leader uses), and
-        // refuse the whole move otherwise: never launch a spline into lava.
-        bool const magmaMoveSinks = magmaFloorClampedMagma && !stairRestore && !magmaFloorGuardFire;
-        if (magmaMoveSinks && dispatchMagmaGuard)
-        {
-            ai::MagmaMoveProbe move;
-            move.navmeshZ = navmeshZ;
-            move.moveZ = clampedZ;
-            move.moveInMagma = true;
-            move.navmeshDry = !magmaFloorNavmeshWet;
-            move.navmeshOverrides = move.navmeshDry &&
-                navmeshZ - clampedZ > ai::kMagmaDryFloorAboveYd;
-            ai::MagmaMoveZPlan const plan = ai::PlanMagmaMoveZ(true, move.moveInMagma,
-                move.navmeshDry, move.navmeshZ, move.moveZ);
-            if (plan == ai::MagmaMoveZPlan::KeepNavmeshZ)
-            {
-                p.z = navmeshZ;
-                LogMagmaMoveZ(bot, dispatchMove, "clamped waypoint", p.x, p.y, move);
-            }
-            else
-            {
-                // A bot already standing in lava walks out: the route's first
-                // points are wet because it walks them, and refusing them
-                // would trap it there. Only points away from its own spot
-                // (the ones it would newly walk into) are refused.
-                if (!botMagmaChecked)
-                {
-                    botMagmaChecked = true;
-                    botInMagma = WorldPosition(bot).isInMagma(dispatchTerrain);
-                }
-                float const dx = p.x - bot->GetPositionX();
-                float const dy = p.y - bot->GetPositionY();
-                bool const walkingOut = botInMagma &&
-                    dx * dx + dy * dy <= kMagmaWalkOutYd * kMagmaWalkOutYd;
-                LogMagmaMoveZ(bot, dispatchMove, walkingOut ? "walking out" : "clamped waypoint", p.x, p.y, move);
-                if (!walkingOut)
-                {
-                    WorldPosition const magmaAt(bot->GetMapId(), p.x, p.y, clampedZ);
-                    RefuseMagmaMove(bot, dispatchMove, magmaAt, magmaAt, nullptr, "clamped waypoint");
-                    // The route is checked whole before any generator exists,
-                    // so a refused waypoint launches nothing at all.
-                    return false;
-                }
-            }
-        }
-        if (bot->GetTransport())
-            bot->GetTransport()->CalculatePassengerOffset(p.x, p.y, p.z);
-    }
+    LandWalkFloor::Points floorPoints;
+    if (!PutPathOnFloor(bot, dispatchMove, pointPath, true, floorPoints))
+        return false;
 
     // The spline below is what moves the bot. The point generator stays under
     // it, aimed at the last CHECKED point: code that asks "is a walk in
@@ -2178,6 +2239,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     if (bot->GetTransport())
         init.SetTransport(bot->GetTransport()->GetGUIDLow());
     init.Launch();
+    dispatchMove.floorMark.Walk(LandWalkFloor::kMain, firstId, bot->movespline->GetId(), pointPath.back().x, pointPath.back().y);
     if (onePath)
     {
         WalkPathPolicy::Count(WalkPathPolicy::Counters().walks);
