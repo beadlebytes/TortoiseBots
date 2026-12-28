@@ -12,7 +12,6 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/LootObjectStack.h"
 #include "Maps/PathFinder.h"
-#include "Maps/NavMeshSwap.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/TravelLegChainPolicy.h"
@@ -31,7 +30,6 @@
 #include "runtime/HireLifecycle.h"
 #include "runtime/AltBotService.h"
 #include "runtime/BotOverrides.h"
-#include <atomic>
 #include <cstdlib>
 #include <iomanip>
 #include "playerbot/MmapGate.h"
@@ -207,15 +205,6 @@ bool MoveToTravelTargetAction::TrySettleUnreachableHandIn(TravelTarget* target, 
 
     time_t const now = time(0);
     Player* bot = ai->GetBot();
-
-    // Squares of the navmesh replaced since the last look (core "mmaps reload"): the marks are the old one's.
-    static std::atomic<uint32> navSwapSeen{ 0 }; // T4: locked (atomic; the marks have their own mutex)
-    uint32 const navSwaps = MMAP::NavMeshSwap::Instance().Count();
-    if (navSwapSeen.load(std::memory_order_relaxed) != navSwaps)
-    {
-        TakerReachabilityCache::Instance().ClearAll(); // before the store: nobody trusts a mark that is still to go
-        navSwapSeen.store(navSwaps, std::memory_order_relaxed);
-    }
 
     // One navmesh probe answers the whole pool: the mark a previous probe left
     // settles this hand-in now, without touching the query.

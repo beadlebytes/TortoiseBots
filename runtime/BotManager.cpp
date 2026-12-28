@@ -37,6 +37,8 @@
 #include "GraphCacheLock.h"
 #include "AsyncMovePlanPolicy.h"
 #include "Maps/MoveMap.h"
+#include "Maps/NavMeshSwap.h"
+#include "../ai/playerbot/TakerReachabilityCache.h"
 #include "WorldBalance.h"
 #include "NearPerf.h"
 #include "PopulationCensus.h"
@@ -7693,6 +7695,17 @@ void BotManager::UpdateBots(uint32_t diff)
     bool const slowOn = TortoiseBots::HostPerf::SlowOn(); // C0a "BOTPERF slow": AiPlayerbot.BotPerfSlowMs
     uint64_t const prePassStartUs = slowOn ? TortoiseBots::HostPerf::NowUs() : 0;
     ai::botdiag::BotActionLog::Maintain();
+
+    // Navmesh squares were replaced (core "mmaps reload"): what all bots remember as "nobody can walk there" was the old
+    // one's answer. World thread, before any turn of this pass. What one bot or guild order remembers runs out by itself (5 to 30 minutes).
+    static uint32_t navSwapSeen = 0;
+    uint32_t const navSwaps = MMAP::NavMeshSwap::Instance().Count();
+    if (navSwapSeen != navSwaps)
+    {
+        navSwapSeen = navSwaps;
+        sTravelMgr.ForgetUnreachablePoints();
+        ai::TakerReachabilityCache::Instance().ClearAll();
+    }
 
     // Think pool (AiPlayerbot.ThinkThreads): started once, before any turn can
     // ask it for work.

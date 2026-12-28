@@ -9,6 +9,7 @@
 #include "playerbot/LootObjectStack.h"
 #include "Maps/PathFinder.h"
 #include "Maps/NavMeshGate.h"
+#include "Maps/NavMeshSwap.h"
 #include "playerbot/strategy/actions/MovementActions.h"
 #include "ChooseTravelTargetAction.h"
 #include "FishAction.h"
@@ -2523,6 +2524,7 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
     static std::mutex cacheMutex;
     T4_STATIC_INIT("static ChooseTravelTargetAction.cpp:1698");
     static std::unordered_map<std::string, Verdict> cache;
+    static uint32 swapsSeen = 0; // T4: locked (cacheMutex, as the cache)
 
     PlayerbotAI* botAi = PlayerbotAIStorage::Instance().GetAI(bot);
     bool const avoidTowns = avoidTownsOverride < 0
@@ -2537,6 +2539,14 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
     time_t const now = time(nullptr);
     {
         std::lock_guard<std::mutex> lock(cacheMutex);
+        // Navmesh squares were replaced (core "mmaps reload"): every verdict is the old one's. The check below and the
+        // store after it lie in one tick or under one OffTickRead, so no swap comes between them.
+        uint32 const swaps = MMAP::NavMeshSwap::Instance().Count();
+        if (swapsSeen != swaps)
+        {
+            swapsSeen = swaps;
+            cache.clear();
+        }
         auto it = cache.find(key.str());
         if (it != cache.end() && it->second.expires > now)
         {

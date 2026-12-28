@@ -1285,14 +1285,15 @@ namespace
 
     // After navmesh squares were replaced (core "mmaps reload"): the bot's kept routes over them are dropped, so its
     // next move plans again. One atomic read when nothing was replaced since the last look.
-    void DropRoutesOverSwappedSquares(LastMovement& lastMove)
+    void DropRoutesOverSwappedSquares(Player* bot, LastMovement& lastMove)
     {
         MMAP::NavMeshSwap const& swaps = MMAP::NavMeshSwap::Instance();
         uint32 const count = swaps.Count();
         if (lastMove.navSwapSeen == count)
             return;
-        // WaitForTransport reads the route's first point while this is set. The look comes after the ride.
-        if (lastMove.lastTransportEntry)
+        // Aboard (awake or asleep), or between two maps on the way, the route is what gets the bot off at its stop. The
+        // look comes after the ride.
+        if (bot->GetTransport() || bot->IsBeingTeleported())
             return;
 
         std::vector<MMAP::NavMeshSwap::DoneSwap> const& done = swaps.Done();
@@ -1312,7 +1313,10 @@ namespace
         }
         lastMove.navSwapSeen = count;
         if (dropPath)
+        {
             lastMove.lastPath.clear();
+            lastMove.lastTransportEntry = 0; // WaitForTransport reads the route's first point while this is set
+        }
         if (dropPath || dropStub) // the cache entry describes both
         {
             lastMove.routeCache = TravelRouteCacheEntry();
@@ -1520,7 +1524,7 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
     if (bot->IsTaxiFlying())
         return false;
 
-    DropRoutesOverSwappedSquares(lastMove);
+    DropRoutesOverSwappedSquares(bot, lastMove);
 
     if (lastMove.lastPath.empty())
         return false;
@@ -1841,7 +1845,7 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
     float totalDistance = startPosition.distance(endPosition);
     float maxDistChange = totalDistance * 0.1f;
 
-    DropRoutesOverSwappedSquares(lastMove);
+    DropRoutesOverSwappedSquares(bot, lastMove);
 
     // Last long path still leads to roughly the same destination.
     if (!lastMove.lastPath.empty() && lastMove.lastPath.GetBack().distance(endPosition) < maxDistChange)

@@ -495,6 +495,8 @@ namespace ai
 		// all bots, so one wedged bot spares the rest of the pool.
 		void NoteUnreachablePoint(WorldPosition const& pos);
 		bool IsUnreachablePointRefused(WorldPosition const& pos) const;
+		// World thread, before the bots' turns: the navmesh changed, every point was the old one's answer.
+		void ForgetUnreachablePoints();
 
 		void LoadFishLocations();
 		void GetFishLocations();
