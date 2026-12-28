@@ -84,11 +84,11 @@ int main()
     // Higher than the start: it does not count, and nothing is searched.
     CHECK(Near(Place{{10.0f}, 11.6f}.At(10.5f, 1.0f).z, 10.0f));
 
-    // Only a floor too high above and none within 4 yd below: the walking map's height stands.
+    // Only a floor above the start and none within 4 yd below: the core's stands, the walking map lies under that floor.
     a = Place{{12.0f, 3.0f}, 1.0f}.At(10.5f, 1.0f);
-    CHECK(Near(a.z, 10.5f) && Near(a.ground, 10.5f) && a.other);
+    CHECK(Near(a.z, 12.0f) && Near(a.ground, 12.0f) && a.again && !a.other);
     a = Place{{}, 13.0f}.At(10.5f, 1.0f);
-    CHECK(Near(a.z, 10.5f));
+    CHECK(Near(a.z, 13.0f) && !a.other);
     // No height at all.
     a = Place{}.At(10.5f, 1.0f);
     CHECK(a.z == 10.5f && !a.again);
@@ -101,12 +101,19 @@ int main()
     CHECK(Near(wet.z, 10.35f) && Near(wet.ground, 10.0f) && Near(wet.maxZ, 10.35f) && wet.again && !wet.other);
 
     // A low dock at 11.7 over deep water: the core goes on the dock; under it the point is 2 yd under the surface, as in
-    // open water. With the bed as deep and no water over it the walking map's height stands.
+    // open water. With the bed as deep and no water over it the dock is the only floor.
     Place deep{{11.7f}, 0.0f, 10.0f};
     CHECK(Near(deep.At(10.5f, 2.0f).z, 11.7f));
     a = deep.At(10.5f, 1.0f);
     CHECK(Near(a.z, 8.0f) && Near(a.ground, 0.0f) && Near(a.maxZ, 8.0f) && a.again && a.other);
-    CHECK(Near(Place{{11.7f}, 0.0f}.At(10.5f, 1.0f).z, 10.5f));
+    CHECK(Near(Place{{11.7f}, 0.0f}.At(10.5f, 1.0f).z, 11.7f));
+    // A path on that dock stays on it at both: the walking map on the planks, .5 over them, .5 and 1.3 under them.
+    for (float mapUnder : {0.0f, -0.5f, 0.5f, 1.3f})
+        for (float up : {1.0f, 2.0f})
+        {
+            a = deep.At(11.7f - mapUnder + 0.5f, up);
+            CHECK(Near(a.z, 11.7f) && Near(a.ground, 11.7f) && !a.again);
+        }
 
     // The short walk's shallow-water step comes after the search (PutPathOnFloor): it lifts a point under its ground.
     auto const step = [](Answer const& found, float z, float ground)
@@ -132,7 +139,7 @@ int main()
     }
 
     // Every place with two surfaces and ground on a grid: 2 is the core, 1 is the core on a place
-    // without the surfaces more than 1 yd over the point.
+    // without the surfaces more than 1 yd over the point, if that leaves a floor in reach.
     int wrong = 0, places = 0;
     for (int i = -60; i <= 30; ++i)
         for (int j = i; j <= 30; ++j)
@@ -146,6 +153,8 @@ int main()
                         low.surfaces.push_back(h);
                 float want = low.CoreGround(z);
                 if (want < z - kDownYd || want > z + 1.0f)
+                    want = p.CoreGround(z); // none in reach: the core's
+                if (want < z - kDownYd)
                     want = z;
                 Answer const one = p.At(z, 1.0f), two = p.At(z, 2.0f);
                 float const got = z - one.z > kDownYd ? z : one.z; // the stairs rule follows in PutPathOnFloor

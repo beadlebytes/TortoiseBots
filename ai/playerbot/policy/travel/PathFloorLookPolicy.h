@@ -90,8 +90,7 @@ namespace PathFloorLook
         a.again = true;
         float const coreZ = z - a.z > kDownYd ? z : a.z; // as the stairs rule leaves it
         float const floorZ = Floor(z, up, surfaceBelow(z + up, kSearchYd), openGround());
-        a.z = a.ground = a.maxZ = z; // no floor in reach: the walking map's height stands
-        if (floorZ > kNoHeight)
+        if (floorZ > kNoHeight) // no floor in reach: the core's stands, or the point would hang under the only floor
         {
             float const maxZ = waterOver(floorZ); // before the reach is judged: deep water keeps the point near its surface
             if (z - maxZ <= kDownYd)
