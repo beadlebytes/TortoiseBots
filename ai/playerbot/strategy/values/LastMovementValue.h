@@ -171,6 +171,7 @@ namespace ai
             lastHopTo = other.lastHopTo;
             lastHopSet = other.lastHopSet;
             floorMark = other.floorMark;
+            navSwapSeen = other.navSwapSeen;
             moveEvent = Event();
         }
 
@@ -308,6 +309,9 @@ namespace ai
         bool lastHopSet = false;
         // The last walk and the last stop looked at (LandWalkFloorPolicy.h); clear() leaves it alone, it runs on arrival.
         LandWalkFloor::Mark floorMark;
+        // How many navmesh squares had been replaced (core "mmaps reload", MMAP::NavMeshSwap::Count) when this bot last
+        // checked its kept routes against them; clear() leaves it alone.
+        uint32 navSwapSeen = 0;
         // AiPlayerbot.AsyncMovePlan: the plan on the think pool, if one is out. The copy and clear() leave it
         // alone; AsyncMovePlanStep drops it when the bot or the move no longer matches (ai::asyncplan::CheckInstall).
         std::shared_ptr<AsyncMovePlanSlot> asyncPlan;

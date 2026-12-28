@@ -53,6 +53,13 @@ namespace ai
             unreachableUntil.erase(entry);
         }
 
+        // The navmesh changed while the server runs: every mark was the old one's answer.
+        void ClearAll()
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            unreachableUntil.clear();
+        }
+
     private:
         TakerReachabilityCache() = default;
 
