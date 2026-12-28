@@ -46,6 +46,9 @@
 #include "UseMeetingStoneAction.h"
 #include "Maps/PathFinder.h"
 #include "Maps/MoveMap.h" // the navmesh-island unstick's isolation query
+#include "Maps/NavMeshGate.h"
+#include "Maps/NavMeshSwap.h"
+#include "playerbot/policy/travel/NavSwapRoutePolicy.h"
 #include "Maps/GridNotifiers.h" // the safe drop's landing search (H6)
 #include "Maps/GridNotifiersImpl.h"
 #include "Maps/CellImpl.h"
@@ -1268,6 +1271,58 @@ namespace
         return true;
     }
 
+    bool RouteTouches(ai::navswap::Box const& box, TravelPath const& route)
+    {
+        std::vector<PathNodePoint> const& points = route.GetPath();
+        for (size_t i = 0; i < points.size(); ++i)
+        {
+            WorldPosition const& a = points[i ? i - 1 : 0].point;
+            WorldPosition const& b = points[i].point;
+            if (ai::navswap::StepTouches(box, a.getMapId(), a.getX(), a.getY(), b.getMapId(), b.getX(), b.getY()))
+                return true;
+        }
+        return false;
+    }
+
+    // After navmesh squares were replaced (core "mmaps reload"): the bot's kept routes over them are dropped, so its
+    // next move plans again. One atomic read when nothing was replaced since the last look.
+    void DropRoutesOverSwappedSquares(LastMovement& lastMove)
+    {
+        MMAP::NavMeshSwap const& swaps = MMAP::NavMeshSwap::Instance();
+        uint32 const count = swaps.Count();
+        if (lastMove.navSwapSeen == count)
+            return;
+        // WaitForTransport reads the route's first point while this is set. The look comes after the ride.
+        if (lastMove.lastTransportEntry)
+            return;
+
+        std::vector<MMAP::NavMeshSwap::DoneSwap> const& done = swaps.Done();
+        bool dropPath = ai::navswap::MissedSome(count, lastMove.navSwapSeen, static_cast<uint32>(done.size()));
+        bool dropStub = dropPath;
+        bool dropPlan = dropPath;
+        for (MMAP::NavMeshSwap::DoneSwap const& swap : done)
+        {
+            if (swap.number <= lastMove.navSwapSeen)
+                continue;
+            ai::navswap::Box const box{ swap.mapId, swap.minX, swap.maxX, swap.minY, swap.maxY };
+            dropPath = dropPath || RouteTouches(box, lastMove.lastPath);
+            dropStub = dropStub || RouteTouches(box, lastMove.routeCacheStub);
+            // Where a plan on the pool leads is not known yet: any plan of that map is made again.
+            dropPlan = dropPlan || (lastMove.asyncPlan &&
+                (lastMove.asyncPlan->start.getMapId() == swap.mapId || lastMove.asyncPlan->end.getMapId() == swap.mapId));
+        }
+        lastMove.navSwapSeen = count;
+        if (dropPath)
+            lastMove.lastPath.clear();
+        if (dropPath || dropStub) // the cache entry describes both
+        {
+            lastMove.routeCache = TravelRouteCacheEntry();
+            lastMove.routeCacheStub.clear();
+        }
+        if (dropPlan)
+            lastMove.asyncPlan.reset(); // a job still running finishes on its own; nobody reads it
+    }
+
     // AiPlayerbot.AsyncMovePlan. With a plan out: drop it if the bot or the move changed, it is still not done after
     // kMaxWaitUs, it is done but older than kMaxReadyAgeUs or no longer fits the bot, or the pool dropped it (each
     // falls back to a plan in this turn); wait while it runs; use it when done.
@@ -1378,6 +1433,7 @@ namespace
         TravelPlanSnapshot const snap = TravelPlanSnapshot::Take(bot);
         auto job = [snap, s = start, e = end]() -> AsyncMovePlanResult
         {
+            MMAP::NavMeshGate::OffTickRead navMeshRead; // first: no navmesh square is replaced while the plan runs
             TortoiseBots::GraphCache::PoolScope poolScope;
             ai::slowturn::Current() = ai::slowturn::TurnNote(); // the worker has no slow turn line to feed
             AsyncMovePlanResult r;
@@ -1464,6 +1520,8 @@ bool MovementAction::MinimalMove(PlayerbotAI* ai)
 
     if (bot->IsTaxiFlying())
         return false;
+
+    DropRoutesOverSwappedSquares(lastMove);
 
     if (lastMove.lastPath.empty())
         return false;
@@ -1783,6 +1841,8 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
 {
     float totalDistance = startPosition.distance(endPosition);
     float maxDistChange = totalDistance * 0.1f;
+
+    DropRoutesOverSwappedSquares(lastMove);
 
     // Last long path still leads to roughly the same destination.
     if (!lastMove.lastPath.empty() && lastMove.lastPath.GetBack().distance(endPosition) < maxDistChange)

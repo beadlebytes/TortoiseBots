@@ -39,6 +39,7 @@
 #include "playerbot/ServerFacade.h"
 #include "playerbot/RandomBotFacade.h"
 #include "Maps/MoveMap.h"
+#include "Maps/NavMeshSwap.h"
 #include "strategy/values/HazardsValue.h"
 #include "Timer.h"
 #include "runtime/T5Audit.h"
@@ -2712,10 +2713,23 @@ struct EndWalkMemoEntry
     bool hasPath;
 };
 constexpr size_t kEndWalkMemoMax = 8192; // emptied whole when full: a path is a few hundred bytes
+// The walks are the navmesh's answers: when squares of it were replaced (core "mmaps reload") a memo is emptied at its
+// next use. Called with EndWalkMemoMutex held; swapsSeen is that memo's own.
+template <class Memo>
+void DropWalksOfOldNavMesh(Memo& memo, uint32& swapsSeen)
+{
+    uint32 const swaps = MMAP::NavMeshSwap::Instance().Count();
+    if (swapsSeen == swaps)
+        return;
+    swapsSeen = swaps;
+    memo.clear();
+}
 std::unordered_map<EndWalkMemoKey, EndWalkMemoEntry, EndWalkMemoKeyHash>& EndWalkMemo()
 {
     T4_STATIC_INIT("static TravelNode.cpp:2403");
     static std::unordered_map<EndWalkMemoKey, EndWalkMemoEntry, EndWalkMemoKeyHash> memo;
+    static uint32 swapsSeen = 0; // T4: locked (EndWalkMemoMutex, as the memo)
+    DropWalksOfOldNavMesh(memo, swapsSeen);
     return memo;
 }
 std::mutex& EndWalkMemoMutex()
@@ -2730,6 +2744,8 @@ std::unordered_map<EndWalkMemoKey, std::vector<WorldPosition>, EndWalkMemoKeyHas
 {
     T4_STATIC_INIT("static TravelNode.cpp:2416");
     static std::unordered_map<EndWalkMemoKey, std::vector<WorldPosition>, EndWalkMemoKeyHash> memo;
+    static uint32 swapsSeen = 0; // T4: locked (EndWalkMemoMutex, as the memo)
+    DropWalksOfOldNavMesh(memo, swapsSeen);
     return memo;
 }
 EndWalkMemoKey MakeEndWalkMemoKey(WorldPosition const& from, WorldPosition const& to)
@@ -3210,7 +3226,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                     std::uint64_t const endWalkStartUs = ai::slowturn::NowUs(); // the "slow end walk" line
 
                     // The walk from a node to a target is the same whoever asks: both ends are
-                    // fixed places and the navmesh does not change. With the graph joined up
+                    // fixed places and the navmesh only changes by "mmaps reload" (DropWalksOfOldNavMesh). With the graph joined up
                     // (bridges saved 2026-12-14) four times as many routes get this far, and the
                     // walk became the largest single cost of a bot turn (4,452 walks of 2.8 ms in
                     // six minutes, half of them failing). So the answer is kept by the two
