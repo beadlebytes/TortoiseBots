@@ -645,7 +645,7 @@ The floor is the module's own lookup, the one that sets the paths; on a dock or 
 
 `TortoiseBots: path floor lookups (<s> s, PathFloorLookUpYd <yd>): points <n>, searched again <n>, other floor <n>, at most <yd> yd; <us> us per 1000 points` is written every five minutes, also when all are 0.
 - `points`: path points put on the floor, of the main walk and, with `LandWalkFloor` 1, of the short ones.
-- `searched again`: points where a lower start could change the core's answer. Always 0 at 2, like the next two.
+- `searched again`: points where the core took a floor above the lower start. Always 0 at 2, like the next two.
 - `other floor`: points that got another height than the core's. `at most`: the biggest difference.
 - `us per 1000 points`: time of the whole step with its stairs and magma rules; compare the two settings in the same place. 0 = no points.
 

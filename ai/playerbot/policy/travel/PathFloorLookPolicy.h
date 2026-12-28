@@ -3,8 +3,9 @@
 // AiPlayerbot.PathFloorLookUpYd: how far above a path point the search for its floor starts (PutPathOnFloor,
 // MovementActions.cpp). The core starts 2 yd above it. A path point lies half a yard over the walking map, so a floor of
 // the next storey less than about 2.5 yd over the ground was taken for the floor: the bot walked on the ceiling's planks.
-// From 2 on the core's answer stands as it is. Below 2 the core is still asked first; only where a lower start can change
-// its answer is there one more search: the highest of building surface and open ground up to that height.
+// From 2 on the core's answer stands as it is. Below 2 the core is still asked first; only where it took a floor above the
+// lower start is there one more search, by the core's own rule: a building surface under the open ground wins over it.
+// GridMap knows no holes in the ground (cave and mine mouths), so ground over the point is no floor while a surface lies under it.
 // Shared by all bots: the setting and the counters are atomics. Tested in tools/test_path_floor_look.cpp.
 
 #include <algorithm>
@@ -21,6 +22,7 @@ namespace PathFloorLook
 {
     constexpr float kCoreUpYd = 2.0f;    // TerrainInfo::GetHeightStatic starts here
     constexpr float kLeastUpYd = 0.5f;   // lower would miss the floor where the walking map lies under it
+    constexpr float kSearchYd = 10000.0f; // down to any depth, as the core's second search
     constexpr float kDownYd = 4.0f;      // a floor farther down is a missed lookup (kMaxWaypointDrop)
     constexpr float kNoHeight = -100000.0f; // at or below: no height (core INVALID_HEIGHT)
     constexpr float kOtherYd = 0.01f;    // answers this near each other are the same
@@ -57,37 +59,47 @@ namespace PathFloorLook
         return z > maxZ ? maxZ : z < ground ? ground : z;
     }
 
-    // Can a start `up` over the point change the core's floor? It took one over that height, or the open ground lies
-    // between the point and that height, where the core prefers a building surface under it.
-    inline bool CanDiffer(float z, float up, float coreGround, float mapZ)
+    // Can a start `up` over the point change the core's floor? Only if it took one over that height.
+    inline bool CanDiffer(float z, float up, float coreGround)
     {
-        return up < kCoreUpYd && (coreGround > z + up || (mapZ > z && mapZ <= z + up && coreGround < mapZ));
+        return up < kCoreUpYd && coreGround > z + up;
     }
 
-    // coreMaxZ and coreGround: the core's GetWaterOrGroundLevel. mapZ: the open ground alone.
+    // TerrainInfo::GetHeightStatic with a lower start: surface = the highest building surface from there down, mapZ = the
+    // open ground, holes not known. kNoHeight or less: none.
+    inline float Floor(float z, float up, float surface, float mapZ)
+    {
+        if (surface > kNoHeight && (mapZ <= kNoHeight || z < mapZ || surface > mapZ))
+            return surface;
+        return mapZ <= z + up ? mapZ : kNoHeight;
+    }
+
+    // coreMaxZ and coreGround: the core's GetWaterOrGroundLevel. openGround(): the open ground alone.
     // surfaceBelow(startZ, dist): the highest building surface from startZ down, kNoHeight or less for none.
     // waterOver(floorZ): 2 yd under the surface if there is water over that floor, else floorZ.
-    template <class SurfaceBelow, class WaterOver>
-    Answer Look(float z, float up, float coreMaxZ, float coreGround, float mapZ, SurfaceBelow&& surfaceBelow, WaterOver&& waterOver)
+    template <class OpenGround, class SurfaceBelow, class WaterOver>
+    Answer Look(float z, float up, float coreMaxZ, float coreGround, OpenGround&& openGround,
+        SurfaceBelow&& surfaceBelow, WaterOver&& waterOver)
     {
         Answer a;
         a.z = Allowed(z, coreMaxZ, coreGround);
         a.ground = coreGround;
         a.maxZ = coreMaxZ;
-        if (!CanDiffer(z, up, coreGround, mapZ))
+        if (!CanDiffer(z, up, coreGround))
             return a;
         a.again = true;
         float const coreZ = z - a.z > kDownYd ? z : a.z; // as the stairs rule leaves it
-        float floorZ = surfaceBelow(z + up, up + kDownYd + 0.1f);
-        if (mapZ > floorZ && mapZ <= z + up)
-            floorZ = mapZ;
-        if (floorZ <= kNoHeight || z - floorZ > kDownYd)
-            a.z = a.ground = a.maxZ = z; // none: the walking map's height stands
-        else
+        float const floorZ = Floor(z, up, surfaceBelow(z + up, kSearchYd), openGround());
+        a.z = a.ground = a.maxZ = z; // no floor in reach: the walking map's height stands
+        if (floorZ > kNoHeight)
         {
-            a.ground = floorZ;
-            a.maxZ = waterOver(floorZ);
-            a.z = Allowed(z, a.maxZ, a.ground);
+            float const maxZ = waterOver(floorZ); // before the reach is judged: deep water keeps the point near its surface
+            if (z - maxZ <= kDownYd)
+            {
+                a.ground = floorZ;
+                a.maxZ = maxZ;
+                a.z = Allowed(z, maxZ, floorZ);
+            }
         }
         a.byYd = std::fabs(a.z - coreZ);
         a.other = a.byYd > kOtherYd;

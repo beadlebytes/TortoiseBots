@@ -30,6 +30,9 @@ class PathFloorLookWiring(unittest.TestCase):
         self.assertIn("ownLook ? look.maxZ :\n                dispatchTerrain->GetWaterOrGroundLevel(", after)
         self.assertEqual(after.count("float groundZ = ownLook ? look.ground : p.z;"), 2)
 
+    def test_the_open_ground_is_read_only_for_a_second_search(self):
+        self.assertIn("[&] { return dispatchTerrain->GetHeightStatic(p.x, p.y, navmeshZ, false); }", FLOOR)
+
     def test_same_limit_as_the_stairs_rule(self):
         self.assertIn("kMaxWaypointDrop = 4.0f;", MOVES)
         self.assertIn("kDownYd = 4.0f;", read("ai/playerbot/policy/travel/PathFloorLookPolicy.h"))

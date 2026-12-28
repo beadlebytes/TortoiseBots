@@ -504,7 +504,7 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
             float coreGround = navmeshZ;
             float const coreMaxZ = dispatchTerrain->GetWaterOrGroundLevel(p.x, p.y, navmeshZ, &coreGround, swims);
             look = PathFloorLook::Look(navmeshZ, lookUp, coreMaxZ, coreGround,
-                dispatchTerrain->GetHeightStatic(p.x, p.y, navmeshZ, false),
+                [&] { return dispatchTerrain->GetHeightStatic(p.x, p.y, navmeshZ, false); },
                 [&](float startZ, float dist)
                 {
                     return VMAP::VMapFactory::createOrGetVMapManager()->getHeight(bot->GetMapId(), p.x, p.y, startZ, dist);

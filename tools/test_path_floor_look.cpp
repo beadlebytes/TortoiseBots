@@ -42,7 +42,7 @@ struct Place
     {
         searches = 0;
         float const ground = CoreGround(z);
-        return Look(z, up, Water(ground), ground, mapZ, [&](float s, float d) { ++searches; return Below(s, d); },
+        return Look(z, up, Water(ground), ground, [&] { return mapZ; }, [&](float s, float d) { ++searches; return Below(s, d); },
             [&](float f) { return Water(f); });
     }
 };
@@ -71,11 +71,16 @@ int main()
     // A step or a walking map under the floor: raised as before.
     CHECK(Near(Place{{10.9f}, 5.0f}.At(10.1f, 1.0f).z, 10.9f));
 
-    // Open ground between the point and the start: the core takes the cellar floor under it.
-    Place cellar{{9.0f}, 10.8f};
-    CHECK(Near(cellar.At(10.5f, 2.0f).z, 9.0f));
-    a = cellar.At(10.5f, 1.0f);
-    CHECK(Near(a.z, 10.8f) && a.other);
+    // A cave mouth: a hole in the ground, which the core does not know. The ground over the point is not there; the floor
+    // under it counts, as in the core, also where a ceiling over the start makes a second search.
+    Place hole{{9.0f}, 10.8f};
+    CHECK(Near(hole.At(10.5f, 2.0f).z, 9.0f));
+    a = hole.At(10.5f, 1.0f);
+    CHECK(Near(a.z, 9.0f) && !a.again && hole.searches == 0);
+    a = Place{{9.0f, 12.0f}, 10.8f}.At(10.5f, 1.0f);
+    CHECK(Near(a.z, 9.0f) && a.again && a.other);
+    // No surface under it: the point is a little under the ground and goes up on it, not onto the ceiling.
+    CHECK(Near(Place{{12.0f}, 10.8f}.At(10.5f, 1.0f).z, 10.8f));
     // Higher than the start: it does not count, and nothing is searched.
     CHECK(Near(Place{{10.0f}, 11.6f}.At(10.5f, 1.0f).z, 10.0f));
 
@@ -94,6 +99,14 @@ int main()
     Answer const wetCore = pier.At(10.5f, 2.0f), wet = pier.At(10.5f, 1.0f);
     CHECK(Near(wetCore.z, 10.35f) && Near(wetCore.ground, 12.3f));
     CHECK(Near(wet.z, 10.35f) && Near(wet.ground, 10.0f) && Near(wet.maxZ, 10.35f) && wet.again && !wet.other);
+
+    // A low dock at 11.7 over deep water: the core goes on the dock; under it the point is 2 yd under the surface, as in
+    // open water. With the bed as deep and no water over it the walking map's height stands.
+    Place deep{{11.7f}, 0.0f, 10.0f};
+    CHECK(Near(deep.At(10.5f, 2.0f).z, 11.7f));
+    a = deep.At(10.5f, 1.0f);
+    CHECK(Near(a.z, 8.0f) && Near(a.ground, 0.0f) && Near(a.maxZ, 8.0f) && a.again && a.other);
+    CHECK(Near(Place{{11.7f}, 0.0f}.At(10.5f, 1.0f).z, 10.5f));
 
     // The short walk's shallow-water step comes after the search (PutPathOnFloor): it lifts a point under its ground.
     auto const step = [](Answer const& found, float z, float ground)
@@ -118,7 +131,8 @@ int main()
         CHECK(Near(step(a, 10.5f, a.ground), 10.0f));
     }
 
-    // Every place with two surfaces and ground on a grid: 2 is the core, 1 is the highest floor up to 1 yd over the point.
+    // Every place with two surfaces and ground on a grid: 2 is the core, 1 is the core on a place
+    // without the surfaces more than 1 yd over the point.
     int wrong = 0, places = 0;
     for (int i = -60; i <= 30; ++i)
         for (int j = i; j <= 30; ++j)
@@ -126,11 +140,12 @@ int main()
             {
                 float const z = 100.0f, s = z + i * 0.1f + 0.05f, t = z + j * 0.1f + 0.05f, m = z + k * 0.1f + 0.02f;
                 Place const p{{s, t}, m};
-                float want = kNone;
-                for (float h : {s, t, m})
-                    if (h <= z + 1.0f && h > want)
-                        want = h;
-                if (want < z - kDownYd)
+                Place low{{}, m};
+                for (float h : {s, t})
+                    if (h <= z + 1.0f)
+                        low.surfaces.push_back(h);
+                float want = low.CoreGround(z);
+                if (want < z - kDownYd || want > z + 1.0f)
                     want = z;
                 Answer const one = p.At(z, 1.0f), two = p.At(z, 2.0f);
                 float const got = z - one.z > kDownYd ? z : one.z; // the stairs rule follows in PutPathOnFloor
@@ -147,11 +162,11 @@ int main()
         c.Note(room.At(10.5f, 1.0f));
         c.Note(wet);
     }
-    { PathCount c(s); c.points = 1; c.Note(cellar.At(10.5f, 1.0f)); }
+    { PathCount c(s); c.points = 1; c.Note(deep.At(10.5f, 1.0f)); }
     CHECK(s.ns.load() > 0);
     s.ns = 6000;
     CHECK(TakeLine(s, 300, 1.0f) == "path floor lookups (300 s, PathFloorLookUpYd 1.00): points 4, searched again 3, other floor 2, "
-        "at most 2.29 yd; 1500 us per 1000 points");
+        "at most 3.70 yd; 1500 us per 1000 points");
     CHECK(TakeLine(s, 301, 2.0f) == "path floor lookups (301 s, PathFloorLookUpYd 2.00): points 0, searched again 0, other floor 0, "
         "at most 0.00 yd; 0 us per 1000 points");
 
