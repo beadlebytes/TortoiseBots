@@ -646,10 +646,10 @@ The floor is the module's own lookup, the one that sets the paths; on a dock or 
 `TortoiseBots: path floor lookups (<s> s, PathFloorLookUpYd <yd>): points <n>, searched again <n>, other floor <n>, at most <yd> yd; <us> us per 1000 points` is written every five minutes, also when all are 0.
 - `points`: path points put on the floor, of the main walk and, with `LandWalkFloor` 1, of the short ones.
 - `searched again`: points where the core took a floor above the lower start. Always 0 at 2, like the next two.
-- `other floor`: points that got another height than the core's. `at most`: the biggest difference.
-- `us per 1000 points`: time of the whole step with its stairs and magma rules; compare the two settings in the same place. 0 = no points.
+- `other floor`: points that got another height than the core's. `at most`: the biggest difference. The number is no verdict: it counts a point taken off the planks of an upper floor (right) and also one that sinks because the walking map lies more than about 1.5 yards under the real floor (wrong).
+- `us per 1000 points`: time of the whole step with its stairs and magma rules; compare the two settings in the same place. 0 = no points. The first line after a live change of the setting holds points of both; leave it out.
 
-The check of a stop (`walks on the floor`, `stop on land`) still asks the core from 2 yards up: under a low upper floor its `over` is below 0, and a bot that stands on such planks is not counted as high.
+The check of a stop (`walks on the floor`, `stop on land`) still asks the core from 2 yards up: under a low upper floor its `over` is below 0, and a bot that stands on such planks is not counted as high. A bot that sank under its real floor gives the same: an `over` clearly below 0 in `stop on land` says only that there is a floor over the bot, so look at that place.
 
 `TortoiseBots: stopped above the floor bot=<name> walk=<main|main again|short|short again|other> over=<yd> at=map <id> (<x> <y> <z>)` names such a bot, once a minute per bot at most.
 

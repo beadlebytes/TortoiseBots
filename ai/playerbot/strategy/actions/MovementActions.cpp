@@ -670,7 +670,8 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
         if (refuse && !bot->GetTransport() && navmeshZ - p.z > LandWalkFloor::kLookYd && !magmaFloorClampedWet)
         {
             float groundZ = ownLook ? look.ground : p.z;
-            float const coreZ = ownLook ? look.maxZ :
+            // The count wants the swimmer's height; for a bot that walks on water, maxZ is the surface itself.
+            float const coreZ = ownLook ? (swims ? look.maxZ : look.maxZ - LandWalkFloor::kSwimYd) :
                 dispatchTerrain->GetWaterOrGroundLevel(p.x, p.y, navmeshZ, &groundZ, true);
             LandWalkFloor::Under const under = LandWalkFloor::UnderTheGround(p.z, coreZ, navmeshZ, groundZ);
             done.underShallow += under == LandWalkFloor::kUnderShallow;

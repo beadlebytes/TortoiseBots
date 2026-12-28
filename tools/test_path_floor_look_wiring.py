@@ -27,7 +27,7 @@ class PathFloorLookWiring(unittest.TestCase):
         after = FLOOR[FLOOR.index("p.z = look.z;"):]
         self.assertEqual(after.count("GetWaterOrGroundLevel("), 2)
         self.assertIn("if (!ownLook)\n                dispatchTerrain->GetWaterOrGroundLevel(", after)
-        self.assertIn("ownLook ? look.maxZ :\n                dispatchTerrain->GetWaterOrGroundLevel(", after)
+        self.assertIn("ownLook ? (swims ? look.maxZ : look.maxZ - LandWalkFloor::kSwimYd) :\n                dispatchTerrain->GetWaterOrGroundLevel(", after)
         self.assertEqual(after.count("float groundZ = ownLook ? look.ground : p.z;"), 2)
 
     def test_the_open_ground_is_read_only_for_a_second_search(self):
