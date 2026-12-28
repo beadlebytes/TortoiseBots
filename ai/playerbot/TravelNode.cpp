@@ -2714,7 +2714,8 @@ struct EndWalkMemoEntry
 };
 constexpr size_t kEndWalkMemoMax = 8192; // emptied whole when full: a path is a few hundred bytes
 // The walks are the navmesh's answers: when squares of it were replaced (core "mmaps reload") a memo is emptied at its
-// next use. Called with EndWalkMemoMutex held; swapsSeen is that memo's own.
+// next use. A walk is found and stored in one tick or under one OffTickRead, so no swap comes between the two.
+// Called with EndWalkMemoMutex held; swapsSeen is that memo's own.
 template <class Memo>
 void DropWalksOfOldNavMesh(Memo& memo, uint32& swapsSeen)
 {

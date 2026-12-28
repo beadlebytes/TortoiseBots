@@ -2837,6 +2837,15 @@ bool TravelMgr::IsUnreachablePointRefused(WorldPosition const& pos) const
         unreachableRefused, ai::kUnreachablePointSlots);
 }
 
+void TravelMgr::ForgetUnreachablePoints()
+{
+    for (uint32 i = 0; i < ai::kUnreachablePointSlots; ++i)
+    {
+        unreachableNoted[i] = ai::DeathAvoidSpot();
+        unreachableRefused[i] = ai::DeathAvoidSpot();
+    }
+}
+
 uint32 TravelMgr::GetFishZone(const AsyncGuidPosition& pos) const
 {
     uint32 zone, subzone;
