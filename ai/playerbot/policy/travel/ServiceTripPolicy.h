@@ -74,7 +74,7 @@ namespace ai
     // A trip to a bare point (target entry 0, no NPC or mailbox): with a service
     // purpose the point counts as reached from counter range. The purpose must be
     // the trip's own: one left over from the bot's last errand ends any walk of
-    // up to 10 yd before its first step (2026-12-28, walk test: 9 of 348).
+    // up to 10 yd before its first step (2026-12-28, walk test: 8 of the 19 walks after a mail trip).
     inline bool ServiceTripAtPoint(std::string const& purpose, int32_t entry, bool sameMap, float yards)
     {
         return entry == 0 && sameMap && yards <= SERVICE_TRIP_COUNTER_ARRIVAL_YD && ServiceTripIsServicePurpose(purpose);
