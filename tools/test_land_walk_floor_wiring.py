@@ -55,7 +55,7 @@ class LandWalkFloorWiring(unittest.TestCase):
         self.assertIn("if (!refuse && !bot->GetTransport() && p.z < navmeshZ && !magmaFloorClampedWet)", FLOOR[gate:i])
         self.assertLess(FLOOR.index("RefuseMagmaMove("), gate)
         self.assertLess(i, FLOOR.index("++done.lowered;"))
-        self.assertEqual(MOVES.count("LandWalkFloor::OutOfTheGround("), 1)
+        self.assertEqual(FLOOR.count("LandWalkFloor::OutOfTheGround("), 1)
 
     def test_the_main_walk_only_counts_points_under_the_ground(self):
         i = FLOOR.index("if (refuse && !bot->GetTransport() && navmeshZ - p.z > LandWalkFloor::kLookYd && !magmaFloorClampedWet)")
@@ -63,6 +63,14 @@ class LandWalkFloorWiring(unittest.TestCase):
         self.assertNotRegex(block, r"p\.z\s*=[^=]")
         self.assertIn("LandWalkFloor::CountUnder(LandWalkFloor::Counters(), floorPoints);", MAIN)
         self.assertNotIn("CountUnder(", LAND)
+
+    def test_a_stop_on_or_under_a_floor_over_water_finds_that_floor(self):
+        rest = body(MOVES, "void MovementAction::NoteFloorAtRest(")
+        water = rest[:rest.index("float floorZ = z;")]
+        self.assertLess(water.index("LandWalkFloor::LookAgain(z, coreZ, groundZ)"), water.index("z + LandWalkFloor::kLookAgainYd"))
+        self.assertLess(water.index("z + LandWalkFloor::kLookAgainYd"), water.index("CountWaterStop("))
+        land = rest[rest.index("float floorZ = z;"):]
+        self.assertLess(land.index("floorZ = LandWalkFloor::OutOfTheGround(floorZ, z, groundZ);"), land.index("CountStop("))
 
     def test_the_point_movement_gets_the_same_end(self):
         self.assertLess(LAND.index("reachedZ = pointPath.back().z;"), LAND.index("->MovePoint(endPos.GetMapId(), reachedX, reachedY, reachedZ,"))

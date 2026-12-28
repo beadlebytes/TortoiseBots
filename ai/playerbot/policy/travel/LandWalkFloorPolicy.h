@@ -164,6 +164,13 @@ namespace LandWalkFloor
         return under != kNotUnder;
     }
 
+    // The core looks for the ground from 2 yd above the height it is asked for. A bot that sank off a dock is 2 yd under the
+    // surface, so the dock is out of that look: ask once more from here. It reaches floors up to 1.6 yd over the surface;
+    // off higher ones the stairs rule keeps the bot from sinking. Not for a bot that stands on the bottom in shallow water:
+    // a floor over that one is a bridge it wades under.
+    constexpr float kLookAgainYd = 1.6f;
+    inline bool LookAgain(float z, float coreZ, float groundZ) { return coreZ >= groundZ || groundZ - z > kSunkYd; }
+
     // over: yards above the module's own floor lookup. True: the bot stands high.
     inline bool CountStop(Stats& s, Stop stop, float over)
     {

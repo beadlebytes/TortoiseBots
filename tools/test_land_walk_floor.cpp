@@ -78,6 +78,15 @@ int main()
     CHECK(!CountWaterStop(w, 10.0f, 8.3f, 10.0f));  // feet on the bottom: counted, not under
     CHECK(!CountWaterStop(w, 12.0f, 12.0f, 10.0f)); // swims in deep water: not counted
     CHECK(!CountWaterStop(w, 10.0f, 10.0f, 10.0f)); // dry
+    // A dock at 10, 1 yd over the surface, sea bed at 0: the first look from 7 finds the bed, the second the dock.
+    CHECK(!CountWaterStop(w, 7.0f, 7.0f, 0.0f));
+    CHECK(LookAgain(7.0f, 7.0f, 0.0f));
+    CHECK(7.0f + kLookAgainYd + 2.0f > 10.5f);     // the second look starts over it
+    CHECK(LookAgain(8.3f, 8.3f, 10.0f));            // under the bottom: a dock may be over it too
+    CHECK(!LookAgain(10.0f, 8.3f, 10.0f));          // wades on the bottom
+    // On that dock, dry: the core's answer is 7, the floor is the dock.
+    CHECK(OutOfTheGround(7.0f, 10.0f, 10.0f) == 10.0f);
+    CHECK(OutOfTheGround(5.5f, 10.5f, 10.0f) == 10.0f);
     Points u;
     u.underShallow = 5; u.underFloor = 2;
     CountUnder(w, u);

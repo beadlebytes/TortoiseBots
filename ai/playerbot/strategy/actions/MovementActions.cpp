@@ -722,8 +722,19 @@ void MovementAction::NoteFloorAtRest(Player* bot, LastMovement& lastMove)
     float const x = bot->GetPositionX(), y = bot->GetPositionY(), z = bot->GetPositionZ();
     if (bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING))
     {
+        TerrainInfo const* const terrain = bot->GetMap()->GetTerrain();
         float groundZ = z;
-        float const coreZ = bot->GetMap()->GetTerrain()->GetWaterOrGroundLevel(x, y, z, &groundZ, true);
+        float coreZ = terrain->GetWaterOrGroundLevel(x, y, z, &groundZ, true);
+        if (LandWalkFloor::LookAgain(z, coreZ, groundZ))
+        {
+            float deckZ = groundZ;
+            float const deckCoreZ = terrain->GetWaterOrGroundLevel(x, y, z + LandWalkFloor::kLookAgainYd, &deckZ, true);
+            if (LandWalkFloor::UnderTheGround(z, deckCoreZ, z, deckZ) == LandWalkFloor::kUnderFloor)
+            {
+                groundZ = deckZ;
+                coreZ = deckCoreZ;
+            }
+        }
         if (LandWalkFloor::CountWaterStop(LandWalkFloor::Counters(), z, coreZ, groundZ) &&
             lastMove.floorMark.LineDue(WorldTimer::getMSTime()))
             TB_LOG_DETAIL("TortoiseBots: stopped under the ground bot=%s walk=%s under=%.2f depth=%.2f at=map %u (%.1f %.1f %.1f)",
@@ -733,6 +744,13 @@ void MovementAction::NoteFloorAtRest(Player* bot, LastMovement& lastMove)
     }
     float floorZ = z;
     bot->UpdateAllowedPositionZ(x, y, floorZ);
+    if (z - floorZ >= LandWalkFloor::kHighYd)
+    {
+        // On a floor over water that answer is 2 yd under the surface: the floor itself counts.
+        float groundZ = floorZ;
+        bot->GetMap()->GetTerrain()->GetWaterOrGroundLevel(x, y, z, &groundZ, true);
+        floorZ = LandWalkFloor::OutOfTheGround(floorZ, z, groundZ);
+    }
     // Where it stands, not where the path should have ended: a stopped path keeps its old end.
     LandWalkFloor::Stop const stop = lastMove.floorMark.From(bot->movespline->GetId(), x, y);
     if (LandWalkFloor::CountStop(LandWalkFloor::Counters(), stop, z - floorZ) &&
