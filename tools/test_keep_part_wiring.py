@@ -52,8 +52,22 @@ class KeepPartMemos(unittest.TestCase):
     def test_remembered_walks_follow_a_live_change(self):
         node = (ROOT / "ai/playerbot/TravelNode.cpp").read_text(encoding="utf-8")
         drop = node[node.index("void DropWalksOfOldNavMesh("):]
-        self.assertIn("KeepPart::On()", drop[:drop.index("\n}\n")])
+        self.assertIn("swaps = WalkRuleNow();", drop[:drop.index("\n}\n")])
+        self.assertIn("KeepPart::WalkRule(MMAP::NavMeshSwap::Instance().Count())", node)
         self.assertEqual(node.count("DropWalksOfOldNavMesh(memo, swapsSeen);"), 2)
+        self.assertIn("On()", read("ai/playerbot/policy/travel/KeepPartPolicy.h").split("WalkRule(std::uint32_t meshSwaps)")[1][:120])
+
+    def test_a_memo_is_asked_for_once_under_its_lock(self):
+        # each call may empty the map, so an iterator from an earlier call is no longer good
+        node = read("ai/playerbot/TravelNode.cpp")
+        self.assertNotIn("WalkMemo().", node)
+        self.assertNotIn("WalkMemo()[", node)
+        self.assertEqual(node.count("auto& memo = StartWalkMemo();") + node.count("auto& memo = EndWalkMemo();"), 3)
+        self.assertEqual(node.count("StoreWalk(StartWalkMemo(), walkRule, ") + node.count("StoreWalk(EndWalkMemo(), walkRule, "), 3)
+
+    def test_route_verdicts_follow_too(self):
+        choose = read("ai/playerbot/strategy/actions/ChooseTravelTargetAction.cpp")
+        self.assertEqual(choose.count("ai::KeepPart::WalkRule(MMAP::NavMeshSwap::Instance().Count())"), 2)
 
 
 if __name__ == "__main__":

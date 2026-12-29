@@ -2720,16 +2720,28 @@ struct EndWalkMemoEntry
 constexpr size_t kEndWalkMemoMax = 8192; // emptied whole when full: a path is a few hundred bytes
 // The walks are the navmesh's answers: when squares of it were replaced (core "mmaps reload") a memo is emptied at its
 // next use. A walk is found and stored in one tick or under one OffTickRead, so no swap comes between the two.
-// The same when AiPlayerbot.KeepPartOverNoPath changes: it decides what a walk gives (one under way then may stay).
+// The same when AiPlayerbot.KeepPartOverNoPath changes: it decides what a walk gives. So the map can be emptied at
+// any call: ask for it once under the lock, and let StoreWalk keep a new walk.
+uint32 WalkRuleNow() { return KeepPart::WalkRule(MMAP::NavMeshSwap::Instance().Count()); }
 // Called with EndWalkMemoMutex held; swapsSeen is that memo's own.
 template <class Memo>
 void DropWalksOfOldNavMesh(Memo& memo, uint32& swapsSeen)
 {
-    uint32 const swaps = MMAP::NavMeshSwap::Instance().Count() * 2 + (KeepPart::On().load(std::memory_order_relaxed) ? 1 : 0);
+    uint32 const swaps = WalkRuleNow();
     if (swapsSeen == swaps)
         return;
     swapsSeen = swaps;
     memo.clear();
+}
+// Under the same mutex. ruleBefore: WalkRuleNow() from before the walk; one found under another rule is not kept.
+template <class Memo, class Key, class Walk>
+void StoreWalk(Memo& memo, uint32 ruleBefore, Key const& key, Walk&& walk)
+{
+    if (WalkRuleNow() != ruleBefore)
+        return;
+    if (memo.size() >= kEndWalkMemoMax)
+        memo.clear();
+    memo[key] = std::forward<Walk>(walk);
 }
 std::unordered_map<EndWalkMemoKey, EndWalkMemoEntry, EndWalkMemoKeyHash>& EndWalkMemo()
 {
@@ -2773,6 +2785,7 @@ bool StartWalkReaches(WorldPosition const& startPos, TravelNode* startNode, Unit
     float const maxStartDistance = startNode->IsTransport() ? 20.0f : TRAVEL_WALK_LEG_REACH_YD;
     TravelPlanSnapshot const* const snap = TravelPlanSnapshot::For(unit);
 
+    uint32 const walkRule = WalkRuleNow();
     EndWalkMemoKey const startKey = MakeEndWalkMemoKey(startPos, startNodePosition);
     bool const startMemoUsable = snap ? snap->mapId == startPos.getMapId() && !snap->ignorePathfinding :
         unit && unit->GetMapId() == startPos.getMapId() && !unit->IsFlying() &&
@@ -2782,8 +2795,9 @@ bool StartWalkReaches(WorldPosition const& startPos, TravelNode* startNode, Unit
     if (startMemoUsable)
     {
         std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
-        auto found = StartWalkMemo().find(startKey);
-        if (found != StartWalkMemo().end())
+        auto& memo = StartWalkMemo();
+        auto found = memo.find(startKey);
+        if (found != memo.end())
         {
             path = found->second;
             memoHit = true;
@@ -2797,9 +2811,7 @@ bool StartWalkReaches(WorldPosition const& startPos, TravelNode* startNode, Unit
         if (startMemoUsable && !TortoiseBots::T5::TurnSkippedTile()) // W2b: no tile-less path in the memo
         {
             std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
-            if (StartWalkMemo().size() >= kEndWalkMemoMax)
-                StartWalkMemo().clear();
-            StartWalkMemo()[startKey] = path;
+            StoreWalk(StartWalkMemo(), walkRule, startKey, path);
         }
     }
     if (startNodePosition.isPathTo(path, maxStartDistance))
@@ -3239,6 +3251,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                     // six minutes, half of them failing). So the answer is kept by the two
                     // places, to a tenth of a yard. Only for a bot on the ground and off a
                     // vehicle, which is all the pathfinder looks at besides the two places.
+                    uint32 const walkRule = WalkRuleNow();
                     EndWalkMemoKey const memoKey = MakeEndWalkMemoKey(endNodePosition, endPos);
                     bool const memoUsable = snap ? snap->mapId == endPos.getMapId() && !snap->ignorePathfinding :
                         unit && unit->GetMapId() == endPos.getMapId() && !unit->IsFlying() &&
@@ -3247,8 +3260,9 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                     if (memoUsable)
                     {
                         std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
-                        auto found = EndWalkMemo().find(memoKey);
-                        if (found != EndWalkMemo().end())
+                        auto& memo = EndWalkMemo();
+                        auto found = memo.find(memoKey);
+                        if (found != memo.end())
                         {
                             endPath = found->second.path;
                             memoHasPath = found->second.hasPath;
@@ -3293,9 +3307,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                     if (memoUsable && !memoHit && !TortoiseBots::T5::TurnSkippedTile()) // W2b: as the start memo
                     {
                         std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
-                        if (EndWalkMemo().size() >= kEndWalkMemoMax)
-                            EndWalkMemo().clear();
-                        EndWalkMemo()[memoKey] = EndWalkMemoEntry{ endPath, hasPath };
+                        StoreWalk(EndWalkMemo(), walkRule, memoKey, EndWalkMemoEntry{ endPath, hasPath });
                     }
                     {
                         // Turn profile: the end walk by how far the last node is from the target, and
@@ -3369,6 +3381,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                 ai::turnprof::SectionScope profStartAsk(profStartAskSlot, "route start walk asked");
                 // Kept by the two places like the end walk, and by the same rule: a bot on the
                 // ground and off a vehicle, for which the path depends on nothing else.
+                uint32 const walkRule = WalkRuleNow();
                 EndWalkMemoKey const startKey = MakeEndWalkMemoKey(startPos, startNodePosition);
                 bool const startMemoUsable = snap ? snap->mapId == startPos.getMapId() && !snap->ignorePathfinding :
                     unit && unit->GetMapId() == startPos.getMapId() && !unit->IsFlying() &&
@@ -3377,8 +3390,9 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                 if (startMemoUsable)
                 {
                     std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
-                    auto found = StartWalkMemo().find(startKey);
-                    if (found != StartWalkMemo().end())
+                    auto& memo = StartWalkMemo();
+                    auto found = memo.find(startKey);
+                    if (found != memo.end())
                     {
                         newStartPath = found->second;
                         startMemoHit = true;
@@ -3395,9 +3409,7 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
                     if (startMemoUsable && !TortoiseBots::T5::TurnSkippedTile()) // W2b: no tile-less path in the memo
                     {
                         std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());
-                        if (StartWalkMemo().size() >= kEndWalkMemoMax)
-                            StartWalkMemo().clear();
-                        StartWalkMemo()[startKey] = newStartPath;
+                        StoreWalk(StartWalkMemo(), walkRule, startKey, newStartPath);
                     }
                 }
                 hasPath = startNodePosition.isPathTo(newStartPath, maxStartDistance);
@@ -3661,7 +3673,7 @@ static std::vector<WorldPosition> SecondDirectTry(WorldPosition const& startPos,
     if (startPos.GetMapId() > 1 || startPos.GetMapId() != endPos.GetMapId())
         return {};
     bool const onPool = TortoiseBots::GraphCache::InPool();
-    LS::NoteWay(LS::Counters(), arrived, onPool, startPos.distance(endPos));
+    LS::NoteWay(LS::Counters(), arrived, onPool, ai::turndeadline::InYieldScope(), startPos.distance(endPos));
     uint32 const nodes = LS::Conf().nodes.load(std::memory_order_relaxed);
     if (arrived || !onPool || !nodes)
         return {};

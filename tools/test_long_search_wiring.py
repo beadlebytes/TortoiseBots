@@ -45,10 +45,14 @@ class LongSearchWiring(unittest.TestCase):
 
     def test_counted_also_when_off(self):
         self.assertLess(SECOND.index("LS::NoteWay("), SECOND.index("!nodes)"))
+        self.assertIn("LS::NoteWay(LS::Counters(), arrived, onPool, ai::turndeadline::InYieldScope(), startPos.distance(endPos));", SECOND)
+        self.assertIn("LS::NoteTry(LS::Counters(), won, outOfTime, doneUs - tryUs, doneUs - directUs);", SECOND)
 
     def test_the_time_stop(self):
         self.assertIn("untilUs = directUs + ", SECOND)
         self.assertLess(SECOND.index("if (tryUs >= untilUs)"), SECOND.index("LS::Try longTry("))
+        self.assertIn("LS::NoteNoTime(LS::Counters());\n        return {};", SECOND)
+        self.assertIn("GetPathFromPath({ startPos }, unit, 40);\n        outOfTime = longTry.outOfTime;", SECOND)
         self.assertIn("LongSearch::NowUs();\n    {", PLAN)  # the clock starts before the first try
         walk = body(WORLDPOS, "std::vector<WorldPosition> WorldPosition::getPathFromPath(")
         self.assertIn("if (LongSearch::Try::MustStop())\n            break;", walk)

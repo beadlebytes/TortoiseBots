@@ -29,6 +29,13 @@ namespace KeepPart
         return on;
     }
 
+    // What an answer kept for later was found under: the count of navmesh swaps and this setting. It is dropped, or not
+    // kept, when this is no longer the same.
+    inline std::uint32_t WalkRule(std::uint32_t meshSwaps)
+    {
+        return meshSwaps * 2 + (On().load(std::memory_order_relaxed) ? 1 : 0);
+    }
+
     // The first answer is a part of the way and the second no mesh path. A mesh path has one of the two bare types; in the
     // core's no-movement areas a failed search comes back as NORMAL | NOT_USING_PATH, still a straight line.
     inline bool SecondIsNoPath(std::uint32_t firstType, std::uint32_t secondType)

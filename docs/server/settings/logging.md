@@ -675,15 +675,20 @@ The check of a stop (`walks on the floor`, `stop on land`) still asks the core f
 - `no path after a part`: those where the first had found part of the way, the second failed, and its straight line passed the check for steep climbs. Counted at both settings.
 - `part kept`: how many of these kept the part. With `KeepPartOverNoPath` 0 always 0. With 1 it is the number before it less the steps for links of the travel graph that bots work out, which keep the old rule; a search counted while the line is written can shift either by a few, and the first line after a live change mixes both settings.
 
+The steps of a travel plan's second try (`LongSearchNodes`) are left out.
+
 These are path steps, not routes or bots: one bot that tries again and again counts each time, and so do checks that only ask for a path. The line says how often the setting acts, not whether a bot got further. For that compare the `TravelMoveFailed` rows, the rescues and teleports of stuck bots and, for the cost, the turn times (`BOTPERF moveLegs` covers short moves only).
 
-`TortoiseBots: direct ways of travel plans (<s> s, LongSearchNodes <n>): <n>, ended short in the turn <n>, on the pool <n> (300 yd or more <n>), second tries <n>, won <n>, out of time <n>, second tries ms total <ms> longest <ms>, both tries longest <ms>` is written every five minutes, also when all are 0.
+`TortoiseBots: direct ways of travel plans (<s> s, LongSearchNodes <n>): <n>, ended short in the turn <n> (travel moves <n>), on the pool <n> (300 yd or more <n>), second tries <n>, won <n>, out of time <n>, second tries ms total <ms> longest <ms>, both tries longest <ms>` is written every five minutes, also when all are 0.
 - The first number: travel plans to a goal less than 3,000 yards away on maps 0 and 1. Each asks the walking map for the direct way first.
-- `ended short`: the direct way did not come within `SpellDistance` yards of the goal, for plans made in the bot's turn and for plans on the think pool. In brackets, of both together, those with a goal 300 yards or more away. Counted at both settings. Many are goals that cannot be walked to at all, or trips that then go over the travel graph.
-- `second tries`, `won`: ways that ended short on the pool and were tried again (`LongSearchNodes` above 2048), and how many then arrived.
+- `ended short`: the direct way did not end within `SpellDistance` yards of the goal and less than 2 yards from its height, for plans made in the bot's turn and for plans on the think pool. In the first brackets those of travel moves that had to be planned in the turn; the rest of the turn's are fights, following, fishing, commands and the walk test. In the second brackets, of turn and pool together, those with a goal 300 yards or more away. Counted at both settings. Many are goals that cannot be walked to at all, or trips that then go over the travel graph.
+- `second tries`, `won`: ways that ended short on the pool and were tried again (`LongSearchNodes` above 2048), and how many then arrived. A plan can still be thrown away before the bot walks it (`BOTTHINK movePlan`), and counts again when it is made anew.
 - `out of time`: stopped by `LongSearchMaxMs`, or not begun because the first try alone took that long (then not in `second tries`).
 - The times: the second tries alone, together and the longest; then the longest first and second try together. They run on the think threads, so they are not world time. Time per second try = total / second tries.
-- The first line after a change of the setting covers both settings.
+- Think time a second try would cost, seen with the setting off: `on the pool` / seconds x the time per second try, which only a run with the setting on can give.
+- Share that got no full second try, with the setting on: (`out of time` + `travel moves`) / (`travel moves` + `on the pool`). With it off `out of time` is always 0.
+- If the core cannot set up the larger search, it says so once per map and size (`GetLongNavMeshQuery: Failed to initialize`), and the second tries run with the usual one.
+- With `TravelPlanSnapshot` 2 the plans it makes again to compare count too. The first line after a change of the setting covers both settings.
 
 `TortoiseBots: travel routes (<s> s, TravelTriggerCheck <n>): plans <n>, over a stub link <n>, bots <n>, top <from>-<to> x<n> ..., over a trigger on the bot's map it may not use <n>, refused by the check <n>` is written every five minutes, also when all are 0. It counts the route plans of travel moves; a kept route, a plan that is still running and one that ran out of time are not plans.
 - `over a stub link`: plans over at least one walk link whose stored path ends more than 20 yd short of its node. `bots`: how many bots made them. `top`: the five links most often used, by node id (`ai_playerbot_travelnode`), or `-`; 0 is a node that is not in the database.

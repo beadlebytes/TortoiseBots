@@ -376,7 +376,7 @@ AiPlayerbot.StuckTravelTeleport = 1
 # A bot's path search has room for 2048 nodes; a long way through hills can need more, and the bot gets only part of it.
 # Above 2048 (at most 16384, try 4096) a travel plan on Kalimdor or in the Eastern Kingdoms whose direct way ends short of a
 # goal less than 3,000 yd away tries that way once more with this much room, before it asks the travel graph. It counts when
-# it arrives (within SpellDistance), else the plan goes on as before. Only for plans made on the think pool
+# it arrives (within SpellDistance and 2 yd in height), else the plan goes on as before. Only for plans made on the think pool
 # (AsyncMovePlan 1). 0 = no second try, as before. Needs a core with PathFinder::SetLongSearch.
 # Line every five minutes, also at 0: "direct ways of travel plans ...". Live on `.reload config`, like the two below.
 # AiPlayerbot.LongSearchNodes = 0

@@ -1,6 +1,10 @@
 // LongSearchPolicy.h: the settings' limits, the open try per thread with its time stop, and the five-minute line.
 //   cl /std:c++17 /EHsc /I. tools/test_long_search.cpp && test_long_search.exe
+#define near // as the Windows headers have them
+#define far
 #include "ai/playerbot/policy/travel/LongSearchPolicy.h"
+#undef near
+#undef far
 #include <thread>
 
 using namespace ai::LongSearch;
@@ -35,19 +39,20 @@ int main()
     CHECK(!Try::Current() && !Try::MustStop());
 
     Stats s;
-    CHECK(TakeLine(s, 300, 0) == "direct ways of travel plans (300 s, LongSearchNodes 0): 0, ended short in the turn 0, on the pool 0 "
+    CHECK(TakeLine(s, 300, 0) == "direct ways of travel plans (300 s, LongSearchNodes 0): 0, ended short in the turn 0 (travel moves 0), on the pool 0 "
         "(300 yd or more 0), second tries 0, won 0, out of time 0, second tries ms total 0.0 longest 0.0, both tries longest 0.0");
-    NoteWay(s, true, true, 1000.0f);
-    NoteWay(s, true, false, 1000.0f);
-    NoteWay(s, false, false, 299.0f);   // short, in the turn, near goal
-    NoteWay(s, false, true, 300.0f);    // short, on the pool, far goal
-    NoteWay(s, false, true, 100.0f);
-    NoteWay(s, false, true, 2900.0f);
+    NoteWay(s, true, true, false, 1000.0f);
+    NoteWay(s, true, false, true, 1000.0f);
+    NoteWay(s, false, false, false, 299.0f); // short, in the turn, a fight or a command
+    NoteWay(s, false, false, true, 100.0f);  // short, in the turn, a travel move
+    NoteWay(s, false, true, false, 300.0f);  // short, on the pool, far goal
+    NoteWay(s, false, true, false, 100.0f);
+    NoteWay(s, false, true, true, 2900.0f);  // the pool goes first
     NoteTry(s, true, false, 9000, 12000);
     NoteTry(s, false, true, 30000, 41000);
     NoteTry(s, true, true, 1500, 2000); // near enough when its time ran out: won, not out of time
     NoteNoTime(s);
-    CHECK(TakeLine(s, 300, 4096) == "direct ways of travel plans (300 s, LongSearchNodes 4096): 6, ended short in the turn 1, on the pool 3 "
+    CHECK(TakeLine(s, 300, 4096) == "direct ways of travel plans (300 s, LongSearchNodes 4096): 7, ended short in the turn 2 (travel moves 1), on the pool 3 "
         "(300 yd or more 2), second tries 3, won 2, out of time 2, second tries ms total 40.5 longest 30.0, both tries longest 41.0");
     CHECK(TakeLine(s, 300, 0).find("LongSearchNodes 0): 0, ended short in the turn 0") != std::string::npos); // the line takes the counters
 

@@ -27,6 +27,7 @@
 #include "playerbot/TravelRepickPolicy.h"
 #include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
+#include "playerbot/policy/travel/KeepPartPolicy.h"
 #include "playerbot/policy/travel/RouteCheckKeys.h"
 #include "playerbot/policy/rpg/WorkIdlePolicy.h"
 #include "playerbot/policy/rpg/RpgMixerPolicy.h"
@@ -2537,14 +2538,16 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
         << position->getMapId() << ':' << int32(std::floor(position->getX() / 25.0f)) << ':' << int32(std::floor(position->getY() / 25.0f));
 
     time_t const now = time(nullptr);
+    uint32 walkRule = 0;
     {
         std::lock_guard<std::mutex> lock(cacheMutex);
         // Navmesh squares were replaced (core "mmaps reload"): every verdict is the old one's. The check below and the
-        // store after it lie in one tick or under one OffTickRead, so no swap comes between them.
-        uint32 const swaps = MMAP::NavMeshSwap::Instance().Count();
-        if (swapsSeen != swaps)
+        // store after it lie in one tick or under one OffTickRead, so no swap comes between them. The same when
+        // AiPlayerbot.KeepPartOverNoPath changes, which can happen in between: see the store.
+        walkRule = ai::KeepPart::WalkRule(MMAP::NavMeshSwap::Instance().Count());
+        if (swapsSeen != walkRule)
         {
-            swapsSeen = swaps;
+            swapsSeen = walkRule;
             cache.clear();
         }
         auto it = cache.find(key.str());
@@ -2572,7 +2575,10 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
         blocker = "no route (turn limit)";
         ai::turndeadline::NoteSetAside();
     }
+    bool const keptOk = ok && !setAside;
     std::lock_guard<std::mutex> lock(cacheMutex);
+    if (walkRule != ai::KeepPart::WalkRule(MMAP::NavMeshSwap::Instance().Count()))
+        return keptOk;
     if (cache.size() > 50000)
     {
         for (auto it = cache.begin(); it != cache.end();)
@@ -2580,7 +2586,6 @@ bool ai::SharedRouteIsSurvivable(Player* bot, WorldPosition* position, std::stri
         if (cache.size() > 50000)
             cache.clear();
     }
-    bool const keptOk = ok && !setAside;
     cache[key.str()] = { keptOk, keptOk ? std::string() : blocker, now + 300 };
     return keptOk;
 }

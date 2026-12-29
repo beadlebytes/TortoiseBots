@@ -1,7 +1,8 @@
 // pi-lens-ignore-file: all
 // .bot travelroute <map> <ax> <ay> <az> <bx> <by> <bz> [bot name]: the route the module plans from A to B.
 //
-// The same planner a bot's travel move uses (TravelNodeMap::GetFullPath), planned as a bot: the
+// The same planner a bot's travel move uses (TravelNodeMap::GetFullPath), but in the turn: no second try
+// (AiPlayerbot.LongSearchNodes), so a bot may walk a direct way this does not show. Planned as a bot: the
 // one named, else any pool bot in the world on that map (the pathfinder needs a unit on the map;
 // with none every walk leg comes back empty, 2026-12-15). That bot's faction, level and gold
 // limits apply. Printed as its turning points: every point that is not a plain walk

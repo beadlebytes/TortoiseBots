@@ -106,9 +106,9 @@ class StartWalkTest(unittest.TestCase):
     def test_walk_is_asked_as_get_route_asks_it(self):
         for line in ("maxStartDistance = startNode->IsTransport() ? 20.0f : TRAVEL_WALK_LEG_REACH_YD;",
                      "EndWalkMemoKey const startKey = MakeEndWalkMemoKey(startPos, startNodePosition);",
-                     "auto found = StartWalkMemo().find(startKey);",
-                     "if (StartWalkMemo().size() >= kEndWalkMemoMax)",
-                     "StartWalkMemo()[startKey] = ",
+                     "auto& memo = StartWalkMemo();",
+                     "auto found = memo.find(startKey);",
+                     "StoreWalk(StartWalkMemo(), walkRule, startKey, ",
                      "std::lock_guard<std::mutex> memoLock(EndWalkMemoMutex());"):
             self.assertIn(line, START_WALK, line)
             self.assertIn(line, FULL_ROUTE, line)

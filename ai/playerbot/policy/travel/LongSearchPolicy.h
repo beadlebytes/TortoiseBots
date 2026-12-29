@@ -73,7 +73,7 @@ namespace LongSearch
 
     struct Stats
     {
-        std::atomic<std::uint32_t> ways{0}, shortInTurn{0}, shortOnPool{0}, shortFar{0}, tries{0}, won{0}, outOfTime{0};
+        std::atomic<std::uint32_t> ways{0}, shortInTurn{0}, shortTravelMove{0}, shortOnPool{0}, shortFar{0}, tries{0}, won{0}, outOfTime{0};
         std::atomic<std::uint64_t> tryUs{0}, tryMaxUs{0}, bothMaxUs{0};
     };
     inline Stats& Counters()
@@ -89,14 +89,17 @@ namespace LongSearch
             ;
     }
 
-    // Counts the direct way of a plan. arrived: near enough for the plan; wayYd: straight from start to goal.
-    inline void NoteWay(Stats& s, bool arrived, bool onPool, float wayYd)
+    // Counts the direct way of a plan. arrived: near enough for the plan; travelMove: made in the
+    // turn for a travel move, whose plan usually goes to the pool; wayYd: straight from start to goal.
+    inline void NoteWay(Stats& s, bool arrived, bool onPool, bool travelMove, float wayYd)
     {
         auto const relaxed = std::memory_order_relaxed;
         s.ways.fetch_add(1, relaxed);
         if (arrived)
             return;
         (onPool ? s.shortOnPool : s.shortInTurn).fetch_add(1, relaxed);
+        if (travelMove && !onPool)
+            s.shortTravelMove.fetch_add(1, relaxed);
         if (wayYd >= kFarYd)
             s.shortFar.fetch_add(1, relaxed);
     }
@@ -123,12 +126,13 @@ namespace LongSearch
     {
         auto take = [](auto& value) { return static_cast<unsigned long long>(value.exchange(0, std::memory_order_relaxed)); };
         unsigned long long const ways = take(s.ways), inTurn = take(s.shortInTurn), onPool = take(s.shortOnPool);
-        unsigned long long const far = take(s.shortFar), tries = take(s.tries), won = take(s.won), outOfTime = take(s.outOfTime);
+        unsigned long long const travelMove = take(s.shortTravelMove), farWays = take(s.shortFar);
+        unsigned long long const tries = take(s.tries), won = take(s.won), outOfTime = take(s.outOfTime);
         unsigned long long const us = take(s.tryUs), maxUs = take(s.tryMaxUs), bothUs = take(s.bothMaxUs);
         char buf[384];
-        std::snprintf(buf, sizeof(buf), "direct ways of travel plans (%u s, LongSearchNodes %u): %llu, ended short in the turn %llu, on "
-            "the pool %llu (300 yd or more %llu), second tries %llu, won %llu, out of time %llu, second tries ms total %.1f longest "
-            "%.1f, both tries longest %.1f", seconds, nodes, ways, inTurn, onPool, far, tries, won, outOfTime, us / 1000.0,
+        std::snprintf(buf, sizeof(buf), "direct ways of travel plans (%u s, LongSearchNodes %u): %llu, ended short in the turn %llu "
+            "(travel moves %llu), on the pool %llu (300 yd or more %llu), second tries %llu, won %llu, out of time %llu, second tries ms total %.1f longest "
+            "%.1f, both tries longest %.1f", seconds, nodes, ways, inTurn, travelMove, onPool, farWays, tries, won, outOfTime, us / 1000.0,
             maxUs / 1000.0, bothUs / 1000.0);
         return buf;
     }
