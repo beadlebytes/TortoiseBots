@@ -30,6 +30,7 @@
 #include "../ai/playerbot/policy/travel/OldFightAnswerPolicy.h"
 #include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
 #include "../ai/playerbot/policy/travel/KeepPartPolicy.h"
+#include "../ai/playerbot/policy/travel/LongSearchPolicy.h"
 #include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
 #include "../runtime/policy/movement/MoveFreezePolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
@@ -253,6 +254,21 @@ static void ReloadTurnCapKeys()
     uint32 const keepPart = ReadLiveConfUint("KeepPartOverNoPath", "AiPlayerbot.KeepPartOverNoPath") ? 1 : 0;
     if (keepPart != ai::KeepPart::On().exchange(keepPart))
         TB_LOG_BASIC("TortoiseBots: a failed second path search does not replace the part found (AiPlayerbot.KeepPartOverNoPath): %u", keepPart);
+    {
+        namespace LS = ai::LongSearch;
+        LS::Settings& conf = LS::Conf();
+        uint32 const nodes = LS::ClampNodes(ReadLiveConfUint("LongSearchNodes", "AiPlayerbot.LongSearchNodes"));
+        uint32 const corners = LS::ClampCorners(ReadLiveConfUint("LongSearchCorners", "AiPlayerbot.LongSearchCorners", 16));
+        uint32 const minLeft = LS::ClampMinLeftYd(ReadLiveConfUint("LongSearchMinLeftYd", "AiPlayerbot.LongSearchMinLeftYd", 5));
+        uint32 const maxMs = LS::ClampMaxMs(ReadLiveConfUint("LongSearchMaxMs", "AiPlayerbot.LongSearchMaxMs", 40));
+        bool changed = corners != conf.corners.exchange(corners);
+        changed = minLeft != conf.minLeftYd.exchange(minLeft) || changed;
+        changed = maxMs != conf.maxMs.exchange(maxMs) || changed;
+        changed = nodes != conf.nodes.exchange(nodes) || changed;
+        if (changed)
+            TB_LOG_BASIC("TortoiseBots: second try for a way the path search gives up on (AiPlayerbot.LongSearchNodes): %u nodes%s, "
+                "%u corners, from %u yd short, both tries at most about %u ms", nodes, nodes ? "" : " (off)", corners, minLeft, maxMs);
+    }
     uint32 const frozenSec = ai::MoveFreeze::ClampSec(ReadLiveConfUint("FrozenBotLogSec", "AiPlayerbot.FrozenBotLogSec",
         ai::MoveFreeze::kDefaultSec));
     if (frozenSec != ai::MoveFreeze::LimitSec().exchange(frozenSec))
@@ -582,7 +598,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
-    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches" and "frozen bots" lines every five minutes, whatever their
+    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "whole-way searches" and "frozen bots" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
@@ -620,6 +636,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace KP = ai::KeepPart;
                 std::string const partLine = KP::TakeLine(KP::Counters(), sinceMs / 1000, KP::On().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", partLine.c_str());
+                namespace LS = ai::LongSearch;
+                std::string const wayLine = LS::TakeLine(LS::Counters(), sinceMs / 1000, LS::Conf().nodes.load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", wayLine.c_str());
                 namespace MF = ai::MoveFreeze;
                 std::string const frozenLine = MF::TakeLine(MF::Counters(), sinceMs / 1000, MF::LimitSec().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", frozenLine.c_str());

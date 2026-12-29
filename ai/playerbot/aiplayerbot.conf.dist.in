@@ -373,6 +373,20 @@ AiPlayerbot.StuckTravelTeleport = 1
 # Line every five minutes: "second path searches ...".
 # AiPlayerbot.KeepPartOverNoPath = 0
 
+# A bot's path search has room for 2048 nodes; a long way through hills can need more, and the bot gets only part of it.
+# Above 2048 (at most 16384, try 4096) a whole way on Kalimdor or in the Eastern Kingdoms that ends short is planned once
+# more with that much room, and the second answer counts when it arrives. Costs time for ways that end short, none for the
+# others. 0 = no second try, as before. Creatures are not touched. Needs a core with PathFinder::SetLongSearch.
+# Line every five minutes, also at 0: "whole-way searches ...". Live on `.reload config`, like the three below.
+# AiPlayerbot.LongSearchNodes = 0
+# Corners of the way the second try looks ahead (3 to 32; the first one looks 3 ahead).
+# AiPlayerbot.LongSearchCorners = 16
+# A way that ends this many yards or more from its goal is short of it (1 to 100). Also counts at LongSearchNodes 0.
+# AiPlayerbot.LongSearchMinLeftYd = 5
+# Milliseconds after which the second try stops at its next step and the first answer stands, counted from the start of the
+# first (1 to 1000).
+# AiPlayerbot.LongSearchMaxMs = 40
+
 # Seconds a bot must want to move and be unable to before it counts as frozen (0 to 600, 0 = off). Log only: a "frozen bot
 # start" and a "frozen bot end" line a freeze. A bot that is dead, eating, on a boat or in flight is only counted.
 # Line every five minutes: "frozen bots ...". Temporary. Live on `.reload config`.

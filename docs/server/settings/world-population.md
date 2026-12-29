@@ -83,6 +83,10 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.LandWalkFloor`](#aiplayerbotlandwalkfloor) | `0` | Short walks go on the floor instead of half a yard above it. |
 | [`AiPlayerbot.PathFloorLookUpYd`](#aiplayerbotpathfloorlookupyd) | `2` | How far above a path point the search for its floor starts, in yards. |
 | [`AiPlayerbot.KeepPartOverNoPath`](#aiplayerbotkeeppartovernopath) | `0` | A path search that fails does not replace the part of the way already found. |
+| [`AiPlayerbot.LongSearchNodes`](#aiplayerbotlongsearchnodes) | `0` | Room for a second try when a bot's path search ends short of the goal. |
+| [`AiPlayerbot.LongSearchCorners`](#aiplayerbotlongsearchnodes) | `16` | Corners the second try looks ahead. |
+| [`AiPlayerbot.LongSearchMinLeftYd`](#aiplayerbotlongsearchnodes) | `5` | Yards from the goal at which a way counts as short of it. |
+| [`AiPlayerbot.LongSearchMaxMs`](#aiplayerbotlongsearchnodes) | `40` | Milliseconds after which the second try is given up. |
 | [`AiPlayerbot.TravelTriggerCheck`](#aiplayerbottraveltriggercheck) | `0` | Bots leave teleport triggers alone whose condition they do not meet, also the round ones. |
 | [`AiPlayerbot.UnstuckHearthMinDistance`](#aiplayerbotunstuckhearthmindistance) | `300` | Minimum distance from bind point before an unstuck bot casts hearthstone. |
 | [`AiPlayerbot.BotQuestLogUpkeep`](#aiplayerbotbotquestlogupkeep) | `1` | Enables autonomous quest log pruning, turn-in prioritization, and cleanup. |
@@ -1013,6 +1017,14 @@ Whether a path search that fails may replace the part of the way already found.
 **Default:** `0` (as before) · **Values:** `0` or `1` · **Restart:** not needed, `.reload config`
 
 A path is searched without steep ground first. On a long way that often gets only part of it, and a second search that may take steep ground follows, because some stairs are marked as steep. When the second fails, because there is no path or it has too many points for the core, the core answers with a straight line to the goal. The check for steep climbs can let that line pass, and then it took the place of the part: the route ended there. With `1` the part is kept. A route is planned on from its end, up to the usual number of steps, which costs more searches; a short walk goes only as far as the part. A bot may then stand at a dead end instead of where it started. The old rule stays for the links of the travel graph that bots work out (`.bot repathlink` follows the setting), for the walk orders of dungeon runs, and for the second try of the path test (travel debug command, `deadzone.csv`). See the second path searches line in [Logging](logging.md).
+
+### `AiPlayerbot.LongSearchNodes`
+Room, in nodes, for a second try when a bot's path search ends short of the goal.
+**Default:** `0` (no second try, as before) · **Values:** `0`, or `2049` to `16384`, try `4096`; up to 2048 counts as 0 · **Restart:** not needed, `.reload config`
+
+The core's path search stops at 2048 nodes and hands back the part it has. A long way through hills can need more. With this setting a way that ends `AiPlayerbot.LongSearchMinLeftYd` yards or more from its goal is planned once more: with this many nodes, `AiPlayerbot.LongSearchCorners` corners looked ahead instead of 3, and at each step the part that ends nearer the goal. The second answer counts only when it arrives, else the first one stands. A way that arrives at the first try is the same as before and costs nothing more.
+
+It holds for bots that ask for the whole way, up to 40 steps, on maps 0 and 1. Checks with fewer steps, links of the travel graph that bots work out, dungeons and creatures are not touched. The second try stops at the first step that ends `AiPlayerbot.LongSearchMaxMs` milliseconds after the start of the first one, or when the time of the bot's turn is over; one step can still run past that. Each thread that makes a second try keeps a search object of about 170 KB per map at 4096 nodes. See the whole-way searches line in [Logging](logging.md).
 
 ### `AiPlayerbot.TravelTriggerCheck`
 Whether bots leave a teleport trigger alone when they do not meet its condition, also a round one.
