@@ -7689,6 +7689,18 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
     }
 }
 
+namespace
+{
+    // Log only: a bot that was aboard a boat when a navmesh square was replaced, until it leaves the boat. Its route must
+    // last until the stop, also asleep.
+    struct SwapRider
+    {
+        uint32_t boat = 0;     // entry
+        uint32_t sinceMs = 0;  // the first swap of this ride
+        uint32_t swaps = 0;    // during this ride
+    };
+}
+
 void BotManager::UpdateBots(uint32_t diff)
 {
     // Per-bot action log retention (AiPlayerbot.ActionLogMaxAgeDays/MaxTotalMB):
@@ -7702,11 +7714,58 @@ void BotManager::UpdateBots(uint32_t diff)
     // one's answer. World thread, before any turn of this pass. What one bot or guild order remembers runs out by itself (5 to 30 minutes).
     static uint32_t navSwapSeen = 0; // T4: world-thread
     uint32_t const navSwaps = MMAP::NavMeshSwap::Instance().Count();
-    if (navSwapSeen != navSwaps)
+    bool const swapped = navSwapSeen != navSwaps;
+    if (swapped)
     {
         navSwapSeen = navSwaps;
         sTravelMgr.ForgetUnreachablePoints();
         ai::TakerReachabilityCache::Instance().ClearAll();
+    }
+    static std::unordered_map<uint32_t, SwapRider> swapRiders; // T4: world-thread
+    for (auto rider = swapRiders.begin(); rider != swapRiders.end();)
+    {
+        auto const it = m_bots.find(rider->first);
+        ::Player* const bot = it != m_bots.end() ?
+            sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
+        // On its way between two maps, with the boat or off it: the next pass that finds it in the world tells.
+        if (bot && (!bot->IsInWorld() || bot->IsBeingTeleported() ||
+            (bot->GetTransport() && bot->GetTransport()->GetEntry() == rider->second.boat)))
+        {
+            ++rider;
+            continue;
+        }
+        uint32_t const sec = WorldTimer::getMSTimeDiff(rider->second.sinceMs, WorldTimer::getMSTime()) / 1000;
+        if (bot)
+        {
+            PlayerbotAI* const ai = it->second.aiAdapter ? it->second.aiAdapter->GetAI() : nullptr;
+            TB_LOG_BASIC("TortoiseBots: NAVSWAP left boat bot=%s boat=%u map=%u at=%.1f %.1f %.1f water=%u asleep=%u sec=%u swaps=%u",
+                bot->GetName(), rider->second.boat, bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(),
+                bot->GetPositionZ(), bot->IsInWater() ? 1u : 0u, ai && ai->LastTurnWasMinimal() ? 1u : 0u, sec,
+                rider->second.swaps);
+        }
+        else
+            TB_LOG_BASIC("TortoiseBots: NAVSWAP left boat bot=%u boat=%u logged out sec=%u swaps=%u", rider->first,
+                rider->second.boat, sec, rider->second.swaps);
+        rider = swapRiders.erase(rider);
+    }
+    if (swapped)
+    {
+        uint32_t aboard = 0;
+        for (auto const& [guidLow, entry] : m_bots)
+        {
+            ::Player* const bot = entry.record.lifecycle == BotLifecycle::InWorld ?
+                sObjectAccessor.FindPlayerNotInWorld(entry.record.characterGuid) : nullptr;
+            if (!bot || !bot->GetTransport())
+                continue;
+            ++aboard;
+            SwapRider& rider = swapRiders[guidLow];
+            if (!rider.swaps++)
+            {
+                rider.boat = bot->GetTransport()->GetEntry();
+                rider.sinceMs = WorldTimer::getMSTime();
+            }
+        }
+        TB_LOG_BASIC("TortoiseBots: NAVSWAP number=%u aboard=%u", navSwaps, aboard);
     }
 
     // Think pool (AiPlayerbot.ThinkThreads): started once, before any turn can

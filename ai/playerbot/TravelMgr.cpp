@@ -2839,11 +2839,16 @@ bool TravelMgr::IsUnreachablePointRefused(WorldPosition const& pos) const
 
 void TravelMgr::ForgetUnreachablePoints()
 {
+    uint32 const now = WorldTimer::getMSTime();
+    uint32 noted = 0, refused = 0; // those that still counted
     for (uint32 i = 0; i < ai::kUnreachablePointSlots; ++i)
     {
+        noted += ai::DeathSpotActive(now, unreachableNoted[i].expiryMs);
+        refused += ai::DeathSpotActive(now, unreachableRefused[i].expiryMs);
         unreachableNoted[i] = ai::DeathAvoidSpot();
         unreachableRefused[i] = ai::DeathAvoidSpot();
     }
+    sLog.outString("TortoiseBots: NAVSWAP forgot refused=%u noted=%u", refused, noted);
 }
 
 uint32 TravelMgr::GetFishZone(const AsyncGuidPosition& pos) const
