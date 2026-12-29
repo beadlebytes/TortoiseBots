@@ -368,7 +368,8 @@ AiPlayerbot.StuckTravelTeleport = 1
 # trip it would have flown or sailed.
 # AiPlayerbot.TravelRoadsMinTripYd = 100
 # AiPlayerbot.TravelRoadsMaxTripYd = 3000
-# Seconds until a trip that found no walk over the road tries it again. A piece of road with no walk waits 12 times as long.
+# Seconds until a trip that found no walk over the road, or was too long or out of time once walked, tries it again. A piece
+# of road with no walk waits 12 times as long.
 # AiPlayerbot.TravelRoadsRetrySec = 300
 # Milliseconds after which a plan looks no further for walks over the road and goes on without it: in a bot's turn (0 = no limit),
 # and on the think pool (AiPlayerbot.AsyncMovePlan), where no turn waits for it but a map swap does (1 to 500). The walk it

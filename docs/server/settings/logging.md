@@ -625,7 +625,7 @@ After a `.reload config` the next line covers both values of the setting.
 `TortoiseBots: travel roads (<s> s, TravelRoads <n>, <n> points): asked <n>, taken <n>, open country cheaper <n>, no road in reach <n>, not its own trip <n>, failed before <n>, no walk to the road <n>, no walk along it <n>, no walk off it <n>, plan time <n>, turn time <n>, left out after turn times <n>; planned road yards <n>, off road <n>, straight <n>; gaps crossed <n>, stretches closed <n>, longest plan <n> ms` is written every five minutes, also when all are 0.
 - `asked`: plans for trips within `TravelRoadsMinTripYd` and `TravelRoadsMaxTripYd`. Each ends in one of the counts after it. A bot plans a trip more than once, so these are not trips.
 - `not its own trip`: the bot is dead, in combat, fleeing or following. A plan without a snapshot of the bot (`TravelPlanSnapshot` 0, or a comparison plan of its mode 2) takes no road and is not counted at all.
-- `failed before`: the same trip found no walk less than `TravelRoadsRetrySec` ago.
+- `failed before`: the same trip came to nothing (no walk, too long once walked, or out of time) less than `TravelRoadsRetrySec` ago.
 - `open country cheaper`: by air, or once the walks to and from the road were known.
 - `plan time`: the plan reached `TravelRoadsPlanMs` or `TravelRoadsPoolPlanMs`; that trip goes without roads.
 - `turn time`: the bot's turn was over; it goes on in a later turn. `left out after turn times`: after three turns in a row that were cut short, for whatever reason, a bot gets one with extra time, and a plan in that one goes without roads.
