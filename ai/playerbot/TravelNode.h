@@ -142,6 +142,10 @@ namespace ai
         PathSource pathSource;           // map, terrain, ids, position, size and movement flags
         bool inWater = false;            // IsInWater (the swimmer's sea floor lift and sea leg)
         WorldPosition position;          // WorldPosition(bot): the swimmer's own spot
+
+        // The road planner (AiPlayerbot.TravelRoads): alive, out of combat, not fleeing, no real player to follow, and
+        // alone or the leader of its group. Not compared by Differ.
+        bool ownTrip = false;
     };
 
     // A teleport trigger on the bot's map: does the bot meet its condition (AiPlayerbot.TravelTriggerCheck,

@@ -17,6 +17,7 @@
 #include "BotCommandHandlers.h"
 #include "CommandShared.h"
 #include "../ai/playerbot/TravelNode.h"
+#include "../ai/playerbot/TravelRoads.h"
 #include "../ai/playerbot/WorldPosition.h"
 #include "../runtime/BotManager.h"
 #include "ObjectAccessor.h"
@@ -95,6 +96,8 @@ bool HandleTravelRoute(ChatHandler* handler, char const* args)
     ai::WorldPosition const b(mapId, bx, by, bz);
     ai::TravelPath path = ai::TravelNodeMap::GetFullPath(a, b, asBot);
     std::string const fail = ai::TravelNodeMap::LastRouteFail();
+    if (!ai::TravelRoads::LastNote().empty())
+        Say(handler, ai::TravelRoads::LastNote());
     std::vector<ai::PathNodePoint> const& points = path.GetPath();
     char line[400];
     snprintf(line, sizeof(line), "from map %u (%.1f %.1f %.1f) to (%.1f %.1f %.1f), %.0f yd straight, planned as %s (level %u, %s; a route that starts at an inn is its hearthstone): %u points%s%s", mapId, ax, ay, az, bx, by, bz,

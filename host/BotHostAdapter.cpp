@@ -27,6 +27,8 @@
 #include "../ai/playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "../ai/playerbot/policy/travel/EliteStepAwayPolicy.h"
 #include "../ai/playerbot/policy/travel/FlightPlanGoalPolicy.h"
+#include "../ai/playerbot/policy/travel/RoadNetworkPolicy.h"
+#include "../ai/playerbot/TravelRoads.h"
 #include "../ai/playerbot/policy/travel/OldFightAnswerPolicy.h"
 #include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
 #include "../ai/playerbot/policy/travel/KeepPartPolicy.h"
@@ -222,6 +224,24 @@ static void ReloadLongSearchAreas()
     LS::Areas().Set(std::move(list));
     TB_LOG_BASIC("TortoiseBots: second try by area (AiPlayerbot.LongSearchAreas): %s%s", shown.empty() ? "none, LongSearchNodes everywhere" :
         shown.c_str(), wrong.c_str());
+}
+
+// Bots take the road (AiPlayerbot.TravelRoads*, RoadNetworkPolicy.h).
+static void ReloadTravelRoadKeys()
+{
+    ai::Roads::Settings& live = ai::Roads::Live();
+    bool const on = ReadLiveConfUint("TravelRoads", "AiPlayerbot.TravelRoads") != 0;
+    live.offRoadCost = ai::Roads::ClampOffRoadCost(ReadLiveConfFloat("TravelRoadsOffRoadCost", "AiPlayerbot.TravelRoadsOffRoadCost", 1.5f));
+    live.minTripYd = ReadLiveConfUint("TravelRoadsMinTripYd", "AiPlayerbot.TravelRoadsMinTripYd", 100);
+    live.maxTripYd = ReadLiveConfUint("TravelRoadsMaxTripYd", "AiPlayerbot.TravelRoadsMaxTripYd", 3000);
+    live.retrySec = std::min<uint32>(ReadLiveConfUint("TravelRoadsRetrySec", "AiPlayerbot.TravelRoadsRetrySec", 300), 86400);
+    live.planMs = ReadLiveConfUint("TravelRoadsPlanMs", "AiPlayerbot.TravelRoadsPlanMs", 50);
+    if (on) // the file is only read while the roads are on
+        ai::TravelRoads::Load(ReadLiveConfText("TravelRoadsFile", "AiPlayerbot.TravelRoadsFile"));
+    if (on != live.on.exchange(on) || on)
+        TB_LOG_BASIC("TortoiseBots: bots take the road (AiPlayerbot.TravelRoads): %u, a yard off it counts %.2f, trips of %u to %u yd, "
+            "a failed trip waits %u s, at most %u ms a plan%s", on ? 1 : 0, live.offRoadCost.load(), live.minTripYd.load(), live.maxTripYd.load(),
+            live.retrySec.load(), live.planMs.load(), on && !ai::TravelRoads::PointCount() ? " (no effect: no road lines loaded)" : "");
 }
 
 // Whom a bot with the seek role attacks (AiPlayerbot.WorldPvpOdds*).
@@ -513,6 +533,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
     if (s_turnCapKeysDue.exchange(false))
     {
         ReloadTurnCapKeys();
+        ReloadTravelRoadKeys();
         TortoiseBots::ReloadCadenceConf(); // R-cad: bots pick a new value up within 5 s
         PassingBuffsService::Instance().ReloadConfig(); // PassingBuffChance, PauseSeconds, RetrySeconds
         ai::ReloadLowLevelMountKeys(); // LowLevelMountShare, LowLevelMountList
@@ -642,7 +663,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
-    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "direct ways of travel plans" and "frozen bots" lines every five minutes, whatever their
+    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "direct ways of travel plans", "travel roads" and "frozen bots" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
@@ -668,6 +689,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace FP = ai::FlightPlanGoal;
                 std::string const planLine = FP::TakeLine(FP::Counters(), sinceMs / 1000, FP::GoalYd().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", planLine.c_str());
+                std::string const roadLine = ai::Roads::TakeLine(ai::Roads::Counters(), sinceMs / 1000,
+                    ai::Roads::Live().on.load(std::memory_order_relaxed), ai::TravelRoads::PointCount());
+                TB_LOG_BASIC("TortoiseBots: %s", roadLine.c_str());
                 namespace OF = ai::OldFightAnswer;
                 std::string const fightLine = OF::TakeLine(OF::Counters(), sinceMs / 1000);
                 TB_LOG_BASIC("TortoiseBots: %s", fightLine.c_str());

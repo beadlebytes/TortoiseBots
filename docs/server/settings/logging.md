@@ -621,6 +621,18 @@ The times are the walk check and the search, without the move after it. After a 
 
 After a `.reload config` the next line covers both values of the setting.
 
+### Travel roads line
+
+`TortoiseBots: travel roads (<s> s, TravelRoads <n>, <n> points): asked <n>, taken <n>, open country cheaper <n>, no road in reach <n>, not its own trip <n>, failed before <n>, no walk to the road <n>, no walk along it <n>, no walk off it <n>, plan time <n>, turn time <n>; planned road yards <n>, off road <n>, straight <n>; gaps crossed <n>, stretches closed <n>, longest plan <n> ms` is written every five minutes, also when all are 0.
+- `asked`: plans for trips within `TravelRoadsMinTripYd` and `TravelRoadsMaxTripYd`. Each ends in one of the counts after it. A bot plans a trip more than once, so these are not trips.
+- `not its own trip`: the bot is dead, in combat, fleeing or following, or the plan had no snapshot of it (`TravelPlanSnapshot` 0).
+- `failed before`: the same trip found no walk less than `TravelRoadsRetrySec` ago.
+- `turn time`: the bot's turn was over; it goes on in a later turn.
+- `planned road yards`, `off road`, `straight`: of the plans taken, added up. Road and off road together against straight is how much longer the way is.
+- `gaps crossed`: bridges and other joined breaks in the plans taken. `stretches closed`: pieces of road where the walking map gave no walk.
+
+`.bot travelroute` says the same for one trip in a `roads:` line, with the place of each gap.
+
 ### Flight plan lines
 
 `TortoiseBots: flight plans (<s> s, FlightPlanGoalYd <n>): made <n>, boarded <n>, dropped <n> (go <n>, world buff <n>, walk test <n>, new point <n>, other <n>)` is written every five minutes, also when all are 0.
