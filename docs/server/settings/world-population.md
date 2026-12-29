@@ -85,7 +85,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.TravelRoadsOffRoadCost`](#aiplayerbottravelroadsoffroadcost) | `1.5` | What a yard off the road counts, against 1 on it. |
 | [`AiPlayerbot.TravelRoadsMinTripYd`](#aiplayerbottravelroadsmintripyd) | `100` | The shortest trip that looks for a road. |
 | [`AiPlayerbot.TravelRoadsMaxTripYd`](#aiplayerbottravelroadsmaxtripyd) | `3000` | The longest trip that looks for a road. |
-| [`AiPlayerbot.TravelRoadsRetrySec`](#aiplayerbottravelroadsretrysec) | `300` | Seconds until a trip that found no walk over the road tries it again. |
+| [`AiPlayerbot.TravelRoadsRetrySec`](#aiplayerbottravelroadsretrysec) | `300` | Seconds until a trip that came to nothing over the road tries it again. |
 | [`AiPlayerbot.TravelRoadsPlanMs`](#aiplayerbottravelroadsplanms) | `50` | Milliseconds after which a plan in a bot's turn stops looking for a road. |
 | [`AiPlayerbot.TravelRoadsPoolPlanMs`](#aiplayerbottravelroadspoolplanms) | `250` | The same for a plan on the think pool. |
 | [`AiPlayerbot.LandWalkFloor`](#aiplayerbotlandwalkfloor) | `0` | Short walks go on the floor instead of half a yard above it. |
@@ -1040,7 +1040,7 @@ The longest trip, in yards straight to the goal, that looks for a road.
 Longer trips go over the travel nodes, with flights and boats. The road is looked for first, so with more than `3000` a bot walks trips it would have flown or sailed.
 
 ### `AiPlayerbot.TravelRoadsRetrySec`
-Seconds until a trip that found no walk over the road tries it again. A piece of road with no walk is left out 12 times as long.
+Seconds until a trip that found no walk over the road, or was too long or out of time once walked, tries it again. A piece of road with no walk is left out 12 times as long.
 **Default:** `300` · **Values:** seconds, up to `86400` · **Restart:** not needed (`.reload config`)
 
 ### `AiPlayerbot.TravelRoadsPlanMs`
