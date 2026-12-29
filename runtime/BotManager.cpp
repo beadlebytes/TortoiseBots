@@ -7744,7 +7744,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 rider->second.swaps);
         }
         else
-            TB_LOG_BASIC("TortoiseBots: NAVSWAP left boat bot=%u boat=%u logged out sec=%u swaps=%u", rider->first,
+            TB_LOG_BASIC("TortoiseBots: NAVSWAP left boat bot=%u boat=%u gone sec=%u swaps=%u", rider->first,
                 rider->second.boat, sec, rider->second.swaps);
         rider = swapRiders.erase(rider);
     }
