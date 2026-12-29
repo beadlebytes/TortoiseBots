@@ -160,9 +160,9 @@ TortoiseBots.LogLevel = 2
 
 # How long a bot waits (ms) after a travel move's turn that ended without a route: its plan is still with the think
 # pool, or BotTurnDeadlineMs cut the search short. 0 = the wait of its last move again, 3 s to about 25 s, in which it
-# stands still although a plan is done in well under a second. Try 250; below ReactDelay counts as ReactDelay. The
-# BOTTHINK movePlan line counts waitSet. Read at startup and on .reload config. aiplayerbot.conf wins when it sets the
-# key too.
+# stands still although a plan is done in well under a second. Try 250; it is kept between ReactDelay and
+# MaxWaitForMove. The BOTTHINK movePlan line counts waitSet. Read at startup and on .reload config. aiplayerbot.conf
+# wins when it sets the key too.
 # AiPlayerbot.AsyncMovePlanWaitMs = 0
 
 # Route search: 1 keeps the list of nodes a failed search could reach, also when a flight the bot could not pay or a

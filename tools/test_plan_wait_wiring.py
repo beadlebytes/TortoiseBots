@@ -1,6 +1,6 @@
-"""AiPlayerbot.AsyncMovePlanWaitMs: a travel move's turn that ends without a route sets its own wait. Both ways out of
-MoveTo2 set it before they return, it never touches moveWaitMs (the swimming check reads that), and every caller that
-reports such a turn as done runs its move in a YieldScope, which the wait asks for."""
+"""AiPlayerbot.AsyncMovePlanWaitMs: a travel move's turn that ends without a route has its own wait. Both ways out of
+MoveTo2 ask for it before they return, the engine takes it for that turn only (the action's duration and moveWaitMs stay),
+and every caller that reports such a turn as done runs its move in a YieldScope, which the wait asks for."""
 import pathlib
 import re
 import unittest
@@ -18,7 +18,7 @@ MOVE_TO = MOVES[MOVES.index("bool MovementAction::MoveTo2("):MOVES.index("bool M
 
 
 class PlanWaitWiringTest(unittest.TestCase):
-    def test_both_ways_out_set_the_wait(self):
+    def test_both_ways_out_ask_for_the_wait(self):
         flags = [m.start() for m in re.finditer(r"SetMove(Search)?Abort\(\)", MOVES)]
         self.assertEqual(len(flags), 2)
         for at in flags:
@@ -26,13 +26,22 @@ class PlanWaitWiringTest(unittest.TestCase):
             self.assertIn("waitForRoute();", block)
         self.assertEqual(MOVE_TO.count("waitForRoute();"), 2)
 
-    def test_the_wait_is_the_duration_only(self):
+    def test_the_move_leaves_its_duration_alone(self):
         start = MOVE_TO.index("auto const waitForRoute")
         body = MOVE_TO[start:MOVE_TO.index("};", start)]
         self.assertIn("SetsWait(waitMs, ai::turndeadline::InYieldScope())", body)
-        self.assertLess(body.index("return;"), body.index("SetDuration(waitMs);"))
-        self.assertIn("waitSet.fetch_add(1", body)
+        self.assertIn("TurnWaitMs() = ai::asyncplan::BoundWait(", body)
+        self.assertNotIn("SetDuration", body)
         self.assertNotIn("moveWaitMs", body)
+
+    def test_the_engine_takes_it_once(self):
+        text = code(ROOT / "ai" / "playerbot" / "strategy" / "Engine.cpp")
+        run = text[text.index("bool Engine::ListenAndExecute("):]
+        steps = ["asyncplan::TurnWaitMs() = 0;", "action->Execute(event);", "turnWaitMs = asyncplan::TakeTurnWaitMs();",
+                 "if (actionExecuted)", "ai->SetActionDuration(action);", "if (turnWaitMs)",
+                 "ai->SetActionDuration(turnWaitMs);", "waitSet.fetch_add(1"]
+        at = [run.index(step) for step in steps]
+        self.assertEqual(at, sorted(at))
 
     def test_every_taker_of_the_flag_moves_in_a_yield_scope(self):
         takers = [p for p in (ROOT / "ai").rglob("*.cpp") if "turndeadline::TakeMoveAbort" in code(p)]

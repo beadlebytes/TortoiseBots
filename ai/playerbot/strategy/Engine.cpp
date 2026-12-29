@@ -16,6 +16,7 @@
 #include "playerbot/RunTuningConfig.h"
 #include "playerbot/strategy/SerialOnlyActions.h"
 #include "runtime/T4ParallelAudit.h"
+#include "../../../runtime/AsyncMovePlanPolicy.h"
 #include "../../../runtime/ObservabilityEmitter.h"
 #include "../../../runtime/WhyTrace.h"
 
@@ -1283,6 +1284,7 @@ Action* Engine::InitializeAction(ActionNode* actionNode)
 bool Engine::ListenAndExecute(Action* action, Event& event)
 {
     bool actionExecuted = false;
+    uint32 turnWaitMs = 0; // AiPlayerbot.AsyncMovePlanWaitMs: a move that waits for its route asks for this turn's wait
     Action* prevExecutedAction = lastExecutedAction;
     std::string lastActionName = prevExecutedAction ? prevExecutedAction->getName() : "";
     if (actionExecutionListeners.Before(action, event))
@@ -1300,7 +1302,9 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
             turnprof::ObjectScope profile(action, turnprof::KIND_ACTION);
             std::uint64_t const executeStartUs = slowturn::NowUs();
             ai->NoteActionRun(action); // planner diag: the UnstuckTrip row's last 3 actions
+            asyncplan::TurnWaitMs() = 0; // nothing left over from an action run without the engine
             actionExecuted = action->Execute(event);
+            turnWaitMs = asyncplan::TakeTurnWaitMs();
             std::uint64_t const executeUs = slowturn::NowUs() - executeStartUs;
             slowturn::TurnNote& slowNote = slowturn::Current();
             if (executeUs > slowNote.slowActionUs)
@@ -1314,6 +1318,11 @@ bool Engine::ListenAndExecute(Action* action, Event& event)
         if (actionExecuted)
         {
             ai->SetActionDuration(action);
+            if (turnWaitMs)
+            {
+                ai->SetActionDuration(turnWaitMs);
+                asyncplan::TheStats().waitSet.fetch_add(1, std::memory_order_relaxed);
+            }
             lastExecutedAction = action;
             lastExecutedTrigger = event.getSource();
         }

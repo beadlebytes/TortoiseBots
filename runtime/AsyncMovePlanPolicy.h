@@ -107,7 +107,7 @@ namespace asyncplan
 
     // AiPlayerbot.AsyncMovePlanWaitMs, set by the host adapter at start and on .reload config: the wait after a travel
     // move's turn that ended without a route (the plan is on the pool, or the turn deadline cut the search). That turn
-    // reports done, so the engine takes the action's duration, which is still the last move's: seconds.
+    // reports done, and the engine then waits the action's duration, which is still the last move's: seconds.
     // 0 = that old wait.
     inline std::atomic<uint32_t>& WaitMs()
     {
@@ -115,11 +115,35 @@ namespace asyncplan
         return value;
     }
 
-    // Pure: may this turn set the wait? Only a travel move (YieldScope) ends such a turn as done; any other move that
-    // meets a plan still out has failed and must not change its wait.
+    // Pure: may this turn ask for the wait? Only a travel move (YieldScope) ends such a turn as done; any other move
+    // that meets a plan still out has failed.
     inline bool SetsWait(uint32_t waitMs, bool inYieldScope)
     {
         return waitMs != 0 && inYieldScope;
+    }
+
+    // Pure: the wait the bot gets. Under reactMs it would become ten times reactMs (YieldAIInternalThread out of
+    // combat); over maxMs, the longest wait of an ordinary move, it would only be a typing mistake.
+    inline uint32_t BoundWait(uint32_t waitMs, uint32_t reactMs, uint32_t maxMs)
+    {
+        uint32_t const capped = waitMs < maxMs ? waitMs : maxMs;
+        return capped > reactMs ? capped : reactMs;
+    }
+
+    // The wait the action now running on this thread asks for, 0 = none. For this turn only: MoveTo2 asks, the engine
+    // clears it before an action runs and takes it right after. The action's own duration stays as it was, so a later
+    // turn that ends as done without a move (a hearthstone cast, a reclaim delay) waits as before.
+    inline uint32_t& TurnWaitMs()
+    {
+        static thread_local uint32_t waitMs = 0;
+        return waitMs;
+    }
+
+    inline uint32_t TakeTurnWaitMs()
+    {
+        uint32_t const waitMs = TurnWaitMs();
+        TurnWaitMs() = 0;
+        return waitMs;
     }
 
     // Pure: misses = plans missed in a row before this one, also when the goal changed in between, so a bot whose
@@ -147,7 +171,7 @@ namespace asyncplan
         std::atomic<uint64_t> changed{0};      // done but the bot can no longer follow it: dropped, planned in the turn
         std::atomic<uint64_t> relaunched{0};   // missed plans asked of the pool again (AsyncMovePlanRelaunch)
         std::atomic<uint64_t> gaveUp{0};       // missed plans past that limit: planned in the turn
-        std::atomic<uint64_t> waitSet{0};      // turns without a route that got the wait of AsyncMovePlanWaitMs
+        std::atomic<uint64_t> waitSet{0};      // turns without a route that waited AsyncMovePlanWaitMs
         // Launch to the bot's first look at the plan, whatever that look decided (its next travel move).
         std::atomic<uint64_t> looks{0};
         std::atomic<uint64_t> lookAgeUsSum{0};

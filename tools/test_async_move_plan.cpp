@@ -114,6 +114,13 @@ int main()
     Check(!SetsWait(0, true) && !SetsWait(0, false), "wait: 0 = the old wait");
     Check(SetsWait(250, true), "wait: a travel move gets it");
     Check(!SetsWait(250, false), "wait: any other move does not");
+    Check(BoundWait(250, 100, 3000) == 250, "wait: 250 stays 250");
+    Check(BoundWait(1, 100, 3000) == 100 && BoundWait(99, 100, 3000) == 100, "wait: not under ReactDelay");
+    Check(BoundWait(25000, 100, 3000) == 3000, "wait: not over MaxWaitForMove");
+    Check(BoundWait(250, 100, 50) == 100, "wait: ReactDelay wins over a smaller MaxWaitForMove");
+    Check(TurnWaitMs() == 0 && TakeTurnWaitMs() == 0, "wait: none asked");
+    TurnWaitMs() = 250;
+    Check(TakeTurnWaitMs() == 250 && TakeTurnWaitMs() == 0, "wait: taken once");
     TheStats().waitSet.fetch_add(3);
     Check(TakeStats().waitSet == 3, "wait: counted");
     Check(TakeStats().waitSet == 0, "wait: counter resets after take");

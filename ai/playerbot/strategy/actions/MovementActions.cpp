@@ -3078,14 +3078,14 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     TravelPath movePath = ResolveMovePath(startPos, endPos, mover, lastMove);
     lastMove.movePathType = WorldPosition::LastPathStepType();
     // AiPlayerbot.AsyncMovePlanWaitMs: the caller reports a turn without a route as done, and the engine then waits this
-    // action's duration, which is still the last move's (seconds). moveWaitMs stays: no move was sent.
-    auto const waitForRoute = [this]()
+    // action's duration, which is still the last move's (seconds). So this turn asks for a wait of its own (the engine
+    // takes it). The duration and moveWaitMs stay: no move was sent.
+    auto const waitForRoute = []()
     {
         uint32 const waitMs = ai::asyncplan::WaitMs().load(std::memory_order_relaxed);
-        if (!ai::asyncplan::SetsWait(waitMs, ai::turndeadline::InYieldScope()))
-            return;
-        SetDuration(waitMs);
-        ai::asyncplan::TheStats().waitSet.fetch_add(1, std::memory_order_relaxed);
+        if (ai::asyncplan::SetsWait(waitMs, ai::turndeadline::InYieldScope()))
+            ai::asyncplan::TurnWaitMs() = ai::asyncplan::BoundWait(waitMs, sPlayerbotAIConfig.reactDelay,
+                sPlayerbotAIConfig.maxWaitForMove);
     };
     // C1 (BotTurnDeadlineMs): the plan stopped at the turn deadline. Not a failed move: moveFailReason
     // stays NONE, nothing is dispatched (no unstick), and the caller takes the flag and reports the

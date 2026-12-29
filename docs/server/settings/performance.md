@@ -579,12 +579,12 @@ On the `BOTTHINK movePlan` line, `relaunched` counts the new tries (also in `lau
 
 ### `AiPlayerbot.AsyncMovePlanWaitMs`
 How long a bot waits (ms) after a travel move's turn that ended without a route. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
-**Default:** `0` · **Values:** ms, `0` off (try `250`; below `ReactDelay` counts as `ReactDelay`) · **Restart:** not needed (`.reload config`)
+**Default:** `0` · **Values:** ms, `0` off (try `250`; kept between `ReactDelay` and `MaxWaitForMove`) · **Restart:** not needed (`.reload config`)
 
 <details>
 <summary>How it works in detail</summary>
 
-Such a turn ends when the plan is still with the think pool (`AiPlayerbot.AsyncMovePlan`) or when `AiPlayerbot.BotTurnDeadlineMs` cut the route search short. The action counts as done, so the bot waits as long as that action last said. With `0` that is the wait of its last move, 3 s to about 25 s, in which it stands still although a plan is done in well under a second. With `n` it looks again after `n` ms.
+Such a turn ends when the plan is still with the think pool (`AiPlayerbot.AsyncMovePlan`) or when `AiPlayerbot.BotTurnDeadlineMs` cut the route search short. The action counts as done, so the bot waits as long as that action last said. With `0` that is the wait of its last move, 3 s to about 25 s, in which it stands still although a plan is done in well under a second. With `n` it looks again after `n` ms. The short wait is for that turn only; turns that end some other way wait as before.
 
 On the `BOTTHINK movePlan` line, `waitSet` counts the turns that got this wait (0 with the setting at `0`). A bot now looks sooner, so a plan that waits more than 3 s in the pool's queue is seen as not done: watch `timeout` and `gaveUp` when the queue is long. Searches the turn deadline cuts are tried again sooner too; the longer turn after three of them still ends that.
 
