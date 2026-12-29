@@ -94,6 +94,7 @@ bool HandleTravelRoute(ChatHandler* handler, char const* args)
     }
     ai::WorldPosition const a(mapId, ax, ay, az);
     ai::WorldPosition const b(mapId, bx, by, bz);
+    ai::TravelRoads::LastNote().clear();
     ai::TravelPath path = ai::TravelNodeMap::GetFullPath(a, b, asBot);
     std::string const fail = ai::TravelNodeMap::LastRouteFail();
     if (!ai::TravelRoads::LastNote().empty())

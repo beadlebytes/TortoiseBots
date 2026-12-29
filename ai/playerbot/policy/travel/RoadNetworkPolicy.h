@@ -35,6 +35,10 @@ namespace Roads
     constexpr float kClosedAroundYd = 40.0f;  // a place where no walk led to (or from) the road closes the points this close to it
     constexpr float kStepYd = 8.0f;           // TravelPath::ClipPath cuts a path at a step over about 11 yards
     constexpr std::uint32_t kTries = 3;
+    constexpr std::uint32_t kTriesOff = 2;    // two places of the road with no walk to the goal: the goal is the trouble
+    constexpr float kWalkedSlack = 1.15f;     // the straight way is counted by air, and is never walked that straight
+    constexpr std::uint32_t kStretchRetries = 12; // a piece of road stays closed this many times TravelRoadsRetrySec
+    constexpr std::uint32_t kTurnTimeFullUs = 10000; // a plan that had this much of a turn had its chance
     constexpr std::uint32_t kNone = 0xFFFFFFFFu;
 
     struct Point
@@ -75,14 +79,15 @@ namespace Roads
         return std::sqrt(dx * dx + dy * dy);
     }
 
-    // Reads "line kind seq map x y z" rows, tab or space separated; kind is road or gap. Lines share a point where they
-    // meet. One bad row refuses the whole file: error says which.
+    // Reads "line kind seq map x y z" rows, tab or space separated; kind is road or gap, seq counts up by one within a line.
+    // Lines share a point where they meet. A row that starts with the word "line" is a heading. One bad row refuses the whole
+    // file: error says which.
     inline bool Parse(std::istream& in, Network& net, std::string& error)
     {
         net = Network();
         std::map<std::tuple<std::uint32_t, long, long, long>, std::uint32_t> known;
         std::string row, lastLine;
-        std::uint32_t lastPoint = kNone, rowNumber = 0;
+        std::uint32_t lastPoint = kNone, lastSeq = 0, rowNumber = 0;
         auto const refuse = [&](char const* why)
         {
             error = "row " + std::to_string(rowNumber) + ": " + why;
@@ -92,9 +97,14 @@ namespace Roads
         while (std::getline(in, row))
         {
             ++rowNumber;
-            if (row.empty() || row == "\r" || row[0] == '#' || row.compare(0, 5, "line\t") == 0)
-                continue;
+            if (rowNumber == 1 && row.compare(0, 3, "\xEF\xBB\xBF") == 0)
+                row.erase(0, 3); // the mark some editors put before the text
             std::istringstream words(row);
+            std::string first;
+            if (!(words >> first) || first[0] == '#' || first == "line")
+                continue;
+            words.clear();
+            words.seekg(0);
             std::string line, kind;
             std::uint32_t seq = 0, map = 0;
             Point p;
@@ -117,6 +127,8 @@ namespace Roads
                 net.points.push_back(p);
                 net.mapOf.push_back(map);
             }
+            if (line == lastLine && seq != lastSeq + 1)
+                return refuse("not the next point of its line");
             if (line == lastLine && lastPoint != point)
             {
                 if (net.mapOf[lastPoint] != map)
@@ -132,6 +144,7 @@ namespace Roads
             }
             lastLine = line;
             lastPoint = point;
+            lastSeq = seq;
         }
         if (net.stretches.empty())
             return refuse("no road in the file");
@@ -163,6 +176,7 @@ namespace Roads
         std::vector<std::uint32_t> ways; // in walking order, never empty for Choice::Road
         std::uint32_t on = kNone, off = kNone;
         float roadYd = 0.0f, offRoadYd = 0.0f;
+        float cost = 0.0f;               // of the whole way, by air off the road
         std::uint32_t gaps = 0;
     };
 
@@ -250,6 +264,7 @@ namespace Roads
         }
         std::reverse(way.ways.begin(), way.ways.end());
         way.on = at;
+        way.cost = best;
         way.offRoadYd = Yards(ask.start, net.points[way.on]) + Yards(net.points[way.off], ask.goal);
         return Choice::Road;
     }
@@ -257,6 +272,18 @@ namespace Roads
     // Whether a walk of the walking map is the stretch or leg that was asked for, not a long way round.
     inline bool StretchFits(float straightYd, float walkedYd) { return walkedYd <= 1.5f * straightYd + 10.0f; }
     inline bool LegFits(float straightYd, float walkedYd) { return walkedYd <= 2.0f * straightYd + 30.0f; }
+
+    // What the way costs once it is walked: detours of the walking map cost what the yards there cost.
+    inline float WalkedCost(Way const& way, float offRoadCost, float roadYd, float offRoadYd)
+    {
+        return way.cost + (roadYd - way.roadYd) + ClampOffRoadCost(offRoadCost) * (offRoadYd - way.offRoadYd);
+    }
+
+    // Whether the walked way still beats straight across.
+    inline bool StillCheaper(float walkedCost, float straightYd, float offRoadCost)
+    {
+        return walkedCost <= kWalkedSlack * ClampOffRoadCost(offRoadCost) * straightYd;
+    }
 
     // How many equal steps a piece of path needs so that none is longer than kStepYd.
     inline std::uint32_t StepsFor(float yards) { return yards <= kStepYd ? 1u : static_cast<std::uint32_t>(std::ceil(yards / kStepYd)); }
@@ -267,7 +294,7 @@ namespace Roads
     {
         std::atomic<bool> on{ false };
         std::atomic<float> offRoadCost{ 1.5f };
-        std::atomic<std::uint32_t> minTripYd{ 100 }, maxTripYd{ 3000 }, retrySec{ 300 }, planMs{ 50 };
+        std::atomic<std::uint32_t> minTripYd{ 100 }, maxTripYd{ 3000 }, retrySec{ 300 }, planMs{ 50 }, poolPlanMs{ 250 };
     };
 
     inline Settings& Live()
@@ -296,6 +323,7 @@ namespace Roads
         LegOff,       // no walk from the road to the goal
         PlanTime,     // TravelRoadsPlanMs used up
         TurnTime,     // the bot's turn is over; it goes on next turn
+        GraceTurn,    // three turns were over already: this one is left to the plan without roads
         Count
     };
 
@@ -313,7 +341,24 @@ namespace Roads
             case End::LegOff:       return "no walk off it";
             case End::PlanTime:     return "plan time";
             case End::TurnTime:     return "turn time";
+            case End::GraceTurn:    return "left out after turn times";
             default:                return "?";
+        }
+    }
+
+    // Whether the trip goes without roads for TravelRoadsRetrySec. learned: walks (found or not) that the next plan need not
+    // ask for, so it gets further. walkedLegs: the legs to and from the road were asked for.
+    inline bool TripFailed(End end, std::uint32_t learned, bool walkedLegs, std::uint32_t planUs)
+    {
+        switch (end)
+        {
+            case End::LegOn:
+            case End::LegOff:   return true;
+            case End::Cheaper:  return walkedLegs;
+            case End::Stretch:
+            case End::PlanTime: return learned == 0;
+            case End::TurnTime: return learned == 0 && planUs >= kTurnTimeFullUs;
+            default:            return false;
         }
     }
 
