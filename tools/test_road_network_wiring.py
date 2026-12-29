@@ -59,6 +59,8 @@ class RoadNetworkWiringTest(unittest.TestCase):
         move = read(BOT / "strategy/actions/MovementActions.cpp")
         dispatch = move[move.index("bool MovementAction::DispatchMovement("):]
         dispatch = dispatch[:dispatch.index("ReplayStoredLeg(")]
+        # The core writes the bot's place over the first point.
+        self.assertIn("path.insert(path.begin(), botPos);", dispatch[dispatch.index("if (goals.empty())"):])
         self.assertIn("entry == ai::kKeptPointEntry", dispatch)
         self.assertIn("ai::RouteReplayGoals(path.size(), firstKept,", dispatch)
 
@@ -66,7 +68,7 @@ class RoadNetworkWiringTest(unittest.TestCase):
         keep = ROADS[ROADS.index("bool MayKeep("):]
         self.assertIn("!snap.inWater && !TortoiseBots::T5::TurnSkippedTile()", keep[:200])
         self.assertLess(ROADS.index("if (MayKeep(snap))"), ROADS.index("table.walks[way] = walk;"))
-        self.assertIn("if (MayKeep(*snap) && Roads::TripFailed(", ROADS)
+        self.assertIn("if (!TortoiseBots::T5::TurnSkippedTile() && Roads::TripFailed(", ROADS)
 
     def test_a_reload_tries_failures_again(self):
         load = ROADS[ROADS.index("void Load("):]

@@ -172,13 +172,15 @@ namespace
         }
     }
 
-    // Trips from about the same place (50 yd, 10 yd up or down) to the same goal (5 yd) of the same side share a failure.
-    std::string TripKey(WorldPosition const& start, WorldPosition const& goal, bool alliance)
+    // Trips from about the same place (50 yd, 10 yd up or down) to the same goal (5 yd) share a failure, of the same side and
+    // both on land or both in water.
+    std::string TripKey(WorldPosition const& start, WorldPosition const& goal, TravelPlanSnapshot const& snap)
     {
         auto const square = [](float v, float size) { return static_cast<int>(std::floor(v / size)); };
         char key[96];
-        std::snprintf(key, sizeof(key), "%u %d %d %d %d %d %d %d", start.GetMapId(), square(start.getX(), 50.0f),
-            square(start.getY(), 50.0f), square(start.getZ(), 10.0f), square(goal.getX(), 5.0f), square(goal.getY(), 5.0f), square(goal.getZ(), 5.0f), alliance ? 1 : 0);
+        std::snprintf(key, sizeof(key), "%u %d %d %d %d %d %d %d %d", start.GetMapId(), square(start.getX(), 50.0f),
+            square(start.getY(), 50.0f), square(start.getZ(), 10.0f), square(goal.getX(), 5.0f), square(goal.getY(), 5.0f),
+            square(goal.getZ(), 5.0f), snap.isAlliance ? 1 : 0, snap.inWater ? 1 : 0);
         return key;
     }
 
@@ -190,7 +192,7 @@ namespace
         bool walkedLegs = false; // the walks to and from the road were asked for
     };
 
-    // A walk that found nothing says something about the place only when the bot was on land and every map square was there.
+    // A walk is kept for every bot only when this one was on land and every map square was there.
     bool MayKeep(TravelPlanSnapshot const& snap)
     {
         return !snap.inWater && !TortoiseBots::T5::TurnSkippedTile();
@@ -438,10 +440,10 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
     Planned planned;
     End end = End::NotOwn;
     if (snap->ownTrip && turndeadline::GraceNow() && turndeadline::InYieldScope())
-        end = End::GraceTurn; // its limit sets the goal aside when it runs out, so the plan without roads gets all of it
+        end = End::GraceTurn; // where it has a limit too, running out sets the goal aside: the plan without roads gets it all
     else if (snap->ownTrip)
     {
-        std::string const trip = TripKey(start, goal, snap->isAlliance);
+        std::string const trip = TripKey(start, goal, *snap);
         bool failedBefore = false;
         {
             std::lock_guard<std::mutex> lock(table->mutex);
@@ -456,7 +458,7 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
         }
         end = failedBefore ? End::FailedBefore : MakePlan(*table, start, goal, unit, *snap, startUs, path, planned);
 
-        if (MayKeep(*snap) && Roads::TripFailed(end, planned.learned, planned.walkedLegs, static_cast<uint32>(turndeadline::NowUs() - startUs)))
+        if (!TortoiseBots::T5::TurnSkippedTile() && Roads::TripFailed(end, planned.learned, planned.walkedLegs, static_cast<uint32>(turndeadline::NowUs() - startUs)))
         {
             std::lock_guard<std::mutex> lock(table->mutex);
             if (table->failed.size() >= kMaxFailedTrips)

@@ -28,6 +28,7 @@
 #include "../ai/playerbot/policy/travel/EliteStepAwayPolicy.h"
 #include "../ai/playerbot/policy/travel/FlightPlanGoalPolicy.h"
 #include "../ai/playerbot/policy/travel/RoadNetworkPolicy.h"
+#include "../ai/playerbot/TravelNode.h"
 #include "../ai/playerbot/TravelRoads.h"
 #include "../ai/playerbot/policy/travel/OldFightAnswerPolicy.h"
 #include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
@@ -203,11 +204,11 @@ static void ReloadTravelRoadKeys()
     live.maxTripYd = ReadLiveConfUint("TravelRoadsMaxTripYd", "AiPlayerbot.TravelRoadsMaxTripYd", 3000);
     live.retrySec = std::min<uint32>(ReadLiveConfUint("TravelRoadsRetrySec", "AiPlayerbot.TravelRoadsRetrySec", 300), 86400);
     live.planMs = ReadLiveConfUint("TravelRoadsPlanMs", "AiPlayerbot.TravelRoadsPlanMs", 50);
-    live.poolPlanMs = ReadLiveConfUint("TravelRoadsPoolPlanMs", "AiPlayerbot.TravelRoadsPoolPlanMs", 250);
+    live.poolPlanMs = ai::Roads::ClampPoolPlanMs(ReadLiveConfUint("TravelRoadsPoolPlanMs", "AiPlayerbot.TravelRoadsPoolPlanMs", 250));
     if (on) // the file is only read while the roads are on
         ai::TravelRoads::Load(ReadLiveConfText("TravelRoadsFile", "AiPlayerbot.TravelRoadsFile"));
     char const* const trouble = !on ? "" : !ai::TravelRoads::PointCount() ? " (no effect: no road lines loaded)" :
-        !ReadLiveConfUint("TravelPlanSnapshot", "AiPlayerbot.TravelPlanSnapshot") ? " (a plan made in a bot's turn takes no road: AiPlayerbot.TravelPlanSnapshot is 0)" :
+        !ai::TravelPlanSnapshot::Mode() ? " (a plan made in a bot's turn takes no road: the server started with AiPlayerbot.TravelPlanSnapshot 0)" :
         live.minTripYd.load() > live.maxTripYd.load() ? " (no effect: the shortest trip is longer than the longest)" : "";
     if (on != live.on.exchange(on) || on)
         TB_LOG_BASIC("TortoiseBots: bots take the road (AiPlayerbot.TravelRoads): %u, a yard off it counts %.2f, trips of %u to %u yd, "

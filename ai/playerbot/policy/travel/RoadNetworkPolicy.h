@@ -36,7 +36,6 @@ namespace Roads
     constexpr float kStepYd = 8.0f;           // TravelPath::ClipPath cuts a path at a step over about 11 yards
     constexpr std::uint32_t kTries = 3;
     constexpr std::uint32_t kTriesOff = 2;    // two places of the road with no walk to the goal: the goal is the trouble
-    constexpr float kWalkedSlack = 1.15f;     // the straight way is counted by air, and is never walked that straight
     constexpr std::uint32_t kStretchRetries = 12; // a piece of road stays closed this many times TravelRoadsRetrySec
     constexpr std::uint32_t kTurnTimeFullUs = 10000; // a plan that had this much of a turn had its chance
     constexpr std::uint32_t kNone = 0xFFFFFFFFu;
@@ -279,10 +278,10 @@ namespace Roads
         return way.cost + (roadYd - way.roadYd) + ClampOffRoadCost(offRoadCost) * (offRoadYd - way.offRoadYd);
     }
 
-    // Whether the walked way still beats straight across.
+    // Whether the walked way still beats straight across, by air: so no way is longer than offRoadCost times straight.
     inline bool StillCheaper(float walkedCost, float straightYd, float offRoadCost)
     {
-        return walkedCost <= kWalkedSlack * ClampOffRoadCost(offRoadCost) * straightYd;
+        return walkedCost <= ClampOffRoadCost(offRoadCost) * straightYd;
     }
 
     // How many equal steps a piece of path needs so that none is longer than kStepYd.
@@ -303,6 +302,9 @@ namespace Roads
         return settings;
     }
 
+    // A plan on the think pool keeps a map swap waiting, and the swap opens its gate by force after a second: 1 to 500 ms.
+    inline std::uint32_t ClampPoolPlanMs(std::uint32_t ms) { return ms == 0 || ms > 500 ? 500 : ms; }
+
     inline bool TripFits(float yards, std::uint32_t minYd, std::uint32_t maxYd)
     {
         return yards >= static_cast<float>(minYd) && yards <= static_cast<float>(maxYd);
@@ -316,14 +318,14 @@ namespace Roads
         Taken,
         Cheaper,      // the open country is cheaper
         NoRoad,       // no road within reach
-        NotOwn,       // not the bot's own trip (TravelPlanSnapshot::ownTrip), or no snapshot of the bot
+        NotOwn,       // not the bot's own trip (TravelPlanSnapshot::ownTrip)
         FailedBefore, // this trip failed less than TravelRoadsRetrySec ago
         LegOn,        // no walk to the road
         Stretch,      // no walk along the road
         LegOff,       // no walk from the road to the goal
-        PlanTime,     // TravelRoadsPlanMs used up
+        PlanTime,     // TravelRoadsPlanMs or TravelRoadsPoolPlanMs used up
         TurnTime,     // the bot's turn is over; it goes on next turn
-        GraceTurn,    // three turns were over already: this one is left to the plan without roads
+        GraceTurn,    // a turn with extra time, after turns that were over: left to the plan without roads
         Count
     };
 

@@ -31,8 +31,10 @@ namespace ai
     // to a point further on would cut the bends. Those points are fresh walks of this server's mesh, not shipped data.
     constexpr std::uint32_t kKeptPointEntry = 1;
 
-    // A bot this near the first kept point stands on the kept line (its points are up to 8 yd apart).
+    // A bot this near the first kept point stands on the kept line (its points are up to 8 yd apart), unless it is on
+    // another floor: under the bridge.
     constexpr float kRouteReplayKeptNearYd = 5.0f;
+    constexpr float kRouteReplayKeptNearZ = 2.0f;
 
     // What the leg replay decided (RouteReplayDecide).
     enum class RouteReplayVerdict : std::uint8_t
@@ -48,6 +50,7 @@ namespace ai
         float meshLengthYd = 0.0f; // the mesh path's own length
         float storedLengthYd = 0.0f; // bot to the goal along the stored points
         bool lastPoint = false; // the answer concerns the leg's first goal
+        bool toKept = false; // the way back to the first kept point: any length, a straight line there may cross a wall
     };
 
     // A goal ahead is kept when the mesh reaches it and the answer is not an
@@ -57,7 +60,7 @@ namespace ai
     {
         if (!probe.reachable || probe.meshLengthYd <= 0.0f || probe.storedLengthYd <= 0.0f)
             return false;
-        return probe.meshLengthYd <= kRouteReplayDetourRatio * probe.storedLengthYd;
+        return probe.toKept || probe.meshLengthYd <= kRouteReplayDetourRatio * probe.storedLengthYd;
     }
 
     // Which points to ask the mesh about, longest stretch first: the leg's
@@ -81,15 +84,20 @@ namespace ai
     }
 
     // The same for a leg with kept points: the mesh only leads up to the first of them. Empty = the bot is there, walk the
-    // leg as stored. firstKept: its index, pointCount = none. firstKeptYd: from the bot to it.
-    inline std::vector<std::size_t> RouteReplayGoals(std::size_t pointCount, std::size_t firstKept, float firstKeptYd)
+    // leg as stored. firstKept: its index, pointCount = none. firstKeptYd and firstKeptZ: from the bot to it, flat and in
+    // height. A leg that begins with a kept point has none before it to fall back on, so the ones further on are tried.
+    inline std::vector<std::size_t> RouteReplayGoals(std::size_t pointCount, std::size_t firstKept, float firstKeptYd, float firstKeptZ)
     {
         if (firstKept >= pointCount)
             return RouteReplayGoals(pointCount);
-        if (firstKeptYd <= kRouteReplayKeptNearYd)
+        if (firstKeptYd <= kRouteReplayKeptNearYd && firstKeptZ <= kRouteReplayKeptNearZ && firstKeptZ >= -kRouteReplayKeptNearZ)
             return {};
         if (firstKept == 0)
-            return { 0 };
+        {
+            std::vector<std::size_t> goals = RouteReplayGoals(pointCount);
+            goals.insert(goals.begin(), 0);
+            return goals;
+        }
         return RouteReplayGoals(firstKept + 1);
     }
 

@@ -102,12 +102,12 @@ int main(int argc, char** argv)
     CHECK(Choose(net, ask, way) == Choice::Road && Yards(last, net.points[way.off]) >= kClosedAroundYd);
     ask.closedOff.clear();
 
-    // The walked way: a detour off the road costs 1.5 a yard, one along it 1. The straight way is 660 yd, 990 at 1.5, and
-    // with 15% for a straight line that nobody walks 1138.5. The way costs 794.6.
+    // The walked way: a detour off the road costs 1.5 a yard, one along it 1. The straight way is 660 yd, 990 at 1.5.
+    // The way costs 794.6.
     CHECK(Choose(net, ask, way) == Choice::Road && Is(way.cost, 794.6f));
     CHECK(Is(WalkedCost(way, 1.5f, way.roadYd, way.offRoadYd), 794.6f));
     CHECK(Is(WalkedCost(way, 1.5f, way.roadYd + 40, way.offRoadYd + 100), 984.6f));
-    CHECK(StillCheaper(794.6f, 660, 1.5f) && StillCheaper(1138, 660, 1.5f) && !StillCheaper(1139, 660, 1.5f));
+    CHECK(StillCheaper(794.6f, 660, 1.5f) && StillCheaper(989, 660, 1.5f) && !StillCheaper(991, 660, 1.5f));
     CHECK(!StillCheaper(794.6f, 660, 0.0f)); // a cost under 1 is 1 here too
 
     // Which plans make the trip go without roads for a while.
@@ -171,6 +171,7 @@ int main(int argc, char** argv)
 
     CHECK(StretchFits(15, 30) && !StretchFits(15, 33) && LegFits(100, 230) && !LegFits(100, 231));
     CHECK(StepsFor(0) == 1 && StepsFor(8) == 1 && StepsFor(8.1f) == 2 && StepsFor(66) == 9);
+    CHECK(ClampPoolPlanMs(0) == 500 && ClampPoolPlanMs(1) == 1 && ClampPoolPlanMs(250) == 250 && ClampPoolPlanMs(4000) == 500);
     CHECK(TripFits(100, 100, 3000) && TripFits(3000, 100, 3000) && !TripFits(99, 100, 3000) && !TripFits(3001, 100, 3000));
 
     // The line: one end for each plan, and it starts again from 0.
