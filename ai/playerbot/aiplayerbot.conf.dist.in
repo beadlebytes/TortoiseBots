@@ -4753,9 +4753,10 @@ AiPlayerbot.TargetWorldTickMs = 100
 # 0 - no limit (Default)
 # AiPlayerbot.MoveLegBudgetMs = 0
 
-# See conf/tortoise_bots.conf.dist for these two (read at startup and on .reload config). 0 - off (Default)
+# See conf/tortoise_bots.conf.dist for these three (read at startup and on .reload config). 0 - off (Default)
 # AiPlayerbot.RouteReachKeep = 0
 # AiPlayerbot.AsyncMovePlanRelaunch = 0
+# AiPlayerbot.AsyncMovePlanWaitMs = 0
 
 # Same answers with less work in a crowd, and no players among the rpg targets of a travel target without an entry.
 # See conf/tortoise_bots.conf.dist for these two (read at startup and on .reload config). 0 - off (Default)

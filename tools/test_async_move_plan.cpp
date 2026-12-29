@@ -109,6 +109,15 @@ int main()
     StatsTaken const t4 = TakeStats();
     Check(t4.relaunched == 0 && t4.gaveUp == 0, "relaunch: counters reset after take");
 
+    // AsyncMovePlanWaitMs: only a travel move's turn without a route gets the wait, and only above 0.
+    Check(WaitMs().load() == 0, "wait: off by default");
+    Check(!SetsWait(0, true) && !SetsWait(0, false), "wait: 0 = the old wait");
+    Check(SetsWait(250, true), "wait: a travel move gets it");
+    Check(!SetsWait(250, false), "wait: any other move does not");
+    TheStats().waitSet.fetch_add(3);
+    Check(TakeStats().waitSet == 3, "wait: counted");
+    Check(TakeStats().waitSet == 0, "wait: counter resets after take");
+
     std::printf("ASYNC_MOVE_PLAN checks=%d failed=%d\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

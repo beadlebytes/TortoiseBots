@@ -47,6 +47,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
 | [`AiPlayerbot.AsyncMovePlan`](#aiplayerbotasyncmoveplan) | `0` | A travel move's long plan runs on the think pool; the bot waits in place for it. |
 | [`AiPlayerbot.AsyncMovePlanRelaunch`](#aiplayerbotasyncmoveplanrelaunch) | `0` | How many times in a row an unusable pool plan is asked of the pool again. |
+| [`AiPlayerbot.AsyncMovePlanWaitMs`](#aiplayerbotasyncmoveplanwaitms) | `0` | How long a bot waits after a travel move's turn that ended without a route. |
 | [`AiPlayerbot.GenerateItemCaches`](#aiplayerbotgenerateitemcaches) | `1` | Builds equipment and item candidate database tables on first boot. |
 | [`AiPlayerbot.GenerateTravelNodes`](#aiplayerbotgeneratetravelnodes) | `1` | Builds the bot travel graph once on startup when the travel tables are empty. |
 | [`AiPlayerbot.LogInGroupOnly`](#aiplayerbotlogingrouponly) | `1` | Restricts detailed per-action logging output to bots currently in groups. |
@@ -573,6 +574,19 @@ How many times in a row a pool plan that came back unusable is asked of the pool
 With `0`, a plan that is `stale`, `timeout`, `expired` or `changed` (see `AiPlayerbot.AsyncMovePlan`) is dropped and the move is planned in the turn, which is the long turn the pool was meant to avoid. With `n`, the same turn hands a new plan to the pool instead, up to `n` times in a row. The count goes on when the bot's goal changes in between, so a goal that keeps changing cannot make it wait without end. After that the turn plans the move itself. A full pool queue (`refused`) and a stopped pool (`broken`) are not tried again.
 
 On the `BOTTHINK movePlan` line, `relaunched` counts the new tries (also in `launched`) and `gaveUp` the moves planned in the turn after the last try. Both print 0 with the setting at `0`.
+
+</details>
+
+### `AiPlayerbot.AsyncMovePlanWaitMs`
+How long a bot waits (ms) after a travel move's turn that ended without a route. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` · **Values:** ms, `0` off (try `250`; below `ReactDelay` counts as `ReactDelay`) · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+Such a turn ends when the plan is still with the think pool (`AiPlayerbot.AsyncMovePlan`) or when `AiPlayerbot.BotTurnDeadlineMs` cut the route search short. The action counts as done, so the bot waits as long as that action last said. With `0` that is the wait of its last move, 3 s to about 25 s, in which it stands still although a plan is done in well under a second. With `n` it looks again after `n` ms.
+
+On the `BOTTHINK movePlan` line, `waitSet` counts the turns that got this wait (0 with the setting at `0`). A bot now looks sooner, so a plan that waits more than 3 s in the pool's queue is seen as not done: watch `timeout` and `gaveUp` when the queue is long. Searches the turn deadline cuts are tried again sooner too; the longer turn after three of them still ends that.
 
 </details>
 

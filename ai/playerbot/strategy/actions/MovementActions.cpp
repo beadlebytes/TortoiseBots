@@ -3077,6 +3077,16 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     WorldPosition::LastPathStepType() = 0;
     TravelPath movePath = ResolveMovePath(startPos, endPos, mover, lastMove);
     lastMove.movePathType = WorldPosition::LastPathStepType();
+    // AiPlayerbot.AsyncMovePlanWaitMs: the caller reports a turn without a route as done, and the engine then waits this
+    // action's duration, which is still the last move's (seconds). moveWaitMs stays: no move was sent.
+    auto const waitForRoute = [this]()
+    {
+        uint32 const waitMs = ai::asyncplan::WaitMs().load(std::memory_order_relaxed);
+        if (!ai::asyncplan::SetsWait(waitMs, ai::turndeadline::InYieldScope()))
+            return;
+        SetDuration(waitMs);
+        ai::asyncplan::TheStats().waitSet.fetch_add(1, std::memory_order_relaxed);
+    };
     // C1 (BotTurnDeadlineMs): the plan stopped at the turn deadline. Not a failed move: moveFailReason
     // stays NONE, nothing is dispatched (no unstick), and the caller takes the flag and reports the
     // action as done, so the bot plans again next turn.
@@ -3084,6 +3094,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     {
         ai::turndeadline::SetMoveSearchAbort();
         ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Move);
+        waitForRoute();
         return false;
     }
     // AiPlayerbot.AsyncMovePlan: the plan is still on the think pool. Not a failed move either: the bot stands
@@ -3091,6 +3102,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     if (movePath.empty() && TravelNodeMap::LastRouteFail() == "pending")
     {
         ai::turndeadline::SetMoveAbort();
+        waitForRoute();
         return false;
     }
     profMove.Next(profShapeSlot, "move shape path");

@@ -105,6 +105,23 @@ namespace asyncplan
         return value;
     }
 
+    // AiPlayerbot.AsyncMovePlanWaitMs, set by the host adapter at start and on .reload config: the wait after a travel
+    // move's turn that ended without a route (the plan is on the pool, or the turn deadline cut the search). That turn
+    // reports done, so the engine takes the action's duration, which is still the last move's: seconds.
+    // 0 = that old wait.
+    inline std::atomic<uint32_t>& WaitMs()
+    {
+        static std::atomic<uint32_t> value{0}; // T4: atomics only
+        return value;
+    }
+
+    // Pure: may this turn set the wait? Only a travel move (YieldScope) ends such a turn as done; any other move that
+    // meets a plan still out has failed and must not change its wait.
+    inline bool SetsWait(uint32_t waitMs, bool inYieldScope)
+    {
+        return waitMs != 0 && inYieldScope;
+    }
+
     // Pure: misses = plans missed in a row before this one, also when the goal changed in between, so a bot whose
     // goal keeps changing does not wait for the pool without end.
     inline bool MayRelaunch(uint32_t relaunchMax, uint32_t misses)
@@ -130,6 +147,7 @@ namespace asyncplan
         std::atomic<uint64_t> changed{0};      // done but the bot can no longer follow it: dropped, planned in the turn
         std::atomic<uint64_t> relaunched{0};   // missed plans asked of the pool again (AsyncMovePlanRelaunch)
         std::atomic<uint64_t> gaveUp{0};       // missed plans past that limit: planned in the turn
+        std::atomic<uint64_t> waitSet{0};      // turns without a route that got the wait of AsyncMovePlanWaitMs
         // Launch to the bot's first look at the plan, whatever that look decided (its next travel move).
         std::atomic<uint64_t> looks{0};
         std::atomic<uint64_t> lookAgeUsSum{0};
@@ -162,7 +180,7 @@ namespace asyncplan
         uint64_t launched = 0, installed = 0, pendingTurns = 0, stale = 0, refused = 0, timeout = 0, broken = 0,
             waitTurnsMax = 0, runUsMax = 0, scratchPaths = 0, scratchMax = 0,
             expired = 0, changed = 0, looks = 0, lookAgeUsSum = 0, lookAgeUsMax = 0,
-            relaunched = 0, gaveUp = 0;
+            relaunched = 0, gaveUp = 0, waitSet = 0;
     };
 
     inline StatsTaken TakeStats()
@@ -187,6 +205,7 @@ namespace asyncplan
         t.lookAgeUsMax = s.lookAgeUsMax.exchange(0, std::memory_order_relaxed);
         t.relaunched = s.relaunched.exchange(0, std::memory_order_relaxed);
         t.gaveUp = s.gaveUp.exchange(0, std::memory_order_relaxed);
+        t.waitSet = s.waitSet.exchange(0, std::memory_order_relaxed);
         return t;
     }
 } // namespace asyncplan

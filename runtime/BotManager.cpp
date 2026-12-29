@@ -10790,7 +10790,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 static_cast<unsigned long long>(think.runUsMax));
             // AiPlayerbot.AsyncMovePlan: travel move plans made on the pool (all 0 with it off).
             ai::asyncplan::StatsTaken const plan = ai::asyncplan::TakeStats();
-            TB_LOG_BASIC("TortoiseBots: BOTTHINK movePlan launched=%llu installed=%llu pendingTurns=%llu stale=%llu refused=%llu timeout=%llu broken=%llu waitTurnsMax=%llu runMaxUs=%llu scratchPaths=%llu scratchMax=%llu expired=%llu changed=%llu lookAgeAvgMs=%llu lookAgeMaxMs=%llu relaunched=%llu gaveUp=%llu",
+            TB_LOG_BASIC("TortoiseBots: BOTTHINK movePlan launched=%llu installed=%llu pendingTurns=%llu stale=%llu refused=%llu timeout=%llu broken=%llu waitTurnsMax=%llu runMaxUs=%llu scratchPaths=%llu scratchMax=%llu expired=%llu changed=%llu lookAgeAvgMs=%llu lookAgeMaxMs=%llu relaunched=%llu gaveUp=%llu waitSet=%llu",
                 static_cast<unsigned long long>(plan.launched), static_cast<unsigned long long>(plan.installed),
                 static_cast<unsigned long long>(plan.pendingTurns), static_cast<unsigned long long>(plan.stale),
                 static_cast<unsigned long long>(plan.refused), static_cast<unsigned long long>(plan.timeout),
@@ -10800,7 +10800,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 static_cast<unsigned long long>(plan.changed),
                 static_cast<unsigned long long>(plan.looks ? plan.lookAgeUsSum / plan.looks / 1000 : 0),
                 static_cast<unsigned long long>(plan.lookAgeUsMax / 1000),
-                static_cast<unsigned long long>(plan.relaunched), static_cast<unsigned long long>(plan.gaveUp));
+                static_cast<unsigned long long>(plan.relaunched), static_cast<unsigned long long>(plan.gaveUp),
+                static_cast<unsigned long long>(plan.waitSet));
         }
         if (runFirst)
             TB_LOG_BASIC("TortoiseBots: BOTPERF runFirst runTurns=%u runLateAvgMs=%u runLateMaxMs=%u runUnserved=%u "

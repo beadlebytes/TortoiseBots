@@ -267,6 +267,9 @@ static void ReloadTurnCapKeys()
     uint32 const relaunch = ReadLiveConfUint("AsyncMovePlanRelaunch", "AiPlayerbot.AsyncMovePlanRelaunch");
     if (relaunch != ai::asyncplan::RelaunchMax().exchange(relaunch))
         TB_LOG_BASIC("TortoiseBots: new tries of a move plan that came back unusable (AiPlayerbot.AsyncMovePlanRelaunch): %u", relaunch);
+    uint32 const planWaitMs = ReadLiveConfUint("AsyncMovePlanWaitMs", "AiPlayerbot.AsyncMovePlanWaitMs");
+    if (planWaitMs != ai::asyncplan::WaitMs().exchange(planWaitMs))
+        TB_LOG_BASIC("TortoiseBots: wait after a travel move's turn without a route (AiPlayerbot.AsyncMovePlanWaitMs): %u ms", planWaitMs);
     uint32 const legMs = ReadLiveConfUint("MoveLegBudgetMs", "AiPlayerbot.MoveLegBudgetMs");
     if (legMs != ai::moveleg::BudgetMs().exchange(legMs))
         TB_LOG_BASIC("TortoiseBots: time limit of a short move's legs (AiPlayerbot.MoveLegBudgetMs): %u ms", legMs);
