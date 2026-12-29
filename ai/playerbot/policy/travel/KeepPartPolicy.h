@@ -5,8 +5,9 @@
 // fails (no path, or more points than the core's path holds), the core hands back a straight line of two points, typed as no
 // path; the check for steep climbs lets a line on level ground pass, so it took the place of the good part and the route
 // ended there. 1 = an answer that is no mesh path never replaces a part. 0 = as before; the cases are counted at both.
-// Links of the travel graph keep the old rule (GraphLinkScope): with longer parts from both ends more unfinished links
-// would be joined over the gap between them (MergeBackPath, TravelNode.cpp).
+// Links of the travel graph that the bots work out keep the old rule (GraphLinkScope): with longer parts from both ends more
+// unfinished links would be joined over the gap between them (MergeBackPath, TravelNode.cpp). `.bot repathlink` joins
+// nothing and follows the setting.
 // Shared by all bots: the setting and the counters are atomics. Tested in tools/test_keep_part.cpp.
 
 #include <atomic>
