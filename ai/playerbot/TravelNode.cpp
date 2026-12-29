@@ -14,6 +14,7 @@
 #include <set>
 #include <sstream>
 #include "TravelNode.h"
+#include "TravelRoads.h"
 #include "TravelLinkCostPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
@@ -203,6 +204,7 @@ static int TravelPlanSnapshotMode()
     }();
     return mode;
 }
+constexpr time_t kOwnTripAfterFleeSec = 10;  // a bot that fled this short ago is not on a trip of its own
 constexpr uint32 kPlanSnapShadowEvery = 20;   // mode 2: one plan in 20 is also made the old way
 constexpr uint32 kPlanSnapSummaryEvery = 25;  // mode 2: a PLANSNAP summary line every 25 samples
 
@@ -404,6 +406,12 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
     s.pathSource = PathSource::From(bot);
     s.inWater = bot->IsInWater();
     s.position = WorldPosition(bot);
+
+    // The road planner (AiPlayerbot.TravelRoads).
+    Group* const roadGroup = bot->GetGroup();
+    time_t const lastFlee = ai ? ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get().lastFlee : 0;
+    s.ownTrip = ai && s.isAlive && !s.ignorePathfinding && !bot->IsInCombat() && !s.realPlayerMaster &&
+        (!roadGroup || roadGroup->GetLeaderGuid() == bot->GetObjectGuid()) && (!lastFlee || now - lastFlee > kOwnTripAfterFleeSec);
 
     return s;
 }
@@ -3660,6 +3668,23 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
         LastRouteFail() = "deadline";
         ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Route);
         return TravelPath();
+    }
+
+    // AiPlayerbot.TravelRoads: the way over the road, when it is cheaper than the open country and can be walked. Before the
+    // direct try, which takes any trip under 3,000 yd that it can walk. Every other answer plans as before.
+    {
+        static uint16_t profRoadSlot = 0;
+        ai::turnprof::SectionScope profRoads(profRoadSlot, "route by roads");
+        std::vector<WorldPosition> roadPath;
+        TravelRoads::Answer const roads = TravelRoads::Plan(startPos, endPos, unit, TravelPlanSnapshot::For(unit), roadPath);
+        if (roads == TravelRoads::Answer::TurnOver)
+        {
+            LastRouteFail() = "deadline";
+            ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Route);
+            return TravelPath();
+        }
+        if (roads == TravelRoads::Answer::Taken)
+            return TravelPath(roadPath);
     }
 
     // Turn profile: the direct try by how far the target is, and how often it gets there. It asks
