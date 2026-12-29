@@ -124,6 +124,8 @@ int main()
     TheStats().waitSet.fetch_add(3);
     Check(TakeStats().waitSet == 3, "wait: counted");
     Check(TakeStats().waitSet == 0, "wait: counter resets after take");
+    TheStats().flagLeft.fetch_add(2);
+    Check(TakeStats().flagLeft == 2 && TakeStats().flagLeft == 0, "flag left behind: counted, resets after take");
 
     std::printf("ASYNC_MOVE_PLAN checks=%d failed=%d\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

@@ -2962,6 +2962,11 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     static uint16_t profSetupSlot = 0, profResolveSlot = 0, profShapeSlot = 0, profPreSlot = 0, profDispatchSlot = 0;
     ai::turnprof::SectionSequence profMove;
     profMove.Next(profSetupSlot, "move setup");
+    // Its own "no route yet" flag only: a move outside the three travel moves (a follow step) sets it too when it meets
+    // a plan still out, and nobody takes it there. The next travel move on this thread, of any bot, that really failed
+    // then took it and reported done.
+    if (ai::turndeadline::TakeMoveAbort())
+        ai::asyncplan::TheStats().flagLeft.fetch_add(1, std::memory_order_relaxed);
     // A new try: its own fail reason and path type only (the FAILED line's note).
     ++lastMove.moveTries;
     lastMove.moveFailReason = MOVE_FAIL_NONE;

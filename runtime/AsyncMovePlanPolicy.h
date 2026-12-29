@@ -172,6 +172,7 @@ namespace asyncplan
         std::atomic<uint64_t> relaunched{0};   // missed plans asked of the pool again (AsyncMovePlanRelaunch)
         std::atomic<uint64_t> gaveUp{0};       // missed plans past that limit: planned in the turn
         std::atomic<uint64_t> waitSet{0};      // turns without a route that waited AsyncMovePlanWaitMs
+        std::atomic<uint64_t> flagLeft{0};     // "no route yet" flags nobody took, cleared by the next move
         // Launch to the bot's first look at the plan, whatever that look decided (its next travel move).
         std::atomic<uint64_t> looks{0};
         std::atomic<uint64_t> lookAgeUsSum{0};
@@ -204,7 +205,7 @@ namespace asyncplan
         uint64_t launched = 0, installed = 0, pendingTurns = 0, stale = 0, refused = 0, timeout = 0, broken = 0,
             waitTurnsMax = 0, runUsMax = 0, scratchPaths = 0, scratchMax = 0,
             expired = 0, changed = 0, looks = 0, lookAgeUsSum = 0, lookAgeUsMax = 0,
-            relaunched = 0, gaveUp = 0, waitSet = 0;
+            relaunched = 0, gaveUp = 0, waitSet = 0, flagLeft = 0;
     };
 
     inline StatsTaken TakeStats()
@@ -230,6 +231,7 @@ namespace asyncplan
         t.relaunched = s.relaunched.exchange(0, std::memory_order_relaxed);
         t.gaveUp = s.gaveUp.exchange(0, std::memory_order_relaxed);
         t.waitSet = s.waitSet.exchange(0, std::memory_order_relaxed);
+        t.flagLeft = s.flagLeft.exchange(0, std::memory_order_relaxed);
         return t;
     }
 } // namespace asyncplan

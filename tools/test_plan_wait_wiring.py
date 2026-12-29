@@ -26,6 +26,13 @@ class PlanWaitWiringTest(unittest.TestCase):
             self.assertIn("waitForRoute();", block)
         self.assertEqual(MOVE_TO.count("waitForRoute();"), 2)
 
+    def test_a_move_starts_without_an_old_flag(self):
+        clear = MOVE_TO.index("if (ai::turndeadline::TakeMoveAbort())")
+        self.assertLess(clear, MOVE_TO.index("return "))
+        self.assertLess(clear, MOVE_TO.index("SetMoveSearchAbort()"))
+        self.assertEqual(MOVE_TO.count("TakeMoveAbort"), 1)
+        self.assertIn("flagLeft.fetch_add(1", MOVE_TO[clear:MOVE_TO.index("return ")])
+
     def test_the_move_leaves_its_duration_alone(self):
         start = MOVE_TO.index("auto const waitForRoute")
         body = MOVE_TO[start:MOVE_TO.index("};", start)]
@@ -44,7 +51,7 @@ class PlanWaitWiringTest(unittest.TestCase):
         self.assertEqual(at, sorted(at))
 
     def test_every_taker_of_the_flag_moves_in_a_yield_scope(self):
-        takers = [p for p in (ROOT / "ai").rglob("*.cpp") if "turndeadline::TakeMoveAbort" in code(p)]
+        takers = [p for p in (ROOT / "ai").rglob("*.cpp") if "turndeadline::TakeMoveAbortKind" in code(p)]
         self.assertEqual(sorted(p.name for p in takers),
                          ["MoveToRpgTargetAction.cpp", "MoveToTravelTargetAction.cpp", "ReviveFromCorpseAction.cpp"])
         for path in takers:
@@ -57,7 +64,7 @@ class PlanWaitWiringTest(unittest.TestCase):
         host = code(ROOT / "host" / "BotHostAdapter.cpp")
         self.assertIn('ReadLiveConfUint("AsyncMovePlanWaitMs", "AiPlayerbot.AsyncMovePlanWaitMs")', host)
         self.assertIn("asyncplan::WaitMs().exchange(planWaitMs)", host)
-        self.assertIn('gaveUp=%llu waitSet=%llu"', code(ROOT / "runtime" / "BotManager.cpp"))
+        self.assertIn('gaveUp=%llu waitSet=%llu flagLeft=%llu"', code(ROOT / "runtime" / "BotManager.cpp"))
         for path in ("conf/tortoise_bots.conf.dist", "ai/playerbot/aiplayerbot.conf.dist.in"):
             self.assertIn("# AiPlayerbot.AsyncMovePlanWaitMs = 0", (ROOT / path).read_text(encoding="utf-8"))
         self.assertIn("### `AiPlayerbot.AsyncMovePlanWaitMs`",
