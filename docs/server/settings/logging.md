@@ -670,6 +670,11 @@ The check of a stop (`walks on the floor`, `stop on land`) still asks the core f
 
 ### Travel route lines (no setting)
 
+`TortoiseBots: second path searches (<s> s, KeepPartOverNoPath <n>): searches <n>, no path after a part <n>, part kept <n>` is written every five minutes, also when all are 0.
+- `searches`: path steps whose first search, without steep ground, did not get there, so a second one ran.
+- `no path after a part`: those where the first had found part of the way, the second found no path, and its straight line passed the check for steep climbs. Counted at both settings.
+- `part kept`: how many of these kept the part. With `KeepPartOverNoPath` 0 always 0, with 1 the same as the number before it; only the first line after a live change can mix the two.
+
 `TortoiseBots: travel routes (<s> s, TravelTriggerCheck <n>): plans <n>, over a stub link <n>, bots <n>, top <from>-<to> x<n> ..., over a trigger on the bot's map it may not use <n>, refused by the check <n>` is written every five minutes, also when all are 0. It counts the route plans of travel moves; a kept route, a plan that is still running and one that ran out of time are not plans.
 - `over a stub link`: plans over at least one walk link whose stored path ends more than 20 yd short of its node. `bots`: how many bots made them. `top`: the five links most often used, by node id (`ai_playerbot_travelnode`), or `-`; 0 is a node that is not in the database.
 - `over a trigger ...`: plans whose finished path leads over a teleport trigger on the bot's own map whose condition the bot does not meet. Should be 0 with `TravelTriggerCheck` 1; a plan that was running during the `.reload config` can still count.

@@ -29,6 +29,7 @@
 #include "../ai/playerbot/policy/travel/FlightPlanGoalPolicy.h"
 #include "../ai/playerbot/policy/travel/OldFightAnswerPolicy.h"
 #include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
+#include "../ai/playerbot/policy/travel/KeepPartPolicy.h"
 #include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
 #include "../runtime/policy/movement/MoveFreezePolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
@@ -249,6 +250,9 @@ static void ReloadTurnCapKeys()
     if (floorLookUp != ai::PathFloorLook::UpYd().exchange(floorLookUp))
         TB_LOG_BASIC("TortoiseBots: the search for a path point's floor starts this far above it (AiPlayerbot.PathFloorLookUpYd): %.2f yd%s",
             floorLookUp, floorLookUp < ai::PathFloorLook::kCoreUpYd ? "" : " (the core's own)");
+    uint32 const keepPart = ReadLiveConfUint("KeepPartOverNoPath", "AiPlayerbot.KeepPartOverNoPath") ? 1 : 0;
+    if (keepPart != ai::KeepPart::On().exchange(keepPart))
+        TB_LOG_BASIC("TortoiseBots: a failed second path search does not replace the part found (AiPlayerbot.KeepPartOverNoPath): %u", keepPart);
     uint32 const frozenSec = ai::MoveFreeze::ClampSec(ReadLiveConfUint("FrozenBotLogSec", "AiPlayerbot.FrozenBotLogSec",
         ai::MoveFreeze::kDefaultSec));
     if (frozenSec != ai::MoveFreeze::LimitSec().exchange(frozenSec))
@@ -613,6 +617,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace PF = ai::PathFloorLook;
                 std::string const lookLine = PF::TakeLine(PF::Counters(), sinceMs / 1000, PF::UpYd().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", lookLine.c_str());
+                namespace KP = ai::KeepPart;
+                std::string const partLine = KP::TakeLine(KP::Counters(), sinceMs / 1000, KP::On().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", partLine.c_str());
                 namespace MF = ai::MoveFreeze;
                 std::string const frozenLine = MF::TakeLine(MF::Counters(), sinceMs / 1000, MF::LimitSec().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", frozenLine.c_str());

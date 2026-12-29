@@ -366,6 +366,12 @@ AiPlayerbot.StuckTravelTeleport = 1
 # Line every five minutes: "path floor lookups ...".
 # AiPlayerbot.PathFloorLookUpYd = 2
 
+# A bot's path is searched without steep ground first. When that gets only part of the way, a second search may take steep
+# ground. 1 = when the second finds no path at all, the bot keeps the part and plans on from its end. 0 = as before: the
+# empty answer often took the part's place and the whole route was given up. Live on `.reload config`.
+# Line every five minutes: "second path searches ...".
+# AiPlayerbot.KeepPartOverNoPath = 0
+
 # Seconds a bot must want to move and be unable to before it counts as frozen (0 to 600, 0 = off). Log only: a "frozen bot
 # start" and a "frozen bot end" line a freeze. A bot that is dead, eating, on a boat or in flight is only counted.
 # Line every five minutes: "frozen bots ...". Temporary. Live on `.reload config`.

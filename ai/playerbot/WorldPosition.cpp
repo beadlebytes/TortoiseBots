@@ -11,6 +11,7 @@
 #include "../../runtime/PlayerbotAIStorage.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
+#include "playerbot/policy/travel/KeepPartPolicy.h"
 #include "playerbot/policy/travel/MoveLegPolicy.h"
 #include "playerbot/EliteAvoidEarly.h"
 #include "../../runtime/TravelHostileTown.h"
@@ -60,6 +61,8 @@ static_assert(ai::kNavGround == NAV_GROUND && ai::kNavMagma == NAV_MAGMA && ai::
     "SteepSlopePolicy.h nav flags out of step with the core's MoveMapSharedDefines.h");
 static_assert(ai::kSteepPathNoPath == PATHFIND_NOPATH,
     "SteepSlopePolicy.h NOPATH out of step with the core's PathFinder.h");
+static_assert(ai::KeepPart::kNormal == PATHFIND_NORMAL && ai::KeepPart::kIncomplete == PATHFIND_INCOMPLETE,
+    "KeepPartPolicy.h path types out of step with the core's PathFinder.h");
 
 namespace
 {
@@ -2021,7 +2024,11 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     {
         pathfinder = MakePathFinder(bot);
         pathfinder->calculate(start.getVector3(), end.getVector3(), false);
-        permissiveKept = PermissivePathWalkable(pathfinder->getPath());
+        // A failed second search comes back as a straight line typed NOPATH; with AiPlayerbot.KeepPartOverNoPath 1 it does
+        // not replace the part the strict search found (KeepPartPolicy.h).
+        permissiveKept = KeepPart::TakeSecond(KeepPart::Counters(), KeepPart::On().load(std::memory_order_relaxed) != 0,
+            static_cast<uint32>(strictType), static_cast<uint32>(pathfinder->getPathType()),
+            PermissivePathWalkable(pathfinder->getPath()));
     }
 
     points = permissiveKept ? pathfinder->getPath() : strictPoints;

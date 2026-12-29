@@ -82,6 +82,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.FlightPlanGoalYd`](#aiplayerbotflightplangoalyd) | `0` | How near its goal must be to the one its flight was picked for, in yards, for the flight to count. |
 | [`AiPlayerbot.LandWalkFloor`](#aiplayerbotlandwalkfloor) | `0` | Short walks go on the floor instead of half a yard above it. |
 | [`AiPlayerbot.PathFloorLookUpYd`](#aiplayerbotpathfloorlookupyd) | `2` | How far above a path point the search for its floor starts, in yards. |
+| [`AiPlayerbot.KeepPartOverNoPath`](#aiplayerbotkeeppartovernopath) | `0` | A path search that fails does not replace the part of the way already found. |
 | [`AiPlayerbot.TravelTriggerCheck`](#aiplayerbottraveltriggercheck) | `0` | Bots leave teleport triggers alone whose condition they do not meet, also the round ones. |
 | [`AiPlayerbot.UnstuckHearthMinDistance`](#aiplayerbotunstuckhearthmindistance) | `300` | Minimum distance from bind point before an unstuck bot casts hearthstone. |
 | [`AiPlayerbot.BotQuestLogUpkeep`](#aiplayerbotbotquestlogupkeep) | `1` | Enables autonomous quest log pruning, turn-in prioritization, and cleanup. |
@@ -1006,6 +1007,12 @@ How far above a path point the search for its floor starts, in yards.
 **Default:** `2` (as before) · **Values:** `0.5` to `2`, try `1`; 0 or less counts as 2 · **Restart:** not needed, `.reload config`
 
 A path point lies half a yard over the walking map, and the core looks for the floor from 2 yards above it. Where the next storey is lower than about 2.5 yards over the ground, as in a dock house, that search begins over its planks, and the bot is put up there instead of on the ground. With `1` the floor is looked for again from 1 yard above the point, by the core's own rule, wherever the core took one higher than that; with none within 4 yards below, the core's floor stands. Deep water under a low dock keeps the point 2 yards under the surface, as open water does. The rules for stairs, water and floors over magma stay the same. It holds for the main walk, and for the short walks while `AiPlayerbot.LandWalkFloor` is `1`. Paths that the core draws anew when a bot's speed changes are not touched. See the path floor line in [Logging](logging.md).
+
+### `AiPlayerbot.KeepPartOverNoPath`
+Whether a path search that fails may replace the part of the way already found.
+**Default:** `0` (as before) · **Values:** `0` or `1` · **Restart:** not needed, `.reload config`
+
+A path is searched without steep ground first. On a long way that often gets only part of it, and a second search that may take steep ground follows, because some stairs are marked as steep. When the second finds no path, the core answers with a straight line to the goal. The check for steep climbs can let that line pass, and then it took the place of the part: the route ended there. With `1` the part is kept and the bot plans on from its end. It holds for every path step of the bots, long trips and short walks, and for the walks between the points of the travel graph when those are worked out anew. The walk orders of dungeon runs have a check of their own and are not touched. See the second path searches line in [Logging](logging.md).
 
 ### `AiPlayerbot.TravelTriggerCheck`
 Whether bots leave a teleport trigger alone when they do not meet its condition, also a round one.
