@@ -1,4 +1,4 @@
-"""AiPlayerbot.LongSearchNodes: a second try with more room for a way the path search gives up on.
+"""AiPlayerbot.LongSearchNodes: a second try with more room for a travel plan whose direct way ends short.
 
     PYTHONUTF8=1 python -m pytest -q tools/test_long_search_wiring.py
 """
@@ -12,50 +12,78 @@ def read(path):
     return (ROOT / path).read_text(encoding="utf-8")
 
 
+def body(text, head, end="\n}\n"):
+    text = text[text.index(head):]
+    return text[:text.index(end)]
+
+
 WORLDPOS = read("ai/playerbot/WorldPosition.cpp")
-
-
-def body(head):
-    text = WORLDPOS[WORLDPOS.index(head):]
-    return text[:text.index("\n}\n")]
-
-
-WALK = body("std::vector<WorldPosition> WorldPosition::getPathFromPath(")
+NODE = read("ai/playerbot/TravelNode.cpp")
+SECOND = body(NODE, "static std::vector<WorldPosition> SecondDirectTry(")
+PLAN = body(NODE, "TravelPath TravelNodeMap::getFullPathPlan(")
 
 
 class LongSearchWiring(unittest.TestCase):
     def test_every_finder_of_a_second_try_gets_the_room(self):
-        make = WORLDPOS[WORLDPOS.index("std::unique_ptr<PathFinder> MakePathFinder("):]
-        make = make[:make.index("\n    }\n")]
+        make = body(WORLDPOS, "std::unique_ptr<PathFinder> MakePathFinder(", "\n    }\n")
         self.assertIn("LongSearch::Try::Current()", make)
         self.assertIn("finder->SetLongSearch(", make)
-        self.assertEqual(WORLDPOS.count("make_unique<PathFinder>("), 2)
         self.assertEqual(make.count("make_unique<PathFinder>("), 2)
+        # the third is ComputePathToRandomPoint, which no travel plan reaches
+        self.assertEqual(WORLDPOS.count("make_unique<PathFinder>("), 3)
 
-    def test_first_walk_has_no_time_limit_and_no_open_try(self):
-        self.assertLess(WALK.index("walk(fullPath, 0)"), WALK.index("LongSearch::Try const longTry("))
-        self.assertIn("if (!wholeWay || cut)\n        return fullPath;", WALK)
+    def test_one_spot_opens_a_try(self):
+        opened = [p for p in (ROOT / "ai").rglob("*.cpp") if "LS::Try longTry(" in p.read_text(encoding="utf-8", errors="replace")]
+        self.assertEqual([p.name for p in opened], ["TravelNode.cpp"])
+        self.assertEqual(NODE.count("LS::Try longTry("), 1)
+        self.assertEqual(NODE.count("SecondDirectTry("), 2)  # itself and the plan
+
+    def test_only_short_ways_on_the_pool(self):
+        self.assertIn("startPos.GetMapId() > 1 || startPos.GetMapId() != endPos.GetMapId()", SECOND)
+        self.assertIn("bool const onPool = TortoiseBots::GraphCache::InPool();", SECOND)
+        self.assertIn("if (arrived || !onPool || !nodes)\n        return {};", SECOND)
 
     def test_counted_also_when_off(self):
-        self.assertIn("minLeftYd) || !nodes)\n        return fullPath;", WALK)
+        self.assertLess(SECOND.index("LS::NoteWay("), SECOND.index("!nodes)"))
 
-    def test_only_a_second_answer_that_arrives_counts(self):
-        self.assertIn("    if (won)\n        return longPath;\n    LastPathStepType() = firstType;", WALK)
-        self.assertTrue(WALK.rstrip().endswith("return fullPath;"))
+    def test_the_time_stop(self):
+        self.assertIn("untilUs = directUs + ", SECOND)
+        self.assertLess(SECOND.index("if (tryUs >= untilUs)"), SECOND.index("LS::Try longTry("))
+        self.assertIn("LongSearch::NowUs();\n    {", PLAN)  # the clock starts before the first try
+        walk = body(WORLDPOS, "std::vector<WorldPosition> WorldPosition::getPathFromPath(")
+        self.assertIn("if (LongSearch::Try::MustStop())\n            break;", walk)
+        self.assertLess(walk.index("LegDone(arrived) || arrived"), walk.index("LongSearch::Try::MustStop()"))
+
+    def test_only_a_second_try_that_arrives_counts(self):
+        self.assertIn("bool const won = endPos.isPathTo(path, sPlayerbotAIConfig.spellDistance);", SECOND)
+        self.assertIn("if (won)\n        return path;\n    WorldPosition::LastPathStepType() = firstType;", SECOND)
+        self.assertTrue(SECOND.rstrip().endswith("return {};"))
+
+    def test_before_the_graph_and_without_its_lock(self):
+        ask = PLAN.index("SecondDirectTry(startPos, endPos, unit, directArrived, directUs)")
+        self.assertLess(PLAN.index("beginPath = endPos.GetPathFromPath({ startPos }, unit, directLegs);"), ask)
+        self.assertLess(ask, PLAN.index("//[[Node pathfinding system]]"))
+        self.assertIn("if (!secondPath.empty())\n        return TravelPath(secondPath);", PLAN)
+
+    def test_a_second_try_keeps_the_nearer_part(self):
+        step = body(WORLDPOS, "std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& startPos, std::unique_ptr<PathFinder>& pathfinder")
+        self.assertIn("if (longTry && permissiveKept && strictType == PATHFIND_INCOMPLETE", step)
+        self.assertIn("length() > (strictPoints.back() - end.getVector3()).length())\n            permissiveKept = false;", step)
 
     def test_settings_are_live_and_written_down(self):
         host = read("host/BotHostAdapter.cpp")
-        keys = host[host.index("static void ReloadTurnCapKeys()"):]
-        keys = keys[:keys.index("\n}\n")]
+        keys = body(host, "static void ReloadTurnCapKeys()")
         conf, docs, log = (read(p) for p in ("ai/playerbot/aiplayerbot.conf.dist.in",
             "docs/server/settings/world-population.md", "CHANGELOG.md"))
-        for key, value in (("Nodes", 0), ("Corners", 16), ("MinLeftYd", 5), ("MaxMs", 40)):
-            self.assertIn('ReadLiveConfUint("LongSearch%s", "AiPlayerbot.LongSearch%s"%s)' % (key, key, ", %d" % value if value else ""), keys)
+        for key, value, default in (("Nodes", 0, ""), ("Corners", 16, ", 16"), ("MaxMs", 40, ", 40")):
+            self.assertIn('ReadLiveConfUint("LongSearch%s", "AiPlayerbot.LongSearch%s"%s)' % (key, key, default), keys)
             self.assertIn("\n# AiPlayerbot.LongSearch%s = %d\n" % (key, value), conf)
             self.assertIn("AiPlayerbot.LongSearch" + key, docs)
             self.assertIn("LongSearch" + key, log)
+        for text in (host, conf, docs, log):
+            self.assertNotIn("LongSearchMinLeftYd", text)
         self.assertIn("LS::TakeLine(LS::Counters()", host)
-        self.assertIn("whole-way searches (", read("docs/server/settings/logging.md"))
+        self.assertIn("direct ways of travel plans (", read("docs/server/settings/logging.md"))
 
 
 if __name__ == "__main__":

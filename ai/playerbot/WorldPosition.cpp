@@ -13,7 +13,6 @@
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "playerbot/policy/travel/KeepPartPolicy.h"
 #include "playerbot/policy/travel/LongSearchPolicy.h"
-#include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/travel/MoveLegPolicy.h"
 #include "playerbot/EliteAvoidEarly.h"
 #include "../../runtime/TravelHostileTown.h"
@@ -83,7 +82,7 @@ namespace
     {
         TravelPlanSnapshot const* const snap = bot ? MoverSnapshot(bot) : nullptr;
         std::unique_ptr<PathFinder> finder = snap ? std::make_unique<PathFinder>(snap->pathSource) : std::make_unique<PathFinder>(bot);
-        if (LongSearch::Try const* const longTry = LongSearch::Try::Current())
+        if (LongSearch::Try const* const longTry = LongSearch::Try::Current()) // a travel plan's second try
             finder->SetLongSearch(static_cast<int32>(longTry->nodes), longTry->corners);
         return finder;
     }
@@ -2030,11 +2029,13 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
         pathfinder->calculate(start.getVector3(), end.getVector3(), false);
         // A failed second search comes back as a straight line; with AiPlayerbot.KeepPartOverNoPath 1 it does
         // not replace the part the strict search found (KeepPartPolicy.h).
+        // A travel plan's second try (LongSearchPolicy.h) always keeps the part, also when the other part ends further
+        // from the goal; its steps are not counted here.
         bool const longTry = LongSearch::Try::Current() != nullptr;
-        permissiveKept = KeepPart::TakeSecond(KeepPart::Counters(), KeepPart::OnHere() || longTry,
+        KeepPart::Stats notCounted;
+        permissiveKept = KeepPart::TakeSecond(longTry ? notCounted : KeepPart::Counters(), longTry || KeepPart::OnHere(),
             static_cast<uint32>(strictType), static_cast<uint32>(pathfinder->getPathType()),
             PermissivePathWalkable(pathfinder->getPath()));
-        // A long second try (LongSearchPolicy.h) also keeps the strict part when the other one ends further from the goal.
         if (longTry && permissiveKept && strictType == PATHFIND_INCOMPLETE && pathfinder->getPathType() == PATHFIND_INCOMPLETE &&
             !strictPoints.empty() && !pathfinder->getPath().empty() &&
             (pathfinder->getPath().back() - end.getVector3()).length() > (strictPoints.back() - end.getVector3()).length())
@@ -2283,82 +2284,63 @@ std::vector<WorldPosition> WorldPosition::getPathFromPath(const std::vector<Worl
     TortoiseBots::GraphCache::Pause cachePause; // the whole leg walk (the steps inside nest: nothing)
     tWaterCostFallbackLogged = false; // one WaterCostFallback row per route
     //We start at the end of the last path.
-    WorldPosition const currentPos = startPath.back();
+    WorldPosition currentPos = startPath.back();
 
     //No pathfinding across maps.
     if (getMapId() != currentPos.GetMapId())
         return { };
 
-    if (!bot)
-        return {};
+    std::vector<WorldPosition> subPath, fullPath = startPath;
 
-    // One walk from startPath's end towards this position. True: the short move's time or untilUs (0 = none) ended it.
-    auto const walk = [&](std::vector<WorldPosition>& fullPath, uint64 untilUs)
+    std::hash<std::thread::id> hasher;
+    uint32 instanceId;
+    if (sTravelNodeMap.gethasToGen())
+        instanceId = 0;
+    else if (!bot || MoverMapId(bot) != currentPos.GetMapId())
+        instanceId = hasher(std::this_thread::get_id());
+    else
+        instanceId = MoverInstanceId(bot);
+    //Load mmaps and vmaps between the two points.
+
+    std::unique_ptr<PathFinder> pathfinder = nullptr;
+
+    if (bot && instanceId == MoverInstanceId(bot))
+        pathfinder = MakePathFinder(bot);
+    else
     {
-        WorldPosition from = currentPos;
-        std::unique_ptr<PathFinder> pathfinder = MakePathFinder(bot);
-
-        //Limit the pathfinding attempts
-        for (uint32 i = 0; i < maxAttempt; i++)
-        {
-            //Try to pathfind to this position.
-            std::vector<WorldPosition> const subPath = getPathStepFrom(from, pathfinder, bot);
-
-            //If we could not find a path return what we have now.
-            if (subPath.empty() || from.distance(subPath.back()) < sPlayerbotAIConfig.targetPosRecalcDistance)
-                return false;
-
-            //Append the path excluding the start (this should be the same as the end of the startPath)
-            fullPath.insert(fullPath.end(), std::next(subPath.begin(), 1), subPath.end());
-
-            //Are we there yet?
-            bool const arrived = isPathTo(subPath);
-
-            // Or the short move's time is used up (AiPlayerbot.MoveLegBudgetMs): return the part found.
-            if (ai::moveleg::Scope::LegDone(arrived))
-                return true;
-            if (arrived)
-                return false;
-            if (untilUs && (ai::moveleg::NowUs() >= untilUs || ai::turndeadline::Over()))
-                return true;
-
-            //Continue pathfinding.
-            from = subPath.back();
-        }
-        return false;
-    };
-
-    std::vector<WorldPosition> fullPath = startPath;
-    bool const wholeWay = LongSearch::WholeWay(getMapId(), maxAttempt, KeepPart::InGraphLink() || sTravelNodeMap.gethasToGen());
-    uint64 const startUs = wholeWay ? ai::moveleg::NowUs() : 0;
-    bool const cut = walk(fullPath, 0);
-    if (!wholeWay || cut)
-        return fullPath;
-
-    // A way the usual search gives up on gets a second try with more room (AiPlayerbot.LongSearchNodes, LongSearchPolicy.h).
-    LongSearch::Settings const& conf = LongSearch::Conf();
-    uint32 const minLeftYd = conf.minLeftYd.load(std::memory_order_relaxed);
-    uint32 const nodes = conf.nodes.load(std::memory_order_relaxed);
-    if (!LongSearch::NoteWalk(LongSearch::Counters(), distance(fullPath.back()), distance(currentPos), minLeftYd) || !nodes)
-        return fullPath;
-    uint64 const untilUs = startUs + uint64(conf.maxMs.load(std::memory_order_relaxed)) * 1000;
-    uint64 const tryUs = ai::moveleg::NowUs();
-    if (tryUs >= untilUs || ai::turndeadline::Over())
-        return fullPath;
-
-    uint32 const firstType = LastPathStepType();
-    std::vector<WorldPosition> longPath = startPath;
-    bool outOfTime = false;
-    {
-        LongSearch::Try const longTry(nodes, conf.corners.load(std::memory_order_relaxed));
-        outOfTime = walk(longPath, untilUs);
+        if (!bot)
+            return {};
+        pathfinder = MakePathFinder(bot);
     }
-    bool const won = distance(longPath.back()) < float(minLeftYd);
-    uint64 const doneUs = ai::moveleg::NowUs();
-    LongSearch::NoteTry(LongSearch::Counters(), won, outOfTime, doneUs - tryUs, doneUs - startUs);
-    if (won)
-        return longPath;
-    LastPathStepType() = firstType; // of the answer that stands
+
+    //Limit the pathfinding attempts
+    for (uint32 i = 0; i < maxAttempt; i++)
+    {
+        //Try to pathfind to this position.
+        subPath = getPathStepFrom(currentPos, pathfinder, bot);
+
+        //If we could not find a path return what we have now.
+        if (subPath.empty() || currentPos.distance(subPath.back()) < sPlayerbotAIConfig.targetPosRecalcDistance)
+            break;
+
+        //Append the path excluding the start (this should be the same as the end of the startPath)
+        fullPath.insert(fullPath.end(), std::next(subPath.begin(), 1), subPath.end());
+
+        //Are we there yet?
+        bool const arrived = isPathTo(subPath);
+
+        // Or the short move's time is used up (AiPlayerbot.MoveLegBudgetMs): return the part found.
+        if (ai::moveleg::Scope::LegDone(arrived) || arrived)
+            break;
+
+        // Or a travel plan's second try has used up its time (AiPlayerbot.LongSearchMaxMs).
+        if (LongSearch::Try::MustStop())
+            break;
+
+        //Continue pathfinding.
+        currentPos = subPath.back();
+    }
+
     return fullPath;
 }
 

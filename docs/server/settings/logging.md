@@ -677,11 +677,13 @@ The check of a stop (`walks on the floor`, `stop on land`) still asks the core f
 
 These are path steps, not routes or bots: one bot that tries again and again counts each time, and so do checks that only ask for a path. The line says how often the setting acts, not whether a bot got further. For that compare the `TravelMoveFailed` rows, the rescues and teleports of stuck bots and, for the cost, the turn times (`BOTPERF moveLegs` covers short moves only).
 
-`TortoiseBots: whole-way searches (<s> s, LongSearchNodes <n>): searches <n>, not there <n> (300 yd or more <n>), second tries <n>, won <n>, out of time <n>, second tries ms total <ms> longest <ms>, both tries longest <ms>` is written every five minutes, also when all are 0.
-- `searches`: ways on maps 0 and 1 for which a bot asked the walking map for the whole way (up to 40 steps). One trip can ask several times, also for points it only looks at. Links of the travel graph and walks that `MoveLegBudgetMs` ended are left out.
-- `not there`: those that ended `LongSearchMinLeftYd` yards or more from the goal at the first try, and in brackets those whose goal was 300 yards or more away. Counted at both settings. Many are ways that cannot be walked at all, or long trips that go on over the travel graph.
-- `second tries`, `won`: how many of these were planned again, and how many then arrived. The second tries can be fewer than `not there`: none starts when the time is used up already. `out of time`: given up by `LongSearchMaxMs` or the end of the bot's turn.
-- The times are those of the second tries alone, and the longest first and second try together. They run on the world, map and think threads, so the total is not world time.
+`TortoiseBots: direct ways of travel plans (<s> s, LongSearchNodes <n>): <n>, ended short in the turn <n>, on the pool <n> (300 yd or more <n>), second tries <n>, won <n>, out of time <n>, second tries ms total <ms> longest <ms>, both tries longest <ms>` is written every five minutes, also when all are 0.
+- The first number: travel plans to a goal less than 3,000 yards away on maps 0 and 1. Each asks the walking map for the direct way first.
+- `ended short`: the direct way did not come within `SpellDistance` yards of the goal, for plans made in the bot's turn and for plans on the think pool. In brackets, of both together, those with a goal 300 yards or more away. Counted at both settings. Many are goals that cannot be walked to at all, or trips that then go over the travel graph.
+- `second tries`, `won`: ways that ended short on the pool and were tried again (`LongSearchNodes` above 2048), and how many then arrived.
+- `out of time`: stopped by `LongSearchMaxMs`, or not begun because the first try alone took that long (then not in `second tries`).
+- The times: the second tries alone, together and the longest; then the longest first and second try together. They run on the think threads, so they are not world time. Time per second try = total / second tries.
+- The first line after a change of the setting covers both settings.
 
 `TortoiseBots: travel routes (<s> s, TravelTriggerCheck <n>): plans <n>, over a stub link <n>, bots <n>, top <from>-<to> x<n> ..., over a trigger on the bot's map it may not use <n>, refused by the check <n>` is written every five minutes, also when all are 0. It counts the route plans of travel moves; a kept route, a plan that is still running and one that ran out of time are not plans.
 - `over a stub link`: plans over at least one walk link whose stored path ends more than 20 yd short of its node. `bots`: how many bots made them. `top`: the five links most often used, by node id (`ai_playerbot_travelnode`), or `-`; 0 is a node that is not in the database.

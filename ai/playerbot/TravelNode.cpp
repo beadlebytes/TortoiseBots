@@ -18,6 +18,7 @@
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/policy/travel/KeepPartPolicy.h"
+#include "playerbot/policy/travel/LongSearchPolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
@@ -3650,6 +3651,45 @@ void TravelNodeMap::notePlanRoute(TravelNodeRoute& route) const
     }
 }
 
+// AiPlayerbot.LongSearchNodes (LongSearchPolicy.h): the direct way of a plan that began at directUs is counted, and when it
+// ended short of the goal on the think pool it is planned once more, with more room. The way that arrives, else empty: the
+// plan goes on as without it.
+static std::vector<WorldPosition> SecondDirectTry(WorldPosition const& startPos, WorldPosition const& endPos, Unit* unit,
+    bool arrived, uint64 directUs)
+{
+    namespace LS = ai::LongSearch;
+    if (startPos.GetMapId() > 1 || startPos.GetMapId() != endPos.GetMapId())
+        return {};
+    bool const onPool = TortoiseBots::GraphCache::InPool();
+    LS::NoteWay(LS::Counters(), arrived, onPool, startPos.distance(endPos));
+    uint32 const nodes = LS::Conf().nodes.load(std::memory_order_relaxed);
+    if (arrived || !onPool || !nodes)
+        return {};
+    uint64 const untilUs = directUs + uint64(LS::Conf().maxMs.load(std::memory_order_relaxed)) * 1000;
+    uint64 const tryUs = LS::NowUs();
+    if (tryUs >= untilUs)
+    {
+        LS::NoteNoTime(LS::Counters());
+        return {};
+    }
+
+    uint32 const firstType = WorldPosition::LastPathStepType();
+    std::vector<WorldPosition> path;
+    bool outOfTime = false;
+    {
+        LS::Try longTry(nodes, LS::Conf().corners.load(std::memory_order_relaxed), untilUs);
+        path = endPos.GetPathFromPath({ startPos }, unit, 40);
+        outOfTime = longTry.outOfTime;
+    }
+    bool const won = endPos.isPathTo(path, sPlayerbotAIConfig.spellDistance); // near enough, as for the first try
+    uint64 const doneUs = LS::NowUs();
+    LS::NoteTry(LS::Counters(), won, outOfTime, doneUs - tryUs, doneUs - directUs);
+    if (won)
+        return path;
+    WorldPosition::LastPathStepType() = firstType; // of the answer that stands
+    return {};
+}
+
 TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition endPos, Unit* unit)
 {
     ai::slowturn::RoutePlanTimer planTimer; // the slow turn line's "route plans"
@@ -3766,6 +3806,7 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
         return TravelPath(directPath);
     }
 
+    uint64 const directUs = ai::LongSearch::NowUs();
     {
         ai::turnprof::SectionScope profSection(profTrySlots[profBand], profTryNames[profBand]);
         // Over 3,000 yd the 40 legs cost 24 ms a call and got there once in
@@ -3778,7 +3819,12 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
         beginPath = endPos.GetPathFromPath({ startPos }, unit, directLegs);
     }
 
-    if (endPos.isPathTo(beginPath,sPlayerbotAIConfig.spellDistance)) //If we can get within spell distance a longer route won't help.
+    bool const directArrived = endPos.isPathTo(beginPath, sPlayerbotAIConfig.spellDistance);
+    std::vector<WorldPosition> const secondPath = SecondDirectTry(startPos, endPos, unit, directArrived, directUs);
+    if (!secondPath.empty())
+        return TravelPath(secondPath);
+
+    if (directArrived) //If we can get within spell distance a longer route won't help.
     {
         ai::turnprof::SectionScope profReached(profReachedSlots[profBand], profReachedNames[profBand]);
         return TravelPath(beginPath);

@@ -1,15 +1,16 @@
 #pragma once
 
-// AiPlayerbot.LongSearchNodes: a second try for a way that the usual path search gives up on. The core's search has room for
-// 2048 nodes; a long way through hills needs more, and the bot gets only part of it. Above 2048 a walk that asks for the
-// whole way (WorldPosition::getPathFromPath, 40 steps) and does not arrive is planned once more, with that many nodes, more
-// corners looked ahead, and the nearer of two parts kept. Only a second try that arrives counts; otherwise the first answer
-// stands. A walk that arrives at the first try costs nothing more. 0 = no second try; the walks are counted all the same.
-// Bots only, on maps 0 and 1, not for links of the travel graph (KeepPart::GraphLinkScope).
+// AiPlayerbot.LongSearchNodes: a second try for a travel plan whose direct way ends short. The core's search has room for
+// 2048 nodes; a long way through hills needs more, and the bot gets only part of it. Above 2048 TravelNodeMap::
+// getFullPathPlan plans the direct way once more, before it asks the travel graph: with that many nodes, more corners looked
+// ahead, and at each step the nearer of two parts. Only a second try that arrives counts; otherwise the plan goes on as
+// before. 0 = no second try; the direct ways are counted all the same.
+// Only for plans made on the think pool (nothing waits for them there), goals under 3,000 yd on maps 0 and 1, one per plan.
 // Shared by all bots: settings and counters are atomics, the open try is thread-local. Tested in tools/test_long_search.cpp.
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <string>
@@ -20,12 +21,11 @@ namespace LongSearch
 {
     constexpr std::uint32_t kCoreNodes = 2048;   // the core's own search (MoveMap.cpp)
     constexpr std::uint32_t kMostNodes = 16384;
-    constexpr std::uint32_t kWholeWaySteps = 40; // getPathFromPath's default: a walk with fewer steps is a check or a stretch
     constexpr float kFarYd = 300.0f;             // the line's "300 yd or more"
 
     struct Settings
     {
-        std::atomic<std::uint32_t> nodes{0}, corners{16}, minLeftYd{5}, maxMs{40};
+        std::atomic<std::uint32_t> nodes{0}, corners{16}, maxMs{40};
     };
     inline Settings& Conf()
     {
@@ -36,34 +36,44 @@ namespace LongSearch
     // No more than the core has = no second try.
     inline std::uint32_t ClampNodes(std::uint32_t nodes) { return nodes <= kCoreNodes ? 0 : std::min(nodes, kMostNodes); }
     inline std::uint32_t ClampCorners(std::uint32_t corners) { return std::clamp<std::uint32_t>(corners, 3, 32); }
-    inline std::uint32_t ClampMinLeftYd(std::uint32_t yd) { return std::clamp<std::uint32_t>(yd, 1, 100); }
     inline std::uint32_t ClampMaxMs(std::uint32_t ms) { return std::clamp<std::uint32_t>(ms, 1, 1000); }
 
-    // Is this walk one that may get a second try (and is counted)?
-    inline bool WholeWay(std::uint32_t mapId, std::uint32_t steps, bool forGraph)
+    inline std::uint64_t NowUs()
     {
-        return mapId <= 1 && steps >= kWholeWaySteps && !forGraph;
+        return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count());
     }
 
-    // While one lives, the paths this thread asks for belong to a second try.
+    // While one lives, the paths this thread asks for belong to a second try. untilUs: it stops at its next step after that.
     struct Try
     {
         std::uint32_t const nodes, corners;
-        Try const* const before;
-        Try(std::uint32_t n, std::uint32_t c) : nodes(n), corners(c), before(Current()) { Current() = this; }
+        std::uint64_t const untilUs;
+        bool outOfTime = false;
+        Try* const before;
+        Try(std::uint32_t n, std::uint32_t c, std::uint64_t until) : nodes(n), corners(c), untilUs(until), before(Current())
+        {
+            Current() = this;
+        }
         ~Try() { Current() = before; }
         Try(Try const&) = delete;
         Try& operator=(Try const&) = delete;
-        static Try const*& Current()
+        static Try*& Current()
         {
-            static thread_local Try const* current = nullptr; // T4: thread-local
+            static thread_local Try* current = nullptr; // T4: thread-local
             return current;
+        }
+        // After a step that did not arrive: must this thread's second try stop? False without one.
+        static bool MustStop()
+        {
+            Try* const open = Current();
+            return open && (open->outOfTime = NowUs() >= open->untilUs);
         }
     };
 
     struct Stats
     {
-        std::atomic<std::uint32_t> walks{0}, notThere{0}, notThereFar{0}, tries{0}, won{0}, outOfTime{0};
+        std::atomic<std::uint32_t> ways{0}, shortInTurn{0}, shortOnPool{0}, shortFar{0}, tries{0}, won{0}, outOfTime{0};
         std::atomic<std::uint64_t> tryUs{0}, tryMaxUs{0}, bothMaxUs{0};
     };
     inline Stats& Counters()
@@ -79,20 +89,19 @@ namespace LongSearch
             ;
     }
 
-    // Counts a walk; true = it did not arrive. leftYd: from its end to the goal, wayYd: from its start.
-    inline bool NoteWalk(Stats& s, float leftYd, float wayYd, std::uint32_t minLeftYd)
+    // Counts the direct way of a plan. arrived: near enough for the plan; wayYd: straight from start to goal.
+    inline void NoteWay(Stats& s, bool arrived, bool onPool, float wayYd)
     {
         auto const relaxed = std::memory_order_relaxed;
-        s.walks.fetch_add(1, relaxed);
-        if (leftYd < static_cast<float>(minLeftYd))
-            return false;
-        s.notThere.fetch_add(1, relaxed);
+        s.ways.fetch_add(1, relaxed);
+        if (arrived)
+            return;
+        (onPool ? s.shortOnPool : s.shortInTurn).fetch_add(1, relaxed);
         if (wayYd >= kFarYd)
-            s.notThereFar.fetch_add(1, relaxed);
-        return true;
+            s.shortFar.fetch_add(1, relaxed);
     }
 
-    // Counts a second try. bothUs: the first walk and this one.
+    // Counts a second try. bothUs: the first and this one.
     inline void NoteTry(Stats& s, bool won, bool outOfTime, std::uint64_t tryUs, std::uint64_t bothUs)
     {
         auto const relaxed = std::memory_order_relaxed;
@@ -106,17 +115,21 @@ namespace LongSearch
         RaiseMax(s.bothMaxUs, bothUs);
     }
 
+    // The first try alone took the whole time: no second one, counted as out of time.
+    inline void NoteNoTime(Stats& s) { s.outOfTime.fetch_add(1, std::memory_order_relaxed); }
+
     // The five-minute line; takes (clears) every counter.
     inline std::string TakeLine(Stats& s, std::uint32_t seconds, std::uint32_t nodes)
     {
         auto take = [](auto& value) { return static_cast<unsigned long long>(value.exchange(0, std::memory_order_relaxed)); };
-        unsigned long long const walks = take(s.walks), notThere = take(s.notThere), far = take(s.notThereFar);
-        unsigned long long const tries = take(s.tries), won = take(s.won), outOfTime = take(s.outOfTime);
+        unsigned long long const ways = take(s.ways), inTurn = take(s.shortInTurn), onPool = take(s.shortOnPool);
+        unsigned long long const far = take(s.shortFar), tries = take(s.tries), won = take(s.won), outOfTime = take(s.outOfTime);
         unsigned long long const us = take(s.tryUs), maxUs = take(s.tryMaxUs), bothUs = take(s.bothMaxUs);
-        char buf[320];
-        std::snprintf(buf, sizeof(buf), "whole-way searches (%u s, LongSearchNodes %u): searches %llu, not there %llu (300 yd or "
-            "more %llu), second tries %llu, won %llu, out of time %llu, second tries ms total %.1f longest %.1f, both tries "
-            "longest %.1f", seconds, nodes, walks, notThere, far, tries, won, outOfTime, us / 1000.0, maxUs / 1000.0, bothUs / 1000.0);
+        char buf[384];
+        std::snprintf(buf, sizeof(buf), "direct ways of travel plans (%u s, LongSearchNodes %u): %llu, ended short in the turn %llu, on "
+            "the pool %llu (300 yd or more %llu), second tries %llu, won %llu, out of time %llu, second tries ms total %.1f longest "
+            "%.1f, both tries longest %.1f", seconds, nodes, ways, inTurn, onPool, far, tries, won, outOfTime, us / 1000.0,
+            maxUs / 1000.0, bothUs / 1000.0);
         return buf;
     }
 }

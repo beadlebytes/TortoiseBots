@@ -19,9 +19,9 @@ STEP = STEP[:STEP.index("\n}\n")]
 
 class KeepPartWiring(unittest.TestCase):
     def test_the_rule_decides_in_the_path_step(self):
-        self.assertEqual(STEP.count("permissiveKept = "), 3)  # the third: a long second try keeps the nearer part
+        self.assertEqual(STEP.count("permissiveKept = "), 3)  # the third: a travel plan's second try keeps the nearer part
         self.assertIn("bool permissiveKept = false;", STEP)
-        self.assertIn("permissiveKept = KeepPart::TakeSecond(KeepPart::Counters(), KeepPart::OnHere() || longTry,\n"
+        self.assertIn("permissiveKept = KeepPart::TakeSecond(longTry ? notCounted : KeepPart::Counters(), longTry || KeepPart::OnHere(),\n"
                       "            static_cast<uint32>(strictType), static_cast<uint32>(pathfinder->getPathType()),\n"
                       "            PermissivePathWalkable(pathfinder->getPath()));", STEP)
 

@@ -259,15 +259,13 @@ static void ReloadTurnCapKeys()
         LS::Settings& conf = LS::Conf();
         uint32 const nodes = LS::ClampNodes(ReadLiveConfUint("LongSearchNodes", "AiPlayerbot.LongSearchNodes"));
         uint32 const corners = LS::ClampCorners(ReadLiveConfUint("LongSearchCorners", "AiPlayerbot.LongSearchCorners", 16));
-        uint32 const minLeft = LS::ClampMinLeftYd(ReadLiveConfUint("LongSearchMinLeftYd", "AiPlayerbot.LongSearchMinLeftYd", 5));
         uint32 const maxMs = LS::ClampMaxMs(ReadLiveConfUint("LongSearchMaxMs", "AiPlayerbot.LongSearchMaxMs", 40));
         bool changed = corners != conf.corners.exchange(corners);
-        changed = minLeft != conf.minLeftYd.exchange(minLeft) || changed;
         changed = maxMs != conf.maxMs.exchange(maxMs) || changed;
         changed = nodes != conf.nodes.exchange(nodes) || changed;
         if (changed)
-            TB_LOG_BASIC("TortoiseBots: second try for a way the path search gives up on (AiPlayerbot.LongSearchNodes): %u nodes%s, "
-                "%u corners, from %u yd short, both tries at most about %u ms", nodes, nodes ? "" : " (off)", corners, minLeft, maxMs);
+            TB_LOG_BASIC("TortoiseBots: second try for a travel plan whose direct way ends short (AiPlayerbot.LongSearchNodes): %u nodes%s, "
+                "%u corners, both tries at most about %u ms", nodes, nodes ? "" : " (off)", corners, maxMs);
     }
     uint32 const frozenSec = ai::MoveFreeze::ClampSec(ReadLiveConfUint("FrozenBotLogSec", "AiPlayerbot.FrozenBotLogSec",
         ai::MoveFreeze::kDefaultSec));
@@ -598,7 +596,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
-    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "whole-way searches" and "frozen bots" lines every five minutes, whatever their
+    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "direct ways of travel plans" and "frozen bots" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
