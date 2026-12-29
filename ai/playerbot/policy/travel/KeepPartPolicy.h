@@ -2,9 +2,11 @@
 
 // AiPlayerbot.KeepPartOverNoPath: which of a path step's two answers counts (WorldPosition::getPathStepFrom). Steep ground is
 // out of the first search. When that one gets only part of the way, a second search may take steep ground. If the second
-// fails, the core hands back a straight line of two points, typed as no path; the check for steep climbs lets a line on
-// level ground pass, so it took the place of the good part and the whole route was given up.
-// 1 = an answer that is no mesh path never replaces a part. 0 = as before; the cases are counted at both.
+// fails (no path, or more points than the core's path holds), the core hands back a straight line of two points, typed as no
+// path; the check for steep climbs lets a line on level ground pass, so it took the place of the good part and the route
+// ended there. 1 = an answer that is no mesh path never replaces a part. 0 = as before; the cases are counted at both.
+// Links of the travel graph keep the old rule (GraphLinkScope): with longer parts from both ends more unfinished links
+// would be joined over the gap between them (MergeBackPath, TravelNode.cpp).
 // Shared by all bots: the setting and the counters are atomics. Tested in tools/test_keep_part.cpp.
 
 #include <atomic>
@@ -26,10 +28,30 @@ namespace KeepPart
         return on;
     }
 
-    // The first answer is a part of the way and the second no mesh path at all.
+    // The first answer is a part of the way and the second no mesh path. A mesh path has one of the two bare types; in the
+    // core's no-movement areas a failed search comes back as NORMAL | NOT_USING_PATH, still a straight line.
     inline bool SecondIsNoPath(std::uint32_t firstType, std::uint32_t secondType)
     {
-        return firstType == kIncomplete && !(secondType & (kNormal | kIncomplete));
+        return firstType == kIncomplete && secondType != kNormal && secondType != kIncomplete;
+    }
+
+    // While one lives, path steps on this thread keep the old rule.
+    inline bool& InGraphLink()
+    {
+        static thread_local bool in = false; // T4: thread-local
+        return in;
+    }
+    struct GraphLinkScope
+    {
+        bool const before = InGraphLink();
+        GraphLinkScope() { InGraphLink() = true; }
+        ~GraphLinkScope() { InGraphLink() = before; }
+        GraphLinkScope(GraphLinkScope const&) = delete;
+        GraphLinkScope& operator=(GraphLinkScope const&) = delete;
+    };
+    inline bool OnHere()
+    {
+        return On().load(std::memory_order_relaxed) != 0 && !InGraphLink();
     }
 
     struct Stats

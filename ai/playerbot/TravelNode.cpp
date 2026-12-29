@@ -17,6 +17,7 @@
 #include "TravelLinkCostPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
+#include "playerbot/policy/travel/KeepPartPolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
@@ -731,7 +732,10 @@ bool BuildForwardPath(TravelNode* from, TravelNode* endNode, Unit* bot, std::vec
     if (path.empty())
         path = { startPos };
 
-    path = endPos.GetPathFromPath(path, bot);
+    {
+        KeepPart::GraphLinkScope oldRule; // longer parts would join more unfinished links over a gap (MergeBackPath)
+        path = endPos.GetPathFromPath(path, bot);
+    }
     bool canPath = endPos.isPathTo(path);
 
     //Cheat a little for walk -> portal/transport.

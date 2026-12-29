@@ -367,8 +367,9 @@ AiPlayerbot.StuckTravelTeleport = 1
 # AiPlayerbot.PathFloorLookUpYd = 2
 
 # A bot's path is searched without steep ground first. When that gets only part of the way, a second search may take steep
-# ground. 1 = when the second finds no path at all, the bot keeps the part and plans on from its end. 0 = as before: the
-# empty answer often took the part's place and the whole route was given up. Live on `.reload config`.
+# ground. 1 = when the second fails, the bot keeps the part, and a route is planned on from its end (a few more searches).
+# 0 = as before: the core's straight line to the goal, which is no path, could take the part's place, and the route ended
+# there. Links of the travel graph keep the old rule. Live on `.reload config`.
 # Line every five minutes: "second path searches ...".
 # AiPlayerbot.KeepPartOverNoPath = 0
 

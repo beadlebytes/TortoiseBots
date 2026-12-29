@@ -582,7 +582,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
         }
     }
-    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor" and "frozen bots" lines every five minutes, whatever their
+    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches" and "frozen bots" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {

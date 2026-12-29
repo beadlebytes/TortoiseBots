@@ -2024,9 +2024,9 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     {
         pathfinder = MakePathFinder(bot);
         pathfinder->calculate(start.getVector3(), end.getVector3(), false);
-        // A failed second search comes back as a straight line typed NOPATH; with AiPlayerbot.KeepPartOverNoPath 1 it does
+        // A failed second search comes back as a straight line; with AiPlayerbot.KeepPartOverNoPath 1 it does
         // not replace the part the strict search found (KeepPartPolicy.h).
-        permissiveKept = KeepPart::TakeSecond(KeepPart::Counters(), KeepPart::On().load(std::memory_order_relaxed) != 0,
+        permissiveKept = KeepPart::TakeSecond(KeepPart::Counters(), KeepPart::OnHere(),
             static_cast<uint32>(strictType), static_cast<uint32>(pathfinder->getPathType()),
             PermissivePathWalkable(pathfinder->getPath()));
     }

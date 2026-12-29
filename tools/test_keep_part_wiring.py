@@ -21,13 +21,20 @@ class KeepPartWiring(unittest.TestCase):
     def test_the_rule_decides_in_the_path_step(self):
         self.assertEqual(STEP.count("permissiveKept = "), 2)
         self.assertIn("bool permissiveKept = false;", STEP)
-        self.assertIn("permissiveKept = KeepPart::TakeSecond(KeepPart::Counters(), KeepPart::On().load(std::memory_order_relaxed) != 0,\n"
+        self.assertIn("permissiveKept = KeepPart::TakeSecond(KeepPart::Counters(), KeepPart::OnHere(),\n"
                       "            static_cast<uint32>(strictType), static_cast<uint32>(pathfinder->getPathType()),\n"
                       "            PermissivePathWalkable(pathfinder->getPath()));", STEP)
 
     def test_path_and_type_come_from_the_same_answer(self):
         self.assertIn("points = permissiveKept ? pathfinder->getPath() : strictPoints;", STEP)
         self.assertIn("type = permissiveKept ? pathfinder->getPathType() : strictType;", STEP)
+
+    def test_links_of_the_travel_graph_keep_the_old_rule(self):
+        nodes = read("ai/playerbot/TravelNode.cpp")
+        build = nodes[nodes.index("bool BuildForwardPath("):]
+        build = build[:build.index("\n}\n")]
+        self.assertRegex(build, r"\{\n        KeepPart::GraphLinkScope oldRule;[^\n]*\n        path = endPos\.GetPathFromPath\(path, bot\);\n    \}")
+        self.assertEqual(build.count("GetPathFromPath("), 1)
 
     def test_setting_is_live_and_written_down(self):
         host = read("host/BotHostAdapter.cpp")
