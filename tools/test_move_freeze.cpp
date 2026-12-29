@@ -181,7 +181,7 @@ int main()
         w.Blocked(s, Block::Falling, Kind::Real, 1000, 0, kLimit);
         w.Blocked(s, Block::Falling, Kind::Real, 14000, 0, kLimit);
         std::string const first = TakeLine(s, 1800, 10);
-        CHECK(Has(first, "frozen bots sec=1800 limit=10 waits=1 frozen=1 longest=13s explained: dead=0"));
+        CHECK(Has(first, "frozen bots sec=1800 limit=10 waits=1 frozen=1 longest=13s air=0 explained: dead=0"));
         CHECK(Has(first, "frozen=1 hours=0.50 perhour=2.0"));
         std::string const second = TakeLine(s, 1800, 10);
         CHECK(Has(second, "waits=0 frozen=0 longest=0s"));
