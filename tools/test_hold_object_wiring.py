@@ -1,7 +1,8 @@
-"""AiPlayerbot.RpgSkipHoldSec: the three places that ask, the orders that still work, and what the frozen-bot lines add.
+"""AiPlayerbot.RpgSkipHoldSec: the places that ask, the orders that still work, and what the frozen-bot lines add.
 
 The rules are tested in test_hold_object.cpp; this checks where the module uses them."""
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -44,6 +45,32 @@ class HoldObjectWiringTest(unittest.TestCase):
         self.assertIn("{ return requester && ai->IsRealPlayer(requester); }", header)
         commander = header[header.index("class CommanderUseAction"):]
         self.assertIn("IsPlayerOrder(Player*) override { return true; }", commander[:commander.index("};")])
+
+    def test_loot(self):
+        refresh = body(read("ai/playerbot/LootObjectStack.cpp"), "void LootObject::Refresh(")
+        ask = "if (this->guid.IsGameObject() && !playerOrder && HoldObject::Skips(bot, go->GetGOInfo(), HoldObject::From::Loot))\n        this->guid = ObjectGuid();"
+        # After every lock slot, whatever the lock is, and nothing sets the guid again.
+        self.assertGreater(refresh.index(ask), refresh.index("case LOCK_KEY_NONE:"))
+        self.assertNotIn("this->guid = guid;", refresh[refresh.index(ask):])
+        # The opening cast comes after a fresh look (IsInLootRange refreshes).
+        loot = body(read(ACTIONS + "LootAction.cpp"), "bool OpenLootAction::DoLoot(")
+        self.assertLess(loot.index("if (!lootObject.IsInLootRange(bot))"), loot.index("ai->CastSpell(spellId, bot)"))
+
+    def test_a_plain_loot_order_does_not_mean_it(self):
+        add = body(read(ACTIONS + "AddLootAction.cpp"), "bool AddAllLootAction::Execute(")
+        named, sweep = add.split("    else\n    {\n")
+        self.assertNotIn("HoldObject", named)
+        self.assertLess(sweep.index("HoldObject::Skips(bot, go->GetGOInfo(), HoldObject::From::Loot)"), sweep.index("AddLoot(requester, *i)"))
+
+    def test_the_way_in_is_noted(self):
+        spells = read("ai/playerbot/PlayerbotAISpells.cpp")
+        items = read(ACTIONS + "UseItemAction.cpp")
+        for text, way, times in ((spells, "Loot", 1), (spells, "Cast", 1), (items, "Use", 2), (items, "Item", 1)):
+            self.assertEqual(len(re.findall(r"NoteUse\(bot, \w+->GetGOInfo\(\), (?:ai::)?HoldObject::From::" + way + r"\)", text)), times)
+        use = body(items, "bool UseAction::UseGameObject(")
+        for press in ("                    gameObject->Use(bot);", "    std::unique_ptr<WorldPacket> packet(new WorldPacket(CMSG_GAMEOBJ_USE));"):
+            self.assertTrue(use[:use.index(press)].rstrip().endswith("HoldObject::NoteUse(bot, gameObject->GetGOInfo(), HoldObject::From::Use);"))
+        self.assertIn("ReportSec(LimitSec()", HOLD[HOLD.index("inline void NoteUse("):])  # with the setting off too
 
     def test_own_spell_and_linked_trap(self):
         for part in ("info->trap.spellId", "info->goober.spellId", "info->spellcaster.spellId", "GetLinkedGameObjectEntry()",

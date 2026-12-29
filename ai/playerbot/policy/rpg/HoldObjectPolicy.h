@@ -42,13 +42,16 @@ namespace HoldObject
         return limitSec && hold.spell && (hold.ms < 0 || static_cast<std::uint32_t>(hold.ms) >= limitSec * 1000u);
     }
 
+    // What the "used" line reports: with the setting off, holds of a minute or more.
+    inline std::uint32_t ReportSec(std::uint32_t limitSec) { return limitSec ? limitSec : 60; }
+
     inline int Seconds(std::int32_t ms) { return ms < 0 ? -1 : ms / 1000; } // for the log, -1 = no end
 
-    // Where the object was left alone.
-    enum class From : std::uint8_t { Choose, Trigger, Use, Count };
+    // Where the object was left alone, or used: "cast" is a spell on it (its lock, or a cast order), "item" an item on it.
+    enum class From : std::uint8_t { Choose, Trigger, Use, Loot, Cast, Item, Count };
     inline char const* Name(From from)
     {
-        static char const* const names[] = { "choose", "trigger", "use" };
+        static char const* const names[] = { "choose", "trigger", "use", "loot", "cast", "item" };
         static_assert(sizeof(names) / sizeof(names[0]) == static_cast<std::size_t>(From::Count), "a name for each place");
         return from < From::Count ? names[static_cast<std::uint8_t>(from)] : "?";
     }

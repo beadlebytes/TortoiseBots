@@ -6,6 +6,7 @@
 #include "playerbot/strategy/actions/FankrissFocusActions.h"
 #include "playerbot/strategy/actions/PatchwerkSoakerActions.h"
 #include "playerbot/GroupMembers.h"
+#include "playerbot/HoldObject.h"
 #include "../../runtime/RemoteCommanderTasks.h"
 #include "playerbot/InterruptCastingPolicy.h"
 #include "playerbot/CastCancelLog.h"
@@ -1316,6 +1317,8 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
         {
             targets.setGOTarget(go);
             faceTo = go;
+            if (!loot.playerOrder)
+                ai::HoldObject::NoteUse(bot, go->GetGOInfo(), ai::HoldObject::From::Loot);
         }
         else
         {
@@ -1529,6 +1532,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
     targets.setGOTarget(goTarget);
     spell->SetCastItem(itemTarget ? itemTarget : aiObjectContext->GetValue<Item*>("item for spell", spellId)->Get());
     targets.setItemTarget(spell->m_targets.getItemTarget());
+    ai::HoldObject::NoteUse(bot, goTarget->GetGOInfo(), ai::HoldObject::From::Cast);
 
     if (goTarget->GetGoType() == GAMEOBJECT_TYPE_CHEST)
     {

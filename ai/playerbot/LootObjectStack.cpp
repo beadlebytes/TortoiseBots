@@ -4,6 +4,7 @@
 #include "playerbot.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
+#include "playerbot/HoldObject.h"
 #include "playerbot/strategy/values/SharedValueContext.h"
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/policy/quest/QuestLogPolicy.h"
@@ -358,6 +359,11 @@ void LootObject::Refresh(Player* bot, ObjectGuid guid, bool debug)
 
     if (debug && guid && !this->guid && guid.IsGameObject())
         ai->TellDebug(ai->GetMaster(), "Go has bad lock.", "debug loot");
+
+    // A lock slot that asks for nothing is enough above, so buttons get here too. "open loot" would open the tonk
+    // consoles of the Darkmoon Faire, and their trap roots the bot.
+    if (this->guid.IsGameObject() && !playerOrder && HoldObject::Skips(bot, go->GetGOInfo(), HoldObject::From::Loot))
+        this->guid = ObjectGuid();
 
     if (this->guid.IsGameObject() && skillId == SKILL_NONE && !reqItem)
     {

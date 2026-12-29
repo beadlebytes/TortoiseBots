@@ -61,5 +61,15 @@ namespace HoldObject
                 info->id, hold.spell, Seconds(hold.ms), Name(from));
         return true;
     }
+
+    // Just before a bot uses an object or casts on it. Should an object hold a bot after all, this line names the way in.
+    // One line for each use, with the setting off too.
+    inline void NoteUse(Player* bot, GameObjectInfo const* info, From from)
+    {
+        Hold const hold = OfObject(info);
+        if (TooLong(hold, ReportSec(LimitSec().load(std::memory_order_relaxed))))
+            sLog.outString("TortoiseBots: used an object that holds its user bot=%s entry=%u spell=%u sec=%d from=%s", bot->GetName(),
+                info->id, hold.spell, Seconds(hold.ms), Name(from));
+    }
 }
 }

@@ -736,6 +736,7 @@ bool UseAction::UseItemInternal(Player* requester, uint32 itemId, Unit* unit, Ga
             {
                 gameObjectTarget = gameObject;
                 targets.setGOTarget(gameObject);
+                HoldObject::NoteUse(bot, gameObject->GetGOInfo(), HoldObject::From::Item);
                 targets.m_targetMask = TARGET_FLAG_GAMEOBJECT;
                 validTarget = true;
             }
@@ -1048,6 +1049,8 @@ bool UseAction::UseGameObject(Player* requester, Event& event, GameObject* gameO
                 std::list<Item*> items = AI_VALUE2(std::list<Item*>, "inventory items", chat->formatQItem(keyRequired));
                 if (!items.empty())
                 {
+                    if (!IsPlayerOrder(requester))
+                        HoldObject::NoteUse(bot, gameObject->GetGOInfo(), HoldObject::From::Use);
                     gameObject->Use(bot);
                     std::ostringstream out; out << "Opening " << chat->formatGameobject(gameObject);
                     ai->TellPlayerNoFacing(requester, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, false);
@@ -1081,6 +1084,8 @@ bool UseAction::UseGameObject(Player* requester, Event& event, GameObject* gameO
         }
     }
 
+    if (!IsPlayerOrder(requester))
+        HoldObject::NoteUse(bot, gameObject->GetGOInfo(), HoldObject::From::Use);
     std::unique_ptr<WorldPacket> packet(new WorldPacket(CMSG_GAMEOBJ_USE));
     *packet << guid;
     bot->GetSession()->QueuePacket(packet.release());

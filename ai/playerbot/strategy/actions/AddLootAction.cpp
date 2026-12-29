@@ -5,6 +5,7 @@
 #include "playerbot/playerbot.h"
 #include "AddLootAction.h"
 
+#include "playerbot/HoldObject.h"
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
@@ -146,7 +147,13 @@ bool AddAllLootAction::Execute(Event& event)
     {
         std::list<ObjectGuid> gos = context->GetValue<std::list<ObjectGuid>>("nearest game objects no los")->Get();
         for (std::list<ObjectGuid>::iterator i = gos.begin(); i != gos.end(); i++)
+        {
+            // A player's "loot" that names no object does not mean one that holds its user.
+            GameObject* const go = playerOrder ? ai->GetGameObject(*i) : nullptr;
+            if (go && HoldObject::Skips(bot, go->GetGOInfo(), HoldObject::From::Loot))
+                continue;
             added |= AddLoot(requester, *i);
+        }
 
         std::list<ObjectGuid> corpses = context->GetValue<std::list<ObjectGuid>>("nearest corpses")->Get();
         for (std::list<ObjectGuid>::iterator i = corpses.begin(); i != corpses.end(); i++)

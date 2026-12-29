@@ -43,6 +43,11 @@ int main()
     }
     CHECK(std::string(Name(From::Choose)) == "choose" && std::string(Name(From::Trigger)) == "trigger");
     CHECK(std::string(Name(From::Use)) == "use" && std::string(Name(From::Count)) == "?");
+    CHECK(std::string(Name(From::Loot)) == "loot");
+    CHECK(std::string(Name(From::Cast)) == "cast" && std::string(Name(From::Item)) == "item");
+    // The "used" line: at the limit, or at 60 s with the setting off.
+    CHECK(ReportSec(0) == 60 && ReportSec(30) == 30 && ReportSec(600) == 600);
+    CHECK(TooLong({ 24935, 300000 }, ReportSec(0)) && !TooLong({ 24170, 18000 }, ReportSec(0)));
     std::printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }
