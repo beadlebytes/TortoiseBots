@@ -109,6 +109,34 @@ int main()
         CHECK(mark.Blocked(s, Block::Jumping, Kind::Real, 11000, 7, kLimit));
         CHECK(mark.kind == Kind::Real && mark.jumps == 2);
     }
+    // Two jumps, then it hangs in the last one: air at the limit, real since that jump once no other comes for the limit's time.
+    {
+        Stats s;
+        Watch w;
+        w.Blocked(s, Block::Jumping, Kind::Real, 1000, 1, kLimit);
+        w.Blocked(s, Block::Jumping, Kind::Real, 5000, 2, kLimit);
+        CHECK(w.Blocked(s, Block::Falling, Kind::Real, 11000, 2, kLimit));
+        CHECK(w.kind == Kind::Air && s.realTotal == 0);
+        CHECK(!w.Blocked(s, Block::Falling, Kind::Real, 14999, 2, kLimit));
+        CHECK(w.kind == Kind::Air);
+        CHECK(!w.Blocked(s, Block::Falling, Kind::Real, 15000, 2, kLimit));
+        CHECK(w.kind == Kind::Real && s.realTotal == 1);
+        CHECK(!w.Blocked(s, Block::Falling, Kind::Real, 245000, 2, kLimit));
+        CHECK(w.RealMs(245000) == 240000 && w.jumps == 2 && s.realTotal == 1 && s.waits == 1);
+        CHECK(Names<Kind>(w.Kinds()) == "real+air");
+    }
+    // Air, then another test says no: real since then, counted when it lasts.
+    {
+        Stats s;
+        Watch w;
+        w.Blocked(s, Block::Jumping, Kind::Real, 1000, 1, kLimit);
+        w.Blocked(s, Block::Jumping, Kind::Real, 9000, 2, kLimit);
+        CHECK(w.Blocked(s, Block::Jumping, Kind::Real, 11000, 2, kLimit));
+        CHECK(!w.Blocked(s, Block::StunState, Kind::Real, 12000, 2, kLimit));
+        CHECK(w.kind == Kind::Real && s.realTotal == 0);
+        CHECK(!w.Blocked(s, Block::Jumping, Kind::Real, 22000, 5, kLimit));
+        CHECK(w.kind == Kind::Real && s.realTotal == 1 && w.RealMs(22000) == 10000 && w.jumps == 5);
+    }
     // Rooted for 11 s, then dead for 5 minutes: nothing of it real.
     {
         Stats s;

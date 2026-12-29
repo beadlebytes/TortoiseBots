@@ -571,13 +571,14 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         }
     }
 
-    // A bot whose "frozen bot start" line is out: when it can move again, and every reason until then. No other bot pays.
-    if (m_moveFreeze.told)
+    // A bot that was refused a move: a turn in which it can move ends the wait, whether or not an action asks. Once its "frozen
+    // bot start" line is out, every reason until then is noted too. No other bot pays.
+    if (m_moveFreeze.open)
     {
         ai::MoveFreeze::Block const block = WhyNotMove();
         if (block == ai::MoveFreeze::Block::None)
             EndMoveFreeze("can move");
-        else
+        else if (m_moveFreeze.told)
             NoteMoveFreeze(block, nullptr);
     }
 

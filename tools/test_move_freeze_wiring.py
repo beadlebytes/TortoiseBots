@@ -48,10 +48,11 @@ class MoveFreezeWiringTest(unittest.TestCase):
         self.assertEqual(ask.count("return true;"), 1)
         self.assertTrue(ask.rstrip().endswith("return false;"))
 
-    def test_the_turn_looks_only_at_a_told_bot(self):
+    def test_the_turn_looks_only_at_a_refused_bot(self):
         turn = body("void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)")
         self.assertEqual(turn.count("WhyNotMove()"), 1)
-        self.assertIn("if (m_moveFreeze.told)\n    {\n        ai::MoveFreeze::Block const block = WhyNotMove();", turn)
+        self.assertIn("if (m_moveFreeze.open)\n    {\n        ai::MoveFreeze::Block const block = WhyNotMove();", turn)
+        self.assertIn('EndMoveFreeze("can move");\n        else if (m_moveFreeze.told)\n            NoteMoveFreeze(block, nullptr);', turn)
 
     def test_each_jump_knockback_and_teleport_fall_counts_once(self):
         # jumpTime is set again by the fall after a jump, so the watch gets the count kept where each one starts.
@@ -64,7 +65,10 @@ class MoveFreezeWiringTest(unittest.TestCase):
         self.assertLess(end.index("if (m_moveFreeze.told)"), end.index("frozen bot end"))
         self.assertTrue(end.rstrip().endswith("m_moveFreeze = MF::Watch();"))
         logout = read("runtime/BotManager.cpp")
-        self.assertIn('ai->AbandonCamp("logout");\n            ai->EndMoveFreeze("logout");', logout)
+        self.assertIn('    }\n    if (::PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(player))\n'
+                      '        ai->EndMoveFreeze("logout");', logout)
+        before = logout[logout.index("void BotManager::OnPlayerBeforeLogout"):]
+        self.assertLess(before.index('EndMoveFreeze("logout")'), before.index("aiAdapter->Shutdown()"))
 
     def test_the_movement_actions_ask_through_it(self):
         moves = read("ai/playerbot/strategy/actions/MovementActions.cpp")

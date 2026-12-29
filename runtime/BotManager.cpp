@@ -5434,10 +5434,7 @@ void BotManager::OnPlayerBeforeLogout(::Player* player)
     else
     {
         if (::PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(player))
-        {
             ai->AbandonCamp("logout");
-            ai->EndMoveFreeze("logout");
-        }
         auto saved = m_bots.find(player->GetObjectGuid().GetCounter());
         if (saved != m_bots.end() && saved->second.aiAdapter)
             saved->second.aiAdapter->SavePlayerSnapshot();
@@ -5445,6 +5442,8 @@ void BotManager::OnPlayerBeforeLogout(::Player* player)
         // `.bot gear` pass, dismiss, or character deletion).
         AltBotService::Instance().OnBotLogout(player);
     }
+    if (::PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(player))
+        ai->EndMoveFreeze("logout");
     TortoiseBots::DowntimeService::OnBotLogout(player);
     auto it = m_bots.find(player->GetObjectGuid().GetCounter());
     if (it == m_bots.end())

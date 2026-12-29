@@ -8,7 +8,11 @@
 // seconds and every reason once it can move or logs out. kind=real: nothing explains it. kind=air (jump after jump), kind=spell and
 // kind=hold (a dungeon run's hold) get lines too but count apart; dead, eating, on a boat or in flight is only counted.
 // Question to settle: which test of CanMove() says no, and how often an hour? Then the line goes, with the fix.
-// Watch is one bot's, touched only in its own turn. The counters are atomics. Tested in tools/test_move_freeze.cpp.
+// A wait starts and gets its start line only when a movement action asks. A frozen bot whose actions ask less than once in
+// kGapMs, or are refused before that question (follow and formation steps), gets no line: many waits with frozen=0 is no proof
+// that no bot froze.
+// Watch is one bot's: touched in its turn, or on the world thread while no bot turns run in parallel (a command, the logout).
+// The counters are atomics. Tested in tools/test_move_freeze.cpp.
 
 #include <algorithm>
 #include <atomic>
@@ -121,12 +125,14 @@ namespace MoveFreeze
         Kind kind = Kind::Real;
         std::uint32_t kindMs = 0;
         std::uint32_t kindJumps = 0;
+        std::uint32_t moveMs = 0; // when the last of them was noticed
         bool onlyAir = true;  // nothing but jumping and falling said no
-        bool settled = false; // it reached the limit; the kind stays
+        bool settled = false; // it reached the limit; Real stays Real
 
         // The bot wanted to move and could not, or (told) still cannot. moves: the jumps, knockbacks and teleport falls the bot
         // ever began. Before the start line another kind is another wait; another jump never is. More than one jump at the limit,
-        // and nothing but the air in the way: Kind::Air. True once a wait: the start line is due.
+        // and nothing but the air in the way: Kind::Air, until something else says no or no jump begins for the limit's time.
+        // True once a wait: the start line is due.
         bool Blocked(Stats& s, Block block, Kind now, std::uint32_t nowMs, std::uint32_t moves, std::uint32_t limitMs)
         {
             bool const inAir = block == Block::Jumping || block == Block::Falling;
@@ -150,8 +156,17 @@ namespace MoveFreeze
                     realMs = RealMs(nowMs);
                     Begin(now, nowMs, inAir ? 1 : 0);
                 }
-                else
+                else if (more)
+                {
                     kindJumps += more;
+                    moveMs = nowMs;
+                }
+                // It no longer jumps, it hangs: since the last jump, or since the other reason.
+                if (kind == Kind::Air && (!inAir || nowMs - moveMs >= limitMs))
+                {
+                    kinds = Kinds();
+                    Begin(Kind::Real, inAir ? moveMs : nowMs, inAir ? 1 : 0);
+                }
             }
             lastMs = nowMs;
             airMoves = moves;
@@ -160,7 +175,7 @@ namespace MoveFreeze
             std::uint32_t const sinceMs = nowMs - kindMs;
             if (sinceMs < limitMs)
                 return false;
-            if (!settled && kind == Kind::Real && onlyAir && kindJumps > 1)
+            if (!settled && kind == Kind::Real && onlyAir && kindJumps > 1 && nowMs - moveMs < limitMs)
                 kind = Kind::Air;
             settled = true;
             if (kind == Kind::Real)
@@ -189,7 +204,7 @@ namespace MoveFreeze
         void Begin(Kind now, std::uint32_t nowMs, std::uint32_t firstJumps)
         {
             kind = now;
-            kindMs = nowMs;
+            kindMs = moveMs = nowMs;
             kindJumps = firstJumps;
             onlyAir = true;
             settled = false;

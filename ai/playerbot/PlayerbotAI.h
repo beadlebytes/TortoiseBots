@@ -901,7 +901,8 @@ public:
     bool CanMove(bool ignoreReturnHold = false) { return WhyNotMove(ignoreReturnHold) == ai::MoveFreeze::Block::None; }
     // The test that says no, None if the bot can move.
     ai::MoveFreeze::Block WhyNotMove(bool ignoreReturnHold = false);
-    // CanMove() for an action that is about to move the bot: a no is noted (MoveFreezePolicy.h). This bot's own turn only.
+    // CanMove() for an action that is about to move the bot: a no is noted (MoveFreezePolicy.h).
+    // In this bot's turn, or on the world thread while no bot turns run in parallel (a command).
     bool CanMoveFor(Action* action);
     // The "frozen bot end" line if the start line is out; then the wait is forgotten.
     void EndMoveFreeze(char const* how);
