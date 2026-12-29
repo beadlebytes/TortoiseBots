@@ -86,7 +86,8 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.TravelRoadsMinTripYd`](#aiplayerbottravelroadsmintripyd) | `100` | The shortest trip that looks for a road. |
 | [`AiPlayerbot.TravelRoadsMaxTripYd`](#aiplayerbottravelroadsmaxtripyd) | `3000` | The longest trip that looks for a road. |
 | [`AiPlayerbot.TravelRoadsRetrySec`](#aiplayerbottravelroadsretrysec) | `300` | Seconds until a trip that found no walk over the road tries it again. |
-| [`AiPlayerbot.TravelRoadsPlanMs`](#aiplayerbottravelroadsplanms) | `50` | The most milliseconds one plan spends on the road. |
+| [`AiPlayerbot.TravelRoadsPlanMs`](#aiplayerbottravelroadsplanms) | `50` | Milliseconds after which a plan in a bot's turn stops looking for a road. |
+| [`AiPlayerbot.TravelRoadsPoolPlanMs`](#aiplayerbottravelroadspoolplanms) | `250` | The same for a plan on the think pool. |
 | [`AiPlayerbot.LandWalkFloor`](#aiplayerbotlandwalkfloor) | `0` | Short walks go on the floor instead of half a yard above it. |
 | [`AiPlayerbot.PathFloorLookUpYd`](#aiplayerbotpathfloorlookupyd) | `2` | How far above a path point the search for its floor starts, in yards. |
 | [`AiPlayerbot.TravelTriggerCheck`](#aiplayerbottraveltriggercheck) | `0` | Bots leave teleport triggers alone whose condition they do not meet, also the round ones. |
@@ -1006,7 +1007,7 @@ A bot picks its flight once, together with its trip. When it is then sent somewh
 Whether bots on a trip of their own take the road instead of the straight way across the country.
 **Default:** `0` (as before) · **Values:** `0` or `1` · **Restart:** not needed (`.reload config`)
 
-With `1` a bot compares two ways: straight to its goal, and to the road, along it and off it again. A yard off the road counts more than one on it (`AiPlayerbot.TravelRoadsOffRoadCost`), and a piece of road beside creatures far above the bot's level counts more too. The cheaper way wins, so a bot leaves the road where cutting across gets cheaper: the closer the goal, the straighter it goes. Every piece is checked on the walking map. Where no walk is found, the trip is planned as before.
+With `1` a bot compares two ways: straight to its goal, and to the road, along it and off it again. A yard off the road counts more than one on it (`AiPlayerbot.TravelRoadsOffRoadCost`), and a piece of road beside creatures far above the bot's level counts more too. The cheaper way wins, so a bot leaves the road where cutting across gets cheaper: the closer the goal, the straighter it goes. Every piece is checked on the walking map. Where no walk is found, or the walks turn out to be such long ways round that straight on is better, the trip is planned as before. A bot keeps the way it has planned to the end of the trip, with or without roads. On the road it walks the planned line, bends and bridges included.
 
 It holds for bots that are alive, out of combat, not fleeing, without a real player to follow, and alone or the leader of their group. It needs road lines (`AiPlayerbot.TravelRoadsFile`) and `AiPlayerbot.TravelPlanSnapshot` `1` (with `2` its comparison plans take no roads and show up as differences), and works in the Eastern Kingdoms and Kalimdor. See the travel roads line in [Logging](logging.md).
 
@@ -1014,7 +1015,7 @@ It holds for bots that are alive, out of combat, not fleeing, without a real pla
 The file with the road lines.
 **Default:** empty (none) · **Values:** a path, from the server's folder or in full · **Restart:** not needed (`.reload config`)
 
-One point a row, separated by tabs or spaces: line number, `road` or `gap` (a bridge or another break in the paint), place in the line, map, x, y, z. Points of a line follow each other; lines that meet share a point. The module does not bring such a file, because it is made from the game's own ground textures. One bad row refuses the whole file, with a line in the log that names it.
+One point a row, separated by tabs or spaces: line number, `road` or `gap` (a bridge or another break in the paint), place in the line (counting up by one), map, x, y, z. Points of a line follow each other; lines that meet share a point. The module does not bring such a file, because it is made from the game's own ground textures. One bad row refuses the whole file, with a line in the log that names it.
 
 ### `AiPlayerbot.TravelRoadsOffRoadCost`
 What a yard off the road counts, against 1 on it.
@@ -1030,17 +1031,25 @@ The shortest trip, in yards straight to the goal, that looks for a road.
 The longest trip, in yards straight to the goal, that looks for a road.
 **Default:** `3000` · **Values:** yards · **Restart:** not needed (`.reload config`)
 
-Longer trips go over the travel nodes, with flights and boats.
+Longer trips go over the travel nodes, with flights and boats. The road is looked for first, so with more than `3000` a bot walks trips it would have flown or sailed.
 
 ### `AiPlayerbot.TravelRoadsRetrySec`
-Seconds until a trip that found no walk over the road tries it again. A piece of road with no walk is left out as long.
+Seconds until a trip that found no walk over the road tries it again. A piece of road with no walk is left out 12 times as long.
 **Default:** `300` · **Values:** seconds, up to `86400` · **Restart:** not needed (`.reload config`)
 
 ### `AiPlayerbot.TravelRoadsPlanMs`
-The most milliseconds one plan spends on the road before the trip is planned without it.
+Milliseconds after which a plan made in a bot's turn looks for no more walks over the road; the trip is then planned without it.
 **Default:** `50` · **Values:** milliseconds, `0` = no limit · **Restart:** not needed (`.reload config`)
 
-The first plans over a road check it piece by piece; the results are kept for all bots until the walking map changes.
+It is checked between two walks, so a plan can take longer by one walk (to or from the road up to 40 searches). A turn with `AiPlayerbot.BotTurnDeadlineMs` stops at that limit, if it is the lower one, and goes on in a later turn.
+
+The first plans over a road check it piece by piece; the results are kept for all bots until the walking map changes. After `.reload config` pieces and trips that failed are tried again. To check a road before bots use it, plan it both ways with `.bot travelroute`, again while it says `plan time`.
+
+### `AiPlayerbot.TravelRoadsPoolPlanMs`
+The same limit for a plan on the think pool (`AiPlayerbot.AsyncMovePlan`).
+**Default:** `250` · **Values:** milliseconds, `0` = no limit · **Restart:** not needed (`.reload config`)
+
+No turn waits for such a plan, so it may check a whole road at once. A plan that runs out of time sends the bot across the country for that trip.
 
 ### `AiPlayerbot.LandWalkFloor`
 Whether the short checked walks go on the floor instead of half a yard above it.

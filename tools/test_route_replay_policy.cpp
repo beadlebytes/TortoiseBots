@@ -85,6 +85,21 @@ static void TestGoalsHalveTowardTheHead()
     CHECK(RouteReplayGoals(0).empty());
 }
 
+static void TestKeptPointsAreWalkedAsStored()
+{
+    using Goals = std::vector<std::size_t>;
+    // No kept point: as without them.
+    CHECK(RouteReplayGoals(20, 20, 100.0f) == RouteReplayGoals(20));
+    // On the way to the road: up to its first point (index 8), never past it.
+    CHECK((RouteReplayGoals(20, 8, 60.0f) == Goals{ 8, 4, 2 }));
+    CHECK((RouteReplayGoals(20, 1, 6.0f) == Goals{ 1 }));
+    // On the road: no goal, the stored points hold.
+    CHECK(RouteReplayGoals(20, 0, 4.0f).empty());
+    CHECK(RouteReplayGoals(20, 3, 5.0f).empty());
+    // Pushed off it: back to the first point.
+    CHECK((RouteReplayGoals(20, 0, 5.1f) == Goals{ 0 }));
+}
+
 static void TestReplaySkipsWaterAndRewrites()
 {
     CHECK(RouteReplayApplies(false, false));
@@ -107,6 +122,8 @@ int main()
     std::cout << "  [PASS] degenerate lengths never walk\n";
     TestGoalsHalveTowardTheHead();
     std::cout << "  [PASS] goals halve toward the head\n";
+    TestKeptPointsAreWalkedAsStored();
+    std::cout << "  [PASS] kept points are walked as stored\n";
     TestReplaySkipsWaterAndRewrites();
     std::cout << "  [PASS] replay skips water and rewrites\n";
 

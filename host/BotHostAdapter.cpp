@@ -203,12 +203,16 @@ static void ReloadTravelRoadKeys()
     live.maxTripYd = ReadLiveConfUint("TravelRoadsMaxTripYd", "AiPlayerbot.TravelRoadsMaxTripYd", 3000);
     live.retrySec = std::min<uint32>(ReadLiveConfUint("TravelRoadsRetrySec", "AiPlayerbot.TravelRoadsRetrySec", 300), 86400);
     live.planMs = ReadLiveConfUint("TravelRoadsPlanMs", "AiPlayerbot.TravelRoadsPlanMs", 50);
+    live.poolPlanMs = ReadLiveConfUint("TravelRoadsPoolPlanMs", "AiPlayerbot.TravelRoadsPoolPlanMs", 250);
     if (on) // the file is only read while the roads are on
         ai::TravelRoads::Load(ReadLiveConfText("TravelRoadsFile", "AiPlayerbot.TravelRoadsFile"));
+    char const* const trouble = !on ? "" : !ai::TravelRoads::PointCount() ? " (no effect: no road lines loaded)" :
+        !ReadLiveConfUint("TravelPlanSnapshot", "AiPlayerbot.TravelPlanSnapshot") ? " (a plan made in a bot's turn takes no road: AiPlayerbot.TravelPlanSnapshot is 0)" :
+        live.minTripYd.load() > live.maxTripYd.load() ? " (no effect: the shortest trip is longer than the longest)" : "";
     if (on != live.on.exchange(on) || on)
         TB_LOG_BASIC("TortoiseBots: bots take the road (AiPlayerbot.TravelRoads): %u, a yard off it counts %.2f, trips of %u to %u yd, "
-            "a failed trip waits %u s, at most %u ms a plan%s", on ? 1 : 0, live.offRoadCost.load(), live.minTripYd.load(), live.maxTripYd.load(),
-            live.retrySec.load(), live.planMs.load(), on && !ai::TravelRoads::PointCount() ? " (no effect: no road lines loaded)" : "");
+            "a failed trip waits %u s, a plan stops after %u ms, on the think pool after %u ms%s", on ? 1 : 0, live.offRoadCost.load(), live.minTripYd.load(), live.maxTripYd.load(),
+            live.retrySec.load(), live.planMs.load(), live.poolPlanMs.load(), trouble);
 }
 
 // Whom a bot with the seek role attacks (AiPlayerbot.WorldPvpOdds*).

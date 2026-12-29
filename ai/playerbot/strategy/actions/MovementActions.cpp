@@ -118,18 +118,18 @@ static constexpr float kRouteReplayReachZYd = 5.0f;
 // The leg replay (RouteReplayPolicy.h): the navmesh replays the stored
 // stretch instead of the spline walking the stored points. `stored` are the
 // leg's points past the bot (head first); `botPos` is the live start. Tries
-// the leg's end first, then nearer stored points (half the index, a bounded
-// number of times), and walks the mesh's answer to the first goal it
+// `goals` in turn (RouteReplayGoals: the leg's end first, then nearer stored
+// points), and walks the mesh's answer to the first goal it
 // reaches without an absurd detour (a jump down, a gap). Sets `replayedOut`
 // and `replayedGoal` (index into `stored`) then. A refused grade falls back
 // to the stored points, like getPathStepFrom's own strict answer does.
 static bool ReplayStoredLeg(Player* bot, const WorldPosition& botPos, const std::vector<WorldPosition>& stored,
-    std::size_t& replayedGoal, std::vector<WorldPosition>& replayedOut)
+    const std::vector<std::size_t>& goals, std::size_t& replayedGoal, std::vector<WorldPosition>& replayedOut)
 {
     replayedOut.clear();
     if (stored.size() < 2)
         return false;
-    for (std::size_t goal : ai::RouteReplayGoals(stored.size()))
+    for (std::size_t goal : goals)
     {
         WorldPosition const& goalPos = stored[goal];
         if (goalPos.GetMapId() != botPos.GetMapId())
@@ -2340,9 +2340,24 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING) ||
             sServerFacade.IsUnderwater(bot)))
     {
+        // A road (kKeptPointEntry) is walked as stored: the mesh leads up to its first point only.
+        std::size_t firstKept = path.size();
+        std::vector<PathNodePoint> const& steps = movePath.GetPath();
+        for (std::size_t i = 0; i < steps.size() && i < path.size(); ++i)
+            if (steps[i].type == PathNodeType::NODE_PATH && steps[i].entry == ai::kKeptPointEntry)
+            {
+                firstKept = i;
+                break;
+            }
+        std::vector<std::size_t> const goals = ai::RouteReplayGoals(path.size(), firstKept,
+            firstKept < path.size() ? botPos.distance(path[firstKept]) : 0.0f);
         std::vector<WorldPosition> replayPath;
         std::size_t replayedGoal = 0;
-        if (ReplayStoredLeg(bot, botPos, path, replayedGoal, replayPath))
+        if (goals.empty())
+        {
+            // On the road already.
+        }
+        else if (ReplayStoredLeg(bot, botPos, path, goals, replayedGoal, replayPath))
         {
             // Walk the mesh's answer to the goal, then the stored tail past
             // it: progress (makeShortCut, leg chaining) still matches the

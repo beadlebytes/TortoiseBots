@@ -27,6 +27,13 @@ namespace ai
     // the stored stretch as it is instead of the detour.
     constexpr float kRouteReplayDetourRatio = 3.0f;
 
+    // PathNodePoint::entry of a NODE_PATH point that is walked as stored (a road, TravelRoads.cpp): the mesh's shortest way
+    // to a point further on would cut the bends. Those points are fresh walks of this server's mesh, not shipped data.
+    constexpr std::uint32_t kKeptPointEntry = 1;
+
+    // A bot this near the first kept point stands on the kept line (its points are up to 8 yd apart).
+    constexpr float kRouteReplayKeptNearYd = 5.0f;
+
     // What the leg replay decided (RouteReplayDecide).
     enum class RouteReplayVerdict : std::uint8_t
     {
@@ -71,6 +78,19 @@ namespace ai
             goal /= 2;
         }
         return goals;
+    }
+
+    // The same for a leg with kept points: the mesh only leads up to the first of them. Empty = the bot is there, walk the
+    // leg as stored. firstKept: its index, pointCount = none. firstKeptYd: from the bot to it.
+    inline std::vector<std::size_t> RouteReplayGoals(std::size_t pointCount, std::size_t firstKept, float firstKeptYd)
+    {
+        if (firstKept >= pointCount)
+            return RouteReplayGoals(pointCount);
+        if (firstKeptYd <= kRouteReplayKeptNearYd)
+            return {};
+        if (firstKept == 0)
+            return { 0 };
+        return RouteReplayGoals(firstKept + 1);
     }
 
     // Whether the leg may be replayed at all: a route the hazards rewrote

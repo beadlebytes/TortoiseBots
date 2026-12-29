@@ -3675,7 +3675,7 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
     {
         static uint16_t profRoadSlot = 0;
         ai::turnprof::SectionScope profRoads(profRoadSlot, "route by roads");
-        std::vector<WorldPosition> roadPath;
+        TravelPath roadPath;
         TravelRoads::Answer const roads = TravelRoads::Plan(startPos, endPos, unit, TravelPlanSnapshot::For(unit), roadPath);
         if (roads == TravelRoads::Answer::TurnOver)
         {
@@ -3684,7 +3684,7 @@ TravelPath TravelNodeMap::getFullPathPlan(WorldPosition startPos, WorldPosition 
             return TravelPath();
         }
         if (roads == TravelRoads::Answer::Taken)
-            return TravelPath(roadPath);
+            return roadPath;
     }
 
     // Turn profile: the direct try by how far the target is, and how often it gets there. It asks

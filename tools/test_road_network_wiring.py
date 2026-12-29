@@ -31,7 +31,8 @@ class RoadNetworkWiringTest(unittest.TestCase):
         self.assertNotIn("unit->", ROADS)
         self.assertNotIn("snap->unit", ROADS)
         self.assertIn("snap.level, snap.isAlliance", ROADS)
-        self.assertIn("if (snap && snap->ownTrip)", ROADS)
+        self.assertIn("if (!snap)\n        return Answer::AsBefore;", ROADS.replace("\r\n", "\n"))
+        self.assertIn("else if (snap->ownTrip)", ROADS)
 
     def test_own_trips_only(self):
         take = NODE[NODE.index("TravelPlanSnapshot TravelPlanSnapshot::Take("):]
@@ -52,6 +53,28 @@ class RoadNetworkWiringTest(unittest.TestCase):
             depth += code.count("{") - code.count("}")
             locked = [d for d in locked if depth >= d]
 
+    def test_the_road_is_walked_as_planned(self):
+        # The leg replay asks for the mesh's shortest way, which would cut the bends of a marked road.
+        self.assertIn("i >= roadFrom && i < roadTo ? kKeptPointEntry : 0", ROADS)
+        move = read(BOT / "strategy/actions/MovementActions.cpp")
+        dispatch = move[move.index("bool MovementAction::DispatchMovement("):]
+        dispatch = dispatch[:dispatch.index("ReplayStoredLeg(")]
+        self.assertIn("entry == ai::kKeptPointEntry", dispatch)
+        self.assertIn("ai::RouteReplayGoals(path.size(), firstKept,", dispatch)
+
+    def test_only_sound_walks_are_kept(self):
+        keep = ROADS[ROADS.index("bool MayKeep("):]
+        self.assertIn("!snap.inWater && !TortoiseBots::T5::TurnSkippedTile()", keep[:200])
+        self.assertLess(ROADS.index("if (MayKeep(snap))"), ROADS.index("table.walks[way] = walk;"))
+        self.assertIn("if (MayKeep(*snap) && Roads::TripFailed(", ROADS)
+
+    def test_a_reload_tries_failures_again(self):
+        load = ROADS[ROADS.index("void Load("):]
+        self.assertLess(load.index("old->ForgetFailures();"), load.index("Roads::Parse("))
+
+    def test_a_grace_turn_is_left_to_the_other_plan(self):
+        self.assertLess(ROADS.index("turndeadline::GraceNow() && turndeadline::InYieldScope()"), ROADS.index("end = failedBefore"))
+
     def test_a_swapped_map_forgets_the_walks(self):
         self.assertIn("NavMeshSwap::Instance().Count()", ROADS)
         self.assertIn("if (table.swapsSeen == swaps)\n", ROADS.replace("\r\n", "\n"))
@@ -61,7 +84,8 @@ class RoadNetworkWiringTest(unittest.TestCase):
         docs = read(ROOT / "docs/server/settings/world-population.md")
         for key, default in (("TravelRoads", " 0"), ("TravelRoadsFile", ""), ("TravelRoadsOffRoadCost", " 1.5"),
                              ("TravelRoadsMinTripYd", " 100"), ("TravelRoadsMaxTripYd", " 3000"),
-                             ("TravelRoadsRetrySec", " 300"), ("TravelRoadsPlanMs", " 50")):
+                             ("TravelRoadsRetrySec", " 300"), ("TravelRoadsPlanMs", " 50"),
+                             ("TravelRoadsPoolPlanMs", " 250")):
             self.assertIn("# AiPlayerbot.%s =%s\n" % (key, default), conf)
             self.assertIn('"AiPlayerbot.%s"' % key, HOST)
             self.assertIn("### `AiPlayerbot.%s`\n" % key, docs)

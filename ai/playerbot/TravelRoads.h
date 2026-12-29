@@ -10,6 +10,7 @@
 namespace ai
 {
     struct TravelPlanSnapshot;
+    class TravelPath;
 
     namespace TravelRoads
     {
@@ -21,16 +22,18 @@ namespace ai
         };
 
         // World thread, after the creatures are loaded. An empty name, a missing file or a bad row: no roads, with a log
-        // line. The same text as before keeps the table and what it learned.
+        // line. The same text as before keeps the table and the walks found; what found no walk is tried again.
         void Load(std::string const& fileName);
         std::size_t PointCount();
 
-        // Any thread that may ask the walking map. snap: the plan's snapshot of the bot, nullptr = none (AsBefore).
-        // unit is only handed on to the walking map calls, never read here.
+        // Any thread that may ask the walking map. snap: the plan's snapshot of the bot, nullptr = none (AsBefore, not
+        // counted). unit is only handed on to the walking map calls, never read here. The points along the road are marked
+        // kKeptPointEntry (RouteReplayPolicy.h).
         Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, TravelPlanSnapshot const* snap,
-            std::vector<WorldPosition>& path);
+            TravelPath& path);
 
-        // What the last Plan on this thread came to, in words (`.bot travelroute`). Empty = no road plan was made.
+        // What the last Plan on this thread came to, in words (`.bot travelroute`, which clears it first). Empty = no road
+        // plan was made.
         std::string& LastNote();
     }
 }

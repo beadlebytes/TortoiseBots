@@ -102,13 +102,37 @@ int main(int argc, char** argv)
     CHECK(Choose(net, ask, way) == Choice::Road && Yards(last, net.points[way.off]) >= kClosedAroundYd);
     ask.closedOff.clear();
 
+    // The walked way: a detour off the road costs 1.5 a yard, one along it 1. The straight way is 660 yd, 990 at 1.5, and
+    // with 15% for a straight line that nobody walks 1138.5. The way costs 794.6.
+    CHECK(Choose(net, ask, way) == Choice::Road && Is(way.cost, 794.6f));
+    CHECK(Is(WalkedCost(way, 1.5f, way.roadYd, way.offRoadYd), 794.6f));
+    CHECK(Is(WalkedCost(way, 1.5f, way.roadYd + 40, way.offRoadYd + 100), 984.6f));
+    CHECK(StillCheaper(794.6f, 660, 1.5f) && StillCheaper(1138, 660, 1.5f) && !StillCheaper(1139, 660, 1.5f));
+    CHECK(!StillCheaper(794.6f, 660, 0.0f)); // a cost under 1 is 1 here too
+
+    // Which plans make the trip go without roads for a while.
+    CHECK(TripFailed(End::LegOn, 5, true, 0) && TripFailed(End::LegOff, 5, true, 0));
+    CHECK(TripFailed(End::Cheaper, 5, true, 0) && !TripFailed(End::Cheaper, 0, false, 0)); // only once it was walked
+    CHECK(!TripFailed(End::Stretch, 1, false, 0) && TripFailed(End::Stretch, 0, false, 0));
+    CHECK(!TripFailed(End::PlanTime, 1, false, 60000) && TripFailed(End::PlanTime, 0, true, 60000));
+    CHECK(TripFailed(End::TurnTime, 0, true, kTurnTimeFullUs) && !TripFailed(End::TurnTime, 0, true, kTurnTimeFullUs - 1) &&
+        !TripFailed(End::TurnTime, 1, true, 20000));
+    for (End const end : { End::Taken, End::NoRoad, End::NotOwn, End::FailedBefore, End::GraceTurn })
+        CHECK(!TripFailed(end, 0, true, 60000));
+
     // Dangerous creatures make a road dearer, up to not taking it; a factor under 1 is 1.
     for (Levels& levels : net.levels)
         levels.hordeSide = 60;
     ask.danger = [](Levels const& levels) { return levels.hordeSide > 50 ? 4.0f : 1.0f; };
     CHECK(Choose(net, ask, way) == Choice::OffRoadCheaper);
-    ask.danger = [](Levels const&) { return 0.0f; };
-    CHECK(Choose(net, ask, way) == Choice::Road);
+    // 200 yd north of the road its cheapest way costs 1107 and straight on 990. A road at 0 a yard would cost 600 and win.
+    Ask high = ask;
+    high.start = { 0, 200, 0 };
+    high.goal = { 660, 200, 0 };
+    high.danger = nullptr;
+    CHECK(Choose(net, high, way) == Choice::OffRoadCheaper);
+    high.danger = [](Levels const&) { return 0.0f; };
+    CHECK(Choose(net, high, way) == Choice::OffRoadCheaper);
     ask.danger = nullptr;
 
     // The closer the goal, the straighter: next to the goal the road is no help. Another map, or far away: none in reach.
@@ -126,6 +150,8 @@ int main(int argc, char** argv)
     struct { char const* rows; char const* says; } const bad[] = {
         { "0\troad\t1\t0\t15.0\n", "row 2: not seven fields" },
         { "0\troad\t1\t0\tnan\t0.0\t0.0\n", "row 2" },
+        { "0\troad\t2\t0\t15.0\t0.0\t0.0\n", "row 2: not the next point" },
+        { "0\troad\t0\t0\t15.0\t0.0\t0.0\n", "row 2: not the next point" },
         { "0\triver\t1\t0\t15.0\t0.0\t0.0\n", "row 2: the kind" },
         { "0\troad\t1\t0\t15000000.0\t0.0\t0.0\n", "row 2: a place off the map" },
         { "0\troad\t1\t0\t900.0\t0.0\t0.0\n", "row 2: two points of a line too far apart" },
@@ -139,6 +165,9 @@ int main(int argc, char** argv)
     }
     Network none;
     CHECK(!Read("", none, error));
+    // Headings, notes, empty rows, spaces for tabs and an editor's mark at the front are no trouble.
+    CHECK(Read("\xEF\xBB\xBFline kind seq map x y z\r\n# a note\n \n\n0 road 7 0 0 0 0\n0 road 8 0 15 0 0\n", none, error) &&
+        none.stretches.size() == 1);
 
     CHECK(StretchFits(15, 30) && !StretchFits(15, 33) && LegFits(100, 230) && !LegFits(100, 231));
     CHECK(StepsFor(0) == 1 && StepsFor(8) == 1 && StepsFor(8.1f) == 2 && StepsFor(66) == 9);
@@ -155,7 +184,7 @@ int main(int argc, char** argv)
     stats.gaps = 2;
     CHECK(TakeLine(stats, 300, true, 52) == "travel roads (300 s, TravelRoads 1, 52 points): asked 3, taken 2, open country cheaper 1, "
         "no road in reach 0, not its own trip 0, failed before 0, no walk to the road 0, no walk along it 0, no walk off it 0, plan time 0, "
-        "turn time 0; planned road yards 1700, off road 130, straight 1436; gaps crossed 2, stretches closed 0, longest plan 1.5 ms");
+        "turn time 0, left out after turn times 0; planned road yards 1700, off road 130, straight 1436; gaps crossed 2, stretches closed 0, longest plan 1.5 ms");
     CHECK(TakeLine(stats, 300, false, 0).find("TravelRoads 0, 0 points): asked 0, taken 0,") != std::string::npos);
 
     std::cout << "test_road_network: " << (s_failed ? "FAILED" : std::to_string(s_checks) + " checks passed") << "\n";

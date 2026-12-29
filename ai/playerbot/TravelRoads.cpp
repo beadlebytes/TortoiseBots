@@ -11,6 +11,9 @@
 #include "ObjectMgr.h"
 #include "Maps/NavMeshSwap.h"
 #include "host/ModuleLog.h"
+#include "runtime/GraphCacheLock.h"
+#include "runtime/T5Audit.h"
+#include "playerbot/RouteReplayPolicy.h"
 #include "playerbot/policy/travel/RoadNetworkPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
@@ -55,6 +58,14 @@ namespace
             swapsSeen = swaps;
             walks.clear();
             failed.clear();
+        }
+
+        // Under the mutex. What found no walk is tried again.
+        void ForgetFailures()
+        {
+            failed.clear();
+            for (auto walk = walks.begin(); walk != walks.end();)
+                walk = walk->second.points.empty() ? walks.erase(walk) : std::next(walk);
         }
     };
 
@@ -134,11 +145,13 @@ namespace
         return yards;
     }
 
-    // Adds more to path, no step longer than Roads::kStepYd and no point twice.
-    void Append(std::vector<WorldPosition>& path, std::vector<WorldPosition> const& more)
+    // Adds more to path, no step longer than Roads::kStepYd and no point twice. A walk begins with the place it was asked
+    // from. For a point of the file that is the terrain's height, not the walking map's, so only the bot's own place is kept.
+    void Append(std::vector<WorldPosition>& path, std::vector<WorldPosition> const& more, bool fromTheBot)
     {
-        for (WorldPosition const& p : more)
+        for (std::size_t k = fromTheBot ? 0 : 1; k < more.size(); ++k)
         {
+            WorldPosition const& p = more[k];
             if (path.empty())
             {
                 path.push_back(p);
@@ -159,13 +172,13 @@ namespace
         }
     }
 
-    // Trips from about the same place (50 yd) to the same goal (5 yd) of the same side share a failure.
+    // Trips from about the same place (50 yd, 10 yd up or down) to the same goal (5 yd) of the same side share a failure.
     std::string TripKey(WorldPosition const& start, WorldPosition const& goal, bool alliance)
     {
         auto const square = [](float v, float size) { return static_cast<int>(std::floor(v / size)); };
         char key[96];
-        std::snprintf(key, sizeof(key), "%u %d %d %d %d %d %d", start.GetMapId(), square(start.getX(), 50.0f), square(start.getY(), 50.0f),
-            square(goal.getX(), 5.0f), square(goal.getY(), 5.0f), square(goal.getZ(), 5.0f), alliance ? 1 : 0);
+        std::snprintf(key, sizeof(key), "%u %d %d %d %d %d %d %d", start.GetMapId(), square(start.getX(), 50.0f),
+            square(start.getY(), 50.0f), square(start.getZ(), 10.0f), square(goal.getX(), 5.0f), square(goal.getY(), 5.0f), square(goal.getZ(), 5.0f), alliance ? 1 : 0);
         return key;
     }
 
@@ -173,19 +186,27 @@ namespace
     {
         Roads::Way way;
         float offRoadYd = 0.0f, roadYd = 0.0f;
-        uint32 newWalks = 0;
+        uint32 learned = 0;      // walks kept for the next plan
+        bool walkedLegs = false; // the walks to and from the road were asked for
     };
 
+    // A walk that found nothing says something about the place only when the bot was on land and every map square was there.
+    bool MayKeep(TravelPlanSnapshot const& snap)
+    {
+        return !snap.inWater && !TortoiseBots::T5::TurnSkippedTile();
+    }
+
     Roads::End MakePlan(Table& table, WorldPosition const& start, WorldPosition const& goal, Unit* unit, TravelPlanSnapshot const& snap,
-        uint64 startUs, std::vector<WorldPosition>& path, Planned& out)
+        uint64 startUs, TravelPath& path, Planned& out)
     {
         using Roads::End;
         Roads::Settings const& live = Roads::Live();
-        uint32 const planMs = live.planMs.load(std::memory_order_relaxed);
+        // On the think pool no turn waits for the plan, so it may take the time to learn a whole road at once.
+        uint32 const planMs = (TortoiseBots::GraphCache::InPool() ? live.poolPlanMs : live.planMs).load(std::memory_order_relaxed);
         uint64 const retryUs = static_cast<uint64>(live.retrySec.load(std::memory_order_relaxed)) * 1000000;
         uint64 const stopUs = planMs ? startUs + static_cast<uint64>(planMs) * 1000 : 0;
         uint32 const swaps = MMAP::NavMeshSwap::Instance().Count();
-        // Between two walks: must the plan stop here?
+        // Between two walks: must the plan stop here? A walk that has begun is finished, so a plan can take longer.
         auto const timeUp = [&](End& end)
         {
             if (turndeadline::Over())
@@ -220,6 +241,11 @@ namespace
         }
         ask.closedWay = [&closed](uint32 way) { return static_cast<bool>(closed[way]); };
 
+        float const straightYd = start.distance(goal);
+        std::vector<WorldPosition> legOn;
+        uint32 legOnTo = Roads::kNone; // the point legOn leads to
+        float onYd = 0.0f;
+        uint32 offFailed = 0;
         End why = End::Stretch;
         for (uint32 attempt = 0; attempt < Roads::kTries; ++attempt)
         {
@@ -228,7 +254,7 @@ namespace
                 return attempt ? why : choice == Roads::Choice::NoRoad ? End::NoRoad : End::Cheaper;
 
             // Along the road first: those walks are kept for every bot, so a plan that runs out of time was not for nothing.
-            std::vector<WorldPosition> road;
+            std::vector<std::vector<WorldPosition>> road;
             float roadYd = 0.0f;
             bool failed = false;
             for (uint32 const way : out.way.ways)
@@ -251,19 +277,24 @@ namespace
                         !Roads::StretchFits(table.net.stretches[way / 2].yards, walk.yards))
                     {
                         walk.points.clear();
-                        walk.closedUntilUs = turndeadline::NowUs() + retryUs;
+                        walk.closedUntilUs = turndeadline::NowUs() + retryUs * Roads::kStretchRetries;
                     }
-                    ++out.newWalks;
                     // A swimmer's walk can start at the surface (LiftSeaFloorRoute): its own, not for the next bot.
-                    if (!snap.inWater)
+                    bool kept = false;
+                    if (MayKeep(snap))
                     {
                         std::lock_guard<std::mutex> lock(table.mutex);
                         if (table.swapsSeen == swaps)
+                        {
                             table.walks[way] = walk;
+                            kept = true;
+                        }
                     }
+                    out.learned += kept ? 1 : 0;
                     if (walk.points.empty())
                     {
-                        Roads::Counters().closed.fetch_add(1, std::memory_order_relaxed);
+                        if (kept)
+                            Roads::Counters().closed.fetch_add(1, std::memory_order_relaxed);
                         closed[way] = true;
                         why = End::Stretch;
                         failed = true;
@@ -271,16 +302,21 @@ namespace
                     }
                 }
                 roadYd += walk.yards;
-                Append(road, walk.points);
+                road.push_back(std::move(walk.points));
             }
             if (failed)
                 continue;
 
-            if (timeUp(why))
-                return why;
             WorldPosition const on = placeOf(out.way.on), off = placeOf(out.way.off);
-            std::vector<WorldPosition> const legOn = on.GetPathFromPath({ start }, unit, kWalkLegs);
-            float const onYd = LengthOf(legOn);
+            if (legOnTo != out.way.on)
+            {
+                if (timeUp(why))
+                    return why;
+                legOn = on.GetPathFromPath({ start }, unit, kWalkLegs);
+                legOnTo = out.way.on;
+                onYd = LengthOf(legOn);
+                out.walkedLegs = true;
+            }
             if (!on.IsPathTo(legOn, kStretchReachYd, kStretchReachZ) || !Roads::LegFits(start.distance(on), onYd))
             {
                 ask.closedOn.push_back(table.net.points[out.way.on]);
@@ -297,13 +333,32 @@ namespace
             {
                 ask.closedOff.push_back(table.net.points[out.way.off]);
                 why = End::LegOff;
+                if (++offFailed >= Roads::kTriesOff)
+                    return why;
                 continue;
             }
 
+            // The way was chosen by air. Where the walks to or from the road are long ways round, straight on may be better.
+            if (!Roads::StillCheaper(Roads::WalkedCost(out.way, ask.offRoadCost, roadYd, onYd + offYd), straightYd, ask.offRoadCost))
+            {
+                why = End::Cheaper;
+                if (onYd - start.distance(on) > offYd - off.distance(goal))
+                    ask.closedOn.push_back(table.net.points[out.way.on]);
+                else
+                    ask.closedOff.push_back(table.net.points[out.way.off]);
+                continue;
+            }
+
+            std::vector<WorldPosition> points;
+            Append(points, legOn, true);
+            std::size_t const roadFrom = points.size();
+            for (std::vector<WorldPosition> const& stretch : road)
+                Append(points, stretch, false);
+            std::size_t const roadTo = points.size();
+            Append(points, legOff, false);
             path.clear();
-            Append(path, legOn);
-            Append(path, road);
-            Append(path, legOff);
+            for (std::size_t i = 0; i < points.size(); ++i)
+                path.addPoint(points[i], PathNodeType::NODE_PATH, i >= roadFrom && i < roadTo ? kKeptPointEntry : 0);
             out.roadYd = roadYd;
             out.offRoadYd = onYd + offYd;
             return End::Taken;
@@ -330,7 +385,11 @@ void Load(std::string const& fileName)
     auto table = std::make_shared<Table>();
     table->text = text.str();
     if (error.empty() && old && old->text == table->text)
+    {
+        std::lock_guard<std::mutex> lock(old->mutex);
+        old->ForgetFailures();
         return;
+    }
     std::istringstream rows(table->text);
     if (!error.empty() || !Roads::Parse(rows, table->net, error))
     {
@@ -358,9 +417,12 @@ std::string& LastNote()
 }
 
 Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, TravelPlanSnapshot const* snap,
-    std::vector<WorldPosition>& path)
+    TravelPath& path)
 {
     using Roads::End;
+    // No snapshot: TravelPlanSnapshot 0, or one of the plans its mode 2 makes the old way to compare.
+    if (!snap)
+        return Answer::AsBefore;
     LastNote().clear();
     Roads::Settings const& live = Roads::Live();
     if (!live.on.load(std::memory_order_relaxed) || start.GetMapId() != goal.GetMapId())
@@ -375,7 +437,9 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
     uint64 const startUs = turndeadline::NowUs();
     Planned planned;
     End end = End::NotOwn;
-    if (snap && snap->ownTrip)
+    if (snap->ownTrip && turndeadline::GraceNow() && turndeadline::InYieldScope())
+        end = End::GraceTurn; // its limit sets the goal aside when it runs out, so the plan without roads gets all of it
+    else if (snap->ownTrip)
     {
         std::string const trip = TripKey(start, goal, snap->isAlliance);
         bool failedBefore = false;
@@ -392,8 +456,7 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
         }
         end = failedBefore ? End::FailedBefore : MakePlan(*table, start, goal, unit, *snap, startUs, path, planned);
 
-        // Out of plan time with new stretches learned: the next plan gets further, so it may try again.
-        if (end == End::LegOn || end == End::Stretch || end == End::LegOff || (end == End::PlanTime && !planned.newWalks))
+        if (MayKeep(*snap) && Roads::TripFailed(end, planned.learned, planned.walkedLegs, static_cast<uint32>(turndeadline::NowUs() - startUs)))
         {
             std::lock_guard<std::mutex> lock(table->mutex);
             if (table->failed.size() >= kMaxFailedTrips)
