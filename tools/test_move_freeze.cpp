@@ -194,6 +194,33 @@ int main()
         CHECK(Names<Block>(w.blocks) == "roots+stun-state+falling" && Names<Kind>(w.Kinds()) == "real+spell");
         CHECK(Names<Block>(0) == "-");
     }
+    // Held by a spell: from 60 s on once a stretch in longspell=, never in frozen=. The end does not count again.
+    {
+        Stats s;
+        Watch w;
+        for (std::uint32_t t = 1000; t < 61000; t += 1000)
+            w.Blocked(s, Block::Roots, Kind::Spell, t, 0, kLimit);
+        CHECK(s.longSpells == 0 && s.kinds[static_cast<int>(Kind::Spell)] == 1);
+        for (std::uint32_t t = 61000; t <= 301000; t += 1000)
+            w.Blocked(s, Block::Roots, Kind::Spell, t, 0, kLimit);
+        CHECK(s.longSpells == 1 && s.realTotal == 0);
+        CHECK(Has(TakeLine(s, 300, 10), "frozen=0 longest=0s air=0 explained: dead=0 spell=1 longspell=1 meal=0"));
+        CHECK(Has(TakeLine(s, 300, 10), "spell=0 longspell=0"));
+        // Something else for 1 s, then a second long root in the same wait; 70 s without a spell are not a long spell.
+        w.Blocked(s, Block::Falling, Kind::Real, 302000, 0, kLimit);
+        w.Blocked(s, Block::Roots, Kind::Spell, 303000, 0, kLimit);
+        w.Blocked(s, Block::Roots, Kind::Spell, 363000, 0, kLimit);
+        CHECK(s.longSpells == 1);
+        w.Blocked(s, Block::Falling, Kind::Real, 364000, 0, kLimit);
+        w.Blocked(s, Block::Falling, Kind::Real, 434000, 0, kLimit);
+        CHECK(s.longSpells == 1 && s.realTotal == 1);
+        // A limit above 60 s does not hide it.
+        Stats s2;
+        Watch w2;
+        for (std::uint32_t t = 1000; t <= 71000; t += 10000)
+            CHECK(!w2.Blocked(s2, Block::Roots, Kind::Spell, t, 0, 600000));
+        CHECK(s2.longSpells == 1 && s2.kinds[static_cast<int>(Kind::Spell)] == 0);
+    }
     // The clock's wrap.
     {
         Stats s;

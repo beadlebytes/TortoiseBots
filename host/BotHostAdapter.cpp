@@ -35,6 +35,7 @@
 #include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
 #include "../ai/playerbot/policy/rpg/CheapLookupsPolicy.h"
+#include "../ai/playerbot/policy/rpg/HoldObjectPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteReachPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteCheckKeys.h"
 #include "../ai/playerbot/policy/travel/LowLevelMountKeys.h"
@@ -253,6 +254,10 @@ static void ReloadTurnCapKeys()
     if (frozenSec != ai::MoveFreeze::LimitSec().exchange(frozenSec))
         TB_LOG_BASIC("TortoiseBots: a bot that wants to move and cannot counts as frozen after (AiPlayerbot.FrozenBotLogSec): %u s%s",
             frozenSec, frozenSec ? "" : " (off)");
+    uint32 const holdSec = ai::HoldObject::ClampSec(ReadLiveConfUint("RpgSkipHoldSec", "AiPlayerbot.RpgSkipHoldSec"));
+    if (holdSec != ai::HoldObject::LimitSec().exchange(holdSec))
+        TB_LOG_BASIC("TortoiseBots: bots leave an object alone whose spell holds the user this long (AiPlayerbot.RpgSkipHoldSec): %u s%s",
+            holdSec, holdSec ? "" : " (off)");
     uint32 const triggerCheck = ReadLiveConfUint("TravelTriggerCheck", "AiPlayerbot.TravelTriggerCheck") ? 1 : 0;
     if (triggerCheck != ai::TravelTrigger::Check().exchange(triggerCheck))
         TB_LOG_BASIC("TortoiseBots: ask every teleport trigger's condition with the bot's own map (AiPlayerbot.TravelTriggerCheck): %u", triggerCheck);

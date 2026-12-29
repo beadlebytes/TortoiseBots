@@ -75,11 +75,14 @@ namespace MoveFreeze
 
     constexpr std::uint32_t kGapMs = 30000; // no movement wanted for this long: a new wait (a bot at rest has a turn every 10 s)
 
+    constexpr std::uint32_t kLongSpellMs = 60000; // a spell that holds a bot this long is in longspell=; never in frozen=
+
     struct Stats
     {
         std::atomic<std::uint32_t> waits{0};     // every first no
         std::atomic<std::uint32_t> kinds[static_cast<std::size_t>(Kind::Count)] = {}; // of those, the ones that reached the limit
         std::atomic<std::uint32_t> longestMs{0}; // the longest real one
+        std::atomic<std::uint32_t> longSpells{0}; // Kind::Spell for kLongSpellMs, once a stretch
         std::atomic<std::uint32_t> realTotal{0}; // since the start; TakeLine leaves it
         std::uint64_t seconds = 0;               // T4: world-thread, TakeLine only
     };
@@ -128,6 +131,7 @@ namespace MoveFreeze
         std::uint32_t moveMs = 0; // when the last of them was noticed
         bool onlyAir = true;  // nothing but jumping and falling said no
         bool settled = false; // it reached the limit; Real stays Real
+        bool longSpell = false; // it is counted in Stats::longSpells
 
         // The bot wanted to move and could not, or (told) still cannot. moves: the jumps, knockbacks and teleport falls the bot
         // ever began. Before the start line another kind is another wait; another jump never is. More than one jump at the limit,
@@ -173,6 +177,11 @@ namespace MoveFreeze
             blocks |= Bit(block);
             onlyAir = onlyAir && inAir;
             std::uint32_t const sinceMs = nowMs - kindMs;
+            if (kind == Kind::Spell && sinceMs >= kLongSpellMs && !longSpell)
+            {
+                longSpell = true;
+                s.longSpells.fetch_add(1, std::memory_order_relaxed);
+            }
             if (sinceMs < limitMs)
                 return false;
             if (!settled && kind == Kind::Real && onlyAir && kindJumps > 1 && nowMs - moveMs < limitMs)
@@ -208,6 +217,7 @@ namespace MoveFreeze
             kindJumps = firstJumps;
             onlyAir = true;
             settled = false;
+            longSpell = false;
         }
     };
 
@@ -231,11 +241,12 @@ namespace MoveFreeze
             boat = take(Kind::Boat), flight = take(Kind::Flight), hold = take(Kind::Hold);
         std::uint32_t const total = s.realTotal.load(std::memory_order_relaxed);
         double const hours = static_cast<double>(s.seconds) / 3600.0;
-        char line[320];
+        char line[400];
         std::snprintf(line, sizeof(line), "frozen bots sec=%u limit=%u waits=%u frozen=%u longest=%us air=%u explained: dead=%u spell=%u "
-            "meal=%u boat=%u flight=%u hold=%u | since start: frozen=%u hours=%.2f perhour=%.1f", sec, limitSec,
+            "longspell=%u meal=%u boat=%u flight=%u hold=%u | since start: frozen=%u hours=%.2f perhour=%.1f", sec, limitSec,
             s.waits.exchange(0, std::memory_order_relaxed), real, s.longestMs.exchange(0, std::memory_order_relaxed) / 1000, air, dead,
-            spell, meal, boat, flight, hold, total, hours, s.seconds ? total / hours : 0.0);
+            spell, s.longSpells.exchange(0, std::memory_order_relaxed), meal, boat, flight, hold,
+            total, hours, s.seconds ? total / hours : 0.0);
         return line;
     }
 }

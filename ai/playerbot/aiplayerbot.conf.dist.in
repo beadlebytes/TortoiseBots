@@ -371,6 +371,11 @@ AiPlayerbot.StuckTravelTeleport = 1
 # Line every five minutes: "frozen bots ...". Temporary. Live on `.reload config`.
 # AiPlayerbot.FrozenBotLogSec = 10
 
+# Bots leave an object alone when its spell holds the user for this many seconds or more (0 to 3600, 0 = off as before,
+# try 60), unless a real player orders it: the consoles of the toy tanks at the Darkmoon Faire root their user for 300 s.
+# Log line, at most one a minute per object and place: "skipped an object that holds its user". Live on `.reload config`.
+# AiPlayerbot.RpgSkipHoldSec = 0
+
 # LandWalkFloorLines: 1 = a log line for every stop of a bot on land ("stop on land"): where it stands and where its last
 # path ended. Many lines: only for short tests with few bots. Temporary. Read again at .reload config.
 # AiPlayerbot.LandWalkFloorLines = 0

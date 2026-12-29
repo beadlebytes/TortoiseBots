@@ -17,6 +17,7 @@
 #include "playerbot/TurnProfile.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/rpg/CheapLookupsPolicy.h"
+#include "playerbot/HoldObject.h"
 #include <iomanip>
 #include <atomic>
 #include <cstdlib>
@@ -268,6 +269,9 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
             // how tight the reactive flee radius is.
             if (sServerFacade.IsEnvironmentalDamageTrap(go))
                 SkipRpgTarget("Go is an environmental-damage trap, not a real RPG destination.");
+
+            if (HoldObject::Skips(bot, go->GetGOInfo(), HoldObject::From::Choose))
+                SkipRpgTarget("Go holds its user for a long time.");
         }
         else if (guidP.IsPlayer())
         {

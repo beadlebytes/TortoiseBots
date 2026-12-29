@@ -55,6 +55,9 @@ namespace ai
 
         bool HasItemCooldown(uint32 itemId) const;
 
+        // A person wants this, not the bot itself.
+        virtual bool IsPlayerOrder(Player* requester) { return requester && ai->IsRealPlayer(requester); }
+
     private:
         bool UseItemInternal(Player* requester, uint32 itemId, Unit* target, GameObject* gameObjectTarget, Item* itemTarget);
         bool UseQuestGiverItem(Player* requester, Item* item);
@@ -72,6 +75,7 @@ namespace ai
         CommanderUseAction(PlayerbotAI* ai) : UseAction(ai, "commander use") {}
 
     protected:
+        virtual bool IsPlayerOrder(Player*) override { return true; }
         virtual bool Execute(Event& event) override;
     };
 

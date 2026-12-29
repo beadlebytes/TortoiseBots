@@ -7002,14 +7002,35 @@ void PlayerbotAI::EndMoveFreeze(char const* how)
     m_moveFreeze = MF::Watch();
 }
 
+// The spells that hold a bot in place.
+static constexpr AuraType kHoldingAuras[] = { SPELL_AURA_MOD_ROOT, SPELL_AURA_MOD_STUN, SPELL_AURA_MOD_FEAR, SPELL_AURA_MOD_CONFUSE,
+    SPELL_AURA_MOD_CHARM, SPELL_AURA_MOD_POSSESS, SPELL_AURA_FEIGN_DEATH, SPELL_AURA_SPIRIT_OF_REDEMPTION };
+
+// "24935/297/object:180525": the one that holds it longest, the seconds left (-1 = no end) and who cast it.
+static std::string HoldingSpell(Player* bot)
+{
+    Aura const* longest = nullptr;
+    for (AuraType const type : kHoldingAuras)
+        for (Aura const* aura : bot->GetAurasByType(type))
+            if (!longest || (longest->GetAuraDuration() >= 0 &&
+                    (aura->GetAuraDuration() < 0 || aura->GetAuraDuration() > longest->GetAuraDuration())))
+                longest = aura;
+    if (!longest)
+        return "-";
+    ObjectGuid const& caster = longest->GetCasterGuid();
+    std::string const who = caster == bot->GetObjectGuid() ? "self" : caster.IsPlayer() ? "player" : caster.IsEmpty() ? "-" :
+        (caster.IsGameObject() ? "object:" : "npc:") + std::to_string(caster.GetEntry());
+    int32 const leftMs = longest->GetAuraDuration();
+    return std::to_string(longest->GetId()) + "/" + std::to_string(leftMs < 0 ? -1 : leftMs / 1000) + "/" + who;
+}
+
 // Asked only of a bot that cannot move.
 ai::MoveFreeze::Kind PlayerbotAI::MoveFreezeKind(ai::MoveFreeze::Block block) const
 {
     ai::MoveFreeze::Facts facts;
     facts.dead = sServerFacade.UnitIsDead(bot) && !bot->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_GHOST);
     facts.flying = bot->IsTaxiFlying() || bot->IsBeingTeleported();
-    for (AuraType const type : { SPELL_AURA_MOD_ROOT, SPELL_AURA_MOD_STUN, SPELL_AURA_MOD_FEAR, SPELL_AURA_MOD_CONFUSE,
-             SPELL_AURA_MOD_CHARM, SPELL_AURA_MOD_POSSESS, SPELL_AURA_FEIGN_DEATH, SPELL_AURA_SPIRIT_OF_REDEMPTION })
+    for (AuraType const type : kHoldingAuras)
         facts.controlled = facts.controlled || bot->HasAuraType(type);
     facts.boat = bot->GetTransport() != nullptr;
     facts.meal = bot->IsSittingDown() && (HasSeatedMeal(false) || HasSeatedMeal(true));
@@ -7033,6 +7054,7 @@ std::string PlayerbotAI::MoveFreezeFacts()
         sServerFacade.IsFrozen(bot) ? 1 : 0, bot->GetTransForm(), std::to_string(bot->GetCharmerGuid().GetRawValue()).c_str(),
         bot->GetTransport() ? 1 : 0, bot->GetTradeData() ? 1 : 0, HasPlayerNearby() ? 1 : 0);
     std::string out = part;
+    out += " spell=" + HoldingSpell(bot);
     out += std::string(" lastair=") + (m_lastAirHow ? m_lastAirHow : "-") + "/" + age(m_lastAirAt);
     out += std::string(" travelmove=") + outcomes[m_lastTravelOutcome] + "/" + age(m_lastTravelOutcomeAt);
     out += " last15min " + m_recentOutcomes.Format(static_cast<uint32>(now / 60));

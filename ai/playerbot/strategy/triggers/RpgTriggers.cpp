@@ -16,6 +16,7 @@
 #include "playerbot/CampMgr.h"
 #include "playerbot/policy/rpg/CampPolicy.h"
 #include "playerbot/policy/rpg/CheapLookupsPolicy.h"
+#include "playerbot/HoldObject.h"
 #include "Timer.h"
 #include "World.h"
 #include <ctime>
@@ -565,7 +566,7 @@ bool RpgUseTrigger::IsActive()
     case GAMEOBJECT_TYPE_FLAGSTAND:                     // 24
     case GAMEOBJECT_TYPE_FISHINGHOLE:                   // 25
     case GAMEOBJECT_TYPE_FLAGDROP:                      // 26
-        return true;
+        return !HoldObject::Skips(bot, goInfo, HoldObject::From::Trigger);
     default:
         return false;
     }

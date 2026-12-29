@@ -7,6 +7,7 @@
 #include "UseItemAction.h"
 #include "UseItemNamePolicy.h"
 #include "playerbot/DoorLockPolicy.h"
+#include "playerbot/HoldObject.h"
 #include <sstream>
 // Trail (mage-mana-2): item-cast outcome logging needs the AI handle and
 // the action log; both already used the same way from Engine.cpp.
@@ -937,6 +938,9 @@ bool UseAction::UseGameObject(Player* requester, Event& event, GameObject* gameO
         ai->TellPlayerNoFacing(requester, out.str(), PlayerbotSecurityLevel::PLAYERBOT_SECURITY_ALLOW_ALL, false);
         return false;
     }
+
+    if (!IsPlayerOrder(requester) && HoldObject::Skips(bot, gameObject->GetGOInfo(), HoldObject::From::Use))
+        return false;
 
     if (gameObject->GetGoType() == GAMEOBJECT_TYPE_CHEST)
     {
