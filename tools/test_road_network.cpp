@@ -176,17 +176,21 @@ int main(int argc, char** argv)
 
     // The line: one end for each plan, and it starts again from 0.
     Stats stats;
-    NoteEnd(stats, End::Taken, 1500);
-    NoteEnd(stats, End::Cheaper, 200);
-    NoteEnd(stats, End::Taken, 900);
+    NoteEnd(stats, End::Taken, 1500, false);
+    NoteEnd(stats, End::Cheaper, 212000, true);
+    NoteEnd(stats, End::Taken, 900, false);
+    NoteEnd(stats, End::Taken, 8000, true);
     stats.roadYd = 1700;
     stats.offRoadYd = 130;
     stats.straightYd = 1436;
     stats.gaps = 2;
-    CHECK(TakeLine(stats, 300, true, 52) == "travel roads (300 s, TravelRoads 1, 52 points): asked 3, taken 2, open country cheaper 1, "
+    CHECK(TakeLine(stats, 300, true, 52) == "travel roads (300 s, TravelRoads 1, 52 points): asked 4, taken 3, open country cheaper 1, "
         "no road in reach 0, not its own trip 0, failed before 0, no walk to the road 0, no walk along it 0, no walk off it 0, plan time 0, "
-        "turn time 0, left out after turn times 0; planned road yards 1700, off road 130, straight 1436; gaps crossed 2, stretches closed 0, longest plan 1.5 ms");
-    CHECK(TakeLine(stats, 300, false, 0).find("TravelRoads 0, 0 points): asked 0, taken 0,") != std::string::npos);
+        "turn time 0, left out after turn times 0; planned road yards 1700, off road 130, straight 1436; gaps crossed 2, stretches closed 0, "
+        "longest plan in a turn 1.5 ms, on the pool 212.0 ms");
+    std::string const empty = TakeLine(stats, 300, false, 0);
+    CHECK(empty.find("TravelRoads 0, 0 points): asked 0, taken 0,") != std::string::npos);
+    CHECK(empty.find("longest plan in a turn 0.0 ms, on the pool 0.0 ms") != std::string::npos);
 
     std::cout << "test_road_network: " << (s_failed ? "FAILED" : std::to_string(s_checks) + " checks passed") << "\n";
 

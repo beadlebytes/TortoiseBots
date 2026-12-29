@@ -468,7 +468,7 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
     }
 
     Roads::Stats& stats = Roads::Counters();
-    Roads::NoteEnd(stats, end, static_cast<uint32>(turndeadline::NowUs() - startUs));
+    Roads::NoteEnd(stats, end, static_cast<uint32>(turndeadline::NowUs() - startUs), TortoiseBots::GraphCache::InPool());
     LastNote() = std::string("roads: ") + Roads::Name(end);
     if (end == End::TurnTime)
         return Answer::TurnOver;

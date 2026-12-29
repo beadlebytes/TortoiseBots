@@ -368,7 +368,8 @@ namespace Roads
     {
         std::atomic<std::uint32_t> ends[static_cast<std::size_t>(End::Count)] = {};
         std::atomic<std::uint64_t> roadYd{ 0 }, offRoadYd{ 0 }, straightYd{ 0 }; // of the ways taken, as planned
-        std::atomic<std::uint32_t> gaps{ 0 }, closed{ 0 }, longestUs{ 0 };
+        std::atomic<std::uint32_t> gaps{ 0 }, closed{ 0 };
+        std::atomic<std::uint32_t> longestTurnUs{ 0 }, longestPoolUs{ 0 }; // of one plan's road part: the tick waits, or nobody
     };
 
     inline Stats& Counters()
@@ -377,11 +378,12 @@ namespace Roads
         return stats;
     }
 
-    inline void NoteEnd(Stats& s, End end, std::uint32_t us)
+    inline void NoteEnd(Stats& s, End end, std::uint32_t us, bool pool)
     {
         s.ends[static_cast<std::size_t>(end)].fetch_add(1, std::memory_order_relaxed);
-        std::uint32_t seen = s.longestUs.load(std::memory_order_relaxed);
-        while (us > seen && !s.longestUs.compare_exchange_weak(seen, us, std::memory_order_relaxed)) {}
+        std::atomic<std::uint32_t>& longest = pool ? s.longestPoolUs : s.longestTurnUs;
+        std::uint32_t seen = longest.load(std::memory_order_relaxed);
+        while (us > seen && !longest.compare_exchange_weak(seen, us, std::memory_order_relaxed)) {}
     }
 
     // The five-minute line; takes (clears) every counter.
@@ -397,10 +399,11 @@ namespace Roads
         }
         auto const take = [](auto& n) { return static_cast<unsigned long long>(n.exchange(0, std::memory_order_relaxed)); };
         unsigned long long const road = take(s.roadYd), offRoad = take(s.offRoadYd), straight = take(s.straightYd);
-        unsigned long long const gaps = take(s.gaps), closed = take(s.closed), us = take(s.longestUs);
-        char tail[240];
-        std::snprintf(tail, sizeof(tail), "; planned road yards %llu, off road %llu, straight %llu; gaps crossed %llu, stretches closed %llu, longest plan %.1f ms",
-            road, offRoad, straight, gaps, closed, us / 1000.0);
+        unsigned long long const gaps = take(s.gaps), closed = take(s.closed);
+        unsigned long long const turnUs = take(s.longestTurnUs), poolUs = take(s.longestPoolUs);
+        char tail[320];
+        std::snprintf(tail, sizeof(tail), "; planned road yards %llu, off road %llu, straight %llu; gaps crossed %llu, stretches closed %llu, longest plan in a turn %.1f ms, on the pool %.1f ms",
+            road, offRoad, straight, gaps, closed, turnUs / 1000.0, poolUs / 1000.0);
         return "travel roads (" + std::to_string(seconds) + " s, TravelRoads " + (on ? "1" : "0") + ", " + std::to_string(points) +
             " points): asked " + std::to_string(asked) + parts + tail;
     }

@@ -622,7 +622,7 @@ After a `.reload config` the next line covers both values of the setting.
 
 ### Travel roads line
 
-`TortoiseBots: travel roads (<s> s, TravelRoads <n>, <n> points): asked <n>, taken <n>, open country cheaper <n>, no road in reach <n>, not its own trip <n>, failed before <n>, no walk to the road <n>, no walk along it <n>, no walk off it <n>, plan time <n>, turn time <n>, left out after turn times <n>; planned road yards <n>, off road <n>, straight <n>; gaps crossed <n>, stretches closed <n>, longest plan <n> ms` is written every five minutes, also when all are 0.
+`TortoiseBots: travel roads (<s> s, TravelRoads <n>, <n> points): asked <n>, taken <n>, open country cheaper <n>, no road in reach <n>, not its own trip <n>, failed before <n>, no walk to the road <n>, no walk along it <n>, no walk off it <n>, plan time <n>, turn time <n>, left out after turn times <n>; planned road yards <n>, off road <n>, straight <n>; gaps crossed <n>, stretches closed <n>, longest plan in a turn <n> ms, on the pool <n> ms` is written every five minutes, also when all are 0.
 - `asked`: plans for trips within `TravelRoadsMinTripYd` and `TravelRoadsMaxTripYd`. Each ends in one of the counts after it. A bot plans a trip more than once, so these are not trips.
 - `not its own trip`: the bot is dead, in combat, fleeing or following. A plan without a snapshot of the bot (`TravelPlanSnapshot` 0, or a comparison plan of its mode 2) takes no road and is not counted at all.
 - `failed before`: the same trip came to nothing (no walk, too long once walked, or out of time) less than `TravelRoadsRetrySec` ago.
@@ -631,7 +631,7 @@ After a `.reload config` the next line covers both values of the setting.
 - `turn time`: the bot's turn was over; it goes on in a later turn. `left out after turn times`: after three turns in a row that were cut short, for whatever reason, a bot gets one with extra time, and a plan in that one goes without roads.
 - `planned road yards`, `off road`, `straight`: of the plans taken, added up. Road and off road together against straight is how much longer the way is.
 - `gaps crossed`: bridges and other joined breaks in the plans taken. `stretches closed`: pieces of road where the walking map gave no walk, once for each time one was tried.
-- `longest plan`: the longest time one plan spent on the road, on the think pool or in a turn.
+- `longest plan`: the longest time one plan spent on the road. The whole server waits for one `in a turn` (one by `.bot travelroute` counts there too); for one `on the pool` only its bot waits.
 
 `.bot travelroute` says the same for one trip in a `roads:` line, with the place of each gap.
 
