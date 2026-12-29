@@ -232,6 +232,11 @@ TravelPlanSnapshot const* TravelPlanSnapshot::For(Unit const* unit)
     return current && unit && current->unit == unit ? current : nullptr;
 }
 
+int TravelPlanSnapshot::Mode()
+{
+    return TravelPlanSnapshotMode();
+}
+
 bool TravelPlanSnapshot::Wanted(Unit* unit)
 {
     Player* bot = dynamic_cast<Player*>(unit);

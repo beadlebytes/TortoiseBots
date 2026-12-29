@@ -77,6 +77,8 @@ namespace ai
         // Whether this unit's plan may read a snapshot: a player bot, grounded, not on a
         // transport, on map 0 or 1. (The switch itself is read in getFullPath.)
         static bool Wanted(Unit* unit);
+        // AiPlayerbot.TravelPlanSnapshot as this start reads it.
+        static int Mode();
         // The reads, in the order and with the conditions the old code had. Must run on the thread
         // that owns the bot: today the caller of getFullPath, which is the bot's map update thread
         // (MovementActions, FishAction) or the world thread (WalkTest, TravelRoute and DebugPosition

@@ -629,7 +629,7 @@ After a `.reload config` the next line covers both values of the setting.
 - `failed before`: the same trip found no walk less than `TravelRoadsRetrySec` ago.
 - `open country cheaper`: by air, or once the walks to and from the road were known.
 - `plan time`: the plan reached `TravelRoadsPlanMs` or `TravelRoadsPoolPlanMs`; that trip goes without roads.
-- `turn time`: the bot's turn was over; it goes on in a later turn. `left out after turn times`: after three such turns the next one plans without roads.
+- `turn time`: the bot's turn was over; it goes on in a later turn. `left out after turn times`: after three turns in a row that were cut short, for whatever reason, a bot gets one with extra time, and a plan in that one goes without roads.
 - `planned road yards`, `off road`, `straight`: of the plans taken, added up. Road and off road together against straight is how much longer the way is.
 - `gaps crossed`: bridges and other joined breaks in the plans taken. `stretches closed`: pieces of road where the walking map gave no walk, once for each time one was tried.
 - `longest plan`: the longest time one plan spent on the road, on the think pool or in a turn.

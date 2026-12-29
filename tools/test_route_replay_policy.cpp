@@ -89,15 +89,25 @@ static void TestKeptPointsAreWalkedAsStored()
 {
     using Goals = std::vector<std::size_t>;
     // No kept point: as without them.
-    CHECK(RouteReplayGoals(20, 20, 100.0f) == RouteReplayGoals(20));
+    CHECK(RouteReplayGoals(20, 20, 100.0f, 0.0f) == RouteReplayGoals(20));
     // On the way to the road: up to its first point (index 8), never past it.
-    CHECK((RouteReplayGoals(20, 8, 60.0f) == Goals{ 8, 4, 2 }));
-    CHECK((RouteReplayGoals(20, 1, 6.0f) == Goals{ 1 }));
+    CHECK((RouteReplayGoals(20, 8, 60.0f, 0.0f) == Goals{ 8, 4, 2 }));
+    CHECK((RouteReplayGoals(20, 1, 6.0f, 0.0f) == Goals{ 1 }));
     // On the road: no goal, the stored points hold.
-    CHECK(RouteReplayGoals(20, 0, 4.0f).empty());
-    CHECK(RouteReplayGoals(20, 3, 5.0f).empty());
-    // Pushed off it: back to the first point.
-    CHECK((RouteReplayGoals(20, 0, 5.1f) == Goals{ 0 }));
+    CHECK(RouteReplayGoals(20, 0, 4.0f, -1.5f).empty());
+    CHECK(RouteReplayGoals(20, 3, 5.0f, 2.0f).empty());
+    // Pushed off it: back to the first point, else to one further on.
+    CHECK((RouteReplayGoals(20, 0, 5.1f, 0.0f) == Goals{ 0, 19, 9, 4 }));
+    // Under the bridge, or on it over the road: not there yet.
+    CHECK((RouteReplayGoals(20, 3, 1.0f, 2.1f) == Goals{ 3, 1 }));
+    CHECK((RouteReplayGoals(20, 3, 1.0f, -2.1f) == Goals{ 3, 1 }));
+    // Round a house back to the road: any length, but only a way that gets there.
+    RouteReplayProbe round = Reached(35.0f, 10.0f, false);
+    CHECK(!RouteReplayAcceptsProbe(round));
+    round.toKept = true;
+    CHECK(RouteReplayAcceptsProbe(round));
+    round.reachable = false;
+    CHECK(!RouteReplayAcceptsProbe(round));
 }
 
 static void TestReplaySkipsWaterAndRewrites()

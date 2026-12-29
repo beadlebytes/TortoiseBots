@@ -123,8 +123,9 @@ static constexpr float kRouteReplayReachZYd = 5.0f;
 // reaches without an absurd detour (a jump down, a gap). Sets `replayedOut`
 // and `replayedGoal` (index into `stored`) then. A refused grade falls back
 // to the stored points, like getPathStepFrom's own strict answer does.
+// `firstKept`: the leg's first road point (stored.size() = none).
 static bool ReplayStoredLeg(Player* bot, const WorldPosition& botPos, const std::vector<WorldPosition>& stored,
-    const std::vector<std::size_t>& goals, std::size_t& replayedGoal, std::vector<WorldPosition>& replayedOut)
+    const std::vector<std::size_t>& goals, std::size_t firstKept, std::size_t& replayedGoal, std::vector<WorldPosition>& replayedOut)
 {
     replayedOut.clear();
     if (stored.size() < 2)
@@ -157,6 +158,7 @@ static bool ReplayStoredLeg(Player* bot, const WorldPosition& botPos, const std:
         probe.meshLengthYd = meshLen;
         probe.storedLengthYd = storedLen;
         probe.lastPoint = goal + 1 == stored.size();
+        probe.toKept = goal == firstKept;
         if (!ai::RouteReplayAcceptsProbe(probe))
             continue;
         replayedOut = std::move(meshPath);
@@ -2365,14 +2367,18 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
                 break;
             }
         std::vector<std::size_t> const goals = ai::RouteReplayGoals(path.size(), firstKept,
-            firstKept < path.size() ? botPos.distance(path[firstKept]) : 0.0f);
+            firstKept < path.size() ? std::sqrt(botPos.sqDistance2d(path[firstKept])) : 0.0f,
+            firstKept < path.size() ? path[firstKept].getZ() - botPos.getZ() : 0.0f);
         std::vector<WorldPosition> replayPath;
         std::size_t replayedGoal = 0;
         if (goals.empty())
         {
-            // On the road already.
+            // On the road already. The launch puts the bot's place over the first point (MoveSplineInit::Launch), and the
+            // leg's first point is the next one ahead: without this the bot would cut the corner there.
+            if (path.front().distance(botPos) > 0.5f)
+                path.insert(path.begin(), botPos);
         }
-        else if (ReplayStoredLeg(bot, botPos, path, goals, replayedGoal, replayPath))
+        else if (ReplayStoredLeg(bot, botPos, path, goals, firstKept, replayedGoal, replayPath))
         {
             // Walk the mesh's answer to the goal, then the stored tail past
             // it: progress (makeShortCut, leg chaining) still matches the
