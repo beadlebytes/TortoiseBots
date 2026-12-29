@@ -48,5 +48,13 @@ class KeepPartWiring(unittest.TestCase):
         self.assertIn("AiPlayerbot.KeepPartOverNoPath", read("CHANGELOG.md"))
 
 
+class KeepPartMemos(unittest.TestCase):
+    def test_remembered_walks_follow_a_live_change(self):
+        node = (ROOT / "ai/playerbot/TravelNode.cpp").read_text(encoding="utf-8")
+        drop = node[node.index("void DropWalksOfOldNavMesh("):]
+        self.assertIn("KeepPart::On()", drop[:drop.index("\n}\n")])
+        self.assertEqual(node.count("DropWalksOfOldNavMesh(memo, swapsSeen);"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()
