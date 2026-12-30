@@ -48,6 +48,16 @@ class NearEliteReachWiringTest(unittest.TestCase):
         self.assertIn('"AiPlayerbot.LivingNearSpotRecord", "0", 0, 2)', CODE)
         self.assertIn("s_nearStay.closedLast = spotRecord == 2;", CODE)
 
+    def test_a_bot_left_with_no_other_spot_is_planned_and_a_miss_pauses(self):
+        plan = CODE[CODE.index("known->second.first = spotUnder(lander)"):]
+        plan = plan[:plan.index("answer = known->second.first;")]
+        self.assertIn("(nearConf.spots.on || nearConf.air.on)", plan)
+        self.assertIn("OnlyEliteShuts(view.spots,", plan)
+        self.assertLess(plan.index("ArrivalPlaceFor("), plan.index("d.elitePauses.Paused("))
+        wake = body("bool BotManager::WakeFarParkedNear(")
+        miss = wake[wake.index("if (!spot)"):wake.index("return false;", wake.index("if (!spot)"))]
+        self.assertRegex(miss, r"!d\.elitePauses\.Paused\([^;]*OnlyEliteShuts\([^;]*\)\)\s+d\.elitePauses\.Fail\(")
+
     def test_what_is_listed(self):
         reads = body("HostileSpawn ReadHostile(")
         self.assertIn("mob.elite && !(info.flags_extra & CREATURE_FLAG_EXTRA_NO_AGGRO)", reads)

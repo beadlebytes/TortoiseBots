@@ -478,6 +478,8 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # rare elite or a boss that attacks its side can reach it: from as far as the server lets it attack a bot of that level, plus
 # the way it wanders, at most 20 yards higher or lower. Too strong is as above: its level plus LivingNearEliteLevels is
 # LivingNearDangerLevels or more above the bot's. Not mobs on patrol or of an event. Does nothing with LivingNearDangerLevels 0.
+# Where that closes every normal spot to a bot, it may still come to a new point (LivingSpotExtra) or by gryphon
+# (LivingAirArrive); when none is found, bots of its side that need one are not tried there for LivingEmptyTownRetrySec.
 # Read again about every 10 s. Log: "run switch", "elite=" on "flash wake" (also at 0), "eliteRefused=" on "flash lit=".
 # AiPlayerbot.LivingNearEliteReach = 0
 # How far around a landing spot those mobs count, in yards (default 0 = 60, at most 500; try 100). Fewer than 3 mobs are no

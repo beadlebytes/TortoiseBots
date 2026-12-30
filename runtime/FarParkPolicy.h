@@ -702,6 +702,28 @@ inline uint32_t EliteRefused(std::vector<Spot> const& spots, std::vector<Node> c
         { return EliteReaches(nodes[s.node], who) && !TooDangerous(nodes[s.node], who) && placeOk(nodes[s.node]); }));
 }
 
+// Would the bot have a normal spot here (LivingHiddenYd from everybody, no extra point) if LivingNearEliteReach were off?
+// False with a spot that suits it as things are, and where another rule closes them all.
+inline bool OnlyEliteShuts(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
+    std::function<bool(Node const&)> const& placeOk, Lander const& who, float hiddenYd)
+{
+    if (!who.eliteReach)
+        return false;
+    Lander without = who;
+    without.eliteReach = false;
+    bool elite = false;
+    for (Spot const& s : spots)
+    {
+        Node const& n = nodes[s.node];
+        if (n.extra || s.viewerYd < hiddenYd || TooDangerous(n, without) || !placeOk(n))
+            continue;
+        if (!EliteReaches(n, who))
+            return false;
+        elite = true;
+    }
+    return elite;
+}
+
 // A closed spot was taken: was an open or slow one free, LivingHiddenYd from everybody? (log only)
 inline bool OpenLeft(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
     std::function<bool(Node const&)> const& placeOk, Lander const& who, SpotRecord const& record, float hiddenYd)

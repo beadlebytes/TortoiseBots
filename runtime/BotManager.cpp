@@ -837,6 +837,8 @@ struct DirectorState
     // LivingSpotExtra: the places looked at for more landing points; the points themselves are at the end of flashNodes.
     std::vector<TortoiseBots::ArrivalSpots::Place> spotPlaces;
     TortoiseBots::EmptyTown::Pauses emptyPauses; // LivingEmptyTown: players whose nearer spots were all in view
+    // LivingNearEliteReach: ... whose normal spots an elite reaches, all of them, and a wake found no other way in.
+    TortoiseBots::EmptyTown::Pauses elitePauses;
     TortoiseBots::FarPark::NoLanding noLanding;  // LivingNearNeutralSplit: players no parked bot could land near
     TortoiseBots::ArrivalSpots::Counts spots; // since the minute line
     size_t spotPoints = 0;
@@ -7207,6 +7209,10 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
             ++d.anchorTally[anchor].viaNone;
         if (tryNearer || EmptyTown::TryWideExtra(town, d.flashNodes, placeOk, who, paused))
             d.emptyPauses.Fail(playerGuid, horde, p.map, p.x, p.y, nowMs);
+        // The planner counted on an extra point or a gryphon, and there was none. Not renewed while it lasts, as above.
+        if (!town.empty && !d.elitePauses.Paused(playerGuid, horde, p.map, p.x, p.y, nowMs, nearConf.empty.retryMs) &&
+            FarPark::OnlyEliteShuts(spots, d.flashNodes, placeOk, who, hiddenYd))
+            d.elitePauses.Fail(playerGuid, horde, p.map, p.x, p.y, nowMs);
         return false;
     }
     std::string pick = " kind=- gapMs=-";
@@ -9685,13 +9691,22 @@ void BotManager::UpdateBots(uint32_t diff)
                                 std::make_tuple(playerIndex, donor.horde, donor.level), 0, D::RefusedSpot);
                             if (first)
                             {
+                                FarPark::Lander const lander = LanderOf(donor.level, donor.horde, nearConf);
+                                auto const placeOk = [&](FarPark::Node const& n)
+                                    { return FlashSpotZoneOk(n.zone, n.x, n.y, donor.level, donor.horde, p); };
                                 auto const spotUnder = [&](FarPark::Lander const& who)
+                                    { return FarPark::PickSpot(view.spots, d.flashNodes, placeOk, 0, who) != nullptr; };
+                                known->second.first = spotUnder(lander) ? 1 : 0;
+                                // An elite reaches all of them: the bot may still come to an extra point or by gryphon. The
+                                // landing looks for one, and this side pauses here when it finds none.
+                                if (!known->second.first && (nearConf.spots.on || nearConf.air.on) &&
+                                    FarPark::OnlyEliteShuts(view.spots, d.flashNodes, placeOk, lander, conf.hiddenYd))
                                 {
-                                    return FarPark::PickSpot(view.spots, d.flashNodes, [&](FarPark::Node const& n)
-                                        { return FlashSpotZoneOk(n.zone, n.x, n.y, donor.level, donor.horde, p); }, 0,
-                                        who) != nullptr;
-                                };
-                                known->second.first = spotUnder(LanderOf(donor.level, donor.horde, nearConf)) ? 1 : 0;
+                                    if (nearConf.spots.on) // lists the town: otherwise its extra points are never looked for
+                                        ArrivalPlaceFor(p, nearConf.spots, turnNowMs);
+                                    known->second.first = d.elitePauses.Paused(p.guid, donor.horde, p.map, p.x, p.y, turnNowMs,
+                                        nearConf.empty.retryMs) ? 0 : 1;
+                                }
                                 if (!known->second.first && nearConf.dangerLevels && tallies[playerIndex].bySide && spotUnder({}))
                                     known->second.second = D::RefusedDanger;
                             }

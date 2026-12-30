@@ -213,6 +213,40 @@ int main()
         CHECKR(last && last->node == 4);
     }
 
+    // LivingNearEliteReach closes the only normal spot: planned all the same, not in the pause of a wake that found no other
+    // way in, and again after it. Any other reason: never.
+    {
+        std::vector<F::Node> nodes{MakeNode(0, 0), MakeNode(400, 0), MakeNode(500, 0), MakeNode(410, 0, 0, 1)};
+        nodes[1].elites = {{50, 0, 20, true, false}};
+        std::vector<F::Spot> const spots{{1, 0, 420, 400}, {3, 0, 430, 410}};
+        F::Lander who{39, false, 4, true, 12};
+        E::Pauses pauses;
+        auto const planned = [&](uint32_t nowMs)
+        {
+            return F::OnlyEliteShuts(spots, nodes, ZoneOne, who, 300) && !pauses.Paused(7, who.horde, 0, 0, 0, nowMs, 45000);
+        };
+        CHECKR(!F::PickSpot(spots, nodes, ZoneOne, 0, who) && planned(1000));
+        pauses.Fail(7, false, 0, 0, 0, 1000);
+        CHECKR(!planned(1000) && !planned(45999) && planned(46000));
+        CHECKR(F::OnlyEliteShuts(spots, nodes, ZoneOne, who, 400) && !F::OnlyEliteShuts(spots, nodes, ZoneOne, who, 401));
+        CHECKR(!F::OnlyEliteShuts(spots, nodes, [](F::Node const&) { return false; }, who, 300));
+        who.level = 59; // strong enough: a normal spot
+        CHECKR(!planned(46000) && F::PickSpot(spots, nodes, ZoneOne, 0, who));
+        who.level = 39;
+        who.horde = true; // he leaves the Horde alone
+        CHECKR(!planned(46000));
+        who.horde = false;
+        who.eliteReach = false;
+        CHECKR(!planned(46000));
+        who.eliteReach = true;
+        nodes[1].mobLevelA = 60; // the danger rule of before closes it too
+        CHECKR(!planned(46000));
+        nodes[1].mobLevelA = 0;
+        std::vector<F::Spot> more = spots;
+        more.push_back({2, 0, 520, 500}); // one he does not reach
+        CHECKR(!F::OnlyEliteShuts(more, nodes, ZoneOne, who, 300));
+    }
+
     // The points of LivingSpotExtra count for the nearer spots, and only with that switch on.
     {
         Place p;
