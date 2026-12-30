@@ -2,7 +2,7 @@
 // .bot walktest: a swarm of pool bots walks from A to B, pair by pair, to map where the real
 // route and movement code gets a bot through and where it does not (Jeff, 2026-12-14).
 //
-//   .bot walktest start <bots at once> <file> [zone name]
+//   .bot walktest start <bots at once> <file> [zone name] [stoprules=plan]
 //       (a zone name also takes that zone's "<zone> edges" rows, run after it)
 //   .bot walktest status
 //   .bot walktest speed <1 to 10>  (bots run that many times their speed; time limits shrink by it)
@@ -24,6 +24,10 @@
 // towards B) and walks again, up to five times; every hop is logged with the spot it was stuck
 // at. The bot is then put back where it stood, with its strategies reset.
 //
+// "stoprules=plan" on the start command judges "stuck" along the bot's own plan and lets it wait for a lift
+// (WalkTestStopPolicy.h). The result word stays the one of the old rules, which are only noted then; the new
+// one stands at the end of the line. Without it everything is as before.
+//
 // Every borrowed bot also leaves a trail in LogsDir/walktest_trail.csv: a line about every two
 // seconds or ten yards, whichever comes first, and one at each landing, hop and result.
 // Finer near the start and the goal with AiPlayerbot.TravelWalkTestNearTrailMs (off by default),
@@ -44,7 +48,9 @@
 #include "../runtime/PlayerbotAIStorage.h"
 #include "../runtime/DungeonRunPolicy.h"
 #include "../runtime/WalkTestTrailPolicy.h"
+#include "../runtime/WalkTestStopPolicy.h"
 #include "../ai/playerbot/UnreachablePointPolicy.h"
+#include "../ai/playerbot/policy/travel/MesaLiftPolicy.h"
 #include "Maps/PathFinder.h"
 #include "Maps/MoveMap.h"
 #include "../ai/playerbot/PlayerbotAI.h"
@@ -87,14 +93,11 @@ namespace
     // or below it (2026-12-15: bots on the hill over Dawning Wood Catacombs counted as arrived at the crypt
     // floor 40 yd below).
     constexpr float kByBYards = 12.0f;        // a hop that lands this near B lands on B's own level
-    constexpr float kMovedYards = 3.0f;       // less than this in kStuckMs is "stuck"
-    constexpr uint32 kStuckMs = 20000;
-    // Moving but getting no nearer B counts as stuck too (2026-12-15: bots swam to and fro in
-    // Menethil Bay for minutes, never "stuck", and timed out with no hop and no clue where).
-    constexpr float kProgressYards = 10.0f;     // nearer B by this much is progress
+    // Standing still, and moving but getting no nearer B (2026-12-15: bots swam to and fro in Menethil Bay for
+    // minutes, never "stuck", and timed out with no hop and no clue where): WalkTestStop::OldClocks.
     constexpr uint32 kNoProgressMs = 90000;
     // At a high walk speed the scaled limits never drop below this: planning a path and the first
-    // steps take real time at any speed, and the no-progress window must stay longer than kStuckMs.
+    // steps take real time at any speed, and the no-progress window must stay longer than WalkTestStop::kStuckMs.
     constexpr uint32 kScaledFloorMs = 30000;
     constexpr uint32 kSettleMs = 30000;       // a teleport that has not landed by then failed
     constexpr uint32 kFarSettleMs = 120000;   // the same for a teleport to another map: with 250 bots
@@ -128,10 +131,9 @@ namespace
         Stage stage = Stage::Landing;
         uint32 stageSinceMs = 0, startedMs = 0, allowedMs = 0;
         float lastX = 0, lastY = 0, lastZ = 0;       // last place seen, for the yards walked
-        float markX = 0, markY = 0;                  // place at the last progress mark
-        uint32 markMs = 0;
-        float bestLeft = 0;                          // closest it has been to B (flat), for kNoProgressMs
-        uint32 bestMs = 0;                           // when that was; 0 = take the next sight as the start
+        WalkTestStop::OldClocks clocks;              // stuck by the old rules
+        WalkTestStop::PlanClocks planClocks;         // stuck by the new ones (stoprules=plan)
+        WalkTestStop::OldMark oldMark;               // when the old ones would have stopped it, while the new ones decide
         float yards = 0;
         uint32 hops = 0;
         bool hopLanding = false;
@@ -157,6 +159,13 @@ namespace
     WalkTestTrail::Settings& Trace()
     {
         static WalkTestTrail::Settings settings; // T4: world-thread
+        return settings;
+    }
+
+    // The stop rules of the run in hand, from the start command (WalkTestStopPolicy.h). World thread only.
+    WalkTestStop::Settings& Stops()
+    {
+        static WalkTestStop::Settings settings; // T4: world-thread
         return settings;
     }
 
@@ -203,6 +212,13 @@ namespace
         return std::max<uint32>(kScaledFloorMs, static_cast<uint32>(atRunSpeed * (0.5f + 0.5f / factor)));
     }
 
+    // The walking time the hold on the bot has to cover. The new rules may lengthen a walk later (a longer plan,
+    // a wait at a lift), so they hold it for their most and ten minutes of lifts from the start.
+    uint32 HoldMs(uint32 allowedMs)
+    {
+        return Stops().plan ? std::max(allowedMs, Stops().mostMs) + 10 * 60 * 1000 : allowedMs;
+    }
+
     // Swimming keeps the bot's own rate (ApplySpeed), so time in the water is charged at the
     // limits' own share: each look in the water adds (1 - share) of the time since the last look
     // to the time allowed. Arathi at 3x (2026-12-15): 11 of 21 failures started at an underwater
@@ -224,7 +240,7 @@ namespace
         test.lookMs = now;
         if (!credited)
             return true;
-        uint32 const end = test.startedMs + test.allowedMs + kSettleMs;
+        uint32 const end = test.startedMs + HoldMs(test.allowedMs) + kSettleMs;
         uint32 const rest = end > now ? end - now : 0;
         return BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, rest + 60000);
     }
@@ -792,11 +808,14 @@ namespace
             (bot->GetPositionY() - test.pair.by) * (bot->GetPositionY() - test.pair.by)) : -1.0f;
         float const straight = std::sqrt((test.pair.ax - test.pair.bx) * (test.pair.ax - test.pair.bx) +
             (test.pair.ay - test.pair.by) * (test.pair.ay - test.pair.by));
-        sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u %s hops=%u seconds=%u unserved=%u walked=%.0f straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s%s%s",
+        // With stoprules=plan the word is the old rules' and the new one stands at the end; else the end is empty.
+        std::string const lineEnd = Stops().plan ? WalkTestStop::LineEnd(result, test.hops, test.oldMark) : std::string();
+        result = WalkTestStop::OldWord(result, test.oldMark);
+        sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u %s hops=%u seconds=%u unserved=%u walked=%.0f straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s%s%s%s",
             test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, result, test.hops,
             (WorldTimer::getMSTime() - test.startedMs) / 1000, test.unservedMs / 1000, test.yards, straight, left,
             bot ? bot->GetPositionX() : 0.0f, bot ? bot->GetPositionY() : 0.0f, bot ? bot->GetPositionZ() : 0.0f,
-            test.botName.c_str(), why[0] ? " why=" : "", why);
+            test.botName.c_str(), why[0] ? " why=" : "", why, lineEnd.c_str());
         if (WalkTestTrail::LogAim(Trace()))
         {
             float const ax = test.aimX - test.pair.bx, ay = test.aimY - test.pair.by;
@@ -814,7 +833,7 @@ namespace
                 ++tally->failed;
             else if (result[0] == 'i')
                 ++tally->island;
-            else if (test.hops)
+            else if (result[7]) // "arrived-with-hops"
                 ++tally->hopped;
             else
                 ++tally->clean;
@@ -928,11 +947,12 @@ namespace
         test.farTeleport = bot->GetMapId() != test.pair.mapId;
         test.landingRetries = 0;
         test.stuckAt.clear();
-        test.startedMs = test.stageSinceMs = test.markMs = now;
-        test.bestMs = 0;
+        test.startedMs = test.stageSinceMs = test.clocks.markMs = now;
+        test.clocks.bestMs = 0;
+        test.oldMark = {};
         test.allowedMs = AllowedMs(test.pair);
         test.lookMs = 0;
-        if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kFarSettleMs + kSettleMs + 60000)) // longer, for this leg
+        if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, HoldMs(test.allowedMs) + kFarSettleMs + kSettleMs + 60000)) // longer, for this leg
         {
             sLog.outString("TRAVELWALKTEST chain cut zone=[%s] group=[%s] at label=[%s]: the hold on the bot was lost; %u later legs not run bot=%s",
                 test.pair.zone.c_str(), test.pair.group.c_str(), test.pair.label.c_str(), static_cast<uint32>(test.rest.size()), test.botName.c_str());
@@ -943,9 +963,11 @@ namespace
         {
             GiveTarget(test, ai, "chain");
             test.stage = Stage::Walking;
-            test.lastX = test.markX = test.startX = bot->GetPositionX();
-            test.lastY = test.markY = test.startY = bot->GetPositionY();
+            test.lastX = test.startX = bot->GetPositionX();
+            test.lastY = test.startY = bot->GetPositionY();
             test.lastZ = bot->GetPositionZ();
+            test.clocks.Restart(test.lastX, test.lastY, now);
+            test.planClocks.Start(test.lastX, test.lastY, now);
             Trail(test, bot, "walks on", now);
             return true;
         }
@@ -987,7 +1009,7 @@ namespace
         test.allowedMs = AllowedMs(pair);
         test.lookMs = 0;
         test.rest.assign(chain.begin() + 1, chain.end());
-        if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, test.allowedMs + kFarSettleMs + kSettleMs + 60000))
+        if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, HoldMs(test.allowedMs) + kFarSettleMs + kSettleMs + 60000))
         {
             run.passedOver.push_back(bot->GetGUIDLow()); // another bot is tried on the next check
             return false;
@@ -1008,8 +1030,9 @@ namespace
         bot->CombatStop(true);
         if (!bot->TeleportTo(pair.mapId, pair.ax, pair.ay, StartHeight(pair), bot->GetOrientation(), 0))
         {
-            sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u failed hops=0 seconds=0 walked=0 straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s why=the teleport to A was refused",
-                pair.zone.c_str(), pair.label.c_str(), pair.mapId, straight, straight, pair.ax, pair.ay, pair.az, test.botName.c_str());
+            sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u failed hops=0 seconds=0 walked=0 straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s why=the teleport to A was refused%s",
+                pair.zone.c_str(), pair.label.c_str(), pair.mapId, straight, straight, pair.ax, pair.ay, pair.az, test.botName.c_str(),
+                Stops().plan ? WalkTestStop::LineEnd("failed", 0, test.oldMark).c_str() : "");
             ++run.tallies[pair.zone].failed;
             ++run.total.failed;
             GiveBack(test);
@@ -1166,6 +1189,110 @@ namespace
         return true;
     }
 
+    // stoprules=plan: the old rules would have stopped the walk here. Noted once a leg; the walk goes on.
+    void NoteOldRule(Test& test, ::Player* bot, WalkTestStop::Rule rule, uint32 now)
+    {
+        if (!test.oldMark.Open())
+            return;
+        test.oldMark.rule = rule;
+        test.oldMark.second = (now - test.startedMs) / 1000;
+        sLog.outString("TRAVELWALKTEST old rule zone=[%s] label=[%s] bot=%s: rule=%s second=%u at=(%.1f %.1f %.1f); only noted, the walk goes on",
+            test.pair.zone.c_str(), test.pair.label.c_str(), test.botName.c_str(), WalkTestStop::RuleName(rule), test.oldMark.second,
+            bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+    }
+
+    uint32 PlanAllowedMs(Test const& test)
+    {
+        float const planMs = Stops().planTimes * test.planClocks.LongestPlan() / kRunYardsPerSecond * 1000.0f;
+        return WalkTestStop::PlanAllowedMs(test.allowedMs, ScaledMs(static_cast<uint32>(std::min(planMs, 1.0e9f))),
+            test.planClocks.LiftMs(), Stops());
+    }
+
+    // The lift this bot stands on, or waits for at its shaft because its trip to B takes it (the travel action's own
+    // choice, TryMesaLift: a lift is no point of the route, which ends at the shaft). Null anywhere else, so standing
+    // beside a lift it doesn't need is no reason. 18 yd covers the waiting spot (up to 14 yd from the car, reached
+    // within 4 yd) and the walk onto the car.
+    ai::MesaLift const* LiftOf(Test const& test, ::Player* bot, PlayerbotAI* ai)
+    {
+        constexpr float kAtShaftYd = 18.0f, kAtLevelYd = 12.0f;
+        if (ObjectGuid const on = bot->m_movementInfo.GetTransportGuid())
+        {
+            auto const riding = [&](ai::MesaLift const& lift)
+            {
+                for (int i = 0; i < lift.carCount; ++i)
+                    if (lift.cars[i].entry == on.GetEntry() &&
+                        WalkTestStop::Flat(bot->GetPositionX() - lift.cars[i].x, bot->GetPositionY() - lift.cars[i].y) <= ai::kLiftAtCarYd)
+                        return true;
+                return false;
+            };
+            for (ai::Mesa const& mesa : ai::kMesas)
+                for (int i = 0; i < mesa.liftCount; ++i)
+                    if (mesa.mapId == bot->GetMapId() && riding(mesa.lifts[i]))
+                        return &mesa.lifts[i];
+            for (ai::ZoneLift const& link : ai::kZoneLifts)
+                if (link.mapId == bot->GetMapId() && riding(*link.lift))
+                    return link.lift;
+            return nullptr;
+        }
+        AiObjectContext* const context = ai->GetAiObjectContext();
+        if (!context || bot->IsTaxiFlying() || (context->GetValue<int32>("manual int", "flight from node")->Get() > 0 &&
+            context->GetValue<int32>("manual int", "flight to node")->Get() > 0))
+            return nullptr; // its next step is the flight master
+        uint32 const botZone = bot->GetZoneId();
+        uint32 goalZone = 0;
+        if (botZone == ai::kBarrensZone || botZone == ai::kThousandNeedlesZone)
+            if (AreaTableEntry const* area = WorldPosition(test.pair.mapId, test.pair.bx, test.pair.by, test.pair.bz).GetArea())
+                goalZone = area->ZoneId ? area->ZoneId : area->Id;
+        ai::MesaLiftPick const pick = ai::MesaLiftFor(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+            botZone, test.pair.mapId, test.pair.bx, test.pair.by, test.pair.bz, goalZone);
+        if (pick.dir == ai::MesaLiftDir::None)
+            return nullptr;
+        for (int i = 0; i < pick.lift->carCount; ++i)
+        {
+            ai::LiftCar const& car = pick.lift->cars[i];
+            if (WalkTestStop::Flat(bot->GetPositionX() - car.x, bot->GetPositionY() - car.y) <= kAtShaftYd &&
+                std::fabs(bot->GetPositionZ() - ai::LiftLevelZ(car, pick.dir == ai::MesaLiftDir::Down)) <= kAtLevelYd)
+                return pick.lift;
+        }
+        return nullptr;
+    }
+
+    // What the new rules look at. The plan is the route the bot's last move kept (shortened to the part before the
+    // bot); empty after a refused move, until the next one.
+    WalkTestStop::Sight SightOf(Test const& test, ::Player* bot, PlayerbotAI* ai, float straight, float step, uint32 now)
+    {
+        WalkTestStop::Sight sight;
+        sight.now = now;
+        sight.x = bot->GetPositionX();
+        sight.y = bot->GetPositionY();
+        sight.straight = straight;
+        sight.step = step;
+        if (AiObjectContext* const context = ai->GetAiObjectContext())
+        {
+            std::vector<ai::PathNodePoint> const& plan = context->GetValue<LastMovement&>("last movement")->Get().lastPath.getPath();
+            WalkTestStop::PlanMeter meter(bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ());
+            for (size_t i = 0; i < plan.size(); ++i)
+                if (plan[i].point.GetMapId() == test.pair.mapId)
+                    meter.Add(plan[i].point.getX(), plan[i].point.getY(), plan[i].point.getZ(), i && plan[i].isWalkable() &&
+                        plan[i - 1].isWalkable() && plan[i - 1].point.GetMapId() == test.pair.mapId);
+            sight.hasPlan = !meter.Empty();
+            if (sight.hasPlan)
+            {
+                // A route may end short of B: at a lift, a flight master, or where the search gave up.
+                WorldPosition const& end = plan.back().point;
+                sight.planLeft = meter.Left() + (end.GetMapId() == test.pair.mapId ?
+                    WalkTestStop::Flat(end.getX() - test.pair.bx, end.getY() - test.pair.by) : 0.0f);
+            }
+        }
+        if (ai::MesaLift const* const lift = LiftOf(test, bot, ai))
+        {
+            sight.lift = lift;
+            for (int i = 0; i < lift->carCount; ++i)
+                sight.liftRoundMs = std::max<uint32>(sight.liftRoundMs, ai::LiftPeriod(lift->cars[i]));
+        }
+        return sight;
+    }
+
     void UpdateTest(Run& run, size_t index, uint32 now)
     {
         Test& test = run.tests[index];
@@ -1239,14 +1366,15 @@ namespace
             GiveTarget(test, ai, "start");
             WakeForWalk(ai);
             test.stage = Stage::Walking;
-            test.stageSinceMs = test.markMs = now;
-            test.bestMs = 0;
+            test.stageSinceMs = now;
             test.startedMs = now; // the time allowed counts from the landing, however long the teleport took
             test.lookMs = 0;
             test.checkMs = 0;
-            test.lastX = test.markX = test.startX = bot->GetPositionX();
-            test.lastY = test.markY = test.startY = bot->GetPositionY();
+            test.lastX = test.startX = bot->GetPositionX();
+            test.lastY = test.startY = bot->GetPositionY();
             test.lastZ = bot->GetPositionZ();
+            test.clocks.Restart(test.lastX, test.lastY, now);
+            test.planClocks.Start(test.lastX, test.lastY, now);
             Trail(test, bot, "landed", now);
             return;
         }
@@ -1271,10 +1399,9 @@ namespace
                 uint32 const room = test.allowedMs > test.unservedMs ? test.allowedMs - test.unservedMs : 0;
                 uint32 const skip = std::min({ sinceCheck, lateMs - kCheckEveryMs, room });
                 test.unservedMs += skip;
-                test.markMs += skip;
                 test.startedMs += skip;
-                if (test.bestMs)
-                    test.bestMs += skip;
+                test.clocks.Skip(skip);
+                test.planClocks.Skip(skip);
             }
         }
         ApplySpeed(test, bot);
@@ -1352,7 +1479,10 @@ namespace
             snprintf(note, sizeof(note), ", at B's spot but %.0f yd %s", std::fabs(gap), gap > 0.0f ? "above" : "below");
             heightNote = note;
         }
-        if (now - test.startedMs > test.allowedMs + kSettleMs)
+        bool const oldOutOfTime = WalkTestStop::OutOfTime(now, test.startedMs, test.allowedMs, kSettleMs);
+        if (Stops().plan && oldOutOfTime)
+            NoteOldRule(test, bot, WalkTestStop::Rule::Time, now);
+        if (Stops().plan ? WalkTestStop::OutOfTime(now, test.startedMs, PlanAllowedMs(test), kSettleMs) : oldOutOfTime)
         {
             if (BOnNavIsland(bot, test.pair))
                 return drop("island", kIslandWhy);
@@ -1386,26 +1516,29 @@ namespace
             GiveTarget(test, ai, "again", true);
 
         float const leftNow = bot->GetDistance2d(test.pair.bx, test.pair.by);
-        if (!test.bestMs || leftNow < test.bestLeft - kProgressYards)
-        {
-            test.bestLeft = leftNow;
-            test.bestMs = now;
-        }
         uint32 const noProgressMs = ScaledMs(kNoProgressMs);
-        bool const noProgress = now - test.bestMs >= noProgressMs;
-        float const mx = bot->GetPositionX() - test.markX, my = bot->GetPositionY() - test.markY;
-        if (!noProgress && mx * mx + my * my >= kMovedYards * kMovedYards)
+        WalkTestStop::Rule stuck = WalkTestStop::Rule::None;
+        if (!Stops().plan || test.oldMark.Open())
+            stuck = test.clocks.Look(bot->GetPositionX(), bot->GetPositionY(), leftNow, now, noProgressMs);
+        if (Stops().plan)
         {
-            test.markX = bot->GetPositionX();
-            test.markY = bot->GetPositionY();
-            test.markMs = now;
-            return;
+            if (stuck != WalkTestStop::Rule::None)
+                NoteOldRule(test, bot, stuck, now);
+            WalkTestStop::Sight const sight = SightOf(test, bot, ai, leftNow, step, now);
+            stuck = test.planClocks.Look(sight, Stops());
+            if (stuck != WalkTestStop::Rule::None)
+                sLog.outString("TRAVELWALKTEST stuck by the plan rules zone=[%s] label=[%s] bot=%s: rule=%s second=%u at=(%.1f %.1f %.1f) planleft=%s straight=%.0f longest=%.0f restarts=%u liftseconds=%u",
+                    test.pair.zone.c_str(), test.pair.label.c_str(), test.botName.c_str(), WalkTestStop::RuleName(stuck),
+                    (now - test.startedMs) / 1000, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
+                    sight.hasPlan ? std::to_string(static_cast<int>(sight.planLeft)).c_str() : "-", leftNow,
+                    test.planClocks.LongestPlan(), test.planClocks.Restarts(), test.planClocks.LiftMs() / 1000);
         }
-        if (!noProgress && now - test.markMs < kStuckMs)
+        if (stuck == WalkTestStop::Rule::None)
             return;
-        if (noProgress)
+        bool const noProgress = stuck == WalkTestStop::Rule::NoNearer;
+        if (noProgress && !Stops().plan)
             sLog.outString("TRAVELWALKTEST no progress zone=[%s] label=[%s] bot=%s: no nearer B than %.0f yd for %u s, at (%.1f %.1f %.1f), in water=%s; counted as stuck",
-                test.pair.zone.c_str(), test.pair.label.c_str(), test.botName.c_str(), test.bestLeft, noProgressMs / 1000,
+                test.pair.zone.c_str(), test.pair.label.c_str(), test.botName.c_str(), test.clocks.bestLeft, noProgressMs / 1000,
                 bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), bot->IsInWater() ? "yes" : "no");
         if (test.hops >= kMaxHops)
         {
@@ -1419,10 +1552,10 @@ namespace
                 return drop("island", kIslandWhy);
             return drop("failed", "stuck, and no place to hop to");
         }
-        test.markMs = now;
-        test.bestMs = 0; // progress counts afresh from where the hop put it
-        test.markX = bot->GetPositionX();
-        test.markY = bot->GetPositionY();
+        // Progress counts afresh from where the hop put it.
+        test.clocks.Restart(bot->GetPositionX(), bot->GetPositionY(), now);
+        test.planClocks.Hopped(bot->GetPositionX(), bot->GetPositionY(), now);
+        test.oldMark.closed = Stops().plan;
     }
 
     // The finer trail lines near a walk's start and goal (AiPlayerbot.TravelWalkTestNearTrailMs), looked at every
@@ -1694,7 +1827,8 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
             return true;
         }
         uint32 bots = 0, perZone = 0;
-        bool badPerZone = false;
+        bool badPerZone = false, badStop = false, stopLimit = false;
+        WalkTestStop::Settings stops;
         std::string fileName, zone, word;
         words >> bots >> fileName;
         while (words >> word)
@@ -1707,11 +1841,16 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
                 badPerZone = badPerZone || bad || perZone == 0;
                 continue;
             }
+            WalkTestStop::Option const option = WalkTestStop::ReadOption(Lower(word), stops, stopLimit);
+            badStop = badStop || option == WalkTestStop::Option::Bad;
+            if (option != WalkTestStop::Option::NotMine)
+                continue;
             zone += (zone.empty() ? "" : " ") + word;
         }
-        if (!bots || bots > 1500 || fileName.empty() || badPerZone || perZone > bots)
+        badStop = badStop || (stopLimit && !stops.plan); // a limit without the rules it belongs to
+        if (!bots || bots > 1500 || fileName.empty() || badPerZone || perZone > bots || badStop)
         {
-            handler->PSendSysMessage("Usage: bot walktest start <bots at once, 1 to 1500> <file> [zone name] [perzone=<most walks of one zone at once>]");
+            handler->PSendSysMessage("Usage: bot walktest start <bots at once, 1 to 1500> <file> [zone name] [perzone=<most walks of one zone at once>] [stoprules=plan [liftextra=<0 to 600 s>] [nonearer=<20 to 600 s>] [restarts=<0 to 20>] [plantimes=<1 to 10>] [mosttime=<2 to 120 min>]]");
             return true;
         }
         Run fresh;
@@ -1725,12 +1864,16 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
         fresh.botsAtOnce = bots;
         fresh.perZone = perZone;
         run = fresh;
+        Stops() = stops;
         ReadTrace();
         OpenTrail();
         OpenGapFile();
         sLog.outString("TRAVELWALKTEST run speed factor %.1f", WalkSpeed());
         sLog.outString("TRAVELWALKTEST run: up to %u bots at once, %s", bots,
             perZone ? ("at most " + std::to_string(perZone) + " per zone").c_str() : "no cap per zone");
+        if (stops.plan)
+            sLog.outString("TRAVELWALKTEST run stop rules: plan; a lift's round trip and %u s, no nearer for %u s, %u longer plans, %u times the longest plan, at most %u min",
+                stops.liftExtraMs / 1000, stops.noNearerMs / 1000, stops.restarts, stops.planTimes, stops.mostMs / 60000);
         handler->PSendSysMessage("Walk test started: %u zones, up to %u bots at once%s. Results are TRAVELWALKTEST lines in the server log.",
             static_cast<uint32>(run.zones.size()), bots,
             perZone ? (", at most " + std::to_string(perZone) + " per zone").c_str() : "");
