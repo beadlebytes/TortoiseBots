@@ -364,7 +364,7 @@ inline char const* NewWord(char const* result, uint32_t hops)
 }
 
 // The end of a result line, " new=arrived oldstuck=still@84"; "oldstuck=-" without a mark. The new rules may hop first
-// (at 1x the old ones wait 90 s for progress): "oldstuck=-" beside new=hops or new=failed says nothing about the old rules.
+// (at 1x the old ones wait 90 s for progress): "oldstuck=-" with a hop, or on a walk that ended stuck, says nothing about the old rules.
 inline std::string LineEnd(char const* result, uint32_t hops, OldMark const& mark)
 {
     std::string end = std::string(" new=") + NewWord(result, hops) + " oldstuck=" + RuleName(mark.rule);
