@@ -1098,6 +1098,7 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
             int32 const refusedPath = !ai->CanMove() || bot->IsInWater() ? -1 :
                 int32(AI_VALUE(LastMovement&, "last movement").movePathType);
             // Say so, once per stop. path = the kind of path found (PathType), -1 = the bot was held or in water.
+            // An older move's kind when the walk was refused before its search (flying, swimming flag).
             if (ai::LiftRefusalDue(boardRefused, car, now))
             {
                 boardRefused = { &car, now };

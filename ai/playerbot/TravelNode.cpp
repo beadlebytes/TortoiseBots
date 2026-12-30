@@ -7799,7 +7799,8 @@ void TravelNodeMap::generateAll()
     generateTaxiPaths();
 
     AddUndercityLiftTopNodes(*this, hasToSave);
-    // Read here, so that a later config reload changes neither.
+    // Read here, so that a later config reload changes neither. (A start with an empty travel graph and
+    // no generation returns above: then they are read at their first use.)
     sLog.outString("LIFTDOORS UndercityLiftTops = %u, MesaLiftTops = %u.", uint32(ai::UndercityLiftTopsOn()), uint32(ai::MesaLiftTopsOn()));
 
     sLog.outString("-Calculating coverage"); // This prevents crashes when bots from multiple maps try to calculate this on the fly.

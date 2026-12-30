@@ -196,6 +196,9 @@ int main()
             for (bool const on : { false, true })
                 CHECK((ai::MesaLiftFor(1, at.x, at.y, at.z, 0, 1, -2350.0f, -350.0f, -9.0f, 0, on).dir ==
                     MesaLiftDir::Down) == (on ? at.after : at.before));
+        // The city's floor reaches 408 yd from the new centre, the next floor above z 85 starts at 484.
+        CHECK(ai::InMesa(ai::kMesas[1], 1, -1110.0f, -450.0f, 160.0f, true));
+        CHECK(!ai::InMesa(ai::kMesas[1], 1, -1110.0f, -510.0f, 160.0f, true));
         // From the city to Elder Rise: down the lift before, on foot now.
         CHECK(ai::MesaLiftFor(1, -1277.9f, 138.5f, 131.9f, 0, 1, -1057.5f, -288.5f, 159.1f, 0, false).dir == MesaLiftDir::Down);
         CHECK(ai::MesaLiftFor(1, -1277.9f, 138.5f, 131.9f, 0, 1, -1057.5f, -288.5f, 159.1f, 0, true).dir == MesaLiftDir::None);
@@ -208,6 +211,7 @@ int main()
             { -4664.7f, -1851.8f, 85.7f, true },
             { -4636.0f, -1922.0f, 84.0f, true },    // the station's ends
             { -4589.0f, -1766.0f, 88.0f, true },
+            { -4745.0f, -1877.0f, 87.0f, false },   // its floor nearest the lift
             { -4904.7f, -1970.1f, 86.9f, false },   // Darkcloud Pinnacle
             { -4760.0f, -1877.0f, 90.0f, false },   // its bandit nearest the lift
             { -4840.0f, -1757.0f, 66.0f, false },   // where bots got stuck
@@ -218,6 +222,22 @@ int main()
             for (bool const on : { false, true })
                 CHECK((ai::MesaLiftFor(1, at.x, at.y, at.z, ai::kThousandNeedlesZone, 1, -5000.0f, -2300.0f, -53.0f,
                     ai::kThousandNeedlesZone, on).dir == MesaLiftDir::Down) == (!on || at.after));
+    }
+
+    // Goals on the Great Lift's own top station (Brave Moonhorn), which lies in the bottom zone.
+    {
+        auto const toMoonhorn = [](float x, float y, float z, uint32_t zone, bool on)
+        { return ai::MesaLiftFor(1, x, y, z, zone, 1, -4617.0f, -1852.0f, 86.0f, ai::kThousandNeedlesZone, on).dir; };
+        CHECK(toMoonhorn(-4400.0f, -1900.0f, 92.0f, ai::kBarrensZone, false) == MesaLiftDir::Down);
+        CHECK(toMoonhorn(-4400.0f, -1900.0f, 92.0f, ai::kBarrensZone, true) == MesaLiftDir::None);
+        CHECK(toMoonhorn(-4659.0f, -1828.8f, 85.5f, ai::kThousandNeedlesZone, false) == MesaLiftDir::Down);
+        CHECK(toMoonhorn(-4659.0f, -1828.8f, 85.5f, ai::kThousandNeedlesZone, true) == MesaLiftDir::None);
+        CHECK(toMoonhorn(-4800.0f, -1950.0f, -40.0f, ai::kThousandNeedlesZone, false) == MesaLiftDir::None);
+        CHECK(toMoonhorn(-4800.0f, -1950.0f, -40.0f, ai::kThousandNeedlesZone, true) == MesaLiftDir::Up);
+        CHECK(toMoonhorn(-4904.7f, -1970.1f, 86.9f, ai::kThousandNeedlesZone, true) == MesaLiftDir::None);
+        // From the Barrens to Darkcloud Pinnacle: down, then on foot.
+        CHECK(ai::MesaLiftFor(1, -4400.0f, -1900.0f, 92.0f, ai::kBarrensZone, 1, -4904.7f, -1970.1f, 86.9f,
+            ai::kThousandNeedlesZone, true).dir == MesaLiftDir::Down);
     }
 
     // Every top has a door, straight in front of its car; every car has at most one per level.
@@ -295,6 +315,7 @@ int main()
         float const shaft = undercity ? 8.1f : door.top ? 4.2f : 3.3f;
         CHECK(ai::OverLiftShaft(door, car.x + shaft - 0.05f, car.y, levelZ));
         CHECK(!ai::OverLiftShaft(door, car.x + shaft + 0.05f, car.y, levelZ));
+        CHECK(ai::OverLiftShaft(door, car.x, car.y, levelZ - 1.0f));
         // Under the car, where bots go to it over the floor 4 yd down or lower, nobody is sent to the door.
         CHECK(ai::OverLiftShaft(door, car.x, car.y, levelZ - 4.0f) == door.boards);
         // The other cars of the same lift are out of the way.

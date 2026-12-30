@@ -51,6 +51,7 @@
 #include "../runtime/WalkTestStopPolicy.h"
 #include "../ai/playerbot/UnreachablePointPolicy.h"
 #include "../ai/playerbot/policy/travel/MesaLiftPolicy.h"
+#include "../ai/playerbot/UndercityLiftTops.h"
 #include "Maps/PathFinder.h"
 #include "Maps/MoveMap.h"
 #include "../ai/playerbot/PlayerbotAI.h"
@@ -1246,7 +1247,7 @@ namespace
             if (AreaTableEntry const* area = WorldPosition(test.pair.mapId, test.pair.bx, test.pair.by, test.pair.bz).GetArea())
                 goalZone = area->ZoneId ? area->ZoneId : area->Id;
         ai::MesaLiftPick const pick = ai::MesaLiftFor(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(),
-            botZone, test.pair.mapId, test.pair.bx, test.pair.by, test.pair.bz, goalZone);
+            botZone, test.pair.mapId, test.pair.bx, test.pair.by, test.pair.bz, goalZone, ai::MesaLiftTopsOn());
         if (pick.dir == ai::MesaLiftDir::None)
             return nullptr;
         for (int i = 0; i < pick.lift->carCount; ++i)

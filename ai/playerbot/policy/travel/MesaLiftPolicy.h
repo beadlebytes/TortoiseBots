@@ -253,7 +253,7 @@ namespace ai
     inline constexpr MesaLift kGreatLift[] = { { "Great Lift", kGreatLiftCars, 2 } };
     inline constexpr ZoneLift kZoneLifts[] = {
         // kZoneLiftTopYd around the car takes in Darkcloud Pinnacle and the wind serpent camp, mesas with no
-        // way to the car: bots there walked at the cliff. The station itself, its way in from the Barrens
+        // way to the car, or one of 1,360 yd and more: bots there walked at the cliff. The station itself, its way in from the Barrens
         // included, lies within 100 yd of the point here, the spawns of those mesas from 136 yd on.
         { kGreatLift, 1, kBarrensZone, kThousandNeedlesZone, 40.0f, -4620.0f, -1850.0f, 100.0f },
     };
@@ -278,9 +278,12 @@ namespace ai
             bool const botOnTop = botZone == link.topZone || (botZone == link.bottomZone && bz >= link.bottomMaxZ &&
                 (newBorders ? std::hypot(bx - link.topX, by - link.topY) < link.topYd :
                     std::hypot(bx - car.x, by - car.y) < kZoneLiftTopYd));
-            if (botOnTop && goalZone == link.bottomZone)
+            // New borders: a goal on the station itself is up there too, though in the bottom zone.
+            bool const goalAtStation = newBorders && goalZone == link.bottomZone && gz >= link.bottomMaxZ &&
+                std::hypot(gx - link.topX, gy - link.topY) < link.topYd;
+            if (botOnTop && goalZone == link.bottomZone && !goalAtStation)
                 pick.dir = MesaLiftDir::Down;
-            else if (botZone == link.bottomZone && bz < link.bottomMaxZ && goalZone == link.topZone)
+            else if (botZone == link.bottomZone && bz < link.bottomMaxZ && (goalZone == link.topZone || goalAtStation))
                 pick.dir = MesaLiftDir::Up;
             else
                 continue;
