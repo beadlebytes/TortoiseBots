@@ -178,7 +178,7 @@ int main()
         // The same hill with the building's floor under it: a cellar, a cave of building parts.
         CHECK(Near(last(Place{{122.0f}, 224.0f}, 122.5f, up, 4.0f), 122.0f));
     }
-    // Stairs, bridges and ramps: a floor up to 4 yd above the point is taken as before, on every place of the grid above.
+    // Stairs, bridges and ramps: a floor up to 4 yd above the point is taken as before (one floor and the open ground).
     int moved = 0, bridges = 0;
     for (int i = -60; i <= 60; ++i)
         for (int k = -60; k <= 40; ++k)
@@ -192,7 +192,7 @@ int main()
     CHECK(!FarUp(100.0f, 104.0f, 4.0f) && FarUp(100.0f, 104.1f, 4.0f) && !FarUp(100.0f, 104.1f, 8.0f));
     CHECK(!FarUp(100.0f, kNone, 4.0f) && !FarUp(100.0f, 20.0f, 0.0f));
     CHECK(ClampMaxUpYd(0.0f) == 0.0f && ClampMaxUpYd(-3.0f) == 0.0f && ClampMaxUpYd(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
-    CHECK(ClampMaxUpYd(0.1f) == kLeastMaxUpYd && ClampMaxUpYd(4.0f) == 4.0f && MaxUpYd().load() == 0.0f);
+    CHECK(ClampMaxUpYd(0.1f) == 2.5f && ClampMaxUpYd(2.4f) == 2.5f && ClampMaxUpYd(4.0f) == 4.0f && MaxUpYd().load() == 0.0f);
     std::atomic<std::uint64_t> next{0};
     CHECK(TakeFarUpLine(next, 5000) && !TakeFarUpLine(next, 5001) && !TakeFarUpLine(next, 64999) && TakeFarUpLine(next, 65000));
 
@@ -203,8 +203,8 @@ int main()
         c.Note(dock.At(7.69f, 1.0f));
         c.Note(room.At(10.5f, 1.0f));
         c.Note(wet);
-        c.NoteFarUp(5.0f, false);
         c.NoteFarUp(101.5f, true);
+        c.NoteFarUp(5.0f, false);
     }
     { PathCount c(s); c.points = 1; c.Note(deep.At(10.5f, 1.0f)); c.NoteFarUp(60.0f, true); }
     CHECK(s.ns.load() > 0);

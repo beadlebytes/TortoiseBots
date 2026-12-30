@@ -8,7 +8,8 @@
 // GridMap knows no holes in the ground (cave and mine mouths), so ground over the point is no floor while a surface lies under it.
 // AiPlayerbot.PathFloorMaxUpYd: the floor found may lie at most this far above the point. Under a wall set into a hill there
 // is no building floor, and the core answers the hill's surface, up to 100 yd higher: the bot climbed into the air. Over
-// the limit the point keeps the walking map's height, the counterpart of the stairs rule for a floor too far down.
+// the limit the point keeps the walking map's height, the counterpart of the stairs rule for a floor too far down. In
+// dungeons it is only counted (the caller's rule).
 // Shared by all bots: the settings and the counters are atomics. Tested in tools/test_path_floor_look.cpp.
 
 #include <algorithm>
@@ -31,7 +32,7 @@ namespace PathFloorLook
     constexpr float kOtherYd = 0.01f;    // answers this near each other are the same
 
     constexpr float kFarUpYd = 4.0f;     // counted as far up while PathFloorMaxUpYd is 0
-    constexpr float kLeastMaxUpYd = 2.5f; // on slopes and stairs the walking map lies up to about 2.3 yd off
+    constexpr float kLeastMaxUpYd = 2.5f; // the core looks from 2 yd up: a floor within that is an ordinary answer
     constexpr std::uint64_t kFarUpLineMs = 60000; // one line with a place in this time, for all bots together
 
     // Unset, not a number, 0 or less: the core's own height.

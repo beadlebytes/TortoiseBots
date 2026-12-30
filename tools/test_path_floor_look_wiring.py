@@ -41,10 +41,23 @@ class PathFloorLookWiring(unittest.TestCase):
         rule = FLOOR.index("if (PathFloorLook::FarUp(navmeshZ, p.z, maxUp))")
         self.assertGreater(rule, FLOOR.index("bot->UpdateAllowedPositionZ(p.x, p.y, p.z);"))  # after both ways
         self.assertLess(rule, FLOOR.index("float const clampedZ = p.z;"))  # before the rules for lowered points
-        self.assertIn("bool const keep = maxUp > 0.0f && !(dispatchMagmaGuard && ", FLOOR)
-        self.assertIn("if (keep)\n                p.z = navmeshZ;\n", FLOOR)
+        self.assertIn("\n    float const maxUp = PathFloorLook::MaxUpYd().load(std::memory_order_relaxed);\n", FLOOR)
+        self.assertIn("bool const dispatchMagmaGuard = ai::MagmaGuardApplies(bot->GetMap()->IsDungeon());", FLOOR)
+        # The whole block, at the loop's own depth: kept, counted, named.
+        self.assertIn("""
+        if (PathFloorLook::FarUp(navmeshZ, p.z, maxUp))
+        {
+            float const farZ = p.z;
+            bool const keep = maxUp > 0.0f && !dispatchMagmaGuard;
+            if (keep)
+                p.z = navmeshZ;
+            lookCount.NoteFarUp(farZ - navmeshZ, keep);
+            if (PathFloorLook::TakeFarUpLine())
+                TB_LOG_BASIC("TortoiseBots: path point far under its floor: """, FLOOR)
+        self.assertIn("navmeshZ, farZ, uint32(keep), refuse ? \"main\" : \"short\");", FLOOR)
         host = read("host/BotHostAdapter.cpp")
-        self.assertIn('ReadLiveConfFloat("PathFloorMaxUpYd", "AiPlayerbot.PathFloorMaxUpYd", 0.0f)', host)
+        self.assertIn('float const floorMaxUp = ai::PathFloorLook::ClampMaxUpYd(ReadLiveConfFloat("PathFloorMaxUpYd", "AiPlayerbot.PathFloorMaxUpYd", 0.0f));'
+            "\n    if (floorMaxUp != ai::PathFloorLook::MaxUpYd().exchange(floorMaxUp))\n", host)
         self.assertIn("PF::MaxUpYd().load(", host)
         self.assertIn("\n# AiPlayerbot.PathFloorMaxUpYd = 0\n", read("ai/playerbot/aiplayerbot.conf.dist.in"))
         self.assertIn("### `AiPlayerbot.PathFloorMaxUpYd`", read("docs/server/settings/world-population.md"))

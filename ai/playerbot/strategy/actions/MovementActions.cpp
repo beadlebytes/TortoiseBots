@@ -526,13 +526,12 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
         }
         else
             bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
-        // Under a wall in a hill the answer is the hill's surface. A point in magma or slime is still lifted out: the
-        // rules below look only at lowered points.
+        // Under a wall in a hill the answer is the hill's surface. In dungeons it is only counted: a point in magma has to be
+        // lifted out as before, and so far under the ground the core knows no liquid, so such a point can't be told apart.
         if (PathFloorLook::FarUp(navmeshZ, p.z, maxUp))
         {
             float const farZ = p.z;
-            WorldPosition const at(bot->GetMapId(), p.x, p.y, navmeshZ);
-            bool const keep = maxUp > 0.0f && !(dispatchMagmaGuard && (at.isInMagma(dispatchTerrain) || at.isInSlime(dispatchTerrain)));
+            bool const keep = maxUp > 0.0f && !dispatchMagmaGuard;
             if (keep)
                 p.z = navmeshZ;
             lookCount.NoteFarUp(farZ - navmeshZ, keep);
