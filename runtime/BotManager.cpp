@@ -7218,6 +7218,7 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     if (!spot)
     {
         ++d.flash.noSpot;
+        ++d.flash.nearMiss;
         if (anchor >= 0)
             ++d.anchorTally[anchor].viaNone;
         if (tryNearer || EmptyTown::TryWideExtra(town, d.flashNodes, placeOk, who, paused))

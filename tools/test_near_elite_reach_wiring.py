@@ -55,8 +55,10 @@ class NearEliteReachWiringTest(unittest.TestCase):
         self.assertIn("OnlyEliteShuts(view.spots,", plan)
         self.assertLess(plan.index("ArrivalPlaceFor("), plan.index("d.elitePauses.Paused("))
         wake = body("bool BotManager::WakeFarParkedNear(")
+        self.assertEqual(CODE.count("++d.flash.nearMiss;"), 1)
         miss = wake[wake.index("if (!spot)"):wake.index("return false;", wake.index("if (!spot)"))]
         self.assertRegex(miss, r"if \(eliteShut\)[^\n]*\n\s+d\.elitePauses\.Fail\(")
+        self.assertIn("++d.flash.nearMiss;", miss)
         # One planned before the pause is dropped, so the pause does not renew itself; the gryphon was asked before.
         drop = wake.index("if (eliteShut && d.elitePauses.Paused(")
         self.assertLess(wake.index("WakeFarParkedByAir("), drop)

@@ -969,6 +969,7 @@ struct Counts
     uint32_t eliteRefused = 0; // spots LivingNearEliteReach refused in the wakes for a player
     uint32_t closedTaken = 0, closedEarly = 0; // their landings at a closed spot; those with an open or slow one free
     uint32_t eliteDropped = 0; // wakes given up in the pause of LivingNearEliteReach, planned before it
+    uint32_t nearMiss = 0;     // wakes for a player that looked for a spot and found none; noSpot has the planner's refusals too
     void Woke(uint64_t us)
     {
         ++wakes;
@@ -1147,8 +1148,8 @@ struct Woken { uint32_t now = 0, director = 0, go = 0, enRoute = 0; };
 // donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> bounceMoved=<n> scanned=<n> passParks=<n>
 // awake=near:<n>,...,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>
 // stay=<n> nearRefused=seen:<n>,taxi:<n>,stacked:<n>,cap:<n> sightMaxMs=<n> eliteRefused=<n> closedTaken=<n>
-// closedEarly=<n> eliteDropped=<n>"   stay: bots on a near stay now (LivingNearStay); nearRefused and sightMaxMs: LivingNearSightYd, all 0
-// without it; the last four: LivingNearEliteReach and LivingNearSpotRecord
+// closedEarly=<n> eliteDropped=<n> nearMiss=<n>"   stay: bots on a near stay now (LivingNearStay); nearRefused and sightMaxMs: LivingNearSightYd, all 0
+// without it; then four of LivingNearEliteReach and LivingNearSpotRecord
 inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Counts const& c, Pass const& pass,
     Woken const& woken, uint32_t stay)
 {
@@ -1168,9 +1169,9 @@ inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Coun
         woken.go, woken.enRoute, stay);
     line += buf;
     std::snprintf(buf, sizeof(buf), " nearRefused=seen:%u,taxi:%u,stacked:%u,cap:%u sightMaxMs=%.1f eliteRefused=%u "
-        "closedTaken=%u closedEarly=%u eliteDropped=%u",
+        "closedTaken=%u closedEarly=%u eliteDropped=%u nearMiss=%u",
         c.sight.seen, c.sight.taxi, c.sight.stacked, c.sight.cap, c.sightMaxUs / 1000.0, c.eliteRefused, c.closedTaken, c.closedEarly,
-        c.eliteDropped);
+        c.eliteDropped, c.nearMiss);
     return line + buf;
 }
 
