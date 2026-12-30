@@ -969,7 +969,7 @@ bool ListElite(TortoiseBots::FarPark::Node& node, HostileSpawn const& mob, float
 // The elites that can reach each node, from the list FillMobLevels has just made. Returns how many nodes have one.
 uint32_t FillElites(std::vector<TortoiseBots::FarPark::Node>& nodes, float aggroRate)
 {
-    constexpr float kCellYd = 100.0f;
+    static constexpr float kCellYd = 100.0f;
     auto const cellOf = [](float v) { return static_cast<int32_t>(std::floor(v / kCellYd)); };
     std::map<std::tuple<uint32_t, int32_t, int32_t>, std::vector<uint32_t>> cells;
     for (uint32_t i = 0; i < nodes.size(); ++i)
