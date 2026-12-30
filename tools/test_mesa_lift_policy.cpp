@@ -170,83 +170,114 @@ int main()
     CHECK(!ai::LiftRideEndPlacesOnCar(true, -5420.0f, -2504.62f, -5399.19f, -2504.62f));
     CHECK(!ai::LiftRideEndPlacesOnCar(false, -5399.19f, -2504.62f, -5399.19f, -2504.62f));
 
-    // Undercity lift tops: one door per station, straight in front of its car, none for other lifts.
-    for (ai::MesaLift const& lift : ai::kUndercityLifts)
+    // Every top has a door, straight in front of its car; every car has at most one per level.
+    for (ai::MesaLift const* lift : { &ai::kUndercityLifts[0], &ai::kUndercityLifts[1], &ai::kUndercityLifts[2],
+             &ai::kFreewindLifts[0], &ai::kThunderBluffLifts[0], &ai::kThunderBluffLifts[1], &ai::kGreatLift[0] })
+        for (int c = 0; c < lift->carCount; ++c)
+        {
+            ai::LiftCar const& car = lift->cars[c];
+            ai::LiftDoor const* const door = ai::LiftDoorFor(car, true);
+            CHECK(door && door->boards && door->car == &car && std::strcmp(door->lift, lift->name) == 0);
+            bool const undercity = lift >= ai::kUndercityLifts && lift < ai::kUndercityLifts + 3;
+            CHECK(door && (door->set == ai::LiftDoorSet::Undercity) == undercity && door->leads == undercity);
+            CHECK(door && door->mapId == (undercity ? 0u : 1u));
+            CHECK((ai::LiftDoorFor(car, false) == nullptr) == undercity || lift->cars == ai::kTbWestCars || lift->cars == ai::kTbEastCars);
+            for (bool const top : { false, true })
+                CHECK(std::count_if(std::begin(ai::kLiftDoors), std::end(ai::kLiftDoors),
+                    [&](ai::LiftDoor const& d) { return d.car == &car && d.top == top; }) <= 1);
+        }
+    // Freewind Post and the Great Lift share their entries, not their doors.
+    CHECK(ai::kFreewindCars[0].entry == ai::kGreatLiftCars[0].entry);
+    CHECK(ai::LiftDoorFor(ai::kFreewindCars[0], true) != ai::LiftDoorFor(ai::kGreatLiftCars[0], true));
+
+    for (ai::LiftDoor const& door : ai::kLiftDoors)
     {
-        ai::LiftCar const& car = lift.cars[0];
-        ai::LiftTopDoor const* const door = ai::LiftTopDoorFor(car.entry);
-        CHECK(door != nullptr);
-        if (!door)
-            continue;
-        float const topZ = ai::LiftLevelZ(car, true);
-        float const gap = std::hypot(door->x - car.x, door->y - car.y);
-        CHECK(gap > ai::kLiftShaftYd && gap < 15.0f);
-        CHECK(std::fabs(door->z - topZ) < 1.0f);
+        ai::LiftCar const& car = *door.car;
+        float const levelZ = ai::LiftLevelZ(car, door.top);
+        float const otherZ = ai::LiftLevelZ(car, !door.top);
+        float const gap = std::hypot(door.x - car.x, door.y - car.y);
+        bool const undercity = door.set == ai::LiftDoorSet::Undercity;
+        CHECK(undercity ? gap > door.shaftYd && gap < 15.0f : std::fabs(gap - 6.5f) < 0.1f);
+        // Nobody at the door is over the shaft.
+        CHECK(gap - door.atDoorYd > door.shaftYd);
+        CHECK(std::fabs(door.z - levelZ) < 1.0f);
         auto const placeAt = [&](float part, float z)
-        { return ai::LiftTopPlaceOf(car, *door, door->x + (car.x - door->x) * part, door->y + (car.y - door->y) * part, z); };
-        CHECK(placeAt(0.0f, door->z) == ai::LiftTopPlace::AtDoor);
-        CHECK(placeAt(0.35f, door->z) == ai::LiftTopPlace::InGap);
-        CHECK(placeAt(0.7f, door->z) == ai::LiftTopPlace::InGap);
-        CHECK(placeAt(1.0f, topZ) == ai::LiftTopPlace::OnCar);
-        CHECK(placeAt(1.3f, topZ) == ai::LiftTopPlace::InGap);      // far side of the shaft
-        CHECK(placeAt(-0.5f, door->z) == ai::LiftTopPlace::Elsewhere); // the hall behind the door
-        CHECK(placeAt(1.0f, topZ - 96.0f) == ai::LiftTopPlace::Elsewhere); // the station below
-        CHECK(ai::OverLiftTopShaft(car, car.x, car.y, topZ));
-        CHECK(!ai::OverLiftTopShaft(car, door->x, door->y, door->z));
-        CHECK(!ai::OverLiftTopShaft(car, car.x, car.y, topZ - 96.0f));
-        // The top stop is long enough to cross at run speed (7 yd/s) and board.
-        uint32_t const walkMs = uint32_t(gap / 7.0f * 1000.0f) + 300;
+        { return ai::LiftDoorPlaceOf(door, door.x + (car.x - door.x) * part, door.y + (car.y - door.y) * part, z); };
+        CHECK(placeAt(0.0f, door.z) == ai::LiftDoorPlace::AtDoor);
+        CHECK(placeAt(0.35f, door.z) == ai::LiftDoorPlace::InGap);
+        CHECK(placeAt(0.7f, door.z) == ai::LiftDoorPlace::InGap);
+        CHECK(placeAt(1.0f, levelZ) == ai::LiftDoorPlace::OnCar);
+        CHECK(placeAt(1.3f, levelZ) == ai::LiftDoorPlace::InGap);      // far side of the shaft
+        CHECK(placeAt(-0.5f, door.z) == ai::LiftDoorPlace::Elsewhere); // the hall behind the door
+        CHECK(placeAt(1.0f, otherZ) == ai::LiftDoorPlace::Elsewhere);  // the station at the other level
+        CHECK(ai::OverLiftShaft(door, car.x, car.y, levelZ));
+        CHECK(!ai::OverLiftShaft(door, door.x, door.y, door.z));
+        CHECK(!ai::OverLiftShaft(door, car.x, car.y, otherZ));
+        // The other cars of the same lift are out of the way.
+        for (ai::LiftDoor const& other : ai::kLiftDoors)
+            CHECK(&other == &door || other.mapId != door.mapId || !ai::OverLiftShaft(other, door.x, door.y, door.z));
+        // The stop is long enough to cross at run speed (7 yd/s) from the far edge of the door and board.
+        uint32_t const walkMs = uint32_t((gap + (undercity ? 0.0f : door.atDoorYd)) / 7.0f * 1000.0f) + ai::kLiftWalkPadMs;
         uint32_t longest = 0;
-        for (uint32_t now = 0; now < 20000; now += 50)
-            longest = std::max(longest, ai::LiftParkedLeft(car, now, true));
+        for (uint32_t now = 0; now < 40000; now += 50)
+            longest = std::max(longest, ai::LiftParkedLeft(car, now, door.top));
         CHECK(longest >= walkMs + ai::kLiftBoardSpareMs + 500);
     }
-    CHECK(ai::LiftTopDoorFor(0) == nullptr);
-    CHECK(ai::LiftTopDoorFor(11898) == nullptr); // Great Lift
-    CHECK(ai::LiftTopDoorFor(4170) == nullptr);  // Thunder Bluff
 
-    using Place = ai::LiftTopPlace;
-    using Step = ai::LiftTopStep;
-    CHECK(ai::NextLiftTopStep(Place::Elsewhere, 4000, 0, 0, false) == Step::Route);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 4000, 0, 2300, false) == Step::Cross);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 3300, 0, 2300, false) == Step::Cross);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 3299, 0, 2300, false) == Step::Wait);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 0, 667, 2300, false) == Step::Wait);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 0, 666, 2300, false) == Step::Cross);
-    CHECK(ai::NextLiftTopStep(Place::InGap, 2000, 0, 900, false) == Step::Cross);
-    CHECK(ai::NextLiftTopStep(Place::InGap, 1000, 0, 900, false) == Step::BackToDoor);
-    CHECK(ai::NextLiftTopStep(Place::InGap, 0, 9000, 900, false) == Step::BackToDoor);
-    CHECK(ai::NextLiftTopStep(Place::OnCar, 1, 0, 0, false) == Step::Board);
-    CHECK(ai::NextLiftTopStep(Place::OnCar, 0, 9000, 0, false) == Step::BackToDoor);
+    using Place = ai::LiftDoorPlace;
+    using Step = ai::LiftDoorStep;
+    CHECK(ai::NextLiftDoorStep(Place::Elsewhere, 4000, 0, 0, false, true) == Step::Route);
+    CHECK(ai::NextLiftDoorStep(Place::AtDoor, 4000, 0, 2300, false, true) == Step::Cross);
+    CHECK(ai::NextLiftDoorStep(Place::AtDoor, 3300, 0, 2300, false, true) == Step::Cross);
+    CHECK(ai::NextLiftDoorStep(Place::AtDoor, 3299, 0, 2300, false, true) == Step::Wait);
+    CHECK(ai::NextLiftDoorStep(Place::AtDoor, 0, 667, 2300, false, true) == Step::Wait);
+    CHECK(ai::NextLiftDoorStep(Place::AtDoor, 0, 666, 2300, false, true) == Step::Cross);
+    CHECK(ai::NextLiftDoorStep(Place::InGap, 2000, 0, 900, false, true) == Step::Cross);
+    CHECK(ai::NextLiftDoorStep(Place::InGap, 1000, 0, 900, false, true) == Step::BackToDoor);
+    CHECK(ai::NextLiftDoorStep(Place::InGap, 0, 9000, 900, false, true) == Step::BackToDoor);
+    CHECK(ai::NextLiftDoorStep(Place::OnCar, 1, 0, 0, false, true) == Step::Board);
+    CHECK(ai::NextLiftDoorStep(Place::OnCar, 0, 9000, 0, false, true) == Step::BackToDoor);
 
-    CHECK(ai::NextLiftTopStep(Place::OnCar, 0, 9000, 0, true) == Step::Board);
+    CHECK(ai::NextLiftDoorStep(Place::OnCar, 0, 9000, 0, true, true) == Step::Board);
     // Having caught a stop only counts on the car.
-    CHECK(ai::NextLiftTopStep(Place::InGap, 0, 9000, 900, true) == Step::BackToDoor);
-    CHECK(ai::NextLiftTopStep(Place::AtDoor, 0, 9000, 2300, true) == Step::Wait);
-    CHECK(ai::NextLiftTopStep(Place::Elsewhere, 4000, 0, 0, true) == Step::Route);
+    CHECK(ai::NextLiftDoorStep(Place::InGap, 0, 9000, 900, true, true) == Step::BackToDoor);
+    CHECK(ai::NextLiftDoorStep(Place::AtDoor, 0, 9000, 2300, true, true) == Step::Wait);
+    CHECK(ai::NextLiftDoorStep(Place::Elsewhere, 4000, 0, 0, true, true) == Step::Route);
+
+    // Without a lead nobody sets out before the car has stopped.
+    CHECK(ai::NextLiftDoorStep(Place::AtDoor, 0, 1, 2300, false, false) == Step::Wait);
+    CHECK(ai::NextLiftDoorStep(Place::InGap, 0, 1, 900, false, false) == Step::BackToDoor);
+    CHECK(ai::NextLiftDoorStep(Place::AtDoor, 3300, 0, 2300, false, false) == Step::Cross);
+    CHECK(ai::NextLiftDoorStep(Place::OnCar, 0, 9000, 0, true, false) == Step::Board);
 
     // A crossing started whenever the rule allows it ends on a parked car with time to board, on foot
-    // (13.4 yd at 7 yd/s) and mounted (at 14 yd/s), on every Undercity lift.
+    // and mounted (14 yd/s), at every door bots board from.
     CHECK(ai::LiftCrossLeadMs(0) == 0 && ai::LiftCrossLeadMs(300) == 0);
-    for (ai::MesaLift const& lift : ai::kUndercityLifts)
-        for (uint32_t const walkMs : { 2214u, 1257u })
+    for (ai::LiftDoor const& door : ai::kLiftDoors)
+        for (float const speed : { 7.0f, 14.0f })
         {
-            ai::LiftCar const& car = lift.cars[0];
+            if (!door.boards)
+                continue;
+            ai::LiftCar const& car = *door.car;
+            uint32_t const walkMs = uint32_t(std::hypot(door.x - car.x, door.y - car.y) / speed * 1000.0f) + ai::kLiftWalkPadMs;
             uint32_t const period = ai::LiftPeriod(car);
             uint32_t starts = 0;
             for (uint32_t ms = period; ms < 2 * period; ms += 10)
             {
-                if (ai::NextLiftTopStep(Place::AtDoor, ai::LiftParkedLeft(car, ms, true), ai::LiftUntilParked(car, ms, true), walkMs, false) != Step::Cross)
+                uint32_t const parked = ai::LiftParkedLeft(car, ms, door.top);
+                if (ai::NextLiftDoorStep(Place::AtDoor, parked, ai::LiftUntilParked(car, ms, door.top), walkMs, false, door.leads) != Step::Cross)
                     continue;
                 ++starts;
-                CHECK(ai::LiftParkedLeft(car, ms + walkMs - ai::kLiftWalkPadMs, true) > 0);
-                CHECK(ai::LiftParkedLeft(car, ms + walkMs, true) >= 990);
-                // The late turn: the bot boards whether the car is still up, under way, or down.
+                CHECK(door.leads || parked > 0);
+                CHECK(ai::LiftParkedLeft(car, ms + walkMs - ai::kLiftWalkPadMs, door.top) > 0);
+                CHECK(ai::LiftParkedLeft(car, ms + walkMs, door.top) >= 990);
+                // The late turn: the bot boards whether the car is still there, under way, or at the other level.
                 ai::LiftCrossing const crossing{ &car, ms, ms + walkMs };
                 for (uint32_t const late : { 0u, 3000u, 6000u, 12000u, period - 1 })
-                    CHECK(ai::LiftCrossingCaughtStop(crossing, car, ms + walkMs + late));
-                CHECK(!ai::LiftCrossingCaughtStop(crossing, car, ms + walkMs + period)); // too old
-                CHECK(!ai::LiftCrossingCaughtStop(crossing, car, ms + walkMs - 1));      // still walking
+                    CHECK(ai::LiftCrossingCaughtStop(crossing, car, door.top, ms + walkMs + late));
+                CHECK(!ai::LiftCrossingCaughtStop(crossing, car, !door.top, ms + walkMs));
+                CHECK(!ai::LiftCrossingCaughtStop(crossing, car, door.top, ms + walkMs + period)); // too old
+                CHECK(!ai::LiftCrossingCaughtStop(crossing, car, door.top, ms + walkMs - 1));      // still walking
             }
             CHECK(starts > 100);
         }
@@ -256,16 +287,31 @@ int main()
         uint32_t park = 0;
         while (!ai::LiftParkedLeft(north, park, true))
             ++park;
-        CHECK(ai::LiftCrossingCaughtStop({ &north, park, park + 2214 }, north, park + 8000));
-        CHECK(!ai::LiftCrossingCaughtStop({ &north, park, park + 2214 }, west, park + 8000)); // another car
-        CHECK(!ai::LiftCrossingCaughtStop({ &north, park + 4000, park + 6214 }, north, park + 8000)); // it had left
-        CHECK(!ai::LiftCrossingCaughtStop({}, north, park + 8000));
+        CHECK(ai::LiftCrossingCaughtStop({ &north, park, park + 2214 }, north, true, park + 8000));
+        CHECK(!ai::LiftCrossingCaughtStop({ &north, park, park + 2214 }, west, true, park + 8000)); // another car
+        CHECK(!ai::LiftCrossingCaughtStop({ &north, park + 4000, park + 6214 }, north, true, park + 8000)); // it had left
+        CHECK(!ai::LiftCrossingCaughtStop({}, north, true, park + 8000));
         // The millisecond clock wraps after 49 days: arrival before the wrap, turn after it.
         uint32_t const period = ai::LiftPeriod(north);
         uint32_t wrapArrive = 0xFFFFFFFFu;
         while (!ai::LiftParkedLeft(north, wrapArrive, true))
             --wrapArrive;
-        CHECK(ai::LiftCrossingCaughtStop({ &north, wrapArrive - 2214, wrapArrive }, north, wrapArrive + period - 1));
+        CHECK(ai::LiftCrossingCaughtStop({ &north, wrapArrive - 2214, wrapArrive }, north, true, wrapArrive + period - 1));
+    }
+
+    // A refused step is told once per stop of a car, up to the next stop at either level.
+    for (ai::LiftDoor const& door : ai::kLiftDoors)
+    {
+        ai::LiftCar const& car = *door.car;
+        uint32_t ms = 0;
+        while (ai::LiftParkedLeft(car, ms, door.top))
+            ++ms;
+        ms += ai::LiftUntilParked(car, ms, door.top);
+        ai::LiftRefusal const last{ &car, ms };
+        CHECK(!ai::LiftRefusalDue(last, car, ms + ai::LiftParkedLeft(car, ms, door.top)));
+        CHECK(ai::LiftRefusalDue(last, car, ms + ai::LiftUntilParked(car, ms, !door.top)));
+        CHECK(ai::LiftRefusalDue({}, car, 5));
+        CHECK(ai::LiftRefusalDue({ &ai::kUndercityWestCar[0], ms }, ai::kFreewindCars[0], ms));
     }
 
     // Every way a ride can end has one name, and the prefixes the analysts grep for stay.

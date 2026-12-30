@@ -7109,8 +7109,10 @@ void AddUndercityLiftTopNodes(TravelNodeMap& graph, bool storeWillBeSaved)
         return;
     }
     uint32 nodes = 0, links = 0;
-    for (ai::LiftTopDoor const& door : ai::kUndercityTopDoors)
+    for (ai::LiftDoor const& door : ai::kLiftDoors)
     {
+        if (door.set != ai::LiftDoorSet::Undercity)
+            continue;
         WorldPosition const doorPos(0, door.x, door.y, door.z);
         std::vector<WorldPosition> out, in;
         bool const canOut = ProbeTravelWalkLink(doorPos, *gate->getPosition(), out);

@@ -95,9 +95,9 @@ namespace ai
         bool TravelLegChainDue(PlayerbotAI* ai, Player* bot);
         bool TryStepTowardTarget(WorldPosition const& location);
         bool ContinueMesaLiftRide();
-        // Walks a bot that stands over the shaft at the top of an Undercity lift back to the
-        // door, unless it is there for `boarding` (AiPlayerbot.UndercityLiftTops). True when it acted.
-        bool RegainLiftTopDoor(ai::LiftCar const* boarding);
+        // Walks a bot that stands over a lift shaft back to the door, unless it is there for
+        // `boarding` (AiPlayerbot.UndercityLiftTops, AiPlayerbot.MesaLiftTops). True when it acted.
+        bool RegainLiftDoor(ai::LiftCar const* boarding);
 
         ai::TravelStand::Watch standWatch;
         ai::TravelStand::Stands stands;
@@ -114,8 +114,10 @@ namespace ai
         ai::MesaLift const* waitLift = nullptr;
         bool waitFromTop = false;
         int waitCar = 0;
-        // The last walk launched onto a car at the top of an Undercity lift (UndercityLiftTops).
-        ai::LiftCrossing topCrossing;
+        // The last walk launched from a lift door onto its car.
+        ai::LiftCrossing doorCrossing;
+        // The last step onto a car that was refused, for its log line.
+        ai::LiftRefusal boardRefused;
     };
 
 }

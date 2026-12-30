@@ -342,34 +342,67 @@ namespace ai
         return atCar || !placeable ? "aborted:" : "aborted-away-from-car:";
     }
 
-    // The three Undercity lifts have no floor in the shaft at the top: the nearest navmesh is
-    // 8.16 (east), 8.29 (west) and 8.33 yd (north) from the car's centre, so no floor search under
-    // the car and no navmesh walk joins the car and the station. The station side is a fixed point
-    // at each door instead, on the navmesh of the ruins (z 55.4) and straight in front of the car:
-    // the floor runs flat along that line until the shaft (mtconn, 2026-12-21).
-    struct LiftTopDoor
+    // The switch a door point belongs to (UndercityLiftTops.h).
+    enum class LiftDoorSet
     {
-        uint32_t carEntry;
+        Undercity,  // AiPlayerbot.UndercityLiftTops
+        Mesa,       // AiPlayerbot.MesaLiftTops
+    };
+
+    // A fixed point on the station floor, straight in front of a car parked at one of its levels. The
+    // navmesh has no floor in a shaft, so no floor search under the car and no navmesh walk joins the car
+    // and the station: a bot waits at this point, crosses in a straight line and steps off to it.
+    struct LiftDoor
+    {
+        LiftCar const* car;
+        uint32_t mapId;
+        char const* lift;   // MesaLift::name
+        bool top;           // the level it stands at
+        LiftDoorSet set;
+        bool boards;        // false: only for stepping off, boarding goes over the floor under the car
+        bool leads;         // a bot may set out shortly before the car parks (LiftCrossLeadMs)
         float x, y, z;
+        float shaftYd;      // just under the nearest floor: closer to the car nobody stands on the navmesh
+        float atDoorYd;     // this close to the point counts as at the door; all of it is floor
+        float sideYd;       // half the width of the way between the door and the car
         char const* name;
     };
 
-    inline constexpr LiftTopDoor kUndercityTopDoors[] = {
-        { 20649, 1596.0f, 278.0f, 55.4f, "Undercity north lift top" },
-        { 20652, 1595.0f, 202.0f, 55.4f, "Undercity east lift top" },
-        { 20655, 1558.0f, 241.0f, 55.4f, "Undercity west lift top" },
+    // Undercity: the nearest navmesh is 8.16 (east), 8.29 (west) and 8.33 yd (north) from the car's
+    // centre (mtconn, 2026-12-21). The other lifts: 4.3 to 4.7 yd; the door is 6.5 yd out, the floor runs
+    // flat along that line from 5 to 10 yd, and no rail stands on it (navmesh and building models of the
+    // live and the repaired map, 2026-12-30). Entries 11898 and 11899 serve Freewind Post and the Great
+    // Lift alike, so a door belongs to a car, not to an entry.
+    // At the bottom of those two lifts there is ground under the car, 4 to 6 yd down, where bots board:
+    // the doors there are only for stepping off.
+    inline constexpr LiftDoor kLiftDoors[] = {
+        { &kUndercityNorthCar[0], 0, "Undercity north", true, LiftDoorSet::Undercity, true, true, 1596.0f, 278.0f, 55.4f, 8.1f, 4.0f, 3.0f, "Undercity north lift top" },
+        { &kUndercityEastCar[0], 0, "Undercity east", true, LiftDoorSet::Undercity, true, true, 1595.0f, 202.0f, 55.4f, 8.1f, 4.0f, 3.0f, "Undercity east lift top" },
+        { &kUndercityWestCar[0], 0, "Undercity west", true, LiftDoorSet::Undercity, true, true, 1558.0f, 241.0f, 55.4f, 8.1f, 4.0f, 3.0f, "Undercity west lift top" },
+        { &kFreewindCars[0], 1, "Freewind Post", true, LiftDoorSet::Mesa, true, false, -5403.7f, -2499.9f, 89.3f, 4.2f, 2.0f, 1.5f, "Freewind Post lift top, south car" },
+        { &kFreewindCars[1], 1, "Freewind Post", true, LiftDoorSet::Mesa, true, false, -5386.1f, -2484.0f, 89.3f, 4.2f, 2.0f, 1.5f, "Freewind Post lift top, north car" },
+        { &kGreatLiftCars[0], 1, "Great Lift", true, LiftDoorSet::Mesa, true, false, -4659.0f, -1828.8f, 85.5f, 4.2f, 2.0f, 1.5f, "Great Lift top, west car" },
+        { &kGreatLiftCars[1], 1, "Great Lift", true, LiftDoorSet::Mesa, true, false, -4664.7f, -1851.8f, 85.7f, 4.2f, 2.0f, 1.5f, "Great Lift top, east car" },
+        { &kTbWestCars[0], 1, "Thunder Bluff west", true, LiftDoorSet::Mesa, true, false, -1284.3f, 183.5f, 130.2f, 4.2f, 2.0f, 1.5f, "Thunder Bluff west lift top, north car" },
+        { &kTbWestCars[1], 1, "Thunder Bluff west", true, LiftDoorSet::Mesa, true, false, -1307.8f, 178.8f, 130.4f, 4.2f, 2.0f, 1.5f, "Thunder Bluff west lift top, south car" },
+        { &kTbEastCars[0], 1, "Thunder Bluff east", true, LiftDoorSet::Mesa, true, false, -1043.5f, -47.3f, 141.0f, 4.2f, 2.0f, 1.5f, "Thunder Bluff east lift top, south car" },
+        { &kTbEastCars[1], 1, "Thunder Bluff east", true, LiftDoorSet::Mesa, true, false, -1033.9f, -25.5f, 141.1f, 4.2f, 2.0f, 1.5f, "Thunder Bluff east lift top, north car" },
+        { &kFreewindCars[0], 1, "Freewind Post", false, LiftDoorSet::Mesa, false, false, -5400.9f, -2510.9f, -40.3f, 4.2f, 2.0f, 1.5f, "Freewind Post lift bottom, south car" },
+        { &kFreewindCars[1], 1, "Freewind Post", false, LiftDoorSet::Mesa, false, false, -5376.1f, -2488.3f, -40.2f, 4.2f, 2.0f, 1.5f, "Freewind Post lift bottom, north car" },
+        { &kGreatLiftCars[0], 1, "Great Lift", false, LiftDoorSet::Mesa, false, false, -4667.1f, -1821.4f, -43.9f, 4.2f, 2.0f, 1.5f, "Great Lift bottom, west car" },
+        { &kGreatLiftCars[1], 1, "Great Lift", false, LiftDoorSet::Mesa, false, false, -4676.1f, -1853.3f, -43.9f, 4.2f, 2.0f, 1.5f, "Great Lift bottom, east car" },
     };
 
-    // The door point at the top of a car's shaft; null for every lift with floor at the car.
-    inline LiftTopDoor const* LiftTopDoorFor(uint32_t carEntry)
+    // The door point of a car's shaft at a level; null where the station floor lies under the car.
+    inline LiftDoor const* LiftDoorFor(LiftCar const& car, bool top)
     {
-        for (LiftTopDoor const& door : kUndercityTopDoors)
-            if (door.carEntry == carEntry)
+        for (LiftDoor const& door : kLiftDoors)
+            if (door.car == &car && door.top == top)
                 return &door;
         return nullptr;
     }
 
-    enum class LiftTopPlace
+    enum class LiftDoorPlace
     {
         Elsewhere,  // on the ordinary floor: walk to the door on the navmesh
         AtDoor,
@@ -378,37 +411,35 @@ namespace ai
     };
 
     inline constexpr float kLiftOnCarYd = 1.5f;
-    inline constexpr float kLiftAtDoorYd = 4.0f;
-    inline constexpr float kLiftGapSideYd = 3.0f;
-    // Just under the nearest floor (8.16 yd): inside it nobody stands on the navmesh.
-    inline constexpr float kLiftShaftYd = 8.1f;
-    inline constexpr float kLiftTopLevelYd = 6.0f;
+    inline constexpr float kLiftLevelYd = 6.0f;
 
-    // Over the shaft at the top level.
-    inline bool OverLiftTopShaft(LiftCar const& car, float x, float y, float z)
+    // Over the shaft at the door's level.
+    inline bool OverLiftShaft(LiftDoor const& door, float x, float y, float z)
     {
-        return std::fabs(z - LiftLevelZ(car, true)) <= kLiftTopLevelYd &&
-            std::hypot(x - car.x, y - car.y) <= kLiftShaftYd;
+        LiftCar const& car = *door.car;
+        return std::fabs(z - LiftLevelZ(car, door.top)) <= kLiftLevelYd &&
+            std::hypot(x - car.x, y - car.y) <= door.shaftYd;
     }
 
-    inline LiftTopPlace LiftTopPlaceOf(LiftCar const& car, LiftTopDoor const& door, float x, float y, float z)
+    inline LiftDoorPlace LiftDoorPlaceOf(LiftDoor const& door, float x, float y, float z)
     {
-        if (std::fabs(z - LiftLevelZ(car, true)) > kLiftTopLevelYd)
-            return LiftTopPlace::Elsewhere;
+        LiftCar const& car = *door.car;
+        if (std::fabs(z - LiftLevelZ(car, door.top)) > kLiftLevelYd)
+            return LiftDoorPlace::Elsewhere;
         if (std::hypot(x - car.x, y - car.y) <= kLiftOnCarYd)
-            return LiftTopPlace::OnCar;
-        if (std::hypot(x - door.x, y - door.y) <= kLiftAtDoorYd)
-            return LiftTopPlace::AtDoor;
-        if (OverLiftTopShaft(car, x, y, z))
-            return LiftTopPlace::InGap;
+            return LiftDoorPlace::OnCar;
+        if (std::hypot(x - door.x, y - door.y) <= door.atDoorYd)
+            return LiftDoorPlace::AtDoor;
+        if (OverLiftShaft(door, x, y, z))
+            return LiftDoorPlace::InGap;
         float const dx = car.x - door.x, dy = car.y - door.y;
         float const len = std::hypot(dx, dy);
         float const along = ((x - door.x) * dx + (y - door.y) * dy) / len;
         float const side = std::fabs((x - door.x) * dy - (y - door.y) * dx) / len;
-        return along >= 0.0f && along <= len && side <= kLiftGapSideYd ? LiftTopPlace::InGap : LiftTopPlace::Elsewhere;
+        return along >= 0.0f && along <= len && side <= door.sideYd ? LiftDoorPlace::InGap : LiftDoorPlace::Elsewhere;
     }
 
-    enum class LiftTopStep
+    enum class LiftDoorStep
     {
         Route,      // walk to the door on the navmesh
         Wait,       // stand at the door for the next stop
@@ -422,7 +453,8 @@ namespace ai
     inline constexpr uint32_t kLiftWalkPadMs = 300;
 
     // How long before the car parks a bot may set out: a third of its walk, at any run speed. The first
-    // 5 of the 13 yd past a door are floor, so it is over the shaft, and at the car, only once that parked.
+    // 5 of the 13 yd past an Undercity door are floor, so it is over the shaft, and at the car, only once
+    // that parked. At the other lifts only 2 of 6.5 yd are floor: LiftDoor::leads is false there.
     inline uint32_t LiftCrossLeadMs(uint32_t walkMs)
     {
         return walkMs > kLiftWalkPadMs ? (walkMs - kLiftWalkPadMs) / 3 : 0;
@@ -436,26 +468,39 @@ namespace ai
         uint32_t arriveMs = 0; // sentMs plus the walk time
     };
 
-    // True when the walk ended on the car while it was parked at the top, less than a cycle ago. A bot with
+    // True when the walk ended on the car while it was parked at that level, less than a cycle ago. A bot with
     // no player near gets its next turn seconds late (4 to 14 s after setting out, 2026-12-21; the stop lasts
     // 4.8 s): the car left with the bot on it, so the bot rides.
-    inline bool LiftCrossingCaughtStop(LiftCrossing const& crossing, LiftCar const& car, uint32_t nowMs)
+    inline bool LiftCrossingCaughtStop(LiftCrossing const& crossing, LiftCar const& car, bool top, uint32_t nowMs)
     {
         return crossing.car == &car && nowMs - crossing.arriveMs < LiftPeriod(car) &&
-            LiftParkedLeft(car, crossing.arriveMs, true) > 0;
+            LiftParkedLeft(car, crossing.arriveMs, top) > 0;
     }
 
-    // The next step of a bot that wants down. parkedLeft and untilParked are LiftParkedLeft and
-    // LiftUntilParked at the top, walkMs the straight walk from here to the car, caughtStop
-    // LiftCrossingCaughtStop.
-    inline LiftTopStep NextLiftTopStep(LiftTopPlace place, uint32_t parkedLeft, uint32_t untilParked, uint32_t walkMs, bool caughtStop)
+    // The next step of a bot that wants on at a door. parkedLeft and untilParked are LiftParkedLeft and
+    // LiftUntilParked at the door's level, walkMs the straight walk from here to the car, caughtStop
+    // LiftCrossingCaughtStop, leads LiftDoor::leads.
+    inline LiftDoorStep NextLiftDoorStep(LiftDoorPlace place, uint32_t parkedLeft, uint32_t untilParked, uint32_t walkMs, bool caughtStop, bool leads)
     {
-        if (place == LiftTopPlace::Elsewhere)
-            return LiftTopStep::Route;
-        if (place == LiftTopPlace::OnCar)
-            return parkedLeft || caughtStop ? LiftTopStep::Board : LiftTopStep::BackToDoor;
-        if (parkedLeft ? parkedLeft >= walkMs + kLiftBoardSpareMs : untilParked <= LiftCrossLeadMs(walkMs))
-            return LiftTopStep::Cross;
-        return place == LiftTopPlace::AtDoor ? LiftTopStep::Wait : LiftTopStep::BackToDoor;
+        if (place == LiftDoorPlace::Elsewhere)
+            return LiftDoorStep::Route;
+        if (place == LiftDoorPlace::OnCar)
+            return parkedLeft || caughtStop ? LiftDoorStep::Board : LiftDoorStep::BackToDoor;
+        if (parkedLeft ? parkedLeft >= walkMs + kLiftBoardSpareMs : leads && untilParked <= LiftCrossLeadMs(walkMs))
+            return LiftDoorStep::Cross;
+        return place == LiftDoorPlace::AtDoor ? LiftDoorStep::Wait : LiftDoorStep::BackToDoor;
+    }
+
+    // A step onto a car that was refused: one log line per bot and stop. The same car stops at a level once
+    // a period and at the other level half a period later.
+    struct LiftRefusal
+    {
+        LiftCar const* car = nullptr;
+        uint32_t ms = 0;
+    };
+
+    inline bool LiftRefusalDue(LiftRefusal const& last, LiftCar const& car, uint32_t nowMs)
+    {
+        return last.car != &car || nowMs - last.ms >= LiftPeriod(car) / 3;
     }
 }
