@@ -498,6 +498,13 @@ private:
     std::unordered_map<uint32_t, Entry> m_spots;
 };
 
+// Which spots a pick may take by their record (LivingNearSpotRecord 2 asks for the closed ones apart).
+enum class Take : uint8_t { All, NotClosed, OnlyClosed };
+inline bool MayTake(Take take, SpotRecord::State state)
+{
+    return take == Take::All || (take == Take::OnlyClosed) == (state == SpotRecord::State::Closed);
+}
+
 inline char const* StateName(SpotRecord::State state)
 {
     return state == SpotRecord::State::Closed ? "closed" : state == SpotRecord::State::Slow ? "slow" : "open";
@@ -650,7 +657,7 @@ inline std::string SightText(SightCheck const* sight, Spot const* spot, std::vec
 // also holds some nearer than LivingHiddenYd), those need its yes too; it is asked last, and only about spots that matter.
 inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
     std::function<bool(Node const&)> const& placeOk, uint32_t roll, Lander const& who = {}, SpotRecord const* record = nullptr,
-    SightCheck* sight = nullptr)
+    SightCheck* sight = nullptr, Take take = Take::All)
 {
     auto const unseen = [&](Spot const& s) { return !sight || !sight->Needed(s) || sight->Unseen(s.node, nodes[s.node]); };
     std::vector<Spot const*> open, slow;
@@ -661,6 +668,8 @@ inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> co
             TooDangerous(nodes[s.node], who))
             continue;
         SpotRecord::State const state = record ? record->StateOf(s.node) : SpotRecord::State::Open;
+        if (!MayTake(take, state))
+            continue;
         if (state == SpotRecord::State::Closed)
         {
             if ((!closed || record->Failures(s.node) < record->Failures(closed->node)) && unseen(s))
@@ -691,6 +700,17 @@ inline uint32_t EliteRefused(std::vector<Spot> const& spots, std::vector<Node> c
     who.eliteReach = false;
     return static_cast<uint32_t>(std::count_if(spots.begin(), spots.end(), [&](Spot const& s)
         { return EliteReaches(nodes[s.node], who) && !TooDangerous(nodes[s.node], who) && placeOk(nodes[s.node]); }));
+}
+
+// A closed spot was taken: was an open or slow one free, LivingHiddenYd from everybody? (log only)
+inline bool OpenLeft(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
+    std::function<bool(Node const&)> const& placeOk, Lander const& who, SpotRecord const& record, float hiddenYd)
+{
+    return std::any_of(spots.begin(), spots.end(), [&](Spot const& s)
+    {
+        return !nodes[s.node].extra && s.viewerYd >= hiddenYd && record.StateOf(s.node) != SpotRecord::State::Closed &&
+            !TooDangerous(nodes[s.node], who) && placeOk(nodes[s.node]);
+    });
 }
 
 // The test anchors stand aside while a real player is short: they take no budget and no parked bots from them.
@@ -913,6 +933,7 @@ struct Counts
     SightRefused sight;      // LivingNearSightYd
     uint64_t sightMaxUs = 0; // its longest check, landed or not
     uint32_t eliteRefused = 0; // spots LivingNearEliteReach refused in the wakes for a player
+    uint32_t closedTaken = 0, closedEarly = 0; // their landings at a closed spot; those with an open or slow one free
     void Woke(uint64_t us)
     {
         ++wakes;
@@ -1110,8 +1131,9 @@ inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Coun
     std::snprintf(buf, sizeof(buf), " woken=%u wokenHeld=director:%u,go:%u,enRoute:%u stay=%u", woken.now, woken.director,
         woken.go, woken.enRoute, stay);
     line += buf;
-    std::snprintf(buf, sizeof(buf), " nearRefused=seen:%u,taxi:%u,stacked:%u,cap:%u sightMaxMs=%.1f eliteRefused=%u",
-        c.sight.seen, c.sight.taxi, c.sight.stacked, c.sight.cap, c.sightMaxUs / 1000.0, c.eliteRefused);
+    std::snprintf(buf, sizeof(buf), " nearRefused=seen:%u,taxi:%u,stacked:%u,cap:%u sightMaxMs=%.1f eliteRefused=%u "
+        "closedTaken=%u closedEarly=%u",
+        c.sight.seen, c.sight.taxi, c.sight.stacked, c.sight.cap, c.sightMaxUs / 1000.0, c.eliteRefused, c.closedTaken, c.closedEarly);
     return line + buf;
 }
 

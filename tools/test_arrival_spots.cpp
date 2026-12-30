@@ -221,6 +221,75 @@ int main()
     ask.sight = &distant;
     CHECKR(pick(conf) > 0 && counts.unseen == 0);
 
+    // LivingNearSpotRecord 2: node 1 and the extra point 2 are near, node 3 is farther out than LivingSpotPickYd.
+    {
+        std::vector<F::Node> const at{MakeNode(0, 0), MakeNode(200, 0), MakeNode(0, 200, S::Kind::Mailbox), MakeNode(600, 0)};
+        std::vector<F::Spot> const list{{1, 0, 210, 300}, {2, 0, 220, 300}, {3, 0, 620, 600}};
+        F::SpotRecord closed;
+        auto const fail = [&closed](uint32_t node, int times)
+        { for (int i = 0; i < times; ++i) closed.Note(node, End::Died, 0, 1); };
+        std::set<uint32_t> used;
+        S::Counts tally;
+        S::Ask wake;
+        wake.placeOk = anyPlace;
+        wake.taken = [&used](uint32_t node) { return used.count(node) != 0; };
+        wake.record = &closed;
+        auto const land = [&](bool last, S::Conf const& c)
+        {
+            tally = S::Counts();
+            wake.roll = [](uint32_t) { return 0u; };
+            F::Spot const* const s = S::Pick(list, at, c, wake, last, tally);
+            return s ? static_cast<int>(s->node) : -1;
+        };
+        S::Conf off = conf;
+        off.on = false;
+        CHECKR(conf.on && land(true, conf) != 3 && !tally.fallback); // all open: near first
+        fail(1, 3);
+        CHECKR(land(true, conf) == 2 && land(false, conf) == 2);
+        fail(2, 4);
+        CHECKR(land(false, conf) == 1 && !tally.fallback); // 1: the closed one near the player
+        CHECKR(land(true, conf) == 3 && tally.fallback == 1 && !tally.node && !tally.extra);
+        CHECKR(land(true, off) == 3 && land(false, off) == 3);
+        CHECKR(F::OpenLeft(list, at, anyPlace, {}, closed, 300) && !F::OpenLeft(list, at, anyPlace, {}, closed, 601));
+        fail(3, 5);
+        CHECKR(!F::OpenLeft(list, at, anyPlace, {}, closed, 300));
+        CHECKR(land(true, conf) == 1 && tally.node == 1 && !tally.fallback && !tally.extra); // all closed: the fewest failures
+        CHECKR(land(true, off) == 1 && land(false, off) == 1);
+        fail(1, 3); // 6, 4 and 5 failures
+        CHECKR(land(true, conf) == 2 && tally.extra == 1 && !tally.fallback); // an extra point too
+        used = {2};
+        CHECKR(land(true, conf) == 3 && tally.fallback == 1 && !tally.extra && !tally.node); // taken: 5 before 6
+        used.clear();
+        fail(2, 3); // 6, 7 and 5
+        CHECKR(land(true, conf) == 3 && tally.fallback == 1 && !tally.extra && !tally.node); // the far one failed least
+        wake.record = nullptr;
+        CHECKR(land(true, conf) == land(false, conf));
+        wake.record = &closed;
+
+        // 0 and 1: the same spots with the same dice as PickEven and then PickSpot.
+        F::SpotRecord some;
+        for (int i = 0; i < 3; ++i)
+            some.Note(1, End::Lost, 0, 1);
+        for (F::SpotRecord const* const rec : {static_cast<F::SpotRecord const*>(nullptr), static_cast<F::SpotRecord const*>(&some),
+            static_cast<F::SpotRecord const*>(&closed)})
+            for (bool const extra : {true, false})
+                for (uint32_t start = 1; start < 200; ++start)
+                {
+                    used = start % 3 ? std::set<uint32_t>{} : std::set<uint32_t>{1, 2};
+                    uint32_t dice = start;
+                    wake.record = rec;
+                    wake.roll = [&dice](uint32_t n) { return (dice = dice * 1103515245u + 12345u) / 65536u % n; };
+                    S::Counts a, b;
+                    F::Spot const* was = extra ? S::PickEven(list, at, conf, wake, a) : nullptr;
+                    if (!was)
+                        was = F::PickSpot(list, at, anyPlace, wake.roll(1000001), {}, rec);
+                    uint32_t const after = dice;
+                    dice = start;
+                    CHECKR(S::Pick(list, at, extra ? conf : off, wake, false, b) == was && dice == after);
+                    CHECKR(S::CountsText(a, 0, 0, 0) == S::CountsText(b, 0, 0, 0));
+                }
+    }
+
     // An empty town (LivingEmptyTown): the wake finds what the planner answered, also when spots are closed.
     {
         namespace E = TortoiseBots::EmptyTown;

@@ -40,6 +40,14 @@ class NearEliteReachWiringTest(unittest.TestCase):
         self.assertIn("LanderOf(bot->GetLevel(), horde, nearConf)", body("bool BotManager::LandFarParkedAround("))
         self.assertGreaterEqual(CODE.count("LanderOf(donor.level, donor.horde, nearConf)"), 2)
 
+    def test_a_closed_spot_comes_last_with_2(self):
+        wake = body("bool BotManager::WakeFarParkedNear(")
+        self.assertIn("ArrivalSpots::Pick(list, d.flashNodes, nearConf.spots,", wake)
+        self.assertIn("nearConf.closedLast, d.spots);", wake)
+        self.assertNotIn("PickEven(", CODE)
+        self.assertIn('"AiPlayerbot.LivingNearSpotRecord", "0", 0, 2)', CODE)
+        self.assertIn("s_nearStay.closedLast = spotRecord == 2;", CODE)
+
     def test_what_is_listed(self):
         reads = body("HostileSpawn ReadHostile(")
         self.assertIn("mob.elite && !(info.flags_extra & CREATURE_FLAG_EXTRA_NO_AGGRO)", reads)

@@ -560,7 +560,7 @@ int main()
         "donors=0 noPaper=0 refused=0 orphans=0 dropped=0 bounce=1 bounceMoved=0 scanned=6 passParks=1 awake=near:2,always:1,enRoute:0,dead:0,combat:0,"
         "group:0,bg:0,owned:0,lease:0,hold:0,busy:0,preparing:0,forced:0,order:0,routine:1,stale:0,other:1 "
         "always=guild:0,friend:0,order:1 woken=7 "
-        "wokenHeld=director:1,go:2,enRoute:3 stay=4 nearRefused=seen:5,taxi:1,stacked:2,cap:3 sightMaxMs=2.5 eliteRefused=0");
+        "wokenHeld=director:1,go:2,enRoute:3 stay=4 nearRefused=seen:5,taxi:1,stacked:2,cap:3 sightMaxMs=2.5 eliteRefused=0 closedTaken=0 closedEarly=0");
     // Nothing is cut off, however big the numbers.
     F::Counts big;
     big.parks = big.wakes = big.noSpot = big.noGoal = big.donors = big.noPaper = big.refused = big.orphans = big.dropped =

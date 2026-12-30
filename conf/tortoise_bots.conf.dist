@@ -493,7 +493,9 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # of landing or did not get to the player is left out for 60 minutes and then tried again; one more failure closes it again.
 # A spot with a middle walk of more than 120 s is used only when no other fits. When every spot is closed, the one with the
 # fewest failures is used (not in a town that LivingEmptyTown serves). In memory only. Read again about every 10 s; back to 0 forgets it all.
-# Log: "near spot closed" and "near spot open again".
+# With 1 and LivingSpotExtra 1 "every spot" means those within LivingSpotPickYd of the player: a closed one there goes before an
+# open one farther out. 2: as 1, but every open spot goes first, near or far.
+# Log: "near spot closed" and "near spot open again", "closedTaken=" and "closedEarly=" on "flash lit=".
 # AiPlayerbot.LivingNearSpotRecord = 0
 # How long a bot sent to a player may be on its way, in seconds (default 0 = 20 minutes, else 1-3600; try 300). With a limit,
 # a bot that did not get there may be parked (LivingFarLod) once no player is within LivingHiddenYd, not 600 yd. Read again

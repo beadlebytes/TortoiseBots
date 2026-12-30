@@ -1681,6 +1681,7 @@ struct NearStayConf
     uint32_t eliteLevels = 0; // how much higher an elite counts for it
     bool eliteReach = false;  // ... and one that can reach the landing spot is enough
     bool spotRecord = false;
+    bool closedLast = false; // ... and a closed spot only when no open one is left, near or far (value 2)
     uint32_t tripMs = 0; // 0: kDirectorTripMs, and a bot that did not get there parks like any other
     float sightYd = 0.0f; // 0: no landing nearer than LivingHiddenYd
     TortoiseBots::Director::NearBand nearBand;   // how many bots near a player
@@ -1842,14 +1843,16 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
             MarkGuardedNodes(guardYd);
 
         static int s_spotRecordAsked = -1, s_tripSecAsked = -1; // T4: world-thread
-        int const spotRecord = number("LivingNearSpotRecord", "AiPlayerbot.LivingNearSpotRecord", "0", 0, 1);
+        int const spotRecord = number("LivingNearSpotRecord", "AiPlayerbot.LivingNearSpotRecord", "0", 0, 2);
         int const tripSec = number("LivingNearTripSec", "AiPlayerbot.LivingNearTripSec", "0", 0, 3600);
-        s_nearStay.spotRecord = spotRecord == 1;
+        s_nearStay.spotRecord = spotRecord != 0;
+        s_nearStay.closedLast = spotRecord == 2;
         s_nearStay.tripMs = static_cast<uint32_t>(tripSec) * 1000;
         if (spotRecord != s_spotRecordAsked)
             TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearSpotRecord: %d (a landing spot where %u of the last %u "
-                "bots died or did not get to the player is %s)", spotRecord, TortoiseBots::FarPark::SpotRecord::kCloseAt,
-                TortoiseBots::FarPark::SpotRecord::kLandings, spotRecord ? "left out for an hour" : "used like any other");
+                "bots died or did not get to the player is %s%s)", spotRecord, TortoiseBots::FarPark::SpotRecord::kCloseAt,
+                TortoiseBots::FarPark::SpotRecord::kLandings, spotRecord ? "left out for an hour" : "used like any other",
+                spotRecord == 2 ? ", and then used only when no other is left, near or far" : "");
         if (tripSec != s_tripSecAsked)
             TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearTripSec: %d (seconds a bot sent to a player may be on "
                 "its way, and one that did not get there may park out of sight; 0: 20 min, and it parks like any other)", tripSec);
@@ -7177,14 +7180,9 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     FarPark::Lander const who = LanderOf(level, horde, nearConf);
     auto const pickFrom = [&](std::vector<FarPark::Spot> const& list)
     {
-        FarPark::Spot const* found = nullptr;
-        if (nearConf.spots.on)
-            found = ArrivalSpots::PickEven(list, d.flashNodes, nearConf.spots,
-                {p.x, p.y, placeOk, [map, nowMs](uint32_t node) { return SpotTaken(map, node, nowMs); },
-                    [](uint32_t n) { return urand(0, n - 1); }, who, record, sight ? &*sight : nullptr}, d.spots);
-        if (!found)
-            found = FarPark::PickSpot(list, d.flashNodes, placeOk, urand(0, 1000000), who, record, sight ? &*sight : nullptr);
-        return found;
+        return ArrivalSpots::Pick(list, d.flashNodes, nearConf.spots,
+            {p.x, p.y, placeOk, [map, nowMs](uint32_t node) { return SpotTaken(map, node, nowMs); },
+                [](uint32_t n) { return urand(0, n - 1); }, who, record, sight ? &*sight : nullptr}, nearConf.closedLast, d.spots);
     };
     EmptyTown::Via via = EmptyTown::Via::Normal;
     FarPark::Spot const* spot = nullptr;
@@ -7228,6 +7226,11 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     if (!LandFarParked(guidLow, spot->node, "near", playerGuid, nowMs, &p.z,
         FarPark::SightText(sight ? &*sight : nullptr, spot, d.flashNodes, sightUs), pick))
         return false;
+    if (record && record->StateOf(spot->node) == FarPark::SpotRecord::State::Closed)
+    {
+        ++d.flash.closedTaken;
+        d.flash.closedEarly += FarPark::OpenLeft(spots, d.flashNodes, placeOk, who, *record, hiddenYd);
+    }
     if (anchor >= 0)
     {
         TestAnchor::Tally& tally = d.anchorTally[anchor];

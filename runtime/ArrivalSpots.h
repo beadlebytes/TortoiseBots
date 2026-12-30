@@ -241,6 +241,8 @@ inline std::vector<uint32_t> LinkNodes(std::vector<FarPark::Node> const& nodes, 
     return links;
 }
 
+constexpr uint32_t kRollMax = 1000001; // the dice of FarPark::PickSpot: 0 to a million
+
 // What the even pick refused and how it ended, for the minute line.
 struct Counts
 {
@@ -262,6 +264,7 @@ struct Ask
     FarPark::Lander who;
     FarPark::SpotRecord const* record = nullptr;
     FarPark::SightCheck* sight = nullptr;               // null: every spot is LivingHiddenYd off
+    FarPark::Take take = FarPark::Take::All;            // which spots, by their record
 };
 
 // AiPlayerbot.LivingSpotExtra: every spot within LivingSpotPickYd of the player has the same chance. Open spots go before
@@ -280,6 +283,8 @@ inline FarPark::Spot const* PickEven(std::vector<FarPark::Spot> const& spots, st
             !ask.placeOk(n) || FarPark::TooDangerous(n, ask.who))
             continue;
         State const state = ask.record ? ask.record->StateOf(s.node) : State::Open;
+        if (!FarPark::MayTake(ask.take, state))
+            continue;
         fit.push_back({&s, state, state == State::Closed ? ask.record->Failures(s.node) : 0});
     }
     for (size_t i = fit.size(); i > 1; --i)
@@ -300,6 +305,38 @@ inline FarPark::Spot const* PickEven(std::vector<FarPark::Spot> const& spots, st
             return ++(kind == Kind::None ? counts.node : counts.extra), &s;
     }
     return ++counts.fallback, nullptr;
+}
+
+// The spot of one wake from one list: PickEven, and FarPark::PickSpot when that finds none (or with LivingSpotExtra off).
+// closedLast (LivingNearSpotRecord 2): a closed spot near the player does not go before an open one farther out. Every open
+// and slow spot is tried first, then the closed one with the fewest failures, near or far, an extra point or not.
+inline FarPark::Spot const* Pick(std::vector<FarPark::Spot> const& spots, std::vector<FarPark::Node> const& nodes,
+    Conf const& conf, Ask ask, bool closedLast, Counts& counts)
+{
+    using FarPark::Take;
+    auto const even = [&]() { return conf.on ? PickEven(spots, nodes, conf, ask, counts) : nullptr; };
+    auto const nearest = [&]()
+    { return FarPark::PickSpot(spots, nodes, ask.placeOk, ask.roll(kRollMax), ask.who, ask.record, ask.sight, ask.take); };
+    if (!closedLast || !ask.record)
+    {
+        FarPark::Spot const* const spot = even();
+        return spot ? spot : nearest();
+    }
+    ask.take = Take::NotClosed;
+    if (FarPark::Spot const* const spot = even())
+        return spot;
+    if (FarPark::Spot const* const spot = nearest())
+        return spot;
+    ask.take = Take::OnlyClosed;
+    Counts const before = counts; // the wake is in fallback already
+    FarPark::Spot const* const evenSpot = even();
+    FarPark::Spot const* const farther = nearest();
+    if (evenSpot && (!farther || ask.record->Failures(evenSpot->node) <= ask.record->Failures(farther->node)))
+        return --counts.fallback, evenSpot;
+    counts.extra = before.extra;
+    counts.node = before.node;
+    counts.fallback = before.fallback;
+    return farther;
 }
 
 // "points=<n> places=<n> ..." for the minute line.
