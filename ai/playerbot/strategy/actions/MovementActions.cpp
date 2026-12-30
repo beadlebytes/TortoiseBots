@@ -479,6 +479,7 @@ bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float dis
 // nothing is remembered and the caller goes by a path of its own (`pointPath` is then changed up to that point); a point
 // kept over magma still writes its line. Without it a point in shallow water also stays on the ground, not under it.
 // AiPlayerbot.PathFloorLookUpYd below 2 takes no floor from higher above the point than that (PathFloorLookPolicy.h).
+// AiPlayerbot.PathFloorMaxUpYd: a floor found farther above the point than this is not taken, the point stays where it is.
 static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<G3D::Vector3>& pointPath, bool refuse,
     LandWalkFloor::Points& done)
 {
@@ -491,6 +492,7 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
     float const lookUp = PathFloorLook::UpYd().load(std::memory_order_relaxed);
     bool const ownLook = lookUp < PathFloorLook::kCoreUpYd && !bot->GetTransport();
     bool const swims = ownLook && !bot->HasAuraType(SPELL_AURA_WATER_WALK);
+    float const maxUp = PathFloorLook::MaxUpYd().load(std::memory_order_relaxed);
     PathFloorLook::PathCount lookCount(PathFloorLook::Counters());
 
     for (auto& p : pointPath)
@@ -524,6 +526,20 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
         }
         else
             bot->UpdateAllowedPositionZ(p.x, p.y, p.z);
+        // Under a wall in a hill the answer is the hill's surface. A point in magma or slime is still lifted out: the
+        // rules below look only at lowered points.
+        if (PathFloorLook::FarUp(navmeshZ, p.z, maxUp))
+        {
+            float const farZ = p.z;
+            WorldPosition const at(bot->GetMapId(), p.x, p.y, navmeshZ);
+            bool const keep = maxUp > 0.0f && !(dispatchMagmaGuard && (at.isInMagma(dispatchTerrain) || at.isInSlime(dispatchTerrain)));
+            if (keep)
+                p.z = navmeshZ;
+            lookCount.NoteFarUp(farZ - navmeshZ, keep);
+            if (PathFloorLook::TakeFarUpLine())
+                TB_LOG_BASIC("TortoiseBots: path point far under its floor: %s map %u at %.1f %.1f %.1f, floor %.1f, kept down %u, %s walk",
+                    bot->GetName(), bot->GetMapId(), p.x, p.y, navmeshZ, farZ, uint32(keep), refuse ? "main" : "short");
+        }
         // ORIGINAL clamp, before either restore path below: the magma/slime
         // classification must see what the core produced, not what the
         // stair workaround already restored.

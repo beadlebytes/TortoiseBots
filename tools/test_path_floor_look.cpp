@@ -163,6 +163,39 @@ int main()
             }
     CHECK(places > 100000 && wrong == 0);
 
+    // PathFloorMaxUpYd. The wall of the dwarf barracks (map 0, 393.2 -2091.8): no building floor, the hill at 224.
+    auto const last = [](Place const& p, float z, float up, float maxUp)
+    {
+        float const got = p.At(z, up).z;
+        return maxUp > 0.0f && FarUp(z, got, maxUp) ? z : got;
+    };
+    Place const wall{{}, 224.0f};
+    for (float up : {1.0f, 2.0f})
+    {
+        CHECK(Near(last(wall, 122.5f, up, 0.0f), 224.0f)); // as before
+        CHECK(Near(last(wall, 122.5f, up, 4.0f), 122.5f));
+        CHECK(FarUp(122.5f, wall.At(122.5f, up).z, 0.0f)); // counted at 0
+        // The same hill with the building's floor under it: a cellar, a cave of building parts.
+        CHECK(Near(last(Place{{122.0f}, 224.0f}, 122.5f, up, 4.0f), 122.0f));
+    }
+    // Stairs, bridges and ramps: a floor up to 4 yd above the point is taken as before, on every place of the grid above.
+    int moved = 0, bridges = 0;
+    for (int i = -60; i <= 60; ++i)
+        for (int k = -60; k <= 40; ++k)
+            for (float up : {1.0f, 2.0f})
+            {
+                Place const p{{100.0f + i * 0.1f}, 100.0f + k * 0.1f - 0.01f};
+                ++bridges;
+                moved += last(p, 100.0f, up, 4.0f) != p.At(100.0f, up).z;
+            }
+    CHECK(bridges > 20000 && moved == 0);
+    CHECK(!FarUp(100.0f, 104.0f, 4.0f) && FarUp(100.0f, 104.1f, 4.0f) && !FarUp(100.0f, 104.1f, 8.0f));
+    CHECK(!FarUp(100.0f, kNone, 4.0f) && !FarUp(100.0f, 20.0f, 0.0f));
+    CHECK(ClampMaxUpYd(0.0f) == 0.0f && ClampMaxUpYd(-3.0f) == 0.0f && ClampMaxUpYd(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
+    CHECK(ClampMaxUpYd(0.1f) == kLeastMaxUpYd && ClampMaxUpYd(4.0f) == 4.0f && MaxUpYd().load() == 0.0f);
+    std::atomic<std::uint64_t> next{0};
+    CHECK(TakeFarUpLine(next, 5000) && !TakeFarUpLine(next, 5001) && !TakeFarUpLine(next, 64999) && TakeFarUpLine(next, 65000));
+
     Stats s;
     {
         PathCount c(s);
@@ -170,14 +203,16 @@ int main()
         c.Note(dock.At(7.69f, 1.0f));
         c.Note(room.At(10.5f, 1.0f));
         c.Note(wet);
+        c.NoteFarUp(5.0f, false);
+        c.NoteFarUp(101.5f, true);
     }
-    { PathCount c(s); c.points = 1; c.Note(deep.At(10.5f, 1.0f)); }
+    { PathCount c(s); c.points = 1; c.Note(deep.At(10.5f, 1.0f)); c.NoteFarUp(60.0f, true); }
     CHECK(s.ns.load() > 0);
     s.ns = 6000;
-    CHECK(TakeLine(s, 300, 1.0f) == "path floor lookups (300 s, PathFloorLookUpYd 1.00): points 4, searched again 3, other floor 2, "
-        "at most 3.70 yd; 1500 us per 1000 points");
-    CHECK(TakeLine(s, 301, 2.0f) == "path floor lookups (301 s, PathFloorLookUpYd 2.00): points 0, searched again 0, other floor 0, "
-        "at most 0.00 yd; 0 us per 1000 points");
+    CHECK(TakeLine(s, 300, 1.0f, 4.0f) == "path floor lookups (300 s, PathFloorLookUpYd 1.00): points 4, searched again 3, other floor 2, "
+        "at most 3.70 yd; 1500 us per 1000 points; far up (PathFloorMaxUpYd 4.00) 3, at most 101.50 yd, kept down 2");
+    CHECK(TakeLine(s, 301, 2.0f, 0.0f) == "path floor lookups (301 s, PathFloorLookUpYd 2.00): points 0, searched again 0, other floor 0, "
+        "at most 0.00 yd; 0 us per 1000 points; far up (PathFloorMaxUpYd 0.00) 0, at most 0.00 yd, kept down 0");
 
     std::printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

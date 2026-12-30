@@ -37,6 +37,20 @@ class PathFloorLookWiring(unittest.TestCase):
         self.assertIn("kMaxWaypointDrop = 4.0f;", MOVES)
         self.assertIn("kDownYd = 4.0f;", read("ai/playerbot/policy/travel/PathFloorLookPolicy.h"))
 
+    def test_a_floor_too_far_up_is_not_taken(self):
+        rule = FLOOR.index("if (PathFloorLook::FarUp(navmeshZ, p.z, maxUp))")
+        self.assertGreater(rule, FLOOR.index("bot->UpdateAllowedPositionZ(p.x, p.y, p.z);"))  # after both ways
+        self.assertLess(rule, FLOOR.index("float const clampedZ = p.z;"))  # before the rules for lowered points
+        self.assertIn("bool const keep = maxUp > 0.0f && !(dispatchMagmaGuard && ", FLOOR)
+        self.assertIn("if (keep)\n                p.z = navmeshZ;\n", FLOOR)
+        host = read("host/BotHostAdapter.cpp")
+        self.assertIn('ReadLiveConfFloat("PathFloorMaxUpYd", "AiPlayerbot.PathFloorMaxUpYd", 0.0f)', host)
+        self.assertIn("PF::MaxUpYd().load(", host)
+        self.assertIn("\n# AiPlayerbot.PathFloorMaxUpYd = 0\n", read("ai/playerbot/aiplayerbot.conf.dist.in"))
+        self.assertIn("### `AiPlayerbot.PathFloorMaxUpYd`", read("docs/server/settings/world-population.md"))
+        self.assertIn("far up (PathFloorMaxUpYd", read("docs/server/settings/logging.md"))
+        self.assertIn("AiPlayerbot.PathFloorMaxUpYd", read("CHANGELOG.md"))
+
     def test_setting_is_live_and_written_down(self):
         host = read("host/BotHostAdapter.cpp")
         keys = host[host.index("static void ReloadTurnCapKeys()"):]

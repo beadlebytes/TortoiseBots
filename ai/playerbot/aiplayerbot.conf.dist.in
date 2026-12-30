@@ -366,6 +366,13 @@ AiPlayerbot.StuckTravelTeleport = 1
 # Line every five minutes: "path floor lookups ...".
 # AiPlayerbot.PathFloorLookUpYd = 2
 
+# How far above a path point its floor may lie, in yards. Under a wall set into a hill the server finds no building floor and
+# answers the hill's surface, up to 100 yards higher, and the bot climbed into the air. Try 4: a floor higher than that is not
+# taken, the point keeps the walking map's height. Values over 0 and below 2.5 count as 2.5. 0 = no limit, as before.
+# Holds for the main walk, and for short walks with LandWalkFloor 1. Live on `.reload config`.
+# Counted at 0 too (over 4 yards), at the end of the "path floor lookups ..." line.
+# AiPlayerbot.PathFloorMaxUpYd = 0
+
 # A bot's path is searched without steep ground first. When that gets only part of the way, a second search may take steep
 # ground. 1 = when the second fails, the bot keeps the part, and a route is planned on from its end (a few more searches).
 # 0 = as before: the core's straight line to the goal, which is no path, could take the part's place, and the route ended

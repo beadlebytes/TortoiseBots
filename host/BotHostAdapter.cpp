@@ -292,6 +292,10 @@ static void ReloadTurnCapKeys()
     if (floorLookUp != ai::PathFloorLook::UpYd().exchange(floorLookUp))
         TB_LOG_BASIC("TortoiseBots: the search for a path point's floor starts this far above it (AiPlayerbot.PathFloorLookUpYd): %.2f yd%s",
             floorLookUp, floorLookUp < ai::PathFloorLook::kCoreUpYd ? "" : " (the core's own)");
+    float const floorMaxUp = ai::PathFloorLook::ClampMaxUpYd(ReadLiveConfFloat("PathFloorMaxUpYd", "AiPlayerbot.PathFloorMaxUpYd", 0.0f));
+    if (floorMaxUp != ai::PathFloorLook::MaxUpYd().exchange(floorMaxUp))
+        TB_LOG_BASIC("TortoiseBots: a path point takes no floor farther above it than this (AiPlayerbot.PathFloorMaxUpYd): %.2f yd%s",
+            floorMaxUp, floorMaxUp > 0.0f ? "" : " (no limit)");
     uint32 const keepPart = ReadLiveConfUint("KeepPartOverNoPath", "AiPlayerbot.KeepPartOverNoPath") ? 1 : 0;
     if (keepPart != ai::KeepPart::On().exchange(keepPart))
         TB_LOG_BASIC("TortoiseBots: a failed second path search does not replace the part found (AiPlayerbot.KeepPartOverNoPath): %u", keepPart);
@@ -671,7 +675,8 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 std::string const floorLine = LF::TakeLine(LF::Counters(), sinceMs / 1000, LF::On().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", floorLine.c_str());
                 namespace PF = ai::PathFloorLook;
-                std::string const lookLine = PF::TakeLine(PF::Counters(), sinceMs / 1000, PF::UpYd().load(std::memory_order_relaxed));
+                std::string const lookLine = PF::TakeLine(PF::Counters(), sinceMs / 1000, PF::UpYd().load(std::memory_order_relaxed),
+                    PF::MaxUpYd().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", lookLine.c_str());
                 namespace KP = ai::KeepPart;
                 std::string const partLine = KP::TakeLine(KP::Counters(), sinceMs / 1000, KP::On().load(std::memory_order_relaxed));

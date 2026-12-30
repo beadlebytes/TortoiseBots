@@ -643,11 +643,14 @@ Flights lost for other reasons, for example a new trip before the bot reached th
 
 The floor is the module's own lookup, the one that sets the paths; on a dock or bridge over water it is the planks. A stop is looked at in the bot's next turn; one that ends and begins again before that is missed.
 
-`TortoiseBots: path floor lookups (<s> s, PathFloorLookUpYd <yd>): points <n>, searched again <n>, other floor <n>, at most <yd> yd; <us> us per 1000 points` is written every five minutes, also when all are 0.
+`TortoiseBots: path floor lookups (<s> s, PathFloorLookUpYd <yd>): points <n>, searched again <n>, other floor <n>, at most <yd> yd; <us> us per 1000 points; far up (PathFloorMaxUpYd <yd>) <n>, at most <yd> yd, kept down <n>` is written every five minutes, also when all are 0.
 - `points`: path points put on the floor, of the main walk and, with `LandWalkFloor` 1, of the short ones.
 - `searched again`: points where the core took a floor above the lower start. Always 0 at 2, like the next two.
 - `other floor`: points that got another height than the core's. `at most`: the biggest difference. The number is no verdict: it counts a point taken off the planks of an upper floor (right) and also one that sinks because the walking map lies more than about 1.5 yards under the real floor (wrong).
+- `far up`: points whose floor was found more than `PathFloorMaxUpYd` above them, at 0 more than 4 yards. `at most`: the farthest. `kept down`: points that kept the walking map's height instead; 0 at 0. With a limit set it is smaller than `far up` only where a point in a dungeon lay in magma or slime. A short walk that would sink into magma goes by its old path, but its points are counted.
 - `us per 1000 points`: time of the whole step with its stairs and magma rules; compare the two settings in the same place. 0 = no points. The first line after a live change of the setting holds points of both; leave it out.
+
+`TortoiseBots: path point far under its floor: <name> map <id> at <x> <y> <z>, floor <z>, kept down <0|1>, <main|short> walk` names the place of such a `far up` point, one line a minute at most for all bots together, so not every place shows.
 
 The check of a stop (`walks on the floor`, `stop on land`) still asks the core from 2 yards up: under a low upper floor its `over` is below 0, and a bot that stands on such planks is not counted as high. A bot that sank under its real floor gives the same: an `over` clearly below 0 in `stop on land` says only that there is a floor over the bot, so look at that place.
 

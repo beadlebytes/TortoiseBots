@@ -6,7 +6,10 @@
 // From 2 on the core's answer stands as it is. Below 2 the core is still asked first; only where it took a floor above the
 // lower start is there one more search, by the core's own rule: a building surface under the open ground wins over it.
 // GridMap knows no holes in the ground (cave and mine mouths), so ground over the point is no floor while a surface lies under it.
-// Shared by all bots: the setting and the counters are atomics. Tested in tools/test_path_floor_look.cpp.
+// AiPlayerbot.PathFloorMaxUpYd: the floor found may lie at most this far above the point. Under a wall set into a hill there
+// is no building floor, and the core answers the hill's surface, up to 100 yd higher: the bot climbed into the air. Over
+// the limit the point keeps the walking map's height, the counterpart of the stairs rule for a floor too far down.
+// Shared by all bots: the settings and the counters are atomics. Tested in tools/test_path_floor_look.cpp.
 
 #include <algorithm>
 #include <atomic>
@@ -27,6 +30,10 @@ namespace PathFloorLook
     constexpr float kNoHeight = -100000.0f; // at or below: no height (core INVALID_HEIGHT)
     constexpr float kOtherYd = 0.01f;    // answers this near each other are the same
 
+    constexpr float kFarUpYd = 4.0f;     // counted as far up while PathFloorMaxUpYd is 0
+    constexpr float kLeastMaxUpYd = 2.5f; // on slopes and stairs the walking map lies up to about 2.3 yd off
+    constexpr std::uint64_t kFarUpLineMs = 60000; // one line with a place in this time, for all bots together
+
     // Unset, not a number, 0 or less: the core's own height.
     inline float ClampUpYd(float yd)
     {
@@ -39,6 +46,38 @@ namespace PathFloorLook
     {
         static std::atomic<float> yd{kCoreUpYd}; // T4: locked (atomic)
         return yd;
+    }
+
+    // Unset, not a number, 0 or less: 0, no limit.
+    inline float ClampMaxUpYd(float yd)
+    {
+        return yd > 0.0f ? std::max(yd, kLeastMaxUpYd) : 0.0f;
+    }
+
+    inline std::atomic<float>& MaxUpYd()
+    {
+        static std::atomic<float> yd{0.0f}; // T4: locked (atomic)
+        return yd;
+    }
+
+    // Does the floor lie too far above the point to be its floor? With no limit set it is only counted.
+    inline bool FarUp(float z, float floorZ, float maxUp)
+    {
+        return floorZ - z > (maxUp > 0.0f ? maxUp : kFarUpYd);
+    }
+
+    // True for the first caller, then for one caller each kFarUpLineMs. nowMs is a steady clock.
+    inline bool TakeFarUpLine(std::atomic<std::uint64_t>& nextMs, std::uint64_t nowMs)
+    {
+        std::uint64_t next = nextMs.load(std::memory_order_relaxed);
+        return nowMs >= next && nextMs.compare_exchange_strong(next, nowMs + kFarUpLineMs, std::memory_order_relaxed);
+    }
+
+    inline bool TakeFarUpLine()
+    {
+        static std::atomic<std::uint64_t> nextMs{0}; // T4: locked (atomic)
+        return TakeFarUpLine(nextMs, static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch()).count()));
     }
 
     struct Answer
@@ -108,6 +147,7 @@ namespace PathFloorLook
     struct Stats
     {
         std::atomic<std::uint32_t> points{0}, again{0}, other{0}, mostCm{0};
+        std::atomic<std::uint32_t> farUp{0}, farUpKept{0}, farUpMostCm{0};
         std::atomic<std::uint64_t> ns{0};
     };
 
@@ -117,13 +157,20 @@ namespace PathFloorLook
         return stats;
     }
 
+    inline void Raise(std::atomic<std::uint32_t>& mostCm, float yd)
+    {
+        std::uint32_t const cm = static_cast<std::uint32_t>(yd * 100.0f + 0.5f);
+        std::uint32_t most = mostCm.load(std::memory_order_relaxed);
+        while (cm > most && !mostCm.compare_exchange_weak(most, cm, std::memory_order_relaxed)) {}
+    }
+
     // One path's counts; written once, when the path is done. The time covers all of PutPathOnFloor.
     struct PathCount
     {
         Stats& stats;
         std::chrono::steady_clock::time_point const start = std::chrono::steady_clock::now();
-        std::uint32_t points = 0, again = 0, other = 0;
-        float mostYd = 0.0f;
+        std::uint32_t points = 0, again = 0, other = 0, farUp = 0, farUpKept = 0;
+        float mostYd = 0.0f, farUpMostYd = 0.0f;
 
         explicit PathCount(Stats& s) : stats(s) {}
         PathCount(PathCount const&) = delete;
@@ -137,6 +184,13 @@ namespace PathFloorLook
                 mostYd = std::max(mostYd, a.byYd);
         }
 
+        void NoteFarUp(float byYd, bool kept)
+        {
+            ++farUp;
+            farUpKept += kept;
+            farUpMostYd = std::max(farUpMostYd, byYd);
+        }
+
         ~PathCount()
         {
             auto const relaxed = std::memory_order_relaxed;
@@ -145,26 +199,32 @@ namespace PathFloorLook
                 std::chrono::steady_clock::now() - start).count()), relaxed);
             if (again)
                 stats.again.fetch_add(again, relaxed);
+            if (farUp)
+            {
+                stats.farUp.fetch_add(farUp, relaxed);
+                stats.farUpKept.fetch_add(farUpKept, relaxed);
+                Raise(stats.farUpMostCm, farUpMostYd);
+            }
             if (!other)
                 return;
             stats.other.fetch_add(other, relaxed);
-            std::uint32_t const cm = static_cast<std::uint32_t>(mostYd * 100.0f + 0.5f);
-            std::uint32_t most = stats.mostCm.load(relaxed);
-            while (cm > most && !stats.mostCm.compare_exchange_weak(most, cm, relaxed)) {}
+            Raise(stats.mostCm, mostYd);
         }
     };
 
     // The five-minute line; takes (clears) every counter.
-    inline std::string TakeLine(Stats& s, std::uint32_t seconds, float up)
+    inline std::string TakeLine(Stats& s, std::uint32_t seconds, float up, float maxUp)
     {
         auto const relaxed = std::memory_order_relaxed;
         std::uint32_t const points = s.points.exchange(0, relaxed), again = s.again.exchange(0, relaxed);
         std::uint32_t const other = s.other.exchange(0, relaxed), mostCm = s.mostCm.exchange(0, relaxed);
+        std::uint32_t const farUp = s.farUp.exchange(0, relaxed), farUpKept = s.farUpKept.exchange(0, relaxed);
+        std::uint32_t const farUpMostCm = s.farUpMostCm.exchange(0, relaxed);
         std::uint64_t const ns = s.ns.exchange(0, relaxed);
-        char buf[224];
+        char buf[384];
         std::snprintf(buf, sizeof(buf), "path floor lookups (%u s, PathFloorLookUpYd %.2f): points %u, searched again %u, "
-            "other floor %u, at most %.2f yd; %.0f us per 1000 points", seconds, up, points, again, other, mostCm / 100.0,
-            points ? static_cast<double>(ns) / points : 0.0);
+            "other floor %u, at most %.2f yd; %.0f us per 1000 points; far up (PathFloorMaxUpYd %.2f) %u, at most %.2f yd, kept down %u", seconds, up, points, again, other, mostCm / 100.0,
+            points ? static_cast<double>(ns) / points : 0.0, maxUp, farUp, farUpMostCm / 100.0, farUpKept);
         return buf;
     }
 }
