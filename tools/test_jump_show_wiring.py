@@ -55,12 +55,13 @@ class JumpShowWiringTest(unittest.TestCase):
         self.assertEqual(sorted(order, key=JUMP.index), order)
 
     def test_a_landing_far_above_the_plan_is_only_counted(self):
-        # After the landing is chosen, against the plan as it came in, at the block's own depth.
+        # After the landing is chosen, against the start and the plan as it came in, at the block's own depth.
         block = """            JumpArcPolicy::Count(JumpArcPolicy::Counters().planKept);
 
-        // Only counted, against the spot as it was planned, before the core's floor was asked there.
-        if (JumpArcPolicy::FarUp(landing.getZ(), dest.getZ()) &&
-            JumpArcPolicy::NoteFarUp(JumpArcPolicy::Counters(), landing.getZ() - dest.getZ(), """
+        // Only counted; dest is the spot as it was planned, before the core's floor was asked there.
+        float const overYd = JumpArcPolicy::OverYd(landing.getZ(), dest.getZ(), arc.from.z);
+        if (overYd > JumpArcPolicy::kFarUpYd &&
+            JumpArcPolicy::NoteFarUp(JumpArcPolicy::Counters(), overYd, """
         self.assertEqual(JUMP.count(block), 1)
         rest = JUMP[JUMP.index(block) + len(block):]
         rest = rest[:rest.index("\n    }\n")]

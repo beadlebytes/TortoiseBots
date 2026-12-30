@@ -114,7 +114,10 @@ int main()
     a.mounted = true;
     Landed(s, a, a.airMs + 200, a.land);
     Count(s.blocked);
-    CHECK(FarUp(224.0f, 122.5f) && FarUp(104.1f, 100.0f) && !FarUp(103.9f, 100.0f) && !FarUp(20.0f, 100.0f));
+    CHECK(OverYd(224.0f, 122.5f, 122.0f) > 101.4f && OverYd(224.0f, 122.0f, 122.5f) > 101.4f);
+    CHECK(OverYd(100.0f, 60.0f, 100.0f) == 0.0f); // at an edge: planned to the ground below, lands on the ledge
+    CHECK(OverYd(60.0f, 60.0f, 100.0f) < 0.0f);
+    CHECK(kFarUpYd == 4.0f);
     CHECK(NoteFarUp(s, 5.0f, 70000));        // the first gets the line,
     CHECK(!NoteFarUp(s, 101.5f, 129999));    // then none for a minute
     CHECK(NoteFarUp(s, 60.0f, 130000));

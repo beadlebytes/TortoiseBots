@@ -31,7 +31,7 @@ namespace ai::JumpArcPolicy
     constexpr std::uint32_t kMaxAirMs = 2000;
     constexpr float kPlanSlackYd = 1.0f;  // the plan measures in steps of a tenth of the jump
     constexpr float kPlanDropYd = 2.0f;   // lower than the planned landing: into a gap, or a floor the lookup missed
-    constexpr float kFarUpYd = 4.0f;      // higher over the planned spot than this: the core answered a hilltop, not a floor
+    constexpr float kFarUpYd = 4.0f;      // higher over both the start and the planned spot than this: the core answered a hilltop, not a floor
     constexpr std::uint64_t kFarUpLineMs = 60000; // one line with a place in this time, for all bots together
     constexpr float kCarryMaxYd = 9.0f;   // 0.6 s late on a fast mount
     constexpr float kCarryStepYd = 1.0f;
@@ -91,11 +91,12 @@ namespace ai::JumpArcPolicy
         return reachYd > planYd + kPlanSlackYd || landZ < planZ - kPlanDropYd;
     }
 
-    // Does the jump end far above the spot it was planned to? Only counted: under a wall set into a hill the core finds no
-    // building floor and answers the hill's surface.
-    inline bool FarUp(float landZ, float planZ)
+    // How far above both its start and its planned spot the jump ends. Over kFarUpYd it is counted: no jump rises so far, but
+    // under a wall set into a hill the core finds no building floor and answers the hill's surface. The start counts because
+    // the plan reaches farther than the client's arc: at an edge it lands below, and the arc rightly on the ledge.
+    inline float OverYd(float landZ, float planZ, float fromZ)
     {
-        return landZ - planZ > kFarUpYd;
+        return landZ - std::max(planZ, fromZ);
     }
 
     // Where a landing at elapsedMs goes: along the line of flight as far as the client is, or as far as the way is free.
@@ -135,7 +136,7 @@ namespace ai::JumpArcPolicy
         std::atomic<std::uint32_t> blocked{0};     // jumps not started
         std::atomic<std::uint32_t> planKept{0};    // running jumps landed the old way: to a chosen spot, or a player's order
         std::atomic<std::uint32_t> replaced{0};    // another jump took over, or the floor guard moved the landing
-        std::atomic<std::uint32_t> farUp{0};       // jumps started to a landing far above the planned spot
+        std::atomic<std::uint32_t> farUp{0};       // jumps started to a landing far above start and planned spot
         std::atomic<std::uint32_t> farUpMostCm{0};
         std::atomic<std::uint64_t> farUpNextMs{0}; // when the next line with a place may be written
     };
