@@ -331,7 +331,9 @@ inline FarPark::Spot const* Pick(std::vector<FarPark::Spot> const& spots, std::v
     Counts const before = counts; // the wake is in fallback already
     FarPark::Spot const* const evenSpot = even();
     FarPark::Spot const* const farther = nearest();
-    if (evenSpot && (!farther || ask.record->Failures(evenSpot->node) <= ask.record->Failures(farther->node)))
+    // PickSpot does not ask whether somebody has just landed there or stands there.
+    if (evenSpot && (!farther || ask.taken(farther->node) ||
+        ask.record->Failures(evenSpot->node) <= ask.record->Failures(farther->node)))
         return --counts.fallback, evenSpot;
     counts.extra = before.extra;
     counts.node = before.node;

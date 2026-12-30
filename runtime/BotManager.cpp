@@ -763,6 +763,7 @@ struct HostileSpawn
     TortoiseBots::FarPark::CampMob mob;
     bool alliance = false, horde = false; // hostile to them
     float detectYd = 0, wanderYd = 0;     // LivingNearEliteReach, an elite only; detectYd 0: never attacks first
+    bool worldBoss = false;
 };
 struct DirectorState
 {
@@ -938,17 +939,20 @@ void BuildAirHubs(std::vector<TortoiseBots::AirArrive::Hub>& hubs)
     TB_LOG_BASIC("TortoiseBots: air routes horde %s", A::HubsText(hubs, true).c_str());
 }
 
-// The hostile elites of LivingNearEliteReach: a mob that never attacks first, or attacks no player, has no reach.
+// The hostile elites of LivingNearEliteReach: a mob that never attacks first, or is not in the world, has no reach.
 HostileSpawn ReadHostile(ai::GuidPosition const& spawn, CreatureData const& data, CreatureInfo const& info,
     TortoiseBots::FarPark::CampMob const& mob, bool alliance, bool horde)
 {
-    constexpr uint32 kNeverFirst = UNIT_FLAG_SPAWNING | UNIT_FLAG_IMMUNE_TO_PLAYER | UNIT_FLAG_IMMUNE_TO_NPC |
-        UNIT_FLAG_NOT_SELECTABLE; // Creature::CanInitiateAttack, and players cannot be its target
+    // Creature::CanInitiateAttack and CanHaveTarget. One immune to players attacks them all the same.
+    constexpr uint32 kNeverFirst = UNIT_FLAG_SPAWNING | UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_NOT_SELECTABLE;
+    constexpr uint32 kNoAttack = CREATURE_FLAG_EXTRA_NO_AGGRO | CREATURE_FLAG_EXTRA_NO_TARGET;
     HostileSpawn hostile{spawn, mob, alliance, horde};
-    if (mob.elite && !(info.flags_extra & CREATURE_FLAG_EXTRA_NO_AGGRO) && !(info.unit_flags & kNeverFirst))
+    if (mob.elite && !(info.flags_extra & kNoAttack) && !(info.unit_flags & kNeverFirst) &&
+        !(data.spawn_flags & SPAWN_FLAG_DISABLED))
     {
         hostile.detectYd = info.detection_range;
         hostile.wanderYd = data.movement_type == RANDOM_MOTION_TYPE ? data.wander_distance : 0.0f;
+        hostile.worldBoss = info.rank == CREATURE_ELITE_WORLDBOSS;
     }
     return hostile;
 }
@@ -958,7 +962,8 @@ bool ListElite(TortoiseBots::FarPark::Node& node, HostileSpawn const& mob, float
 {
     if (mob.detectYd <= 0.0f || mob.spawn.getMapId() != node.map)
         return false;
-    TortoiseBots::FarPark::EliteBy by{mob.mob.level, 0.0f, mob.detectYd, mob.alliance, mob.horde};
+    TortoiseBots::FarPark::EliteBy by{mob.mob.level, 0.0f, mob.detectYd, mob.alliance, mob.horde,
+        mob.worldBoss ? static_cast<int>(sWorld.getConfig(CONFIG_UINT32_WORLD_BOSS_LEVEL_DIFF)) : -1};
     if (!TortoiseBots::FarPark::EliteMayReach(node, mob.spawn.getX(), mob.spawn.getY(), mob.spawn.getZ(), mob.wanderYd,
         aggroRate, by) || ai::GuidPosition(mob.spawn).GetGameEventId())
         return false;
@@ -983,7 +988,8 @@ uint32_t FillElites(std::vector<TortoiseBots::FarPark::Node>& nodes, float aggro
         if (mob.detectYd <= 0.0f)
             continue;
         float const x = mob.spawn.getX(), y = mob.spawn.getY();
-        float const yd = TortoiseBots::FarPark::AggroYd(mob.detectYd, mob.mob.level, 0, aggroRate) + std::max(0.0f, mob.wanderYd);
+        // The widest reach of any level; ListElite asks exactly.
+        float const yd = (mob.detectYd + TortoiseBots::FarPark::kMaxAggroLevels) * aggroRate + std::max(0.0f, mob.wanderYd);
         for (int32_t cx = cellOf(x - yd); cx <= cellOf(x + yd); ++cx)
             for (int32_t cy = cellOf(y - yd); cy <= cellOf(y + yd); ++cy)
                 if (auto const cell = cells.find({mob.spawn.getMapId(), cx, cy}); cell != cells.end())
@@ -1761,7 +1767,8 @@ void ReadTownCrowdSettings(NearStayConf& conf)
 // AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
 // every stay. A stay keeps the size and length it began with. With them the three of the second city test, each default 0:
 // LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels (with
-// LivingNearEliteLevels and LivingNearEliteReach, both default 0); LivingNearGuardYd (default 0: off), which holds for walking bots too;
+// LivingNearEliteLevels and LivingNearEliteReach, both default 0); LivingNearGuardYd (default 0: off), which holds
+// for walking bots too;
 // of the third: LivingNearSpotRecord and LivingNearTripSec; and of the fourth: LivingNearStayStranded (kept like KeepBusy)
 // and LivingNearSightYd. LivingNearStayNeutralTown (0) holds at once, for running stays too.
 // And the crowd in a capital: LivingNearCityMin (default 0: off), LivingNearCityMax and
@@ -7180,6 +7187,11 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     uint64_t const sightStartUs = TortoiseBots::HostPerf::NowUs();
     auto const placeOk = [&](FarPark::Node const& n) { return FlashSpotZoneOk(n.zone, n.x, n.y, level, horde, p); };
     FarPark::Lander const who = LanderOf(level, horde, nearConf);
+    // LivingNearEliteReach: only an elite shuts this town to the bot, and a wake of its side has just found no other way in.
+    // This one was planned before that. Not a second search, and not in noSpot.
+    bool const eliteShut = !town.empty && FarPark::OnlyEliteShuts(spots, d.flashNodes, placeOk, who, hiddenYd);
+    if (eliteShut && d.elitePauses.Paused(playerGuid, horde, p.map, p.x, p.y, nowMs, nearConf.empty.retryMs))
+        return false;
     auto const pickFrom = [&](std::vector<FarPark::Spot> const& list)
     {
         return ArrivalSpots::Pick(list, d.flashNodes, nearConf.spots,
@@ -7200,7 +7212,8 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     uint64_t const sightUs = sight ? TortoiseBots::HostPerf::NowUs() - sightStartUs : 0;
     if (sight)
         d.flash.Sight(sight->Refused(), sightUs);
-    d.flash.eliteRefused += FarPark::EliteRefused(!town.empty ? spots : town.wide, d.flashNodes, placeOk, who);
+    d.flash.eliteRefused += FarPark::EliteRefused(!town.empty ? spots : town.nearer.empty() ? town.wide : town.nearer,
+        d.flashNodes, placeOk, who);
     int const anchor = TestAnchor::OfWake("near", playerGuid);
     if (!spot)
     {
@@ -7209,9 +7222,7 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
             ++d.anchorTally[anchor].viaNone;
         if (tryNearer || EmptyTown::TryWideExtra(town, d.flashNodes, placeOk, who, paused))
             d.emptyPauses.Fail(playerGuid, horde, p.map, p.x, p.y, nowMs);
-        // The planner counted on an extra point or a gryphon, and there was none. Not renewed while it lasts, as above.
-        if (!town.empty && !d.elitePauses.Paused(playerGuid, horde, p.map, p.x, p.y, nowMs, nearConf.empty.retryMs) &&
-            FarPark::OnlyEliteShuts(spots, d.flashNodes, placeOk, who, hiddenYd))
+        if (eliteShut) // the planner counted on an extra point or a gryphon, and there was none
             d.elitePauses.Fail(playerGuid, horde, p.map, p.x, p.y, nowMs);
         return false;
     }

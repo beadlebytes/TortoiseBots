@@ -759,7 +759,7 @@ With `AiPlayerbot.LivingNearGuardYd` above 0, or where `AiPlayerbot.LivingNearNe
 | Reason | The bot |
 |---|---|
 | `level`, `home` | has not the zone's level; is in the other side's home zone there |
-| `danger` | would land where the mobs are too strong for it (`LivingNearDangerLevels`); without that check it had a spot. A town that `LivingEmptyTown` serves counts this as `spot` |
+| `danger` | would land where the mobs are too strong for it (`LivingNearDangerLevels`), or one elite is (`LivingNearEliteReach`); without that check it had a spot. A town that `LivingEmptyTown` serves counts this as `spot` |
 | `closed` | the zone takes no bots, or is not known |
 | `guards` | `guards` in the table above; parked: guards leave its side no goal, or no normal landing spot and no other way in was found |
 | `spot` | parked: there was no landing spot for it, for another reason |
@@ -784,7 +784,7 @@ Once a minute, after the director's lines:
 | `parks`, `wakes` | parked and woken this minute (at most 2 and `LivingFarWakesPerTick`, default 1, a tick) |
 | `wakeMs`, `wakeMaxMs` | world-thread time of the minute's wakes, and of the slowest one |
 | `heldMaxSec` | how long the longest-parked bot has been on paper |
-| `noSpot`, `noGoal` | wakes given up: no hidden spot fits the bot; no travel node within `LivingNearRadiusYd` of the player |
+| `noSpot`, `noGoal` | wakes given up: no hidden spot fits the bot (not counted: a wake planned before the pause that `LivingNearEliteReach` makes after such a miss, and dropped in it); no travel node within `LivingNearRadiusYd` of the player |
 | `donors` | parked bots offered in the last pass that looked for some |
 | `noPaper`, `refused` | parks given up: no paper spot fits the bot; the lease or the teleport was refused |
 | `orphans` | bots found in the world with a parked lease and no mark (should stay 0) |

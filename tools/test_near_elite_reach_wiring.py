@@ -56,11 +56,21 @@ class NearEliteReachWiringTest(unittest.TestCase):
         self.assertLess(plan.index("ArrivalPlaceFor("), plan.index("d.elitePauses.Paused("))
         wake = body("bool BotManager::WakeFarParkedNear(")
         miss = wake[wake.index("if (!spot)"):wake.index("return false;", wake.index("if (!spot)"))]
-        self.assertRegex(miss, r"!d\.elitePauses\.Paused\([^;]*OnlyEliteShuts\([^;]*\)\)\s+d\.elitePauses\.Fail\(")
+        self.assertRegex(miss, r"if \(eliteShut\)[^\n]*\n\s+d\.elitePauses\.Fail\(")
+        # One planned before the pause is dropped, so the pause does not renew itself; the gryphon was asked before.
+        drop = wake.index("if (eliteShut && d.elitePauses.Paused(")
+        self.assertLess(wake.index("WakeFarParkedByAir("), drop)
+        self.assertLess(drop, wake.index("ArrivalSpots::Pick("))
+
+    def test_the_wake_line_says_whether_an_elite_reaches_the_spot(self):
+        self.assertRegex(body("bool BotManager::WakeFarParkedNear("),
+                         r'" elite=" \+\s+\(FarPark::EliteReaches\(d\.flashNodes\[spot->node\], who\) \? "1" : "0"\)')
 
     def test_what_is_listed(self):
         reads = body("HostileSpawn ReadHostile(")
-        self.assertIn("mob.elite && !(info.flags_extra & CREATURE_FLAG_EXTRA_NO_AGGRO)", reads)
+        self.assertIn("mob.elite && !(info.flags_extra & kNoAttack) && !(info.unit_flags & kNeverFirst)", reads)
+        self.assertIn("SPAWN_FLAG_DISABLED", reads)
+        self.assertNotIn("UNIT_FLAG_IMMUNE_TO_PLAYER", reads)  # such a mob does attack players
         self.assertIn("data.movement_type == RANDOM_MOTION_TYPE ? data.wander_distance : 0.0f", reads)
         self.assertIn("GetGameEventId()", body("bool ListElite("))
         fill = body("void FillMobLevels(")

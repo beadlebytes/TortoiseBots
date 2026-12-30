@@ -251,6 +251,13 @@ int main()
         CHECKR(land(true, conf) == 3 && tally.fallback == 1 && !tally.node && !tally.extra);
         CHECKR(land(true, off) == 3 && land(false, off) == 3);
         CHECKR(F::OpenLeft(list, at, anyPlace, {}, closed, 300) && !F::OpenLeft(list, at, anyPlace, {}, closed, 601));
+        {
+            std::vector<F::Spot> const two{list[0], list[1]}; // the better one has just been landed at: the other
+            used = {1};
+            F::Spot const* const s = S::Pick(two, at, conf, wake, true, tally);
+            CHECKR(s && s->node == 2);
+            used.clear();
+        }
         fail(3, 5);
         CHECKR(!F::OpenLeft(list, at, anyPlace, {}, closed, 300));
         CHECKR(land(true, conf) == 1 && tally.node == 1 && !tally.fallback && !tally.extra); // all closed: the fewest failures

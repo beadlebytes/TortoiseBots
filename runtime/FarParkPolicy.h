@@ -144,6 +144,7 @@ struct EliteBy
     float gapYd = 0;    // from the spot to the nearest place it wanders to; 0: it comes there
     float detectYd = 0; // its creature_template.detection_range
     bool alliance = false, horde = false; // hostile to them
+    int bossLevels = -1; // a world boss: this many levels above whoever it looks at (WorldBossLevelDiff). -1: it is none
 };
 
 struct Node
@@ -227,13 +228,24 @@ inline float AggroYd(float detectYd, uint32_t mobLevel, uint32_t botLevel, float
     return std::max(detectYd - static_cast<float>(levels), std::min(detectYd, 5.0f)) * rate;
 }
 
+// From the nearest place the elite wanders to. A world boss is always a few levels above the bot.
+inline float ReachYd(EliteBy const& e, uint32_t botLevel, float rate)
+{
+    return AggroYd(e.detectYd, e.bossLevels < 0 ? e.level : botLevel + static_cast<uint32_t>(e.bossLevels), botLevel, rate);
+}
+
+inline bool Reaches(EliteBy const& e, uint32_t botLevel, float rate)
+{
+    float const yd = ReachYd(e, botLevel, rate);
+    return yd > 0.0f && e.gapYd <= yd; // 0 (Rate.Creature.Aggro 0): it never attacks first, not even at its feet
+}
+
 // A mob with a spawn point at x, y, z that wanders up to wanderYd from it: is there a level it attacks at the node?
 // by.gapYd is set here.
 inline bool EliteMayReach(Node const& node, float x, float y, float z, float wanderYd, float rate, EliteBy& by)
 {
     by.gapYd = std::max(0.0f, Director::Dist2D(node.x, node.y, x, y) - std::max(0.0f, wanderYd));
-    return std::fabs(node.z - z) <= kEliteHeightYd &&
-        by.gapYd <= AggroYd(by.detectYd, by.level, 0, rate); // level 0: the widest reach there is
+    return std::fabs(node.z - z) <= kEliteHeightYd && Reaches(by, 0, rate); // level 0: the widest reach there is
 }
 
 // Which bot lands, and the settings it is judged by. The default lands anywhere.
@@ -253,7 +265,7 @@ inline bool EliteReaches(Node const& node, Lander const& who)
     return std::any_of(node.elites.begin(), node.elites.end(), [&who](EliteBy const& e)
     {
         return (who.horde ? e.horde : e.alliance) && Dangerous(e.level + who.eliteLevels, who.level, who.dangerLevels) &&
-            e.gapYd <= AggroYd(e.detectYd, e.level, who.level, who.aggroRate);
+            Reaches(e, who.level, who.aggroRate);
     });
 }
 
@@ -1133,8 +1145,9 @@ struct Woken { uint32_t now = 0, director = 0, go = 0, enRoute = 0; };
 // "flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n>
 // donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> bounceMoved=<n> scanned=<n> passParks=<n>
 // awake=near:<n>,...,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n>
-// stay=<n> nearRefused=seen:<n>,taxi:<n>,stacked:<n>,cap:<n> sightMaxMs=<n>"   stay: bots on a near stay now
-// (LivingNearStay); the last two: LivingNearSightYd, all 0 without it
+// stay=<n> nearRefused=seen:<n>,taxi:<n>,stacked:<n>,cap:<n> sightMaxMs=<n> eliteRefused=<n> closedTaken=<n>
+// closedEarly=<n>"   stay: bots on a near stay now (LivingNearStay); nearRefused and sightMaxMs: LivingNearSightYd, all 0
+// without it; the last three: LivingNearEliteReach and LivingNearSpotRecord
 inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Counts const& c, Pass const& pass,
     Woken const& woken, uint32_t stay)
 {
