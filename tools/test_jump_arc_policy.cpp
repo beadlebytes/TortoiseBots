@@ -114,7 +114,7 @@ int main()
     a.mounted = true;
     Landed(s, a, a.airMs + 200, a.land);
     Count(s.blocked);
-    CHECK(OverYd(224.0f, 122.5f, 122.0f) > 101.4f && OverYd(224.0f, 122.0f, 122.5f) > 101.4f);
+    CHECK(OverYd(224.0f, 122.5f, 122.0f) < 101.6f && OverYd(224.0f, 122.5f, 122.0f) > 101.4f && OverYd(224.0f, 122.0f, 122.5f) > 101.4f);
     CHECK(OverYd(100.0f, 60.0f, 100.0f) == 0.0f); // at an edge: planned to the ground below, lands on the ledge
     CHECK(OverYd(60.0f, 60.0f, 100.0f) < 0.0f);
     CHECK(kFarUpYd == 4.0f);
