@@ -301,6 +301,18 @@ static void TestLeftAlone()
     CHECK(clocks.LongestPlan() > 850.0f);
     // The same wait beside a lift the plan doesn't take: 20 s.
     CHECK(Run([](uint32_t) { return At(0, 900, true, 900, 0); }, 100).s == 20);
+    // In the air or on a ship the plan stands still: no stop there, but a full count after it.
+    auto const flight = [](uint32_t s) { Sight a = At(32.0f * std::min(s, 200u), 9000, true, 4000, s < 200 ? 32.0f : 0.0f); a.carried = s < 200; return a; };
+    Stop const landed = Run(flight, 1000);
+    CHECK(landed.rule == Rule::Still && landed.s >= 219 && landed.s <= 221);
+    // A leg that walks on sees the last leg's plan first: the real one costs no restart, a later one does.
+    Settings none = kSet;
+    none.restarts = 0;
+    auto const second = [](uint32_t s) { return At(10.0f * s, 1000, true, s < 3 ? 1000.0f : 2600.0f - 10.0f * s, 10); };
+    CHECK(Run(second, 200, &clocks, none).rule == Rule::None);
+    CHECK(clocks.Restarts() == 0 && clocks.LongestPlan() > 2500.0f);
+    auto const late = [](uint32_t s) { return At(10.0f * s, 1000, true, s < 15 ? 1000.0f : 2600.0f - 10.0f * s, 10); };
+    CHECK(Run(late, 200, nullptr, none).rule == Rule::NoNearer);
     // Swims without a plan, straight on.
     CHECK(Run([](uint32_t s) { return At(5.0f * s, 900 - 5.0f * s, false, 0, 5); }, 170).rule == Rule::None);
     // A second not served doesn't count.

@@ -213,10 +213,11 @@ namespace
     }
 
     // The walking time the hold on the bot has to cover. The new rules may lengthen a walk later (a longer plan,
-    // a wait at a lift), so they hold it for their most and ten minutes of lifts from the start.
+    // a wait at a lift), so they hold it for their most and the longest wait at two lifts after each hop.
     uint32 HoldMs(uint32 allowedMs)
     {
-        return Stops().plan ? std::max(allowedMs, Stops().mostMs) + 10 * 60 * 1000 : allowedMs;
+        constexpr uint32 kLiftRoundMs = 31000; // the slowest of MesaLiftPolicy.h
+        return Stops().plan ? std::max(allowedMs, Stops().mostMs) + (kMaxHops + 1) * 2 * (kLiftRoundMs + Stops().liftExtraMs) : allowedMs;
     }
 
     // Swimming keeps the bot's own rate (ApplySpeed), so time in the water is charged at the
@@ -1267,6 +1268,8 @@ namespace
         sight.y = bot->GetPositionY();
         sight.straight = straight;
         sight.step = step;
+        // A route's flight has no length, so the plan stands still in the air.
+        sight.carried = bot->IsTaxiFlying() || !bot->m_movementInfo.GetTransportGuid().IsEmpty();
         if (AiObjectContext* const context = ai->GetAiObjectContext())
         {
             std::vector<ai::PathNodePoint> const& plan = context->GetValue<LastMovement&>("last movement")->Get().lastPath.getPath();

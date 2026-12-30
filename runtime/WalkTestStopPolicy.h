@@ -213,17 +213,22 @@ struct Sight
     float step = 0;              // moved since the last look
     void const* lift = nullptr;  // the lift the plan waits for or the bot stands on
     uint32_t liftRoundMs = 0;    // that lift's round trip
+    bool carried = false;        // in the air on a taxi or aboard anything else that moves by itself
 };
 
-// The new rules. Every wait bounds itself: a lift by its round trip, a longer plan by the number of restarts.
+// The new rules. Every wait is bounded: a lift by its round trip, a longer plan by the number of restarts, a ride on
+// anything else by the time allowed.
 class PlanClocks
 {
 public:
+    static constexpr uint32_t kFirstPlanMs = 10000;
+
     // At the start of a walk; Hopped after a hop. The restarts and the longest plan belong to the walk, so a hop keeps them.
     void Start(float x, float y, uint32_t now)
     {
         *this = PlanClocks();
         Hopped(x, y, now);
+        m_startMs = now;
     }
 
     void Hopped(float x, float y, uint32_t now)
@@ -240,6 +245,7 @@ public:
         m_markMs += ms;
         m_bestMs += ms;
         m_lookMs += ms;
+        m_startMs += ms;
     }
 
     Rule Look(Sight const& s, Settings const& set)
@@ -256,14 +262,21 @@ public:
             if (held >= s.liftRoundMs + set.liftExtraMs)
                 return Rule::Lift;
         }
+        else if (s.carried)
+        {
+            m_markMs += since;
+            m_bestMs += since;
+        }
 
         bool nearer = false;
         if (s.hasPlan)
         {
             bool const longer = m_hasBest && s.planLeft > m_bestLeft + kProgressYards &&
                 s.planLeft > m_lastLeft + s.step + kProgressYards;
-            bool const restart = longer && m_restarts < set.restarts;
-            if (restart)
+            // A leg that walks on from the last one begins with the plan of that one: the first seconds cost nothing.
+            bool const first = s.now - m_startMs < kFirstPlanMs;
+            bool const restart = longer && (first || m_restarts < set.restarts);
+            if (restart && !first)
                 ++m_restarts;
             if (!m_hasBest || restart)
                 m_longest = std::max(m_longest, s.planLeft);
@@ -313,7 +326,7 @@ private:
     }
 
     float m_markX = 0, m_markY = 0;
-    uint32_t m_markMs = 0, m_bestMs = 0, m_lookMs = 0;
+    uint32_t m_markMs = 0, m_bestMs = 0, m_lookMs = 0, m_startMs = 0;
     bool m_hasBest = false, m_hasStraight = false;
     float m_bestLeft = 0, m_lastLeft = 0, m_bestStraight = 0, m_longest = 0;
     uint32_t m_restarts = 0, m_liftMs = 0;
@@ -350,7 +363,8 @@ inline char const* NewWord(char const* result, uint32_t hops)
     return result[0] != 'a' ? "failed" : hops ? "hops" : "arrived";
 }
 
-// The end of a result line, " new=arrived oldstuck=still@84"; "oldstuck=-" without a mark.
+// The end of a result line, " new=arrived oldstuck=still@84"; "oldstuck=-" without a mark. The new rules may hop first
+// (at 1x the old ones wait 90 s for progress): "oldstuck=-" beside new=hops or new=failed says nothing about the old rules.
 inline std::string LineEnd(char const* result, uint32_t hops, OldMark const& mark)
 {
     std::string end = std::string(" new=") + NewWord(result, hops) + " oldstuck=" + RuleName(mark.rule);
