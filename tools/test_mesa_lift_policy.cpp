@@ -235,6 +235,9 @@ int main()
         CHECK(toMoonhorn(-4800.0f, -1950.0f, -40.0f, ai::kThousandNeedlesZone, false) == MesaLiftDir::None);
         CHECK(toMoonhorn(-4800.0f, -1950.0f, -40.0f, ai::kThousandNeedlesZone, true) == MesaLiftDir::Up);
         CHECK(toMoonhorn(-4904.7f, -1970.1f, 86.9f, ai::kThousandNeedlesZone, true) == MesaLiftDir::None);
+        // The foot of the lift lies in the same circle, 130 yd lower: that is down.
+        CHECK(ai::MesaLiftFor(1, -4400.0f, -1900.0f, 92.0f, ai::kBarrensZone, 1, -4667.1f, -1821.4f, -43.9f,
+            ai::kThousandNeedlesZone, true).dir == MesaLiftDir::Down);
         // From the Barrens to Darkcloud Pinnacle: down, then on foot.
         CHECK(ai::MesaLiftFor(1, -4400.0f, -1900.0f, 92.0f, ai::kBarrensZone, 1, -4904.7f, -1970.1f, 86.9f,
             ai::kThousandNeedlesZone, true).dir == MesaLiftDir::Down);
