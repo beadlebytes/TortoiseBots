@@ -375,13 +375,13 @@ namespace ai
         bool leads;         // a bot may set out shortly before the car parks (LiftCrossLeadMs)
         float x, y, z;
         float shaftYd;      // just under the nearest floor: closer to the car nobody stands on the navmesh
-        float atDoorYd;     // this close to the point counts as at the door; all of it is floor
+        float atDoorYd;     // this close to the point counts as at the door
         float sideYd;       // half the width of the way between the door and the car
         char const* name;
     };
 
     // Undercity: the nearest navmesh is 8.16 (east), 8.29 (west) and 8.33 yd (north) from the car's
-    // centre (mtconn, 2026-12-21). The other lifts: 4.3 to 4.7 yd; the door is 6.5 yd out, the floor runs
+    // centre (mtconn, 2026-12-21). The other lifts: 4.3 to 4.7 yd at the top, 3.4 to 4.5 yd below; the door is 6.5 yd out, the floor runs
     // flat along that line from 5 to 10 yd, and no rail stands on it (navmesh and building models of the
     // live and the repaired map, 2026-12-30). Entries 11898 and 11899 serve Freewind Post and the Great
     // Lift alike, so a door belongs to a car, not to an entry.
@@ -393,25 +393,25 @@ namespace ai
         { &kUndercityNorthCar[0], 0, "Undercity north", true, LiftDoorSet::Undercity, true, true, 1596.0f, 278.0f, 55.4f, 8.1f, 4.0f, 3.0f, "Undercity north lift top" },
         { &kUndercityEastCar[0], 0, "Undercity east", true, LiftDoorSet::Undercity, true, true, 1595.0f, 202.0f, 55.4f, 8.1f, 4.0f, 3.0f, "Undercity east lift top" },
         { &kUndercityWestCar[0], 0, "Undercity west", true, LiftDoorSet::Undercity, true, true, 1558.0f, 241.0f, 55.4f, 8.1f, 4.0f, 3.0f, "Undercity west lift top" },
-        { &kFreewindCars[0], 1, "Freewind Post", true, LiftDoorSet::Mesa, true, false, -5403.7f, -2499.9f, 89.3f, 4.2f, 2.0f, 1.5f, "Freewind Post lift top, south car" },
-        { &kFreewindCars[1], 1, "Freewind Post", true, LiftDoorSet::Mesa, true, false, -5386.1f, -2484.0f, 89.3f, 4.2f, 2.0f, 1.5f, "Freewind Post lift top, north car" },
-        { &kGreatLiftCars[0], 1, "Great Lift", true, LiftDoorSet::Mesa, true, false, -4659.0f, -1828.8f, 85.5f, 4.2f, 2.0f, 1.5f, "Great Lift top, west car" },
-        { &kGreatLiftCars[1], 1, "Great Lift", true, LiftDoorSet::Mesa, true, false, -4664.7f, -1851.8f, 85.7f, 4.2f, 2.0f, 1.5f, "Great Lift top, east car" },
-        { &kTbWestCars[0], 1, "Thunder Bluff west", true, LiftDoorSet::Mesa, true, false, -1284.3f, 183.5f, 130.2f, 4.2f, 2.0f, 1.5f, "Thunder Bluff west lift top, north car" },
-        { &kTbWestCars[1], 1, "Thunder Bluff west", true, LiftDoorSet::Mesa, true, false, -1307.8f, 178.8f, 130.4f, 4.2f, 2.0f, 1.5f, "Thunder Bluff west lift top, south car" },
-        { &kTbEastCars[0], 1, "Thunder Bluff east", true, LiftDoorSet::Mesa, true, false, -1043.5f, -47.3f, 141.0f, 4.2f, 2.0f, 1.5f, "Thunder Bluff east lift top, south car" },
-        { &kTbEastCars[1], 1, "Thunder Bluff east", true, LiftDoorSet::Mesa, true, false, -1033.9f, -25.5f, 141.1f, 4.2f, 2.0f, 1.5f, "Thunder Bluff east lift top, north car" },
-        { &kFreewindCars[0], 1, "Freewind Post", false, LiftDoorSet::Mesa, false, false, -5400.9f, -2510.9f, -40.3f, 4.2f, 2.0f, 1.5f, "Freewind Post lift bottom, south car" },
-        { &kFreewindCars[1], 1, "Freewind Post", false, LiftDoorSet::Mesa, false, false, -5376.1f, -2488.3f, -40.2f, 4.2f, 2.0f, 1.5f, "Freewind Post lift bottom, north car" },
-        { &kGreatLiftCars[0], 1, "Great Lift", false, LiftDoorSet::Mesa, false, false, -4667.1f, -1821.4f, -43.9f, 4.2f, 2.0f, 1.5f, "Great Lift bottom, west car" },
-        { &kGreatLiftCars[1], 1, "Great Lift", false, LiftDoorSet::Mesa, false, false, -4676.1f, -1853.3f, -43.9f, 4.2f, 2.0f, 1.5f, "Great Lift bottom, east car" },
-        { &kTbWestCars[0], 1, "Thunder Bluff west", false, LiftDoorSet::Mesa, true, false, -1281.6f, 194.3f, 68.8f, 4.2f, 2.0f, 1.5f, "Thunder Bluff west lift bottom, north car" },
-        { &kTbWestCars[1], 1, "Thunder Bluff west", false, LiftDoorSet::Mesa, true, false, -1313.7f, 181.6f, 68.9f, 4.2f, 2.0f, 1.5f, "Thunder Bluff west lift bottom, south car" },
-        { &kTbEastCars[0], 1, "Thunder Bluff east", false, LiftDoorSet::Mesa, true, false, -1036.1f, -55.6f, 69.8f, 4.2f, 2.0f, 1.5f, "Thunder Bluff east lift bottom, south car" },
-        { &kTbEastCars[1], 1, "Thunder Bluff east", false, LiftDoorSet::Mesa, true, false, -1022.7f, -24.6f, 69.4f, 4.2f, 2.0f, 1.5f, "Thunder Bluff east lift bottom, north car" },
+        { &kFreewindCars[0], 1, "Freewind Post", true, LiftDoorSet::Mesa, true, false, -5403.7f, -2499.9f, 89.3f, 4.2f, 1.5f, 1.5f, "Freewind Post lift top, south car" },
+        { &kFreewindCars[1], 1, "Freewind Post", true, LiftDoorSet::Mesa, true, false, -5386.1f, -2484.0f, 89.3f, 4.2f, 1.5f, 1.5f, "Freewind Post lift top, north car" },
+        { &kGreatLiftCars[0], 1, "Great Lift", true, LiftDoorSet::Mesa, true, false, -4659.0f, -1828.8f, 85.5f, 4.2f, 1.5f, 1.5f, "Great Lift top, west car" },
+        { &kGreatLiftCars[1], 1, "Great Lift", true, LiftDoorSet::Mesa, true, false, -4664.7f, -1851.8f, 85.7f, 4.2f, 1.5f, 1.5f, "Great Lift top, east car" },
+        { &kTbWestCars[0], 1, "Thunder Bluff west", true, LiftDoorSet::Mesa, true, false, -1284.3f, 183.5f, 130.2f, 4.2f, 1.5f, 1.5f, "Thunder Bluff west lift top, north car" },
+        { &kTbWestCars[1], 1, "Thunder Bluff west", true, LiftDoorSet::Mesa, true, false, -1307.8f, 178.8f, 130.4f, 4.2f, 1.5f, 1.5f, "Thunder Bluff west lift top, south car" },
+        { &kTbEastCars[0], 1, "Thunder Bluff east", true, LiftDoorSet::Mesa, true, false, -1043.5f, -47.3f, 141.0f, 4.2f, 1.5f, 1.5f, "Thunder Bluff east lift top, south car" },
+        { &kTbEastCars[1], 1, "Thunder Bluff east", true, LiftDoorSet::Mesa, true, false, -1033.9f, -25.5f, 141.1f, 4.2f, 1.5f, 1.5f, "Thunder Bluff east lift top, north car" },
+        { &kFreewindCars[0], 1, "Freewind Post", false, LiftDoorSet::Mesa, false, false, -5400.9f, -2510.9f, -40.3f, 3.3f, 1.5f, 1.5f, "Freewind Post lift bottom, south car" },
+        { &kFreewindCars[1], 1, "Freewind Post", false, LiftDoorSet::Mesa, false, false, -5376.1f, -2488.3f, -40.2f, 3.3f, 1.5f, 1.5f, "Freewind Post lift bottom, north car" },
+        { &kGreatLiftCars[0], 1, "Great Lift", false, LiftDoorSet::Mesa, false, false, -4667.1f, -1821.4f, -43.9f, 3.3f, 1.5f, 1.5f, "Great Lift bottom, west car" },
+        { &kGreatLiftCars[1], 1, "Great Lift", false, LiftDoorSet::Mesa, false, false, -4676.1f, -1853.3f, -43.9f, 3.3f, 1.5f, 1.5f, "Great Lift bottom, east car" },
+        { &kTbWestCars[0], 1, "Thunder Bluff west", false, LiftDoorSet::Mesa, true, false, -1281.6f, 194.3f, 68.8f, 3.3f, 1.5f, 1.5f, "Thunder Bluff west lift bottom, north car" },
+        { &kTbWestCars[1], 1, "Thunder Bluff west", false, LiftDoorSet::Mesa, true, false, -1313.7f, 181.6f, 68.9f, 3.3f, 1.5f, 1.5f, "Thunder Bluff west lift bottom, south car" },
+        { &kTbEastCars[0], 1, "Thunder Bluff east", false, LiftDoorSet::Mesa, true, false, -1036.1f, -55.6f, 69.8f, 3.3f, 1.5f, 1.5f, "Thunder Bluff east lift bottom, south car" },
+        { &kTbEastCars[1], 1, "Thunder Bluff east", false, LiftDoorSet::Mesa, true, false, -1022.7f, -24.6f, 69.4f, 3.3f, 1.5f, 1.5f, "Thunder Bluff east lift bottom, north car" },
     };
 
-    // The door point of a car's shaft at a level; null where the station floor lies under the car.
+    // The door point of a car's shaft at a level; null at the bottom in Undercity.
     inline LiftDoor const* LiftDoorFor(LiftCar const& car, bool top)
     {
         for (LiftDoor const& door : kLiftDoors)
@@ -431,12 +431,16 @@ namespace ai
     inline constexpr float kLiftOnCarYd = 1.5f;
     inline constexpr float kLiftLevelYd = 6.0f;
 
+    // Bots go to the car over the floor 4 to 6 yd under it where a door is only for stepping off: one that
+    // stands there is not over the shaft.
+    inline constexpr float kLiftStepOffLevelYd = 2.0f;
+
     // Over the shaft at the door's level.
     inline bool OverLiftShaft(LiftDoor const& door, float x, float y, float z)
     {
         LiftCar const& car = *door.car;
-        return std::fabs(z - LiftLevelZ(car, door.top)) <= kLiftLevelYd &&
-            std::hypot(x - car.x, y - car.y) <= door.shaftYd;
+        return std::hypot(x - car.x, y - car.y) <= door.shaftYd &&
+            std::fabs(z - LiftLevelZ(car, door.top)) <= (door.boards ? kLiftLevelYd : kLiftStepOffLevelYd);
     }
 
     inline LiftDoorPlace LiftDoorPlaceOf(LiftDoor const& door, float x, float y, float z)

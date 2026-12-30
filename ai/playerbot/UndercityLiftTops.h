@@ -35,7 +35,8 @@ namespace ai
     }
 
     // AiPlayerbot.MesaLiftTops: the same crossing at the lifts of Freewind Post, the Great Lift and
-    // Thunder Bluff. 0 = old: bots ride up only. Read once at the first use.
+    // Thunder Bluff, and the new borders (MesaLiftFor). 0 = old: Freewind Post and the Great Lift only up,
+    // Thunder Bluff not at all. Read once at the first use.
     inline bool MesaLiftTopsOn()
     {
         static bool const on = ReadLiftDoorSwitch("MesaLiftTops");

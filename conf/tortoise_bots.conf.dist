@@ -180,8 +180,8 @@ TortoiseBots.LogLevel = 2
 # Read once; restart to change. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.UndercityLiftTops = 0
 
-# Mesa lift tops: 1 lets bots ride the lifts of Freewind Post, the Great Lift and Thunder Bluff down
-# as well as up, and leave the stations at the top. As at Undercity they run straight between a fixed
+# Mesa lift tops: 1 lets bots ride the lifts of Freewind Post and the Great Lift down as well as
+# up, use Thunder Bluff's lifts at all, and leave the stations at the top. As at Undercity they run straight between a fixed
 # point at the door and the parked car. 0 = as before: the step onto the car is refused at the top
 # (event log: MesaLift, board-refused:, at 0 and 1).
 # At 1 also better borders: Elder Rise belongs to Thunder Bluff, and Darkcloud Pinnacle no longer counts as

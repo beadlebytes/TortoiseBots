@@ -228,7 +228,7 @@ int main()
             ai::LiftCar const& car = lift->cars[c];
             ai::LiftDoor const* const door = ai::LiftDoorFor(car, true);
             CHECK(door && door->boards && door->car == &car && std::strcmp(door->lift, lift->name) == 0);
-            bool const undercity = lift >= ai::kUndercityLifts && lift < ai::kUndercityLifts + 3;
+            bool const undercity = std::strncmp(lift->name, "Undercity", 9) == 0;
             CHECK(door && (door->set == ai::LiftDoorSet::Undercity) == undercity && door->leads == undercity);
             CHECK(door && door->mapId == (undercity ? 0u : 1u));
             ai::LiftDoor const* const bottom = ai::LiftDoorFor(car, false);
@@ -239,6 +239,18 @@ int main()
                 CHECK(std::count_if(std::begin(ai::kLiftDoors), std::end(ai::kLiftDoors),
                     [&](ai::LiftDoor const& d) { return d.car == &car && d.top == top; }) <= 1);
         }
+    // Which side of its car each door is on (degrees, 0 = +x, 90 = +y), as measured on the walking map.
+    {
+        int const bearings[] = { 269, 91, 1, 134, 124, 350, 340, 287, 275, 163, 154, 255, 10, 105, 215, 45, 215, 280, 35 };
+        CHECK(std::size(bearings) == std::size(ai::kLiftDoors));
+        for (size_t i = 0; i < std::size(bearings); ++i)
+        {
+            ai::LiftDoor const& door = ai::kLiftDoors[i];
+            float const rad = float(bearings[i]) * 3.14159265f / 180.0f;
+            float const gap = std::hypot(door.x - door.car->x, door.y - door.car->y);
+            CHECK(std::hypot(door.car->x + gap * std::cos(rad) - door.x, door.car->y + gap * std::sin(rad) - door.y) < 0.2f);
+        }
+    }
     // Freewind Post and the Great Lift share their entries, not their doors.
     CHECK(ai::kFreewindCars[0].entry == ai::kGreatLiftCars[0].entry);
     CHECK(ai::LiftDoorFor(ai::kFreewindCars[0], true) != ai::LiftDoorFor(ai::kGreatLiftCars[0], true));
@@ -266,6 +278,25 @@ int main()
         CHECK(ai::OverLiftShaft(door, car.x, car.y, levelZ));
         CHECK(!ai::OverLiftShaft(door, door.x, door.y, door.z));
         CHECK(!ai::OverLiftShaft(door, car.x, car.y, otherZ));
+        // Off to the side of the way a bot stands on ordinary floor; on it, it is on its way.
+        float const ux = (car.x - door.x) / gap, uy = (car.y - door.y) / gap;
+        auto const placeOff = [&](float out, float side)
+        { return ai::LiftDoorPlaceOf(door, door.x + ux * out - uy * side, door.y + uy * out + ux * side, door.z); };
+        float const half = undercity ? 3.0f : 1.5f, reach = undercity ? 4.0f : 1.5f;
+        float const between = (reach + gap - door.shaftYd) / 2.0f + 0.3f;
+        for (float const hand : { -1.0f, 1.0f })
+        {
+            CHECK(placeOff(between, hand * (half - 0.1f)) == ai::LiftDoorPlace::InGap);
+            CHECK(placeOff(0.0f, hand * (reach - 0.1f)) == ai::LiftDoorPlace::AtDoor);
+            CHECK(placeOff(0.0f, hand * (reach + 0.1f)) != ai::LiftDoorPlace::AtDoor);
+            CHECK(placeOff(between, hand * 5.0f) != ai::LiftDoorPlace::InGap);
+        }
+        // How far from the car nobody can stand: the nearest floor is at 8.16, 4.3 and 3.4 yd.
+        float const shaft = undercity ? 8.1f : door.top ? 4.2f : 3.3f;
+        CHECK(ai::OverLiftShaft(door, car.x + shaft - 0.05f, car.y, levelZ));
+        CHECK(!ai::OverLiftShaft(door, car.x + shaft + 0.05f, car.y, levelZ));
+        // Under the car, where bots go to it over the floor 4 yd down or lower, nobody is sent to the door.
+        CHECK(ai::OverLiftShaft(door, car.x, car.y, levelZ - 4.0f) == door.boards);
         // The other cars of the same lift are out of the way.
         for (ai::LiftDoor const& other : ai::kLiftDoors)
             CHECK(&other == &door || other.mapId != door.mapId || !ai::OverLiftShaft(other, door.x, door.y, door.z));

@@ -954,8 +954,7 @@ bool MoveToTravelTargetAction::RegainLiftDoor(ai::LiftCar const* boarding)
     WorldPosition const botPos(bot);
     for (ai::LiftDoor const& door : ai::kLiftDoors)
     {
-        // Where bots board over the floor under the car, a bot under it waits for the car.
-        if (!door.boards || door.car == boarding || door.mapId != bot->GetMapId() ||
+        if (door.car == boarding || door.mapId != bot->GetMapId() ||
             !ai::OverLiftShaft(door, botPos.getX(), botPos.getY(), botPos.getZ()))
             continue;
         if (!ai::LiftDoorInUse(*door.car, door.top) || !MayRideLift(ai, bot))
@@ -1011,9 +1010,10 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
     ai::LiftCar const& car = pick.lift->cars[carIndex];
     // A level with no floor under the car: board from the fixed point at the door, over the open shaft.
     ai::LiftDoor const* door = ai::LiftDoorInUse(car, fromTop);
+    bool const inUse = door;
     if (door && !door->boards)
         door = nullptr;
-    if (RegainLiftDoor(door ? &car : nullptr))
+    if (RegainLiftDoor(inUse ? &car : nullptr))
         return true;
     WorldPosition stop(bot->GetMapId(), car.x, car.y, ai::LiftLevelZ(car, fromTop));
     if (door)
@@ -1095,12 +1095,20 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
         WorldPosition const onCar(bot->GetMapId(), car.x, car.y, car.z + ai::LiftCarOffset(car, now));
         if (!WalkChecked(onCar))
         {
-            // The bot walks on to its goal from here: say so, once per stop.
+            int32 const refusedPath = !ai->CanMove() || bot->IsInWater() ? -1 :
+                int32(AI_VALUE(LastMovement&, "last movement").movePathType);
+            // Say so, once per stop. path = the kind of path found (PathType), -1 = the bot was held or in water.
             if (ai::LiftRefusalDue(boardRefused, car, now))
             {
                 boardRefused = { &car, now };
                 sPlayerbotAIConfig.logEvent(ai, "MesaLift", pick.lift->name, std::string("board-refused:") + (fromTop ? "down:" : "up:") +
-                    std::to_string(carIndex) + ":" + LiftLogPos(botPos) + ">" + LiftLogPos(onCar));
+                    std::to_string(carIndex) + ":" + LiftLogPos(botPos) + ">" + LiftLogPos(onCar) + " path=" + std::to_string(refusedPath));
+            }
+            // Never on to the goal from the shaft: the next stop is another try. At 0 as before.
+            if (inUse)
+            {
+                SetDuration(1000);
+                return true;
             }
             return false;
         }
