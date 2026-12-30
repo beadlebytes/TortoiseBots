@@ -82,7 +82,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.FlightPlanGoalYd`](#aiplayerbotflightplangoalyd) | `0` | How near its goal must be to the one its flight was picked for, in yards, for the flight to count. |
 | [`AiPlayerbot.LandWalkFloor`](#aiplayerbotlandwalkfloor) | `0` | Short walks go on the floor instead of half a yard above it. |
 | [`AiPlayerbot.PathFloorLookUpYd`](#aiplayerbotpathfloorlookupyd) | `2` | How far above a path point the search for its floor starts, in yards. |
-| [`AiPlayerbot.PathFloorMaxUpYd`](#aiplayerbotpathfloormaxupyd) | `0` | How far above a path point its floor may lie, in yards; 0 = no limit. |
+| [`AiPlayerbot.PathFloorMaxUpYd`](#aiplayerbotpathfloormaxupyd) | `0` | How far above a path point on the walking map its floor may lie, in yards; 0 = no limit. |
 | [`AiPlayerbot.KeepPartOverNoPath`](#aiplayerbotkeeppartovernopath) | `0` | A path search that fails does not replace the part of the way already found. |
 | [`AiPlayerbot.LongSearchNodes`](#aiplayerbotlongsearchnodes) | `0` | Room for a second try when the direct way of a travel plan ends short. |
 | [`AiPlayerbot.LongSearchAreas`](#aiplayerbotlongsearchareas) | (empty) | Its own room for that second try in single zones and subzones. |
@@ -1017,7 +1017,7 @@ A path point lies half a yard over the walking map, and the core looks for the f
 How far above a path point its floor may lie, in yards.
 **Default:** `0` (no limit, as before) · **Values:** `0`, or `2.5` and more, try `4`; over 0 and below 2.5 counts as 2.5 · **Restart:** not needed, `.reload config`
 
-Under a wall set into a hill there is no building floor. The core then answers the hill's surface, up to 100 yards above, and the bot climbed into the air and came down again. With `4` a floor more than 4 yards above the point is not taken, and the point keeps the walking map's height. On stairs, bridges and ordinary slopes the floor lies nearer to the point than that, so they stay as they are. In dungeons nothing changes, such points are only counted: one that lies in magma or slime has to be lifted out. It holds for the main walk, and for the short walks while `AiPlayerbot.LandWalkFloor` is `1`; other places that ask the core for a height are not touched. See the path floor line in [Logging](logging.md).
+Under a wall set into a hill there is no building floor. The core then answers the hill's surface, up to 100 yards above, and the bot climbed into the air and came down again. With `4` a floor more than 4 yards above the point is not taken, and the point keeps its height, if the walking map has a floor within 2 yards of the point, sideways and up or down. A point without one, as on a straight line through an open hill, or where no walking map is loaded, is lifted as before: kept down it would leave the bot inside the hill. On stairs, bridges and ordinary slopes the floor lies nearer to the point than that, so they stay as they are. In dungeons nothing changes, such points are only counted: one that lies in magma or slime has to be lifted out. It holds for the main walk, and for the short walks while `AiPlayerbot.LandWalkFloor` is `1`; other places that ask the core for a height are not touched. See the path floor line in [Logging](logging.md).
 
 ### `AiPlayerbot.KeepPartOverNoPath`
 Whether a path search that fails may replace the part of the way already found.

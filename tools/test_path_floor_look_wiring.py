@@ -48,13 +48,19 @@ class PathFloorLookWiring(unittest.TestCase):
         if (PathFloorLook::FarUp(navmeshZ, p.z, maxUp))
         {
             float const farZ = p.z;
-            bool const keep = maxUp > 0.0f && !dispatchMagmaGuard;
+            bool const onMap = PointOnWalkingMap(bot->GetMapId(), p.x, p.y, navmeshZ); // asked for these few points only
+            bool const keep = PathFloorLook::KeepDown(onMap, maxUp, dispatchMagmaGuard);
             if (keep)
                 p.z = navmeshZ;
-            lookCount.NoteFarUp(farZ - navmeshZ, keep);
+            lookCount.NoteFarUp(farZ - navmeshZ, onMap, keep);
             if (PathFloorLook::TakeFarUpLine())
                 TB_LOG_BASIC("TortoiseBots: path point far under its floor: """, FLOOR)
-        self.assertIn("navmeshZ, farZ, uint32(keep), refuse ? \"main\" : \"short\");", FLOOR)
+        self.assertIn("navmeshZ, farZ, uint32(keep), uint32(onMap), refuse ? \"main\" : \"short\");", FLOOR)
+        # The walking map at the point: Detour's Y, Z, X, and the distance of the place it found is checked.
+        asked = MOVES[MOVES.index("static bool PointOnWalkingMap("):MOVES.index("static bool PutPathOnFloor(")]
+        self.assertIn("point[VERTEX_SIZE] = {y, z, x};", asked)
+        self.assertIn("poly == INVALID_POLYREF)\n        return false;", asked)
+        self.assertIn("return PathFloorLook::OnMap(found[2] - x, found[0] - y, found[1] - z);", asked)
         host = read("host/BotHostAdapter.cpp")
         self.assertIn('float const floorMaxUp = ai::PathFloorLook::ClampMaxUpYd(ReadLiveConfFloat("PathFloorMaxUpYd", "AiPlayerbot.PathFloorMaxUpYd", 0.0f));'
             "\n    if (floorMaxUp != ai::PathFloorLook::MaxUpYd().exchange(floorMaxUp))\n", host)

@@ -473,13 +473,35 @@ bool MovementAction::MoveNear(uint32 mapId, float x, float y, float z, float dis
     return MoveTo(mapId, x + cos(angle) * distance, y + sin(angle) * distance, z);
 }
 
+// Has the walking map a floor at this point (PathFloorLook::OnMap)? Any ground or water a path may use, steep too.
+// No walking map loaded there: no.
+static bool PointOnWalkingMap(uint32 mapId, float x, float y, float z)
+{
+    MMAP::MMapManager* const mmap = MMAP::MMapFactory::createOrGetMMapManager();
+    dtNavMeshQuery const* const query = mmap ? mmap->GetNavMeshQuery(mapId) : nullptr;
+    if (!query)
+        return false;
+    dtQueryFilter filter;
+    filter.setIncludeFlags(NAV_GROUND | NAV_WATER);
+    filter.setExcludeFlags(0);
+    // Detour's coordinates are Y, Z, X.
+    float const point[VERTEX_SIZE] = {y, z, x};
+    float const box[VERTEX_SIZE] = {PathFloorLook::kOnMapSideYd, PathFloorLook::kOnMapUpYd, PathFloorLook::kOnMapSideYd};
+    float found[VERTEX_SIZE] = {0.0f, 0.0f, 0.0f};
+    dtPolyRef poly = INVALID_POLYREF;
+    if (dtStatusFailed(query->findNearestPoly(point, box, &filter, &poly, found)) || poly == INVALID_POLYREF)
+        return false;
+    return PathFloorLook::OnMap(found[2] - x, found[0] - y, found[1] - z);
+}
+
 // Puts the points of a path on the floor: the core sets each one half a yard above the walking map. The stairs and magma
 // rules are in here, for the main walk (DispatchMovement) and the short one (LaunchLandWalk, AiPlayerbot.LandWalkFloor).
 // False: a point would sink into magma. With `refuse` that is the whole move's answer, logged and remembered; without it
 // nothing is remembered and the caller goes by a path of its own (`pointPath` is then changed up to that point); a point
 // kept over magma still writes its line. Without it a point in shallow water also stays on the ground, not under it.
 // AiPlayerbot.PathFloorLookUpYd below 2 takes no floor from higher above the point than that (PathFloorLookPolicy.h).
-// AiPlayerbot.PathFloorMaxUpYd: a floor found farther above the point than this is not taken, the point stays where it is.
+// AiPlayerbot.PathFloorMaxUpYd: a floor found farther above the point than this is not taken where the walking map has a
+// floor at the point; the point stays where it is.
 static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<G3D::Vector3>& pointPath, bool refuse,
     LandWalkFloor::Points& done)
 {
@@ -531,13 +553,14 @@ static bool PutPathOnFloor(Player* bot, LastMovement& dispatchMove, std::vector<
         if (PathFloorLook::FarUp(navmeshZ, p.z, maxUp))
         {
             float const farZ = p.z;
-            bool const keep = maxUp > 0.0f && !dispatchMagmaGuard;
+            bool const onMap = PointOnWalkingMap(bot->GetMapId(), p.x, p.y, navmeshZ); // asked for these few points only
+            bool const keep = PathFloorLook::KeepDown(onMap, maxUp, dispatchMagmaGuard);
             if (keep)
                 p.z = navmeshZ;
-            lookCount.NoteFarUp(farZ - navmeshZ, keep);
+            lookCount.NoteFarUp(farZ - navmeshZ, onMap, keep);
             if (PathFloorLook::TakeFarUpLine())
-                TB_LOG_BASIC("TortoiseBots: path point far under its floor: %s map %u at %.1f %.1f %.1f, floor %.1f, kept down %u, %s walk",
-                    bot->GetName(), bot->GetMapId(), p.x, p.y, navmeshZ, farZ, uint32(keep), refuse ? "main" : "short");
+                TB_LOG_BASIC("TortoiseBots: path point far under its floor: %s map %u at %.1f %.1f %.1f, floor %.1f, kept down %u, on the walking map %u, %s walk",
+                    bot->GetName(), bot->GetMapId(), p.x, p.y, navmeshZ, farZ, uint32(keep), uint32(onMap), refuse ? "main" : "short");
         }
         // ORIGINAL clamp, before either restore path below: the magma/slime
         // classification must see what the core produced, not what the
