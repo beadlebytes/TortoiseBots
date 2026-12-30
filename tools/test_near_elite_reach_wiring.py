@@ -81,6 +81,25 @@ class NearEliteReachWiringTest(unittest.TestCase):
         self.assertIn(".elites.clear();", body("uint32_t FillElites("))
         self.assertIn("ListElite(n, mob, d.aggroRate);", CODE)  # an extra landing point found later
 
+    def test_an_elite_that_offers_something_reaches_but_is_no_camp(self):
+        reads = body("HostileSpawn ReadHostile(")
+        self.assertIn("hostile.service = info.npc_flags != 0;", reads)
+        self.assertEqual(reads.count("service"), 1)  # nothing else depends on it there
+        fill = body("void FillMobLevels(")
+        self.assertRegex(fill, r"if \(info->npc_flags && !mob\.elite\)\s+continue;")
+        self.assertEqual(fill.count("npc_flags"), 1)
+        push, skip = fill.index("hostiles.push_back("), fill.index("if (s_director.hostiles.back().service)")
+        self.assertLess(push, skip)
+        self.assertLess(skip, fill.index("std::vector<uint32_t> spots;"))
+        self.assertRegex(fill[skip:skip + 260], r"serviceElites \+= s_director\.hostiles\.back\(\)\.detectYd > 0\.0f && "
+                                                   r"!ai::GuidPosition\(spawn\)\.GetGameEventId\(\);\s+continue;")
+        self.assertRegex(fill, r'aggroRate=%\.2f service=%u",[^;]*s_director\.aggroRate, serviceElites\);')
+        self.assertIn("aggroRate=<n.nn> service=<n>`", read("docs/server/settings/logging.md"))
+        self.assertIn("if (mob.service || mob.spawn.getMapId() != n.map ||", CODE)  # the camp of an extra point
+        self.assertRegex(CODE, r"for \(HostileSpawn const& mob : d\.hostiles\)\s+ListElite\(n, mob, d\.aggroRate\);")  # ... its reach
+        self.assertNotIn("service", body("bool ListElite("))
+        self.assertNotIn("service", body("uint32_t FillElites("))
+
     def test_the_rate_is_the_servers_and_a_change_counts(self):
         build = body("void DirectorBuildStep()")
         self.assertLess(build.index("d.aggroRate = sWorld.getConfig(CONFIG_FLOAT_RATE_CREATURE_AGGRO)"), build.index("FillMobLevels("))

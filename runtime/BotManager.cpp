@@ -764,6 +764,7 @@ struct HostileSpawn
     bool alliance = false, horde = false; // hostile to them
     float detectYd = 0, wanderYd = 0;     // LivingNearEliteReach, an elite only; detectYd 0: never attacks first
     bool worldBoss = false;
+    bool service = false; // an elite that offers something (npc_flags): it reaches a place, but is no part of a camp there
 };
 struct DirectorState
 {
@@ -947,6 +948,7 @@ HostileSpawn ReadHostile(ai::GuidPosition const& spawn, CreatureData const& data
     constexpr uint32 kNeverFirst = UNIT_FLAG_SPAWNING | UNIT_FLAG_IMMUNE_TO_NPC | UNIT_FLAG_NOT_SELECTABLE;
     constexpr uint32 kNoAttack = CREATURE_FLAG_EXTRA_NO_AGGRO | CREATURE_FLAG_EXTRA_NO_TARGET;
     HostileSpawn hostile{spawn, mob, alliance, horde};
+    hostile.service = info.npc_flags != 0;
     if (mob.elite && !(info.flags_extra & kNoAttack) && !(info.unit_flags & kNeverFirst) &&
         !(data.spawn_flags & SPAWN_FLAG_DISABLED))
     {
@@ -1002,7 +1004,8 @@ uint32_t FillElites(std::vector<TortoiseBots::FarPark::Node>& nodes, float aggro
 
 // The level of the mobs around each node, for LivingNearDangerLevels: those that attack the Alliance and those that attack
 // the Horde apart, else every city full of its own guards would be too strong for a low bot. Not an event's, and not the
-// invisible triggers. An elite counts eliteLevels higher. Then the elites that can reach each node.
+// invisible triggers, nor whoever offers something. An elite counts eliteLevels higher. Then the elites that can reach
+// each node, those that offer something too.
 void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes, float ringYd, uint32_t eliteLevels)
 {
     namespace F = TortoiseBots::FarPark;
@@ -1015,12 +1018,16 @@ void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes, float ringYd
     FactionTemplateEntry const* const alliance = sObjectMgr.GetFactionTemplateEntry(1); // the human player's
     FactionTemplateEntry const* const horde = sObjectMgr.GetFactionTemplateEntry(2);    // the orc player's
     std::vector<std::vector<F::CampMob>> campA(nodes.size()), campH(nodes.size());
-    uint32_t elites = 0;
+    uint32_t elites = 0, serviceElites = 0;
     s_director.hostiles.clear();
     for (auto const* spawn : ai::WorldPosition().GetCreaturesNear())
     {
         CreatureInfo const* const info = spawn ? sObjectMgr.GetCreatureTemplate(spawn->second.creature_id[0]) : nullptr;
-        if (!info || info->npc_flags || info->level_max <= 1 || (info->flags_extra & CREATURE_FLAG_EXTRA_INVISIBLE))
+        if (!info || info->level_max <= 1 || (info->flags_extra & CREATURE_FLAG_EXTRA_INVISIBLE))
+            continue;
+        // As Creature::IsElite, which needs a creature in the world: a plain rare is none.
+        F::CampMob const mob{info->level_max, info->rank != CREATURE_ELITE_NORMAL && info->rank != CREATURE_ELITE_RARE};
+        if (info->npc_flags && !mob.elite)
             continue;
         FactionTemplateEntry const* const faction = sObjectMgr.GetFactionTemplateEntry(info->faction);
         bool const hostileA = faction && alliance && faction->IsHostileTo(*alliance);
@@ -1028,9 +1035,12 @@ void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes, float ringYd
         if (!hostileA && !hostileH)
             continue;
         ai::WorldPosition const pos(spawn);
-        // As Creature::IsElite, which needs a creature in the world: a plain rare is none.
-        F::CampMob const mob{info->level_max, info->rank != CREATURE_ELITE_NORMAL && info->rank != CREATURE_ELITE_RARE};
         s_director.hostiles.push_back(ReadHostile(ai::GuidPosition(spawn), spawn->second, *info, mob, hostileA, hostileH));
+        if (s_director.hostiles.back().service)
+        {
+            serviceElites += s_director.hostiles.back().detectYd > 0.0f && !ai::GuidPosition(spawn).GetGameEventId();
+            continue;
+        }
         std::vector<uint32_t> spots;             // not "near": windows.h defines that away
         for (int32_t dx = -1; dx <= 1; ++dx)
             for (int32_t dy = -1; dy <= 1; ++dy)
@@ -1063,9 +1073,9 @@ void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes, float ringYd
     }
     uint32_t const reached = FillElites(nodes, s_director.aggroRate);
     TB_LOG_BASIC("TortoiseBots: director mob levels nodes=%u alliance=%u horde=%u ms=%u yd=%.0f "
-        "eliteLevels=%u elite=%u raised=%u reached=%u aggroRate=%.2f",
+        "eliteLevels=%u elite=%u raised=%u reached=%u aggroRate=%.2f service=%u",
         static_cast<uint32_t>(nodes.size()), withA, withH, WorldTimer::getMSTimeDiff(startMs, WorldTimer::getMSTime()), ringYd,
-        eliteLevels, elites, raised, reached, s_director.aggroRate);
+        eliteLevels, elites, raised, reached, s_director.aggroRate, serviceElites);
 }
 
 // AiPlayerbot.LivingNearDangerYd: how far around a landing spot its hostile mobs count (0: kDangerYd). Read once, when the
@@ -2286,8 +2296,8 @@ TortoiseBots::ArrivalSpots::Drop TryArrivalPoint(TortoiseBots::ArrivalSpots::Pla
         std::vector<F::CampMob> campA, campH; // as FillMobLevels does for the travel nodes
         for (HostileSpawn const& mob : d.hostiles)
         {
-            if (mob.spawn.getMapId() != n.map || !F::InDangerRing(n, mob.spawn.getX(), mob.spawn.getY(), d.mobRingYd) ||
-                ai::GuidPosition(mob.spawn).GetGameEventId())
+            if (mob.service || mob.spawn.getMapId() != n.map ||
+                !F::InDangerRing(n, mob.spawn.getX(), mob.spawn.getY(), d.mobRingYd) || ai::GuidPosition(mob.spawn).GetGameEventId())
                 continue;
             if (mob.alliance)
                 campA.push_back(mob.mob);
