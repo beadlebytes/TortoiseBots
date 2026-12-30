@@ -181,7 +181,10 @@ int main()
             bool const undercity = lift >= ai::kUndercityLifts && lift < ai::kUndercityLifts + 3;
             CHECK(door && (door->set == ai::LiftDoorSet::Undercity) == undercity && door->leads == undercity);
             CHECK(door && door->mapId == (undercity ? 0u : 1u));
-            CHECK((ai::LiftDoorFor(car, false) == nullptr) == undercity || lift->cars == ai::kTbWestCars || lift->cars == ai::kTbEastCars);
+            ai::LiftDoor const* const bottom = ai::LiftDoorFor(car, false);
+            CHECK((bottom == nullptr) == undercity);
+            // Thunder Bluff: a pit under the car, so bots board from the door there too.
+            CHECK(!bottom || bottom->boards == (lift->cars == ai::kTbWestCars || lift->cars == ai::kTbEastCars));
             for (bool const top : { false, true })
                 CHECK(std::count_if(std::begin(ai::kLiftDoors), std::end(ai::kLiftDoors),
                     [&](ai::LiftDoor const& d) { return d.car == &car && d.top == top; }) <= 1);

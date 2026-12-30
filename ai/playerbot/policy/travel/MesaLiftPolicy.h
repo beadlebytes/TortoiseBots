@@ -375,6 +375,8 @@ namespace ai
     // Lift alike, so a door belongs to a car, not to an entry.
     // At the bottom of those two lifts there is ground under the car, 4 to 6 yd down, where bots board:
     // the doors there are only for stepping off.
+    // At the bottom of Thunder Bluff's lifts the ground under the car is a pit, 8.5 to 9.3 yd down, and the
+    // navmesh floor nearest the car is a loose strip between the two cars: bots board from the doors there.
     inline constexpr LiftDoor kLiftDoors[] = {
         { &kUndercityNorthCar[0], 0, "Undercity north", true, LiftDoorSet::Undercity, true, true, 1596.0f, 278.0f, 55.4f, 8.1f, 4.0f, 3.0f, "Undercity north lift top" },
         { &kUndercityEastCar[0], 0, "Undercity east", true, LiftDoorSet::Undercity, true, true, 1595.0f, 202.0f, 55.4f, 8.1f, 4.0f, 3.0f, "Undercity east lift top" },
@@ -391,6 +393,10 @@ namespace ai
         { &kFreewindCars[1], 1, "Freewind Post", false, LiftDoorSet::Mesa, false, false, -5376.1f, -2488.3f, -40.2f, 4.2f, 2.0f, 1.5f, "Freewind Post lift bottom, north car" },
         { &kGreatLiftCars[0], 1, "Great Lift", false, LiftDoorSet::Mesa, false, false, -4667.1f, -1821.4f, -43.9f, 4.2f, 2.0f, 1.5f, "Great Lift bottom, west car" },
         { &kGreatLiftCars[1], 1, "Great Lift", false, LiftDoorSet::Mesa, false, false, -4676.1f, -1853.3f, -43.9f, 4.2f, 2.0f, 1.5f, "Great Lift bottom, east car" },
+        { &kTbWestCars[0], 1, "Thunder Bluff west", false, LiftDoorSet::Mesa, true, false, -1281.6f, 194.3f, 68.8f, 4.2f, 2.0f, 1.5f, "Thunder Bluff west lift bottom, north car" },
+        { &kTbWestCars[1], 1, "Thunder Bluff west", false, LiftDoorSet::Mesa, true, false, -1313.7f, 181.6f, 68.9f, 4.2f, 2.0f, 1.5f, "Thunder Bluff west lift bottom, south car" },
+        { &kTbEastCars[0], 1, "Thunder Bluff east", false, LiftDoorSet::Mesa, true, false, -1036.1f, -55.6f, 69.8f, 4.2f, 2.0f, 1.5f, "Thunder Bluff east lift bottom, south car" },
+        { &kTbEastCars[1], 1, "Thunder Bluff east", false, LiftDoorSet::Mesa, true, false, -1022.7f, -24.6f, 69.4f, 4.2f, 2.0f, 1.5f, "Thunder Bluff east lift bottom, north car" },
     };
 
     // The door point of a car's shaft at a level; null where the station floor lies under the car.
