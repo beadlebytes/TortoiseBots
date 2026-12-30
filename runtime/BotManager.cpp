@@ -7191,7 +7191,7 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     // This one was planned before that. Not a second search, and not in noSpot.
     bool const eliteShut = !town.empty && FarPark::OnlyEliteShuts(spots, d.flashNodes, placeOk, who, hiddenYd);
     if (eliteShut && d.elitePauses.Paused(playerGuid, horde, p.map, p.x, p.y, nowMs, nearConf.empty.retryMs))
-        return false;
+        return ++d.flash.eliteDropped, false;
     auto const pickFrom = [&](std::vector<FarPark::Spot> const& list)
     {
         return ArrivalSpots::Pick(list, d.flashNodes, nearConf.spots,

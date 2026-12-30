@@ -776,7 +776,7 @@ Free pool bots with no player within 600 yd leave the world and stand on paper a
 
 Once a minute, after the director's lines:
 
-`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> bounceMoved=<n> scanned=<n> passParks=<n> awake=near:<n>,always:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,busy:<n>,preparing:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n> stay=<n> nearRefused=seen:<n>,taxi:<n>,stacked:<n>,cap:<n> sightMaxMs=<n> eliteRefused=<n> closedTaken=<n> closedEarly=<n>`
+`TortoiseBots: flash lit=<n> parked=<n> parks=<n> wakes=<n> wakeMs=<sum> wakeMaxMs=<n> heldMaxSec=<n> noSpot=<n> noGoal=<n> donors=<n> noPaper=<n> refused=<n> orphans=<n> dropped=<n> bounce=<n> bounceMoved=<n> scanned=<n> passParks=<n> awake=near:<n>,always:<n>,enRoute:<n>,dead:<n>,combat:<n>,group:<n>,bg:<n>,owned:<n>,lease:<n>,hold:<n>,busy:<n>,preparing:<n>,forced:<n>,order:<n>,routine:<n>,stale:<n>,other:<n> always=guild:<n>,friend:<n>,order:<n> woken=<n> wokenHeld=director:<n>,go:<n>,enRoute:<n> stay=<n> nearRefused=seen:<n>,taxi:<n>,stacked:<n>,cap:<n> sightMaxMs=<n> eliteRefused=<n> closedTaken=<n> closedEarly=<n> eliteDropped=<n>`
 
 | Count | Meaning |
 |---|---|
@@ -784,7 +784,7 @@ Once a minute, after the director's lines:
 | `parks`, `wakes` | parked and woken this minute (at most 2 and `LivingFarWakesPerTick`, default 1, a tick) |
 | `wakeMs`, `wakeMaxMs` | world-thread time of the minute's wakes, and of the slowest one |
 | `heldMaxSec` | how long the longest-parked bot has been on paper |
-| `noSpot`, `noGoal` | wakes given up: no hidden spot fits the bot (not counted: a wake planned before the pause that `LivingNearEliteReach` makes after such a miss, and dropped in it); no travel node within `LivingNearRadiusYd` of the player |
+| `noSpot`, `noGoal` | wakes given up: no hidden spot fits the bot (not those in `eliteDropped`); no travel node within `LivingNearRadiusYd` of the player |
 | `donors` | parked bots offered in the last pass that looked for some |
 | `noPaper`, `refused` | parks given up: no paper spot fits the bot; the lease or the teleport was refused |
 | `orphans` | bots found in the world with a parked lease and no mark (should stay 0) |
@@ -801,6 +801,7 @@ Once a minute, after the director's lines:
 | `sightMaxMs` | the longest sight check of one landing this minute, 0.0 if there was none |
 | `eliteRefused` | landing spots that only `LivingNearEliteReach` refused, in all wakes for a player this minute; one wake can add several, and a wake that was never planned adds none |
 | `closedTaken`, `closedEarly` | landings near a player at a spot that `LivingNearSpotRecord` closed, and those of them while an open or slow travel node at least `LivingHiddenYd` from every player was free; with the setting at 2 `closedEarly` must be 0 |
+| `eliteDropped` | wakes given up without a search: only `LivingNearEliteReach` closed the town to the bot, and one of its side had just found no other way in there. They were planned before that. Together with `noSpot` all wakes that found no place |
 
 The `awake` reasons, in the order they are tried. `near` is first, so all the others are far bots. With `LivingFarRepark = 1` the reasons `preparing`, `forced`, `order`, `routine` and `stale` no longer hold a bot: one counted there has such a target but was not parked for another cause (see `noPaper` and `refused`), so they should be close to 0:
 

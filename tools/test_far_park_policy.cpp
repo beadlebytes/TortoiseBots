@@ -566,6 +566,7 @@ int main()
     counts.eliteRefused = 7;
     counts.closedTaken = 5;
     counts.closedEarly = 2;
+    counts.eliteDropped = 6;
     std::string const line = F::Line(180, 320, 95, counts, tally.last, {7, 1, 2, 3}, 4);
     std::printf("%s\n", line.c_str());
     CHECKF(line == "flash lit=180 parked=320 parks=3 wakes=2 wakeMs=2.0 wakeMaxMs=1.5 heldMaxSec=95 noSpot=0 noGoal=0 "
@@ -573,18 +574,18 @@ int main()
         "group:0,bg:0,owned:0,lease:0,hold:0,busy:0,preparing:0,forced:0,order:0,routine:1,stale:0,other:1 "
         "always=guild:0,friend:0,order:1 woken=7 "
         "wokenHeld=director:1,go:2,enRoute:3 stay=4 nearRefused=seen:5,taxi:1,stacked:2,cap:3 sightMaxMs=2.5 "
-        "eliteRefused=7 closedTaken=5 closedEarly=2");
+        "eliteRefused=7 closedTaken=5 closedEarly=2 eliteDropped=6");
     // Nothing is cut off, however big the numbers.
     F::Counts big;
     big.parks = big.wakes = big.noSpot = big.noGoal = big.donors = big.noPaper = big.refused = big.orphans = big.dropped =
-        big.bounce = big.bounceMoved = big.eliteRefused = big.closedTaken = big.closedEarly = ~0u;
+        big.bounce = big.bounceMoved = big.eliteRefused = big.closedTaken = big.closedEarly = big.eliteDropped = ~0u;
     big.wakeUs = big.wakeMaxUs = big.sightMaxUs = ~0ull;
     big.sight = {~0u, ~0u, ~0u, ~0u};
     std::string const full = F::Line(~0u, ~0u, ~0u, big, tally.last, {~0u, ~0u, ~0u, ~0u}, ~0u);
     CHECKF(full.find(" dropped=4294967295 bounce=4294967295 bounceMoved=4294967295 scanned=6 ") != std::string::npos &&
         full.find(",enRoute:4294967295 stay=4294967295", full.find("wokenHeld=")) != std::string::npos &&
         full.find(" nearRefused=seen:4294967295,taxi:4294967295,stacked:4294967295,cap:4294967295 sightMaxMs=18446744073709552.0 "
-            "eliteRefused=4294967295 closedTaken=4294967295 closedEarly=4294967295") !=
+            "eliteRefused=4294967295 closedTaken=4294967295 closedEarly=4294967295 eliteDropped=4294967295") !=
             std::string::npos);
 
     // LivingNearSightYd. A player at (0,0) on the ground; spots at 100 and 200 yd (nearer than 300) and at 400.

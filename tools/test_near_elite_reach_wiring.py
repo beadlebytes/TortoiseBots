@@ -61,6 +61,7 @@ class NearEliteReachWiringTest(unittest.TestCase):
         drop = wake.index("if (eliteShut && d.elitePauses.Paused(")
         self.assertLess(wake.index("WakeFarParkedByAir("), drop)
         self.assertLess(drop, wake.index("ArrivalSpots::Pick("))
+        self.assertIn("return ++d.flash.eliteDropped, false;", wake[drop:drop + 200])
 
     def test_the_wake_line_says_whether_an_elite_reaches_the_spot(self):
         self.assertRegex(body("bool BotManager::WakeFarParkedNear("),
