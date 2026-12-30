@@ -137,6 +137,15 @@ struct Link
     Link(uint32_t from, float lengthYd) : node(from), yd(lengthYd) {}
 };
 
+// An elite that may reach a landing spot from where it stands or wanders (AiPlayerbot.LivingNearEliteReach).
+struct EliteBy
+{
+    uint32_t level = 0;
+    float gapYd = 0;    // from the spot to the nearest place it wanders to; 0: it comes there
+    float detectYd = 0; // its creature_template.detection_range
+    bool alliance = false, horde = false; // hostile to them
+};
+
 struct Node
 {
     uint32_t map = 0;
@@ -148,6 +157,7 @@ struct Node
     uint32_t mobLevelA = 0, mobLevelH = 0;           // CampLevel of the mobs there hostile to the Alliance, to the Horde
     uint8_t extra = 0; // ArrivalSpots::Kind, a landing point only: no goal, no way through. 0: a travel node
     bool closedA = false, closedH = false; // LivingNearGuardYd: a guard post hostile to the Alliance, to the Horde, is near
+    std::vector<EliteBy> elites;           // the elites that can reach some bot here; the bot's level decides
 };
 
 // No goal, no landing spot and no way through for that side. A Node or a Link.
@@ -203,6 +213,55 @@ inline uint32_t CampLevel(std::vector<CampMob> const& mobs, uint32_t eliteLevels
 inline bool Dangerous(uint32_t mobLevel, uint32_t botLevel, uint32_t dangerLevels)
 {
     return dangerLevels && mobLevel && mobLevel >= botLevel + dangerLevels;
+}
+
+constexpr float kEliteHeightYd = 20.0f;  // an elite farther above or below does not come
+constexpr uint32_t kMaxAggroLevels = 25; // the core's MAX_LEVEL_DIFF_FOR_AGGRO_RANGE
+
+// From how far a mob attacks a bot of this level, as Creature::GetAttackDistance has it (no auras). rate: Rate.Creature.Aggro.
+inline float AggroYd(float detectYd, uint32_t mobLevel, uint32_t botLevel, float rate)
+{
+    if (rate <= 0.0f || detectYd < 1.0f)
+        return 0.0f;
+    int const levels = std::max(static_cast<int>(botLevel) - static_cast<int>(mobLevel), -static_cast<int>(kMaxAggroLevels));
+    return std::max(detectYd - static_cast<float>(levels), std::min(detectYd, 5.0f)) * rate;
+}
+
+// A mob with a spawn point at x, y, z that wanders up to wanderYd from it: is there a level it attacks at the node?
+// by.gapYd is set here.
+inline bool EliteMayReach(Node const& node, float x, float y, float z, float wanderYd, float rate, EliteBy& by)
+{
+    by.gapYd = std::max(0.0f, Director::Dist2D(node.x, node.y, x, y) - std::max(0.0f, wanderYd));
+    return std::fabs(node.z - z) <= kEliteHeightYd &&
+        by.gapYd <= AggroYd(by.detectYd, by.level, 0, rate); // level 0: the widest reach there is
+}
+
+// Which bot lands, and the settings it is judged by. The default lands anywhere.
+struct Lander
+{
+    uint32_t level = 0;
+    bool horde = false;
+    uint32_t dangerLevels = 0;
+    bool eliteReach = false;  // AiPlayerbot.LivingNearEliteReach
+    uint32_t eliteLevels = 0; // LivingNearEliteLevels
+    float aggroRate = 1.0f;   // the server's Rate.Creature.Aggro
+};
+
+// Can an elite too strong for the bot reach it here? Whether LivingNearEliteReach is on or not (elite= in the log).
+inline bool EliteReaches(Node const& node, Lander const& who)
+{
+    return std::any_of(node.elites.begin(), node.elites.end(), [&who](EliteBy const& e)
+    {
+        return (who.horde ? e.horde : e.alliance) && Dangerous(e.level + who.eliteLevels, who.level, who.dangerLevels) &&
+            e.gapYd <= AggroYd(e.detectYd, e.level, who.level, who.aggroRate);
+    });
+}
+
+// The whole danger question of a landing spot, for the planner of the wakes and for the landing: ask nothing else.
+inline bool TooDangerous(Node const& node, Lander const& who)
+{
+    return Dangerous(who.horde ? node.mobLevelH : node.mobLevelA, who.level, who.dangerLevels) ||
+        (who.eliteReach && EliteReaches(node, who));
 }
 
 struct Spot
@@ -336,14 +395,6 @@ inline bool WalkCountsAsFailed(bool toPlayer, bool playerThere, bool nearLost, b
 {
     return toPlayer && playerThere && !nearLost && !playerMoved;
 }
-
-// Which bot lands, and the setting it is judged by. The default lands anywhere.
-struct Lander
-{
-    uint32_t level = 0;
-    bool horde = false;
-    uint32_t dangerLevels = 0;
-};
 
 // AiPlayerbot.LivingNearSpotRecord: how the last landings at each spot ended, so that bots stop landing where the walk in
 // keeps failing. Memory only, by node index (a name stands for up to 200 nodes). World thread only: the director notes
@@ -607,7 +658,7 @@ inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> co
     for (Spot const& s : spots)
     {
         if (nodes[s.node].extra || !placeOk(nodes[s.node]) || // extra points: ArrivalSpots::PickEven's
-            Dangerous(who.horde ? nodes[s.node].mobLevelH : nodes[s.node].mobLevelA, who.level, who.dangerLevels))
+            TooDangerous(nodes[s.node], who))
             continue;
         SpotRecord::State const state = record ? record->StateOf(s.node) : SpotRecord::State::Open;
         if (state == SpotRecord::State::Closed)
@@ -629,6 +680,17 @@ inline Spot const* PickSpot(std::vector<Spot> const& spots, std::vector<Node> co
     }
     std::vector<Spot const*> const& fit = open.empty() ? slow : open;
     return fit.empty() ? closed : fit[roll % fit.size()];
+}
+
+// How many of the spots only LivingNearEliteReach refuses this bot (log only).
+inline uint32_t EliteRefused(std::vector<Spot> const& spots, std::vector<Node> const& nodes,
+    std::function<bool(Node const&)> const& placeOk, Lander who)
+{
+    if (!who.eliteReach)
+        return 0;
+    who.eliteReach = false;
+    return static_cast<uint32_t>(std::count_if(spots.begin(), spots.end(), [&](Spot const& s)
+        { return EliteReaches(nodes[s.node], who) && !TooDangerous(nodes[s.node], who) && placeOk(nodes[s.node]); }));
 }
 
 // The test anchors stand aside while a real player is short: they take no budget and no parked bots from them.
@@ -850,6 +912,7 @@ struct Counts
     uint32_t noPaper = 0, refused = 0, orphans = 0, dropped = 0, bounce = 0, bounceMoved = 0;
     SightRefused sight;      // LivingNearSightYd
     uint64_t sightMaxUs = 0; // its longest check, landed or not
+    uint32_t eliteRefused = 0; // spots LivingNearEliteReach refused in the wakes for a player
     void Woke(uint64_t us)
     {
         ++wakes;
@@ -1047,8 +1110,8 @@ inline std::string Line(uint32_t lit, uint32_t parked, uint32_t heldMaxSec, Coun
     std::snprintf(buf, sizeof(buf), " woken=%u wokenHeld=director:%u,go:%u,enRoute:%u stay=%u", woken.now, woken.director,
         woken.go, woken.enRoute, stay);
     line += buf;
-    std::snprintf(buf, sizeof(buf), " nearRefused=seen:%u,taxi:%u,stacked:%u,cap:%u sightMaxMs=%.1f", c.sight.seen, c.sight.taxi,
-        c.sight.stacked, c.sight.cap, c.sightMaxUs / 1000.0);
+    std::snprintf(buf, sizeof(buf), " nearRefused=seen:%u,taxi:%u,stacked:%u,cap:%u sightMaxMs=%.1f eliteRefused=%u",
+        c.sight.seen, c.sight.taxi, c.sight.stacked, c.sight.cap, c.sightMaxUs / 1000.0, c.eliteRefused);
     return line + buf;
 }
 

@@ -161,6 +161,9 @@ int main()
         CHECKR(Ask(town, p, false, false, nullptr, low) == E::Via::Nearer);
         CHECKR(E::TryNearer(town, p.nodes, ZoneOne, low, false) && !E::TryNearer(town, p.nodes, ZoneOne, low, true));
         CHECKR(!E::TryNearer(town, p.nodes, [](F::Node const&) { return false; }, low, false));
+        low.eliteReach = true; // LivingNearEliteReach: one elite is enough
+        p.nodes[1].elites = {{20, 0, 20, false, true}};
+        CHECKR(Ask(town, p, false, false, nullptr, low) == E::Via::None && !E::TryNearer(town, p.nodes, ZoneOne, low, false));
     }
 
     // Both: the wide one first.

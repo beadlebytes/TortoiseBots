@@ -131,7 +131,7 @@ bool Fits(std::vector<FarPark::Spot> const& spots, std::vector<FarPark::Node> co
     return std::any_of(spots.begin(), spots.end(), [&](FarPark::Spot const& s)
     {
         FarPark::Node const& n = nodes[s.node];
-        return placeOk(n) && !FarPark::Dangerous(who.horde ? n.mobLevelH : n.mobLevelA, who.level, who.dangerLevels);
+        return placeOk(n) && !FarPark::TooDangerous(n, who);
     });
 }
 

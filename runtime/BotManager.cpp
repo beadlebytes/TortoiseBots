@@ -762,6 +762,7 @@ struct HostileSpawn
     ai::GuidPosition spawn;
     TortoiseBots::FarPark::CampMob mob;
     bool alliance = false, horde = false; // hostile to them
+    float detectYd = 0, wanderYd = 0;     // LivingNearEliteReach, an elite only; detectYd 0: never attacks first
 };
 struct DirectorState
 {
@@ -842,6 +843,7 @@ struct DirectorState
     std::vector<HostileSpawn> hostiles; // listed with the travel nodes, for the mob levels of a point found later
     float mobRingYd = TortoiseBots::FarPark::kDangerYd; // LivingNearDangerYd and LivingNearEliteLevels as the mob levels of
     uint32_t eliteLevels = 0;                           // flashNodes were worked out with
+    float aggroRate = 1.0f;                             // ... and Rate.Creature.Aggro, for the elites listed at them
     float guardYd = 0;                                  // LivingNearGuardYd, as flashNodes are marked now; 0: none is
     // The way of each walk link in flashNodes, to mark it again when the setting changes.
     struct LinkWay
@@ -934,9 +936,65 @@ void BuildAirHubs(std::vector<TortoiseBots::AirArrive::Hub>& hubs)
     TB_LOG_BASIC("TortoiseBots: air routes horde %s", A::HubsText(hubs, true).c_str());
 }
 
+// The hostile elites of LivingNearEliteReach: a mob that never attacks first, or attacks no player, has no reach.
+HostileSpawn ReadHostile(ai::GuidPosition const& spawn, CreatureData const& data, CreatureInfo const& info,
+    TortoiseBots::FarPark::CampMob const& mob, bool alliance, bool horde)
+{
+    constexpr uint32 kNeverFirst = UNIT_FLAG_SPAWNING | UNIT_FLAG_IMMUNE_TO_PLAYER | UNIT_FLAG_IMMUNE_TO_NPC |
+        UNIT_FLAG_NOT_SELECTABLE; // Creature::CanInitiateAttack, and players cannot be its target
+    HostileSpawn hostile{spawn, mob, alliance, horde};
+    if (mob.elite && !(info.flags_extra & CREATURE_FLAG_EXTRA_NO_AGGRO) && !(info.unit_flags & kNeverFirst))
+    {
+        hostile.detectYd = info.detection_range;
+        hostile.wanderYd = data.movement_type == RANDOM_MOTION_TYPE ? data.wander_distance : 0.0f;
+    }
+    return hostile;
+}
+
+// Lists the elite at the node if it can reach a bot there. True: listed. An event's is not.
+bool ListElite(TortoiseBots::FarPark::Node& node, HostileSpawn const& mob, float aggroRate)
+{
+    if (mob.detectYd <= 0.0f || mob.spawn.getMapId() != node.map)
+        return false;
+    TortoiseBots::FarPark::EliteBy by{mob.mob.level, 0.0f, mob.detectYd, mob.alliance, mob.horde};
+    if (!TortoiseBots::FarPark::EliteMayReach(node, mob.spawn.getX(), mob.spawn.getY(), mob.spawn.getZ(), mob.wanderYd,
+        aggroRate, by) || ai::GuidPosition(mob.spawn).GetGameEventId())
+        return false;
+    node.elites.push_back(by);
+    return true;
+}
+
+// The elites that can reach each node, from the list FillMobLevels has just made. Returns how many nodes have one.
+uint32_t FillElites(std::vector<TortoiseBots::FarPark::Node>& nodes, float aggroRate)
+{
+    constexpr float kCellYd = 100.0f;
+    auto const cellOf = [](float v) { return static_cast<int32_t>(std::floor(v / kCellYd)); };
+    std::map<std::tuple<uint32_t, int32_t, int32_t>, std::vector<uint32_t>> cells;
+    for (uint32_t i = 0; i < nodes.size(); ++i)
+    {
+        nodes[i].elites.clear();
+        if (nodes[i].usable)
+            cells[{nodes[i].map, cellOf(nodes[i].x), cellOf(nodes[i].y)}].push_back(i);
+    }
+    for (HostileSpawn const& mob : s_director.hostiles)
+    {
+        if (mob.detectYd <= 0.0f)
+            continue;
+        float const x = mob.spawn.getX(), y = mob.spawn.getY();
+        float const yd = TortoiseBots::FarPark::AggroYd(mob.detectYd, mob.mob.level, 0, aggroRate) + std::max(0.0f, mob.wanderYd);
+        for (int32_t cx = cellOf(x - yd); cx <= cellOf(x + yd); ++cx)
+            for (int32_t cy = cellOf(y - yd); cy <= cellOf(y + yd); ++cy)
+                if (auto const cell = cells.find({mob.spawn.getMapId(), cx, cy}); cell != cells.end())
+                    for (uint32_t const i : cell->second)
+                        ListElite(nodes[i], mob, aggroRate);
+    }
+    return static_cast<uint32_t>(std::count_if(nodes.begin(), nodes.end(),
+        [](TortoiseBots::FarPark::Node const& n) { return !n.elites.empty(); }));
+}
+
 // The level of the mobs around each node, for LivingNearDangerLevels: those that attack the Alliance and those that attack
 // the Horde apart, else every city full of its own guards would be too strong for a low bot. Not an event's, and not the
-// invisible triggers. An elite counts eliteLevels higher.
+// invisible triggers. An elite counts eliteLevels higher. Then the elites that can reach each node.
 void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes, float ringYd, uint32_t eliteLevels)
 {
     namespace F = TortoiseBots::FarPark;
@@ -964,7 +1022,7 @@ void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes, float ringYd
         ai::WorldPosition const pos(spawn);
         // As Creature::IsElite, which needs a creature in the world: a plain rare is none.
         F::CampMob const mob{info->level_max, info->rank != CREATURE_ELITE_NORMAL && info->rank != CREATURE_ELITE_RARE};
-        s_director.hostiles.push_back({ai::GuidPosition(spawn), mob, hostileA, hostileH});
+        s_director.hostiles.push_back(ReadHostile(ai::GuidPosition(spawn), spawn->second, *info, mob, hostileA, hostileH));
         std::vector<uint32_t> spots;             // not "near": windows.h defines that away
         for (int32_t dx = -1; dx <= 1; ++dx)
             for (int32_t dy = -1; dy <= 1; ++dy)
@@ -995,10 +1053,11 @@ void FillMobLevels(std::vector<TortoiseBots::FarPark::Node>& nodes, float ringYd
         raised += eliteLevels && (nodes[i].mobLevelA != F::CampLevel(campA[i], 0) ||
             nodes[i].mobLevelH != F::CampLevel(campH[i], 0));
     }
+    uint32_t const reached = FillElites(nodes, s_director.aggroRate);
     TB_LOG_BASIC("TortoiseBots: director mob levels nodes=%u alliance=%u horde=%u ms=%u yd=%.0f "
-        "eliteLevels=%u elite=%u raised=%u",
+        "eliteLevels=%u elite=%u raised=%u reached=%u aggroRate=%.2f",
         static_cast<uint32_t>(nodes.size()), withA, withH, WorldTimer::getMSTimeDiff(startMs, WorldTimer::getMSTime()), ringYd,
-        eliteLevels, elites, raised);
+        eliteLevels, elites, raised, reached, s_director.aggroRate);
 }
 
 // AiPlayerbot.LivingNearDangerYd: how far around a landing spot its hostile mobs count (0: kDangerYd). Read once, when the
@@ -1210,6 +1269,7 @@ void DirectorBuildStep()
         }
         d.mobRingYd = NearDangerYd();
         d.eliteLevels = NearEliteLevels();
+        d.aggroRate = sWorld.getConfig(CONFIG_FLOAT_RATE_CREATURE_AGGRO);
         FillMobLevels(d.flashNodes, d.mobRingYd, d.eliteLevels);
         for (uint32_t i = 0; i < nodes.size(); ++i)
             for (auto const& link : *nodes[i]->getLinks())
@@ -1619,6 +1679,7 @@ struct NearStayConf
     float maxHeightYd = 0.0f;
     uint32_t dangerLevels = 0;
     uint32_t eliteLevels = 0; // how much higher an elite counts for it
+    bool eliteReach = false;  // ... and one that can reach the landing spot is enough
     bool spotRecord = false;
     uint32_t tripMs = 0; // 0: kDirectorTripMs, and a bot that did not get there parks like any other
     float sightYd = 0.0f; // 0: no landing nearer than LivingHiddenYd
@@ -1634,6 +1695,12 @@ struct NearStayConf
     TortoiseBots::ArrivalSpots::Conf spots; // more landing points, and how evenly they are used
     TortoiseBots::EmptyTown::Conf empty; // towns without a normal landing spot
 };
+
+// The danger rules for a bot that is to land. The planner of the wakes and the landing must both take it from here.
+TortoiseBots::FarPark::Lander LanderOf(uint32_t level, bool horde, NearStayConf const& conf)
+{
+    return {level, horde, conf.dangerLevels, conf.eliteReach, conf.eliteLevels, s_director.aggroRate};
+}
 
 // The town list and its three companions (runtime/TownCrowd.h), read with the near stay's settings.
 void ReadTownCrowdSettings(NearStayConf& conf)
@@ -1691,7 +1758,7 @@ void ReadTownCrowdSettings(NearStayConf& conf)
 // AiPlayerbot.LivingNearStay (default 0; needs LivingWorld 1) and its three sizes, read again every 10 s. Back to 0 ends
 // every stay. A stay keeps the size and length it began with. With them the three of the second city test, each default 0:
 // LivingNearStayKeepBusy (a stay keeps the value it began with), LivingNearMaxHeight and LivingNearDangerLevels (with
-// LivingNearEliteLevels, default 0); LivingNearGuardYd (default 0: off), which holds for walking bots too;
+// LivingNearEliteLevels and LivingNearEliteReach, both default 0); LivingNearGuardYd (default 0: off), which holds for walking bots too;
 // of the third: LivingNearSpotRecord and LivingNearTripSec; and of the fourth: LivingNearStayStranded (kept like KeepBusy)
 // and LivingNearSightYd. LivingNearStayNeutralTown (0) holds at once, for running stays too.
 // And the crowd in a capital: LivingNearCityMin (default 0: off), LivingNearCityMax and
@@ -1761,6 +1828,14 @@ NearStayConf const& NearStaySettings(uint32_t nowMs)
                 elite && !danger ? "; LivingNearDangerLevels is 0, so it does nothing" : "");
             s_eliteAsked = elite;
         }
+        static int s_eliteReachAsked = -1; // T4: world-thread
+        int const eliteReach = number("LivingNearEliteReach", "AiPlayerbot.LivingNearEliteReach", "0", 0, 1);
+        s_nearStay.eliteReach = eliteReach == 1;
+        if (eliteReach != s_eliteReachAsked)
+            TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearEliteReach: %d (a bot woken for a player %s%s)", eliteReach,
+                eliteReach ? "does not land where one elite too strong for it can reach it" : "may land beside a single strong elite",
+                eliteReach && !danger ? "; LivingNearDangerLevels is 0, so it does nothing" : "");
+        s_eliteReachAsked = eliteReach;
         // With the setting go its marks, at once: they are all that is asked later. Before the nodes are listed,
         // DirectorBuildStep reads it itself.
         if (float const guardYd = NearGuardYd(); s_director.built && guardYd != s_director.guardYd)
@@ -2209,6 +2284,8 @@ TortoiseBots::ArrivalSpots::Drop TryArrivalPoint(TortoiseBots::ArrivalSpots::Pla
         }
         n.mobLevelA = F::CampLevel(campA, d.eliteLevels);
         n.mobLevelH = F::CampLevel(campH, d.eliteLevels);
+        for (HostileSpawn const& mob : d.hostiles)
+            ListElite(n, mob, d.aggroRate);
         MarkGuarded(n, d.guardYd);
         uint32_t const index = static_cast<uint32_t>(d.flashNodes.size());
         float const straightYd = Dist2D(n.x, n.y, d.flashNodes[link].x, d.flashNodes[link].y);
@@ -7097,7 +7174,7 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
             nearConf.maxHeightYd, nearConf.empty, nearConf.tripMs, nearConf.spots.on, record, side);
     uint64_t const sightStartUs = TortoiseBots::HostPerf::NowUs();
     auto const placeOk = [&](FarPark::Node const& n) { return FlashSpotZoneOk(n.zone, n.x, n.y, level, horde, p); };
-    FarPark::Lander const who{level, horde, nearConf.dangerLevels};
+    FarPark::Lander const who = LanderOf(level, horde, nearConf);
     auto const pickFrom = [&](std::vector<FarPark::Spot> const& list)
     {
         FarPark::Spot const* found = nullptr;
@@ -7123,6 +7200,7 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
     uint64_t const sightUs = sight ? TortoiseBots::HostPerf::NowUs() - sightStartUs : 0;
     if (sight)
         d.flash.Sight(sight->Refused(), sightUs);
+    d.flash.eliteRefused += FarPark::EliteRefused(!town.empty ? spots : town.wide, d.flashNodes, placeOk, who);
     int const anchor = TestAnchor::OfWake("near", playerGuid);
     if (!spot)
     {
@@ -7145,7 +7223,8 @@ bool BotManager::WakeFarParkedNear(uint32_t guidLow, uint32_t playerGuid, uint32
         pick = std::string(" kind=") + ArrivalSpots::KindName(static_cast<ArrivalSpots::Kind>(d.flashNodes[spot->node].extra)) +
             " gapMs=" + (waits ? std::to_string(gapMs) : "-");
     }
-    pick += std::string(" via=") + EmptyTown::ViaName(via);
+    pick += std::string(" via=") + EmptyTown::ViaName(via) + " elite=" +
+        (FarPark::EliteReaches(d.flashNodes[spot->node], who) ? "1" : "0");
     if (!LandFarParked(guidLow, spot->node, "near", playerGuid, nowMs, &p.z,
         FarPark::SightText(sight ? &*sight : nullptr, spot, d.flashNodes, sightUs), pick))
         return false;
@@ -7207,7 +7286,7 @@ bool BotManager::LandFarParkedAround(uint32_t guidLow, uint32_t mapId, float x, 
     };
     uint64_t const startUs = TortoiseBots::HostPerf::NowUs();
     FarPark::Spot const* const spot = FarPark::PickSpot(spots, d.flashNodes, placeOk, urand(0, 1000000),
-        FarPark::Lander{bot->GetLevel(), horde, nearConf.dangerLevels}, nearConf.spotRecord ? &d.spotRecord : nullptr,
+        LanderOf(bot->GetLevel(), horde, nearConf), nearConf.spotRecord ? &d.spotRecord : nullptr,
         sight ? &*sight : nullptr);
     uint64_t const us = sight ? TortoiseBots::HostPerf::NowUs() - startUs : 0;
     if (sight)
@@ -7549,10 +7628,14 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
     }
     if ((!on && m_farParked.empty()) || !d.built)
         return;
-    // Before any wake: LivingNearEliteLevels changed. Every landing spot again, the extra points too (about 130 ms, once).
-    if (uint32_t const eliteLevels = NearStaySettings(nowMs).eliteLevels; eliteLevels != d.eliteLevels)
+    // Before any wake: LivingNearEliteLevels or the server's aggro rate changed. Every landing spot again, the extra points too
+    // (about 130 ms, once).
+    uint32_t const eliteLevels = NearStaySettings(nowMs).eliteLevels;
+    float const aggroRate = sWorld.getConfig(CONFIG_FLOAT_RATE_CREATURE_AGGRO);
+    if (eliteLevels != d.eliteLevels || aggroRate != d.aggroRate)
     {
         d.eliteLevels = eliteLevels;
+        d.aggroRate = aggroRate;
         FillMobLevels(d.flashNodes, d.mobRingYd, eliteLevels);
     }
     // One list for the park scan and the claim wake (orders and players are few, parked bots are not).
@@ -9566,7 +9649,7 @@ void BotManager::UpdateBots(uint32_t diff)
                         EmptyTown::Via const via = ask.answers.For(donor.horde, donor.level, [&]()
                         {
                             return EmptyTown::ViaFor(town->second, d.flashNodes, placeOk,
-                                {donor.level, donor.horde, nearConf.dangerLevels}, paused, airOk);
+                                LanderOf(donor.level, donor.horde, nearConf), paused, airOk);
                         });
                         if (via != EmptyTown::Via::None)
                             return 1;
@@ -9599,14 +9682,14 @@ void BotManager::UpdateBots(uint32_t diff)
                                 std::make_tuple(playerIndex, donor.horde, donor.level), 0, D::RefusedSpot);
                             if (first)
                             {
-                                auto const spotUnder = [&](uint32_t dangerLevels)
+                                auto const spotUnder = [&](FarPark::Lander const& who)
                                 {
                                     return FarPark::PickSpot(view.spots, d.flashNodes, [&](FarPark::Node const& n)
                                         { return FlashSpotZoneOk(n.zone, n.x, n.y, donor.level, donor.horde, p); }, 0,
-                                        {donor.level, donor.horde, dangerLevels}) != nullptr;
+                                        who) != nullptr;
                                 };
-                                known->second.first = spotUnder(nearConf.dangerLevels) ? 1 : 0;
-                                if (!known->second.first && nearConf.dangerLevels && tallies[playerIndex].bySide && spotUnder(0))
+                                known->second.first = spotUnder(LanderOf(donor.level, donor.horde, nearConf)) ? 1 : 0;
+                                if (!known->second.first && nearConf.dangerLevels && tallies[playerIndex].bySide && spotUnder({}))
                                     known->second.second = D::RefusedDanger;
                             }
                             answer = known->second.first;

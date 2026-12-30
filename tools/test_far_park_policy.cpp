@@ -185,6 +185,61 @@ int main()
         }
     }
 
+    // LivingNearEliteReach. Mok'rash, elite 50, stands alone on the spot: +12 levels and 4 above it, bots up to 58 are too weak.
+    {
+        F::EliteBy boss{50, 0, 20, true, true};
+        F::Node at;
+        at.z = 10;
+        auto const who = [](uint32_t level, bool horde = false) { return F::Lander{level, horde, 4, true, 12, 1.0f}; };
+        CHECKF(F::EliteMayReach(at, 0, 0, 10, 0, 1.0f, boss) && boss.gapYd == 0);
+        at.elites = {boss};
+        CHECKF(F::TooDangerous(at, who(39)) && F::TooDangerous(at, who(58)) && !F::TooDangerous(at, who(59)));
+        CHECKF(F::TooDangerous(at, who(39, true)));
+        // Off, or without LivingNearDangerLevels: lands. The log still sees him with the switch off.
+        F::Lander off = who(39);
+        off.eliteReach = false;
+        CHECKF(!F::TooDangerous(at, off) && F::EliteReaches(at, off));
+        F::Lander none = who(39);
+        none.dangerLevels = 0;
+        CHECKF(!F::TooDangerous(at, none) && !F::EliteReaches(at, none));
+        CHECKF(!F::TooDangerous(at, {}));
+        // He leaves his own side alone.
+        at.elites[0].alliance = false;
+        CHECKF(!F::TooDangerous(at, who(39)) && F::TooDangerous(at, who(39, true)));
+        at.elites[0].alliance = true;
+
+        // The core's reach: 20 yd at his level, a yard more or less a level, never under 5, at most 25 levels, times the rate.
+        CHECKF(F::AggroYd(20, 50, 50, 1) == 20 && F::AggroYd(20, 50, 40, 1) == 30 && F::AggroYd(20, 50, 58, 1) == 12);
+        CHECKF(F::AggroYd(20, 50, 25, 1) == 45 && F::AggroYd(20, 50, 1, 1) == 45 && F::AggroYd(20, 30, 60, 1) == 5);
+        CHECKF(F::AggroYd(3, 30, 60, 1) == 3 && F::AggroYd(20, 50, 40, 2) == 60);
+        CHECKF(F::AggroYd(20, 50, 40, 0) == 0 && F::AggroYd(0.5f, 50, 40, 1) == 0);
+        // 30 yd off a bot of 40 is just inside, one of 41 just outside; 10 yd of wandering bring him 10 yd nearer.
+        CHECKF(F::EliteMayReach(at, 30, 0, 10, 0, 1, boss) && boss.gapYd == 30);
+        at.elites = {boss};
+        CHECKF(F::TooDangerous(at, who(40)) && !F::TooDangerous(at, who(41)));
+        CHECKF(F::EliteMayReach(at, 40, 0, 10, 10, 1, boss) && boss.gapYd == 30);
+        CHECKF(F::EliteMayReach(at, 5, 0, 10, 10, 1, boss) && boss.gapYd == 0);
+        // Listed from the widest reach there is, and at most 20 yd above or below.
+        CHECKF(F::EliteMayReach(at, 45, 0, 10, 0, 1, boss) && !F::EliteMayReach(at, 46, 0, 10, 0, 1, boss));
+        CHECKF(F::EliteMayReach(at, 0, 0, 30, 0, 1, boss) && !F::EliteMayReach(at, 0, 0, 31, 0, 1, boss) &&
+            !F::EliteMayReach(at, 0, 0, -11, 0, 1, boss));
+        CHECKF(!F::EliteMayReach(at, 1, 0, 10, 0, 0, boss));
+
+        // The pick asks too, and the count is of the spots only this rule refuses.
+        nodes[1].mobLevelA = nodes[2].mobLevelA = 0;
+        nodes[1].elites = {{50, 0, 20, true, true}};
+        CHECKF(F::PickSpot(spots, nodes, any, 0, who(39))->node == 2 && F::PickSpot(spots, nodes, any, 0, who(59))->node == 1);
+        for (uint32_t roll = 0; roll < 8; ++roll) // off: the same picks with the same dice
+            CHECKF(F::PickSpot(spots, nodes, any, roll, off) == F::PickSpot(spots, nodes, any, roll, {39, false, 4}));
+        CHECKF(F::EliteRefused(spots, nodes, any, who(39)) == 1 && F::EliteRefused(spots, nodes, any, who(59)) == 0 &&
+            F::EliteRefused(spots, nodes, any, off) == 0);
+        CHECKF(F::EliteRefused(spots, nodes, [](F::Node const&) { return false; }, who(39)) == 0);
+        nodes[1].mobLevelA = 60; // refused before
+        CHECKF(F::EliteRefused(spots, nodes, any, who(39)) == 0);
+        nodes[1].mobLevelA = 0;
+        nodes[1].elites.clear();
+    }
+
     // The record of a spot: 2 failures of 10 leave it open, the third closes it for an hour; on trial after that one more
     // closes it again. What the caller does not note (the player left, the bot went offline) changes nothing.
     {
@@ -505,7 +560,7 @@ int main()
         "donors=0 noPaper=0 refused=0 orphans=0 dropped=0 bounce=1 bounceMoved=0 scanned=6 passParks=1 awake=near:2,always:1,enRoute:0,dead:0,combat:0,"
         "group:0,bg:0,owned:0,lease:0,hold:0,busy:0,preparing:0,forced:0,order:0,routine:1,stale:0,other:1 "
         "always=guild:0,friend:0,order:1 woken=7 "
-        "wokenHeld=director:1,go:2,enRoute:3 stay=4 nearRefused=seen:5,taxi:1,stacked:2,cap:3 sightMaxMs=2.5");
+        "wokenHeld=director:1,go:2,enRoute:3 stay=4 nearRefused=seen:5,taxi:1,stacked:2,cap:3 sightMaxMs=2.5 eliteRefused=0");
     // Nothing is cut off, however big the numbers.
     F::Counts big;
     big.parks = big.wakes = big.noSpot = big.noGoal = big.donors = big.noPaper = big.refused = big.orphans = big.dropped =

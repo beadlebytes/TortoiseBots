@@ -277,8 +277,7 @@ inline FarPark::Spot const* PickEven(std::vector<FarPark::Spot> const& spots, st
     {
         FarPark::Node const& n = nodes[s.node];
         if (Director::Dist2D(n.x, n.y, ask.x, ask.y) > conf.pickYd || !conf.Allows(static_cast<Kind>(n.extra)) ||
-            !ask.placeOk(n) ||
-            FarPark::Dangerous(ask.who.horde ? n.mobLevelH : n.mobLevelA, ask.who.level, ask.who.dangerLevels))
+            !ask.placeOk(n) || FarPark::TooDangerous(n, ask.who))
             continue;
         State const state = ask.record ? ask.record->StateOf(s.node) : State::Open;
         fit.push_back({&s, state, state == State::Closed ? ask.record->Failures(s.node) : 0});

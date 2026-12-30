@@ -172,6 +172,21 @@ int main()
     for (int i = 0; i < 200; ++i)
         seen.insert(pick(conf));
     CHECKR(seen.size() == 4);
+    ask.who = {39, false, 4, true, 12};
+    for (uint32_t i = 1; i < 4; ++i)
+    {
+        town[i].mobLevelA = 0;
+        town[i].elites = {{50, 0, 20, true, false}};
+    }
+    for (int i = 0; i < 20; ++i)
+        CHECKR(pick(conf) == 4); // LivingNearEliteReach
+    ask.who.eliteReach = false;
+    seen.clear();
+    for (int i = 0; i < 200; ++i)
+        seen.insert(pick(conf));
+    CHECKR(seen.size() == 4);
+    for (uint32_t i = 1; i < 4; ++i)
+        town[i].elites.clear();
     ask.who = {};
     // The record: open before slow before closed, the closed one with the fewest failures first.
     using End = F::SpotRecord::End;
