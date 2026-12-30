@@ -993,7 +993,7 @@ bool MoveToTravelTargetAction::TryMesaLift(WorldPosition const& location, float&
         if (AreaTableEntry const* area = location.GetArea())
             goalZone = area->ZoneId ? area->ZoneId : area->Id;
     ai::MesaLiftPick const pick = ai::MesaLiftFor(bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), botZone,
-        location.GetMapId(), location.getX(), location.getY(), location.getZ(), goalZone);
+        location.GetMapId(), location.getX(), location.getY(), location.getZ(), goalZone, ai::MesaLiftTopsOn());
     if (pick.dir == ai::MesaLiftDir::None || !MayRideLift(ai, bot))
         return RegainLiftDoor(nullptr);
 

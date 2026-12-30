@@ -32,7 +32,16 @@ bool Named(ai::MesaLiftPick const& pick, char const* name)
 } // namespace
 
 using ai::MesaLiftDir;
-using ai::MesaLiftFor;
+
+// Every trip tested through this must give the same lift with the old borders and the new ones.
+static ai::MesaLiftPick MesaLiftFor(uint32_t bm, float bx, float by, float bz, uint32_t bzone,
+    uint32_t gm, float gx, float gy, float gz, uint32_t gzone)
+{
+    ai::MesaLiftPick const before = ai::MesaLiftFor(bm, bx, by, bz, bzone, gm, gx, gy, gz, gzone, false);
+    ai::MesaLiftPick const after = ai::MesaLiftFor(bm, bx, by, bz, bzone, gm, gx, gy, gz, gzone, true);
+    CHECK(before.dir == after.dir && before.lift == after.lift);
+    return after;
+}
 
 int main()
 {
@@ -70,8 +79,10 @@ int main()
             for (int c = 0; c < lift.carCount; ++c)
             {
                 ai::LiftCar const& car = lift.cars[c];
-                CHECK(ai::InMesa(mesa, mesa.mapId, car.x, car.y, ai::LiftLevelZ(car, false)) == mesa.underground);
-                CHECK(ai::InMesa(mesa, mesa.mapId, car.x, car.y, ai::LiftLevelZ(car, true)) != mesa.underground);
+                for (bool const on : { false, true })
+                    CHECK(ai::InMesa(mesa, mesa.mapId, car.x, car.y, ai::LiftLevelZ(car, false), on) == mesa.underground);
+                for (bool const on : { false, true })
+                    CHECK(ai::InMesa(mesa, mesa.mapId, car.x, car.y, ai::LiftLevelZ(car, true), on) != mesa.underground);
                 CHECK(car.keys[car.keyCount - 1].dz == 0.0f && car.keys[0].dz == 0.0f);
                 for (bool top : { false, true })
                 {
@@ -169,6 +180,45 @@ int main()
     CHECK(!ai::LiftRideEndPlacesOnCar(true, 4519.7f, 410.5f, -5399.19f, -2504.62f));
     CHECK(!ai::LiftRideEndPlacesOnCar(true, -5420.0f, -2504.62f, -5399.19f, -2504.62f));
     CHECK(!ai::LiftRideEndPlacesOnCar(false, -5399.19f, -2504.62f, -5399.19f, -2504.62f));
+
+    // Borders with AiPlayerbot.MesaLiftTops: { place, down the lift at 0, at 1 }, to the ground below.
+    {
+        struct { float x, y, z; bool before, after; } const bluff[] = {
+            { -1057.5f, -288.5f, 159.1f, false, true },   // Kym Wildmane, Elder Rise
+            { -1006.0f, -295.0f, 159.0f, false, true },   // the spawn farthest out on Elder Rise
+            { -1475.0f, -81.0f, 161.0f, true, true },     // Holt Thunderhorn, Hunter Rise: farthest from the new centre
+            { -1277.9f, 138.5f, 131.9f, true, true },
+            { -1574.0f, 97.0f, 100.0f, false, false },    // the nearest Mulgore spawn above z 85
+            { -1400.0f, 400.0f, 100.0f, false, false },   // the Mulgore hill
+            { -1057.5f, -288.5f, 20.0f, false, false },   // the ground under Elder Rise
+        };
+        for (auto const& at : bluff)
+            for (bool const on : { false, true })
+                CHECK((ai::MesaLiftFor(1, at.x, at.y, at.z, 0, 1, -2350.0f, -350.0f, -9.0f, 0, on).dir ==
+                    MesaLiftDir::Down) == (on ? at.after : at.before));
+        // From the city to Elder Rise: down the lift before, on foot now.
+        CHECK(ai::MesaLiftFor(1, -1277.9f, 138.5f, 131.9f, 0, 1, -1057.5f, -288.5f, 159.1f, 0, false).dir == MesaLiftDir::Down);
+        CHECK(ai::MesaLiftFor(1, -1277.9f, 138.5f, 131.9f, 0, 1, -1057.5f, -288.5f, 159.1f, 0, true).dir == MesaLiftDir::None);
+
+        struct { float x, y, z; bool after; } const needles[] = {
+            { -4617.0f, -1852.0f, 86.0f, true },    // Brave Moonhorn, top station
+            { -4665.4f, -1827.7f, 85.4f, true },    // on the cars
+            { -4670.8f, -1849.6f, 85.4f, true },
+            { -4659.0f, -1828.8f, 85.5f, true },    // at the doors
+            { -4664.7f, -1851.8f, 85.7f, true },
+            { -4636.0f, -1922.0f, 84.0f, true },    // the station's ends
+            { -4589.0f, -1766.0f, 88.0f, true },
+            { -4904.7f, -1970.1f, 86.9f, false },   // Darkcloud Pinnacle
+            { -4760.0f, -1877.0f, 90.0f, false },   // its bandit nearest the lift
+            { -4840.0f, -1757.0f, 66.0f, false },   // where bots got stuck
+            { -4684.0f, -1714.0f, 92.0f, false },   // the wind serpent camp
+            { -4700.0f, -1740.0f, 90.0f, false },
+        };
+        for (auto const& at : needles)
+            for (bool const on : { false, true })
+                CHECK((ai::MesaLiftFor(1, at.x, at.y, at.z, ai::kThousandNeedlesZone, 1, -5000.0f, -2300.0f, -53.0f,
+                    ai::kThousandNeedlesZone, on).dir == MesaLiftDir::Down) == (!on || at.after));
+    }
 
     // Every top has a door, straight in front of its car; every car has at most one per level.
     for (ai::MesaLift const* lift : { &ai::kUndercityLifts[0], &ai::kUndercityLifts[1], &ai::kUndercityLifts[2],

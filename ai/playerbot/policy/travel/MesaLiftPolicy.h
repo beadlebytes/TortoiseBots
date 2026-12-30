@@ -155,6 +155,8 @@ namespace ai
         bool underground;
         MesaLift const* lifts;
         int liftCount;
+        // The circle with AiPlayerbot.MesaLiftTops on.
+        float newX, newY, newRadius;
     };
 
     inline constexpr LiftCar kFreewindCars[] = {
@@ -189,9 +191,12 @@ namespace ai
     // the lower lift stations at z 69 and below. Undercity creatures stand at x 1246-1814, y 20-479,
     // z -85..-23 under the Ruins of Lordaeron (z 55-69).
     inline constexpr Mesa kMesas[] = {
-        { 1, -5430.0f, -2450.0f, 150.0f, 60.0f, false, kFreewindLifts, 1 },
-        { 1, -1200.0f, 50.0f, 350.0f, 85.0f, false, kThunderBluffLifts, 2 },
-        { 0, 1530.0f, 250.0f, 400.0f, -15.0f, true, kUndercityLifts, 3 },
+        { 1, -5430.0f, -2450.0f, 150.0f, 60.0f, false, kFreewindLifts, 1, -5430.0f, -2450.0f, 150.0f },
+        // The old circle leaves out Elder Rise (21 spawns up to 396 yd from its centre): bots there were sent
+        // down the lift to reach the city beside them. In the new one: the zone's spawns up to 367 yd, its
+        // floors up to 408, and nothing else above z 85 nearer than 484.
+        { 1, -1200.0f, 50.0f, 350.0f, 85.0f, false, kThunderBluffLifts, 2, -1110.0f, -40.0f, 445.0f },
+        { 0, 1530.0f, 250.0f, 400.0f, -15.0f, true, kUndercityLifts, 3, 1530.0f, 250.0f, 400.0f },
     };
 
     // A ride that ends with the bot no longer at its car (a hearth, a rescue, the walk test's
@@ -205,10 +210,11 @@ namespace ai
         return placeable && std::hypot(botX - carX, botY - carY) <= kLiftAtCarYd;
     }
 
-    inline bool InMesa(Mesa const& mesa, uint32_t mapId, float x, float y, float z)
+    inline bool InMesa(Mesa const& mesa, uint32_t mapId, float x, float y, float z, bool newBorders)
     {
         return mapId == mesa.mapId && (mesa.underground ? z < mesa.splitZ : z > mesa.splitZ) &&
-            std::hypot(x - mesa.centreX, y - mesa.centreY) < mesa.radius;
+            (newBorders ? std::hypot(x - mesa.newX, y - mesa.newY) < mesa.newRadius :
+                std::hypot(x - mesa.centreX, y - mesa.centreY) < mesa.radius);
     }
 
     enum class MesaLiftDir
@@ -232,6 +238,8 @@ namespace ai
         MesaLift const* lift;
         uint32_t mapId, topZone, bottomZone;
         float bottomMaxZ;   // the bottom zone's floor; its mesas stand higher
+        // The top station's ground in the bottom zone, with AiPlayerbot.MesaLiftTops on.
+        float topX, topY, topYd;
     };
 
     inline constexpr uint32_t kBarrensZone = 17;
@@ -244,7 +252,10 @@ namespace ai
     };
     inline constexpr MesaLift kGreatLift[] = { { "Great Lift", kGreatLiftCars, 2 } };
     inline constexpr ZoneLift kZoneLifts[] = {
-        { kGreatLift, 1, kBarrensZone, kThousandNeedlesZone, 40.0f },
+        // kZoneLiftTopYd around the car takes in Darkcloud Pinnacle and the wind serpent camp, mesas with no
+        // way to the car: bots there walked at the cliff. The station itself, its way in from the Barrens
+        // included, lies within 100 yd of the point here, the spawns of those mesas from 136 yd on.
+        { kGreatLift, 1, kBarrensZone, kThousandNeedlesZone, 40.0f, -4620.0f, -1850.0f, 100.0f },
     };
 
     // The lift a trip needs between two zones, or to get into or out of a
@@ -252,7 +263,7 @@ namespace ai
     // straight line bot -> lift -> destination). A destination on another map counts
     // as outside the place. Zone ids are zones, not subzones.
     inline MesaLiftPick MesaLiftFor(uint32_t botMap, float bx, float by, float bz, uint32_t botZone,
-        uint32_t goalMap, float gx, float gy, float gz, uint32_t goalZone)
+        uint32_t goalMap, float gx, float gy, float gz, uint32_t goalZone, bool newBorders)
     {
         MesaLiftPick pick;
         // Zone links first: a Barrens bot heading for Freewind goes down the
@@ -265,7 +276,8 @@ namespace ai
             // to the lift counts as the top.
             LiftCar const& car = link.lift->cars[0];
             bool const botOnTop = botZone == link.topZone || (botZone == link.bottomZone && bz >= link.bottomMaxZ &&
-                std::hypot(bx - car.x, by - car.y) < kZoneLiftTopYd);
+                (newBorders ? std::hypot(bx - link.topX, by - link.topY) < link.topYd :
+                    std::hypot(bx - car.x, by - car.y) < kZoneLiftTopYd));
             if (botOnTop && goalZone == link.bottomZone)
                 pick.dir = MesaLiftDir::Down;
             else if (botZone == link.bottomZone && bz < link.bottomMaxZ && goalZone == link.topZone)
@@ -279,8 +291,8 @@ namespace ai
         {
             if (botMap != mesa.mapId)
                 continue;
-            bool const botIn = InMesa(mesa, botMap, bx, by, bz);
-            bool const goalIn = InMesa(mesa, goalMap, gx, gy, gz);
+            bool const botIn = InMesa(mesa, botMap, bx, by, bz, newBorders);
+            bool const goalIn = InMesa(mesa, goalMap, gx, gy, gz, newBorders);
             if (botIn == goalIn)
                 continue;
             pick.dir = goalIn != mesa.underground ? MesaLiftDir::Up : MesaLiftDir::Down;
