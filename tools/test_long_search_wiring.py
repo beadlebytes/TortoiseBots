@@ -57,6 +57,12 @@ class LongSearchWiring(unittest.TestCase):
         self.assertIn("nodes = ai::AreaList::ValueForWay(*areas, from, to, nodes);", SECOND)
         self.assertIn("LS::Try longTry(nodes, ", SECOND)
         self.assertEqual(NODE.count("AreaPlace("), 3)  # itself and the two ends
+        self.assertIn("area = area->IsZone() ? nullptr : GetAreaEntryByAreaID(area->ZoneId);", body(NODE, "static ai::AreaList::Place AreaPlace("))
+
+    def test_each_way_counts_in_its_own_list(self):
+        self.assertIn("        if (!nodes)\n            LS::Counters().leftOutByZone.Add(from.Zone(), to.Zone());\n    }\n    if (!nodes)\n", SECOND)
+        self.assertIn("    if (areas)\n        LS::Counters().triesByZone.Add(from.Zone(), to.Zone());\n", SECOND)
+        self.assertLess(SECOND.index("LS::NoteTry("), SECOND.index("triesByZone.Add("))
 
     def test_the_area_setting_is_live_and_written_down(self):
         host = read("host/BotHostAdapter.cpp")

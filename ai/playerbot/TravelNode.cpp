@@ -3663,8 +3663,8 @@ void TravelNodeMap::notePlanRoute(TravelNodeRoute& route) const
     }
 }
 
-// The areas a place lies in, for a setting by area (AreaList.h). Safe on the think pool, like the ground heights a path asks
-// for there: the building models are read under the core's shared lock, a missing ground file is loaded under a lock.
+// The areas a place lies in, for a setting by area (AreaList.h). Safe on the think pool: its jobs run only while all ground
+// is loaded and stays loaded (ThinkPool::TerrainSafe), and the building models are read under the core's shared lock.
 static ai::AreaList::Place AreaPlace(WorldPosition const& pos)
 {
     ai::AreaList::Place place;

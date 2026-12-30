@@ -210,7 +210,7 @@ static void ReloadLongSearchAreas()
         AreaEntry const* const area = AreaEntry::GetById(entry.area);
         if (!area)
         {
-            bad.push_back(std::to_string(entry.area) + ":" + std::to_string(entry.value) + " (no such area)");
+            bad.push_back(std::to_string(entry.area) + ":" + std::to_string(entry.value));
             continue;
         }
         list.push_back({ entry.area, LS::ClampNodes(entry.value) });
@@ -218,7 +218,7 @@ static void ReloadLongSearchAreas()
             (list.back().value ? std::to_string(list.back().value) + " nodes" : "off");
     }
     for (std::string const& entry : bad)
-        wrong += (wrong.empty() ? "; skipped, not area:nodes or listed twice: " : ", ") + entry;
+        wrong += (wrong.empty() ? "; skipped (not area:nodes, listed twice or no such area): " : ", ") + entry;
     LS::Areas().Set(std::move(list));
     TB_LOG_BASIC("TortoiseBots: second try by area (AiPlayerbot.LongSearchAreas): %s%s", shown.empty() ? "none, LongSearchNodes everywhere" :
         shown.c_str(), wrong.c_str());
