@@ -54,6 +54,20 @@ class JumpShowWiringTest(unittest.TestCase):
         self.assertEqual([JUMP.count(part) for part in order], [1] * len(order))
         self.assertEqual(sorted(order, key=JUMP.index), order)
 
+    def test_a_landing_far_above_the_plan_is_only_counted(self):
+        # After the landing is chosen, against the plan as it came in, at the block's own depth.
+        block = """            JumpArcPolicy::Count(JumpArcPolicy::Counters().planKept);
+
+        // Only counted, against the spot as it was planned, before the core's floor was asked there.
+        if (JumpArcPolicy::FarUp(landing.getZ(), dest.getZ()) &&
+            JumpArcPolicy::NoteFarUp(JumpArcPolicy::Counters(), landing.getZ() - dest.getZ(), """
+        self.assertEqual(JUMP.count(block), 1)
+        rest = JUMP[JUMP.index(block) + len(block):]
+        rest = rest[:rest.index("\n    }\n")]
+        self.assertIn('TB_LOG_BASIC("TortoiseBots: jump lands far above its plan: ', rest)
+        self.assertNotIn("landing =", rest)
+        self.assertNotIn("return", rest)
+
     def test_late_landing_moves_before_the_bot_does(self):
         order = ["JudgeJumpLanding(false, false, jumpStart.level);", "ai::JumpArcLand(this, travelJumpLandAt);",
                  "bot->Relocate(jumpDestination.getX()", "ShowJumpMove(bot, MSG_MOVE_FALL_LAND, bot->m_movementInfo"]

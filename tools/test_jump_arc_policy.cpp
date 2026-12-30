@@ -108,17 +108,21 @@ int main()
     Stats s;
     std::string const empty = "JUMPLAND foot 0 (late p50/p95/max 0/0/0 ms, pull-back p50/p95/max 0.00/0.00/0.00 yd, cut short 0) |"
         " mounted 0 (late p50/p95/max 0/0/0 ms, pull-back p50/p95/max 0.00/0.00/0.00 yd, cut short 0) |"
-        " blocked 0, plan kept 0, replaced 0";
+        " blocked 0, plan kept 0, replaced 0, far up 0 (at most 0.00 yd)";
     CHECK(TakeLine(s) == empty);
     Landed(s, a, a.airMs + 200, Carry(a, a.airMs + 200, open));
     a.mounted = true;
     Landed(s, a, a.airMs + 200, a.land);
     Count(s.blocked);
+    CHECK(FarUp(224.0f, 122.5f) && FarUp(104.1f, 100.0f) && !FarUp(103.9f, 100.0f) && !FarUp(20.0f, 100.0f));
+    CHECK(NoteFarUp(s, 5.0f, 70000));        // the first gets the line,
+    CHECK(!NoteFarUp(s, 101.5f, 129999));    // then none for a minute
+    CHECK(NoteFarUp(s, 60.0f, 130000));
     std::string const line = TakeLine(s);
     CHECK(line.find("foot 1 (late p50/p95/max 210/210/200 ms, pull-back p50/p95/max 0.10/0.10/0.00 yd, cut short 0)") != std::string::npos);
     CHECK(line.find("mounted 1 (late p50/p95/max 210/210/200 ms, pull-back p50/p95/max 1.4") != std::string::npos ||
         line.find("mounted 1 (late p50/p95/max 210/210/200 ms, pull-back p50/p95/max 1.5") != std::string::npos);
-    CHECK(line.find("yd, cut short 1) | blocked 1, plan kept 0, replaced 0") != std::string::npos);
+    CHECK(line.find("yd, cut short 1) | blocked 1, plan kept 0, replaced 0, far up 3 (at most 101.50 yd)") != std::string::npos);
     CHECK(TakeLine(s) == empty);
 
     std::printf("passed: %d checks\n", checks);

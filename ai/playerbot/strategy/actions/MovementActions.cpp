@@ -7993,6 +7993,14 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
         }
         else
             JumpArcPolicy::Count(JumpArcPolicy::Counters().planKept);
+
+        // Only counted, against the spot as it was planned, before the core's floor was asked there.
+        if (JumpArcPolicy::FarUp(landing.getZ(), dest.getZ()) &&
+            JumpArcPolicy::NoteFarUp(JumpArcPolicy::Counters(), landing.getZ() - dest.getZ(), static_cast<uint64>(
+                std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count())))
+            TB_LOG_BASIC("TortoiseBots: jump lands far above its plan: %s map %u from %.1f %.1f %.1f to %.1f %.1f %.1f, planned %.1f, by the %s",
+                bot->GetName(), bot->GetMapId(), arc.from.x, arc.from.y, arc.from.z, landing.getX(), landing.getY(), landing.getZ(),
+                dest.getZ(), arc.on ? "arc" : "plan");
     }
 
     if (!goodLanding)

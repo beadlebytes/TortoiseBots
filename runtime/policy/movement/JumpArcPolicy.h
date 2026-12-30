@@ -31,6 +31,8 @@ namespace ai::JumpArcPolicy
     constexpr std::uint32_t kMaxAirMs = 2000;
     constexpr float kPlanSlackYd = 1.0f;  // the plan measures in steps of a tenth of the jump
     constexpr float kPlanDropYd = 2.0f;   // lower than the planned landing: into a gap, or a floor the lookup missed
+    constexpr float kFarUpYd = 4.0f;      // higher over the planned spot than this: the core answered a hilltop, not a floor
+    constexpr std::uint64_t kFarUpLineMs = 60000; // one line with a place in this time, for all bots together
     constexpr float kCarryMaxYd = 9.0f;   // 0.6 s late on a fast mount
     constexpr float kCarryStepYd = 1.0f;
     constexpr float kCarryStepUpYd = 1.0f; // floor up or down from one step to the next
@@ -89,6 +91,13 @@ namespace ai::JumpArcPolicy
         return reachYd > planYd + kPlanSlackYd || landZ < planZ - kPlanDropYd;
     }
 
+    // Does the jump end far above the spot it was planned to? Only counted: under a wall set into a hill the core finds no
+    // building floor and answers the hill's surface.
+    inline bool FarUp(float landZ, float planZ)
+    {
+        return landZ - planZ > kFarUpYd;
+    }
+
     // Where a landing at elapsedMs goes: along the line of flight as far as the client is, or as far as the way is free.
     // stepTo(from, to) sets to.z to the floor and says whether the bot can stand there with nothing in between.
     template <class StepTo>
@@ -126,6 +135,9 @@ namespace ai::JumpArcPolicy
         std::atomic<std::uint32_t> blocked{0};     // jumps not started
         std::atomic<std::uint32_t> planKept{0};    // running jumps landed the old way: to a chosen spot, or a player's order
         std::atomic<std::uint32_t> replaced{0};    // another jump took over, or the floor guard moved the landing
+        std::atomic<std::uint32_t> farUp{0};       // jumps started to a landing far above the planned spot
+        std::atomic<std::uint32_t> farUpMostCm{0};
+        std::atomic<std::uint64_t> farUpNextMs{0}; // when the next line with a place may be written
     };
 
     inline Stats& Counters()
@@ -137,6 +149,17 @@ namespace ai::JumpArcPolicy
     inline void Count(std::atomic<std::uint32_t>& c)
     {
         c.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    // Counts one such jump; true when its place gets the line. nowMs is a steady clock.
+    inline bool NoteFarUp(Stats& s, float byYd, std::uint64_t nowMs)
+    {
+        Count(s.farUp);
+        std::uint32_t const cm = static_cast<std::uint32_t>(byYd * 100.0f + 0.5f);
+        std::uint32_t most = s.farUpMostCm.load(std::memory_order_relaxed);
+        while (cm > most && !s.farUpMostCm.compare_exchange_weak(most, cm, std::memory_order_relaxed)) {}
+        std::uint64_t next = s.farUpNextMs.load(std::memory_order_relaxed);
+        return nowMs >= next && s.farUpNextMs.compare_exchange_strong(next, nowMs + kFarUpLineMs, std::memory_order_relaxed);
     }
 
     inline void Landed(Stats& s, Arc const& a, std::uint32_t elapsedMs, Point const& at)
@@ -167,8 +190,9 @@ namespace ai::JumpArcPolicy
                 s.cutShort[i].exchange(0, std::memory_order_relaxed));
             line += buf;
         }
-        std::snprintf(buf, sizeof(buf), " blocked %u, plan kept %u, replaced %u", s.blocked.exchange(0, std::memory_order_relaxed),
-            s.planKept.exchange(0, std::memory_order_relaxed), s.replaced.exchange(0, std::memory_order_relaxed));
+        std::snprintf(buf, sizeof(buf), " blocked %u, plan kept %u, replaced %u, far up %u (at most %.2f yd)", s.blocked.exchange(0, std::memory_order_relaxed),
+            s.planKept.exchange(0, std::memory_order_relaxed), s.replaced.exchange(0, std::memory_order_relaxed),
+            s.farUp.exchange(0, std::memory_order_relaxed), s.farUpMostCm.exchange(0, std::memory_order_relaxed) / 100.0);
         return line + buf;
     }
 }
