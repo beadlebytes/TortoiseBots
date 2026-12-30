@@ -39,8 +39,9 @@ int main()
     CHECK(!Try::Current() && !Try::MustStop());
 
     Stats s;
-    CHECK(TakeLine(s, 300, 0) == "direct ways of travel plans (300 s, LongSearchNodes 0): 0, ended short in the turn 0 (travel moves 0), on the pool 0 "
-        "(300 yd or more 0), second tries 0, won 0, out of time 0, second tries ms total 0.0 longest 0.0, both tries longest 0.0");
+    CHECK(TakeLine(s, 300, 0, 0) == "direct ways of travel plans (300 s, LongSearchNodes 0): 0, ended short in the turn 0 (travel moves 0), on the pool 0 "
+        "(300 yd or more 0), second tries 0, won 0, out of time 0, second tries ms total 0.0 longest 0.0, both tries longest 0.0, "
+        "LongSearchAreas 0, tries by area -, left out by area -");
     NoteWay(s, true, true, false, 1000.0f);
     NoteWay(s, true, false, true, 1000.0f);
     NoteWay(s, false, false, false, 299.0f); // short, in the turn, a fight or a command
@@ -52,9 +53,19 @@ int main()
     NoteTry(s, false, true, 30000, 41000);
     NoteTry(s, true, true, 1500, 2000); // near enough when its time ran out: won, not out of time
     NoteNoTime(s);
-    CHECK(TakeLine(s, 300, 4096) == "direct ways of travel plans (300 s, LongSearchNodes 4096): 7, ended short in the turn 2 (travel moves 1), on the pool 3 "
-        "(300 yd or more 2), second tries 3, won 2, out of time 2, second tries ms total 40.5 longest 30.0, both tries longest 41.0");
-    CHECK(TakeLine(s, 300, 0).find("LongSearchNodes 0): 0, ended short in the turn 0") != std::string::npos); // the line takes the counters
+    for (int i = 0; i < 12; ++i)
+        s.triesByZone.Add(28, 28);
+    s.triesByZone.Add(28, 139);
+    for (std::uint32_t zone = 1; zone <= 22; ++zone)
+        s.leftOutByZone.Add(zone, zone);
+    s.leftOutByZone.Add(22, 22);
+    CHECK(TakeLine(s, 300, 4096, 2) == "direct ways of travel plans (300 s, LongSearchNodes 4096): 7, ended short in the turn 2 (travel moves 1), on the pool 3 "
+        "(300 yd or more 2), second tries 3, won 2, out of time 2, second tries ms total 40.5 longest 30.0, both tries longest 41.0, LongSearchAreas 2, "
+        "tries by area 28 x12, 28>139 x1, left out by area 22 x2, 1 x1, 2 x1, 3 x1, 4 x1, 5 x1, 6 x1, 7 x1, 8 x1, 9 x1, 10 x1, "
+        "11 x1, 12 x1, 13 x1, 14 x1, 15 x1, 16 x1, 17 x1, 18 x1, 19 x1, 2 more x2");
+    std::string const empty = TakeLine(s, 300, 0, 0);
+    CHECK(empty.find("LongSearchNodes 0): 0, ended short in the turn 0") != std::string::npos &&
+        empty.find("tries by area -, left out by area -") != std::string::npos); // the line takes the counters
 
     std::printf("%s: %d checks, %d failed\n", failed ? "FAILED" : "ok", checks, failed);
     return failed ? 1 : 0;

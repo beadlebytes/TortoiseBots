@@ -183,6 +183,47 @@ static float ReadLiveConfFloat(char const* shortName, char const* fullName, floa
     return value.empty() ? defaultValue : static_cast<float>(std::atof(value.c_str()));
 }
 
+// The same for a text: unset gives an empty one.
+static std::string ReadLiveConfText(char const* shortName, char const* fullName)
+{
+    std::string value;
+    for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries(shortName))
+        if (entry.first == fullName)
+            value = entry.second;
+    return value.empty() ? sConfig.GetStringDefault(fullName, "") : value;
+}
+
+// AiPlayerbot.LongSearchAreas: the second try's room for single zones and subzones. Read by the world thread only.
+static void ReloadLongSearchAreas()
+{
+    namespace LS = ai::LongSearch;
+    static std::string last; // T4: world-thread; the text read last
+    std::string const text = ReadLiveConfText("LongSearchAreas", "AiPlayerbot.LongSearchAreas");
+    if (text == last)
+        return;
+    last = text;
+    std::vector<std::string> bad;
+    ai::AreaList::List list;
+    std::string shown, wrong;
+    for (ai::AreaList::Entry const& entry : ai::AreaList::Parse(text, bad))
+    {
+        AreaEntry const* const area = AreaEntry::GetById(entry.area);
+        if (!area)
+        {
+            bad.push_back(std::to_string(entry.area) + ":" + std::to_string(entry.value) + " (no such area)");
+            continue;
+        }
+        list.push_back({ entry.area, LS::ClampNodes(entry.value) });
+        shown += (shown.empty() ? "" : ", ") + std::to_string(entry.area) + " " + (area->Name ? area->Name : "?") + ": " +
+            (list.back().value ? std::to_string(list.back().value) + " nodes" : "off");
+    }
+    for (std::string const& entry : bad)
+        wrong += (wrong.empty() ? "; skipped, not area:nodes or listed twice: " : ", ") + entry;
+    LS::Areas().Set(std::move(list));
+    TB_LOG_BASIC("TortoiseBots: second try by area (AiPlayerbot.LongSearchAreas): %s%s", shown.empty() ? "none, LongSearchNodes everywhere" :
+        shown.c_str(), wrong.c_str());
+}
+
 // Whom a bot with the seek role attacks (AiPlayerbot.WorldPvpOdds*).
 static void ReloadWorldPvpOddsKeys()
 {
@@ -266,6 +307,7 @@ static void ReloadTurnCapKeys()
         if (changed)
             TB_LOG_BASIC("TortoiseBots: second try for a travel plan whose direct way ends short (AiPlayerbot.LongSearchNodes): %u nodes%s, "
                 "%u corners, both tries at most about %u ms", nodes, nodes ? "" : " (off)", corners, maxMs);
+        ReloadLongSearchAreas();
     }
     uint32 const frozenSec = ai::MoveFreeze::ClampSec(ReadLiveConfUint("FrozenBotLogSec", "AiPlayerbot.FrozenBotLogSec",
         ai::MoveFreeze::kDefaultSec));
@@ -635,7 +677,8 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 std::string const partLine = KP::TakeLine(KP::Counters(), sinceMs / 1000, KP::On().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", partLine.c_str());
                 namespace LS = ai::LongSearch;
-                std::string const wayLine = LS::TakeLine(LS::Counters(), sinceMs / 1000, LS::Conf().nodes.load(std::memory_order_relaxed));
+                std::string const wayLine = LS::TakeLine(LS::Counters(), sinceMs / 1000, LS::Conf().nodes.load(std::memory_order_relaxed),
+                    LS::Areas().Size());
                 TB_LOG_BASIC("TortoiseBots: %s", wayLine.c_str());
                 namespace MF = ai::MoveFreeze;
                 std::string const frozenLine = MF::TakeLine(MF::Counters(), sinceMs / 1000, MF::LimitSec().load(std::memory_order_relaxed));

@@ -41,12 +41,35 @@ class LongSearchWiring(unittest.TestCase):
     def test_only_short_ways_on_the_pool(self):
         self.assertIn("startPos.GetMapId() > 1 || startPos.GetMapId() != endPos.GetMapId()", SECOND)
         self.assertIn("bool const onPool = TortoiseBots::GraphCache::InPool();", SECOND)
-        self.assertIn("if (arrived || !onPool || !nodes)\n        return {};", SECOND)
+        self.assertIn("if (arrived || !onPool)\n        return {};", SECOND)
+        self.assertIn("if (!nodes)\n        return {};\n    uint64 const untilUs", SECOND)
 
     def test_counted_also_when_off(self):
-        self.assertLess(SECOND.index("LS::NoteWay("), SECOND.index("!nodes)"))
+        self.assertLess(SECOND.index("LS::NoteWay("), SECOND.index("if (!nodes)"))
         self.assertIn("LS::NoteWay(LS::Counters(), arrived, onPool, ai::turndeadline::InYieldScope(), startPos.distance(endPos));", SECOND)
         self.assertIn("LS::NoteTry(LS::Counters(), won, outOfTime, doneUs - tryUs, doneUs - directUs);", SECOND)
+
+    def test_areas_only_for_a_short_way_on_the_pool_with_a_list(self):
+        lookup = SECOND.index("from = AreaPlace(startPos);\n        to = AreaPlace(endPos);")
+        self.assertLess(SECOND.index("if (arrived || !onPool)"), lookup)
+        self.assertLess(SECOND.index("areas = LS::Areas().Get();\n    if (areas)\n    {"), lookup)
+        self.assertLess(lookup, SECOND.index("uint64 const tryUs = LS::NowUs();"))  # inside the time limit, not the try's own
+        self.assertIn("nodes = ai::AreaList::ValueForWay(*areas, from, to, nodes);", SECOND)
+        self.assertIn("LS::Try longTry(nodes, ", SECOND)
+        self.assertEqual(NODE.count("AreaPlace("), 3)  # itself and the two ends
+
+    def test_the_area_setting_is_live_and_written_down(self):
+        host = read("host/BotHostAdapter.cpp")
+        self.assertIn("ReloadLongSearchAreas();", body(host, "static void ReloadTurnCapKeys()"))
+        reload = body(host, "static void ReloadLongSearchAreas()")
+        self.assertIn('ReadLiveConfText("LongSearchAreas", "AiPlayerbot.LongSearchAreas")', reload)
+        self.assertIn("LS::ClampNodes(entry.value)", reload)
+        self.assertLess(reload.index("LS::Areas().Set("), reload.index("TB_LOG_BASIC("))
+        self.assertIn("LS::Areas().Size())", host)
+        self.assertIn("\n# AiPlayerbot.LongSearchAreas =\n", read("ai/playerbot/aiplayerbot.conf.dist.in"))
+        self.assertIn("### `AiPlayerbot.LongSearchAreas`", read("docs/server/settings/world-population.md"))
+        self.assertIn("LongSearchAreas <n>, tries by area <list>, left out by area <list>`", read("docs/server/settings/logging.md"))
+        self.assertIn("AiPlayerbot.LongSearchAreas", read("CHANGELOG.md"))
 
     def test_the_time_stop(self):
         self.assertIn("untilUs = directUs + ", SECOND)

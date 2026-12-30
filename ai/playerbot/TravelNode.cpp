@@ -3663,9 +3663,23 @@ void TravelNodeMap::notePlanRoute(TravelNodeRoute& route) const
     }
 }
 
+// The areas a place lies in, for a setting by area (AreaList.h). Safe on the think pool, like the ground heights a path asks
+// for there: the building models are read under the core's shared lock, a missing ground file is loaded under a lock.
+static ai::AreaList::Place AreaPlace(WorldPosition const& pos)
+{
+    ai::AreaList::Place place;
+    AreaTableEntry const* area = pos.GetArea();
+    for (std::size_t i = 0; area && i < place.areas.size(); ++i)
+    {
+        place.areas[i] = area->Id;
+        area = area->IsZone() ? nullptr : GetAreaEntryByAreaID(area->ZoneId);
+    }
+    return place;
+}
+
 // AiPlayerbot.LongSearchNodes (LongSearchPolicy.h): the direct way of a plan that began at directUs is counted, and when it
 // ended short of the goal on the think pool it is planned once more, with more room. The way that arrives, else empty: the
-// plan goes on as without it.
+// plan goes on as without it. With entries in AiPlayerbot.LongSearchAreas the zones and subzones of both ends decide.
 static std::vector<WorldPosition> SecondDirectTry(WorldPosition const& startPos, WorldPosition const& endPos, Unit* unit,
     bool arrived, uint64 directUs)
 {
@@ -3674,8 +3688,20 @@ static std::vector<WorldPosition> SecondDirectTry(WorldPosition const& startPos,
         return {};
     bool const onPool = TortoiseBots::GraphCache::InPool();
     LS::NoteWay(LS::Counters(), arrived, onPool, ai::turndeadline::InYieldScope(), startPos.distance(endPos));
-    uint32 const nodes = LS::Conf().nodes.load(std::memory_order_relaxed);
-    if (arrived || !onPool || !nodes)
+    if (arrived || !onPool)
+        return {};
+    uint32 nodes = LS::Conf().nodes.load(std::memory_order_relaxed);
+    ai::AreaList::Place from, to;
+    std::shared_ptr<ai::AreaList::List const> const areas = LS::Areas().Get();
+    if (areas)
+    {
+        from = AreaPlace(startPos);
+        to = AreaPlace(endPos);
+        nodes = ai::AreaList::ValueForWay(*areas, from, to, nodes);
+        if (!nodes)
+            LS::Counters().leftOutByZone.Add(from.Zone(), to.Zone());
+    }
+    if (!nodes)
         return {};
     uint64 const untilUs = directUs + uint64(LS::Conf().maxMs.load(std::memory_order_relaxed)) * 1000;
     uint64 const tryUs = LS::NowUs();
@@ -3696,6 +3722,8 @@ static std::vector<WorldPosition> SecondDirectTry(WorldPosition const& startPos,
     bool const won = endPos.isPathTo(path, sPlayerbotAIConfig.spellDistance); // near enough, as for the first try
     uint64 const doneUs = LS::NowUs();
     LS::NoteTry(LS::Counters(), won, outOfTime, doneUs - tryUs, doneUs - directUs);
+    if (areas)
+        LS::Counters().triesByZone.Add(from.Zone(), to.Zone());
     if (won)
         return path;
     WorldPosition::LastPathStepType() = firstType; // of the answer that stands

@@ -84,6 +84,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.PathFloorLookUpYd`](#aiplayerbotpathfloorlookupyd) | `2` | How far above a path point the search for its floor starts, in yards. |
 | [`AiPlayerbot.KeepPartOverNoPath`](#aiplayerbotkeeppartovernopath) | `0` | A path search that fails does not replace the part of the way already found. |
 | [`AiPlayerbot.LongSearchNodes`](#aiplayerbotlongsearchnodes) | `0` | Room for a second try when the direct way of a travel plan ends short. |
+| [`AiPlayerbot.LongSearchAreas`](#aiplayerbotlongsearchareas) | (empty) | Its own room for that second try in single zones and subzones. |
 | [`AiPlayerbot.LongSearchCorners`](#aiplayerbotlongsearchnodes) | `16` | Corners the second try looks ahead. |
 | [`AiPlayerbot.LongSearchMaxMs`](#aiplayerbotlongsearchnodes) | `40` | Milliseconds after which the second try is given up. |
 | [`AiPlayerbot.TravelTriggerCheck`](#aiplayerbottraveltriggercheck) | `0` | Bots leave teleport triggers alone whose condition they do not meet, also the round ones. |
@@ -1024,6 +1025,16 @@ Room, in nodes, for a second try when the direct way of a bot's travel plan ends
 A travel plan first asks the walking map for the direct way, and the travel graph (roads, flights, boats) when that ends short. The core's path search stops at 2048 nodes and hands back the part it has, and a long way through hills can need more. With this setting a direct way that ends short is tried once more before the graph is asked: with this many nodes, `AiPlayerbot.LongSearchCorners` corners looked ahead instead of 3, and at each step the part that ends nearer the goal. When it arrives, within `AiPlayerbot.SpellDistance` yards and less than 2 yards in height as for the first try, the bot walks it; else the plan goes on exactly as without it. A direct way that arrives at the first try costs nothing more.
 
 It holds for goals less than 3,000 yards away on maps 0 and 1, and only for plans made on the think pool (`AiPlayerbot.AsyncMovePlan 1`), where the server does not wait for them. Plans made in a bot's turn, moves in a fight, short moves, walks to and from the points of the travel graph, dungeons and creatures are not touched. The second try stops at the first step that ends `AiPlayerbot.LongSearchMaxMs` milliseconds after the start of the first one; one step can still run past that. A way already found is walked to its end after a change of the setting. Each think thread that makes a second try keeps a search object of about 170 KB per map at 4096 nodes. See the direct ways line in [Logging](logging.md).
+
+### `AiPlayerbot.LongSearchAreas`
+`AiPlayerbot.LongSearchNodes` for single zones and subzones.
+**Default:** empty (`LongSearchNodes` everywhere, as before) · **Values:** `area:nodes`, with commas between; the area is a number from `area_template`, the nodes are as for `LongSearchNodes`, `0` = no second try there · **Restart:** not needed, `.reload config`
+
+`28:4096` turns the second try on in Western Plaguelands and leaves the rest of the world as it is. `28:4096,2298:0` does the same without Caer Darrow, one of its subzones. At one place the entry of the subzone counts, else that of its zone, else `LongSearchNodes`.
+
+Start and goal of the way are looked up each for itself, and the smaller number counts: when one end is off, there is no second try. So trips from or to other zones stay as they are. A bot from outside gets the second try once it plans again inside the zone, and a way between two places inside may cut a corner of a neighbour zone. `LongSearchCorners` and `LongSearchMaxMs` hold everywhere, and so do the limits of `LongSearchNodes` (goals less than 3,000 yards away, maps 0 and 1, plans on the think pool). The areas are looked up only when a direct way ended short, and that time counts in `LongSearchMaxMs`.
+
+An entry that is not two whole numbers, names no known area or repeats one is skipped; the others count. Each change writes `TortoiseBots: second try by area ...` with the whole list and the skipped entries. Use the same number of nodes everywhere if you can: a think thread keeps one search object per map and makes it anew when the number changes.
 
 ### `AiPlayerbot.TravelTriggerCheck`
 Whether bots leave a teleport trigger alone when they do not meet its condition, also a round one.

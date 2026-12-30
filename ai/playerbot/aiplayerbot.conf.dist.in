@@ -378,8 +378,13 @@ AiPlayerbot.StuckTravelTeleport = 1
 # goal less than 3,000 yd away tries that way once more with this much room, before it asks the travel graph. It counts when
 # it arrives (within SpellDistance and 2 yd in height), else the plan goes on as before. Only for plans made on the think pool
 # (AsyncMovePlan 1). 0 = no second try, as before. Needs a core with PathFinder::SetLongSearch.
-# Line every five minutes, also at 0: "direct ways of travel plans ...". Live on `.reload config`, like the two below.
+# Line every five minutes, also at 0: "direct ways of travel plans ...". Live on `.reload config`, like the three below.
 # AiPlayerbot.LongSearchNodes = 0
+# The same number for single areas, as area:nodes with commas between. An area is a zone or a subzone, by its number in
+# area_template; 0 nodes = no second try there. The subzone's entry counts before its zone's, that before LongSearchNodes. Both
+# ends of the way are looked up and the smaller number counts. Example: 28:4096,2298:0 = Western Plaguelands without Caer
+# Darrow. Empty = LongSearchNodes everywhere. Live on `.reload config`.
+# AiPlayerbot.LongSearchAreas =
 # Corners of the way the second try looks ahead (3 to 32; the first one looks 3 ahead).
 # AiPlayerbot.LongSearchCorners = 16
 # Milliseconds after which the second try stops at its next step and the plan goes on without it, counted from the start of
