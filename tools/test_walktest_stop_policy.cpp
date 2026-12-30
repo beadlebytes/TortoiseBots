@@ -388,6 +388,11 @@ static void TestTimeAndWords()
     CHECK(std::string(OldWord("island", mark)) == "island");
     mark.rule = Rule::Time;
     CHECK(std::string(OldWord("arrived", mark)) == "failed");
+    CHECK(std::string(OldWhy("arrived", mark, "")) == "out of time by the old rules, arrived later");
+    CHECK(std::string(OldWhy("arrived-with-hops", mark, "")) == "out of time by the old rules, arrived later");
+    CHECK(std::string(OldWhy("failed", mark, "died")) == "died");
+    mark.rule = Rule::Still;
+    CHECK(std::string(OldWhy("arrived", mark, "")).empty());
     OldMark hopped;
     hopped.closed = true;
     CHECK(!hopped.Open());

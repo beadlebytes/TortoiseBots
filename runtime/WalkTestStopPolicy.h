@@ -358,6 +358,13 @@ inline char const* OldWord(char const* result, OldMark const& mark)
     return mark.rule == Rule::Time ? "failed" : "arrived-with-hops";
 }
 
+// The reason beside that word: an arrival that turns into "failed" gets one, as every failed line has (the scripts read
+// "out of time" at its start).
+inline char const* OldWhy(char const* result, OldMark const& mark, char const* why)
+{
+    return result[0] == 'a' && mark.rule == Rule::Time ? "out of time by the old rules, arrived later" : why;
+}
+
 inline char const* NewWord(char const* result, uint32_t hops)
 {
     return result[0] != 'a' ? "failed" : hops ? "hops" : "arrived";

@@ -811,6 +811,7 @@ namespace
             (test.pair.ay - test.pair.by) * (test.pair.ay - test.pair.by));
         // With stoprules=plan the word is the old rules' and the new one stands at the end; else the end is empty.
         std::string const lineEnd = Stops().plan ? WalkTestStop::LineEnd(result, test.hops, test.oldMark) : std::string();
+        why = WalkTestStop::OldWhy(result, test.oldMark, why); // before the word changes
         result = WalkTestStop::OldWord(result, test.oldMark);
         sLog.outString("TRAVELWALKTEST result zone=[%s] label=[%s] map=%u %s hops=%u seconds=%u unserved=%u walked=%.0f straight=%.0f left=%.0f at=(%.1f %.1f %.1f) bot=%s%s%s%s",
             test.pair.zone.c_str(), test.pair.label.c_str(), test.pair.mapId, result, test.hops,
