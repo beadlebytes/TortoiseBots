@@ -2284,11 +2284,18 @@ static void CountWalkSent(PlayerbotAI* ai, Player* bot, WorldPosition const& bot
     auto const stored = [&](std::size_t i) { return static_cast<std::size_t>(std::max<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(i) - course.shift, 0)); };
     std::size_t const base = stored(look.first), climbFrom = stored(look.climbFrom) - base, climbTo = stored(look.climbTo) - base;
     auto const [from, until] = BlindWalk::Window(std::min(stored(look.last) + 1, steps.size()) - base, climbFrom, climbTo);
-    place.points.reserve(until - from);
+    place.points.reserve(until - from + 1);
     for (std::size_t k = base + from; k < base + until; ++k)
         place.points.push_back({ steps[k].point.getX(), steps[k].point.getY(), steps[k].point.getZ() });
     place.climbFrom = climbFrom - from;
-    place.climbTo = climbTo - from;
+    place.climbTo = std::min(climbTo - from, place.points.size() - 1);
+    place.savedRise = place.points[place.climbTo].z - place.points[place.climbFrom].z;
+    if (look.climbFrom == 0) // no map before it: the climb is the bot's first step, maybe the last one of the link before
+    {
+        place.standFirst = true;
+        place.points.insert(place.points.begin(), place.stand);
+        ++place.climbTo;
+    }
     BlindWalk::WorstWalk().Offer(std::move(place));
 }
 
@@ -2495,10 +2502,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     if (bot->GetTransport())
         init.SetTransport(bot->GetTransport()->GetGUIDLow());
     init.Launch();
-    bool const boat = bot->GetTransport() != nullptr, refused = bot->movespline->GetId() == firstId;
-    course.asked = course.asked && !boat && !refused;
-    CountWalkSent(ai, bot, botPos, course, boat ? BlindWalk::kBoat : refused ? BlindWalk::kRefused :
-        hazardRewrote ? BlindWalk::kHazard : BlindWalk::kWater, pointPath, movePath.GetPath());
+    bool const refused = bot->movespline->GetId() == firstId;
+    course.asked = course.asked && !refused;
+    CountWalkSent(ai, bot, botPos, course, refused ? BlindWalk::kRefused : hazardRewrote ? BlindWalk::kHazard : BlindWalk::kWater,
+        pointPath, movePath.GetPath()); // never on a boat: MoveTo2 has left before
     dispatchMove.floorMark.Walk(LandWalkFloor::kMain, firstId, bot->movespline->GetId(), pointPath.back().x, pointPath.back().y, pointPath.back().z);
     if (onePath)
     {

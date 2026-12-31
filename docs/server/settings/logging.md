@@ -617,14 +617,15 @@ Seconds between two `walks on saved points` lines. Temporary, log only.
 
 Before a bot walks a leg of its trip, the walking map is asked for a way to the leg's end. When there is none, the map leads to a nearer point and the bot walks the saved points after that without it, or it walks the saved points from the first step ("blind").
 
-`TortoiseBots: walks on saved points (<s> s, in brackets with a player close by): sent <n> (<n>): led by the map to the end ..., part of the way, then blind ..., blind from the start ...; left out: road ..., water ..., around a hazard ..., one point ..., on a boat ..., refused by the core ...; blind and steep climbs <n> (<n>), highest <yd> yd | dungeons: <the same>`
+`TortoiseBots: walks on saved points (<s> s, in brackets with a player close by): sent <n> (<n>): led by the map to the end ..., part of the way, then blind ..., blind from the start ...; left out: road ..., water ..., around a hazard ..., one point ..., refused by the core ...; blind and steep climbs <n> (<n>), highest <yd> yd | dungeons: <the same>`
 
-- `sent` is counted apart from the rest: all the others together make the same number.
-- `left out`: the road planner's own roads, swimming, ways bent around a hazard, single points, boats, and points the core did not accept (it then walks a way of its own).
+- `sent` is counted apart from the rest: all the others together make the same number. It holds every walk of the bots' main walk, also short ones whose points come from a fresh path search and not from saved links; most of those are led to the end. So `blind` against `sent` is not the share of the walks on saved links.
+- `close by`: within `AiPlayerbot.ReactDistance`.
+- `left out`: the road planner's own roads, swimming, ways bent around a hazard, single points, and points the core did not accept (it then walks a way of its own). Where a leg leaves the road again, the points after it are not road points: that walk counts under `part of the way, then blind`.
 - `climbs`: walks that rise more than 1.2 yards in one piece, steeper than 50 degrees, on points walked blind.
 - The same way counts again each time the bot sets off on it. Long legs that a bot without a player close by skips by teleport are not walks.
 
-`TortoiseBots: worst walk on saved points: <bot>: map <n> from <the bot's place> to <the end of the blind stretch>, <kind>, climb <yd> yd at <its foot>, player <0/1>, links <a>><b> ..., climb on <a>><b>` comes at most once a minute, only when there was a climb, and passes over the places of the last 16 lines. The numbers are node ids of `ai_playerbot_travelnode`. `links -`: the points are from a path search, not from a saved link; `links busy`: the travel graph was being changed.
+`TortoiseBots: worst walk on saved points: <bot>: map <n>[ (dungeon)] from <the bot's place> to <the end of the blind stretch>, <kind>, climb <yd> yd (saved points rise <yd> there) at <its foot>, player <0/1>, links <a>><b> ..., climb on <a>><b>` comes at most once a minute, only when there was a climb, and passes over the places of the last 16 lines. The numbers are node ids of `ai_playerbot_travelnode`. When the saved points hardly rise there and `climb on` is `-`, no link is to blame: the bot, or the end of the map's way, was below them. `climb on` names only links that are steep there themselves; when the climb is the bot's first step, that can be the last step of the link before, if the bot stands within 5 yards of its point. `links -`: no saved link has these points, they are from a path search; `links busy`: the travel graph was being changed.
 
 ### Travel stands line (no setting)
 

@@ -3689,8 +3689,10 @@ void TravelNodeMap::notePlanRoute(TravelNodeRoute& route) const
     }
 }
 
-std::string TravelNodeMap::savedLinksUnder(uint32 mapId, std::vector<BlindWalk::Point> const& points, std::size_t climbFrom, std::size_t climbTo)
+std::string TravelNodeMap::savedLinksUnder(BlindWalk::Place const& place)
 {
+    std::vector<BlindWalk::Point> const& points = place.points;
+    uint32 const mapId = place.map;
     if (points.size() < 2)
         return "links -";
     // Only this thread or a waiting map thread writes link paths, so no ReadHold: that is for the think pool.
@@ -3703,6 +3705,25 @@ std::string TravelNodeMap::savedLinksUnder(uint32 mapId, std::vector<BlindWalk::
     for (BlindWalk::Point const& p : points)
         around = std::max(around, middle.distance(WorldPosition(mapId, p.x, p.y, p.z)));
 
+    auto const point = [](WorldPosition const& p) { return BlindWalk::Point{ p.getX(), p.getY(), p.getZ() }; };
+    // Does a walk link that leaves `node` begin at p, as buildPath puts it into a route?
+    auto const beginsAfter = [&point](TravelNode* node, BlindWalk::Point const& p)
+    {
+        std::size_t const skip = (node->isPortal() ? 1 : 0) + (node->isTransport() ? 1 : 0);
+        for (auto const& next : *node->getLinks())
+        {
+            if (!next.second || next.second->getPathType() != TravelNodePathType::walk || next.second->PathPoints().empty())
+                continue;
+            std::vector<WorldPosition> const& way = next.second->PathPoints();
+            BlindWalk::Point few[3];
+            for (std::size_t i = 0; i < 3 && i < way.size(); ++i)
+                few[i] = point(way[i]);
+            if (BlindWalk::BeginsAt(p, way.size(), skip, few))
+                return true;
+        }
+        return false;
+    };
+
     struct Found { std::size_t first; bool climb; std::string name; };
     std::vector<Found> found;
     for (TravelNode* const node : m_nodes)
@@ -3710,8 +3731,10 @@ std::string TravelNodeMap::savedLinksUnder(uint32 mapId, std::vector<BlindWalk::
         if (node->getPosition()->getMapId() != mapId)
             continue;
         float const fromYd = node->getPosition()->distance(middle);
-        for (auto const& [to, link] : *node->getLinks())
+        for (auto const& one : *node->getLinks())
         {
+            TravelNode* const to = one.first;
+            TravelNodePath* const link = one.second;
             if (!link || link->getPathType() != TravelNodePathType::walk || link->PathPoints().size() < 2)
                 continue;
             float const longest = std::max(link->getDistance(), node->getPosition()->distance(*to->getPosition()));
@@ -3719,15 +3742,14 @@ std::string TravelNodeMap::savedLinksUnder(uint32 mapId, std::vector<BlindWalk::
                 continue;
             std::size_t first = points.size();
             bool climb = false;
-            BlindWalk::StepsOnLink(points, link->PathPoints().size(), [&](std::size_t k)
-            {
-                WorldPosition const& p = link->PathPoints()[k];
-                return BlindWalk::Point{ p.getX(), p.getY(), p.getZ() };
-            }, [&](std::size_t i)
-            {
-                first = std::min(first, i);
-                climb = climb || (i >= climbFrom && i < climbTo);
-            });
+            BlindWalk::StepsOnLink(points, place.standFirst, link->PathPoints().size(),
+                [&](std::size_t k) { return point(link->PathPoints()[k]); },
+                [&](BlindWalk::Point const& p) { return beginsAfter(to, p); },
+                [&](std::size_t i)
+                {
+                    first = std::min(first, i);
+                    climb = climb || (i >= place.climbFrom && i < place.climbTo && BlindWalk::Steep(points[i], points[i + 1]));
+                });
             if (first == points.size())
                 continue;
             auto const fromId = storeIds.find(node), toId = storeIds.find(to);

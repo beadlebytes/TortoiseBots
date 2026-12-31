@@ -425,7 +425,7 @@ AiPlayerbot.StuckTravelTeleport = 1
 
 # Log only: how often bots walk saved points that the live walking map did not lead them along. One line every this many
 # seconds (30 to 3600, 0 = off): "walks on saved points ...", and at most one "worst walk on saved points ..." a minute with
-# the place and the saved links of the steepest climb. Bots without a player close by are often put at the end of a long leg
+# the place and the saved links of the highest climb. Bots without a player close by are often put at the end of a long leg
 # instead of walking it: those are not walks and are not counted. Temporary. Live on `.reload config`.
 # AiPlayerbot.BlindWalkLineSec = 300
 

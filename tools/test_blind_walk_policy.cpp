@@ -41,6 +41,10 @@ int main()
     look = Run(stored, flat);
     CHECK(look.kind == kBlind && look.first == 0 && look.last == 3 && look.climb == 0.0f);
 
+    // The map ends far down the leg: the saved point after goal 3 is point 2 of the walk.
+    look = Run(Map(2, 3), flat, {4, 5});
+    CHECK(look.kind == kPart && look.first == 1 && look.last == 2); // 3 to 4 blind, 4 to 5 road
+
     // Road points. Bot on the road, with and without its own place put before them.
     Course road = stored;
     road.onRoad = true;
@@ -86,11 +90,11 @@ int main()
     Counters(kDungeon).sent.Add(false);
     Count(Counters(kDungeon), low, false);
     std::string const line = TakeLine(300);
-    CHECK(line == "walks on saved points (300 s, in brackets with a player close by): sent 9 (1): led by the map to the end 1 (0), "
+    CHECK(line == "walks on saved points (300 s, in brackets with a player close by): sent 8 (1): led by the map to the end 1 (0), "
         "part of the way, then blind 1 (0), blind from the start 1 (1); left out: road 1 (0), water 1 (0), around a hazard 1 (0), "
-        "one point 1 (0), on a boat 1 (0), refused by the core 1 (0); blind and steep climbs 2 (1), highest 2.0 yd | dungeons: "
+        "one point 1 (0), refused by the core 1 (0); blind and steep climbs 2 (1), highest 2.0 yd | dungeons: "
         "sent 1 (0): led by the map to the end 0 (0), part of the way, then blind 0 (0), blind from the start 1 (0); left out: "
-        "road 0 (0), water 0 (0), around a hazard 0 (0), one point 0 (0), on a boat 0 (0), refused by the core 0 (0); "
+        "road 0 (0), water 0 (0), around a hazard 0 (0), one point 0 (0), refused by the core 0 (0); "
         "blind and steep climbs 0 (0), highest 0.0 yd");
     CHECK(TakeLine(300).find("sent 0 (0)") != std::string::npos); // taken
 
@@ -123,21 +127,45 @@ int main()
     }
     CHECK(worst.Wants(9.0f, 0, here)); // sixteen others since
 
+    // Dropped unnamed: the same place may still be named.
+    Worst again;
+    Place kept;
+    kept.climb = 3.0f;
+    kept.climbAt = here;
+    again.Offer(std::move(kept));
+    again.Drop();
+    CHECK(!again.Take(out) && again.Wants(2.0f, 0, here));
+
     // The kept part of a long stretch holds the climb.
     CHECK((Window(10, 3, 5) == std::pair<std::size_t, std::size_t>{ 0, 10 }));
     CHECK((Window(200, 3, 5) == std::pair<std::size_t, std::size_t>{ 0, 64 }));
     CHECK((Window(200, 150, 152) == std::pair<std::size_t, std::size_t>{ 150, 200 }));
 
-    // Links under a walk. The walk leaves out link one's last point; link two begins 2 yd from it.
+    // Links under a walk. The walk leaves out link one's last point; link two begins 2 yd from it, and only it says so.
     std::vector<Point> const one = { {0, 0, 0}, {10, 0, 0}, {20, 0, 0} }, two = { {22, 0, 0}, {30, 0, 0}, {40, 0, 0} };
     std::vector<Point> const walk = { {0, 0, 0}, {10, 0, 0}, {22, 0, 0}, {30, 0, 0} };
-    auto const steps = [&walk](std::vector<Point> const& link)
+    auto const on = [](std::vector<Point> const& way, bool stand, std::vector<Point> const& link, std::vector<Point> const& next)
     {
         std::set<std::size_t> hits;
-        StepsOnLink(walk, link.size(), [&](std::size_t k) { return link[k]; }, [&](std::size_t i) { hits.insert(i); });
+        StepsOnLink(way, stand, link.size(), [&](std::size_t k) { return link[k]; },
+            [&](Point const& p) { return !next.empty() && BeginsAt(p, next.size(), 0, next.data()); }, [&](std::size_t i) { hits.insert(i); });
         return hits;
     };
-    CHECK((steps(one) == std::set<std::size_t>{ 0, 1 }));
+    auto const steps = [&](std::vector<Point> const& link, std::vector<Point> const& next = {}) { return on(walk, false, link, next); };
+    CHECK((steps(one, two) == std::set<std::size_t>{ 0, 1 }));
+    CHECK((steps(one) == std::set<std::size_t>{ 0 })); // nothing goes on from there: not its last step
+    // However far off the next link begins.
+    std::vector<Point> const top = { {15, 0, 90}, {30, 0, 90}, {40, 0, 90} };
+    CHECK((on({ {10, 0, 0}, {15, 0, 90}, {30, 0, 90} }, false, one, top) == std::set<std::size_t>{ 0 }));
+    // The bot's own place first: within 5 yd of the point it came from.
+    CHECK((on({ {12, 0, 1}, {15, 0, 90}, {30, 0, 90} }, true, one, top) == std::set<std::size_t>{ 0 }));
+    CHECK(on({ {12, 0, 1}, {15, 0, 90}, {30, 0, 90} }, false, one, top).empty());
+    CHECK(on({ {10, 0, 8}, {15, 0, 90}, {30, 0, 90} }, true, one, top).empty());
+    // Points left out at a portal or a transport stop, but one always stays.
+    CHECK(BeginsAt(two[1], 3, 1, two.data()) && !BeginsAt(two[0], 3, 1, two.data()));
+    CHECK(BeginsAt(two[0], 2, 1, two.data()) && BeginsAt(two[0], 1, 1, two.data()));
+    CHECK(BeginsAt(two[0], 3, 0, two.data()) && !BeginsAt(two[1], 3, 0, two.data()));
+    CHECK(Steep(one[0], top[0]) && !Steep(top[0], one[0]) && !Steep(one[0], one[1]));
     CHECK((steps(two) == std::set<std::size_t>{ 2 }));
     CHECK(steps({ {30, 0, 0}, {22, 0, 0}, {10, 0, 0} }).empty());   // the way back is another link
     CHECK(steps({ {0, 0, 0}, {0, 10, 0}, {0, 20, 0} }).empty());    // shares its first point only
@@ -152,8 +180,9 @@ int main()
     out.end = { 4, 5, 6 };
     out.climbAt = { 7, 8, 9 };
     out.climb = 5.2f;
+    out.savedRise = 0.1f;
     CHECK(PlaceLine(out, "links 1381>1382, climb on 1381>1382") == "worst walk on saved points: Ann: map 1 from 1.0 2.0 3.0 to 4.0 5.0 6.0, "
-        "blind after a part, climb 5.2 yd at 7.0 8.0 9.0, player 1, links 1381>1382, climb on 1381>1382");
+        "blind after a part, climb 5.2 yd (saved points rise 0.1 there) at 7.0 8.0 9.0, player 1, links 1381>1382, climb on 1381>1382");
 
     if (fails)
         std::printf("%d of %d checks failed\n", fails, checks);

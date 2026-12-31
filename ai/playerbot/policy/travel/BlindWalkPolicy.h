@@ -30,7 +30,7 @@ namespace BlindWalk
     constexpr std::uint32_t kPlaceMs = 60000; // at most one place line in this time
     constexpr std::size_t kMaxPoints = 64;    // saved points kept of the worst walk
     constexpr float kSamePointYd = 0.1f;      // a point of a walk is this saved point
-    constexpr float kJointYd = 5.0f;          // a walk leaves out a link's last point: the next link's first is this near it
+    constexpr float kStandYd = 5.0f;          // a bot this near a saved point may have come from it
 
     // Seconds between two count lines, 0 = nothing is counted.
     inline std::atomic<std::uint32_t>& LineSec()
@@ -53,7 +53,6 @@ namespace BlindWalk
         kWater,    // the bot swims: the map is not asked
         kHazard,   // the way was bent around a hazard: the map is not asked
         kOnePoint, // a single point ahead, a move of its own
-        kBoat,     // on a transport
         kRefused,  // the core refused the points and walks its own way to the end
         kKinds
     };
@@ -119,6 +118,12 @@ namespace BlindWalk
         std::size_t climbFrom = 0, climbTo = 0;
     };
 
+    template <class P, class Q>
+    inline bool Steep(P const& a, Q const& b) // up, over 50 degrees
+    {
+        return b.z > a.z && b.z - a.z > kSteep * std::hypot(b.x - a.x, b.y - a.y);
+    }
+
     // points: anything with x, y, z by index; the first is the bot's place.
     template <class At, class Kept>
     inline Look LookAt(Course const& course, std::size_t count, At const& at, Kept const& kept)
@@ -141,15 +146,14 @@ namespace BlindWalk
             look.last = i + 1;
             auto const& a = at(i);
             auto const& b = at(i + 1);
-            float const up = b.z - a.z;
-            if (up <= 0.0f || up <= kSteep * std::hypot(b.x - a.x, b.y - a.y))
+            if (!Steep(a, b))
             {
                 rise = 0.0f;
                 continue;
             }
             if (rise <= 0.0f)
                 riseFrom = i;
-            rise += up;
+            rise += b.z - a.z;
             if (rise > look.climb)
             {
                 look.climb = rise;
@@ -175,7 +179,9 @@ namespace BlindWalk
         bool player = false, dungeon = false;
         Point stand, end, climbAt; // the bot, the end of the blind stretch, the foot of the climb
         float climb = 0.0f;
-        std::vector<Point> points; // saved points of the stretch, at most kMaxPoints, with the climb inside
+        float savedRise = 0.0f;    // how far the saved points themselves rise there: about 0 = the bot only stood below them
+        bool standFirst = false;   // points begins with the bot's place: the climb is its first step
+        std::vector<Point> points; // saved points of the stretch, at most kMaxPoints (and the bot's place), with the climb inside
         std::size_t climbFrom = 0, climbTo = 0; // in points
     };
 
@@ -228,6 +234,13 @@ namespace BlindWalk
             m_cm.store(0, std::memory_order_relaxed);
             return true;
         }
+        // Forgets the place kept without naming it.
+        void Drop()
+        {
+            std::lock_guard<std::mutex> const hold(m_lock);
+            m_place = Place();
+            m_cm.store(0, std::memory_order_relaxed);
+        }
         static std::uint32_t Cm(float yd) { return static_cast<std::uint32_t>(yd * 100.0f); }
 
     private:
@@ -255,29 +268,43 @@ namespace BlindWalk
         }
     }
 
-    // Which steps of a walk's saved points (i to i + 1) lie on a saved link, in its direction: calls hit(i) for each.
-    template <class At, class Hit>
-    inline void StepsOnLink(std::vector<Point> const& walk, std::size_t linkCount, At const& at, Hit const& hit)
+    inline bool Within(Point const& a, Point const& b, float yd)
     {
-        auto const within = [](Point const& a, Point const& b, float yd)
-        {
-            float const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
-            return dx * dx + dy * dy + dz * dz <= yd * yd;
-        };
+        float const dx = a.x - b.x, dy = a.y - b.y, dz = a.z - b.z;
+        return dx * dx + dy * dy + dz * dz <= yd * yd;
+    }
+
+    // Which steps of a walk's saved points (i to i + 1) lie on a saved link, in its direction: calls hit(i) for each.
+    // TravelNodeRoute::buildPath leaves out a link's last point, so its last step ends where the next link begins, however far
+    // off: onward(point) says whether a link that leaves this one's end begins there. standFirst: walk[0] is the bot's place,
+    // which only has to be close to the point it came from.
+    template <class At, class Onward, class Hit>
+    inline void StepsOnLink(std::vector<Point> const& walk, bool standFirst, std::size_t linkCount, At const& at, Onward const& onward, Hit const& hit)
+    {
         for (std::size_t i = 0; i + 1 < walk.size(); ++i)
             for (std::size_t k = 0; k + 1 < linkCount; ++k)
-                if (within(walk[i], at(k), kSamePointYd) &&
-                    within(walk[i + 1], at(k + 1), k + 2 == linkCount ? kJointYd : kSamePointYd))
+                if (Within(walk[i], at(k), standFirst && i == 0 ? kStandYd : kSamePointYd) &&
+                    (Within(walk[i + 1], at(k + 1), kSamePointYd) || (k + 2 == linkCount && onward(walk[i + 1]))))
                 {
                     hit(i);
                     break;
                 }
     }
 
+    // Which point of a link the walk begins it with, after `skip` points were left out (one each if its node is a portal or a
+    // transport stop). Of a link in the middle of the route the last point is gone before that, and one always stays.
+    inline bool BeginsAt(Point const& point, std::size_t linkCount, std::size_t skip, Point const* few)
+    {
+        for (std::size_t left = 1; left <= 2; ++left) // the last link of the route keeps its last point
+            if (linkCount > left - 1 && Within(point, few[std::min(skip, linkCount > left ? linkCount - left : 0)], kSamePointYd))
+                return true;
+        return false;
+    }
+
     inline std::string TakeGroup(Stats& stats)
     {
         static char const* const names[kKinds] = { "led by the map to the end", "part of the way, then blind", "blind from the start",
-            "road", "water", "around a hazard", "one point", "on a boat", "refused by the core" };
+            "road", "water", "around a hazard", "one point", "refused by the core" };
         char buf[96];
         auto const take = [&buf](char const* name, Pair& pair)
         {
@@ -302,11 +329,11 @@ namespace BlindWalk
 
     inline std::string PlaceLine(Place const& place, std::string const& links)
     {
-        char buf[320];
-        std::snprintf(buf, sizeof(buf), ": map %u%s from %.1f %.1f %.1f to %.1f %.1f %.1f, %s, climb %.1f yd at %.1f %.1f %.1f, player %u, ",
+        char buf[384];
+        std::snprintf(buf, sizeof(buf), ": map %u%s from %.1f %.1f %.1f to %.1f %.1f %.1f, %s, climb %.1f yd (saved points rise %.1f there) at %.1f %.1f %.1f, player %u, ",
             place.map, place.dungeon ? " (dungeon)" : "", place.stand.x, place.stand.y, place.stand.z, place.end.x, place.end.y, place.end.z,
-            place.kind == kPart ? "blind after a part" : "blind from the start", place.climb, place.climbAt.x, place.climbAt.y,
-            place.climbAt.z, place.player ? 1u : 0u);
+            place.kind == kPart ? "blind after a part" : "blind from the start", place.climb, place.savedRise,
+            place.climbAt.x, place.climbAt.y, place.climbAt.z, place.player ? 1u : 0u);
         return "worst walk on saved points: " + place.bot + buf + links;
     }
 }

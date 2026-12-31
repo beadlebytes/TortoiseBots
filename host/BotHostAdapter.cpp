@@ -690,8 +690,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
         {
             // Switched on just now: what is left from before belongs to no time.
             BW::TakeLine(0);
-            BW::Place old;
-            BW::WorstWalk().Take(old);
+            BW::WorstWalk().Drop();
             s_blindWalkLineMs = s_blindWalkPlaceMs = nowMs ? nowMs : 1;
         }
         else
@@ -707,7 +706,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             if (WorldTimer::getMSTimeDiff(s_blindWalkPlaceMs, nowMs) >= BW::kPlaceMs && BW::WorstWalk().Take(place))
             {
                 s_blindWalkPlaceMs = nowMs;
-                std::string const line = BW::PlaceLine(place, sTravelNodeMap.savedLinksUnder(place.map, place.points, place.climbFrom, place.climbTo));
+                std::string const line = BW::PlaceLine(place, sTravelNodeMap.savedLinksUnder(place));
                 TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
             }
         }

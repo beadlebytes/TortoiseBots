@@ -45,8 +45,14 @@ class BlindWalkWiring(unittest.TestCase):
         self.assertLess(COUNT.index("BlindWalk::LineSec()"), COUNT.index("HasPlayerNearby"))  # off = nothing is done
 
     def test_the_course_is_noted_where_the_path_is_put_together(self):
-        self.assertLess(MAIN.index("course.shift = 1;"), MAIN.index("ReplayStoredLeg("))
-        self.assertLess(MAIN.index("course.mapPoints = replayPath.size();"), MAIN.index("replayPath.insert("))
+        self.assertEqual(MAIN.count("course.shift ="), 2)
+        on_road = MAIN[MAIN.index("if (goals.empty())"):MAIN.index("ReplayStoredLeg(")]
+        self.assertIn("course.onRoad = true;", on_road)
+        self.assertRegex(on_road, r"path\.insert\(path\.begin\(\), botPos\);\s+course\.shift = 1;")
+        joined = MAIN.index("replayPath.insert(")
+        self.assertLess(MAIN.index("course.mapPoints = replayPath.size();"), joined)
+        self.assertLess(MAIN.index(
+            "course.shift = static_cast<std::ptrdiff_t>(replayPath.size()) - static_cast<std::ptrdiff_t>(replayedGoal + 1);"), joined)
 
     def test_setting_is_live_and_written_down(self):
         self.assertIn('ReadLiveConfUint("BlindWalkLineSec", "AiPlayerbot.BlindWalkLineSec", 300)', body(HOST, "static void ReloadTurnCapKeys()"))
