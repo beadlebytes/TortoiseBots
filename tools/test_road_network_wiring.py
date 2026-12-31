@@ -31,10 +31,11 @@ class RoadNetworkWiringTest(unittest.TestCase):
         self.assertNotIn("unit->", ROADS)
         self.assertNotIn("snap->unit", ROADS)
         self.assertIn("snap.level, snap.isAllianceTeam", ROADS)
-        # No route takes the side by the faction a bot wears: a game master is friendly to all, so Horde walk-test bots passed for Alliance (2026-12-30).
+        # The route's cost and the road planner never take the side by the faction a bot wears: a game master is friendly to all, so Horde walk-test bots passed for Alliance (2026-12-30).
         self.assertNotIn("bot->GetFactionTemplateEntry()", NODE)
         self.assertNotIn("friendToAlliance(bot", NODE)
         self.assertEqual(NODE.count("isAlliance = bot->GetTeam() == ALLIANCE;"), 2)
+        self.assertIn("return sFactionTemplateStore.LookupEntry(Player::GetFactionForRace(bot->GetRace()));", NODE)
         self.assertIn("s.factionTemplate = RaceFaction(bot);", NODE)
         self.assertIn("snap->factionTemplate : RaceFaction(bot)", NODE)
         self.assertNotRegex(ROADS, r"isAlliance\b")

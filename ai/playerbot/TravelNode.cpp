@@ -281,7 +281,7 @@ static FactionTemplateEntry const* RaceFaction(Player* bot)
     return sFactionTemplateStore.LookupEntry(Player::GetFactionForRace(bot->GetRace()));
 }
 
-// Each block reads what the old code reads, in the same order and under the same conditions:
+// Each block reads what the live code reads, in the same order and under the same conditions:
 // TravelCostContext(Unit*), canUseAreaTrigger, getCost (flight path and static portal), the start
 // of getRoute(TravelNode*...) and the hearthstone question of getRoute(WorldPosition...).
 TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)

@@ -601,8 +601,9 @@ namespace
         if (!again || test.againLines < 3)
         {
             test.againLines += again ? 1 : 0;
-            sLog.outString("TRAVELWALKTEST start state zone=[%s] label=[%s] test=%u why=%s clean=%s %s bot=%s", test.pair.zone.c_str(),
-                test.pair.label.c_str(), test.id, why, Trace().cleanStart ? "yes" : "no", Leftovers(ai, bot).c_str(), test.botName.c_str());
+            sLog.outString("TRAVELWALKTEST start state zone=[%s] label=[%s] test=%u why=%s clean=%s %s bot=%s side=%s", test.pair.zone.c_str(),
+                test.pair.label.c_str(), test.id, why, Trace().cleanStart ? "yes" : "no", Leftovers(ai, bot).c_str(), test.botName.c_str(),
+                bot->GetTeam() == ALLIANCE ? "alliance" : "horde");
         }
         if (!Trace().cleanStart)
             return;
@@ -865,6 +866,7 @@ namespace
     // so an enemy bot routes around the city. Rerun 2026-12-16: both Ironforge failures were
     // Undead bots walked out of the gate to Kharanos and towards Loch Modan. Random bots don't
     // go to enemy capitals, so that tests nothing real. Any free bot when none of the faction is.
+    // (Until 2026-12-31 a Horde test bot, being a game master, was priced as Alliance, so enemy prices don't explain those two.)
     ::Player* BorrowBot(Run const& run, Pair const& pair)
     {
         uint32 const mapId = pair.mapId;
