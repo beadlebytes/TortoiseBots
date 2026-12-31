@@ -23,13 +23,18 @@ class LegChainDispatchWiringTest(unittest.TestCase):
     def test_spline_leg_wakes_before_it_ends(self):
         fn = MOVEMENT[MOVEMENT.index("bool MovementAction::DispatchMovement("):]
         fn = fn[:fn.index("Unit* MovementAction::GetMover(")]
-        self.assertIn("TRAVEL_LEG_CHAIN_REMAIN_MS", fn)
+        self.assertIn("float const chainMarginDist = static_cast<float>(TRAVEL_LEG_CHAIN_REMAIN_MS) / 1000.0f * bot->GetSpeed(MOVE_RUN);", fn)
         self.assertIn("float const chainWait = size > chainMarginDist ? size - chainMarginDist : 0.0f;", fn)
         self.assertIn("WaitForLeg(chainWait);", fn)
 
     def test_leg_wait_is_the_move_wait_unless_sleep_is_allowed(self):
         fn = MOVEMENT[MOVEMENT.index("void MovementAction::WaitForLeg(float distance)"):]
         fn = fn[:fn.index("\n}\n")]
+        # Alone, out of combat and nobody waiting for it; the sleep is the leg's own time.
+        self.assertIn("bool const sleepAllowed = sPlayerbotAIConfig.poolTravelLegSleep && ai->PoolSleepAllowed() &&\n"
+                      "        !bot->IsInCombat() && ai->GetState() == BotState::BOT_STATE_NON_COMBAT &&\n"
+                      "        !bot->InBattleGround() && !bot->GetGroup() && !IsReaction();", fn)
+        self.assertIn("float legMs = 1000.0f * MoveDelay(distance) + sPlayerbotAIConfig.reactDelay;", fn)
         self.assertIn("if (!sleepAllowed)\n    {\n        WaitForReach(distance);\n        return;\n    }", fn)
 
 
