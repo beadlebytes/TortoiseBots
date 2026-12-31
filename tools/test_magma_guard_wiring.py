@@ -69,9 +69,11 @@ class MagmaGuardWiringTest(unittest.TestCase):
         self.assertRegex(end, r"^[^}]*PlanMagmaMoveZ\(true, endMove\.moveInMagma, endMove\.navmeshDry, "
                                r"endMove\.navmeshZ,\s*endMove\.moveZ\) == ai::MagmaMoveZPlan::Refuse[\s\S]*?"
                                r"RefuseMagmaMove\(bot, lastMove, endPos, magmaAt, nullptr, \"end point\"\);\s*return false;")
-        # The verdict is taken inside the timing scope and acted on right after it.
-        route = f[at(f, "entersMagma = RouteEntersMagma(bot, startPos, movePath, magmaAt);"):]
-        self.assertRegex(route, r"^[^}]*\}\s*if \(entersMagma\)\s*\{[^}]*"
+        # The verdict is taken inside the timing scope and acted on right after it, nothing in between.
+        route = f[at(f, "bool entersMagma = false;"):]
+        self.assertRegex(route, r"^bool entersMagma = false;\s*if \(magmaGuard && !movePath\.empty\(\)\)\s*\{[^}]*"
+                                r"entersMagma = RouteEntersMagma\(bot, startPos, movePath, magmaAt\);\s*\}\s*"
+                                r"if \(entersMagma\)\s*\{\s*lastMove\.setPath\(TravelPath\(\)\);[^\n]*\n\s*"
                                 r"RefuseMagmaMove\(bot, lastMove, endPos, magmaAt, &startPos, \"route\"\);\s*return false;")
 
     def test_refusal_sets_memory_and_reason(self):
