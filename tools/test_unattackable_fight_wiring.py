@@ -42,7 +42,7 @@ class UnattackableFightWiringTest(unittest.TestCase):
         self.assertIn("if (RunJudgeFit(lead, lead))\n        return lead;", judge)
         self.assertIn("if (RunJudgeFit(lead, bot))\n            return bot;", judge)
         fit = body(CODE, "bool RunJudgeFit(Player* lead, Player* bot)")
-        self.assertIn("!bot->IsAlive() || !bot->IsInWorld() || bot->GetMap() != lead->GetMap()", fit)
+        self.assertIn("!bot->IsAlive() || !bot->IsInWorld() || !SameMapNoAssert(bot, lead)", fit)
 
     def test_engaged_units_feed_the_stale_test_and_the_fight_rule(self):
         party = body(CODE, "void ReadEngagedUnits(Player* lead, std::vector<Player*> const& bots,")
@@ -99,7 +99,7 @@ class UnattackableFightWiringTest(unittest.TestCase):
         # The test-speed apply (2026-10-25) sits between the tick and the drop: Tick, then the apply, then the
         # drop, then the order (round 1 restores the stronger pin).
         tick = body(CODE, "void TickDungeonRun(uint64 commanderRaw, uint32 dt)", "\n}\n")
-        self.assertLess(tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);"),
+        self.assertLess(tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,"),
                         tick.index("ApplyRunSpeed(commanderRaw, lead, bots, speedRate);"))
         self.assertLess(tick.index("ApplyRunSpeed(commanderRaw, lead, bots, speedRate);"),
                         tick.index("DropUnattackableCombat(lead, bots, slot.run.combatDrops, slot.run.combatDropWedged);"))
@@ -108,7 +108,7 @@ class UnattackableFightWiringTest(unittest.TestCase):
         drop = body(CODE, "void DropUnattackableCombat(Player* lead, std::vector<Player*> const& bots,")
         self.assertIn("if (!bot->IsAlive() || !bot->IsInWorld() ||", drop)
         self.assertIn("ReadMemberEngaged(lead, judge, bot, now);", drop)
-        self.assertIn("now.yd = bot == lead ? 0.0f : bot->GetMap() == lead->GetMap() ? bot->GetDistance(lead) : 1000.0f;",
+        self.assertIn("now.yd = bot == lead ? 0.0f : SameMapNoAssert(bot, lead) ? bot->GetDistance(lead) : 1000.0f;",
                       drop)
         self.assertIn("else if (!TortoiseBots::DungeonRun::HeldByUnattackable(now) &&\n"
                       "            !TortoiseBots::DungeonRun::HeldByFarUnitsOnly(now))\n            continue;", drop)
@@ -210,7 +210,7 @@ class UnattackableFightWiringTest(unittest.TestCase):
         self.assertIn("return m.actedMs < kParticipateMs;", participates)
         self.assertNotIn("targetGuid", participates)
         self.assertNotIn("healMs", participates)
-        self.assertIn("float const wedgedDz = bot->GetMap() == lead->GetMap() ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;", drop)
+        self.assertIn("float const wedgedDz = SameMapNoAssert(bot, lead) ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;", drop)
         self.assertIn("for (Unit* attacker : bot->GetAttackers())", drop)
         self.assertIn("for (Unit* attacker : nowPet->GetAttackers())", drop)
         self.assertIn("(wedged on another floor)", drop)

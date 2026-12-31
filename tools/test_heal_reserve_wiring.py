@@ -71,7 +71,12 @@ class HealReserveWiring(unittest.TestCase):
         self.assertIn("boss->GetVictim() == target", exempt)
 
     def test_the_pick_skips_a_refused_top_up(self):
-        pick = body(PARTY_HEAL, "Unit* PartyMemberToHeal::Calculate()")
+        # Calculate keeps one turn's pick; every pick it hands out or keeps is CalculatePick's.
+        memo = body(PARTY_HEAL, "Unit* PartyMemberToHeal::Calculate()")
+        self.assertIn("return CalculatePick();", memo)
+        self.assertIn("Unit* const pick = CalculatePick();", memo)
+        self.assertIn("m_turnMemoGuid = pick ? pick->GetObjectGuid() : ObjectGuid();\n    return pick;", memo)
+        pick = body(PARTY_HEAL, "Unit* PartyMemberToHeal::CalculatePick()")
         self.assertIn("HealReserveRefusesTopUp(ai, bot, target, PredictedHealHealth(candidate))", pick)
         self.assertLess(pick.index("NeedsPartyHealing(candidate, bands)"),
                         pick.index("HealReserveRefusesTopUp(ai, bot, target, PredictedHealHealth(candidate))"))
@@ -87,7 +92,7 @@ class HealReserveWiring(unittest.TestCase):
 
     def test_the_reserve_tier_reads_the_effective_health_not_raw(self):
         # The pick passes triage's own PredictedHealHealth; the gate builds the same number for its target.
-        pick = body(PARTY_HEAL, "Unit* PartyMemberToHeal::Calculate()")
+        pick = body(PARTY_HEAL, "Unit* PartyMemberToHeal::CalculatePick()")
         self.assertIn("PredictedHealHealth(candidate)", pick)
         fn = body(ACTIONS, "bool ai::HealTopUpAllowedFor(PlayerbotAI* ai, Player* bot, Unit* target)")
         self.assertIn("EffectiveHealHealthPct(ai, target)", fn)

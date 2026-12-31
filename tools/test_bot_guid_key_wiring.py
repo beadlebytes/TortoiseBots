@@ -44,7 +44,9 @@ class BotGuidKeyWiringTest(unittest.TestCase):
         ):
             fn = body(CPP, start)
             self.assertIn("BotRegistryKey(guid.GetRawValue(), key)", fn, start)
-            self.assertNotIn("GetCounter()", fn.split("BotRegistryKey", 1)[0], start)
+            # The serial-turn asks have a map of their own, keyed by the counter: not a registry lookup.
+            before = fn.split("BotRegistryKey", 1)[0].replace("s_t4SerialAsks.erase(guid.GetCounter());", "")
+            self.assertNotIn("GetCounter()", before, start)
         for start in (
             "bool BotManager::BindBotMaster(",
             "bool BotManager::ClearBotMaster(",
