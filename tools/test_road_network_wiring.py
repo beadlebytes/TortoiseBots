@@ -146,6 +146,14 @@ class RoadNetworkWiringTest(unittest.TestCase):
         self.assertIn("ReloadTravelRoadKeys();", HOST)
         self.assertIn("ai::Roads::TakeLine(", HOST)
 
+    def test_the_file_is_read_at_the_start_also_at_0(self):
+        keys = HOST[HOST.index("static void ReloadTravelRoadKeys()"):].replace("\r\n", "\n")
+        keys = keys[:keys.index("\n}\n")]
+        self.assertIn("static bool firstLook = true;", keys)
+        self.assertIn("if (on || (firstLook && !file.empty()))\n        ai::TravelRoads::Load(file);\n    firstLook = false;", keys)
+        self.assertEqual(keys.count("TravelRoads::Load("), 1)
+        self.assertIn("s_turnCapKeysDue{ true }", HOST.replace("s_turnCapKeysDue{true}", "s_turnCapKeysDue{ true }"))
+
     def test_it_is_built(self):
         self.assertIn("ai/playerbot/TravelRoads.cpp", read(ROOT / "TortoiseBots.cmake"))
 

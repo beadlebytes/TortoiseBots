@@ -238,8 +238,12 @@ static void ReloadTravelRoadKeys()
     live.retrySec = std::min<uint32>(ReadLiveConfUint("TravelRoadsRetrySec", "AiPlayerbot.TravelRoadsRetrySec", 300), 86400);
     live.planMs = ReadLiveConfUint("TravelRoadsPlanMs", "AiPlayerbot.TravelRoadsPlanMs", 50);
     live.poolPlanMs = ai::Roads::ClampPoolPlanMs(ReadLiveConfUint("TravelRoadsPoolPlanMs", "AiPlayerbot.TravelRoadsPoolPlanMs", 250));
-    if (on) // the file is only read while the roads are on
-        ai::TravelRoads::Load(ReadLiveConfText("TravelRoadsFile", "AiPlayerbot.TravelRoadsFile"));
+    // At the first look after the start also with TravelRoads 0, so that switching the roads on later does not hold the world up.
+    static bool firstLook = true;
+    std::string const file = ReadLiveConfText("TravelRoadsFile", "AiPlayerbot.TravelRoadsFile");
+    if (on || (firstLook && !file.empty()))
+        ai::TravelRoads::Load(file);
+    firstLook = false;
     char const* const trouble = !on ? "" : !ai::TravelRoads::PointCount() ? " (no effect: no road lines loaded)" :
         !ai::TravelPlanSnapshot::Mode() ? " (a plan made in a bot's turn takes no road: the server started with AiPlayerbot.TravelPlanSnapshot 0)" :
         live.minTripYd.load() > live.maxTripYd.load() ? " (no effect: the shortest trip is longer than the longest)" : "";

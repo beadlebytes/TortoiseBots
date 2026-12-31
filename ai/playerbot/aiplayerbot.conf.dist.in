@@ -360,7 +360,9 @@ AiPlayerbot.StuckTravelTeleport = 1
 # comparison in mode 2 knows no roads); works on maps 0 and 1. All eight are live on `.reload config`. Lines: "travel roads ..." every five minutes.
 # AiPlayerbot.TravelRoads = 0
 # The road lines: rows "line kind seq map x y z", kind road or gap (a bridge). Not part of the module: it is made from the
-# game's own ground textures. Empty = none. Read again on `.reload config`.
+# game's own ground textures. Empty = none. Read at the server start, also with TravelRoads 0, and while TravelRoads is 1
+# again on `.reload config`. The world stands still while a changed file is read: the "roads: ... read from ... in <n> ms"
+# line says how long. Over 200 ms, better change the file before a start.
 # AiPlayerbot.TravelRoadsFile =
 # What a yard off the road counts, against 1 on it (1 to 10). 1.5 = a road may be up to half as long again.
 # AiPlayerbot.TravelRoadsOffRoadCost = 1.5
