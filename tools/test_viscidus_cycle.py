@@ -14,7 +14,6 @@ def run(code):
         cpp=Path(d)/'t.cpp';exe=Path(d)/'t';cpp.write_text(code)
         subprocess.run(['g++','-std=c++17','-I'+str(ROOT),str(cpp),'-o',str(exe)],check=True)
         subprocess.run([str(exe)],check=True)
-@unittest.skipUnless(shutil.which('g++'),'no compiler')
 class ViscidusCycleTest(unittest.TestCase):
     def test_frozen_boss_is_not_preserved_cc(self):
         source=(SOURCE/'ai/playerbot/strategy/values/PossibleAttackTargetsValue.cpp').read_text()
