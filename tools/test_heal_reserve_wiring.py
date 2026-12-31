@@ -71,9 +71,14 @@ class HealReserveWiring(unittest.TestCase):
         self.assertIn("boss->GetVictim() == target", exempt)
 
     def test_the_pick_skips_a_refused_top_up(self):
-        # Calculate keeps one turn's pick; every pick it hands out or keeps is CalculatePick's.
+        # Calculate keeps one turn's pick (100 ms at most, checked again, never in Naxxramas); every pick it hands out
+        # or keeps is CalculatePick's.
         memo = body(PARTY_HEAL, "Unit* PartyMemberToHeal::Calculate()")
-        self.assertIn("return CalculatePick();", memo)
+        self.assertIn("if (!HealPickPerTurnOn() || bot->GetMapId() == 533)\n        return CalculatePick();", memo)
+        self.assertIn("if (m_turnMemoSet && m_turnMemoTick == turn && "
+                      "WorldTimer::getMSTimeDiff(m_turnMemoMs, nowMs) < kHealPickReuseMs)", memo)
+        self.assertIn("constexpr uint32 kHealPickReuseMs = 100;", PARTY_HEAL)
+        self.assertIn("if (Unit* const kept = ai->GetUnit(m_turnMemoGuid))\n            if (Check(kept))", memo)
         self.assertIn("Unit* const pick = CalculatePick();", memo)
         self.assertIn("m_turnMemoGuid = pick ? pick->GetObjectGuid() : ObjectGuid();\n    return pick;", memo)
         pick = body(PARTY_HEAL, "Unit* PartyMemberToHeal::CalculatePick()")

@@ -30,8 +30,9 @@ class CoreSourceTest(unittest.TestCase):
     def test_no_core_is_none(self):
         self.assertIsNone(core_dir(self.worktree, {}))
 
-    def test_a_wrong_variable_is_none_and_not_another_core(self):
-        self.assertIsNone(core_dir(self.module, {"TB_CORE_SRC": str(self.worktree)}))
+    def test_a_wrong_variable_is_an_error_and_not_another_core(self):
+        with self.assertRaises(FileNotFoundError):
+            core_dir(self.module, {"TB_CORE_SRC": str(self.worktree)})
         self.assertEqual(self.core, core_dir(self.worktree, {"TB_CORE_SRC": str(self.core)}))
 
 
