@@ -4,6 +4,7 @@
 
 #include "playerbot/ServerFacade.h"
 #include "playerbot/strategy/actions/BossTacticsActions.h"
+#include "../../../../runtime/MapNoAssert.h"
 #include "Maps/GridNotifiers.h"
 #include "Maps/GridNotifiersImpl.h"
 #include "Maps/CellImpl.h"
@@ -356,6 +357,24 @@ void ai::CollectDamagingDynObjHazards(PlayerbotAI* ai, Player* bot, std::vector<
         PushDynObjHazard(ai, bot, map->GetDynamicObject(guid), out, creatureCastersOnly);
 }
 
+// Where a cast lands: its own point, else where its target stands. The spell's kept target pointer is renewed only in the
+// caster's next Spell::update, and a target that left the world since then is freed, so the target is looked up by guid.
+static bool IncomingCastSpot(PlayerbotAI* ai, Player* bot, Spell const* spell, float& x, float& y, float& z)
+{
+    if (spell->m_targets.m_targetMask & TARGET_FLAG_DEST_LOCATION)
+    {
+        spell->m_targets.getDestination(x, y, z);
+        return true;
+    }
+    Unit* const target = ai->GetUnit(spell->m_targets.getUnitTargetGuid());
+    if (!SameMapNoAssert(target, bot)) // a player is found on any map
+        return false;
+    x = target->GetPositionX();
+    y = target->GetPositionY();
+    z = target->GetPositionZ();
+    return true;
+}
+
 bool ai::FindIncomingGroundCast(PlayerbotAI* ai, Player* bot, AoeHazardCircle& out)
 {
     if (!ai || !bot)
@@ -371,16 +390,7 @@ bool ai::FindIncomingGroundCast(PlayerbotAI* ai, Player* bot, AoeHazardCircle& o
         if (!proto)
             continue;
         float x = 0.0f, y = 0.0f, z = 0.0f;
-        if (spell->m_targets.m_targetMask & TARGET_FLAG_DEST_LOCATION)
-            spell->m_targets.getDestination(x, y, z);
-        else if (Unit* const target = spell->m_targets.getUnitTarget())
-        {
-            x = target->GetPositionX();
-            y = target->GetPositionY();
-            z = target->GetPositionZ();
-        }
-        else
-            continue;
+        bool placed = false; // looked up once, and only for a spell with a ground effect to step out of
         for (int i = 0; i < MAX_EFFECT_INDEX; ++i)
         {
             if (!IsGroundCastEffect((int)proto->Effect[i], (int)proto->EffectImplicitTargetA[i],
@@ -390,6 +400,9 @@ bool ai::FindIncomingGroundCast(PlayerbotAI* ai, Player* bot, AoeHazardCircle& o
             float const radius = radiusEntry ? radiusEntry->Radius : 0.0f;
             if (!IsAvoidableAoeRadius(radius))
                 continue;
+            if (!placed && !IncomingCastSpot(ai, bot, spell, x, y, z))
+                break;
+            placed = true;
             AoeHazardCircle const circle{x, y, z, radius + kIncomingCastMarginYd, proto->Id};
             if (!InsideAoeHazard(circle, bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ()))
                 continue;
