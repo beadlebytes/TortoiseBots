@@ -3773,9 +3773,10 @@ AiPlayerbot.TravelGraphBridge = 0
 
 # How the module finds the navmesh tile of a place. 0 = the old way: the check whether it is loaded
 # always says no on Kalimdor and in the Eastern Kingdoms, and a missing tile is loaded from the
-# mirrored place. What needs the navmesh under a point then does nothing there: JumpFloorGuard,
-# rescue landings, wandering without a target, the check that a destination is on the navmesh, the
-# lift off a hilltop. 1 = the right tile is looked up and loaded (recommended). Read once, needs a
+# mirrored place. What needs the navmesh under a point is then skipped there: JumpFloorGuard,
+# rescue landings on the navmesh (a travel node is used if one is near), wandering without a target,
+# the check that a destination is on the navmesh, stepping off a mesa lift onto the floor. 1 = the
+# right tile is looked up and loaded (recommended). Read once, needs a
 # restart. Log line: "TRAVELMMAP AiPlayerbot.MmapLoadedTileCheck = 1".
 # AiPlayerbot.MmapLoadedTileCheck = 0
 
