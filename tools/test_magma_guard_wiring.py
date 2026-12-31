@@ -69,8 +69,10 @@ class MagmaGuardWiringTest(unittest.TestCase):
         self.assertRegex(end, r"^[^}]*PlanMagmaMoveZ\(true, endMove\.moveInMagma, endMove\.navmeshDry, "
                                r"endMove\.navmeshZ,\s*endMove\.moveZ\) == ai::MagmaMoveZPlan::Refuse[\s\S]*?"
                                r"RefuseMagmaMove\(bot, lastMove, endPos, magmaAt, nullptr, \"end point\"\);\s*return false;")
-        route = f[at(f, "RouteEntersMagma(bot, startPos, movePath, magmaAt)"):]
-        self.assertRegex(route, r"^[^}]*RefuseMagmaMove\(bot, lastMove, endPos, magmaAt, &startPos, \"route\"\);\s*return false;")
+        # The verdict is taken inside the timing scope and acted on right after it.
+        route = f[at(f, "entersMagma = RouteEntersMagma(bot, startPos, movePath, magmaAt);"):]
+        self.assertRegex(route, r"^[^}]*\}\s*if \(entersMagma\)\s*\{[^}]*"
+                                r"RefuseMagmaMove\(bot, lastMove, endPos, magmaAt, &startPos, \"route\"\);\s*return false;")
 
     def test_refusal_sets_memory_and_reason(self):
         f = body(MOVES, "static void RefuseMagmaMove(", "\n}\n")
@@ -527,7 +529,7 @@ class MagmaGuardWiringTest(unittest.TestCase):
 
         g = body(MOVES, "bool MovementAction::HoldChaseOutOfMagma(", "\n}\n")
         memo = at(g, "ai::MagmaRecheckDue(magmaChaseMemo.valid,")
-        self.assertLess(memo, at(g, "float const ground = goal.GetHeight();"))
+        self.assertLess(memo, at(g, "float const ground = ai::InstanceReads::Height(goal, bot);"))
 
         m = body(MOVES, "bool MovementAction::HoldMeleeChaseOutOfMagma(", "\n}\n")
         memo = at(m, "ai::MagmaRecheckDue(ringUnchanged,")
