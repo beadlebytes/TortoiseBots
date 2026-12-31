@@ -38,6 +38,10 @@ class RoadNetworkWiringTest(unittest.TestCase):
         self.assertIn("return sFactionTemplateStore.LookupEntry(Player::GetFactionForRace(bot->GetRace()));", NODE)
         self.assertIn("s.factionTemplate = RaceFaction(bot);", NODE)
         self.assertIn("snap->factionTemplate : RaceFaction(bot)", NODE)
+        # The price of the creatures beside the way takes that side, and the walk test's log line names it.
+        self.assertRegex(NODE, r"GetCreatureLevelRouteModifier\(\s*[^;]*context\.isAlliance")
+        walk_test = read(ROOT / "commands/WalkTest.cpp")
+        self.assertRegex(walk_test, r'TRAVELWALKTEST start state [^"]* side=%s", [^;]*bot->GetTeam\(\) == ALLIANCE \? "alliance" : "horde"\);')
         self.assertNotRegex(ROADS, r"isAlliance\b")
         self.assertIn("s.isAllianceTeam = bot->GetTeam() == ALLIANCE;", NODE)
         self.assertIn("if (!snap)\n        return Answer::AsBefore;", ROADS.replace("\r\n", "\n"))
