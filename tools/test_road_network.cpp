@@ -14,6 +14,11 @@ using namespace ai::Roads;
 
 static float Calm(Levels const&) { return 1.0f; }
 static bool AllOpen(std::uint32_t) { return false; }
+template <class Danger, class ClosedWay>
+static Choice Choose(Network const& net, Ask const& ask, Danger const& danger, ClosedWay const& closedWay, Way& way)
+{
+    return Choose(net, ask, danger, closedWay, [](Point const&, bool) { return false; }, way);
+}
 static Choice Choose(Network const& net, Ask const& ask, Way& way) { return Choose(net, ask, Calm, AllOpen, way); }
 
 static int s_checks = 0;

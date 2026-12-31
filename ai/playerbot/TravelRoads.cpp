@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -17,8 +18,8 @@
 #include "playerbot/RouteReplayPolicy.h"
 #include "playerbot/policy/travel/KeepPartPolicy.h"
 #include "playerbot/policy/travel/RoadNetworkPolicy.h"
+#include "playerbot/policy/travel/RoadTownsPolicy.h"
 #include "playerbot/policy/travel/RoadWalksPolicy.h"
-#include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 
@@ -50,14 +51,17 @@ namespace
         std::string text;
         Roads::Network net;
 
-        // By point: the sides whose bots a town guard within TRAVEL_ROUTE_SAMPLE_RADIUS_YD attacks (kGuardsAgainst...).
-        std::vector<uint8> guards;
+        // The town guards that attack one side's bots.
+        struct Guards
+        {
+            std::map<uint32, std::vector<Roads::Point>> posts; // by map, after SortPosts
+            std::vector<bool> pieces;                          // by stretch: it comes near one
+        };
+        Guards guardsAgainstAlliance, guardsAgainstHorde;
 
         std::mutex mutex; // T4: locked. Guards learned; never held while the walking map is asked.
         Roads::LearnedWalks<Walk> learned;
     };
-
-    constexpr uint8 kGuardsAgainstAlliance = 1, kGuardsAgainstHorde = 2;
 
     std::mutex sTableMutex;         // T4: locked. Guards the pointer only.
     std::shared_ptr<Table> sTable;  // T4: locked (sTableMutex)
@@ -127,25 +131,31 @@ namespace
         sObjectMgr.DoCreatureData(look);
     }
 
-    // Which points lie at the guards of a town. Returns how many are closed to Alliance and to Horde bots.
-    std::pair<uint32, uint32> ReadGuards(Table& table)
+    // Fills one side's guards. Returns how many pieces of road are closed to it.
+    uint32 ReadGuards(Roads::Network const& net, Team side, Table::Guards& guards)
     {
-        std::pair<uint32, uint32> count{ 0, 0 };
-        table.guards.resize(table.net.points.size(), 0);
-        for (std::size_t i = 0; i < table.guards.size(); ++i)
+        auto look = [&](CreatureDataPair const& pair) -> bool
         {
-            Roads::Point const& p = table.net.points[i];
-            WorldPosition const place(table.net.mapOf[i], p.x, p.y, p.z);
-            if (place.IsNearGuardPostAgainst(ALLIANCE, TRAVEL_ROUTE_SAMPLE_RADIUS_YD))
-            {
-                table.guards[i] |= kGuardsAgainstAlliance;
-                ++count.first;
-            }
-            if (place.IsNearGuardPostAgainst(HORDE, TRAVEL_ROUTE_SAMPLE_RADIUS_YD))
-            {
-                table.guards[i] |= kGuardsAgainstHorde;
-                ++count.second;
-            }
+            auto const& at = pair.second.position;
+            // The one rule for who is a town guard; asked at the place of a spawn, it finds the guard that stands there.
+            if (net.pointsOn.count(at.mapId) && WorldPosition(at.mapId, at.x, at.y, at.z).IsNearGuardPostAgainst(side, 0.1f))
+                guards.posts[at.mapId].push_back({ at.x, at.y, at.z });
+            return false;
+        };
+        sObjectMgr.DoCreatureData(look);
+        for (auto& onMap : guards.posts)
+            Roads::SortPosts(onMap.second);
+        uint32 count = 0;
+        guards.pieces.assign(net.stretches.size(), false);
+        for (std::size_t i = 0; i < net.stretches.size(); ++i)
+        {
+            Roads::Stretch const& piece = net.stretches[i];
+            auto const posts = guards.posts.find(net.mapOf[piece.a]);
+            if (posts == guards.posts.end() ||
+                !Roads::NearPost(posts->second, net.points[piece.a], net.points[piece.b], TRAVEL_ROUTE_SAMPLE_RADIUS_YD))
+                continue;
+            guards.pieces[i] = true;
+            ++count;
         }
         return count;
     }
@@ -251,18 +261,22 @@ namespace
             std::lock_guard<std::mutex> lock(table.mutex);
             table.learned.MarkClosed(startUs, rule, closed);
         }
-        // The trip was only checked for enemy towns along the way without roads (RouteVerdict): no road through one. A bot
-        // that starts in one may walk out.
-        uint8 const enemies = !sPlayerbotAIConfig.avoidHostileTowns ? 0 : snap.isAlliance ? kGuardsAgainstAlliance : kGuardsAgainstHorde;
-        bool const startsInTown = enemies && start.IsNearGuardPostAgainst(snap.isAlliance ? ALLIANCE : HORDE, TRAVEL_ROUTE_SAMPLE_RADIUS_YD);
-        auto const inEnemyTown = [&](uint32 point)
-        {
-            return (table.guards[point] & enemies) &&
-                !(startsInTown && TravelRouteWaypointInWalkout(Roads::Yards(ask.start, table.net.points[point])));
-        };
+        // No road past the guards of an enemy town (RoadTownsPolicy.h).
+        Table::Guards const& guards = snap.isAlliance ? table.guardsAgainstAlliance : table.guardsAgainstHorde;
+        auto const posts = guards.posts.find(ask.map);
+        Roads::EnemyTowns const towns = sPlayerbotAIConfig.avoidHostileTowns && posts != guards.posts.end() ?
+            Roads::EnemyTowns(posts->second, ask.start, ask.goal) : Roads::EnemyTowns();
         auto const closedWay = [&](uint32 way)
         {
-            return closed[way] || inEnemyTown(table.net.From(way)) || inEnemyTown(table.net.To(way));
+            return closed[way] || (guards.pieces[way / 2] && towns.ClosedPiece(table.net.points[table.net.From(way)], table.net.points[table.net.To(way)]));
+        };
+        auto const closedLeg = [&towns](Roads::Point const& road, bool toRoad) { return towns.ClosedLeg(road, toRoad); };
+        auto const pastGuards = [&towns](std::vector<WorldPosition> const& walk)
+        {
+            for (std::size_t i = 1; i < walk.size(); ++i)
+                if (towns.ClosedStep({ walk[i - 1].getX(), walk[i - 1].getY(), 0.0f }, { walk[i].getX(), walk[i].getY(), 0.0f }))
+                    return true;
+            return false;
         };
 
         float const straightYd = start.distance(goal);
@@ -275,7 +289,7 @@ namespace
         End why = End::Stretch;
         for (uint32 attempt = 0; attempt < Roads::kTries; ++attempt)
         {
-            Roads::Choice const choice = Roads::Choose(table.net, ask, danger, closedWay, out.way);
+            Roads::Choice const choice = Roads::Choose(table.net, ask, danger, closedWay, closedLeg, out.way);
             if (choice != Roads::Choice::Road)
                 return attempt ? why : choice == Roads::Choice::NoRoad ? End::NoRoad : End::Cheaper;
 
@@ -342,7 +356,7 @@ namespace
                 onYd = LengthOf(legOn);
                 out.walkedLegs = true;
             }
-            if (!on.IsPathTo(legOn, kStretchReachYd, kStretchReachZ) || !Roads::LegFits(start.distance(on), onYd))
+            if (!on.IsPathTo(legOn, kStretchReachYd, kStretchReachZ) || !Roads::LegFits(start.distance(on), onYd) || pastGuards(legOn))
             {
                 ask.closedOn.push_back(table.net.points[out.way.on]);
                 why = End::LegOn;
@@ -358,7 +372,8 @@ namespace
                 offYd = LengthOf(legOff);
             }
             // Within spell distance of the goal, as the direct walk of getFullPathPlan.
-            if (!goal.IsPathTo(legOff, sPlayerbotAIConfig.spellDistance) || !Roads::LegFits(off.distance(goal), offYd))
+            if (!goal.IsPathTo(legOff, sPlayerbotAIConfig.spellDistance) || !Roads::LegFits(off.distance(goal), offYd) ||
+                pastGuards(legOff))
             {
                 ask.closedOff.push_back(table.net.points[out.way.off]);
                 why = End::LegOff;
@@ -431,11 +446,12 @@ void Load(std::string const& fileName)
         return;
     }
     ReadLevels(table->net);
-    std::pair<uint32, uint32> const guarded = ReadGuards(*table);
+    uint32 const closedToAlliance = ReadGuards(table->net, ALLIANCE, table->guardsAgainstAlliance);
+    uint32 const closedToHorde = ReadGuards(table->net, HORDE, table->guardsAgainstHorde);
     table->learned.Begin(table->net.stretches.size() * 2, WalkRuleNow());
-    TB_LOG_BASIC("TortoiseBots: roads: %u points and %u stretches read from %s; points at town guards: %u against Alliance, "
-        "%u against Horde%s", static_cast<uint32>(table->net.points.size()), static_cast<uint32>(table->net.stretches.size()),
-        fileName.c_str(), guarded.first, guarded.second, sPlayerbotAIConfig.avoidHostileTowns ? "" : " (open to all: AvoidHostileTowns 0)");
+    TB_LOG_BASIC("TortoiseBots: roads: %u points and %u stretches read from %s; stretches near town guards: %u closed "
+        "to Alliance, %u to Horde%s", static_cast<uint32>(table->net.points.size()), static_cast<uint32>(table->net.stretches.size()),
+        fileName.c_str(), closedToAlliance, closedToHorde, sPlayerbotAIConfig.avoidHostileTowns ? "" : " (all open: AvoidHostileTowns 0)");
     SetTable(std::move(table));
 }
 

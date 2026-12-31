@@ -73,6 +73,7 @@ class RoadNetworkWiringTest(unittest.TestCase):
     def test_a_reload_tries_failures_again(self):
         load = ROADS[ROADS.index("void Load("):]
         self.assertLess(load.index("old->learned.ForgetFailures();"), load.index("Roads::Parse("))
+        self.assertLess(load.index("table->learned.Begin(table->net.stretches.size() * 2, WalkRuleNow());"), load.index("SetTable(std::move(table));"))
 
     def test_a_grace_turn_is_left_to_the_other_plan(self):
         self.assertLess(ROADS.index("turndeadline::GraceNow() && turndeadline::InYieldScope()"), ROADS.index("end = failedBefore"))
@@ -85,6 +86,8 @@ class RoadNetworkWiringTest(unittest.TestCase):
         plan = ROADS[ROADS.index("Answer Plan("):]
         self.assertLess(plan.index("rule = WalkRuleNow();"), plan.index("table->learned.UseRule(rule);"))
         self.assertLess(plan.index("table->learned.UseRule(rule);"), plan.index("MakePlan("))
+        self.assertIn("failedBefore = table->learned.TripFailedBefore(trip, startUs);", plan)
+        self.assertIn("end = failedBefore ? End::FailedBefore : MakePlan(", plan)
         self.assertIn("table->learned.NoteFailedTrip(trip, untilUs, rule, WalkRuleNow());", plan)
         self.assertIn("table.learned.Learn(way, road[i], untilUs, rule, WalkRuleNow());", ROADS)
 
@@ -97,11 +100,21 @@ class RoadNetworkWiringTest(unittest.TestCase):
         self.assertLess(again, plan.index("GetPathFromPath("))
 
     def test_no_road_through_an_enemy_town(self):
-        self.assertIn("ReadGuards(*table);", ROADS[ROADS.index("void Load("):])
+        # The rules: tools/test_road_towns.cpp. Here: that each is asked, for the right side.
+        load = ROADS[ROADS.index("void Load("):]
+        self.assertIn("ReadGuards(table->net, ALLIANCE, table->guardsAgainstAlliance);", load)
+        self.assertIn("ReadGuards(table->net, HORDE, table->guardsAgainstHorde);", load)
+        self.assertIn(".IsNearGuardPostAgainst(side, 0.1f)", ROADS)
         plan = ROADS[ROADS.index("Roads::End MakePlan("):]
-        self.assertIn("!sPlayerbotAIConfig.avoidHostileTowns ? 0 : snap.isAlliance ? kGuardsAgainstAlliance : kGuardsAgainstHorde", plan)
-        self.assertIn("return closed[way] || inEnemyTown(table.net.From(way)) || inEnemyTown(table.net.To(way));", plan)
-        self.assertIn("Roads::Choose(table.net, ask, danger, closedWay, out.way)", plan)
+        self.assertIn("snap.isAlliance ? table.guardsAgainstAlliance : table.guardsAgainstHorde;", plan)
+        self.assertIn("sPlayerbotAIConfig.avoidHostileTowns && posts != guards.posts.end() ?\n"
+                      "            Roads::EnemyTowns(posts->second, ask.start, ask.goal) : Roads::EnemyTowns();", plan.replace("\r\n", "\n"))
+        self.assertIn("return closed[way] || (guards.pieces[way / 2] && towns.ClosedPiece(", plan)
+        self.assertIn("return towns.ClosedLeg(road, toRoad);", plan)
+        self.assertIn("if (towns.ClosedStep(", plan)
+        self.assertIn("Roads::Choose(table.net, ask, danger, closedWay, closedLeg, out.way)", plan)
+        for leg in ("legOn", "legOff"):
+            self.assertIn("pastGuards(%s))" % leg, plan)
 
     def test_the_settings(self):
         conf = read(BOT / "aiplayerbot.conf.dist.in")

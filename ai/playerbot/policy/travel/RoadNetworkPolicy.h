@@ -220,16 +220,17 @@ namespace Roads
         void Set(std::uint32_t point, float spent, std::uint32_t cameBy) { marks[point] = { spent, cameBy, search }; }
     };
 
-    // One per thread: danger and closedWay of Choose must not start another search.
+    // One per thread: danger, closedWay and closedLeg of Choose must not start another search.
     inline Scratch& ThreadScratch()
     {
         static thread_local Scratch scratch;
         return scratch;
     }
 
-    // danger(Levels const&): what a yard costs beside these creatures, under 1 counts as 1. closedWay(way): it has no walk.
-    template <class Danger, class ClosedWay>
-    Choice Choose(Network const& net, Ask const& ask, Danger const& danger, ClosedWay const& closedWay, Way& way)
+    // danger(Levels const&): what a yard costs beside these creatures, under 1 counts as 1. closedWay(way): it has no walk,
+    // or must not be taken. closedLeg(point, toRoad): nor must the straight line from the start to it, or from it to the goal.
+    template <class Danger, class ClosedWay, class ClosedLeg>
+    Choice Choose(Network const& net, Ask const& ask, Danger const& danger, ClosedWay const& closedWay, ClosedLeg const& closedLeg, Way& way)
     {
         way = Way();
         auto const here = net.pointsOn.find(ask.map);
@@ -257,7 +258,7 @@ namespace Roads
             if ((noHelp && inReach) || ClosedHere(ask.closedOn, net.points[i]))
                 continue;
             inReach = true;
-            if (noHelp)
+            if (noHelp || closedLeg(net.points[i], true))
                 continue;
             scratch.Set(i, c, kNone);
             open.emplace_back(c, i);
@@ -276,7 +277,8 @@ namespace Roads
                 break;
             // Off the road here, but only after some road: on and off at one point is the open country with a detour.
             float const all = spent + cost * Yards(net.points[at], ask.goal);
-            if (scratch.marks[at].cameBy != kNone && all < best && !ClosedHere(ask.closedOff, net.points[at]))
+            if (scratch.marks[at].cameBy != kNone && all < best && !ClosedHere(ask.closedOff, net.points[at]) &&
+                !closedLeg(net.points[at], false))
             {
                 best = all;
                 way.off = at;
