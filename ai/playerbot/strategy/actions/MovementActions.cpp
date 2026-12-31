@@ -2434,9 +2434,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         std::vector<WorldPosition> replayPath;
         std::size_t replayedGoal = 0;
         course.asked = true;
+        course.roadAt = firstKept;
         if (goals.empty())
         {
-            course.onRoad = true;
+            course.onRoad = firstKept < path.size();
             // On the road already. The launch puts the bot's place over the first point (MoveSplineInit::Launch), and the
             // leg's first point is the next one ahead: without this the bot would cut the corner there.
             if (path.front().distance(botPos) > 0.5f)

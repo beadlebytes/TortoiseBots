@@ -47,7 +47,8 @@ class BlindWalkWiring(unittest.TestCase):
     def test_the_course_is_noted_where_the_path_is_put_together(self):
         self.assertEqual(MAIN.count("course.shift ="), 2)
         on_road = MAIN[MAIN.index("if (goals.empty())"):MAIN.index("ReplayStoredLeg(")]
-        self.assertIn("course.onRoad = true;", on_road)
+        self.assertIn("course.onRoad = firstKept < path.size();", on_road)
+        self.assertLess(MAIN.index("course.roadAt = firstKept;"), MAIN.index("if (goals.empty())"))
         self.assertRegex(on_road, r"path\.insert\(path\.begin\(\), botPos\);\s+course\.shift = 1;")
         joined = MAIN.index("replayPath.insert(")
         self.assertLess(MAIN.index("course.mapPoints = replayPath.size();"), joined)

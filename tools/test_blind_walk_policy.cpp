@@ -10,8 +10,10 @@ static int fails = 0, checks = 0;
 
 using namespace ai::BlindWalk;
 
-static Look Run(Course const& course, std::vector<Point> const& points, std::set<std::size_t> const& road = {})
+static Look Run(Course course, std::vector<Point> const& points, std::set<std::size_t> const& road = {})
 {
+    if (!road.empty())
+        course.roadAt = *road.begin();
     return LookAt(course, points.size(), [&](std::size_t i) -> Point const& { return points[i]; },
         [&](std::size_t k) { return road.count(k) != 0; });
 }
@@ -53,6 +55,8 @@ int main()
     CHECK(Run(road, flat, {0, 1, 2}).kind == kRoad);
     look = Run(road, flat, {0, 1}); // the last point is no road point
     CHECK(look.kind == kOffRoad);
+    // Within 5 yd of the road's first point, which is not the leg's first: it joins the road, and may leave it later.
+    CHECK(Run(road, flat, {1, 2}).kind == kRoad && Run(road, flat, {1}).kind == kOffRoad);
     CHECK(Run(road, flat, {0}).kind == kOffRoad); // the bot stands before the road's last point
     road.shift = 0;
     CHECK(Run(road, flat, {0}).kind == kOffRoad); // and on it: its first step leaves the road
@@ -62,6 +66,8 @@ int main()
     look = Run(Map(2, 0), hill, {0, 1});
     CHECK(look.kind == kOffRoad && look.climb == 0.0f);
     CHECK(Run(Map(3, 0), hill, {0}).kind == kOffRoad); // the map up to the road's last point
+    CHECK(Run(Map(2, 3), flat, {0, 1}).kind == kOffRoad); // the map found no way to the road, but one to a point behind it
+    CHECK(Run(Map(4, 3), flat, {0, 1}).kind == kLed);
     look = Run(stored, hill, {2}); // blind up to it
     CHECK(look.kind == kBlind && look.last == 2 && look.climb == 0.0f);
     look = Run(stored, hill, {1, 2}); // blind up to the road, along it, off it

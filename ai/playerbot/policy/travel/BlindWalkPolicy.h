@@ -97,6 +97,7 @@ namespace BlindWalk
         bool onRoad = false;          // the bot stood on the road: walked as stored
         std::size_t mapPoints = 0;    // so many first points are the map's answer
         std::ptrdiff_t shift = 0;
+        std::size_t roadAt = static_cast<std::size_t>(-1); // the first saved point that is a road point, past the end = none
     };
 
     // Is point i of the walk a road point? kept(k): saved point k is one.
@@ -115,7 +116,10 @@ namespace BlindWalk
     {
         if (i + 1 < course.mapPoints)
             return false;
-        return !(OnRoad(course, i, kept) && kept(static_cast<std::size_t>(static_cast<std::ptrdiff_t>(i) - course.shift + 1)));
+        std::size_t const to = static_cast<std::size_t>(static_cast<std::ptrdiff_t>(i) - course.shift + 1);
+        if (course.onRoad && to <= course.roadAt)
+            return false; // yards beside the road's first point: this step still joins the road
+        return !(OnRoad(course, i, kept) && kept(to));
     }
 
     struct Look
@@ -139,6 +143,9 @@ namespace BlindWalk
     {
         Look look;
         bool blind = false, road = false;
+        // The map led to a point behind the road's first one: what comes after is behind it too.
+        bool const past = course.mapPoints && static_cast<std::ptrdiff_t>(course.mapPoints) - 1 - course.shift >= 0 &&
+            static_cast<std::size_t>(static_cast<std::ptrdiff_t>(course.mapPoints) - 1 - course.shift) >= course.roadAt;
         float rise = 0.0f;
         std::size_t riseFrom = 0;
         for (std::size_t i = 0; i + 1 < count; ++i)
@@ -149,7 +156,7 @@ namespace BlindWalk
                 rise = 0.0f;
                 continue;
             }
-            if (road || OnRoad(course, i, kept))
+            if (road || past || OnRoad(course, i, kept))
             {
                 if (!blind)
                     look.kind = kOffRoad;
@@ -177,7 +184,7 @@ namespace BlindWalk
             }
         }
         if (blind)
-            look.kind = course.mapPoints || look.first > 0 ? kPart : kBlind;
+            look.kind = course.mapPoints ? kPart : kBlind;
         else if (look.kind != kOffRoad)
             look.kind = road ? kRoad : kLed;
         return look;
