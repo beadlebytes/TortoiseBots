@@ -146,8 +146,9 @@ namespace ai
         WorldPosition position;          // WorldPosition(bot): the swimmer's own spot
 
         // The road planner (AiPlayerbot.TravelRoads): alive, out of combat, not fleeing, no real player to follow, and
-        // alone or the leader of its group. Not compared by Differ.
-        bool ownTrip = false;
+        // alone or the leader of its group; null then, else why the trip is not its own (a literal). Not compared by Differ.
+        // Its side there is isAllianceTeam: isAlliance goes by the faction, and a game master's (every walk-test bot) is friendly to all.
+        char const* notOwnTrip = "no snapshot";
     };
 
     // A teleport trigger on the bot's map: does the bot meet its condition (AiPlayerbot.TravelTriggerCheck,

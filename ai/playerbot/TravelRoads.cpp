@@ -182,7 +182,7 @@ namespace
         char key[96];
         std::snprintf(key, sizeof(key), "%u %d %d %d %d %d %d %d %d", start.GetMapId(), square(start.getX(), 50.0f),
             square(start.getY(), 50.0f), square(start.getZ(), 10.0f), square(goal.getX(), 5.0f), square(goal.getY(), 5.0f),
-            square(goal.getZ(), 5.0f), snap.isAlliance ? 1 : 0, snap.inWater ? 1 : 0);
+            square(goal.getZ(), 5.0f), snap.isAllianceTeam ? 1 : 0, snap.inWater ? 1 : 0);
         return key;
     }
 
@@ -233,7 +233,7 @@ namespace
         ask.offRoadCost = live.offRoadCost.load(std::memory_order_relaxed);
         auto const danger = [&snap](Roads::Levels const& levels)
         {
-            return GetCreatureLevelRouteModifier(snap.level, snap.isAlliance, levels.both, levels.allianceSide, levels.hordeSide);
+            return GetCreatureLevelRouteModifier(snap.level, snap.isAllianceTeam, levels.both, levels.allianceSide, levels.hordeSide);
         };
         std::vector<bool> closed(table.net.stretches.size() * 2, false);
         {
@@ -241,7 +241,7 @@ namespace
             table.learned.MarkClosed(startUs, rule, closed);
         }
         // No road past the guards of an enemy town (RoadTownsPolicy.h).
-        Roads::TownGuards const& guards = snap.isAlliance ? table.guardsAgainstAlliance : table.guardsAgainstHorde;
+        Roads::TownGuards const& guards = snap.isAllianceTeam ? table.guardsAgainstAlliance : table.guardsAgainstHorde;
         auto const posts = guards.posts.find(ask.map);
         Roads::EnemyTowns const towns = sPlayerbotAIConfig.avoidHostileTowns && posts != guards.posts.end() ?
             Roads::EnemyTowns(posts->second, ask.start, ask.goal) : Roads::EnemyTowns();
@@ -475,9 +475,9 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
     uint64 const startUs = turndeadline::NowUs();
     Planned planned;
     End end = End::NotOwn;
-    if (snap->ownTrip && turndeadline::GraceNow() && turndeadline::InYieldScope())
+    if (!snap->notOwnTrip && turndeadline::GraceNow() && turndeadline::InYieldScope())
         end = End::GraceTurn; // where it has a limit too, running out sets the goal aside: the plan without roads gets it all
-    else if (snap->ownTrip)
+    else if (!snap->notOwnTrip)
     {
         std::string const trip = TripKey(start, goal, *snap);
         bool failedBefore = false;
@@ -501,6 +501,8 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
     Roads::Stats& stats = Roads::Counters();
     Roads::NoteEnd(stats, end, static_cast<uint32>(turndeadline::NowUs() - startUs), TortoiseBots::GraphCache::InPool());
     LastNote() = std::string("roads: ") + Roads::Name(end);
+    if (end == End::NotOwn)
+        LastNote() += std::string(" (") + snap->notOwnTrip + ")";
     if (end == End::TurnTime)
         return Answer::TurnOver;
     if (end != End::Taken)

@@ -417,8 +417,13 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
     // The road planner (AiPlayerbot.TravelRoads).
     Group* const roadGroup = bot->GetGroup();
     time_t const lastFlee = ai ? ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get().lastFlee : 0;
-    s.ownTrip = ai && s.isAlive && !s.ignorePathfinding && !bot->IsInCombat() && !s.realPlayerMaster &&
-        (!roadGroup || roadGroup->GetLeaderGuid() == bot->GetObjectGuid()) && (!lastFlee || now - lastFlee > kOwnTripAfterFleeSec);
+    s.notOwnTrip = !ai ? "not a bot" :
+        !s.isAlive ? "dead" :
+        s.ignorePathfinding ? "goes without paths" :
+        bot->IsInCombat() ? "in combat" :
+        s.realPlayerMaster ? "follows a player" :
+        roadGroup && roadGroup->GetLeaderGuid() != bot->GetObjectGuid() ? "follows its group" :
+        lastFlee && now - lastFlee <= kOwnTripAfterFleeSec ? "just fled" : nullptr;
 
     return s;
 }

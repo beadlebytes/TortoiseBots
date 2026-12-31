@@ -373,7 +373,7 @@ namespace Roads
         Taken,
         Cheaper,      // the open country is cheaper
         NoRoad,       // no road within reach
-        NotOwn,       // not the bot's own trip (TravelPlanSnapshot::ownTrip)
+        NotOwn,       // not the bot's own trip (TravelPlanSnapshot::notOwnTrip says why)
         FailedBefore, // this trip failed less than TravelRoadsRetrySec ago
         LegOn,        // no walk to the road
         Stretch,      // no walk along the road

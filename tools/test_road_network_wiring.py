@@ -30,15 +30,18 @@ class RoadNetworkWiringTest(unittest.TestCase):
         # It runs on a pool thread: level and side come from the snapshot, the unit is only handed on.
         self.assertNotIn("unit->", ROADS)
         self.assertNotIn("snap->unit", ROADS)
-        self.assertIn("snap.level, snap.isAlliance", ROADS)
+        self.assertIn("snap.level, snap.isAllianceTeam", ROADS)
+        # Never the side by faction: a game master is friendly to all, so Horde walk-test bots passed for Alliance (2026-12-30).
+        self.assertNotRegex(ROADS, r"isAlliance\b")
+        self.assertIn("s.isAllianceTeam = bot->GetTeam() == ALLIANCE;", NODE)
         self.assertIn("if (!snap)\n        return Answer::AsBefore;", ROADS.replace("\r\n", "\n"))
-        self.assertIn("else if (snap->ownTrip)", ROADS)
+        self.assertIn("else if (!snap->notOwnTrip)", ROADS)
 
     def test_own_trips_only(self):
         take = NODE[NODE.index("TravelPlanSnapshot TravelPlanSnapshot::Take("):]
-        rule = take[take.index("s.ownTrip ="):]
+        rule = take[take.index("s.notOwnTrip ="):]
         rule = rule[:rule.index(";")]
-        for part in ("s.isAlive", "!bot->IsInCombat()", "!s.realPlayerMaster", "GetLeaderGuid() == bot->GetObjectGuid()", "lastFlee"):
+        for part in ("!s.isAlive ?", "bot->IsInCombat() ?", "s.realPlayerMaster ?", "GetLeaderGuid() != bot->GetObjectGuid() ?", "lastFlee", ": nullptr"):
             self.assertIn(part, rule)
 
     def test_no_lock_while_the_walking_map_is_asked(self):
@@ -108,7 +111,7 @@ class RoadNetworkWiringTest(unittest.TestCase):
         self.assertIn(".IsNearGuardPostAgainst(side, 0.1f))\n                guards.Add(at.mapId, { at.x, at.y, at.z });", read_guards.replace("\r\n", "\n"))
         self.assertLess(read_guards.index("sObjectMgr.DoCreatureData(look);"), read_guards.index("return guards.Close(net);"))
         plan = ROADS[ROADS.index("Roads::End MakePlan("):]
-        self.assertIn("snap.isAlliance ? table.guardsAgainstAlliance : table.guardsAgainstHorde;", plan)
+        self.assertIn("snap.isAllianceTeam ? table.guardsAgainstAlliance : table.guardsAgainstHorde;", plan)
         self.assertIn("sPlayerbotAIConfig.avoidHostileTowns && posts != guards.posts.end() ?\n"
                       "            Roads::EnemyTowns(posts->second, ask.start, ask.goal) : Roads::EnemyTowns();", plan.replace("\r\n", "\n"))
         self.assertIn("return closed[way] || (guards.pieces[way / 2] && towns.ClosedPiece(", plan)
