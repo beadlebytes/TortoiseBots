@@ -59,6 +59,7 @@ using namespace ai;
 namespace ai
 {
     class WorldPosition;
+    namespace BlindWalk { struct Point; } // policy/travel/BlindWalkPolicy.h
 
     //What TravelNodePath::getCost needs to know about the traveller. It is
     //built once per route search (TravelNodeMap::getRoute) so the A* does not
@@ -218,6 +219,7 @@ namespace ai
                 path.back().getX() - to.getX(), path.back().getY() - to.getY(), path.back().getZ() - to.getZ());
         }
         std::vector<WorldPosition> GetPath() { return getPath(); }
+        std::vector<WorldPosition> const& PathPoints() const { return path; } // no copy; under the graph's locks only
 
         TravelNodePathType getPathType() { return pathType; }
         TravelNodePathType GetPathType() { return getPathType(); }
@@ -698,6 +700,10 @@ namespace ai
         void calcMapOffset();
         WorldPosition getMapOffset(uint32 mapId);
         WorldPosition GetMapOffset(uint32 mapId) { return getMapOffset(mapId); }
+
+        // The saved walk links these points of a walk lie on, by their ids in ai_playerbot_travelnode and in the order walked:
+        // "links 1381>1382 1382>90, climb on 1381>1382" (climbFrom, climbTo: indexes in points). "links -" = none. World thread.
+        std::string savedLinksUnder(uint32 mapId, std::vector<BlindWalk::Point> const& points, std::size_t climbFrom, std::size_t climbTo);
 
         std::shared_timed_mutex m_nMapMtx;
     private:

@@ -18,6 +18,7 @@
 #include "TravelLinkCostPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
+#include "playerbot/policy/travel/BlindWalkPolicy.h"
 #include "playerbot/policy/travel/KeepPartPolicy.h"
 #include "playerbot/policy/travel/LongSearchPolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
@@ -3686,6 +3687,65 @@ void TravelNodeMap::notePlanRoute(TravelNodeRoute& route) const
             note.stubs.emplace_back(storeId(prevNode), storeId(node));
         prevNode = node;
     }
+}
+
+std::string TravelNodeMap::savedLinksUnder(uint32 mapId, std::vector<BlindWalk::Point> const& points, std::size_t climbFrom, std::size_t climbTo)
+{
+    if (points.size() < 2)
+        return "links -";
+    // Only this thread or a waiting map thread writes link paths, so no ReadHold: that is for the think pool.
+    std::shared_lock<std::shared_timed_mutex> const lock(m_nMapMtx, std::try_to_lock);
+    if (!lock.owns_lock())
+        return "links busy";
+    // A circle around the walk: a link whose two ends are farther from it than its length allows is passed over unread.
+    WorldPosition const middle(mapId, points.front().x, points.front().y, points.front().z);
+    float around = 0.0f;
+    for (BlindWalk::Point const& p : points)
+        around = std::max(around, middle.distance(WorldPosition(mapId, p.x, p.y, p.z)));
+
+    struct Found { std::size_t first; bool climb; std::string name; };
+    std::vector<Found> found;
+    for (TravelNode* const node : m_nodes)
+    {
+        if (node->getPosition()->getMapId() != mapId)
+            continue;
+        float const fromYd = node->getPosition()->distance(middle);
+        for (auto const& [to, link] : *node->getLinks())
+        {
+            if (!link || link->getPathType() != TravelNodePathType::walk || link->PathPoints().size() < 2)
+                continue;
+            float const longest = std::max(link->getDistance(), node->getPosition()->distance(*to->getPosition()));
+            if (fromYd + to->getPosition()->distance(middle) > 1.5f * longest + 2.0f * around + 20.0f)
+                continue;
+            std::size_t first = points.size();
+            bool climb = false;
+            BlindWalk::StepsOnLink(points, link->PathPoints().size(), [&](std::size_t k)
+            {
+                WorldPosition const& p = link->PathPoints()[k];
+                return BlindWalk::Point{ p.getX(), p.getY(), p.getZ() };
+            }, [&](std::size_t i)
+            {
+                first = std::min(first, i);
+                climb = climb || (i >= climbFrom && i < climbTo);
+            });
+            if (first == points.size())
+                continue;
+            auto const fromId = storeIds.find(node), toId = storeIds.find(to);
+            found.push_back({ first, climb, " " + (fromId != storeIds.end() ? std::to_string(fromId->second) : "?") + ">" +
+                (toId != storeIds.end() ? std::to_string(toId->second) : "?") });
+        }
+    }
+    if (found.empty())
+        return "links -";
+    std::sort(found.begin(), found.end(), [](Found const& a, Found const& b) { return a.first != b.first ? a.first < b.first : a.name < b.name; });
+    std::string all = "links", climbs;
+    for (Found const& one : found)
+    {
+        all += one.name;
+        if (one.climb)
+            climbs += one.name;
+    }
+    return all + ", climb on" + (climbs.empty() ? " -" : climbs);
 }
 
 // The areas a place lies in, for a setting by area (AreaList.h). Safe on the think pool: its jobs run only while all ground

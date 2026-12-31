@@ -423,6 +423,12 @@ AiPlayerbot.StuckTravelTeleport = 1
 # the first (1 to 1000).
 # AiPlayerbot.LongSearchMaxMs = 40
 
+# Log only: how often bots walk saved points that the live walking map did not lead them along. One line every this many
+# seconds (30 to 3600, 0 = off): "walks on saved points ...", and at most one "worst walk on saved points ..." a minute with
+# the place and the saved links of the steepest climb. Bots without a player close by are often put at the end of a long leg
+# instead of walking it: those are not walks and are not counted. Temporary. Live on `.reload config`.
+# AiPlayerbot.BlindWalkLineSec = 300
+
 # Seconds a bot must want to move and be unable to before it counts as frozen (0 to 600, 0 = off). Log only: a "frozen bot
 # start" and a "frozen bot end" line a freeze. A bot that is dead, eating, on a boat or in flight is only counted.
 # Line every five minutes: "frozen bots ...". Temporary. Live on `.reload config`.

@@ -32,6 +32,7 @@
 #include "../ai/playerbot/TravelRoads.h"
 #include "../ai/playerbot/policy/travel/OldFightAnswerPolicy.h"
 #include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
+#include "../ai/playerbot/policy/travel/BlindWalkPolicy.h"
 #include "../ai/playerbot/policy/travel/KeepPartPolicy.h"
 #include "../ai/playerbot/policy/travel/LongSearchPolicy.h"
 #include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
@@ -310,6 +311,10 @@ static void ReloadTurnCapKeys()
     if (flightGoalYd != ai::FlightPlanGoal::GoalYd().exchange(flightGoalYd))
         TB_LOG_BASIC("TortoiseBots: a flight plan counts within this many yards of its own goal (AiPlayerbot.FlightPlanGoalYd): %u yd%s",
             flightGoalYd, flightGoalYd ? "" : " (always)");
+    uint32 const blindWalkSec = ai::BlindWalk::ClampLineSec(ReadLiveConfUint("BlindWalkLineSec", "AiPlayerbot.BlindWalkLineSec", 300));
+    if (blindWalkSec != ai::BlindWalk::LineSec().exchange(blindWalkSec))
+        TB_LOG_BASIC("TortoiseBots: walks on saved points are counted, one line every this many seconds (AiPlayerbot.BlindWalkLineSec): %u s%s",
+            blindWalkSec, blindWalkSec ? "" : " (off)");
     uint32 const landFloorLines = ReadLiveConfUint("LandWalkFloorLines", "AiPlayerbot.LandWalkFloorLines") ? 1 : 0;
     if (landFloorLines != ai::LandWalkFloor::Lines().exchange(landFloorLines))
         TB_LOG_BASIC("TortoiseBots: a line for every stop on land (AiPlayerbot.LandWalkFloorLines): %u", landFloorLines);
@@ -670,6 +675,41 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 TortoiseBots::GrindSkipPlayers().load(std::memory_order_relaxed),
                 TortoiseBots::PvpKeepFromGuardsYd().load(std::memory_order_relaxed));
             TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
+        }
+    }
+    // The "walks on saved points" line every AiPlayerbot.BlindWalkLineSec seconds, also when all 0, and at most one "worst walk
+    // on saved points" a minute, for the walk with the highest blind climb.
+    {
+        namespace BW = ai::BlindWalk;
+        static uint32 s_blindWalkLineMs = 0, s_blindWalkPlaceMs = 0; // T4: world-thread
+        uint32 const lineSec = sPlayerbotAIConfig.enabled ? BW::LineSec().load(std::memory_order_relaxed) : 0;
+        uint32 const nowMs = WorldTimer::getMSTime();
+        if (!lineSec)
+            s_blindWalkLineMs = 0;
+        else if (!s_blindWalkLineMs)
+        {
+            // Switched on just now: what is left from before belongs to no time.
+            BW::TakeLine(0);
+            BW::Place old;
+            BW::WorstWalk().Take(old);
+            s_blindWalkLineMs = s_blindWalkPlaceMs = nowMs ? nowMs : 1;
+        }
+        else
+        {
+            uint32 const sinceMs = WorldTimer::getMSTimeDiff(s_blindWalkLineMs, nowMs);
+            if (sinceMs >= lineSec * 1000)
+            {
+                s_blindWalkLineMs = nowMs ? nowMs : 1;
+                std::string const line = BW::TakeLine(sinceMs / 1000);
+                TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
+            }
+            BW::Place place;
+            if (WorldTimer::getMSTimeDiff(s_blindWalkPlaceMs, nowMs) >= BW::kPlaceMs && BW::WorstWalk().Take(place))
+            {
+                s_blindWalkPlaceMs = nowMs;
+                std::string const line = BW::PlaceLine(place, sTravelNodeMap.savedLinksUnder(place.map, place.points, place.climbFrom, place.climbTo));
+                TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
+            }
         }
     }
     // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "direct ways of travel plans", "travel roads" and "frozen bots" lines every five minutes, whatever their

@@ -74,6 +74,7 @@
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/travel/MoveLegPolicy.h"
 #include "playerbot/policy/travel/PathFloorLookPolicy.h"
+#include "playerbot/policy/travel/BlindWalkPolicy.h"
 #include "playerbot/SlowTurnNote.h"
 #include "../../../../runtime/ThinkPool.h"
 #include "../../../../runtime/GraphCacheLock.h"
@@ -2240,6 +2241,57 @@ void MovementAction::UpdateFlyingState(
 {
 }
 
+// Counts a walk DispatchMovement has just sent (BlindWalkPolicy.h). `leftOut`: what it is when the walking map was not asked;
+// `points`: what went to the core, its first point is wherever the bot stood; `steps`: the leg as it came.
+static void CountWalkSent(PlayerbotAI* ai, Player* bot, WorldPosition const& botPos, BlindWalk::Course const& course, BlindWalk::Kind leftOut,
+    std::vector<G3D::Vector3> const& points, std::vector<PathNodePoint> const& steps)
+{
+    if (!BlindWalk::LineSec().load(std::memory_order_relaxed))
+        return;
+    bool const dungeon = bot->GetMap()->IsDungeon();
+    bool const player = ai->HasPlayerNearby();
+    BlindWalk::Stats& stats = BlindWalk::Counters(dungeon ? BlindWalk::kDungeon : BlindWalk::kWorld);
+    stats.sent.Add(player);
+    BlindWalk::Look look;
+    look.kind = leftOut;
+    if (!course.asked)
+    {
+        BlindWalk::Count(stats, look, player);
+        return;
+    }
+    G3D::Vector3 const stand(botPos.getX(), botPos.getY(), botPos.getZ());
+    look = BlindWalk::LookAt(course, points.size(),
+        [&](std::size_t i) -> G3D::Vector3 const& { return i ? points[i] : stand; },
+        [&](std::size_t k) { return k < steps.size() && steps[k].type == PathNodeType::NODE_PATH && steps[k].entry == ai::kKeptPointEntry; });
+    BlindWalk::Count(stats, look, player);
+    if (look.climb <= BlindWalk::kClimbYd)
+        return;
+    auto const point = [](G3D::Vector3 const& v) { return BlindWalk::Point{ v.x, v.y, v.z }; };
+    BlindWalk::Point const climbAt = point(look.climbFrom ? points[look.climbFrom] : stand);
+    if (!BlindWalk::WorstWalk().Wants(look.climb, bot->GetMapId(), climbAt))
+        return;
+    BlindWalk::Place place;
+    place.bot = bot->GetName();
+    place.map = bot->GetMapId();
+    place.kind = look.kind;
+    place.player = player;
+    place.dungeon = dungeon;
+    place.stand = point(stand);
+    place.end = point(points[look.last]);
+    place.climbAt = climbAt;
+    place.climb = look.climb;
+    // The saved points as they were stored, not as sent (the floor step moves them): the host finds their links by them.
+    auto const stored = [&](std::size_t i) { return static_cast<std::size_t>(std::max<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(i) - course.shift, 0)); };
+    std::size_t const base = stored(look.first), climbFrom = stored(look.climbFrom) - base, climbTo = stored(look.climbTo) - base;
+    auto const [from, until] = BlindWalk::Window(std::min(stored(look.last) + 1, steps.size()) - base, climbFrom, climbTo);
+    place.points.reserve(until - from);
+    for (std::size_t k = base + from; k < base + until; ++k)
+        place.points.push_back({ steps[k].point.getX(), steps[k].point.getY(), steps[k].point.getZ() });
+    place.climbFrom = climbFrom - from;
+    place.climbTo = climbTo - from;
+    BlindWalk::WorstWalk().Offer(std::move(place));
+}
+
 bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking)
 {
     MotionMaster& mm = *bot->GetMotionMaster();
@@ -2326,6 +2378,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
                 movePosition.getY(),
                 movePosition.getZ(),
                 moveOptions);
+            CountWalkSent(ai, bot, botPos, {}, BlindWalk::kOnePoint, {}, {});
             WaitForReach(botPos.distance(movePosition));
             return true;
         }
@@ -2334,6 +2387,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             dispatchMove.setPath(TravelPath());
             return false;
         }
+        CountWalkSent(ai, bot, botPos, {}, BlindWalk::kOnePoint, {}, {});
         return true;
     }
 
@@ -2353,6 +2407,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // points, rate-limited on its own stamp so the lead can measure how often
     // it still runs.
     LastMovement& replayLog = AI_VALUE(LastMovement&, "last movement");
+    BlindWalk::Course course; // for the counter after the launch
     if (!hazardRewrote && ai::RouteReplayApplies(hazardRewrote,
             bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING) ||
             sServerFacade.IsUnderwater(bot)))
@@ -2371,18 +2426,25 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             firstKept < path.size() ? path[firstKept].getZ() - botPos.getZ() : 0.0f);
         std::vector<WorldPosition> replayPath;
         std::size_t replayedGoal = 0;
+        course.asked = true;
         if (goals.empty())
         {
+            course.onRoad = true;
             // On the road already. The launch puts the bot's place over the first point (MoveSplineInit::Launch), and the
             // leg's first point is the next one ahead: without this the bot would cut the corner there.
             if (path.front().distance(botPos) > 0.5f)
+            {
                 path.insert(path.begin(), botPos);
+                course.shift = 1;
+            }
         }
         else if (ReplayStoredLeg(bot, botPos, path, goals, firstKept, replayedGoal, replayPath))
         {
             // Walk the mesh's answer to the goal, then the stored tail past
             // it: progress (makeShortCut, leg chaining) still matches the
             // bot's position to stored points within TooCloseDistance.
+            course.mapPoints = replayPath.size();
+            course.shift = static_cast<std::ptrdiff_t>(replayPath.size()) - static_cast<std::ptrdiff_t>(replayedGoal + 1);
             replayPath.insert(replayPath.end(), path.begin() + replayedGoal + 1, path.end());
             path = std::move(replayPath);
         }
@@ -2433,6 +2495,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     if (bot->GetTransport())
         init.SetTransport(bot->GetTransport()->GetGUIDLow());
     init.Launch();
+    bool const boat = bot->GetTransport() != nullptr, refused = bot->movespline->GetId() == firstId;
+    course.asked = course.asked && !boat && !refused;
+    CountWalkSent(ai, bot, botPos, course, boat ? BlindWalk::kBoat : refused ? BlindWalk::kRefused :
+        hazardRewrote ? BlindWalk::kHazard : BlindWalk::kWater, pointPath, movePath.GetPath());
     dispatchMove.floorMark.Walk(LandWalkFloor::kMain, firstId, bot->movespline->GetId(), pointPath.back().x, pointPath.back().y, pointPath.back().z);
     if (onePath)
     {

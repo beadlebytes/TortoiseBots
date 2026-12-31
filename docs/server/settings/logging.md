@@ -22,6 +22,7 @@ The native module has its own independent logging system. This allows administra
 | [`TortoiseBots.LogLevel`](#tortoisebotsloglevel) | `2` (Detail) | Sets module logging verbosity independently of the core server log level. |
 | [`AiPlayerbot.AllowedLogFiles`](#aiplayerbotallowedlogfiles) | `bot_events.csv,deaths.csv` | Comma-separated list of structured diagnostic CSV files enabled for writing. |
 | [`AiPlayerbot.RaidBossDiagnostics`](#aiplayerbotraidbossdiagnostics) | `0` | Opt-in raid boss threat snapshots, spell-hit observations and bot speed-change acks in `bot_events.csv`. |
+| [`AiPlayerbot.BlindWalkLineSec`](#aiplayerbotblindwalklinesec) | `300` | Seconds between two lines that count walks on saved points without the walking map. |
 | [`AiPlayerbot.LogRetentionDays`](#aiplayerbotlogretentiondays) | `3` | Days to keep compressed historical CSV logs before automatic deletion. |
 | [`AiPlayerbot.UpdateCheck`](#aiplayerbotupdatecheck) | `1` | Looks up the newest TortoiseBots and addon releases on GitHub once at server start. |
 | [`AiPlayerbot.EnableActionLog`](#aiplayerbotenableactionlog) | `1` | Writes dedicated per-bot execution logs under `logs/bots/`. |
@@ -609,6 +610,21 @@ The times are the walk check and the search, without the move after it. After a 
 - `all blocked`: the last direction failed too. Above 0 the wait begins.
 
 `waits` counts the turns that did not look because of the wait; they are not tries. It is always 0 with `EliteAvoidRetrySec` 0. `longest` is the longest try. After a `.reload config` the next line covers both values of the setting.
+
+### `AiPlayerbot.BlindWalkLineSec`
+Seconds between two `walks on saved points` lines. Temporary, log only.
+**Default:** `300` · **Values:** `0` (off), or `30` to `3600` · **Restart:** not needed, `.reload config`
+
+Before a bot walks a leg of its trip, the walking map is asked for a way to the leg's end. When there is none, the map leads to a nearer point and the bot walks the saved points after that without it, or it walks the saved points from the first step ("blind").
+
+`TortoiseBots: walks on saved points (<s> s, in brackets with a player close by): sent <n> (<n>): led by the map to the end ..., part of the way, then blind ..., blind from the start ...; left out: road ..., water ..., around a hazard ..., one point ..., on a boat ..., refused by the core ...; blind and steep climbs <n> (<n>), highest <yd> yd | dungeons: <the same>`
+
+- `sent` is counted apart from the rest: all the others together make the same number.
+- `left out`: the road planner's own roads, swimming, ways bent around a hazard, single points, boats, and points the core did not accept (it then walks a way of its own).
+- `climbs`: walks that rise more than 1.2 yards in one piece, steeper than 50 degrees, on points walked blind.
+- The same way counts again each time the bot sets off on it. Long legs that a bot without a player close by skips by teleport are not walks.
+
+`TortoiseBots: worst walk on saved points: <bot>: map <n> from <the bot's place> to <the end of the blind stretch>, <kind>, climb <yd> yd at <its foot>, player <0/1>, links <a>><b> ..., climb on <a>><b>` comes at most once a minute, only when there was a climb, and passes over the places of the last 16 lines. The numbers are node ids of `ai_playerbot_travelnode`. `links -`: the points are from a path search, not from a saved link; `links busy`: the travel graph was being changed.
 
 ### Travel stands line (no setting)
 
