@@ -8,7 +8,7 @@ named namespace too, with or without "static"; a class's static member, in its h
 tools/core_static_allowlist.txt with why it is safe or what it still is:
     <path>|<name>|<status>: <why>
 status: locked (a lock guards every use), load-only (filled at startup, read after), world-thread (only the world
-thread reaches it), dormant (event or one-off content, unlocked: a known race kept from spreading), known-race
+thread reaches it, or each map thread only its own entry while the world thread waits), dormant (event or one-off content, unlocked: a known race kept from spreading), known-race
 (unfixed, ranked in lens2_qa.md). A new one fails until it is listed; a listed one gone from the source fails until
 its line is removed (the list stays true). Fails on core a5080ca (Resonance Cascade's function-local
 consecutiveProcsMap), passes on 98475c6.
