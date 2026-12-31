@@ -14,6 +14,7 @@ live rows call it: a rule nobody calls changes nothing in the game.
 Run: python3 -m unittest tools/test_pull_lead_release_wiring.py
 """
 import pathlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -149,8 +150,16 @@ class FightStartHoldWiring(unittest.TestCase):
     def test_fight_start_hold_builds_the_gate_and_lands_at_once(self):
         fn = body(PLAYERBOT_AI_CPP, "void PlayerbotAI::StartFightStartHold()")
         self.assertIn("ai::FightStartHoldSkipReason(", fn)
-        self.assertIn("kFightStartHoldSeconds", fn)
-        self.assertIn("StartPullWindow(ai::kFightStartHoldSeconds, true, ai::kFightStartMinSeconds, true)", fn)
+        # The seconds are the bot's run tuning, the minimum below the hold; untuned they are the policy's constants.
+        self.assertIn("RunTuning const tuning = TortoiseBots::RunTuningFor(bot->GetObjectGuid().GetRawValue());", fn)
+        self.assertIn("unsigned const holdS = tuning.fightStartHoldS;", fn)
+        self.assertIn("unsigned const minS = std::min<unsigned>(tuning.fightStartMinS, holdS > 0 ? holdS - 1 : 0);", fn)
+        self.assertIn("StartPullWindow(holdS, true, minS, true)", fn)
+        tuning = (ROOT / "runtime/RunTuning.h").read_text()
+        window = (ROOT / "ai/playerbot/PullJoinWindowPolicy.h").read_text()
+        for field, constant in (("fightStartHoldS", "kFightStartHoldSeconds"), ("fightStartMinS", "kFightStartMinSeconds")):
+            self.assertEqual(re.search(r"std::uint32_t %s = (\d+);" % field, tuning).group(1),
+                             re.search(r"\b%s = (\d+)" % constant, window).group(1), field)
         self.assertIn("RestampPullWindow(true)", fn)
 
     def test_pack_counts_mobs_beside_the_held_bot(self):

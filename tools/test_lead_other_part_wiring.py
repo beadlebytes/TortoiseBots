@@ -93,7 +93,7 @@ class LeadOtherPartWiringTest(unittest.TestCase):
         rescue = body(POLICY, "inline bool OtherPartRescue(Run& r, const Facts& f)\n{", "\n}\n")
         self.assertLess(rescue.index("RescueDue(r, f, target);"), rescue.index("r.strandBotOnly = true;"))
         self.assertIn("++r.otherPartRescues;", rescue)
-        revived = body(POLICY, "inline bool LeadRevivedAway(Run& r, const Facts& f)", "\n}\n")
+        revived = body(POLICY, "inline bool LeadRevivedAway(Run& r, const Facts& f, std::string& order)", "\n}\n")
         other = body(revived, "if (LeadInOtherPart(r, f))", "if (r.autoRegroups >= kAutoRegroupsPerStep)")
         self.assertNotIn("r.autoRegroups < kAutoRegroupsPerStep", other)
         self.assertLess(other.index("RearmRescueAfterDeath(r);"), other.index("OtherPartRescueWhy(r, f)"))

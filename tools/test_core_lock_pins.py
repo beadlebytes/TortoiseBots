@@ -15,16 +15,19 @@ The pins (lens2_qa.md tool 3; WOW Desktop 2026-12-18): fail on core a5080ca, pas
   OnCastersMapOrNull sites (a floor on the count: an upstream merge that drops one fails here).
 These are the fixes an upstream merge is most likely to undo (wow, 2026-12-18).
 
-The core is ROOT.parents[1] (the module sits in <core>/src/modules/TortoiseBots); TB_CORE_SRC overrides it (a
-clone checked out at another commit). Run: python -I tools/test_core_lock_pins.py
+The core is found by tools/core_source.py; TB_CORE_SRC overrides it (a clone checked out at another commit). Without
+a core every test here is skipped. Run: python -I tools/test_core_lock_pins.py
 """
-import os
 import pathlib
 import re
+import sys
 import unittest
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from core_source import NOT_FOUND, core_dir
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CORE = pathlib.Path(os.environ["TB_CORE_SRC"]) if os.environ.get("TB_CORE_SRC") else ROOT.parents[1]
+CORE = core_dir()
 
 
 def read(rel):
@@ -51,10 +54,8 @@ def body(text, signature_re):
     return None
 
 
+@unittest.skipIf(CORE is None, NOT_FOUND)
 class CoreLockPins(unittest.TestCase):
-    def test_core_found(self):
-        self.assertTrue((CORE / "src" / "game").is_dir(), "core source not found at %s (set TB_CORE_SRC)" % CORE)
-
     def test_channel_broadcaster_enqueue_locked(self):
         text = read("src/game/Handlers/ChannelBroadcaster.cpp")
         b = body(text, r"void\s+ChannelBroadcaster::EnqueueMessage\s*\(")

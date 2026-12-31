@@ -106,7 +106,9 @@ class PackFocusWiringTest(unittest.TestCase):
 
     def test_priority_and_the_filters(self):
         fn = body(POLICY, "inline const UnitFact* PickPackFocus(")
-        self.assertIn("int const cls = u.caster ? 0 : 1;", fn)
+        # A healing mob, a summoner (behind its key), any other caster, the rest; the nearest of the best class.
+        self.assertIn("int const cls = u.healer ? 0 : (f.summonerFirst && u.summoner) ? 1 : u.caster ? 2 : 3;", fn)
+        self.assertIn("if (!best || cls < bestClass || (cls == bestClass && u.distLead < best->distLead))", fn)
         self.assertIn("!u.hostile || !u.attackable || u.evading || !u.engaged || u.polymorphed || r.ccSent.count(u.guid)",
                       fn)
         self.assertIn("r.runMs < refused->second", fn)

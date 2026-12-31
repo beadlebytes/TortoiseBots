@@ -13,15 +13,19 @@ thread reaches it), dormant (event or one-off content, unlocked: a known race ke
 its line is removed (the list stays true). Fails on core a5080ca (Resonance Cascade's function-local
 consecutiveProcsMap), passes on 98475c6.
 
-The core is ROOT.parents[1]; TB_CORE_SRC overrides it. Run: python -I tools/test_core_unlocked_statics.py
+The core is found by tools/core_source.py (TB_CORE_SRC overrides it); without one the tests are skipped.
+Run: python -I tools/test_core_unlocked_statics.py
 """
-import os
 import pathlib
 import re
+import sys
 import unittest
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from core_source import NOT_FOUND, core_dir
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CORE = pathlib.Path(os.environ["TB_CORE_SRC"]) if os.environ.get("TB_CORE_SRC") else ROOT.parents[1]
+CORE = core_dir()
 ALLOWLIST = ROOT / "tools" / "core_static_allowlist.txt"
 DIRS = ("src/game", "src/scripts")
 
@@ -138,10 +142,8 @@ def allowlist():
     return entries
 
 
+@unittest.skipIf(CORE is None, NOT_FOUND)
 class CoreUnlockedStatics(unittest.TestCase):
-    def test_core_found(self):
-        self.assertTrue((CORE / "src" / "game").is_dir(), "core source not found at %s (set TB_CORE_SRC)" % CORE)
-
     def test_every_static_container_is_listed(self):
         found = scan()
         allowed = allowlist()
