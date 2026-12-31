@@ -1,12 +1,12 @@
 #include "TravelRoads.h"
 
-#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <memory>
 #include <mutex>
 #include <sstream>
 #include <unordered_map>
+#include <utility>
 #include "TravelNode.h"
 #include "PlayerbotAI.h"
 #include "ObjectMgr.h"
@@ -17,6 +17,8 @@
 #include "playerbot/RouteReplayPolicy.h"
 #include "playerbot/policy/travel/KeepPartPolicy.h"
 #include "playerbot/policy/travel/RoadNetworkPolicy.h"
+#include "playerbot/policy/travel/RoadWalksPolicy.h"
+#include "playerbot/policy/travel/TravelRouteDangerPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 
@@ -31,7 +33,6 @@ namespace
     constexpr float kStretchReachZ = 5.0f;   // this much higher or lower (the file's heights are the terrain's)
     constexpr uint8 kStretchLegs = 3;        // path searches for a stretch of about 15 yd
     constexpr uint8 kWalkLegs = 40;          // to and from the road, as the direct try of getFullPathPlan
-    constexpr std::size_t kMaxFailedTrips = 4096;
 
     // What a walk was found under: the walking map, and what the path search does (KeepPartOverNoPath).
     uint32 WalkRuleNow() { return KeepPart::WalkRule(MMAP::NavMeshSwap::Instance().Count()); }
@@ -49,63 +50,14 @@ namespace
         std::string text;
         Roads::Network net;
 
-        std::mutex mutex; // T4: locked. Guards all below; never held while the walking map is asked.
-        // Both by way (RoadNetworkPolicy.h), sized once by Load. A walk never changes after it was learned, so a plan may go
-        // on with it without the mutex.
-        std::vector<std::shared_ptr<Walk const>> walks; // null = not learned, or no walk was found
-        std::vector<uint64> closedUntilUs;              // no walk was found: until when it stays closed; 0 = open
-        std::vector<uint32> closedWays;                 // the ways with a closedUntilUs, each once
-        std::unordered_map<std::string, uint64> failed; // trip -> until when it goes without roads
-        uint32 ruleSeen = 0;                            // WalkRuleNow() of all of these
+        // By point: the sides whose bots a town guard within TRAVEL_ROUTE_SAMPLE_RADIUS_YD attacks (kGuardsAgainst...).
+        std::vector<uint8> guards;
 
-        // Under the mutex. After "mmaps reload", or with another path search, nothing that was learned holds.
-        void DropOldWalks(uint32 rule)
-        {
-            if (ruleSeen == rule)
-                return;
-            ruleSeen = rule;
-            std::fill(walks.begin(), walks.end(), nullptr);
-            ForgetFailures();
-        }
-
-        // Under the mutex. What found no walk is tried again.
-        void ForgetFailures()
-        {
-            failed.clear();
-            for (uint32 const way : closedWays)
-                closedUntilUs[way] = 0;
-            closedWays.clear();
-        }
-
-        // Under the mutex. walk: null = none was found, closed until untilUs.
-        void Learn(uint32 way, std::shared_ptr<Walk const> const& walk, uint64 untilUs)
-        {
-            if (!walk && !closedUntilUs[way])
-                closedWays.push_back(way);
-            if (walk && closedUntilUs[way])
-                closedWays.erase(std::find(closedWays.begin(), closedWays.end(), way));
-            walks[way] = walk;
-            closedUntilUs[way] = walk ? 0 : untilUs;
-        }
-
-        // Under the mutex. Marks the ways that are closed now and drops those whose time is over.
-        void MarkClosed(uint64 nowUs, std::vector<bool>& closed)
-        {
-            for (std::size_t i = 0; i < closedWays.size();)
-            {
-                uint32 const way = closedWays[i];
-                if (closedUntilUs[way] > nowUs)
-                {
-                    closed[way] = true;
-                    ++i;
-                    continue;
-                }
-                closedUntilUs[way] = 0;
-                closedWays[i] = closedWays.back();
-                closedWays.pop_back();
-            }
-        }
+        std::mutex mutex; // T4: locked. Guards learned; never held while the walking map is asked.
+        Roads::LearnedWalks<Walk> learned;
     };
+
+    constexpr uint8 kGuardsAgainstAlliance = 1, kGuardsAgainstHorde = 2;
 
     std::mutex sTableMutex;         // T4: locked. Guards the pointer only.
     std::shared_ptr<Table> sTable;  // T4: locked (sTableMutex)
@@ -173,6 +125,29 @@ namespace
             return false;
         };
         sObjectMgr.DoCreatureData(look);
+    }
+
+    // Which points lie at the guards of a town. Returns how many are closed to Alliance and to Horde bots.
+    std::pair<uint32, uint32> ReadGuards(Table& table)
+    {
+        std::pair<uint32, uint32> count{ 0, 0 };
+        table.guards.resize(table.net.points.size(), 0);
+        for (std::size_t i = 0; i < table.guards.size(); ++i)
+        {
+            Roads::Point const& p = table.net.points[i];
+            WorldPosition const place(table.net.mapOf[i], p.x, p.y, p.z);
+            if (place.IsNearGuardPostAgainst(ALLIANCE, TRAVEL_ROUTE_SAMPLE_RADIUS_YD))
+            {
+                table.guards[i] |= kGuardsAgainstAlliance;
+                ++count.first;
+            }
+            if (place.IsNearGuardPostAgainst(HORDE, TRAVEL_ROUTE_SAMPLE_RADIUS_YD))
+            {
+                table.guards[i] |= kGuardsAgainstHorde;
+                ++count.second;
+            }
+        }
+        return count;
     }
 
     float LengthOf(std::vector<WorldPosition> const& path)
@@ -274,10 +249,21 @@ namespace
         std::vector<bool> closed(table.net.stretches.size() * 2, false);
         {
             std::lock_guard<std::mutex> lock(table.mutex);
-            if (table.ruleSeen == rule)
-                table.MarkClosed(startUs, closed);
+            table.learned.MarkClosed(startUs, rule, closed);
         }
-        auto const closedWay = [&closed](uint32 way) { return static_cast<bool>(closed[way]); };
+        // The trip was only checked for enemy towns along the way without roads (RouteVerdict): no road through one. A bot
+        // that starts in one may walk out.
+        uint8 const enemies = !sPlayerbotAIConfig.avoidHostileTowns ? 0 : snap.isAlliance ? kGuardsAgainstAlliance : kGuardsAgainstHorde;
+        bool const startsInTown = enemies && start.IsNearGuardPostAgainst(snap.isAlliance ? ALLIANCE : HORDE, TRAVEL_ROUTE_SAMPLE_RADIUS_YD);
+        auto const inEnemyTown = [&](uint32 point)
+        {
+            return (table.guards[point] & enemies) &&
+                !(startsInTown && TravelRouteWaypointInWalkout(Roads::Yards(ask.start, table.net.points[point])));
+        };
+        auto const closedWay = [&](uint32 way)
+        {
+            return closed[way] || inEnemyTown(table.net.From(way)) || inEnemyTown(table.net.To(way));
+        };
 
         float const straightYd = start.distance(goal);
         // The next try can join or leave the road at the same point as this one: the walk there holds.
@@ -298,19 +284,23 @@ namespace
             road.assign(ways.size(), nullptr);
             {
                 std::lock_guard<std::mutex> lock(table.mutex);
-                if (table.ruleSeen == rule)
-                    for (std::size_t i = 0; i < ways.size(); ++i)
-                        road[i] = table.walks[ways[i]];
+                for (std::size_t i = 0; i < ways.size(); ++i)
+                    road[i] = table.learned.Find(ways[i], rule);
             }
             float roadYd = 0.0f;
             bool failed = false;
             for (std::size_t i = 0; i < ways.size(); ++i)
             {
+                uint32 const way = ways[i];
+                if (!road[i]) // another bot's plan may have learned it since
+                {
+                    std::lock_guard<std::mutex> lock(table.mutex);
+                    road[i] = table.learned.Find(way, rule);
+                }
                 if (!road[i])
                 {
                     if (timeUp(why))
                         return why;
-                    uint32 const way = ways[i];
                     WorldPosition const from = placeOf(table.net.From(way)), to = placeOf(table.net.To(way));
                     auto walk = std::make_shared<Walk>();
                     walk->points = to.GetPathFromPath({ from }, unit, kStretchLegs);
@@ -324,11 +314,7 @@ namespace
                     {
                         uint64 const untilUs = turndeadline::NowUs() + retryUs * Roads::kStretchRetries;
                         std::lock_guard<std::mutex> lock(table.mutex);
-                        if (table.ruleSeen == rule && WalkRuleNow() == rule)
-                        {
-                            table.Learn(way, road[i], untilUs);
-                            kept = true;
-                        }
+                        kept = table.learned.Learn(way, road[i], untilUs, rule, WalkRuleNow());
                     }
                     out.learned += kept ? 1 : 0;
                     if (!road[i])
@@ -434,7 +420,7 @@ void Load(std::string const& fileName)
     if (error.empty() && old && old->text == table->text)
     {
         std::lock_guard<std::mutex> lock(old->mutex);
-        old->ForgetFailures();
+        old->learned.ForgetFailures();
         return;
     }
     std::istringstream rows(table->text);
@@ -445,11 +431,11 @@ void Load(std::string const& fileName)
         return;
     }
     ReadLevels(table->net);
-    table->walks.resize(table->net.stretches.size() * 2);
-    table->closedUntilUs.resize(table->net.stretches.size() * 2, 0);
-    table->ruleSeen = WalkRuleNow();
-    TB_LOG_BASIC("TortoiseBots: roads: %u points and %u stretches read from %s", static_cast<uint32>(table->net.points.size()),
-        static_cast<uint32>(table->net.stretches.size()), fileName.c_str());
+    std::pair<uint32, uint32> const guarded = ReadGuards(*table);
+    table->learned.Begin(table->net.stretches.size() * 2, WalkRuleNow());
+    TB_LOG_BASIC("TortoiseBots: roads: %u points and %u stretches read from %s; points at town guards: %u against Alliance, "
+        "%u against Horde%s", static_cast<uint32>(table->net.points.size()), static_cast<uint32>(table->net.stretches.size()),
+        fileName.c_str(), guarded.first, guarded.second, sPlayerbotAIConfig.avoidHostileTowns ? "" : " (open to all: AvoidHostileTowns 0)");
     SetTable(std::move(table));
 }
 
@@ -496,26 +482,16 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
         {
             std::lock_guard<std::mutex> lock(table->mutex);
             rule = WalkRuleNow(); // under the lock: a plan with an older one must not drop newer walks
-            table->DropOldWalks(rule);
-            auto const found = table->failed.find(trip);
-            if (found != table->failed.end())
-            {
-                failedBefore = found->second > startUs;
-                if (!failedBefore)
-                    table->failed.erase(found);
-            }
+            table->learned.UseRule(rule);
+            failedBefore = table->learned.TripFailedBefore(trip, startUs);
         }
         end = failedBefore ? End::FailedBefore : MakePlan(*table, start, goal, unit, *snap, rule, startUs, path, planned);
 
         if (!TortoiseBots::T5::TurnSkippedTile() && Roads::TripFailed(end, planned.learned, planned.walkedLegs, static_cast<uint32>(turndeadline::NowUs() - startUs)))
         {
             std::lock_guard<std::mutex> lock(table->mutex);
-            if (table->ruleSeen == rule && WalkRuleNow() == rule)
-            {
-                if (table->failed.size() >= kMaxFailedTrips)
-                    table->failed.clear();
-                table->failed[trip] = turndeadline::NowUs() + static_cast<uint64>(live.retrySec.load(std::memory_order_relaxed)) * 1000000;
-            }
+            uint64 const untilUs = turndeadline::NowUs() + static_cast<uint64>(live.retrySec.load(std::memory_order_relaxed)) * 1000000;
+            table->learned.NoteFailedTrip(trip, untilUs, rule, WalkRuleNow());
         }
     }
 

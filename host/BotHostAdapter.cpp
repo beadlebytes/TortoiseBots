@@ -245,8 +245,8 @@ static void ReloadTravelRoadKeys()
         live.minTripYd.load() > live.maxTripYd.load() ? " (no effect: the shortest trip is longer than the longest)" : "";
     if (on != live.on.exchange(on) || on)
         TB_LOG_BASIC("TortoiseBots: bots take the road (AiPlayerbot.TravelRoads): %u, a yard off it counts %.2f, trips of %u to %u yd, "
-            "a failed trip waits %u s, a plan stops after %u ms, on the think pool after %u ms%s", on ? 1 : 0, live.offRoadCost.load(), live.minTripYd.load(), live.maxTripYd.load(),
-            live.retrySec.load(), live.planMs.load(), live.poolPlanMs.load(), trouble);
+            "a failed trip waits %u s, a plan stops after %u ms%s, on the think pool after %u ms%s", on ? 1 : 0, live.offRoadCost.load(), live.minTripYd.load(), live.maxTripYd.load(),
+            live.retrySec.load(), live.planMs.load(), live.planMs.load() ? "" : " (no limit)", live.poolPlanMs.load(), trouble);
 }
 
 // Whom a bot with the seek role attacks (AiPlayerbot.WorldPvpOdds*).
