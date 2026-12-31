@@ -148,7 +148,7 @@ int main()
     {
         std::set<std::size_t> hits;
         StepsOnLink(way, stand, link.size(), [&](std::size_t k) { return link[k]; },
-            [&](Point const& p) { return !next.empty() && BeginsAt(p, next.size(), 0, next.data()); }, [&](std::size_t i) { hits.insert(i); });
+            [&](Point const& p) { return !next.empty() && BeginsAt(p, next.size(), 0, next.data()); }, [&](std::size_t i, Point const&) { hits.insert(i); });
         return hits;
     };
     auto const steps = [&](std::vector<Point> const& link, std::vector<Point> const& next = {}) { return on(walk, false, link, next); };
@@ -161,6 +161,18 @@ int main()
     CHECK((on({ {12, 0, 1}, {15, 0, 90}, {30, 0, 90} }, true, one, top) == std::set<std::size_t>{ 0 }));
     CHECK(on({ {12, 0, 1}, {15, 0, 90}, {30, 0, 90} }, false, one, top).empty());
     CHECK(on({ {10, 0, 8}, {15, 0, 90}, {30, 0, 90} }, true, one, top).empty());
+    // Which links the climb is booked on: the link's own step decides.
+    Place climbing;
+    climbing.standFirst = true;
+    climbing.climbTo = 2;
+    climbing.points = { {1, 0, 0.5f}, {4, 0, 5}, {8, 0, 5} }; // the bot stands under a flat link
+    CHECK(!OnClimb(climbing, 0, { 0, 0, 5 }) && !OnClimb(climbing, 1, { 4, 0, 5 }));
+    CHECK(OnClimb(climbing, 0, { 1, 0, 0 })); // the link before ends in that climb
+    climbing.points = { {4, 0, 4.7f}, {4, 0, 5}, {5, 0, 97} }; // inches under the joint, the climb after it
+    CHECK(!OnClimb(climbing, 0, { 3.9f, 0, 4.5f }) && OnClimb(climbing, 1, { 4, 0, 5 }));
+    climbing.standFirst = false;
+    climbing.climbFrom = climbing.climbTo = 1;
+    CHECK(!OnClimb(climbing, 1, { 4, 0, 5 })); // steep, but not the climb of the line
     // Points left out at a portal or a transport stop, but one always stays.
     CHECK(BeginsAt(two[1], 3, 1, two.data()) && !BeginsAt(two[0], 3, 1, two.data()));
     CHECK(BeginsAt(two[0], 2, 1, two.data()) && BeginsAt(two[0], 1, 1, two.data()));

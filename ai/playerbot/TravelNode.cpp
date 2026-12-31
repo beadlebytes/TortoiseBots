@@ -3745,10 +3745,10 @@ std::string TravelNodeMap::savedLinksUnder(BlindWalk::Place const& place)
             BlindWalk::StepsOnLink(points, place.standFirst, link->PathPoints().size(),
                 [&](std::size_t k) { return point(link->PathPoints()[k]); },
                 [&](BlindWalk::Point const& p) { return beginsAfter(to, p); },
-                [&](std::size_t i)
+                [&](std::size_t i, BlindWalk::Point const& from)
                 {
                     first = std::min(first, i);
-                    climb = climb || (i >= place.climbFrom && i < place.climbTo && BlindWalk::Steep(points[i], points[i + 1]));
+                    climb = climb || BlindWalk::OnClimb(place, i, from);
                 });
             if (first == points.size())
                 continue;

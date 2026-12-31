@@ -274,7 +274,7 @@ namespace BlindWalk
         return dx * dx + dy * dy + dz * dz <= yd * yd;
     }
 
-    // Which steps of a walk's saved points (i to i + 1) lie on a saved link, in its direction: calls hit(i) for each.
+    // Which steps of a walk's saved points (i to i + 1) lie on a saved link, in its direction: calls hit(i, the link's point there) for each.
     // TravelNodeRoute::buildPath leaves out a link's last point, so its last step ends where the next link begins, however far
     // off: onward(point) says whether a link that leaves this one's end begins there. standFirst: walk[0] is the bot's place,
     // which only has to be close to the point it came from.
@@ -286,9 +286,18 @@ namespace BlindWalk
                 if (Within(walk[i], at(k), standFirst && i == 0 ? kStandYd : kSamePointYd) &&
                     (Within(walk[i + 1], at(k + 1), kSamePointYd) || (k + 2 == linkCount && onward(walk[i + 1]))))
                 {
-                    hit(i);
+                    hit(i, at(k));
                     break;
                 }
+    }
+
+    // Is step i, found on a link at its point `from`, part of the climb? The link's own step has to be steep, not only the bot's
+    // way from beside it, and a bot that stands inches under a point has not climbed to it.
+    inline bool OnClimb(Place const& place, std::size_t i, Point const& from)
+    {
+        if (i < place.climbFrom || i >= place.climbTo || !Steep(from, place.points[i + 1]))
+            return false;
+        return i > 0 || !place.standFirst || place.points[1].z - place.points[0].z > kClimbYd;
     }
 
     // Which point of a link the walk begins it with, after `skip` points were left out (one each if its node is a portal or a
