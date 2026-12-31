@@ -12,6 +12,10 @@
 
 using namespace ai::Roads;
 
+static float Calm(Levels const&) { return 1.0f; }
+static bool AllOpen(std::uint32_t) { return false; }
+static Choice Choose(Network const& net, Ask const& ask, Way& way) { return Choose(net, ask, Calm, AllOpen, way); }
+
 static int s_checks = 0;
 static bool s_failed = false;
 #define CHECK(x) do { ++s_checks; if (!(x)) { s_failed = true; std::cout << "FAILED line " << __LINE__ << ": " #x "\n"; } } while (0)
@@ -84,12 +88,10 @@ int main(int argc, char** argv)
         if (net.stretches[i].gap)
             gap = i;
     std::uint32_t const east = net.points[net.stretches[gap].b].x > net.points[net.stretches[gap].a].x ? gap * 2 : gap * 2 + 1;
-    ask.closedWay = [east](std::uint32_t w) { return w == east; };
-    Choice const choice = Choose(net, ask, way);
+    auto const noWalkEast = [east](std::uint32_t w) { return w == east; };
+    Choice const choice = Choose(net, ask, Calm, noWalkEast, way);
     CHECK(choice != Choice::Road || way.gaps == 0);
-    back.closedWay = ask.closedWay;
-    CHECK(Choose(net, back, home) == Choice::Road && home.gaps == 1);
-    ask.closedWay = nullptr;
+    CHECK(Choose(net, back, Calm, noWalkEast, home) == Choice::Road && home.gaps == 1);
 
     // No walk to where it would join the road: it joins further on.
     CHECK(Choose(net, ask, way) == Choice::Road);
@@ -123,17 +125,13 @@ int main(int argc, char** argv)
     // Dangerous creatures make a road dearer, up to not taking it; a factor under 1 is 1.
     for (Levels& levels : net.levels)
         levels.hordeSide = 60;
-    ask.danger = [](Levels const& levels) { return levels.hordeSide > 50 ? 4.0f : 1.0f; };
-    CHECK(Choose(net, ask, way) == Choice::OffRoadCheaper);
+    CHECK(Choose(net, ask, [](Levels const& levels) { return levels.hordeSide > 50 ? 4.0f : 1.0f; }, AllOpen, way) == Choice::OffRoadCheaper);
     // 200 yd north of the road its cheapest way costs 1107 and straight on 990. A road at 0 a yard would cost 600 and win.
     Ask high = ask;
     high.start = { 0, 200, 0 };
     high.goal = { 660, 200, 0 };
-    high.danger = nullptr;
     CHECK(Choose(net, high, way) == Choice::OffRoadCheaper);
-    high.danger = [](Levels const&) { return 0.0f; };
-    CHECK(Choose(net, high, way) == Choice::OffRoadCheaper);
-    ask.danger = nullptr;
+    CHECK(Choose(net, high, [](Levels const&) { return 0.0f; }, AllOpen, way) == Choice::OffRoadCheaper);
 
     // The closer the goal, the straighter: next to the goal the road is no help. Another map, or far away: none in reach.
     ask.start = { 640, 60, 0 };
@@ -144,6 +142,18 @@ int main(int argc, char** argv)
     ask.start = { 0, 5000, 0 };
     ask.goal = { 600, 5000, 0 };
     CHECK(Choose(net, ask, way) == Choice::NoRoad);
+    // In reach, but on the far side from the goal: no help, which is not the same as no road.
+    ask.start = { -200, 0, 0 };
+    ask.goal = { -500, 0, 0 };
+    CHECK(Choose(net, ask, way) == Choice::OffRoadCheaper);
+
+    // The tables are kept from search to search: a search after others, and the one where the search number starts again
+    // at 1, give the first answer.
+    ask.start = { 0, 60, 0 };
+    ask.goal = { 660, 60, 0 };
+    CHECK(Choose(net, ask, way) == Choice::Road && way.gaps == 1 && way.ways.size() == 33 && Is(way.cost, 794.6f));
+    ThreadScratch().search = kNone;
+    CHECK(Choose(net, ask, home) == Choice::Road && home.ways == way.ways && home.cost == way.cost && ThreadScratch().search == 1);
 
     // One bad row refuses the file, and says where.
     std::string const head = "0\troad\t0\t0\t0.0\t0.0\t0.0\n";

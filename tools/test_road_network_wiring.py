@@ -67,7 +67,7 @@ class RoadNetworkWiringTest(unittest.TestCase):
     def test_only_sound_walks_are_kept(self):
         keep = ROADS[ROADS.index("bool MayKeep("):]
         self.assertIn("!snap.inWater && !TortoiseBots::T5::TurnSkippedTile()", keep[:200])
-        self.assertLess(ROADS.index("if (MayKeep(snap))"), ROADS.index("table.walks[way] = walk;"))
+        self.assertLess(ROADS.index("if (MayKeep(snap))"), ROADS.index("table.Learn(way, road[i], untilUs);"))
         self.assertIn("if (!TortoiseBots::T5::TurnSkippedTile() && Roads::TripFailed(", ROADS)
 
     def test_a_reload_tries_failures_again(self):
