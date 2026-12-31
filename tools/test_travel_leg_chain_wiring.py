@@ -24,8 +24,13 @@ class LegChainDispatchWiringTest(unittest.TestCase):
         fn = MOVEMENT[MOVEMENT.index("bool MovementAction::DispatchMovement("):]
         fn = fn[:fn.index("Unit* MovementAction::GetMover(")]
         self.assertIn("TRAVEL_LEG_CHAIN_REMAIN_MS", fn)
-        self.assertIn("chainWait", fn)
-        self.assertIn("WaitForReach(chainWait)", fn)
+        self.assertIn("float const chainWait = size > chainMarginDist ? size - chainMarginDist : 0.0f;", fn)
+        self.assertIn("WaitForLeg(chainWait);", fn)
+
+    def test_leg_wait_is_the_move_wait_unless_sleep_is_allowed(self):
+        fn = MOVEMENT[MOVEMENT.index("void MovementAction::WaitForLeg(float distance)"):]
+        fn = fn[:fn.index("\n}\n")]
+        self.assertIn("if (!sleepAllowed)\n    {\n        WaitForReach(distance);\n        return;\n    }", fn)
 
 
 class LegChainTravelWiringTest(unittest.TestCase):
