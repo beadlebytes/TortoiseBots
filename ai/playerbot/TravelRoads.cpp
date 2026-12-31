@@ -15,6 +15,7 @@
 #include "runtime/GraphCacheLock.h"
 #include "runtime/T5Audit.h"
 #include "playerbot/RouteReplayPolicy.h"
+#include "playerbot/policy/travel/KeepPartPolicy.h"
 #include "playerbot/policy/travel/RoadNetworkPolicy.h"
 #include "playerbot/policy/travel/TravelRoutePolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
@@ -31,6 +32,9 @@ namespace
     constexpr uint8 kStretchLegs = 3;        // path searches for a stretch of about 15 yd
     constexpr uint8 kWalkLegs = 40;          // to and from the road, as the direct try of getFullPathPlan
     constexpr std::size_t kMaxFailedTrips = 4096;
+
+    // What a walk was found under: the walking map, and what the path search does (KeepPartOverNoPath).
+    uint32 WalkRuleNow() { return KeepPart::WalkRule(MMAP::NavMeshSwap::Instance().Count()); }
 
     struct Walk
     {
@@ -52,14 +56,14 @@ namespace
         std::vector<uint64> closedUntilUs;              // no walk was found: until when it stays closed; 0 = open
         std::vector<uint32> closedWays;                 // the ways with a closedUntilUs, each once
         std::unordered_map<std::string, uint64> failed; // trip -> until when it goes without roads
-        uint32 swapsSeen = 0;
+        uint32 ruleSeen = 0;                            // WalkRuleNow() of all of these
 
-        // Under the mutex. After "mmaps reload" nothing that was learned holds.
-        void DropOldMap(uint32 swaps)
+        // Under the mutex. After "mmaps reload", or with another path search, nothing that was learned holds.
+        void DropOldWalks(uint32 rule)
         {
-            if (swapsSeen == swaps)
+            if (ruleSeen == rule)
                 return;
-            swapsSeen = swaps;
+            ruleSeen = rule;
             std::fill(walks.begin(), walks.end(), nullptr);
             ForgetFailures();
         }
@@ -233,7 +237,7 @@ namespace
     }
 
     Roads::End MakePlan(Table& table, WorldPosition const& start, WorldPosition const& goal, Unit* unit, TravelPlanSnapshot const& snap,
-        uint64 startUs, TravelPath& path, Planned& out)
+        uint32 rule, uint64 startUs, TravelPath& path, Planned& out)
     {
         using Roads::End;
         Roads::Settings const& live = Roads::Live();
@@ -241,7 +245,6 @@ namespace
         uint32 const planMs = (TortoiseBots::GraphCache::InPool() ? live.poolPlanMs : live.planMs).load(std::memory_order_relaxed);
         uint64 const retryUs = static_cast<uint64>(live.retrySec.load(std::memory_order_relaxed)) * 1000000;
         uint64 const stopUs = planMs ? startUs + static_cast<uint64>(planMs) * 1000 : 0;
-        uint32 const swaps = MMAP::NavMeshSwap::Instance().Count();
         // Between two walks: must the plan stop here? A walk that has begun is finished, so a plan can take longer.
         auto const timeUp = [&](End& end)
         {
@@ -271,8 +274,8 @@ namespace
         std::vector<bool> closed(table.net.stretches.size() * 2, false);
         {
             std::lock_guard<std::mutex> lock(table.mutex);
-            table.DropOldMap(swaps);
-            table.MarkClosed(startUs, closed);
+            if (table.ruleSeen == rule)
+                table.MarkClosed(startUs, closed);
         }
         auto const closedWay = [&closed](uint32 way) { return static_cast<bool>(closed[way]); };
 
@@ -295,7 +298,7 @@ namespace
             road.assign(ways.size(), nullptr);
             {
                 std::lock_guard<std::mutex> lock(table.mutex);
-                if (table.swapsSeen == swaps)
+                if (table.ruleSeen == rule)
                     for (std::size_t i = 0; i < ways.size(); ++i)
                         road[i] = table.walks[ways[i]];
             }
@@ -321,7 +324,7 @@ namespace
                     {
                         uint64 const untilUs = turndeadline::NowUs() + retryUs * Roads::kStretchRetries;
                         std::lock_guard<std::mutex> lock(table.mutex);
-                        if (table.swapsSeen == swaps)
+                        if (table.ruleSeen == rule && WalkRuleNow() == rule)
                         {
                             table.Learn(way, road[i], untilUs);
                             kept = true;
@@ -444,7 +447,7 @@ void Load(std::string const& fileName)
     ReadLevels(table->net);
     table->walks.resize(table->net.stretches.size() * 2);
     table->closedUntilUs.resize(table->net.stretches.size() * 2, 0);
-    table->swapsSeen = MMAP::NavMeshSwap::Instance().Count();
+    table->ruleSeen = WalkRuleNow();
     TB_LOG_BASIC("TortoiseBots: roads: %u points and %u stretches read from %s", static_cast<uint32>(table->net.points.size()),
         static_cast<uint32>(table->net.stretches.size()), fileName.c_str());
     SetTable(std::move(table));
@@ -489,9 +492,11 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
     {
         std::string const trip = TripKey(start, goal, *snap);
         bool failedBefore = false;
+        uint32 rule = 0;
         {
             std::lock_guard<std::mutex> lock(table->mutex);
-            table->DropOldMap(MMAP::NavMeshSwap::Instance().Count());
+            rule = WalkRuleNow(); // under the lock: a plan with an older one must not drop newer walks
+            table->DropOldWalks(rule);
             auto const found = table->failed.find(trip);
             if (found != table->failed.end())
             {
@@ -500,14 +505,17 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
                     table->failed.erase(found);
             }
         }
-        end = failedBefore ? End::FailedBefore : MakePlan(*table, start, goal, unit, *snap, startUs, path, planned);
+        end = failedBefore ? End::FailedBefore : MakePlan(*table, start, goal, unit, *snap, rule, startUs, path, planned);
 
         if (!TortoiseBots::T5::TurnSkippedTile() && Roads::TripFailed(end, planned.learned, planned.walkedLegs, static_cast<uint32>(turndeadline::NowUs() - startUs)))
         {
             std::lock_guard<std::mutex> lock(table->mutex);
-            if (table->failed.size() >= kMaxFailedTrips)
-                table->failed.clear();
-            table->failed[trip] = turndeadline::NowUs() + static_cast<uint64>(live.retrySec.load(std::memory_order_relaxed)) * 1000000;
+            if (table->ruleSeen == rule && WalkRuleNow() == rule)
+            {
+                if (table->failed.size() >= kMaxFailedTrips)
+                    table->failed.clear();
+                table->failed[trip] = turndeadline::NowUs() + static_cast<uint64>(live.retrySec.load(std::memory_order_relaxed)) * 1000000;
+            }
         }
     }
 

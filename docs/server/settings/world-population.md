@@ -1049,7 +1049,7 @@ Milliseconds after which a plan made in a bot's turn looks for no more walks ove
 
 It is checked between two walks, so a plan can take longer by one walk (to or from the road up to 40 searches). A turn with `AiPlayerbot.BotTurnDeadlineMs` stops at that limit, if it is the lower one, and goes on in a later turn.
 
-The first plans over a road check it piece by piece; the results are kept for all bots until the walking map changes. After `.reload config` pieces and trips that failed are tried again. So right after a start some bots still go across the country. To have a road checked at once, plan it both ways with `.bot travelroute` (needs `TravelRoads` `1`; name a bot that is alone, on land and out of combat), again while it says `plan time`.
+The first plans over a road check it piece by piece; the results are kept for all bots until the walking map or `AiPlayerbot.KeepPartOverNoPath` changes. After `.reload config` pieces and trips that failed are tried again. So right after a start some bots still go across the country. To have a road checked at once, plan it both ways with `.bot travelroute` (needs `TravelRoads` `1`; name a bot that is alone, on land and out of combat), again while it says `plan time`.
 
 ### `AiPlayerbot.TravelRoadsPoolPlanMs`
 The same limit for a plan on the think pool (`AiPlayerbot.AsyncMovePlan`).

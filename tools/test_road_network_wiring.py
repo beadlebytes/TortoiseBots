@@ -78,8 +78,13 @@ class RoadNetworkWiringTest(unittest.TestCase):
         self.assertLess(ROADS.index("turndeadline::GraceNow() && turndeadline::InYieldScope()"), ROADS.index("end = failedBefore"))
 
     def test_a_swapped_map_forgets_the_walks(self):
-        self.assertIn("NavMeshSwap::Instance().Count()", ROADS)
-        self.assertIn("if (table.swapsSeen == swaps)\n", ROADS.replace("\r\n", "\n"))
+        # And another path search (KeepPartOverNoPath): one rule for both, asked in one place.
+        self.assertIn("return KeepPart::WalkRule(MMAP::NavMeshSwap::Instance().Count());", ROADS)
+        self.assertEqual(ROADS.count("NavMeshSwap::Instance()"), 1)
+        self.assertIn("if (table.ruleSeen == rule)\n", ROADS.replace("\r\n", "\n"))
+        for keep, store in (("if (table.ruleSeen == rule && WalkRuleNow() == rule)", "table.Learn(way, road[i], untilUs);"),
+                            ("if (table->ruleSeen == rule && WalkRuleNow() == rule)", "table->failed[trip] = ")):
+            self.assertLess(ROADS.index(keep), ROADS.index(store))
 
     def test_the_settings(self):
         conf = read(BOT / "aiplayerbot.conf.dist.in")
