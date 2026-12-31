@@ -10,6 +10,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -20,6 +22,8 @@ namespace Roads
     // A walk of the walking map bends a little beside the line that was checked at TRAVEL_ROUTE_SAMPLE_RADIUS_YD. Guards see
     // a bot from 45 yards at most.
     constexpr float kWalkToGuardYd = 50.0f;
+    // The walk of a shorter piece of road (at most half as long again and 10 yards) cannot bend much towards a guard.
+    constexpr float kStraightPieceYd = 20.0f;
 
     inline void SortPosts(std::vector<Point>& posts)
     {
@@ -47,6 +51,34 @@ namespace Roads
         }
         return false;
     }
+
+    // The town guards that attack one side's bots: read once with the road file, never changed after Close.
+    struct TownGuards
+    {
+        std::map<std::uint32_t, std::vector<Point>> posts; // by map
+        std::vector<bool> pieces;                          // by stretch: it comes near one
+
+        void Add(std::uint32_t map, Point const& post) { posts[map].push_back(post); }
+
+        // After the last Add. Returns how many pieces of road are closed to that side.
+        std::uint32_t Close(Network const& net)
+        {
+            for (auto& onMap : posts)
+                SortPosts(onMap.second);
+            pieces.assign(net.stretches.size(), false);
+            std::uint32_t count = 0;
+            for (std::size_t i = 0; i < net.stretches.size(); ++i)
+            {
+                Stretch const& piece = net.stretches[i];
+                auto const found = posts.find(net.mapOf[piece.a]);
+                if (found == posts.end() || !NearPost(found->second, net.points[piece.a], net.points[piece.b], TRAVEL_ROUTE_SAMPLE_RADIUS_YD))
+                    continue;
+                pieces[i] = true;
+                ++count;
+            }
+            return count;
+        }
+    };
 
     // The enemy guards of one plan. Made without posts it closes nothing.
     class EnemyTowns

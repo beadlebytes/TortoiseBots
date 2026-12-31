@@ -628,6 +628,7 @@ After a `.reload config` the next line covers both values of the setting.
 - `not its own trip`: the bot is dead, in combat, fleeing or following. A plan without a snapshot of the bot (`TravelPlanSnapshot` 0, or a comparison plan of its mode 2) takes no road and is not counted at all.
 - `failed before`: the same trip came to nothing (no walk, too long once walked, or out of time) less than `TravelRoadsRetrySec` ago.
 - `open country cheaper`: by air, or once the walks to and from the road were known.
+- With `AvoidHostileTowns` `1` a way refused because of enemy town guards has no count of its own: it is under `open country cheaper`, `no walk to the road`, `no walk along it` or `no walk off it`, and later under `failed before`.
 - `plan time`: the plan reached `TravelRoadsPlanMs` or `TravelRoadsPoolPlanMs`; that trip goes without roads.
 - `turn time`: the bot's turn was over; it goes on in a later turn. `left out after turn times`: after three turns in a row that were cut short, for whatever reason, a bot gets one with extra time, and a plan in that one goes without roads.
 - `planned road yards`, `off road`, `straight`: of the plans taken, added up. Road and off road together against straight is how much longer the way is.

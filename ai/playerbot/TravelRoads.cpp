@@ -2,7 +2,6 @@
 
 #include <cstdio>
 #include <fstream>
-#include <map>
 #include <memory>
 #include <mutex>
 #include <sstream>
@@ -51,13 +50,7 @@ namespace
         std::string text;
         Roads::Network net;
 
-        // The town guards that attack one side's bots.
-        struct Guards
-        {
-            std::map<uint32, std::vector<Roads::Point>> posts; // by map, after SortPosts
-            std::vector<bool> pieces;                          // by stretch: it comes near one
-        };
-        Guards guardsAgainstAlliance, guardsAgainstHorde;
+        Roads::TownGuards guardsAgainstAlliance, guardsAgainstHorde;
 
         std::mutex mutex; // T4: locked. Guards learned; never held while the walking map is asked.
         Roads::LearnedWalks<Walk> learned;
@@ -131,33 +124,19 @@ namespace
         sObjectMgr.DoCreatureData(look);
     }
 
-    // Fills one side's guards. Returns how many pieces of road are closed to it.
-    uint32 ReadGuards(Roads::Network const& net, Team side, Table::Guards& guards)
+    // Returns how many pieces of road are closed to that side.
+    uint32 ReadGuards(Roads::Network const& net, Team side, Roads::TownGuards& guards)
     {
         auto look = [&](CreatureDataPair const& pair) -> bool
         {
             auto const& at = pair.second.position;
             // The one rule for who is a town guard; asked at the place of a spawn, it finds the guard that stands there.
             if (net.pointsOn.count(at.mapId) && WorldPosition(at.mapId, at.x, at.y, at.z).IsNearGuardPostAgainst(side, 0.1f))
-                guards.posts[at.mapId].push_back({ at.x, at.y, at.z });
+                guards.Add(at.mapId, { at.x, at.y, at.z });
             return false;
         };
         sObjectMgr.DoCreatureData(look);
-        for (auto& onMap : guards.posts)
-            Roads::SortPosts(onMap.second);
-        uint32 count = 0;
-        guards.pieces.assign(net.stretches.size(), false);
-        for (std::size_t i = 0; i < net.stretches.size(); ++i)
-        {
-            Roads::Stretch const& piece = net.stretches[i];
-            auto const posts = guards.posts.find(net.mapOf[piece.a]);
-            if (posts == guards.posts.end() ||
-                !Roads::NearPost(posts->second, net.points[piece.a], net.points[piece.b], TRAVEL_ROUTE_SAMPLE_RADIUS_YD))
-                continue;
-            guards.pieces[i] = true;
-            ++count;
-        }
-        return count;
+        return guards.Close(net);
     }
 
     float LengthOf(std::vector<WorldPosition> const& path)
@@ -262,7 +241,7 @@ namespace
             table.learned.MarkClosed(startUs, rule, closed);
         }
         // No road past the guards of an enemy town (RoadTownsPolicy.h).
-        Table::Guards const& guards = snap.isAlliance ? table.guardsAgainstAlliance : table.guardsAgainstHorde;
+        Roads::TownGuards const& guards = snap.isAlliance ? table.guardsAgainstAlliance : table.guardsAgainstHorde;
         auto const posts = guards.posts.find(ask.map);
         Roads::EnemyTowns const towns = sPlayerbotAIConfig.avoidHostileTowns && posts != guards.posts.end() ?
             Roads::EnemyTowns(posts->second, ask.start, ask.goal) : Roads::EnemyTowns();
@@ -340,6 +319,13 @@ namespace
                         failed = true;
                         break;
                     }
+                }
+                if (table.net.stretches[way / 2].yards > Roads::kStraightPieceYd && pastGuards(road[i]->points))
+                {
+                    closed[way] = true; // for this plan: the other side may walk it
+                    why = End::Stretch;
+                    failed = true;
+                    break;
                 }
                 roadYd += road[i]->yards;
             }
@@ -423,6 +409,7 @@ void Load(std::string const& fileName)
         SetTable(nullptr);
         return; // the settings line says that no road lines are loaded
     }
+    uint64 const beganUs = turndeadline::NowUs();
     std::ifstream file(fileName, std::ios::binary);
     std::ostringstream text;
     std::string error;
@@ -449,9 +436,9 @@ void Load(std::string const& fileName)
     uint32 const closedToAlliance = ReadGuards(table->net, ALLIANCE, table->guardsAgainstAlliance);
     uint32 const closedToHorde = ReadGuards(table->net, HORDE, table->guardsAgainstHorde);
     table->learned.Begin(table->net.stretches.size() * 2, WalkRuleNow());
-    TB_LOG_BASIC("TortoiseBots: roads: %u points and %u stretches read from %s; stretches near town guards: %u closed "
+    TB_LOG_BASIC("TortoiseBots: roads: %u points and %u stretches read from %s in %u ms; stretches near town guards: %u closed "
         "to Alliance, %u to Horde%s", static_cast<uint32>(table->net.points.size()), static_cast<uint32>(table->net.stretches.size()),
-        fileName.c_str(), closedToAlliance, closedToHorde, sPlayerbotAIConfig.avoidHostileTowns ? "" : " (all open: AvoidHostileTowns 0)");
+        fileName.c_str(), static_cast<uint32>((turndeadline::NowUs() - beganUs) / 1000), closedToAlliance, closedToHorde, sPlayerbotAIConfig.avoidHostileTowns ? "" : " (all open: AvoidHostileTowns 0)");
     SetTable(std::move(table));
 }
 

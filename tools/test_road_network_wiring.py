@@ -104,7 +104,9 @@ class RoadNetworkWiringTest(unittest.TestCase):
         load = ROADS[ROADS.index("void Load("):]
         self.assertIn("ReadGuards(table->net, ALLIANCE, table->guardsAgainstAlliance);", load)
         self.assertIn("ReadGuards(table->net, HORDE, table->guardsAgainstHorde);", load)
-        self.assertIn(".IsNearGuardPostAgainst(side, 0.1f)", ROADS)
+        read_guards = ROADS[ROADS.index("uint32 ReadGuards("):ROADS.index("float LengthOf(")]
+        self.assertIn(".IsNearGuardPostAgainst(side, 0.1f))\n                guards.Add(at.mapId, { at.x, at.y, at.z });", read_guards.replace("\r\n", "\n"))
+        self.assertLess(read_guards.index("sObjectMgr.DoCreatureData(look);"), read_guards.index("return guards.Close(net);"))
         plan = ROADS[ROADS.index("Roads::End MakePlan("):]
         self.assertIn("snap.isAlliance ? table.guardsAgainstAlliance : table.guardsAgainstHorde;", plan)
         self.assertIn("sPlayerbotAIConfig.avoidHostileTowns && posts != guards.posts.end() ?\n"
@@ -113,6 +115,7 @@ class RoadNetworkWiringTest(unittest.TestCase):
         self.assertIn("return towns.ClosedLeg(road, toRoad);", plan)
         self.assertIn("if (towns.ClosedStep(", plan)
         self.assertIn("Roads::Choose(table.net, ask, danger, closedWay, closedLeg, out.way)", plan)
+        self.assertIn(".yards > Roads::kStraightPieceYd && pastGuards(road[i]->points))", plan)
         for leg in ("legOn", "legOff"):
             self.assertIn("pastGuards(%s))" % leg, plan)
 

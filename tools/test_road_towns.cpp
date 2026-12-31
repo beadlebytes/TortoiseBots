@@ -80,6 +80,24 @@ int main()
     std::string error;
     CHECK(Parse(in, net, error));
     std::vector<Point> town{ { 1500, 0, 0 }, { 1460, 0, 0 }, { 1540, 0, 0 }, { 1500, 40, 0 }, { 1500, -40, 0 } };
+    // As the server reads them: which pieces are marked. From 1400 to 1600, and nothing of the other map.
+    TownGuards guards;
+    for (Point const& post : { Point{ 1540, 0, 0 }, Point{ 1460, 0, 0 }, Point{ 1500, 0, 0 } })
+        guards.Add(0, post);
+    guards.Add(1, { 300, 0, 0 });
+    std::uint32_t const count = guards.Close(net);
+    std::uint32_t marked = 0;
+    bool right = guards.pieces.size() == net.stretches.size();
+    for (std::size_t i = 0; right && i < net.stretches.size(); ++i)
+    {
+        Point const& a = net.points[net.stretches[i].a];
+        Point const& b = net.points[net.stretches[i].b];
+        right = guards.pieces[i] == (a.y == 0 && b.y == 0 && std::max(a.x, b.x) >= 1400 && std::min(a.x, b.x) <= 1600);
+        marked += guards.pieces[i] ? 1 : 0;
+    }
+    CHECK(right && count == marked && count > 10);
+    CHECK(guards.posts[0].size() == 3 && guards.posts[0][0].x == 1460 && guards.posts[0][2].x == 1540);
+
     SortPosts(town);
     std::mt19937 r(20261230);
     auto const pick = [&](float a, float b) { return std::uniform_real_distribution<float>(a, b)(r); };
