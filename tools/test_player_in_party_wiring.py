@@ -130,7 +130,7 @@ class PlayerInPartyWiringTest(unittest.TestCase):
         read = tick.index("ReadRunFacts(slot, lead, bots, facts, binding->raid);")
         players = tick.index("ReadRunPlayers(slot, commanderRaw, lead, group, bots, facts);")
         health = tick.index("TortoiseBots::DungeonRun::ApplyPlayerFacts(facts);")
-        order = tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt)")
+        order = tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,")
         self.assertTrue(read < players < health < order)
         fn = strip_comments(body(COMMANDS, "void ReadRunPlayers(DungeonRunSlot const& slot,", "\n}\n"))
         self.assertIn("if (BotManager::Instance().IsBot(entry.guid))\n            continue;", fn)

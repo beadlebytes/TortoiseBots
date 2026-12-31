@@ -9,11 +9,12 @@ def block(text, marker):
         depth+=(text[i]=='{')-(text[i]=='}');i+=1
     return text[start:i]
 def run(code):
+    if not shutil.which('g++'): raise unittest.SkipTest('no compiler')
     with tempfile.TemporaryDirectory() as d:
         cpp=Path(d)/'t.cpp';exe=Path(d)/'t';cpp.write_text(code)
         subprocess.run(['g++','-std=c++17','-I'+str(ROOT),str(cpp),'-o',str(exe)],check=True)
         subprocess.run([str(exe)],check=True)
-@unittest.skipUnless(shutil.which('g++'),'requires compiler')
+@unittest.skipUnless(shutil.which('g++'),'no compiler')
 class ViscidusCycleTest(unittest.TestCase):
     def test_frozen_boss_is_not_preserved_cc(self):
         source=(SOURCE/'ai/playerbot/strategy/values/PossibleAttackTargetsValue.cpp').read_text()

@@ -45,7 +45,7 @@ class FightCeilingProgressWiringTest(unittest.TestCase):
         self.assertLess(read.index("fact.y = other->GetPositionY();"), read.index("out.push_back(fact);"))
         self.assertLess(read.index("fact.z = other->GetPositionZ();"), read.index("out.push_back(fact);"))
         # The watch's clock is the tick's real length.
-        self.assertIn("order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);", CODE)
+        self.assertIn("order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,", CODE)
 
     def test_the_glue_proves_the_fights_own_units_gone(self):
         # The own-fight step end takes positive evidence: the glue resolves each remembered own guid on the run's
