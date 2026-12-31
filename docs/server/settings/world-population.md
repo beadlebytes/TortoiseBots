@@ -1023,7 +1023,7 @@ The file with the road lines.
 
 One point a row, separated by tabs or spaces: line number, `road` or `gap` (a bridge or another break in the paint), place in the line (counting up by one), map, x, y, z. Points of a line follow each other; lines that meet share a point. The module does not bring such a file, because it is made from the game's own ground textures. One bad row refuses the whole file, with a line in the log that names it.
 
-The file is read at the server start, also with `TravelRoads` `0`, so switching the roads on later costs next to nothing. After that it is looked at again on `.reload config` while `TravelRoads` is `1`; the same file as before is not worked through again. The world stands still while a new or changed file is read. The line `roads: <n> points and <n> stretches read from <file> in <n> ms` says how long that took: over 200 ms, change the file before a start instead.
+The file is read at the server start, also with `TravelRoads` `0`, so switching the roads on later costs next to nothing as long as the file has not changed. With `0` the bots do not use what was read. After that it is looked at again on `.reload config` while `TravelRoads` is `1`; the same file as before is not worked through again. The world stands still while a new or changed file is read. The line `roads: <n> points and <n> stretches read from <file> in <n> ms` says how long that took: over 200 ms, change the file before a start instead.
 
 ### `AiPlayerbot.TravelRoadsOffRoadCost`
 What a yard off the road counts, against 1 on it.

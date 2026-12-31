@@ -239,7 +239,7 @@ static void ReloadTravelRoadKeys()
     live.planMs = ReadLiveConfUint("TravelRoadsPlanMs", "AiPlayerbot.TravelRoadsPlanMs", 50);
     live.poolPlanMs = ai::Roads::ClampPoolPlanMs(ReadLiveConfUint("TravelRoadsPoolPlanMs", "AiPlayerbot.TravelRoadsPoolPlanMs", 250));
     // At the first look after the start also with TravelRoads 0, so that switching the roads on later does not hold the world up.
-    static bool firstLook = true;
+    static bool firstLook = true; // T4: world-thread
     std::string const file = ReadLiveConfText("TravelRoadsFile", "AiPlayerbot.TravelRoadsFile");
     if (on || (firstLook && !file.empty()))
         ai::TravelRoads::Load(file);

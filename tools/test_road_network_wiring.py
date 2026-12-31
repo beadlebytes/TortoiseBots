@@ -154,6 +154,13 @@ class RoadNetworkWiringTest(unittest.TestCase):
         self.assertEqual(keys.count("TravelRoads::Load("), 1)
         self.assertIn("s_turnCapKeysDue{ true }", HOST.replace("s_turnCapKeysDue{true}", "s_turnCapKeysDue{ true }"))
 
+    def test_the_same_file_is_not_worked_through_again(self):
+        load = read(BOT / "TravelRoads.cpp").replace("\r\n", "\n")
+        same = load.index("    if (error.empty() && old && old->text == table->text)\n    {\n")
+        end = load.index("\n    }\n", same)
+        self.assertTrue(load[same:end].endswith("old->learned.ForgetFailures();\n        return;"))
+        self.assertLess(end, load.index("Roads::Parse(rows, table->net, error)"))
+
     def test_it_is_built(self):
         self.assertIn("ai/playerbot/TravelRoads.cpp", read(ROOT / "TortoiseBots.cmake"))
 
