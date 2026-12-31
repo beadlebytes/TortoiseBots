@@ -114,7 +114,7 @@ namespace ai
         float swimSpeed = 4.0f;
         bool isAlive = false;
         bool isAllianceTeam = false;     // GetTeam() == ALLIANCE (flight path mounts)
-        FactionTemplateEntry const* factionTemplate = nullptr;
+        FactionTemplateEntry const* factionTemplate = nullptr; // its race's, not the one it wears (game master, mind control)
         std::array<bool, 8 * 32 + 1> taxiNodeKnown{}; // IsTaximaskNodeKnown(i) for i < size; false above
         bool realPlayerMaster = false;
         // Area triggers this bot may not take. Every other trigger is usable: the old check
@@ -147,7 +147,6 @@ namespace ai
 
         // The road planner (AiPlayerbot.TravelRoads): alive, out of combat, not fleeing, no real player to follow, and
         // alone or the leader of its group; null then, else why the trip is not its own (a literal). Not compared by Differ.
-        // Its side there is isAllianceTeam: isAlliance goes by the faction, and a game master's (every walk-test bot) is friendly to all.
         char const* notOwnTrip = "no snapshot";
     };
 

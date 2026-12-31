@@ -56,7 +56,7 @@ SNAP_START = SEARCH[SEARCH.index("startStub->currentGold = snap->startGold;"):SE
 class TakeMatchesOldReadsTest(unittest.TestCase):
     def test_cost_context_reads(self):
         for read in ("GetMapId()", "GetInstanceId()", "GetLevel()",
-                     "PlayerbotAI::friendToAlliance(bot->GetFactionTemplateEntry())", "IsTaxiCheater()",
+                     "isAlliance = bot->GetTeam() == ALLIANCE;", "IsTaxiCheater()",
                      "GetSpeed(MOVE_RUN)", "GetSpeed(MOVE_SWIM)", "if (bot->HasSpell(1066))"):
             self.assertIn(read, CTX, read)
             self.assertIn(read, TAKE, read)

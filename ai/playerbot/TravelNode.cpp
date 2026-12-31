@@ -274,6 +274,13 @@ TravelTrigger::Answer ai::AskAreaTrigger(Player* bot, uint32 triggerId)
         [&](Map* map) { return sObjectMgr.IsConditionSatisfied(at->requiredCondition, bot, map, nullptr, (ConditionSource)CONDITION_FROM_AREATRIGGER_TELEPORT); });
 }
 
+// The faction template of the bot's race. The one it wears is friendly to everyone while it is a game master (every
+// walk-test bot is), and the other side's under mind control: a route planned by that takes the enemy's ways.
+static FactionTemplateEntry const* RaceFaction(Player* bot)
+{
+    return sFactionTemplateStore.LookupEntry(Player::GetFactionForRace(bot->GetRace()));
+}
+
 // Each block reads what the old code reads, in the same order and under the same conditions:
 // TravelCostContext(Unit*), canUseAreaTrigger, getCost (flight path and static portal), the start
 // of getRoute(TravelNode*...) and the hearthstone question of getRoute(WorldPosition...).
@@ -289,7 +296,7 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
     s.mapId = bot->GetMapId();
     s.instanceId = bot->GetInstanceId();
     s.level = bot->GetLevel();
-    s.isAlliance = PlayerbotAI::friendToAlliance(bot->GetFactionTemplateEntry());
+    s.isAlliance = bot->GetTeam() == ALLIANCE;
     s.taxiCheater = bot->IsTaxiCheater();
     s.speed = bot->GetSpeed(MOVE_RUN);
     s.swimSpeed = bot->GetSpeed(MOVE_SWIM);
@@ -299,7 +306,7 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
     // getCost
     s.isAlive = bot->IsAlive();
     s.isAllianceTeam = bot->GetTeam() == ALLIANCE;
-    s.factionTemplate = bot->GetFactionTemplateEntry();
+    s.factionTemplate = RaceFaction(bot);
     for (uint32 node = 0; node < s.taxiNodeKnown.size(); ++node)
         s.taxiNodeKnown[node] = bot->GetTaxi().IsTaximaskNodeKnown(node);
 
@@ -500,7 +507,7 @@ TravelCostContext::TravelCostContext(Unit* unit)
     mapId = bot->GetMapId();
     instanceId = bot->GetInstanceId();
     level = bot->GetLevel();
-    isAlliance = PlayerbotAI::friendToAlliance(bot->GetFactionTemplateEntry());
+    isAlliance = bot->GetTeam() == ALLIANCE;
     taxiCheater = bot->IsTaxiCheater();
     speed = bot->GetSpeed(MOVE_RUN);
     swimSpeed = bot->GetSpeed(MOVE_SWIM);
@@ -513,7 +520,7 @@ TravelCostContext::TravelCostContext(Unit* unit)
 
 bool TravelCostContext::IsAlive() const { return snap ? snap->isAlive : bot->IsAlive(); }
 bool TravelCostContext::IsAllianceTeam() const { return snap ? snap->isAllianceTeam : bot->GetTeam() == ALLIANCE; }
-FactionTemplateEntry const* TravelCostContext::FactionTemplate() const { return snap ? snap->factionTemplate : bot->GetFactionTemplateEntry(); }
+FactionTemplateEntry const* TravelCostContext::FactionTemplate() const { return snap ? snap->factionTemplate : RaceFaction(bot); }
 bool TravelCostContext::TaxiNodeKnown(uint32 node) const
 {
     if (!snap)
