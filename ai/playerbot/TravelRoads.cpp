@@ -1,5 +1,6 @@
 #include "TravelRoads.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <memory>
@@ -33,9 +34,8 @@ namespace
 
     struct Walk
     {
-        std::vector<WorldPosition> points; // empty = none was found
+        std::vector<WorldPosition> points;
         float yards = 0.0f;
-        uint64 closedUntilUs = 0;          // 0 = open
     };
 
     // One loaded file. The network never changes after Load; what was learned about it is under the mutex. A plan keeps its
@@ -46,7 +46,11 @@ namespace
         Roads::Network net;
 
         std::mutex mutex; // T4: locked. Guards all below; never held while the walking map is asked.
-        std::unordered_map<uint32, Walk> walks;         // by way (RoadNetworkPolicy.h)
+        // Both by way (RoadNetworkPolicy.h), sized once by Load. A walk never changes after it was learned, so a plan may go
+        // on with it without the mutex.
+        std::vector<std::shared_ptr<Walk const>> walks; // null = not learned, or no walk was found
+        std::vector<uint64> closedUntilUs;              // no walk was found: until when it stays closed; 0 = open
+        std::vector<uint32> closedWays;                 // the ways with a closedUntilUs, each once
         std::unordered_map<std::string, uint64> failed; // trip -> until when it goes without roads
         uint32 swapsSeen = 0;
 
@@ -56,16 +60,46 @@ namespace
             if (swapsSeen == swaps)
                 return;
             swapsSeen = swaps;
-            walks.clear();
-            failed.clear();
+            std::fill(walks.begin(), walks.end(), nullptr);
+            ForgetFailures();
         }
 
         // Under the mutex. What found no walk is tried again.
         void ForgetFailures()
         {
             failed.clear();
-            for (auto walk = walks.begin(); walk != walks.end();)
-                walk = walk->second.points.empty() ? walks.erase(walk) : std::next(walk);
+            for (uint32 const way : closedWays)
+                closedUntilUs[way] = 0;
+            closedWays.clear();
+        }
+
+        // Under the mutex. walk: null = none was found, closed until untilUs.
+        void Learn(uint32 way, std::shared_ptr<Walk const> const& walk, uint64 untilUs)
+        {
+            if (!walk && !closedUntilUs[way])
+                closedWays.push_back(way);
+            if (walk && closedUntilUs[way])
+                closedWays.erase(std::find(closedWays.begin(), closedWays.end(), way));
+            walks[way] = walk;
+            closedUntilUs[way] = walk ? 0 : untilUs;
+        }
+
+        // Under the mutex. Marks the ways that are closed now and drops those whose time is over.
+        void MarkClosed(uint64 nowUs, std::vector<bool>& closed)
+        {
+            for (std::size_t i = 0; i < closedWays.size();)
+            {
+                uint32 const way = closedWays[i];
+                if (closedUntilUs[way] > nowUs)
+                {
+                    closed[way] = true;
+                    ++i;
+                    continue;
+                }
+                closedUntilUs[way] = 0;
+                closedWays[i] = closedWays.back();
+                closedWays.pop_back();
+            }
         }
     };
 
@@ -230,7 +264,7 @@ namespace
         ask.goal = { goal.getX(), goal.getY(), goal.getZ() };
         ask.map = start.GetMapId();
         ask.offRoadCost = live.offRoadCost.load(std::memory_order_relaxed);
-        ask.danger = [&snap](Roads::Levels const& levels)
+        auto const danger = [&snap](Roads::Levels const& levels)
         {
             return GetCreatureLevelRouteModifier(snap.level, snap.isAlliance, levels.both, levels.allianceSide, levels.hordeSide);
         };
@@ -238,62 +272,63 @@ namespace
         {
             std::lock_guard<std::mutex> lock(table.mutex);
             table.DropOldMap(swaps);
-            for (auto const& walk : table.walks)
-                closed[walk.first] = walk.second.closedUntilUs > startUs;
+            table.MarkClosed(startUs, closed);
         }
-        ask.closedWay = [&closed](uint32 way) { return static_cast<bool>(closed[way]); };
+        auto const closedWay = [&closed](uint32 way) { return static_cast<bool>(closed[way]); };
 
         float const straightYd = start.distance(goal);
-        std::vector<WorldPosition> legOn;
-        uint32 legOnTo = Roads::kNone; // the point legOn leads to
-        float onYd = 0.0f;
+        // The next try can join or leave the road at the same point as this one: the walk there holds.
+        std::vector<WorldPosition> legOn, legOff;
+        uint32 legOnTo = Roads::kNone, legOffFrom = Roads::kNone; // the road point of each
+        float onYd = 0.0f, offYd = 0.0f;
+        std::vector<std::shared_ptr<Walk const>> road; // the walks along out.way.ways
         uint32 offFailed = 0;
         End why = End::Stretch;
         for (uint32 attempt = 0; attempt < Roads::kTries; ++attempt)
         {
-            Roads::Choice const choice = Roads::Choose(table.net, ask, out.way);
+            Roads::Choice const choice = Roads::Choose(table.net, ask, danger, closedWay, out.way);
             if (choice != Roads::Choice::Road)
                 return attempt ? why : choice == Roads::Choice::NoRoad ? End::NoRoad : End::Cheaper;
 
             // Along the road first: those walks are kept for every bot, so a plan that runs out of time was not for nothing.
-            std::vector<std::vector<WorldPosition>> road;
+            std::vector<uint32> const& ways = out.way.ways;
+            road.assign(ways.size(), nullptr);
+            {
+                std::lock_guard<std::mutex> lock(table.mutex);
+                if (table.swapsSeen == swaps)
+                    for (std::size_t i = 0; i < ways.size(); ++i)
+                        road[i] = table.walks[ways[i]];
+            }
             float roadYd = 0.0f;
             bool failed = false;
-            for (uint32 const way : out.way.ways)
+            for (std::size_t i = 0; i < ways.size(); ++i)
             {
-                Walk walk;
-                {
-                    std::lock_guard<std::mutex> lock(table.mutex);
-                    auto const found = table.walks.find(way);
-                    if (table.swapsSeen == swaps && found != table.walks.end() && !found->second.points.empty())
-                        walk = found->second;
-                }
-                if (walk.points.empty())
+                if (!road[i])
                 {
                     if (timeUp(why))
                         return why;
+                    uint32 const way = ways[i];
                     WorldPosition const from = placeOf(table.net.From(way)), to = placeOf(table.net.To(way));
-                    walk.points = to.GetPathFromPath({ from }, unit, kStretchLegs);
-                    walk.yards = LengthOf(walk.points);
-                    if (!to.IsPathTo(walk.points, kStretchReachYd, kStretchReachZ) ||
-                        !Roads::StretchFits(table.net.stretches[way / 2].yards, walk.yards))
-                    {
-                        walk.points.clear();
-                        walk.closedUntilUs = turndeadline::NowUs() + retryUs * Roads::kStretchRetries;
-                    }
+                    auto walk = std::make_shared<Walk>();
+                    walk->points = to.GetPathFromPath({ from }, unit, kStretchLegs);
+                    walk->yards = LengthOf(walk->points);
+                    if (to.IsPathTo(walk->points, kStretchReachYd, kStretchReachZ) &&
+                        Roads::StretchFits(table.net.stretches[way / 2].yards, walk->yards))
+                        road[i] = std::move(walk);
                     // A swimmer's walk can start at the surface (LiftSeaFloorRoute): its own, not for the next bot.
                     bool kept = false;
                     if (MayKeep(snap))
                     {
+                        uint64 const untilUs = turndeadline::NowUs() + retryUs * Roads::kStretchRetries;
                         std::lock_guard<std::mutex> lock(table.mutex);
                         if (table.swapsSeen == swaps)
                         {
-                            table.walks[way] = walk;
+                            table.Learn(way, road[i], untilUs);
                             kept = true;
                         }
                     }
                     out.learned += kept ? 1 : 0;
-                    if (walk.points.empty())
+                    if (!road[i])
                     {
                         if (kept)
                             Roads::Counters().closed.fetch_add(1, std::memory_order_relaxed);
@@ -303,8 +338,7 @@ namespace
                         break;
                     }
                 }
-                roadYd += walk.yards;
-                road.push_back(std::move(walk.points));
+                roadYd += road[i]->yards;
             }
             if (failed)
                 continue;
@@ -326,10 +360,14 @@ namespace
                 continue;
             }
 
-            if (timeUp(why))
-                return why;
-            std::vector<WorldPosition> const legOff = goal.GetPathFromPath({ off }, unit, kWalkLegs);
-            float const offYd = LengthOf(legOff);
+            if (legOffFrom != out.way.off)
+            {
+                if (timeUp(why))
+                    return why;
+                legOff = goal.GetPathFromPath({ off }, unit, kWalkLegs);
+                legOffFrom = out.way.off;
+                offYd = LengthOf(legOff);
+            }
             // Within spell distance of the goal, as the direct walk of getFullPathPlan.
             if (!goal.IsPathTo(legOff, sPlayerbotAIConfig.spellDistance) || !Roads::LegFits(off.distance(goal), offYd))
             {
@@ -351,11 +389,15 @@ namespace
                 continue;
             }
 
+            std::size_t most = legOn.size() + legOff.size() + static_cast<std::size_t>((onYd + roadYd + offYd) / Roads::kStepYd);
+            for (std::shared_ptr<Walk const> const& stretch : road)
+                most += stretch->points.size();
             std::vector<WorldPosition> points;
+            points.reserve(most);
             Append(points, legOn, true);
             std::size_t const roadFrom = points.size();
-            for (std::vector<WorldPosition> const& stretch : road)
-                Append(points, stretch, false);
+            for (std::shared_ptr<Walk const> const& stretch : road)
+                Append(points, stretch->points, false);
             std::size_t const roadTo = points.size();
             Append(points, legOff, false);
             path.clear();
@@ -400,6 +442,8 @@ void Load(std::string const& fileName)
         return;
     }
     ReadLevels(table->net);
+    table->walks.resize(table->net.stretches.size() * 2);
+    table->closedUntilUs.resize(table->net.stretches.size() * 2, 0);
     table->swapsSeen = MMAP::NavMeshSwap::Instance().Count();
     TB_LOG_BASIC("TortoiseBots: roads: %u points and %u stretches read from %s", static_cast<uint32>(table->net.points.size()),
         static_cast<uint32>(table->net.stretches.size()), fileName.c_str());

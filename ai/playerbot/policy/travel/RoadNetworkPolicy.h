@@ -18,7 +18,6 @@
 #include <istream>
 #include <limits>
 #include <map>
-#include <queue>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -39,6 +38,7 @@ namespace Roads
     constexpr std::uint32_t kStretchRetries = 12; // a piece of road stays closed this many times TravelRoadsRetrySec
     constexpr std::uint32_t kTurnTimeFullUs = 10000; // a plan that had this much of a turn had its chance
     constexpr std::uint32_t kNone = 0xFFFFFFFFu;
+    constexpr float kRoundingYd = 1.0f;       // sums of some hundred stretches in float, far below this
 
     struct Point
     {
@@ -67,6 +67,7 @@ namespace Roads
         std::vector<Stretch> stretches;
         // Per point: its ways out. Way = stretch * 2, + 1 from b to a.
         std::vector<std::vector<std::uint32_t>> waysOut;
+        std::map<std::uint32_t, std::vector<std::uint32_t>> pointsOn; // map -> its points, in order
 
         std::uint32_t From(std::uint32_t way) const { return way & 1 ? stretches[way / 2].b : stretches[way / 2].a; }
         std::uint32_t To(std::uint32_t way) const { return way & 1 ? stretches[way / 2].a : stretches[way / 2].b; }
@@ -125,6 +126,7 @@ namespace Roads
                 known.emplace(key, point);
                 net.points.push_back(p);
                 net.mapOf.push_back(map);
+                net.pointsOn[map].push_back(point);
             }
             if (line == lastLine && seq != lastSeq + 1)
                 return refuse("not the next point of its line");
@@ -165,9 +167,7 @@ namespace Roads
         Point start, goal;
         std::uint32_t map = 0;
         float offRoadCost = 1.5f;
-        std::function<float(Levels const&)> danger;      // at least 1; empty = 1 everywhere
-        std::function<bool(std::uint32_t)> closedWay;    // a way with no walk; empty = none
-        std::vector<Point> closedOn, closedOff;          // no walk led to these, or from these
+        std::vector<Point> closedOn, closedOff; // no walk led to these, or from these
     };
 
     struct Way
@@ -189,77 +189,130 @@ namespace Roads
         return false;
     }
 
-    inline Choice Choose(Network const& net, Ask const& ask, Way& way)
+    // The tables of one search, kept from search to search: a new search number makes every mark an old one.
+    struct Scratch
+    {
+        struct Mark
+        {
+            float spent = 0.0f;
+            std::uint32_t cameBy = kNone;
+            std::uint32_t search = 0; // spent and cameBy hold for this search only
+        };
+        std::vector<Mark> marks;      // per point
+        std::vector<std::pair<float, std::uint32_t>> open;
+        std::uint32_t search = 0;
+
+        void Begin(std::size_t points)
+        {
+            if (marks.size() < points)
+                marks.resize(points);
+            if (++search == 0)
+            {
+                std::fill(marks.begin(), marks.end(), Mark());
+                search = 1;
+            }
+            open.clear();
+        }
+        float Spent(std::uint32_t point) const
+        {
+            return marks[point].search == search ? marks[point].spent : std::numeric_limits<float>::infinity();
+        }
+        void Set(std::uint32_t point, float spent, std::uint32_t cameBy) { marks[point] = { spent, cameBy, search }; }
+    };
+
+    // One per thread: danger and closedWay of Choose must not start another search.
+    inline Scratch& ThreadScratch()
+    {
+        static thread_local Scratch scratch;
+        return scratch;
+    }
+
+    // danger(Levels const&): what a yard costs beside these creatures, under 1 counts as 1. closedWay(way): it has no walk.
+    template <class Danger, class ClosedWay>
+    Choice Choose(Network const& net, Ask const& ask, Danger const& danger, ClosedWay const& closedWay, Way& way)
     {
         way = Way();
+        auto const here = net.pointsOn.find(ask.map);
+        if (here == net.pointsOn.end())
+            return Choice::NoRoad;
         float const cost = ClampOffRoadCost(ask.offRoadCost);
         float best = cost * Yards(ask.start, ask.goal);
-        std::vector<float> spent(net.points.size(), std::numeric_limits<float>::infinity());
-        std::vector<std::uint32_t> cameBy(net.points.size(), kNone);
-        using Entry = std::pair<float, std::uint32_t>;
-        std::priority_queue<Entry, std::vector<Entry>, std::greater<Entry>> open;
-        for (std::uint32_t i = 0; i < net.points.size(); ++i)
+        // From a point the goal costs at least the yards by air: a stretch is as long as the air between its ends, and no
+        // yard costs under 1. Where that is too much already, no search is needed.
+        auto const hopeless = [&](float spent, std::uint32_t point)
         {
-            if (net.mapOf[i] != ask.map)
-                continue;
+            return spent + Yards(net.points[point], ask.goal) >= best + kRoundingYd;
+        };
+        Scratch& scratch = ThreadScratch();
+        scratch.Begin(net.points.size());
+        auto& open = scratch.open;
+        std::greater<std::pair<float, std::uint32_t>> const later{};
+        bool inReach = false; // a road that is no help is not the same as no road
+        for (std::uint32_t const i : here->second)
+        {
             float const c = cost * Yards(ask.start, net.points[i]);
-            if (c >= best || ClosedHere(ask.closedOn, net.points[i]))
+            if (c >= best)
                 continue;
-            spent[i] = c;
-            open.emplace(c, i);
+            bool const noHelp = hopeless(c, i);
+            if ((noHelp && inReach) || ClosedHere(ask.closedOn, net.points[i]))
+                continue;
+            inReach = true;
+            if (noHelp)
+                continue;
+            scratch.Set(i, c, kNone);
+            open.emplace_back(c, i);
         }
-        if (open.empty())
+        if (!inReach)
             return Choice::NoRoad;
+        std::make_heap(open.begin(), open.end(), later);
         while (!open.empty())
         {
-            Entry const top = open.top();
-            open.pop();
-            std::uint32_t const at = top.second;
-            if (top.first > spent[at])
+            std::pop_heap(open.begin(), open.end(), later);
+            auto const [spent, at] = open.back();
+            open.pop_back();
+            if (spent > scratch.Spent(at))
                 continue;
-            if (top.first >= best)
+            if (spent >= best)
                 break;
             // Off the road here, but only after some road: on and off at one point is the open country with a detour.
-            float const all = top.first + cost * Yards(net.points[at], ask.goal);
-            if (cameBy[at] != kNone && all < best && !ClosedHere(ask.closedOff, net.points[at]))
+            float const all = spent + cost * Yards(net.points[at], ask.goal);
+            if (scratch.marks[at].cameBy != kNone && all < best && !ClosedHere(ask.closedOff, net.points[at]))
             {
                 best = all;
                 way.off = at;
             }
             for (std::uint32_t const out : net.waysOut[at])
             {
-                if (ask.closedWay && ask.closedWay(out))
-                    continue;
                 std::uint32_t const to = net.To(out);
-                float factor = 1.0f;
-                if (ask.danger)
+                float const yards = net.stretches[out / 2].yards;
+                float const atLeast = spent + yards; // danger only adds to it
+                if (atLeast >= scratch.Spent(to) || hopeless(atLeast, to) || closedWay(out))
+                    continue;
+                Levels const& a = net.levels[at];
+                Levels const& b = net.levels[to];
+                Levels worst;
+                worst.both = std::max(a.both, b.both);
+                worst.allianceSide = std::max(a.allianceSide, b.allianceSide);
+                worst.hordeSide = std::max(a.hordeSide, b.hordeSide);
+                float const c = spent + std::max(1.0f, danger(worst)) * yards;
+                if (c < scratch.Spent(to) && c < best)
                 {
-                    Levels const& a = net.levels[at];
-                    Levels const& b = net.levels[to];
-                    Levels worst;
-                    worst.both = std::max(a.both, b.both);
-                    worst.allianceSide = std::max(a.allianceSide, b.allianceSide);
-                    worst.hordeSide = std::max(a.hordeSide, b.hordeSide);
-                    factor = std::max(1.0f, ask.danger(worst));
-                }
-                float const c = top.first + factor * net.stretches[out / 2].yards;
-                if (c < spent[to] && c < best)
-                {
-                    spent[to] = c;
-                    cameBy[to] = out;
-                    open.emplace(c, to);
+                    scratch.Set(to, c, out);
+                    open.emplace_back(c, to);
+                    std::push_heap(open.begin(), open.end(), later);
                 }
             }
         }
         if (way.off == kNone)
             return Choice::OffRoadCheaper;
         std::uint32_t at = way.off;
-        for (; cameBy[at] != kNone; at = net.From(cameBy[at]))
+        for (std::uint32_t by = scratch.marks[at].cameBy; by != kNone; by = scratch.marks[at].cameBy)
         {
-            Stretch const& stretch = net.stretches[cameBy[at] / 2];
-            way.ways.push_back(cameBy[at]);
+            Stretch const& stretch = net.stretches[by / 2];
+            way.ways.push_back(by);
             way.roadYd += stretch.yards;
             way.gaps += stretch.gap ? 1 : 0;
+            at = net.From(by);
         }
         std::reverse(way.ways.begin(), way.ways.end());
         way.on = at;
