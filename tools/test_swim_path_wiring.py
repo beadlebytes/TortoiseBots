@@ -9,7 +9,9 @@ the water test are tested in tools/test_swim_path_policy.cpp; this pins the
 glue:
 - getPathStepFrom decides by ClassifyPathStepType / KeepPathStep, never by an
   equality test on PATHFIND_NORMAL, and asks the water and sight test
-  (SwimPathFits) only for a swim answer;
+  (SwimRouteFits) only for a swim answer;
+- SwimRouteFits puts an end deeper than the core's ground back in the water and
+  cuts a dive into pieces; its answer is always SwimPathFits' over the whole line;
 - SwimPathFits samples every leg in water or ocean only (no magma, no slime),
   asks the line of sight with dynamic objects, and refuses a bot on a
   transport or on another map;
@@ -34,10 +36,13 @@ class SwimPathWiringTest(unittest.TestCase):
         self.step = body(WORLDPOS, "std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& startPos, std::unique_ptr<PathFinder>& pathfinder",
                          "\n}\n")
         self.fits = body(WORLDPOS, "bool SwimPathFits(", "\n    }\n}\n")
+        self.route = body(WORLDPOS, "bool SwimRouteFits(std::vector<WorldPosition> path, const Unit* bot, bool dive)\n    {", "\n    }\n")
 
     def test_step_keeps_by_the_policy(self):
         self.assertIn("ClassifyPathStepType(static_cast<uint32>(type), forceNormalPath)", self.step)
-        self.assertIn("verdict == PathStepVerdict::KeepIfSwimLine && SwimPathFits(retvec, bot)", self.step)
+        # As a plain line, or as a dive when the answer is one straight leg.
+        self.assertIn("verdict == PathStepVerdict::KeepIfSwimLine && (SwimRouteFits(retvec, bot, false) || "
+                      "(retvec.size() == 2 && SwimRouteFits(retvec, bot, true)));", self.step)
         self.assertIn("if (KeepPathStep(static_cast<uint32>(type), forceNormalPath, swimLine, swimLine))\n        return retvec;", self.step)
         # The old equality test is gone from the final decision.
         self.assertNotIn("|| type == PATHFIND_NORMAL)", self.step)
@@ -45,9 +50,17 @@ class SwimPathWiringTest(unittest.TestCase):
     def test_step_keeps_the_underwater_incomplete_branch(self):
         # Codex review 2026-10-23: the partial path's swim-on step asks the full-line test.
         self.assertIn("if (type == PATHFIND_INCOMPLETE && !retvec.empty())", self.step)
-        self.assertIn("if (dist < 50.0f && SwimPathFits({ lastPoint, end }, bot))", self.step)
+        # From 1 yd under the path's end, which can lie on the water's surface.
+        self.assertIn("underLast(lastPoint.GetMapId(), lastPoint.getX(), lastPoint.getY(), lastPoint.getZ() - 1.0f);", self.step)
+        self.assertIn("if (dist < 50.0f && SwimRouteFits({ underLast, end }, bot, false))", self.step)
         self.assertNotIn("isUnderWater()", self.step)
         self.assertNotIn("IsInLineOfSight(end)", self.step)
+
+    def test_route_fits_answers_with_the_full_line_test(self):
+        # A line and a dive both end in SwimPathFits; nothing else can say yes.
+        self.assertIn("        if (!dive)\n            return SwimPathFits(path, bot);\n", self.route)
+        self.assertTrue(self.route.endswith("\n        return SwimPathFits(pieces, bot);"))
+        self.assertEqual(self.route.count("return "), self.route.count("return false;") + 2)
 
     def test_fits_samples_water_only_and_asks_sight(self):
         # Blackfathom Deeps r26-19z44e: the request goes to the core as the policy's
@@ -144,9 +157,21 @@ class SwimHandoffWiringTest(unittest.TestCase):
         self.assertIn('Movement::MoveSplineInit init(*bot, "SwimHandoffCore");', core)
         # Round 1 (c): the 0x81 line and the swim-out legs run the same ClipPath, segment by
         # segment; a cut refuses. packHold is threaded (a hold clips too).
-        self.assertIn("static bool SwimHandoffLegClear(", MOVES)
-        self.assertIn("clipped.addPath({ leg[i - 1], leg[i] });", MOVES)
-        self.assertIn("clipped.ClipPath(ai, mover, ignoreEnemyTargets, packHold);", MOVES)
+        # ClipPath looks at points only, so a segment goes in with a point every 4 yd, both ends included.
+        leg = body(MOVES, "static bool SwimHandoffLegClear(", "\n}\n")
+        self.assertIn("static constexpr float kSwimLegClipStepYd = 4.0f;", MOVES)
+        steps = ("std::vector<WorldPosition> points{ leg[i - 1] };",
+                 "int const steps = static_cast<int>(segYd / kSwimLegClipStepYd);",
+                 "for (int k = 1; k <= steps; ++k)",
+                 "points.push_back(WorldPosition(leg[i].GetMapId(),",
+                 "points.push_back(leg[i]);",
+                 "clipped.addPath(points);",
+                 "clipped.ClipPath(ai, mover, ignoreEnemyTargets, packHold);",
+                 "if (kept.empty() || kept.back().distance(leg[i]) > 0.1f)\n            return false;")
+        for step in steps:
+            self.assertIn(step, leg)
+        places = [leg.index(step) for step in steps]
+        self.assertEqual(places, sorted(places))
         self.assertIn("if (!SwimHandoffLegClear(ai, bot, ignoreEnemyTargets, packHold, linePoints))", h)
         # Round 1 (2): the walked path (not the chord) feeds the sampled guard.
         # Round 2: ONE sampled liquid-hazard guard for magma AND slime (the old

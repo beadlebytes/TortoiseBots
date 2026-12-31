@@ -83,6 +83,13 @@ ALLOWLIST = {
         "default delegates to AiPlayerbot.MaxRandomRandomizeTime (PlayerbotAIConfig "
         "LoadUpdates), which itself defaults to 86400; the template documents both "
         "keys",
+    "AiPlayerbot.DungeonRunPatrolMode":
+        "default \"\" means not set: AiPlayerbot.DungeonRunPatrolClear then decides, "
+        "1 or 0 (ai/playerbot/RunTuningConfig.h); the commented template example "
+        "is 0 and its text says so",
+    "AiPlayerbot.ShowOnePathPerWalk":
+        "default \"\" is read as 0 by std::atoi, equal to the commented template "
+        "example",
     "AiPlayerbot.RemoteCommanderViewMs":
         "default is the constant TortoiseBots::RemoteCommander::View::"
         "kDefaultIntervalMs = 1000 (runtime/RemoteCommanderView.h), equal to the "
