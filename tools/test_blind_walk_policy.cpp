@@ -52,8 +52,20 @@ int main()
     road.shift = 1;
     CHECK(Run(road, flat, {0, 1, 2}).kind == kRoad);
     look = Run(road, flat, {0, 1}); // the last point is no road point
-    CHECK(look.kind == kPart && look.first == 2 && look.last == 3);
+    CHECK(look.kind == kOffRoad);
+    CHECK(Run(road, flat, {0}).kind == kOffRoad); // the bot stands before the road's last point
+    road.shift = 0;
+    CHECK(Run(road, flat, {0}).kind == kOffRoad); // and on it: its first step leaves the road
     CHECK(Run(Map(3, 0), flat, {0, 1}).kind == kRoad); // the map up to the road, then along it
+    // Off a road the walk to the goal is the road planner's own: no climb of it counts, whatever led to the road.
+    std::vector<Point> const hill = { {0, 0, 0}, {10, 0, 0}, {20, 0, 0}, {21, 0, 9} };
+    look = Run(Map(2, 0), hill, {0, 1});
+    CHECK(look.kind == kOffRoad && look.climb == 0.0f);
+    CHECK(Run(Map(3, 0), hill, {0}).kind == kOffRoad); // the map up to the road's last point
+    look = Run(stored, hill, {2}); // blind up to it
+    CHECK(look.kind == kBlind && look.last == 2 && look.climb == 0.0f);
+    look = Run(stored, hill, {1, 2}); // blind up to the road, along it, off it
+    CHECK(look.kind == kBlind && look.first == 0 && look.last == 1 && look.climb == 0.0f);
     // The bot stands off the road and the map found no way to it: its first step is blind, the road is not.
     look = Run(stored, flat, {0, 1, 2, 3});
     CHECK(look.kind == kBlind && look.first == 0 && look.last == 1);
@@ -90,11 +102,11 @@ int main()
     Counters(kDungeon).sent.Add(false);
     Count(Counters(kDungeon), low, false);
     std::string const line = TakeLine(300);
-    CHECK(line == "walks on saved points (300 s, in brackets with a player close by): sent 8 (1): led by the map to the end 1 (0), "
-        "part of the way, then blind 1 (0), blind from the start 1 (1); left out: road 1 (0), water 1 (0), around a hazard 1 (0), "
+    CHECK(line == "walks on saved points (300 s, in brackets with a player close by): sent 9 (1): led by the map to the end 1 (0), "
+        "part of the way, then blind 1 (0), blind from the start 1 (1); left out: road 1 (0), off a road 1 (0), water 1 (0), around a hazard 1 (0), "
         "one point 1 (0), refused by the core 1 (0); blind and steep climbs 2 (1), highest 2.0 yd | dungeons: "
         "sent 1 (0): led by the map to the end 0 (0), part of the way, then blind 0 (0), blind from the start 1 (0); left out: "
-        "road 0 (0), water 0 (0), around a hazard 0 (0), one point 0 (0), refused by the core 0 (0); "
+        "road 0 (0), off a road 0 (0), water 0 (0), around a hazard 0 (0), one point 0 (0), refused by the core 0 (0); "
         "blind and steep climbs 0 (0), highest 0.0 yd");
     CHECK(TakeLine(300).find("sent 0 (0)") != std::string::npos); // taken
 

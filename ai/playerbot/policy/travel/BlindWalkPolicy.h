@@ -47,9 +47,10 @@ namespace BlindWalk
     enum Kind : std::uint32_t
     {
         kLed = 0,  // the walking map led to the end of the leg
-        kPart,     // it led part of the way (or a road did), saved points are walked blind after that
+        kPart,     // it led part of the way, saved points are walked blind after that
         kBlind,    // saved points from the first step
         kRoad,     // a road of the road planner, and the map up to it
+        kOffRoad,  // that road, and after it the planner's walk to the goal: fresh from the map, not saved
         kWater,    // the bot swims: the map is not asked
         kHazard,   // the way was bent around a hazard: the map is not asked
         kOnePoint, // a single point ahead, a move of its own
@@ -98,16 +99,23 @@ namespace BlindWalk
         std::ptrdiff_t shift = 0;
     };
 
-    // Is the step from point i to i + 1 walked without the map? kept(k): saved point k is a road point.
+    // Is point i of the walk a road point? kept(k): saved point k is one.
+    template <class Kept>
+    inline bool OnRoad(Course const& course, std::size_t i, Kept const& kept)
+    {
+        if (i == 0 && !course.mapPoints) // always the bot's own place, whatever was stored there
+            return course.onRoad;
+        std::ptrdiff_t const k = static_cast<std::ptrdiff_t>(i) - course.shift;
+        return k >= 0 && kept(static_cast<std::size_t>(k));
+    }
+
+    // Is the step from point i to i + 1 walked without the map?
     template <class Kept>
     inline bool BlindStep(Course const& course, std::size_t i, Kept const& kept)
     {
         if (i + 1 < course.mapPoints)
             return false;
-        std::ptrdiff_t const from = static_cast<std::ptrdiff_t>(i) - course.shift;
-        // The first point is always the bot's own place, whatever was stored there.
-        bool const fromKept = i == 0 && !course.mapPoints ? course.onRoad : from >= 0 && kept(static_cast<std::size_t>(from));
-        return !(fromKept && kept(static_cast<std::size_t>(from + 1)));
+        return !(OnRoad(course, i, kept) && kept(static_cast<std::size_t>(static_cast<std::ptrdiff_t>(i) - course.shift + 1)));
     }
 
     struct Look
@@ -124,7 +132,8 @@ namespace BlindWalk
         return b.z > a.z && b.z - a.z > kSteep * std::hypot(b.x - a.x, b.y - a.y);
     }
 
-    // points: anything with x, y, z by index; the first is the bot's place.
+    // points: anything with x, y, z by index; the first is the bot's place. What comes after a road is not looked at: the road
+    // planner's own walk to the goal.
     template <class At, class Kept>
     inline Look LookAt(Course const& course, std::size_t count, At const& at, Kept const& kept)
     {
@@ -139,6 +148,12 @@ namespace BlindWalk
                 road = road || i + 1 >= course.mapPoints;
                 rise = 0.0f;
                 continue;
+            }
+            if (road || OnRoad(course, i, kept))
+            {
+                if (!blind)
+                    look.kind = kOffRoad;
+                break;
             }
             if (!blind)
                 look.first = i;
@@ -163,7 +178,7 @@ namespace BlindWalk
         }
         if (blind)
             look.kind = course.mapPoints || look.first > 0 ? kPart : kBlind;
-        else
+        else if (look.kind != kOffRoad)
             look.kind = road ? kRoad : kLed;
         return look;
     }
@@ -313,7 +328,7 @@ namespace BlindWalk
     inline std::string TakeGroup(Stats& stats)
     {
         static char const* const names[kKinds] = { "led by the map to the end", "part of the way, then blind", "blind from the start",
-            "road", "water", "around a hazard", "one point", "refused by the core" };
+            "road", "off a road", "water", "around a hazard", "one point", "refused by the core" };
         char buf[96];
         auto const take = [&buf](char const* name, Pair& pair)
         {

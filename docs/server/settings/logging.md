@@ -617,11 +617,11 @@ Seconds between two `walks on saved points` lines. Temporary, log only.
 
 Before a bot walks a leg of its trip, the walking map is asked for a way to the leg's end. When there is none, the map leads to a nearer point and the bot walks the saved points after that without it, or it walks the saved points from the first step ("blind").
 
-`TortoiseBots: walks on saved points (<s> s, in brackets with a player close by): sent <n> (<n>): led by the map to the end ..., part of the way, then blind ..., blind from the start ...; left out: road ..., water ..., around a hazard ..., one point ..., refused by the core ...; blind and steep climbs <n> (<n>), highest <yd> yd | dungeons: <the same>`
+`TortoiseBots: walks on saved points (<s> s, in brackets with a player close by): sent <n> (<n>): led by the map to the end ..., part of the way, then blind ..., blind from the start ...; left out: road ..., off a road ..., water ..., around a hazard ..., one point ..., refused by the core ...; blind and steep climbs <n> (<n>), highest <yd> yd | dungeons: <the same>`
 
 - `sent` is counted apart from the rest: all the others together make the same number. It holds every walk of the bots' main walk, also short ones whose points come from a fresh path search and not from saved links; most of those are led to the end. So `blind` against `sent` is not the share of the walks on saved links.
 - `close by`: within `AiPlayerbot.ReactDistance`.
-- `left out`: the road planner's own roads, swimming, ways bent around a hazard, single points, and points the core did not accept (it then walks a way of its own). Where a leg leaves the road again, the points after it are not road points: that walk counts under `part of the way, then blind`.
+- `left out`: the road planner's own roads, swimming, ways bent around a hazard, single points, and points the core did not accept (it then walks a way of its own). `off a road`: a walk that goes along such a road and leaves it for the goal. That last piece is fresh from the walking map too, not from saved points, so it is not looked at for climbs. A walk that is blind before it reaches the road counts under `part of the way, then blind` or `blind from the start`, with that first piece only. One case still gets in there: the bot is already behind the road, sets off anew for the goal, and the map does not lead all the way. Nothing marks that walk as part of a road trip.
 - `climbs`: walks that rise more than 1.2 yards in one piece, steeper than 50 degrees, on points walked blind.
 - The same way counts again each time the bot sets off on it. Long legs that a bot without a player close by skips by teleport are not walks.
 
