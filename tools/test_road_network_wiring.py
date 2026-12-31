@@ -31,7 +31,7 @@ class RoadNetworkWiringTest(unittest.TestCase):
         self.assertNotIn("unit->", ROADS)
         self.assertNotIn("snap->unit", ROADS)
         self.assertIn("snap.level, snap.isAllianceTeam", ROADS)
-        # Never the side by faction: a game master is friendly to all, so Horde walk-test bots passed for Alliance (2026-12-30).
+        # The road planner never takes the side by faction: a game master is friendly to all, so Horde walk-test bots passed for Alliance (2026-12-30).
         self.assertNotRegex(ROADS, r"isAlliance\b")
         self.assertIn("s.isAllianceTeam = bot->GetTeam() == ALLIANCE;", NODE)
         self.assertIn("if (!snap)\n        return Answer::AsBefore;", ROADS.replace("\r\n", "\n"))
