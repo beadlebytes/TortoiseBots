@@ -11,6 +11,7 @@ import pathlib
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
+COMMANDS = (ROOT / "commands/Commander.cpp").read_text()
 LEAVE = (ROOT / "ai/playerbot/strategy/actions/LeaveGroupAction.cpp").read_text()
 AI = (ROOT / "ai/playerbot/PlayerbotAI.cpp").read_text()
 
@@ -25,7 +26,9 @@ class HireNeverLeavesWiringTest(unittest.TestCase):
         fn = body(LEAVE, "bool LeaveFarAwayAction::isUseful()", "\n    }\n}")
         guard = fn.index("ai::FarAwayLeaveAllowed(")
         self.assertIn("HireLifecycle::Instance().IsHired(bot->GetObjectGuid())", fn[guard:guard + 300])
-        self.assertIn("BotCommands::IsInCommandedGroup(bot)", fn[guard:guard + 300])
+        self.assertIn("BotCommands::KeepsRunGroup(bot)", fn[guard:guard + 300])
+        keeps = body(COMMANDS, "\nbool KeepsRunGroup(Player* bot)", "\n}\n")
+        self.assertIn("{\n    if (IsInCommandedGroup(bot))\n        return true;\n", keeps)
         # Before anything can return true.
         self.assertLess(guard, fn.index("return true;"))
 

@@ -1,6 +1,7 @@
 """Exercise production hire methods against core-shaped group/logout doubles."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -22,6 +23,8 @@ def function(source, signature):
 class HireDeferredDismissalTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        if not shutil.which(os.environ.get('CXX', 'g++')):
+            raise unittest.SkipTest('no compiler')
         cls.temp = tempfile.TemporaryDirectory()
         directory = Path(cls.temp.name)
         (directory / 'ObjectGuid.h').write_text('''#pragma once
@@ -49,7 +52,7 @@ struct ObjectGuid {
         if 'Group* HireParty(' in source:
             methods = function(source, 'Group* HireParty(') + '\n' + methods
         harness = (ROOT / 'tools/hire_deferred_dismissal_fixture.inc').read_text()
-        harness = '#define HAS_QUEUE ' + str(int(queued)) + '\n' + harness
+        harness = '#define HAS_QUEUE ' + str(int(queued)) + '\n#define T5_GUARD(x)\n' + harness
         (directory / 'fixture.cpp').write_text(harness.replace('// PRODUCTION_METHODS', methods))
         cls.binary = directory / 'fixture'
         subprocess.run([os.environ.get('CXX', 'g++'), '-std=c++17', '-O0', '-g',
@@ -72,6 +75,8 @@ struct ObjectGuid {
     def test_pending_intents_revalidate_and_drain_once(self):
         self.run_case('queue')
 
+
+class HireUpdateOrderTest(unittest.TestCase):
     def test_world_update_drains_before_deletion(self):
         source = (ROOT / 'runtime/HireLifecycle.cpp').read_text()
         update = function(source, 'void HireLifecycle::Update(')

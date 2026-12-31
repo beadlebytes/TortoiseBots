@@ -20,9 +20,12 @@ def body(text, start, end):
 class RunStartSpeedWiringTest(unittest.TestCase):
     def test_speed_comes_out_before_the_player_led_words(self):
         run = body(COMMANDS, "static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const& verb, std::string const& rawArg,\n    std::string const& intent)\n{", "\n}\n")
-        self.assertIn("TortoiseBots::PlayerLed::TakeStart(speedArgs.rest)", run)
-        self.assertNotIn("TakeStart(rawArg)", run)
-        self.assertLess(run.index("TakeSpeed(rawArg)"), run.index("TakeStart(speedArgs.rest)"))
+        # speed=, then tune=, then the player-led words: each reads what the one before left.
+        self.assertIn("TortoiseBots::TakeTune(speedArgs.rest)", run)
+        self.assertIn("TortoiseBots::PlayerLed::TakeStart(tuneArgs.rest)", run)
+        self.assertEqual(run.count("TakeStart("), 1)
+        self.assertLess(run.index("TakeSpeed(rawArg)"), run.index("TakeTune(speedArgs.rest)"))
+        self.assertLess(run.index("TakeTune(speedArgs.rest)"), run.index("TakeStart(tuneArgs.rest)"))
         self.assertEqual(run.count("TakeSpeed("), 1)
 
     def test_the_ordered_refusal_lives_in_the_policy(self):
@@ -32,7 +35,7 @@ class RunStartSpeedWiringTest(unittest.TestCase):
 
     def test_player_led_start_keeps_its_own_words(self):
         run = body(COMMANDS, "static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const& verb, std::string const& rawArg,\n    std::string const& intent)\n{", "\n}\n")
-        self.assertIn("if (!playerLedStart.playerLed)\n            arg = LowerCopy(speedArgs.rest);", run)
+        self.assertIn("if (!playerLedStart.playerLed)\n            arg = LowerCopy(tuneArgs.rest);", run)
 
 
 if __name__ == "__main__":

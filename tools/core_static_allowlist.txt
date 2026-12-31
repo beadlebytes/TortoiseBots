@@ -14,6 +14,9 @@ src/game/Chat/Chat.h|m_rbacAccountBannedPermissions|load-only: filled by LoadRba
 src/game/Database/DBCStores.cpp|sTalentPosInInspect|load-only: filled while the DBC stores load, read after
 src/game/Database/DBCStores.cpp|sTalentTabSizeInInspect|load-only: filled while the DBC stores load, read after
 src/game/ObjectAccessor.h|playerNameToPlayerPointer|locked: P10, ObjectAccessor::playerNameLock (shared_mutex leaf; finds shared, Add/RemoveObject exclusive); pinned
+src/game/Maps/Map.cpp|g_targetDiedAt|locked: g_targetDiedLock guards every use (a combat counter for the log)
+src/game/Maps/MapManager.cpp|g_mapTickSlots|world-thread: filled before the map threads start and read after they end; in between each map's update writes only its own slot
+src/game/Maps/MoveMap.cpp|said|locked: saidLock, declared beside it (an error is logged once per map and size)
 src/game/Objects/Creature.cpp|s_areaAttackedCooldowns|locked: P11, s_areaAttackedCooldownsLock; pinned
 src/game/Objects/Player.cpp|excludedQuestIds|load-only: initializer list, only read
 src/game/Objects/Player.cpp|levelRewards|load-only: initializer list, only read (no operator[])
