@@ -9,9 +9,10 @@ the water test are tested in tools/test_swim_path_policy.cpp; this pins the
 glue:
 - getPathStepFrom decides by ClassifyPathStepType / KeepPathStep, never by an
   equality test on PATHFIND_NORMAL, and asks the water and sight test
-  (SwimRouteFits) only for a swim answer;
-- SwimRouteFits puts an end deeper than the core's ground back in the water and
-  cuts a dive into pieces; its answer is always SwimPathFits' over the whole line;
+  (SwimRouteFits) before it keeps a swim answer or swims on from a path's end;
+- SwimRouteFits judges an end 2 yd or more under the core's ground at 1.5 yd under
+  it, refuses a dive over 50 yd in the plane and cuts the others into pieces; every
+  leg of what is left goes to SwimPathFits, whose answer it gives;
 - SwimPathFits samples every leg in water or ocean only (no magma, no slime),
   asks the line of sight with dynamic objects, and refuses a bot on a
   transport or on another map;
@@ -35,7 +36,7 @@ class SwimPathWiringTest(unittest.TestCase):
     def setUp(self):
         self.step = body(WORLDPOS, "std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& startPos, std::unique_ptr<PathFinder>& pathfinder",
                          "\n}\n")
-        self.fits = body(WORLDPOS, "bool SwimPathFits(", "\n    }\n}\n")
+        self.fits = body(WORLDPOS, "bool SwimPathFits(", "\n    }\n")
         self.route = body(WORLDPOS, "bool SwimRouteFits(std::vector<WorldPosition> path, const Unit* bot, bool dive)\n    {", "\n    }\n")
 
     def test_step_keeps_by_the_policy(self):
@@ -61,6 +62,32 @@ class SwimPathWiringTest(unittest.TestCase):
         self.assertIn("        if (!dive)\n            return SwimPathFits(path, bot);\n", self.route)
         self.assertTrue(self.route.endswith("\n        return SwimPathFits(pieces, bot);"))
         self.assertEqual(self.route.count("return "), self.route.count("return false;") + 2)
+
+    def test_route_fits_judges_the_whole_line(self):
+        # The end moves only when it lies under the core's ground, and nothing else changes the path.
+        self.assertIn("            if (ground > INVALID_HEIGHT && end.getZ() <= ground - 2.0f)\n"
+                      "                path.back() = WorldPosition(end.GetMapId(), end.getX(), end.getY(), ground - kSwimFloorJudgeYd);\n", self.route)
+        self.assertEqual(re.findall(r"\bpath(?:\.\w+\(\)|\[[^\]]*\])? = |\bpath\.(?!size|back|front)\w+", self.route), ["path.back() = "])
+        # A dive goes down, not far: the plane cap stands in for the 80 yd cap on a leg.
+        self.assertIn("        if (dive && std::sqrt(path.front().sqDistance2d(end)) > kSwimDiveMaxPlaneYd)\n            return false;\n", self.route)
+        for value in ("kSwimFloorJudgeYd = 1.5f;", "kSwimRoutePieceYd = 40.0f;", "kSwimDiveMaxPlaneYd = 50.0f;"):
+            self.assertIn("constexpr float " + value, WORLDPOS)
+        # Every leg of a dive, from its start to its end, in pieces.
+        self.assertIn("""
+        std::vector<WorldPosition> pieces{ path.front() };
+        for (size_t i = 1; i < path.size(); ++i)
+        {
+            WorldPosition const& a = path[i - 1];
+            WorldPosition const& b = path[i];
+            int const n = std::max(1, static_cast<int>(std::ceil(a.distance(b) / kSwimRoutePieceYd)));
+            for (int k = 1; k <= n; ++k)
+            {
+                float const t = static_cast<float>(k) / n;
+                pieces.push_back(WorldPosition(b.GetMapId(), a.getX() + (b.getX() - a.getX()) * t,
+                    a.getY() + (b.getY() - a.getY()) * t, a.getZ() + (b.getZ() - a.getZ()) * t));
+            }
+        }
+        return SwimPathFits(pieces, bot);""", self.route)
 
     def test_fits_samples_water_only_and_asks_sight(self):
         # Blackfathom Deeps r26-19z44e: the request goes to the core as the policy's
@@ -160,10 +187,15 @@ class SwimHandoffWiringTest(unittest.TestCase):
         # ClipPath looks at points only, so a segment goes in with a point every 4 yd, both ends included.
         leg = body(MOVES, "static bool SwimHandoffLegClear(", "\n}\n")
         self.assertIn("static constexpr float kSwimLegClipStepYd = 4.0f;", MOVES)
-        steps = ("std::vector<WorldPosition> points{ leg[i - 1] };",
+        steps = ("for (size_t i = 1; i < leg.size(); ++i)",
+                 "std::vector<WorldPosition> points{ leg[i - 1] };",
                  "int const steps = static_cast<int>(segYd / kSwimLegClipStepYd);",
                  "for (int k = 1; k <= steps; ++k)",
+                 "float const t = k * kSwimLegClipStepYd / segYd;\n            if (t >= 1.0f)\n                break;",
                  "points.push_back(WorldPosition(leg[i].GetMapId(),",
+                 "leg[i - 1].getX() + (leg[i].getX() - leg[i - 1].getX()) * t,",
+                 "leg[i - 1].getY() + (leg[i].getY() - leg[i - 1].getY()) * t,",
+                 "leg[i - 1].getZ() + (leg[i].getZ() - leg[i - 1].getZ()) * t));",
                  "points.push_back(leg[i]);",
                  "clipped.addPath(points);",
                  "clipped.ClipPath(ai, mover, ignoreEnemyTargets, packHold);",
