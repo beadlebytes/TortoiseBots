@@ -33,15 +33,7 @@ namespace ai
         static std::list<Item*> VendorSaleStock(PlayerbotAI* ai, bool includeAH = false);
 
     private:
-        // An item that stays after all: its stacks of one sale together.
-        struct StoppedStock
-        {
-            std::string qualifier;
-            ItemPrototype const* proto;
-            ItemUsage before; // the answer the list went by
-            ItemUsage now;
-            uint32 stacks;
-        };
+        struct StoppedStock; // in the .cpp: this header doesn't know ItemUsage
 
         // Asks anew whether the bot still has no use for an item on that list.
         bool StillVendorStock(Item* item, std::vector<StoppedStock>& stopped);

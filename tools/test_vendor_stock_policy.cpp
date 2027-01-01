@@ -63,7 +63,8 @@ int main()
     CHECK(SellErrandFailReason(0, 0, 0, 0) == std::string("no vendor-usage stock"));
 
     // Others were offered and did not go: not the second look's doing.
-    CHECK(SellErrandFailReason(2, 1, 3, 1) == std::string("no vendor in reach"));
+    CHECK(SellErrandFailReason(2, 1, 3, 1) == std::string("stock was refused at the vendor"));
+    CHECK(SellErrandFailReason(0, 1, 3, 0) == std::string("stock was refused at the vendor"));
 
     std::cout << "vendor stock policy OK\n";
     return 0;

@@ -707,7 +707,7 @@ After a `.reload config` the next line covers both values of the setting.
 
 `TortoiseBots: trainer lists (<s> s): spells kept <n>, made anew <n>, compared <n>, different <n>; trainers kept <n>, made anew <n>, compared <n>, different <n>` is written every five minutes, also when all are 0. Temporary, log only. Each bot keeps the list of spells a trainer can teach it now, and the list of trainers that can, until its level, spells, skills or free professions change. One list per trainer type.
 - `kept`: the list was asked for and nothing had changed. `made anew`: something had changed, or the bot had no list yet.
-- `compared`: in the first hour of a server run, one kept list in 50 is made anew all the same. `different` must be 0: anything else means a list was kept too long. The trainer list is made from the spell list, so a spell list kept too long shows only under `spells`.
+- `compared`: in the first hour of a server run, one kept list in 50 is made anew all the same. `different` must be 0: anything else means a list was kept too long. The trainer list is made from the spell list, so look at `spells` first: a spell list kept too long can show under `trainers` afterwards, never there alone.
 
 ### Trips out of time line
 

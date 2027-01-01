@@ -895,7 +895,7 @@ It times the whole turn of a bot, so the sum over copies compares with `turnLoop
 
 Jumps have four `S` lines: `travel jump jumped` and `travel jump refused` (tries on a trip that ended in a jump or not), `jump arc search` (the search for the landing spot, for every kind of jump; its time is in `inclUs` of the line that asked for it) and `jump landing` (every landing, after a knockback too). The action that starts a run of jumps keeps its line too (`A`, `travel jump`); its tries are in its `inclUs`. `update ai stop and jump` no longer holds landings and tries in its `selfUs`: compare its `inclUs` with logs from before. `engine push actions` has fewer `calls` with `AiPlayerbot.ActionPickCache = 1`: compare its `selfUs` per turn, not per call.
 
-`need purpose <name>` (temporary) is the whole question whether a bot needs a trip of that kind (`need purpose Vendor`, `need purpose Trainer` and so on). It takes nearly all of the `selfUs` of `need travel purpose`: compare that value's `inclUs` with logs from before. To follow a name that costs little, raise `AiPlayerbot.TurnProfileTop` (200), else it is missing in the windows where it was cheap.
+`need purpose <name>` (temporary) is the whole question whether a bot needs a trip of that kind (`need purpose Vendor`, `need purpose Repair` and so on; trainer trips are not asked this way). It takes nearly all of the `selfUs` of `need travel purpose`: compare that value's `inclUs` with logs from before. To follow a name that costs little, raise `AiPlayerbot.TurnProfileTop` (200), else it is missing in the windows where it was cheap.
 
 Summarise a log with `python tools/botprof_summary.py <log> --from-min 10 --to-min 15`. The profile costs about 1% of a turn while on and one branch per call while off.
 

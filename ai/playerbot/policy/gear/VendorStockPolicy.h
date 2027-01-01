@@ -24,10 +24,12 @@ namespace ai
     }
 
     // Why an errand sale sold nothing. stopped: stacks the second look kept. refused: items
-    // offered to the vendor that did not go; then the second look is not the reason.
+    // offered to the vendor that did not go: there was a vendor, and the second look is not the reason.
     constexpr char const* SellErrandFailReason(unsigned stopped, unsigned refused, unsigned sellable, unsigned vendorUsage)
     {
-        if (stopped && !refused)
+        if (refused)
+            return "stock was refused at the vendor";
+        if (stopped)
             return "stock is wanted after a new look";
         if (sellable)
             return "no vendor in reach";

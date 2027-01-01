@@ -18,6 +18,16 @@
 
 using namespace ai;
 
+// An item that stays after all: its stacks of one sale together.
+struct SellAction::StoppedStock
+{
+    std::string qualifier;
+    ItemPrototype const* proto;
+    ItemUsage before; // the answer the list went by
+    ItemUsage now;
+    uint32 stacks;
+};
+
 namespace
 {
     // Only the interaction window matters. Reading the creatures from the map
@@ -70,7 +80,8 @@ bool SellAction::Execute(Event& event)
 
     //An errand sale starts from the list the trip need counted (VendorSaleStock),
     //so "should I walk to a vendor" and "what does the vendor buy" cannot drift
-    //apart; what the bot has come to need since stays (StillVendorStock). The occasional AH-stock top-up on full bags stays as it was.
+    //apart; what the bot has come to need since stays (StillVendorStock). The
+    //occasional AH-stock top-up on full bags stays as it was.
     std::list<Item*> items;
     bool const errandSale = event.GetSource() == "rpg action" && text == "vendor";
     if (errandSale)
