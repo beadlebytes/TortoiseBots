@@ -1,8 +1,8 @@
 // Standalone test for the cheaper lookups in a crowd (ai/playerbot/policy/rpg/CheapLookupsPolicy.h,
-// AiPlayerbot.CheapLookups and AiPlayerbot.RpgTargetsSkipPlayers).
+// and AiPlayerbot.RpgTargetsSkipPlayers).
 // Covers: crafting (no recipe, no forge needed, right forge, wrong forge, npc, full bags; the same answer as going
 // through every recipe for each target; facts asked once per pick; another bot's or an ended pick is never used);
-// rpg targets (old and new agree for every kind of unit and every dice result, and the odds are the same); sampling;
+// rpg targets (the same answer as the plain rule for every kind of unit and every dice result, and the odds are the same);
 // the log line prints every field also when 0.
 //
 // Build and run:
@@ -27,8 +27,6 @@ static int checks = 0;
     } \
 } while (0)
 
-static bool Has(std::string const& line, char const* text) { return line.find(text) != std::string::npos; }
-
 struct Bot
 {
     std::vector<Recipe> recipes;
@@ -42,8 +40,8 @@ struct Bot
         return std::find(craftable.begin(), craftable.end(), spellId) != craftable.end();
     }
 
-    // The old loop of RpgCraftTrigger: every recipe, for this one target.
-    bool Old(uint32_t forge)
+    // The plain rule, as RpgCraftTrigger::CanCraftOutsidePick: every recipe, for this one target.
+    bool Plain(uint32_t forge)
     {
         for (Recipe const& recipe : recipes)
         {
@@ -55,7 +53,7 @@ struct Bot
         return false;
     }
 
-    bool New(CraftPick& pick, uint32_t forge)
+    bool InPick(CraftPick& pick, uint32_t forge)
     {
         return pick.Answer(forge, [this] { ++loads; return recipes; },
             [this](uint32_t spellId) { return Craftable(spellId); });
@@ -73,35 +71,32 @@ static void TestBags()
 static void TestCraftCases()
 {
     uint32_t const NPC = 0, ANVIL = 1, FIRE = 4;
-    Mode() = MODE_ON;
 
     Bot none;
-    { CraftPick pick(&none); CHECK(!none.New(pick, NPC)); CHECK(!none.New(pick, ANVIL)); }
+    { CraftPick pick(&none); CHECK(!none.InPick(pick, NPC)); CHECK(!none.InPick(pick, ANVIL)); }
 
     Bot bandage{{{100, 0}}, {100}};
-    { CraftPick pick(&bandage); CHECK(bandage.New(pick, NPC)); CHECK(bandage.New(pick, ANVIL)); }
+    { CraftPick pick(&bandage); CHECK(bandage.InPick(pick, NPC)); CHECK(bandage.InPick(pick, ANVIL)); }
 
     Bot smith{{{200, ANVIL}}, {200}};
-    { CraftPick pick(&smith); CHECK(smith.New(pick, ANVIL)); CHECK(!smith.New(pick, FIRE)); CHECK(!smith.New(pick, NPC)); }
+    { CraftPick pick(&smith); CHECK(smith.InPick(pick, ANVIL)); CHECK(!smith.InPick(pick, FIRE)); CHECK(!smith.InPick(pick, NPC)); }
 
     Bot noMaterials{{{100, 0}, {200, ANVIL}}, {}};
-    { CraftPick pick(&noMaterials); CHECK(!noMaterials.New(pick, ANVIL)); CHECK(!noMaterials.New(pick, NPC)); }
+    { CraftPick pick(&noMaterials); CHECK(!noMaterials.InPick(pick, ANVIL)); CHECK(!noMaterials.InPick(pick, NPC)); }
 }
 
 static void TestFactsAskedOnce()
 {
-    Mode() = MODE_ON;
     Bot bot{{{1, 0}, {2, 1}, {3, 4}, {4, 9}}, {}};
     CraftPick pick(&bot);
     for (int target = 0; target < 50; ++target)
-        CHECK(!bot.New(pick, target % 2)); // npcs and anvils
+        CHECK(!bot.InPick(pick, target % 2)); // npcs and anvils
     CHECK(bot.loads == 1);
     CHECK(bot.asks == 2); // the recipe without a forge and the anvil one, once each; no fire or forge 9 in sight
 }
 
-static void TestCraftSameAsOld()
+static void TestCraftSameAsPlainRule()
 {
-    Mode() = MODE_ON;
     std::mt19937 rng(1);
     int yes = 0;
     for (int round = 0; round < 2000; ++round)
@@ -117,9 +112,9 @@ static void TestCraftSameAsOld()
         for (int target = 0; target < 10; ++target)
         {
             uint32_t const forge = rng() % 5;
-            bool const old = bot.Old(forge);
-            CHECK(bot.New(pick, forge) == old);
-            yes += old;
+            bool const plain = bot.Plain(forge);
+            CHECK(bot.InPick(pick, forge) == plain);
+            yes += plain;
         }
     }
     CHECK(yes > 2000 && yes < 18000); // both answers were seen
@@ -128,16 +123,11 @@ static void TestCraftSameAsOld()
 static void TestPickScope()
 {
     int botA = 0, botB = 0;
-    Mode() = MODE_OFF;
-    CHECK(!CraftPick::For(&botA));
-    { CraftPick pick(&botA); CHECK(!CraftPick::For(&botA)); } // setting 0: the old way
-    Mode() = MODE_CHECK;
     CHECK(!CraftPick::For(&botA));
     {
         CraftPick pick(&botA);
         CHECK(CraftPick::For(&botA) == &pick);
         CHECK(!CraftPick::For(&botB));
-        CHECK(pick.PickMode() == MODE_CHECK);
         {
             CraftPick inner(&botB);
             CHECK(CraftPick::For(&botB) == &inner);
@@ -164,7 +154,29 @@ struct FakeUnit
     bool IsFriendly() const { ++dear; return friendly; }
 };
 
-static void TestRpgTargetsSameAsOld()
+// The plain rule AcceptRpgTarget must match: friend or foe is asked for every unit, and the dice come last.
+template<class RollFriend, class RollAny>
+static bool PlainRule(FakeUnit const& unit, RollFriend const& rollFriend, RollAny const& rollAny)
+{
+    if (unit.EntryMatches())
+        return true;
+    if (unit.IsHostile() || unit.IsPlayer() || unit.IsSpiritHealer())
+        return false;
+    if (unit.HasRpgFlag())
+        return true;
+    return (rollFriend() && unit.IsFriendly()) || rollAny();
+}
+
+// The answer without chance: bit 0 = yes if both dice lose, bit 1 = if only the first wins, bit 2 = if only the second wins.
+static int Odds(FakeUnit const& unit)
+{
+    auto const lose = [] { return false; };
+    auto const win = [] { return true; };
+    return (AcceptRpgTarget(unit, lose, lose) ? 1 : 0) | (AcceptRpgTarget(unit, win, lose) ? 2 : 0) |
+        (AcceptRpgTarget(unit, lose, win) ? 4 : 0);
+}
+
+static void TestRpgTargetsSameAsPlainRule()
 {
     for (int bits = 0; bits < 64; ++bits)
     {
@@ -174,27 +186,26 @@ static void TestRpgTargetsSameAsOld()
         {
             auto const friendRoll = [dice] { return (dice & 1) != 0; };
             auto const anyRoll = [dice] { return (dice & 2) != 0; };
-            CHECK(AcceptRpgTarget(unit, friendRoll, anyRoll) == AcceptRpgTargetOld(unit, friendRoll, anyRoll));
+            CHECK(AcceptRpgTarget(unit, friendRoll, anyRoll) == PlainRule(unit, friendRoll, anyRoll));
         }
-        CHECK(RpgTargetOdds<false>(unit) == RpgTargetOdds<true>(unit));
     }
 
     auto const lose = [] { return false; };
     auto const win = [] { return true; };
     FakeUnit const vendor{false, false, false, true, false, true};
     CHECK(AcceptRpgTarget(vendor, lose, lose));
-    CHECK(RpgTargetOdds<false>(vendor) == 7);
+    CHECK(Odds(vendor) == 7);
     FakeUnit const pet{false, false, false, false, false, true}; // no flag: only with luck
     CHECK(!AcceptRpgTarget(pet, lose, lose));
     CHECK(pet.dear == 0); // both dice lost: no hostile or friendly check
     CHECK(AcceptRpgTarget(pet, win, lose));
-    CHECK(RpgTargetOdds<false>(pet) == 6);
+    CHECK(Odds(pet) == 6);
     FakeUnit const neutral{false, false, false, false, false, false};
-    CHECK(RpgTargetOdds<false>(neutral) == 4);
+    CHECK(Odds(neutral) == 4);
     FakeUnit const player{false, true, false, false, false, true};
-    CHECK(RpgTargetOdds<false>(player) == 0);
-    FakeUnit const playerEntryZero{true, true, false, false, true, false}; // today's entry 0 match, even hostile
-    CHECK(RpgTargetOdds<false>(playerEntryZero) == 7);
+    CHECK(Odds(player) == 0);
+    FakeUnit const playerEntryZero{true, true, false, false, true, false}; // the entry 0 match, even hostile
+    CHECK(Odds(playerEntryZero) == 7);
 }
 
 static void TestRpgTargetOddsAreTheSame()
@@ -208,52 +219,32 @@ static void TestRpgTargetOddsAreTheSame()
     int const rolls = 200000;
     for (int i = 0; i < 2; ++i)
     {
-        int now = 0, old = 0;
+        int now = 0, plain = 0;
         for (int roll = 0; roll < rolls; ++roll)
         {
             now += AcceptRpgTarget(units[i], rollFriend, rollAny);
-            old += AcceptRpgTargetOld(units[i], rollFriend, rollAny);
+            plain += PlainRule(units[i], rollFriend, rollAny);
         }
         CHECK(now > (expected[i] - 0.005) * rolls && now < (expected[i] + 0.005) * rolls);
-        CHECK(old > (expected[i] - 0.005) * rolls && old < (expected[i] + 0.005) * rolls);
+        CHECK(plain > (expected[i] - 0.005) * rolls && plain < (expected[i] + 0.005) * rolls);
     }
 }
 
-static void TestSampleAndLine()
+static void TestLine()
 {
     TakeLine();
-    Lookup& craft = TheStats().craft;
-    int sampled = 0;
-    for (int i = 0; i < 100; ++i)
-        sampled += craft.TakeSample(MODE_ON) || craft.TakeSample(MODE_OFF);
-    CHECK(sampled == 0);
-    for (int i = 0; i < 100; ++i)
-        sampled += craft.TakeSample(MODE_CHECK);
-    CHECK(sampled == 5);
-
-    CHECK(!craft.Compared(true));
-    for (uint64_t i = 0; i < DIFFER_LINES; ++i)
-        CHECK(craft.Compared(false));
-    CHECK(!craft.Compared(false)); // counted, no more lines this window
-
-    craft.Count(true);
-    craft.Count(false);
+    TheStats().craft.Count(true);
+    TheStats().craft.Count(false);
     TheStats().friendly.Count(true);
     TheStats().entryZero += 3;
     TheStats().playersLetIn += 40;
-    Mode() = MODE_CHECK;
     SkipPlayers() = 1;
-    std::string const line = TakeLine();
-    CHECK(Has(line, "BOTPERF cheapLookups: mode=2 skipPlayers=1 craftChecks=2 craftYes=1 craftSampled=7 craftDiffer=6 "));
-    CHECK(Has(line, " friendlyChecks=1 friendlyYes=1 friendlySampled=0 friendlyDiffer=0 "));
-    CHECK(Has(line, " entryZero=3 playersLetIn=40"));
+    CHECK(TakeLine() == "BOTPERF cheapLookups: skipPlayers=1 craftChecks=2 craftYes=1 friendlyChecks=1 friendlyYes=1"
+        " rpgTargetsChecks=0 rpgTargetsYes=0 entryZero=3 playersLetIn=40");
 
-    Mode() = MODE_OFF;
     SkipPlayers() = 0;
-    CHECK(TakeLine() == "BOTPERF cheapLookups: mode=0 skipPlayers=0"
-        " craftChecks=0 craftYes=0 craftSampled=0 craftDiffer=0"
-        " friendlyChecks=0 friendlyYes=0 friendlySampled=0 friendlyDiffer=0"
-        " rpgTargetsChecks=0 rpgTargetsYes=0 rpgTargetsSampled=0 rpgTargetsDiffer=0 entryZero=0 playersLetIn=0");
+    CHECK(TakeLine() == "BOTPERF cheapLookups: skipPlayers=0 craftChecks=0 craftYes=0 friendlyChecks=0 friendlyYes=0"
+        " rpgTargetsChecks=0 rpgTargetsYes=0 entryZero=0 playersLetIn=0");
 }
 
 int main()
@@ -261,11 +252,11 @@ int main()
     TestBags();
     TestCraftCases();
     TestFactsAskedOnce();
-    TestCraftSameAsOld();
+    TestCraftSameAsPlainRule();
     TestPickScope();
-    TestRpgTargetsSameAsOld();
+    TestRpgTargetsSameAsPlainRule();
     TestRpgTargetOddsAreTheSame();
-    TestSampleAndLine();
+    TestLine();
     std::printf("test_cheap_lookups: %d checks passed\n", checks);
     return 0;
 }

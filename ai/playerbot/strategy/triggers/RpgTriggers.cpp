@@ -609,12 +609,12 @@ bool RpgCraftTrigger::IsActive()
     cheaplookups::CraftPick* const pick = cheaplookups::CraftPick::For(ai);
     if (!pick)
     {
-        bool const active = CanCraftAt(guidP);
+        bool const active = CanCraftOutsidePick(guidP);
         counts.Count(active);
         return active;
     }
 
-    // Inside an rpg target pick with AiPlayerbot.CheapLookups on: what the bot can craft is asked once for all targets.
+    // Inside an rpg target pick: what the bot can craft is asked once for all targets.
     uint32 forge = 0;
     if (guidP.IsGameObject() && guidP.GetGameObjectInfo()->type == GAMEOBJECT_TYPE_SPELL_FOCUS)
         forge = guidP.GetGameObjectInfo()->spellFocus.focusId;
@@ -633,18 +633,10 @@ bool RpgCraftTrigger::IsActive()
             return AI_VALUE2(bool, "can craft spell", spellId) && AI_VALUE2(bool, "should craft spell", spellId);
         });
     counts.Count(active);
-
-    if (counts.TakeSample(pick->PickMode()))
-    {
-        bool const old = CanCraftAt(guidP);
-        if (counts.Compared(old == active))
-            sLog.outBasic("BOTPERF cheapLookups differ: craft bot=%s target=%u forge=%u new=%u old=%u",
-                bot->GetName(), guidP.GetEntry(), forge, active ? 1 : 0, old ? 1 : 0);
-    }
     return active;
 }
 
-bool RpgCraftTrigger::CanCraftAt(GuidPosition const& guidP)
+bool RpgCraftTrigger::CanCraftOutsidePick(GuidPosition const& guidP)
 {
     std::vector<uint32> spellIds = AI_VALUE(std::vector<uint32>, "craft spells");
 

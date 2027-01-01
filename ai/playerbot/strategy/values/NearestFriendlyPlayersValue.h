@@ -18,8 +18,5 @@ namespace ai
     protected:
         void FindUnits(std::list<Unit*> &targets) override;
         virtual bool AcceptUnit(Unit* unit) override;
-
-    private:
-        void FindUnitsOld(std::list<Unit*>& targets);
 	};
 }

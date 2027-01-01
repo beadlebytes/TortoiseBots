@@ -45,7 +45,6 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.ActionPickCache`](#aiplayerbotactionpickcache) | `0` | A bot's list of possible actions is filled with less work; the list is the same. |
 | [`AiPlayerbot.ActionPickSkipTriggers`](#aiplayerbotactionpickcache) | `0` | Chat and packet triggers are only checked after their event came in. |
 | [`AiPlayerbot.ActionPickCompare`](#aiplayerbotactionpickcache) | `0` | Test only: `1` compares both with the old way, `2` times them. |
-| [`AiPlayerbot.CheapLookups`](#aiplayerbotcheaplookups) | `0` | Three lookups that grow with the crowd give the same answers with less work. |
 | [`AiPlayerbot.RpgTargetsSkipPlayers`](#aiplayerbotrpgtargetsskipplayers) | `0` | A travel target without an entry no longer makes every nearby player an rpg target. |
 | [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
 | [`AiPlayerbot.AsyncMovePlan`](#aiplayerbotasyncmoveplan) | `0` | A travel move's long plan runs on the think pool; the bot waits in place for it. |
@@ -510,31 +509,6 @@ With `ActionPickCompare = 2`, a line `BOTPERF actionPickTime` per window:
 
 </details>
 
-### `AiPlayerbot.CheapLookups`
-Gives the same answers with less work for three lookups that get slower the more units are nearby. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
-**Default:** `0` (off) · **Values:** `0` off, `1` on, `2` on, and 1 call in 20 is compared with the old way · **Restart:** not needed (`.reload config`)
-
-<details>
-<summary>How it works in detail</summary>
-
-- **"Can I craft here"** (the `rpg craft` trigger, asked for each of up to 50 rpg targets in a pick): with `0` it goes through all recipes for every target. The target only decides which forge, anvil or fire is at hand, so with `1` the pick finds out once whether the bot has a recipe to craft without one, and once per kind of forge it meets. Outside a pick the trigger works as before.
-- **`nearest friendly players`:** with `0` it checks every unit in range for friend or foe and then drops the creatures. With `1` it searches players only.
-- **`possible rpg targets`:** with `0` it checks every unit for friend or foe first. With `1` it skips players in the search, reads the travel target once per search, tests all npc flags at once, and rolls the dice for a unit without such a flag first: about 73 in 100 lose both and need no further check. The chances are the same.
-
-With `BotPerfHost = 1`, a `BOTPERF cheapLookups` line comes about every 30 s, also with `0`:
-
-- `mode`, `skipPlayers`: This setting and `AiPlayerbot.RpgTargetsSkipPlayers`.
-- `craftChecks`, `friendlyChecks`, `rpgTargetsChecks`: Answers given in the window. Craft counts a target only after the bag-space check.
-- `craftYes`, `friendlyYes`, `rpgTargetsYes`: How many of those were "can craft here", or a list that was not empty.
-- `craftSampled`, `friendlySampled`, `rpgTargetsSampled`: Answers compared with the old way. `0` unless the setting is `2`.
-- `craftDiffer`, `friendlyDiffer`, `rpgTargetsDiffer`: How many of those were not the same. The first 5 of each per window also get a `BOTPERF cheapLookups differ` line. `possible rpg targets` is compared before the dice (always, with luck, never). A rare craft difference can be chance: whether a recipe should be crafted is asked again every 10 s and can include a dice roll.
-- `entryZero`: `possible rpg targets` searches by a bot whose travel target has entry 0.
-- `playersLetIn`: Players that became rpg targets that way. `0` with `RpgTargetsSkipPlayers = 1` by design.
-
-With `AiPlayerbot.TurnProfile = 1` the three lookups (`rpg eval rpg craft`, `nearest friendly players`, `possible rpg targets`) are always listed, also when they are not among the costliest names.
-
-</details>
-
 ### `AiPlayerbot.RpgTargetsSkipPlayers`
 Stops a travel target without an entry from making every nearby player an rpg target. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
 **Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config`)
@@ -542,7 +516,15 @@ Stops a travel target without an entry from making every nearby player an rpg ta
 <details>
 <summary>How it works in detail</summary>
 
-A unit with the same entry as the bot's travel target is always an rpg target. Some travel targets have no entry (`0`), and a player's entry is `0` too, so every player in range matches, hostile ones included. With `1` entry `0` matches nothing. This changes what bots pick, so it has its own switch and works with any value of `AiPlayerbot.CheapLookups`. `entryZero` and `playersLetIn` on the `BOTPERF cheapLookups` line show how often it happens.
+A unit with the same entry as the bot's travel target is always an rpg target. Some travel targets have no entry (`0`), and a player's entry is `0` too, so every player in range matches, hostile ones included. With `1` entry `0` matches nothing. This changes what bots pick, so it has its own switch.
+
+With `BotPerfHost = 1`, a `BOTPERF cheapLookups` line comes about every 30 s, also with `0`. It counts the three lookups that get slower the more units are nearby:
+
+- `skipPlayers`: This setting.
+- `craftChecks`, `friendlyChecks`, `rpgTargetsChecks`: Answers given in the window to "can I craft here" (the `rpg craft` trigger, counted only after the bag-space check), `nearest friendly players` and `possible rpg targets`.
+- `craftYes`, `friendlyYes`, `rpgTargetsYes`: How many of those were "can craft here", or a list that was not empty.
+- `entryZero`: `possible rpg targets` searches by a bot whose travel target has entry 0.
+- `playersLetIn`: Players that became rpg targets that way. `0` with this setting on, by design.
 
 </details>
 
@@ -900,7 +882,7 @@ The sample above predates `routeReuse`, `routeRebuild`, `keepoutScans`, `keepout
 
 It times the whole turn of a bot, so the sum over copies compares with `turnLoopUs` times `turns` on the `BOTPERF` line. Bots owned by a player (alts, hired bots) are not pool turns and are not counted.
 
-**Turn profile (`BOTPROF`):** set `AiPlayerbot.TurnProfile = 1` to log, with each `BOTPERF` line, what the bot turns of that window spent their time on. One `BOTPROF window` line gives the total timed microseconds (all AI turns, player-owned bots included) and the pool turns of the window, then one `BOTPROF kind=... name=...` line per name, costliest first (`AiPlayerbot.TurnProfileTop` lines, default 40, plus the three lookups of `AiPlayerbot.CheapLookups`; read at startup and on `.reload config`, a list of 1,000 makes one update per window about 0.2 s long):
+**Turn profile (`BOTPROF`):** set `AiPlayerbot.TurnProfile = 1` to log, with each `BOTPERF` line, what the bot turns of that window spent their time on. One `BOTPROF window` line gives the total timed microseconds (all AI turns, player-owned bots included) and the pool turns of the window, then one `BOTPROF kind=... name=...` line per name, costliest first (`AiPlayerbot.TurnProfileTop` lines, default 40, plus `rpg eval rpg craft`, `nearest friendly players` and `possible rpg targets`, which are always listed; read at startup and on `.reload config`, a list of 1,000 makes one update per window about 0.2 s long):
 
 - `kind`: `V` value (a `Calculate()`), `T` trigger (a `Check()`), `A` action (an `Execute()`), `S` section. The `turn` section is the whole AI update of one bot; its self time is what a turn spends outside any value, trigger or action.
 - `calls`: How often it ran in the window.

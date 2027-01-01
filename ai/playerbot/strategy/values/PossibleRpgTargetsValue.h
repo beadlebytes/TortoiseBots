@@ -18,17 +18,12 @@ namespace ai
         void FindUnits(std::list<Unit*> &targets) override;
         bool AcceptUnit(Unit* unit) override;
 
-    public:
-        static std::vector<uint32> allowedNpcFlags;
-
     private:
-        void FindUnitsOld(std::list<Unit*>& targets);
-        void CompareWithOld(std::list<Unit*> const& targets);
+        // For a travel target of entry 0 with RpgTargetsSkipPlayers 0: then players can be targets too.
+        void FindPlayersToo(std::list<Unit*>& targets);
 
         // Read once per search by FindUnits, used by AcceptUnit.
-        uint32 mode = 0;          // AiPlayerbot.CheapLookups
-        bool skipPlayers = false; // AiPlayerbot.RpgTargetsSkipPlayers
-        bool matchEntry = false;  // units with targetEntry, the travel target's entry, are always targets
+        bool matchEntry = false; // units with targetEntry, the travel target's entry, are always targets
         uint32 targetEntry = 0;
 	};
 }

@@ -10890,7 +10890,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 static_cast<unsigned long long>(T4::PhaseLockWaitUs().exchange(0, std::memory_order_relaxed)));
         // BOTPROF: what the turns of this window spent their time on, costliest
         // self time first (AiPlayerbot.TurnProfile). The counters start again.
-        // The three lookups of AiPlayerbot.CheapLookups are always listed, so runs can be compared.
+        // The three lookups that grow with the crowd are always listed, so runs can be compared.
         if (sPlayerbotAIConfig.turnProfile)
         {
             uint64_t profTotalUs = 0;
