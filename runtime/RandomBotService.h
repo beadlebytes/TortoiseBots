@@ -182,6 +182,7 @@ private:
     uint32_t m_serviceClockMs = 0;     // the pool service's own clock
     std::vector<uint32_t> m_servedMs;  // per candidate: that clock when ServeBots came past it last
     BotSlices::Turn m_sliceTurn;       // AiPlayerbot.RandomBotSlices
+    std::set<uint32_t> m_unfinishedOrderBots; // bots with an open guild order, read at the first slice of a round
     // Service pass counter; spreads ProcessBot so each bot gets it about once
     // every kProcessBotIntervalMs, whatever the service cadence.
     uint32_t m_servicePass = 0;

@@ -46,7 +46,8 @@ enum Item : uint8_t
     Lfg,              // BotLfgAdapter::OnUpdate
     LftFill,          // LftFillAdapter::OnUpdate
     RandomPrices,     // inside RandomBot: the auction price copy, every AuctionPriceRefreshInterval
-    RandomUpkeep,     // inside RandomBot, once per round: what is done for the pool as a whole (new bots, logins)
+    RandomCreate,     // inside RandomBot, once per round: new characters and the lineages
+    RandomUpkeep,     // inside RandomBot, once per round: who is there, the ladder line, logins
     Count
 };
 
@@ -56,7 +57,7 @@ inline char const* ItemName(Item item)
         "passingBuffs", "townDuels", "openGroups", "eventHelp", "botsLoop", "syncNative", "pass", "sweeps", "remoteCommanders", "observedRaids",
         "playerConvenience", "randomBot", "walkTest", "botOrder", "hireProvision", "hireLifecycle", "guildOrders",
         "ahMarket", "ahBot", "bgQueue", "observability", "traces", "gear", "lfg", "lftFill",
-        "randomPrices", "randomUpkeep" };
+        "randomPrices", "randomCreate", "randomUpkeep" };
     return item < Count ? names[item] : "?";
 }
 

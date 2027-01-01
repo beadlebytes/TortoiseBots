@@ -11064,8 +11064,6 @@ void BotManager::OnWorldUpdate(uint32_t diff)
         }
         ++looks.looks;
         ::Player* p = sObjectAccessor.FindPlayer(rec.characterGuid);
-        if (settled && (!p || !p->GetSession() || p->GetSession()->HasNetworkTransport() || !entry.aiAdapter->IsUsable()))
-            ++looks.hidden;
         HeadlessSessionState state = BotSessionAdapter::GetHeadlessSessionState(rec.characterGuid);
 
         if (rec.lifecycle == BotLifecycle::Removing)
@@ -11103,6 +11101,7 @@ void BotManager::OnWorldUpdate(uint32_t diff)
             ::WorldSession* playerSess = p->GetSession();
             if (playerSess && playerSess->HasNetworkTransport())
             {
+                looks.hidden += settled ? 1 : 0;
                 TB_LOG_DETAIL("TortoiseBots: Bot %s reclaimed by network session acct %u — releasing",
                     rec.characterGuid.GetString().c_str(), playerSess->GetAccountId());
                 uint32_t guidLow = rec.characterGuid.GetCounter();
@@ -11138,6 +11137,7 @@ void BotManager::OnWorldUpdate(uint32_t diff)
                 if (rec.lifecycle != BotLifecycle::InWorld ||
                     !entry.aiAdapter || !entry.aiAdapter->IsUsable())
                 {
+                    looks.hidden += settled ? 1 : 0;
                     sLog.outError("TortoiseBots: Bot %s lost usable PlayerbotAI; stopping the Headless session",
                         rec.characterGuid.GetString().c_str());
                     rec.enteredWorld = false;
@@ -11157,6 +11157,7 @@ void BotManager::OnWorldUpdate(uint32_t diff)
         }
 
         // No Player object; check core state.
+        looks.hidden += settled ? 1 : 0;
         if (rec.lifecycle == BotLifecycle::PendingAdd)
         {
             if (state == HeadlessSessionState::NotFound)

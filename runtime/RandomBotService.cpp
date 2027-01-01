@@ -1277,25 +1277,23 @@ bool RandomBotService::NotePresence(size_t i)
         m_xpProgress.erase(candidate.characterGuid.GetCounter());
         return false;
     }
-    // In slices the look over all bots can come right after a removal and find the record still leaving. That bot was let
-    // go on purpose or is on its way out already: marking it here again would read as a quick logout once it is gone.
-    if (!m_wasBot[i] && BotSlices::RandomBots().load(std::memory_order_relaxed))
-    {
-        BotRecord const* const record = BotManager::Instance().FindBot(candidate.characterGuid);
-        if (record && record->lifecycle == BotLifecycle::Removing)
-            return true;
-    }
     m_wasBot[i] = 1;
     return true;
 }
 
 void RandomBotService::RemoveExpiredBots(BotSlices::Slice slice)
 {
-    std::set<uint32_t> unfinishedOrderBots;
-    if (GuildOrders::IsAvailable())
-        for (GuildOrders::OrderRecord const& order : GuildOrders::All())
-            if (!GuildOrders::IsFinished(order.state))
-                unfinishedOrderBots.insert(order.botGuidLow);
+    if (!slice.index)
+    {
+        m_unfinishedOrderBots.clear();
+        if (GuildOrders::IsAvailable())
+            for (GuildOrders::OrderRecord const& order : GuildOrders::All())
+                if (!GuildOrders::IsFinished(order.state))
+                    m_unfinishedOrderBots.insert(order.botGuidLow);
+    }
+    // The age a bot keeps when it is let go on purpose. In slices the look before the logins can find its record still
+    // leaving and mark it as present again; with 0 it would read as a quick logout once it is gone.
+    uint32_t const letGoAgeMs = BotSlices::RandomBots().load(std::memory_order_relaxed) ? 60000 : 0;
 
     for (size_t i = 0; i < m_candidates.size(); ++i)
     {
@@ -1347,7 +1345,7 @@ void RandomBotService::RemoveExpiredBots(BotSlices::Slice slice)
             continue;
         // An unfinished guild order keeps its bot online: order legs pay no
         // XP, so the timed logout below would park the order mid-farm.
-        bool const onOrder = unfinishedOrderBots.count(candidate.characterGuid.GetCounter()) != 0;
+        bool const onOrder = m_unfinishedOrderBots.count(candidate.characterGuid.GetCounter()) != 0;
         if (onOrder)
             m_ageMs[i] = 0;
         else
@@ -1388,7 +1386,7 @@ void RandomBotService::RemoveExpiredBots(BotSlices::Slice slice)
                     BotManager::Instance().RemoveBot(candidate.characterGuid, true);
                     BotActivityLeaseManager::Instance().Release(candidate.characterGuid.GetCounter(), BotActivity::Grinding);
                     m_wasBot[i] = 0;
-                    m_ageMs[i] = 0;
+                    m_ageMs[i] = letGoAgeMs;
                     continue;
                 }
             }
@@ -1436,7 +1434,7 @@ void RandomBotService::RemoveExpiredBots(BotSlices::Slice slice)
         // parked 105 of 500 bots outside the world (level ladder pass: online 395/500,
         // offline eligible 2). Clear both, so only a genuine quick logout is held back.
         m_wasBot[i] = 0;
-        m_ageMs[i] = 0;
+        m_ageMs[i] = letGoAgeMs;
     }
 }
 
@@ -2083,7 +2081,7 @@ void RandomBotService::Update(uint32_t diff)
     {
         m_serviceElapsedMs = 0;
 
-        HostPerf::Scope upkeepTimer(HostPerf::RandomUpkeep);
+        HostPerf::Scope createTimer(HostPerf::RandomCreate);
         // Bounded auto-create: up to 5 creations per cadence if progressing toward target
         if (sPlayerbotAIConfig.randomBotAutoCreate)
         {
@@ -2170,7 +2168,9 @@ void RandomBotService::ServeBots(BotSlices::Slice slice, uint32_t cadence)
         // Expired-value cleanup stays on the world thread. Each bot gets it
         // about once a minute, spread over the passes: every pass for the
         // whole pool cost ~10% of the world thread at 2000 bots.
-        if ((i + m_servicePass) % processEvery == 0)
+        // In slices by guid, so that every slice gets its even share of them.
+        size_t const place = slice.of ? candidate.characterGuid.GetCounter() / slice.of : i;
+        if ((place + m_servicePass) % processEvery == 0)
             sRandomBotFacade.ProcessBot(player);
 
         m_strategyAgeMs[i] += elapsed;

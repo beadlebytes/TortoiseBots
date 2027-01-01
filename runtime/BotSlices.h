@@ -12,7 +12,7 @@
 namespace TortoiseBots {
 namespace BotSlices {
 
-constexpr uint32_t kMax = 64;
+inline constexpr uint32_t kMax = 64;
 
 // A loop that looks at each bot in every update, to see that it is still there: 8 = one in eight gets the whole look.
 inline std::atomic<uint32_t>& Settled()

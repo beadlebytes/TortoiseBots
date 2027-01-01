@@ -42,6 +42,14 @@ class BotSlicesWiringTest(unittest.TestCase):
         self.in_order(update, ["ResolvePinnedBots();", "serve(m_sliceTurn.Next(slices));", "NotePresence(i);", "MaintainOnlinePool();"])
         self.assertEqual(update.count("MaintainOnlinePool();"), 1)
 
+    def test_a_bot_let_go_on_purpose_is_no_quick_logout(self):
+        expired = body(SERVICE, "void RandomBotService::RemoveExpiredBots(")
+        removals = expired.split("BotManager::Instance().RemoveBot(")[1:]
+        self.assertEqual(len(removals), 2)
+        for after in removals:
+            self.assertIn("m_ageMs[i] = letGoAgeMs;", after)
+        self.assertIn("m_wasBot[i] && m_ageMs[i] < 60000", body(SERVICE, "bool RandomBotService::NotePresence("))
+
     def test_each_visit_counts_the_bots_own_time(self):
         serve = body(SERVICE, "void RandomBotService::ServeBots(")
         self.in_order(serve, ["slice.Has(", "elapsed = GapMs(i);", "m_servedMs[i] = m_serviceClockMs;", "FindBot("])
