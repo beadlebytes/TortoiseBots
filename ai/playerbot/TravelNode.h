@@ -66,7 +66,7 @@ namespace ai
     //repeat the dynamic_cast, the AI lookup and the named-value lookups on
     //every edge. The bot cannot change while the search runs on the world
     //thread, so the captured values equal what a per-edge lookup returned.
-    // AiPlayerbot.TravelPlanSnapshot (stage 2 step 1, think vs act). Everything a long move plan
+    // Think vs act, stage 2 step 1. Everything a long move plan
     // (TravelNodeMap::getFullPath and the route searches under it) reads about the bot, taken
     // once on the bot's map thread at the start of the plan. While a plan holds one (Scope), the
     // cost context, the node searches and getRoute read it instead of the live Player, so the plan
@@ -76,10 +76,8 @@ namespace ai
     struct TravelPlanSnapshot
     {
         // Whether this unit's plan may read a snapshot: a player bot, grounded, not on a
-        // transport, on map 0 or 1. (The switch itself is read in getFullPath.)
+        // transport, on map 0 or 1. Any other plan reads the live bot.
         static bool Wanted(Unit* unit);
-        // AiPlayerbot.TravelPlanSnapshot as this start reads it.
-        static int Mode();
         // The reads, in the order and with the conditions the old code had. Must run on the thread
         // that owns the bot: today the caller of getFullPath, which is the bot's map update thread
         // (MovementActions, FishAction) or the world thread (WalkTest, TravelRoute and DebugPosition
@@ -87,8 +85,6 @@ namespace ai
         static TravelPlanSnapshot Take(Player* bot);
         // The snapshot of the plan running on this thread, if it is for this unit.
         static TravelPlanSnapshot const* For(Unit const* unit);
-        // The names of the fields that differ between two snapshots (mode 2 differ lines).
-        static std::string Differ(TravelPlanSnapshot const& a, TravelPlanSnapshot const& b);
 
         // Makes snap the plan's snapshot on this thread until the scope ends.
         class Scope
@@ -103,7 +99,7 @@ namespace ai
         };
 
         Unit const* unit = nullptr;      // identity only, never dereferenced through the snapshot
-        std::string name;                // the bot's name for log lines (a pool plan), not compared by Differ
+        std::string name;                // the bot's name for log lines (a pool plan)
 
         // TravelCostContext
         uint32 mapId = 0;
@@ -147,7 +143,7 @@ namespace ai
         WorldPosition position;          // WorldPosition(bot): the swimmer's own spot
 
         // The road planner (AiPlayerbot.TravelRoads): alive, out of combat, not fleeing, no real player to follow, and
-        // alone or the leader of its group; null then, else why the trip is not its own (a literal). Not compared by Differ.
+        // alone or the leader of its group; null then, else why the trip is not its own (a literal).
         char const* notOwnTrip = "no snapshot";
     };
 

@@ -68,8 +68,8 @@ static_assert(ai::KeepPart::kNormal == PATHFIND_NORMAL && ai::KeepPart::kIncompl
 namespace
 {
     // Move plan step 2 (grid-free navmesh calls): what getPathStepFrom, getPathFromPath and the swim checks
-    // read about the mover. With the plan's TravelPlanSnapshot in scope for `bot` (getFullPath,
-    // AiPlayerbot.TravelPlanSnapshot 1 or 2) they read the snapshot, taken on the bot's own thread, and the
+    // read about the mover. With the plan's TravelPlanSnapshot in scope for `bot` (getFullPath or a
+    // pool plan) they read the snapshot, taken on the bot's own thread, and the
     // PathFinder is made from its PathSource; otherwise the live Unit, the same calls as before. A snapshot is
     // only taken for a grounded bot off transports (TravelPlanSnapshot::Wanted), so it has no transport.
     // `bot` is non-null in every caller.
