@@ -8494,7 +8494,7 @@ void BotManager::UpdateBots(uint32_t diff)
             ++s_runAwake.kept;
             s_runAwake.lastName = poolBot->GetName();
         }
-        // LOD: the bot's distance band for its cadence floor (Cadence.h); the floors are 0 unless CadenceMid/FarMs are set.
+        // LOD: the bot's distance band (Cadence.h).
         uint8_t const lodBand = CadenceBandOf(poolBot, mnearSq);
         // LOD ring wake (planner 2026-12-19): SetCadenceBand's near wake resets only the AI's own delay; a turn the
         // scheduler holds for later under a floor would still wait it out in view. On the far/mid -> near edge, with any
@@ -8509,7 +8509,7 @@ void BotManager::UpdateBots(uint32_t diff)
             {
                 TortoiseBots::RunTuning const tuning = TortoiseBots::RunTuningFor(poolBot->GetObjectGuid().GetRawValue());
                 TortoiseBots::Cadence::Tiers const tiers{tuning.cadCombatMs, tuning.cadRunMs, tuning.cadTravelMs,
-                    tuning.cadIdleMs, tuning.cadJitterPct, tuning.cadMidMs, tuning.cadFarMs};
+                    tuning.cadIdleMs, tuning.cadJitterPct};
                 if (tiers.On())
                 {
                     TortoiseBots::Cadence::StampWake(entry.wakeSeenMs, turnNowMs);

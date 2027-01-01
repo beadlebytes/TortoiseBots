@@ -108,8 +108,8 @@ inline std::uint32_t RunTuningConfUInt(char const* key, std::uint32_t def)
     return v > 0 ? static_cast<std::uint32_t>(v) : 0u;
 }
 
-// R-cad C-1 and LOD: AiPlayerbot.CadenceCombatMs, CadenceRunMs, CadenceTravelMs, CadenceIdleMs, CadenceJitterPct,
-// CadenceMidMs, CadenceFarMs (default 0 = today's cadence). Read at load and again on `.reload config` (BotHostAdapter,
+// R-cad C-1: AiPlayerbot.CadenceCombatMs, CadenceRunMs, CadenceTravelMs, CadenceIdleMs, CadenceJitterPct
+// (default 0 = today's cadence). Read at load and again on `.reload config` (BotHostAdapter,
 // world thread); bot turns only read the atomics in Cadence.h. Logged at load and when a value changed.
 inline void ReloadCadenceConf()
 {
@@ -119,14 +119,11 @@ inline void ReloadCadenceConf()
     t.travelMs = RunTuningConfUInt("CadenceTravelMs", 0);
     t.idleMs = RunTuningConfUInt("CadenceIdleMs", 0);
     t.jitterPct = RunTuningConfUInt("CadenceJitterPct", 0);
-    t.midMs = RunTuningConfUInt("CadenceMidMs", 0);
-    t.farMs = RunTuningConfUInt("CadenceFarMs", 0);
     static std::atomic<bool> first{true};  // T4: locked (atomics only)
     bool const changed = TortoiseBots::Cadence::SetLive(t);
     if (first.exchange(false) || changed)
-        sLog.outString("TortoiseBots: run switch AiPlayerbot.Cadence*: combat %u run %u travel %u idle %u ms, jitter %u%%, "
-            "LOD mid %u far %u ms (R-cad C-1; 0 = today's cadence)", t.combatMs, t.runMs, t.travelMs, t.idleMs,
-            t.jitterPct, t.midMs, t.farMs);
+        sLog.outString("TortoiseBots: run switch AiPlayerbot.Cadence*: combat %u run %u travel %u idle %u ms, jitter %u%% "
+            "(R-cad C-1; 0 = today's cadence)", t.combatMs, t.runMs, t.travelMs, t.idleMs, t.jitterPct);
 }
 
 // The live tiers. Pool bots read these; a run's genome (cad* fields) overrides them for its members.
@@ -167,8 +164,6 @@ inline RunTuning RunTuningFromConfig()
     t.cadTravelMs = cad.travelMs;
     t.cadIdleMs = cad.idleMs;
     t.cadJitterPct = cad.jitterPct;
-    t.cadMidMs = cad.midMs;
-    t.cadFarMs = cad.farMs;
     return t;
 }
 

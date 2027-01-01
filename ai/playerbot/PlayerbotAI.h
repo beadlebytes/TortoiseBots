@@ -1329,7 +1329,6 @@ protected:
     // R-cad (runtime/Cadence.h): the bot's tier table (from its RunTuning, read every 5 s) and the new wake-ups' last
     // readings (health, attackers, target).
     uint32 m_cadCombatMs = 0, m_cadRunMs = 0, m_cadTravelMs = 0, m_cadIdleMs = 0, m_cadJitterPct = 0;
-    uint32 m_cadMidMs = 0, m_cadFarMs = 0; // LOD
     // C3-0 (runtime/CombatQueuePerf.h, BOTPERF host on): when the bot could act again after its last GCD or cast
     // (0 = none, or out of combat), and whether this turn ran the engine.
     uint32 m_c3ReadyAtMs = 0;
@@ -1356,7 +1355,7 @@ protected:
     ObjectGuid m_cadTarget;
     bool CadenceOn() const
     {
-        return m_cadCombatMs || m_cadRunMs || m_cadTravelMs || m_cadIdleMs || m_cadMidMs || m_cadFarMs;
+        return m_cadCombatMs || m_cadRunMs || m_cadTravelMs || m_cadIdleMs;
     }
 public:
     void SetCadenceBand(uint8 band);
