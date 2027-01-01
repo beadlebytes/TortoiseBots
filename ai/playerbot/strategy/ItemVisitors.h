@@ -4,6 +4,7 @@
 #include "values/ItemUsageValue.h"
 #include "../../runtime/GuildOrderStore.h"
 #include "../../runtime/GuildOrderDisenchantPolicy.h"
+#include "playerbot/policy/gear/VendorStockPolicy.h"
 
 char * strstri (const char* str1, const char* str2);
 
@@ -635,16 +636,7 @@ namespace ai
         virtual bool Accept(Item* item) override
         {
             ItemUsage usage = AI_VALUE2_LAZY(ItemUsage, "item usage", ItemQualifier(item).GetQualifier());
-            if (usage == ItemUsage::ITEM_USAGE_VENDOR)
-                return true;
-
-            if (includeAH && (usage == ItemUsage::ITEM_USAGE_AH || usage == ItemUsage::ITEM_USAGE_BROKEN_AH))
-                return true;
-
-            if (usage == ItemUsage::ITEM_USAGE_NONE && item->GetProto()->SellPrice)
-                return true;
-
-            return false;
+            return IsVendorStock(usage, item->GetProto()->SellPrice != 0, includeAH);
         }
     private:
         Player* bot;

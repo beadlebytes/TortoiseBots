@@ -6,6 +6,7 @@
 #include "playerbot/strategy/values/ItemUsageValue.h"
 #include "playerbot/strategy/values/MaintenanceValues.h"
 #include "playerbot/policy/gear/SellRefusalPolicy.h"
+#include "playerbot/policy/gear/VendorStockPolicy.h"
 #include "../../../runtime/ClaimLifecycle.h"
 #include "../../../runtime/policy/hire/ClaimedBotPolicy.h"
 #include "../../../../runtime/AltBotService.h"
@@ -71,7 +72,8 @@ bool SellAction::Execute(Event& event)
     //so "should I walk to a vendor" and "what does the vendor buy" cannot drift
     //apart. The occasional AH-stock top-up on full bags stays as it was.
     std::list<Item*> items;
-    if (event.GetSource() == "rpg action" && text == "vendor")
+    bool const errandSale = event.GetSource() == "rpg action" && text == "vendor";
+    if (errandSale)
         items = VendorSaleStock(ai, AI_VALUE(uint8, "bag space") > 80 && !urand(0, 10));
     else
         items = ai->InventoryParseItems(text, IterateItemsMask::ITERATE_ITEMS_IN_BAGS);
@@ -82,6 +84,7 @@ bool SellAction::Execute(Event& event)
     }
 
     uint32 soldItems = 0;
+    uint32 stoppedItems = 0;
     uint32 shouldSell = std::max(minAutoSellItems, uint32(items.size() * urand(minAutoSellPercentageOfBag, maxAutoSellPercentageOfBag) / 100));
 
     //The random cap exists so a bag-pressure top-up keeps some stock. A trip
@@ -129,6 +132,12 @@ bool SellAction::Execute(Event& event)
                 continue;
         }
 
+        if (errandSale && !StillVendorStock(*i))
+        {
+            stoppedItems++;
+            continue;
+        }
+
         if (Sell(requester, *i, vendor))
             soldItems++;
 
@@ -165,8 +174,7 @@ bool SellAction::Execute(Event& event)
 
             // The usage breakdown tells "usage said VENDOR but SellPrice is 0"
             // (issue #408) apart from "nothing was even classified VENDOR".
-            std::string reason = sellable ? "no vendor in reach" :
-                (vendorUsage ? "no vendor-usable stock" : "no vendor-usage stock");
+            std::string const reason = SellErrandFailReason(stoppedItems, sellable, vendorUsage);
             sPlayerbotAIConfig.logEvent(ai, "SellErrandFailed", reason,
                 std::to_string(items.size()) + ":" + std::to_string(vendorUsage));
         }
@@ -184,6 +192,10 @@ bool SellAction::Execute(Event& event)
     if (soldItems)
     {
         RESET_AI_VALUE2(time_t, "manual time", "vendor trip since");
+    }
+    //A stopped item is no stock either: the same need values counted it.
+    if (soldItems || stoppedItems)
+    {
         RESET_AI_VALUE(bool, "can sell");
         RESET_AI_VALUE(bool, "should sell");
         RESET_AI_VALUE(bool, "vendor trip needed");
@@ -224,6 +236,22 @@ std::string SellAction::RefusalReason(PlayerbotAI* botAI)
     // stock), so only the interaction check decides "in reach".
     bool const vendorInReach = FindSellVendor(player) != nullptr;
     return SellRefusalReason(greyItems, vendorInReach);
+}
+
+// The sale list reads the kept "item usage", which can be older than a quest the bot
+// took or the other stack it just sold, and a sale can't be undone. So the errand asks
+// anew for each item right before it goes, by the rule of the list.
+bool SellAction::StillVendorStock(Item* item)
+{
+    std::string const qualifier = ItemQualifier(item).GetQualifier();
+    ItemUsage const before = AI_VALUE2_LAZY(ItemUsage, "item usage", qualifier);
+    ItemUsage const now = AI_VALUE2(ItemUsage, "item usage", qualifier);
+    if (IsVendorStock(now, item->GetProto()->SellPrice != 0, true))
+        return true;
+
+    sPlayerbotAIConfig.logEvent(ai, "SellStopped", item->GetProto()->Name1,
+        std::to_string(item->GetProto()->ItemId) + ":" + std::to_string(uint32(before)) + ":" + std::to_string(uint32(now)));
+    return false;
 }
 
 std::list<Item*> SellAction::VendorSaleStock(PlayerbotAI* ai, bool includeAH)
