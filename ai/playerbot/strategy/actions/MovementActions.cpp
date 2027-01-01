@@ -2296,6 +2296,16 @@ static void CountWalkSent(PlayerbotAI* ai, Player* bot, WorldPosition const& bot
         place.points.insert(place.points.begin(), place.stand);
         ++place.climbTo;
     }
+    TravelTarget const* const trip = ai->GetAiObjectContext()->GetValue<TravelTarget*>("travel target")->Get();
+    if (trip && trip->GetStatus() == TravelStatus::TRAVEL_STATUS_TRAVEL && trip->GetDestination() && trip->getPosition())
+    {
+        WorldPosition const& goal = *trip->getPosition();
+        place.hasGoal = true;
+        place.goalMap = goal.GetMapId();
+        place.goal = { goal.getX(), goal.getY(), goal.getZ() };
+        place.goalKind = trip->GetDestination()->GetShortName();
+        place.goalEntry = trip->GetEntry();
+    }
     BlindWalk::WorstWalk().Offer(std::move(place));
 }
 

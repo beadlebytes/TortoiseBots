@@ -212,7 +212,18 @@ int main()
     out.climb = 5.2f;
     out.savedRise = 0.1f;
     CHECK(PlaceLine(out, "links 1381>1382, climb on 1381>1382") == "worst walk on saved points: Ann: map 1 from 1.0 2.0 3.0 to 4.0 5.0 6.0, "
-        "blind after a part, climb 5.2 yd (saved points rise 0.1 there) at 7.0 8.0 9.0, player 1, links 1381>1382, climb on 1381>1382");
+        "blind after a part, climb 5.2 yd (saved points rise 0.1 there) at 7.0 8.0 9.0, player 1, links 1381>1382, climb on 1381>1382, goal none");
+    auto const ending = [&out] { std::string const line = PlaceLine(out, "links -"); return line.substr(line.find("links -")); };
+    out.hasGoal = true;
+    out.goal = { -14400.5f, 400.25f, 20 };
+    CHECK(ending() == "links -, goal 0 -14400.5 400.2 20.0");
+    out.goalKind = "vendor";
+    out.goalEntry = 2482;
+    CHECK(ending() == "links -, goal 0 -14400.5 400.2 20.0 vendor 2482");
+    out.goalMap = 1;
+    out.goalKind = "mail";
+    out.goalEntry = -142102;
+    CHECK(ending() == "links -, goal 1 -14400.5 400.2 20.0 mail -142102");
 
     if (fails)
         std::printf("%d of %d checks failed\n", fails, checks);

@@ -44,6 +44,11 @@ class BlindWalkWiring(unittest.TestCase):
             self.assertNotIn(word, COUNT)
         self.assertLess(COUNT.index("BlindWalk::LineSec()"), COUNT.index("HasPlayerNearby"))  # off = nothing is done
 
+    def test_the_goal_is_read_only_for_the_worst_walk(self):
+        self.assertEqual(COUNT.count('"travel target"'), 1)
+        self.assertLess(COUNT.index("WorstWalk().Wants("), COUNT.index('"travel target"'))
+        self.assertLess(COUNT.index('"travel target"'), COUNT.index("WorstWalk().Offer("))
+
     def test_the_course_is_noted_where_the_path_is_put_together(self):
         self.assertEqual(MAIN.count("course.shift ="), 2)
         on_road = MAIN[MAIN.index("if (goals.empty())"):MAIN.index("ReplayStoredLeg(")]

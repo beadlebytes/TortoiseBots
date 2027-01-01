@@ -205,6 +205,11 @@ namespace BlindWalk
         bool standFirst = false;   // points begins with the bot's place: the climb is its first step
         std::vector<Point> points; // saved points of the stretch, at most kMaxPoints (and the bot's place), with the climb inside
         std::size_t climbFrom = 0, climbTo = 0; // in points
+        bool hasGoal = false;      // the bot was on a trip; the walk itself can still be for something else
+        std::uint32_t goalMap = 0;
+        Point goal;
+        std::string goalKind;      // "vendor", "questgiver", ...; may be empty
+        std::int32_t goalEntry = 0; // creature, below 0 an object, 0 = none
     };
 
     // Which part of a stretch of `count` saved points to keep: all, or kMaxPoints of it from the climb on.
@@ -365,7 +370,12 @@ namespace BlindWalk
             place.map, place.dungeon ? " (dungeon)" : "", place.stand.x, place.stand.y, place.stand.z, place.end.x, place.end.y, place.end.z,
             place.kind == kPart ? "blind after a part" : "blind from the start", place.climb, place.savedRise,
             place.climbAt.x, place.climbAt.y, place.climbAt.z, place.player ? 1u : 0u);
-        return "worst walk on saved points: " + place.bot + buf + links;
+        std::string const line = "worst walk on saved points: " + place.bot + buf + links;
+        if (!place.hasGoal)
+            return line + ", goal none";
+        std::snprintf(buf, sizeof(buf), ", goal %u %.1f %.1f %.1f", place.goalMap, place.goal.x, place.goal.y, place.goal.z);
+        return line + buf + (place.goalKind.empty() ? "" : " " + place.goalKind) +
+            (place.goalEntry ? " " + std::to_string(place.goalEntry) : "");
     }
 }
 }
