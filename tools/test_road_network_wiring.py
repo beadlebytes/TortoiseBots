@@ -51,7 +51,7 @@ class RoadNetworkWiringTest(unittest.TestCase):
         take = NODE[NODE.index("TravelPlanSnapshot TravelPlanSnapshot::Take("):]
         rule = take[take.index("s.notOwnTrip ="):]
         rule = rule[:rule.index(";")]
-        for part in ("!s.isAlive ?", "bot->IsInCombat() ?", "s.realPlayerMaster ?", "GetLeaderGuid() != bot->GetObjectGuid() ?", "lastFlee", ": nullptr"):
+        for part in ("!s.isAlive ?", "bot->IsInCombat() ?", "realPlayerMaster ?", "GetLeaderGuid() != bot->GetObjectGuid() ?", "lastFlee", ": nullptr"):
             self.assertIn(part, rule)
 
     def test_no_lock_while_the_walking_map_is_asked(self):

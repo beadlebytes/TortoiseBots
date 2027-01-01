@@ -429,13 +429,13 @@ int main()
         }
     }
 
-    std::string const nearLine = D::NearPart({{7, 12, band}, {0, 3, band}}, 4, 0);
+    std::string const nearLine = D::NearPart({{7, 12, band}, {0, 3, band}}, 4);
     std::printf("%s\n", nearLine.c_str());
-    CHECKD(nearLine == " near=7:12/10-15,0:3/10-15 steerNear=4 relocated=0 nearA=7:12,0:3 nearH=7:0,0:0");
-    CHECKD(D::NearPart({}, 0, 0) == " near=- steerNear=0 relocated=0 nearA=- nearH=-");
-    CHECKD(D::NearPart({{7, 12, band, 5}}, 0, 0) == " near=7:12/10-15 steerNear=0 relocated=0 nearA=7:7 nearH=7:5");
+    CHECKD(nearLine == " near=7:12/10-15,0:3/10-15 steerNear=4 nearA=7:12,0:3 nearH=7:0,0:0");
+    CHECKD(D::NearPart({}, 0) == " near=- steerNear=0 nearA=- nearH=-");
+    CHECKD(D::NearPart({{7, 12, band, 5}}, 0) == " near=7:12/10-15 steerNear=0 nearA=7:7 nearH=7:5");
     // Each player's own band.
-    CHECKD(D::NearPart({{7, 98, {100, 110}}, {0, 13, village}}, 0, 0) == " near=7:98/100-110,0:13/12-15 steerNear=0 relocated=0 "
+    CHECKD(D::NearPart({{7, 98, {100, 110}}, {0, 13, village}}, 0) == " near=7:98/100-110,0:13/12-15 steerNear=0 "
         "nearA=7:98,0:13 nearH=7:0,0:0");
     std::printf(g_fail ? "test_population_director: FAILED %d\n" : "test_population_director: passed\n", g_fail);
     return g_fail ? 1 : 0;

@@ -162,7 +162,7 @@ class WhoGetsASnapshotTest(unittest.TestCase):
         body = moves.index("AsyncPlanStep AsyncMovePlanStep(")
         end = moves.index("\n    }\n", body)
         for i, line in enumerate(moves.splitlines()):
-            if "TravelPlanSnapshot::" not in line or line.lstrip().startswith("//"):
+            if "TravelPlanSnapshot" not in line or line.lstrip().startswith("//"):
                 continue
             offset = sum(len(l) + 1 for l in moves.splitlines()[:i])
             self.assertTrue(body < offset < end, "line %d: %s" % (i + 1, line.strip()))

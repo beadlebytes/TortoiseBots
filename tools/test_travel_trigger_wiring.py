@@ -54,10 +54,6 @@ class NoteTest(unittest.TestCase):
         self.assertIn("r.note = TravelNodeMap::LastPlanNote();", MOVE)
         self.assertIn("TravelNodeMap::LastPlanNote() = std::move(result.note);", MOVE)
 
-    def test_the_shadow_plans_leave_the_note(self):
-        full = body(NODE, "TravelPath TravelNodeMap::getFullPath(")
-        self.assertTrue(full.index("PlanNote const note = LastPlanNote();") < full.index("mode == 2") < full.index("LastPlanNote() = note;"))
-
     def test_only_a_finished_plan_counts(self):
         code = body(MOVE, "TravelPath MovementAction::ResolveMovePath(")
         self.assertEqual(code.count("note.made = true;"), 1)

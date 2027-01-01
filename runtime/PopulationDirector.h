@@ -596,7 +596,7 @@ inline std::string DonorLine(uint32_t player, uint32_t zone, DonorTally const& t
 // Players by shortfall (largest first, then list order); each takes free bots on its map, outside its radius, that
 // fit its zone, nearest first; never a bot inside any player's radius (no tug of war). A bot moves once a plan; at most `budget` moves.
 // pullMaxYd (LivingNearPullMaxYd, planner 2026-12-19): a bot farther than this from the player is never its donor
-// (N2's relocation is for those); it also bounds how long a steered bot stays always-active ("travel once").
+// and it also bounds how long a steered bot stays always-active ("travel once").
 // tallies (one per player, log only): counts each free bot on the player's map once; why() names the fit check that failed.
 // sideOk: false when guards leave that side no goal near that player (players' index, horde); only its bots are left out.
 // wayOk: false when guards stand on every way of that bot to its goals; asked last, of the nearest first.
@@ -785,9 +785,9 @@ struct NearCount
     uint32_t horde = 0; // of them
 };
 
-// The minute line's near part: " near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> relocated=<n> nearA=<guidLow>:<n>,...
+// The minute line's near part: " near=<guidLow>:<n>/<min>-<max>,... steerNear=<n> nearA=<guidLow>:<n>,...
 // nearH=<guidLow>:<n>,..." (the same bots by side); near=-, nearA=- and nearH=- with no player.
-inline std::string NearPart(std::vector<NearCount> const& counts, uint32_t steerNear, uint32_t relocated)
+inline std::string NearPart(std::vector<NearCount> const& counts, uint32_t steerNear)
 {
     std::string s = " near=", alliance, horde;
     bool first = true;
@@ -802,7 +802,7 @@ inline std::string NearPart(std::vector<NearCount> const& counts, uint32_t steer
     }
     if (first)
         s += "-", alliance = horde = "-";
-    s += " steerNear=" + std::to_string(steerNear) + " relocated=" + std::to_string(relocated);
+    s += " steerNear=" + std::to_string(steerNear);
     s += " nearA=" + alliance + " nearH=" + horde;
     return s;
 }
