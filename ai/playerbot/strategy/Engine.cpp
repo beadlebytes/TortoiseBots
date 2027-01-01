@@ -24,6 +24,7 @@
 #include "host/ModuleLog.h"
 #include "playerbot/strategy/SerialOnlyActions.h"
 #include "runtime/T4ParallelAudit.h"
+#include "runtime/LockWaitStats.h"
 #include "../../../runtime/AsyncMovePlanPolicy.h"
 #include "../../../runtime/ObservabilityEmitter.h"
 #include "../../../runtime/WhyTrace.h"
@@ -281,41 +282,48 @@ void Engine::Init()
 
 namespace
 {
-// How long this thread really ran, as opposed to waited (a lock, the disk, another program on the processor).
-// On Windows both counts are in the processor's own clock steps, so only their ratio is used. Its GetThreadTimes moves in
-// steps of 15 ms.
+// How long this thread really ran, as opposed to waited (a lock, the disk, another program on the processor). On Windows
+// both counts are in the processor's own clock steps, so only their ratio is used; GetThreadTimes moves in steps of 15 ms.
 struct ThreadRun
 {
+    bool known = false;
+    std::uint64_t ran = 0; // clock steps on Windows, else us
+    std::uint64_t all = 0; // Windows only
+    static ThreadRun Now()
+    {
+        ThreadRun run;
 #ifdef _WIN32
-    std::uint64_t ran = 0;
-    std::uint64_t all = 0;
-    static ThreadRun Now()
-    {
-        ThreadRun run;
-        ULONG64 cycles = 0;
-        if (QueryThreadCycleTime(GetCurrentThread(), &cycles))
-            run.ran = cycles;
+        ULONG64 steps = 0;
+        run.known = QueryThreadCycleTime(GetCurrentThread(), &steps) != 0;
+        run.ran = steps;
         run.all = __rdtsc();
-        return run;
-    }
-    std::uint64_t RanUs(ThreadRun const& start, std::uint64_t wallUs) const
-    {
-        return all > start.all && ran > start.ran ?
-            static_cast<std::uint64_t>(double(wallUs) * double(ran - start.ran) / double(all - start.all)) : 0;
-    }
 #else
-    std::uint64_t ranUs = 0;
-    static ThreadRun Now()
-    {
-        ThreadRun run;
         timespec t{};
-        if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0)
-            run.ranUs = std::uint64_t(t.tv_sec) * 1000000 + std::uint64_t(t.tv_nsec) / 1000;
+        run.known = clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0;
+        run.ran = std::uint64_t(t.tv_sec) * 1000000 + std::uint64_t(t.tv_nsec) / 1000;
+#endif
         return run;
     }
-    std::uint64_t RanUs(ThreadRun const& start, std::uint64_t) const { return ranUs - start.ranUs; }
+    // Since start, which took wallUs; -1: not known.
+    std::int64_t RanUs(ThreadRun const& start, std::uint64_t wallUs) const
+    {
+        if (!known || !start.known || ran < start.ran)
+            return -1;
+#ifdef _WIN32
+        if (all <= start.all)
+            return -1;
+        return static_cast<std::int64_t>(double(wallUs) * double(ran - start.ran) / double(all - start.all));
+#else
+        return static_cast<std::int64_t>(ran - start.ran);
 #endif
+    }
 };
+
+// The waits at the module's own counted locks so far: the stored values' and the bots' list (LockWait), the phase lock.
+std::uint64_t ModuleLockWaitUs()
+{
+    return TortoiseBots::LockWait::ThreadWaitUs() + TortoiseBots::T4::ThreadPhaseLockWaitUs();
+}
 
 // The "slow turn" line (playerbot/SlowTurnNote.h) of a top-level DoNextAction.
 struct SlowTurnGuard
@@ -323,6 +331,7 @@ struct SlowTurnGuard
     // Set at the start of the outermost turn only; the others write no line.
     ThreadRun startRun;
     ThreadWaits::Counts startWaits;
+    std::uint64_t startLockUs = 0;
     PlayerbotAI* ai;
     bool on;
     std::uint64_t startUs;
@@ -335,6 +344,7 @@ struct SlowTurnGuard
         {
             note = slowturn::TurnNote();
             startWaits = ThreadWaits::Mine();
+            startLockUs = ModuleLockWaitUs();
             startRun = ThreadRun::Now();
         }
         ++note.depth;
@@ -357,14 +367,15 @@ struct SlowTurnGuard
             return;
         slowturn::TurnWaits waits;
         waits.turnUs = us;
-        waits.cpuUs = ThreadRun::Now().RanUs(startRun, us);
+        waits.ranUs = ThreadRun::Now().RanUs(startRun, us);
         ThreadWaits::Counts const& counts = ThreadWaits::Mine();
-        waits.logLines = counts.logLines - startWaits.logLines;
-        waits.logUs = counts.logUs - startWaits.logUs;
-        waits.tileWaits = counts.tileWaits - startWaits.tileWaits;
-        waits.tileWaitUs = counts.tileWaitUs - startWaits.tileWaitUs;
-        waits.tileLoads = counts.tileLoads - startWaits.tileLoads;
-        waits.tileLoadUs = counts.tileLoadUs - startWaits.tileLoadUs;
+        waits.logs = counts.log.count - startWaits.log.count;
+        waits.logUs = counts.log.us - startWaits.log.us;
+        waits.moduleLockUs = ModuleLockWaitUs() - startLockUs;
+        waits.tileLocks = counts.tileLock.count - startWaits.tileLock.count;
+        waits.tileLockUs = counts.tileLock.us - startWaits.tileLock.us;
+        waits.mapLoads = counts.mapLoad.count - startWaits.mapLoad.count;
+        waits.mapLoadUs = counts.mapLoad.us - startWaits.mapLoad.us;
         slowturn::TurnNote const& note = slowturn::Current();
         Player* const bot = ai ? ai->GetBot() : nullptr;
         std::string const action = note.slowAction.empty() ? std::string("none") : note.slowAction;

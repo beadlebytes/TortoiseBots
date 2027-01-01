@@ -2,7 +2,7 @@
 // Covers: no line under kSlowTurnUs; between it and kSlowTurnAlwaysUs only when the
 // one-a-second limit allows; at or over kSlowTurnAlwaysUs always; the part timers add
 // to the turn's note; a route plan inside a plan counts once; the jump part and its kinds;
-// the town spots and short walk part; the wait part, also with more run time than turn time.
+// the town spots and short walk part; the wait part: not known, more run time than turn time, the largest numbers.
 //
 // Build and run:
 //   cl /std:c++17 /W4 /EHsc tools/test_slow_turn_note.cpp   (or g++ -std=c++17 -Wall -Wextra)
@@ -128,22 +128,31 @@ static void TestWaitPart()
 {
     TurnNote note;
     TurnWaits waits;
-    CHECK(WaitPart(note, waits) == ", ran 0 ms, waited 0 ms: server log 0 (0 ms), bot log 0 (0 ms), "
+    CHECK(WaitPart(note, waits) == ", ran ?, waited ?: server log 0 (0 ms), bot log 0 (0 ms), module locks (0 ms), "
         "map square lock 0 (0 ms), map squares read 0 (0 ms)");
     waits.turnUs = 677000;
-    waits.cpuUs = 7000;
-    waits.logLines = 2;
-    waits.logUs = 660000;
-    waits.tileWaits = 1;
-    waits.tileWaitUs = 3000;
-    waits.tileLoads = 5;
-    waits.tileLoadUs = 6000;
+    waits.ranUs = 7000;
+    waits.logs = 2;
+    waits.logUs = 630000;
+    waits.moduleLockUs = 30000;
+    waits.tileLocks = 1;
+    waits.tileLockUs = 3000;
+    waits.mapLoads = 5;
+    waits.mapLoadUs = 6000;
     note.botLogs = 4;
     note.botLogUs = 1000;
-    CHECK(WaitPart(note, waits) == ", ran 7 ms, waited 670 ms: server log 2 (660 ms), bot log 4 (1 ms), "
-        "map square lock 1 (3 ms), map squares read 5 (6 ms)");
-    waits.cpuUs = 677500; // the two clocks may differ a little: never a negative wait
+    CHECK(WaitPart(note, waits) == ", ran 7 ms, waited 670 ms: server log 2 (630 ms), bot log 4 (1 ms), "
+        "module locks (30 ms), map square lock 1 (3 ms), map squares read 5 (6 ms)");
+    waits.ranUs = 677500; // the two clocks may differ a little: never a negative wait
     CHECK(WaitPart(note, waits).find("waited 0 ms") != std::string::npos);
+    // The largest numbers fit.
+    std::uint64_t const big = 4294967295ull * 1000;
+    waits = TurnWaits();
+    waits.turnUs = big;
+    waits.ranUs = 0;
+    waits.logs = waits.tileLocks = waits.mapLoads = note.botLogs = 4294967295u;
+    waits.logUs = waits.moduleLockUs = waits.tileLockUs = waits.mapLoadUs = note.botLogUs = big;
+    CHECK(WaitPart(note, waits).find("map squares read 4294967295 (4294967295 ms)") != std::string::npos);
 }
 
 int main()

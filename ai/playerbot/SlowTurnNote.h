@@ -17,7 +17,7 @@
 // A turn that tried to jump (JumpAction::Execute) gets that split: tries, the slowest one's kind, sight and path
 // checks. What the jumps took beyond those is random points, ground heights and the jump itself.
 // Every line ends with what the turn waited for (WaitPart, 2027-01-01): three turns of 407 to 677 ms had no part that
-// explained them. The bot's short walk after an empty search and its town spots get a part when they ran (WanderPart).
+// explained them. The bot's short walk for want of a trip and its town spots get a part when they ran (WanderPart).
 // The turn's note is per thread (T4.2 safe); the rate limit is one atomic per kind.
 //
 #include <atomic>
@@ -92,17 +92,18 @@ struct TurnNote
     std::uint32_t wanderTries = 0; // places asked
 };
 
-// What the thread did during the turn, from the core's ThreadWaits.h and the processor's count.
+// What the thread did during the turn, from the core's ThreadWaits.h, the module's own locks and the processor's count.
 struct TurnWaits
 {
     std::uint64_t turnUs = 0;
-    std::uint64_t cpuUs = 0; // the thread really ran this long; the rest of the turn it waited
-    std::uint32_t logLines = 0;
+    std::int64_t ranUs = -1; // the processor worked on the turn this long; -1: not known
+    std::uint32_t logs = 0;
     std::uint64_t logUs = 0;
-    std::uint32_t tileWaits = 0;
-    std::uint64_t tileWaitUs = 0;
-    std::uint32_t tileLoads = 0;
-    std::uint64_t tileLoadUs = 0;
+    std::uint64_t moduleLockUs = 0;
+    std::uint32_t tileLocks = 0;
+    std::uint64_t tileLockUs = 0;
+    std::uint32_t mapLoads = 0;
+    std::uint64_t mapLoadUs = 0;
 };
 
 inline TurnNote& Current()
@@ -215,16 +216,22 @@ inline std::string WanderPart(TurnNote const& note)
     return buf;
 }
 
-// Pure: what the turn waited for. Always there, also when all is 0.
+// Pure: what the turn waited for. Always there, also when all is 0; "?" when the processor's count is not known.
 inline std::string WaitPart(TurnNote const& note, TurnWaits const& waits)
 {
     auto const ms = [](std::uint64_t us) { return static_cast<unsigned>(us / 1000); };
-    char buf[224];
-    std::snprintf(buf, sizeof(buf), ", ran %u ms, waited %u ms: server log %u (%u ms), bot log %u (%u ms), "
+    char run[64] = ", ran ?, waited ?";
+    if (waits.ranUs >= 0)
+    {
+        std::uint64_t const ran = static_cast<std::uint64_t>(waits.ranUs);
+        std::snprintf(run, sizeof(run), ", ran %u ms, waited %u ms", ms(ran), ms(waits.turnUs > ran ? waits.turnUs - ran : 0));
+    }
+    char parts[224];
+    std::snprintf(parts, sizeof(parts), ": server log %u (%u ms), bot log %u (%u ms), module locks (%u ms), "
         "map square lock %u (%u ms), map squares read %u (%u ms)",
-        ms(waits.cpuUs), ms(waits.turnUs > waits.cpuUs ? waits.turnUs - waits.cpuUs : 0), waits.logLines, ms(waits.logUs),
-        note.botLogs, ms(note.botLogUs), waits.tileWaits, ms(waits.tileWaitUs), waits.tileLoads, ms(waits.tileLoadUs));
-    return buf;
+        waits.logs, ms(waits.logUs), note.botLogs, ms(note.botLogUs), ms(waits.moduleLockUs), waits.tileLocks,
+        ms(waits.tileLockUs), waits.mapLoads, ms(waits.mapLoadUs));
+    return std::string(run) + parts;
 }
 
 // Pure: whether a finished top-level turn of turnUs gets a line, given whether the

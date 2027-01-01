@@ -1,4 +1,5 @@
 #include "BotLog.h"
+#include "ThreadWaits.h"
 
 #include <chrono>
 #include <cstdarg>
@@ -57,7 +58,9 @@ void BotLog::Initialize(const char* logFile, const char* logsDir, bool debugEnab
 // Format the message into a fixed buffer, then route to file or sLog.
 // Using a macro to keep the call-sites DRY while still being able to do
 // va_start / va_end in the caller function (va_list can't cross helpers cleanly).
+// The timer stands before this class's own lock: the module's lines queue there, not at the core's.
 #define BOTLOG_IMPL(prefix, slog_fn)                    \
+    ThreadWaits::Timer const _logTimer(ThreadWaits::Mine().log); \
     char _msg[4096];                                    \
     va_list _ap;                                        \
     va_start(_ap, fmt);                                 \
@@ -80,6 +83,7 @@ void BotLog::Initialize(const char* logFile, const char* logsDir, bool debugEnab
 // localtime_r is POSIX; use localtime_s on Windows
 #undef BOTLOG_IMPL
 #define BOTLOG_IMPL(prefix, slog_fn)                    \
+    ThreadWaits::Timer const _logTimer(ThreadWaits::Mine().log); \
     char _msg[4096];                                    \
     va_list _ap;                                        \
     va_start(_ap, fmt);                                 \
@@ -101,6 +105,7 @@ void BotLog::Initialize(const char* logFile, const char* logsDir, bool debugEnab
 
 void BotLog::outString()
 {
+    ThreadWaits::Timer const logTimer(ThreadWaits::Mine().log);
     std::lock_guard<std::mutex> g(m_mutex);
     if (m_file)
     {
@@ -147,6 +152,7 @@ void BotLog::outDebug(const char* fmt, ...)
     if (!m_debugEnabled)
     {
         // Debug suppressed by default; fall through to sLog when no file is open.
+        ThreadWaits::Timer const logTimer(ThreadWaits::Mine().log);
         std::lock_guard<std::mutex> g(m_mutex);
         if (!m_file)
         {

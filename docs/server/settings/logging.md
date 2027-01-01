@@ -512,13 +512,23 @@ A turn in which the bot tried to flee ends with that split: `flee <n> (<ms>, <re
 
 A turn in which the bot tried to jump ends with `jump <n> (<ms>, slowest <kind> <ms>): sight <n> (<ms>), path checks <n> (<ms>)`. `n` counts the tries, also those that found nowhere to jump. The kind is `random`, `chase` (looks for a place to jump from towards its target), `follow` (the same towards its master), `position` (a battleground spot), `travel` (`TravelJump`), `tome`, `hop` (`LivingWaitJumpShare`) or `plain` (a player's command). `sight` is the line-of-sight checks of the jump arc, `path checks` the walks compared with the jump. The rest of the time went to picking random points and ground heights. Without a jump the part is missing.
 
-A turn in which the bot looked for something to do after an empty search has `town spots <n> (<ms>), short walk <n> tries (<ms>)`: the spots of a town stay it looked at for a place to stand, and the places it asked for a short walk.
+A turn in which the bot looked for something to do near by (after an empty search, after its goal was reset, or while its searches wait out a block) has `town spots <n> (<ms>), short walk <n> tries (<ms>)`: the spots of a town stay it looked at for a place to stand, and the places it asked for a short walk. The time is that of the whole town routine, also the way to a spot, the next leg of a walk under way and the search for a place to stand idle, which add nothing to the count, so `town spots 0 (80 ms)` is possible.
 
-Every line ends with `ran <ms>, waited <ms>: server log <n> (<ms>), bot log <n> (<ms>), map square lock <n> (<ms>), map squares read <n> (<ms>)`. `ran` is how long the processor worked on the turn, `waited` the rest. The four parts need not add up to `waited`: writing a log line takes some processor time too.
+Every line ends with `ran <ms>, waited <ms>: server log <n> (<ms>), bot log <n> (<ms>), module locks (<ms>), map square lock <n> (<ms>), map squares read <n> (<ms>)`. `ran` is how long the processor worked on the turn, `waited` the rest; `?` means the system gave no count. The parts need not add up to `waited`: they have some processor time in them too, and one can lie inside another (an error line while a square is read, a log write during the town spots).
+
+| Part | What it has |
+|---|---|
+| `server log` | calls to the server's log or to `BotLogFile`, with the wait for the log's lock. Also calls whose line the log level drops. Not the core's named log files (`Log::out`) |
+| `bot log` | lines to files such as `bot_events.csv`, with the wait for their lock. Not the files of the bot action log (off by default) |
+| `module locks` | waits for the stored values, the list of bots and the lock of the parallel bot phase |
+| `map square lock` | times another thread held a map's navmesh squares |
+| `map squares read` | squares (ground, buildings, navmesh) read from disk or looked for there in vain, with the wait for another thread that reads one of the same map |
 
 - `ran` close to the whole turn: the bot computed for that long, the parts before it say where.
-- `waited` long and one of the four long: that is the cause. `server log` is the lines in the server's log and console, `bot log` the files such as `bot_events.csv`, both with the wait for the log's lock. `map square lock` counts only the times another thread held the navmesh squares, `map squares read` the squares loaded from disk.
-- `waited` long and the four short: something else, such as a database answer (the server log has the time of each statement), memory fetched back from disk, or another program on the PC. Named log files of the core (`Log::out`) are not counted either.
+- `waited` long and one part long: that is the cause.
+- `waited` long and all parts short: something that is not counted. A database answer (the server log has the time of each statement), another lock, memory fetched back from disk, or another program on the PC.
+
+The line itself is written after the measuring: a wait in that write belongs to no turn. Before this version turns of 100 to 150 ms were held to one line a second, so a count of lines can go up by itself; compare turns of 150 ms and more with older logs.
 
 ### Jumps shown to players line (`AiPlayerbot.ShowJumpsToPlayers`)
 

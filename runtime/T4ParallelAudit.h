@@ -100,6 +100,13 @@ inline std::atomic<std::uint64_t>& PhaseLockWaitUs()
     return waitUs;
 }
 
+// This thread's own part of it, summed since it started (the "slow turn" line takes the difference over a turn).
+inline std::uint64_t& ThreadPhaseLockWaitUs()
+{
+    thread_local std::uint64_t us = 0;
+    return us;
+}
+
 // The phase lock for a shared registry's code (T4_GUARD_SERIAL, T4_SERIAL): held in the phase, nothing off it. Always
 // the outermost lock: code under it may take the travel, log or DB locks, never the other way round.
 inline std::unique_lock<std::recursive_mutex> SerialInPhase()
@@ -112,8 +119,10 @@ inline std::unique_lock<std::recursive_mutex> SerialInPhase()
     {
         auto const start = std::chrono::steady_clock::now();
         lock.lock();
-        PhaseLockWaitUs().fetch_add(static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
-            std::chrono::steady_clock::now() - start).count()), std::memory_order_relaxed);
+        std::uint64_t const us = static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - start).count());
+        PhaseLockWaitUs().fetch_add(us, std::memory_order_relaxed);
+        ThreadPhaseLockWaitUs() += us;
     }
     return lock;
 }
