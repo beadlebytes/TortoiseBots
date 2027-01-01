@@ -28,15 +28,15 @@ class TripClockWiringTest(unittest.TestCase):
         out = check.index("if (statusTime != 0 && GetTimeLeft() <= 0 && !IsForced())")
         count = check.index("TripClock::Count(", out)
         self.assertLess(count, check.index("SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);", out))
-        arrived = check.index("TripClock::kArrived")
-        self.assertLess(check.index("if (HasArrived)"), arrived)
-        self.assertLess(arrived, check.index("SetStatus(TravelStatus::TRAVEL_STATUS_WORK);"))
+        arrived = body(TRAVEL, "void TravelTarget::SetStatus(TravelStatus status)")
+        self.assertIn("if (m_status == TravelStatus::TRAVEL_STATUS_TRAVEL && status == TravelStatus::TRAVEL_STATUS_WORK && !IsForced())\n"
+                      "        TripClock::Count(TripClock::Counters(), roadTrip, TripClock::kArrived);\n    m_status = status;", arrived)
         self.assertEqual(TRAVEL.count("TripClock::Count("), 2)
 
     def test_only_a_trip_under_way_counts(self):
         check = body(TRAVEL, "void TravelTarget::CheckStatus()")
-        self.assertIn("if (GetStatus() == TravelStatus::TRAVEL_STATUS_TRAVEL)\n"
-                      "            TripClock::Count(TripClock::Counters(), roadTrip, clockCut ?", check)
+        self.assertIn("if (GetStatus() == TravelStatus::TRAVEL_STATUS_TRAVEL && !clockCut)\n"
+                      "            TripClock::Count(TripClock::Counters(), roadTrip, TripClock::kOutOfTime);", check)
 
     def test_a_new_status_forgets_the_marks(self):
         self.assertIn("roadTrip = clockCut = false;", body(TRAVEL, "void TravelTarget::SetStatus(TravelStatus status)"))
@@ -52,8 +52,7 @@ class TripClockWiringTest(unittest.TestCase):
 
     def test_the_line_and_its_docs(self):
         self.assertEqual(HOST.count("ai::TripClock::TakeLine(ai::TripClock::Counters(), sinceMs / 1000)"), 1)
-        self.assertIn("TortoiseBots: trips out of time (<s> s): over a road <n>, arrived <n>, cut short <n>; "
-                      "others <n>, arrived <n>, cut short <n>", read("docs/server/settings/logging.md"))
+        self.assertIn("TortoiseBots: trips out of time (<s> s): over a road <n>, arrived <n>; others <n>, arrived <n>", read("docs/server/settings/logging.md"))
         self.assertIn("`trips out of time` line", read("CHANGELOG.md"))
 
 

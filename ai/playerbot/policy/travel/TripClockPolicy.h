@@ -3,9 +3,9 @@
 // How often a bot's trip runs out of time, trips over a road and others apart. Counting only: nothing here changes a trip.
 //
 // A trip's clock is twice the straight running time (TravelTarget::SetStatus). Only a clock that ran out by itself is a
-// trip out of time: other code drops a trip by shortening its clock (SetExpireIn), and that is counted on its own.
-// Trips that end in another way (failed moves, a destination that is no longer wanted) and forced trips, which have no
-// clock, are left out. Pure header (std only), tested in tools/test_trip_clock_policy.cpp. Temporary.
+// trip out of time, not one that was shortened to drop the trip (SetExpireIn). Trips that end in another way (dropped,
+// failed moves, a destination that is no longer wanted) and forced trips, which have no clock, are left out.
+// Pure header (std only), tested in tools/test_trip_clock_policy.cpp. Temporary.
 
 #include <atomic>
 #include <cstdint>
@@ -19,7 +19,6 @@ namespace TripClock
     {
         kArrived = 0,
         kOutOfTime, // the clock ran out by itself
-        kCutShort,  // the clock was shortened to drop the trip
         kEnds
     };
 
@@ -57,8 +56,6 @@ namespace TripClock
             line += take(kOutOfTime);
             line += ", arrived ";
             line += take(kArrived);
-            line += ", cut short ";
-            line += take(kCutShort);
         }
         return line;
     }

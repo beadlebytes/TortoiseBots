@@ -47,7 +47,7 @@ class CasterMoveStuckWiringTest(unittest.TestCase):
     def test_every_noted_refusal_for_moving_counts(self):
         self.assertEqual(SPELLS.count("NoteCastCheckFail(SPELL_FAILED_MOVING);\n            " + LOG + "NoteRefused(bot);"), 2)
         self.assertEqual(SPELLS.count("NoteCastCheckFail(SPELL_FAILED_MOVING);"), 2)
-        self.assertEqual(SPELLS.count("spell->cancel();\n            " + LOG + "NoteRefused(bot);"), 2)  # object, place
+        self.assertEqual(SPELLS.count("spell->cancel();\n            " + LOG + "NoteRefused(bot);"), 4)  # object, place: jumping, moving
         self.assertIn("spellNeedsStandStill))\n            {\n                " + LOG + "NoteRefused(bot);", SPELLS)
 
     def test_cut_casts_jumps_and_knockbacks(self):
@@ -56,7 +56,7 @@ class CasterMoveStuckWiringTest(unittest.TestCase):
         packets = read("ai/playerbot/PlayerbotAIPackets.cpp")
         result = packets[packets.index("case SMSG_CAST_RESULT:"):packets.index("default:", packets.index("case SMSG_CAST_RESULT:"))]
         self.assertIn("\n        " + LOG + "NoteCastResult(bot, packet);\n", result)
-        self.assertIn("        if (succeeded)\n        {\n            " + LOG + "NoteFlee(bot);\n            return true;", MOVES)
+        self.assertIn("\"member\" : \"no spot\";\n    if (succeeded)\n        " + LOG + "NoteFlee(bot);\n", MOVES)
         self.assertIn("ai->SetJumpStart(jumpStart());\n    " + LOG + "NoteJump(bot);", MOVES)
         self.assertEqual(read("ai/playerbot/PlayerbotAIPackets.cpp").count(LOG + "NoteKnockback(bot);"), 1)
 

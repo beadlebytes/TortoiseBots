@@ -24,11 +24,10 @@ int main()
     Count(stats, false, kOutOfTime);
     Count(stats, false, kOutOfTime);
     Count(stats, false, kOutOfTime);
-    Count(stats, false, kCutShort);
     CHECK(TakeLine(stats, 300) ==
-        "trips out of time (300 s): over a road 1, arrived 2, cut short 0; others 3, arrived 0, cut short 1");
+        "trips out of time (300 s): over a road 1, arrived 2; others 3, arrived 0");
     CHECK(TakeLine(stats, 301) ==
-        "trips out of time (301 s): over a road 0, arrived 0, cut short 0; others 0, arrived 0, cut short 0");
+        "trips out of time (301 s): over a road 0, arrived 0; others 0, arrived 0");
 
     std::printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

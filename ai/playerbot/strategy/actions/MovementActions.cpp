@@ -5389,15 +5389,14 @@ bool MovementAction::Flee(Unit *target)
             fleeMovement.fleeMemberFailMs = !succeeded && ai::slowturn::NowUs() - runStartUs >= kPoolFleeTurnUs ? (nowMs ? nowMs : 1) : 0;
     }
     note.fleeResult = succeeded ? "member" : "no spot";
+    if (succeeded)
+        TortoiseBots::CasterMoveStuckLog::NoteFlee(bot);
 
     if (stepAway)
     {
         // A flee toward a group member is already under way: keep it.
         if (succeeded)
-        {
-            TortoiseBots::CasterMoveStuckLog::NoteFlee(bot);
             return true;
-        }
 
         bool fullDistance = false;
         if (target->IsPlayer())

@@ -1582,6 +1582,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
             }
 
             spell->cancel();
+            TortoiseBots::CasterMoveStuckLog::NoteRefused(bot);
             return false;
         }
     }
@@ -1732,6 +1733,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
             }
 
             spell->cancel();
+            TortoiseBots::CasterMoveStuckLog::NoteRefused(bot);
             return false;
         }
     }
