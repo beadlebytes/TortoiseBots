@@ -32,6 +32,12 @@ namespace ai
         // includeAH adds AH-usage stock, as the sale does now and then on full bags.
         static std::list<Item*> VendorSaleStock(PlayerbotAI* ai, bool includeAH = false);
 
+    private:
+        // Asks anew whether the bot still has no use for an item on that list.
+        bool StillVendorStock(Item* item);
+
+    public:
+
 #ifdef GenerateBotHelp
         virtual std::string GetHelpName() { return "sell"; } //Must equal iternal name
         virtual std::string GetHelpDescription()
