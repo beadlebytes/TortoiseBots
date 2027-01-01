@@ -98,11 +98,12 @@ class BotAreaTriggerWiringTest(unittest.TestCase):
         self.assertEqual(COMMANDS.count("RunGroups().Clear()") + COMMANDS.count("RunGroups().Add("), 2)
         update = body(COMMANDS, "static void UpdateDungeonRuns(uint32 diff)", "\n}\n")
         self.assertTrue(squash(update[update.index("{"):]).startswith("{ RebuildRunGroups();"))
-        self.assertRegex(COMMANDS, r"DungeonRunSlot& stored = DungeonRuns\(\)\[commanderRaw\] = slot;\s*RebuildRunGroups\(\);")
+        self.assertRegex(COMMANDS, r"DungeonRunSlot& stored = DungeonRuns\(\)\[commanderRaw\] = slot;\s*"
+                         r"(?:RunSpreadLastTickMs\(\)\.erase\(commanderRaw\);[^\n]*\s*)?RebuildRunGroups\(\);")
         self.assertEqual(COMMANDS.count("RebuildRunGroups();"), 2)
 
     def test_index_filter_uses_every_exclusion(self):
-        fn = body(MGR, "BotAreaTriggerIndex const& GetIndex()", "\n    }\n}\n")
+        fn = body(MGR, "BotAreaTriggerIndex BuildIndex()", "\n    }\n")
         # Every scripted dungeon trigger is indexed with its listed flag; the per-check arming decides.
         self.assertIn("IsBotIndexableAreaTrigger(sScriptMgr.GetAreaTriggerScriptId(at.id) != 0,", fn)
         self.assertIn("shape.listed = IsListedAreaTrigger(sPlayerbotAIConfig.botAreaTriggerIds, at.id);", fn)
@@ -112,7 +113,9 @@ class BotAreaTriggerWiringTest(unittest.TestCase):
         self.assertIn("sObjectMgr.GetAreaTriggerTeleport(at.id) != nullptr", fn)
         self.assertIn("sObjectMgr.IsTavernAreaTrigger(at.id)", fn)
         self.assertIn("sObjectMgr.GetBattlegroundEntranceTrigger(at.id) != nullptr", fn)
-        self.assertIn("if (built)", fn)
+        # Built once: a function-local static, safe when the first reader is a parallel dungeon turn.
+        self.assertIn("static BotAreaTriggerIndex const index = BuildIndex();", body(MGR, "BotAreaTriggerIndex const& GetIndex()", "\n    }\n"))
+        self.assertEqual(MGR.count("BuildIndex()"), 2)
 
     def test_only_the_script_runs_and_no_world_scan(self):
         self.assertIn("sScriptMgr.OnAreaTrigger(bot, at);", MGR)

@@ -57,7 +57,7 @@ class PlayerLedBindWiringTest(unittest.TestCase):
 
     def test_run_start_player_word(self):
         run = strip_comments(body(COMMANDS, "static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const& verb, std::string const& rawArg,\n    std::string const& intent)\n{", "\n}\n"))
-        self.assertIn("TortoiseBots::PlayerLed::TakeStart(speedArgs.rest)", run)
+        self.assertIn("TortoiseBots::PlayerLed::TakeStart(tuneArgs.rest)", run)
         self.assertIn("BindPlayerLed(handler, commander, playerLedStart.tank, intent)", run)
         self.assertIn("arg = playerLedStart.rest;", run)
         self.assertIn("slot.playerLed.on = playerLedStart.playerLed;", run)
@@ -84,7 +84,9 @@ class PlayerLedBindWiringTest(unittest.TestCase):
         run = strip_comments(body(COMMANDS, "static bool RunVerbAs(ChatHandler* handler, Player* commander, std::string const& verb, std::string const& rawArg,\n    std::string const& intent)\n{", "\n}\n"))
         stop = run[run.index('if (verb == "stop")'):]
         stop = stop[:stop.index("return true;")]
-        self.assertIn("if (playerLed)", stop)
+        # A system run's binding ends with its run too.
+        self.assertIn("bool const playerLed = slot.playerLed.on;", stop)
+        self.assertIn("if (playerLed || system)\n            ReleaseBinding(commanderRaw,", stop)
         self.assertIn("ReleaseBinding(commanderRaw, RemoteCommander::ReleaseReason::Unbound, false);", stop)
         tick = strip_comments(body(COMMANDS, "void TickDungeonRun(uint64 commanderRaw, uint32 dt)", "\n}\n"))
         self.assertIn("slot.playerLed.on && (!sPlayerbotAIConfig.dungeonRunPlayerLed ||", tick)
@@ -125,7 +127,7 @@ class PlayerLedGlueWiringTest(unittest.TestCase):
         self.assertIn("slot.playerLed.pullYd = sPlayerbotAIConfig.dungeonRunPlayerLedPullYd;", tick)
         self.assertIn("anchor = ReadPlayerLedAnchor(commander, bots, slot.run.plan->map, slot.playerLed);", tick)
         self.assertIn("order = TortoiseBots::PlayerLed::Tick(slot.run, slot.playerLed, facts, anchor, dt);", tick)
-        self.assertIn("order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);", tick)
+        self.assertIn("order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,", tick)
         # The tank is never put on stay for a rest in a player-led run.
         self.assertIn("PlayerbotAI* leadAi = slot.playerLed.on ? nullptr : PlayerbotAIStorage::Instance().GetAI(lead)", tick)
 

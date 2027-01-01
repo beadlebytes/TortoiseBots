@@ -344,7 +344,7 @@ class HoldKillWiring(unittest.TestCase):
     def test_the_grid_search_has_one_site_and_runs_once_a_second(self):
         # Cost: no grid search inside a candidate loop. The only call anywhere in the module is the value's, qualified by
         # the blocker entry and recalculated at most once a second; every reader goes through it.
-        sites = sorted(str(f.relative_to(ROOT)) for f in (ROOT / "ai").rglob("*")
+        sites = sorted(f.relative_to(ROOT).as_posix() for f in (ROOT / "ai").rglob("*")
                        if f.suffix in (".cpp", ".h") and f.read_text(errors="ignore").count("GetCreatureListWithEntryInGrid") > 0)
         # The Viscidus encounter scan is its own opt-in, half-second-throttled search, not a hold-kill reader.
         self.assertEqual(sites, ["ai/playerbot/strategy/actions/ViscidusActions.cpp",
@@ -991,7 +991,7 @@ class LinkedDeathStateIsLogged(unittest.TestCase):
         self.assertIn("inline std::vector<Run::LinkedEvent> TakeLinkedEvents(Run& r)", RUN_POLICY)
 
     def test_the_glue_drains_each_tick_and_logs_when_the_log_is_on(self):
-        tick = COMMANDER.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);")
+        tick = COMMANDER.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,")
         drain = COMMANDER.index("TortoiseBots::DungeonRun::TakeLinkedEvents(slot.run)")
         self.assertLess(tick, drain)
         self.assertLess(drain, COMMANDER.index("The lead bot says what the run needs on /s", tick))

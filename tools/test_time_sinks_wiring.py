@@ -75,10 +75,16 @@ class TimeSinksWiringTest(unittest.TestCase):
             self.assertIn('%s = config.GetBoolDefault("AiPlayerbot.DungeonRun%s", true);' % (member, key), keys)
             self.assertIn("bool %s;" % member, header)
             self.assertIn("\nAiPlayerbot.DungeonRun%s = 1\n" % key, template)
-            self.assertIn("f.%s = sPlayerbotAIConfig.%s;" % (fact, member), facts)
+            if fact != "lightRest":
+                self.assertIn("f.%s = sPlayerbotAIConfig.%s;" % (fact, member), facts)
             self.assertIn("bool %s = true;" % fact, POLICY)
             for doc in ("docs/server/settings/dungeons-raids.md", "docs/play/dungeon-run-leader.md"):
                 self.assertIn("AiPlayerbot.DungeonRun%s" % key, (ROOT / doc).read_text())
+        # The light rest comes through the run's tuning, which is the config unless the run has its own.
+        self.assertIn("f.lightRest = tuning.lightRest != 0;", facts)
+        self.assertIn("RunTuning const tuning = slot.tuning ? *slot.tuning : TortoiseBots::RunTuningFromConfig();", facts)
+        self.assertIn("t.lightRest = sPlayerbotAIConfig.dungeonRunLightRest ? 1 : 0;",
+                      (ROOT / "ai/playerbot/RunTuningConfig.h").read_text())
         self.assertIn("ReadTimeSinkWays(slot, lead, f);", facts)
 
     def test_fight_forward_and_shortcut_reads(self):
@@ -107,7 +113,7 @@ class TimeSinksWiringTest(unittest.TestCase):
         self.assertIn("EndRetreat(r);", body(POLICY, "inline std::string Tick(Run& r, const Facts& raw,", "\n}\n"))
 
     def test_self_regroups_rearm_the_rescue(self):
-        revived = body(POLICY, "inline bool LeadRevivedAway(Run& r, const Facts& f)", "\n}\n")
+        revived = body(POLICY, "inline bool LeadRevivedAway(Run& r, const Facts& f, std::string& order)", "\n}\n")
         # Three calls: the other part's (test_revived_in_another_part_is_rescued), the pause past kAutoRegroupsPerStep
         # (test_death_pauses_rearm_the_rescue), then the regroup's.
         self.assertEqual(revived.count("RearmRescueAfterDeath(r);"), 3)
@@ -136,8 +142,8 @@ class TimeSinksWiringTest(unittest.TestCase):
 
     def test_death_pauses_rearm_the_rescue(self):
         for start, pause in (
-                ("inline bool LeadRevivedAway(Run& r, const Facts& f)", 'Pause(r, "the lead bot died and came back "'),
-                ("inline bool WaitForFallen(Run& r, const Facts& f)", 'Pause(r, "the lead bot is dead: revive it, then .bot run resume ("'),
+                ("inline bool LeadRevivedAway(Run& r, const Facts& f, std::string& order)", 'Pause(r, "the lead bot died and came back "'),
+                ("inline bool WaitForFallen(Run& r, const Facts& f)\n{", 'Pause(r, "the lead bot is dead: revive it, then .bot run resume ("'),
                 ("    if (wipe && !autoRegroup && !r.wipeStopDue)\n", 'Pause(r, std::to_string(partyDead) + " dead: regroup (cmd revive party), then .bot run resume ("')):
             block = body(POLICY, start, pause)
             self.assertTrue(block.rstrip().endswith("RearmRescueAfterDeath(r); // a death: the resume's walk back may teleport once more"), start)

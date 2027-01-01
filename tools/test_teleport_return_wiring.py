@@ -70,8 +70,8 @@ class TeleportReturnWiringTest(unittest.TestCase):
         for line in ("Summon cancelled bot %s became incompatible before teleport",
                      "Summon aborted bot %s still in combat",
                      "Summon teleport rejected for bot %s"):
-            after = update[update.index(line):]
-            self.assertIn("++m_summonCancels[state.botGuid.GetCounter()];", after[:300], line)
+            # Up to the end of its own branch, however long the log line is.
+            self.assertIn("++m_summonCancels[state.botGuid.GetCounter()];", body(update, line, "continue;"), line)
         self.assertNotIn("++m_summonCancels", body(update, "became incompatible before follow restore", "continue;"))
 
     def test_hold_stamped_every_tick_before_the_state_checks(self):
