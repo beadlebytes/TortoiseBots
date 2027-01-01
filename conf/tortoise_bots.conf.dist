@@ -110,15 +110,6 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.RpgRelevanceCache = 0
 
-# Cheaper lookups in a crowd (0 = off, 1 = on, 2 = on, and 1 call in 20 also runs the old way and compares). Same
-# answers with less work for three lookups that grow with the crowd: "can I craft here" (what the bot can craft is worked
-# out once per rpg target pick, not once per target), "nearest friendly players" (searches players only, not creatures)
-# and "possible rpg targets" (skips players, and checks friend or foe only for units that can still be a target).
-# With BotPerfHost 1, "BOTPERF cheapLookups" counts them every 30 s, also at 0; with 2 its *Differ= should stay 0, and
-# "BOTPERF cheapLookups differ" names the first ones. Read at startup and on .reload config.
-# aiplayerbot.conf wins when it sets the key too.
-# AiPlayerbot.CheapLookups = 0
-
 # Less work to fill a bot's list of possible actions each turn, with the same list as the result (0 = off, 1 = on).
 # ActionPickCache: found actions are remembered, an action that is listed already is not built again, and the default
 # actions of all strategies are kept as one list. ActionPickSkipTriggers: chat and packet triggers are only checked after
@@ -133,7 +124,7 @@ TortoiseBots.LogLevel = 2
 
 # No players among the rpg targets of a bot whose travel target has no entry (0 = off, 1 = on). A travel target without an
 # entry has entry 0, and so has every player, so with 0 every player nearby becomes an rpg target then. This changes what
-# bots pick. "BOTPERF cheapLookups" counts it at both values: entryZero= searches, playersLetIn= players.
+# bots pick. With BotPerfHost 1, "BOTPERF cheapLookups" counts it every 30 s at both values: entryZero= searches, playersLetIn= players.
 # Read at startup and on .reload config. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.RpgTargetsSkipPlayers = 0
 

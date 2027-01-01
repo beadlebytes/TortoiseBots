@@ -4801,9 +4801,8 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.AsyncMovePlanRelaunch = 0
 # AiPlayerbot.AsyncMovePlanWaitMs = 0
 
-# Same answers with less work in a crowd, and no players among the rpg targets of a travel target without an entry.
-# See conf/tortoise_bots.conf.dist for these two (read at startup and on .reload config). 0 - off (Default)
-# AiPlayerbot.CheapLookups = 0
+# No players among the rpg targets of a travel target without an entry.
+# See conf/tortoise_bots.conf.dist (read at startup and on .reload config). 0 - off (Default)
 # AiPlayerbot.RpgTargetsSkipPlayers = 0
 
 # Less work to fill a bot's list of possible actions each turn, with the same result; Compare is for tests only.
@@ -5359,8 +5358,8 @@ AiPlayerbot.PerfMonEnabled = 0
 #   TurnProfileTop: how many names each window lists (1..5000, default 40).
 #       A full listing needs about 2000, and writing it makes one world update
 #       about 0.2 s long, so raise it only for a while: this one is read at
-#       startup and on .reload config. The three lookups of
-#       AiPlayerbot.CheapLookups are always listed.
+#       startup and on .reload config. "rpg eval rpg craft", "nearest
+#       friendly players" and "possible rpg targets" are always listed.
 AiPlayerbot.TurnProfile = 0
 AiPlayerbot.TurnProfileTop = 40
 

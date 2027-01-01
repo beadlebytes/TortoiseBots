@@ -213,8 +213,9 @@ namespace ai
         virtual bool IsActive() override;
 
     private:
-        // Goes through every recipe for this one target. The bags and the target itself are checked before.
-        bool CanCraftAt(GuidPosition const& guidP);
+        // Asked outside an rpg target pick (cheaplookups::CraftPick): goes through every recipe for this one target.
+        // The bags and the target itself are checked before.
+        bool CanCraftOutsidePick(GuidPosition const& guidP);
     };
 
     class RpgTradeUsefulTrigger : public RpgTrigger
