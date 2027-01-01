@@ -2426,6 +2426,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // it still runs.
     LastMovement& replayLog = AI_VALUE(LastMovement&, "last movement");
     BlindWalk::Course course; // for the counter after the launch
+    bool roadWalk = false;    // for the "trips out of time" line
     if (!hazardRewrote && ai::RouteReplayApplies(hazardRewrote,
             bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING) ||
             sServerFacade.IsUnderwater(bot)))
@@ -2446,6 +2447,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         std::size_t replayedGoal = 0;
         course.asked = true;
         course.roadAt = firstKept;
+        roadWalk = firstKept < path.size();
         if (goals.empty())
         {
             course.onRoad = firstKept < path.size();
@@ -2516,6 +2518,8 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     init.Launch();
     bool const refused = bot->movespline->GetId() == firstId;
     course.asked = course.asked && !refused;
+    if (roadWalk && !refused)
+        AI_VALUE(TravelTarget*, "travel target")->MarkRoadTrip();
     CountWalkSent(ai, bot, botPos, course, refused ? BlindWalk::kRefused : hazardRewrote ? BlindWalk::kHazard : BlindWalk::kWater,
         pointPath, movePath.GetPath()); // never on a boat: MoveTo2 has left before
     dispatchMove.floorMark.Walk(LandWalkFloor::kMain, firstId, bot->movespline->GetId(), pointPath.back().x, pointPath.back().y, pointPath.back().z);

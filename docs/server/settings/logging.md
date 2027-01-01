@@ -701,6 +701,14 @@ After a `.reload config` the next line covers both values of the setting.
 
 `.bot travelroute` says the same for one trip in a `roads:` line, with the place of each gap.
 
+### Trips out of time line
+
+`TortoiseBots: trips out of time (<s> s): over a road <n>, arrived <n>, cut short <n>; others <n>, arrived <n>, cut short <n>` is written every five minutes, also when all are 0. Temporary, log only. A bot has twice the straight running time for a trip, at least 30 seconds; then the trip ends and the bot picks another.
+- The first count of each half: trips that ended because that time was up. Compare it with `arrived` of the same half, not with the other half: trips over a road are the longer ones.
+- `cut short`: trips dropped on purpose by setting a shorter time. They did not run out.
+- `over a road`: the bot set off on at least one walk that led over a road of `TravelRoads`. A walk bent around a hazard or begun in water does not count as one.
+- Left out: trips that end in another way (failed moves, a destination no longer wanted) and forced trips, which have no time limit. A trip whose target is set again, for example by the unstuck step, starts with new time.
+
 ### Flight plan lines
 
 `TortoiseBots: flight plans (<s> s, FlightPlanGoalYd <n>): made <n>, boarded <n>, dropped <n> (go <n>, world buff <n>, walk test <n>, new point <n>, other <n>)` is written every five minutes, also when all are 0.

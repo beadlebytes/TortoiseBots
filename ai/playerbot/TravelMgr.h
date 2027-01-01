@@ -7,6 +7,7 @@
 #include "strategy/values/TravelValues.h"
 #include "WorldSquare.h"
 #include "UnreachablePointPolicy.h"
+#include "policy/travel/TripClockPolicy.h"
 #include <unordered_set>
 #include <shared_mutex>
 
@@ -441,7 +442,13 @@ namespace ai
 		std::vector<std::string> GetConditions() { return travelConditions; }
 
 		void SetStatus(TravelStatus status);
-		void SetExpireIn(uint32 expireMs) { statusTime = GetExpiredTime() + expireMs; }
+		void SetExpireIn(uint32 expireMs)
+		{
+			clockCut = clockCut || TripClock::Shortens(expireMs, GetTimeLeft());
+			statusTime = GetExpiredTime() + expireMs;
+		}
+		// Its walk leads over a road ("trips out of time" line).
+		void MarkRoadTrip() { roadTrip = m_status == TravelStatus::TRAVEL_STATUS_TRAVEL; }
 		void SetForced(bool forced1) { forced = forced1; }
 		void SetGroupCopy(GuidPosition member) { groupMember = member; }
 
@@ -470,6 +477,9 @@ namespace ai
 		uint32 extendRetryCount = 0;
 		uint32 moveRetryCount = 0;
 		float handInBestDistance = -1.0f;
+		// For the "trips out of time" line only, since the last SetStatus.
+		bool roadTrip = false;
+		bool clockCut = false; // SetExpireIn shortened the clock
 
 		TravelDestination* tDestination = nullptr;
 		std::vector<std::string> travelConditions = {};

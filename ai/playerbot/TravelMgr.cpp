@@ -1334,6 +1334,7 @@ void TravelTarget::CopyTarget(TravelTarget* const target) {
 
 void TravelTarget::SetStatus(TravelStatus status) {
     m_status = status;
+    roadTrip = clockCut = false;
     startTime = WorldTimer::getMSTime();
 
     switch (m_status) {
@@ -1510,6 +1511,8 @@ void TravelTarget::CheckStatus()
     if (statusTime != 0 && GetTimeLeft() <= 0 && !IsForced())
     {
         ai->TellDebug(ai->GetMaster(), "Travel target expired because the status time was exceeded.", "debug travel");
+        if (GetStatus() == TravelStatus::TRAVEL_STATUS_TRAVEL)
+            TripClock::Count(TripClock::Counters(), roadTrip, clockCut ? TripClock::kCutShort : TripClock::kOutOfTime);
         SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);
         // No ClearValues: the time-boxed purpose park (flag + timestamp) must
         // survive a routine expiry of another purpose; the request gate clears
@@ -1523,6 +1526,8 @@ void TravelTarget::CheckStatus()
 
         if (HasArrived)
         {
+            if (!IsForced())
+                TripClock::Count(TripClock::Counters(), roadTrip, TripClock::kArrived);
             if (ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
             {
                 ai->TellDebug(ai->GetMaster(), "The target is clearing because it was a travel once destination.", "debug travel");
