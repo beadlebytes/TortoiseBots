@@ -1283,6 +1283,8 @@ bool RandomBotService::NotePresence(size_t i)
 
 void RandomBotService::RemoveExpiredBots(BotSlices::Slice slice)
 {
+    // Once a round. In slices an order given since then is not known yet: a bot at its time limit in that second is
+    // logged out once, and the order logs it in again first.
     if (!slice.index)
     {
         m_unfinishedOrderBots.clear();
@@ -1432,7 +1434,8 @@ void RandomBotService::RemoveExpiredBots(BotSlices::Slice slice)
         // zero) while leaving `was a bot` set made the next pass read it as "left 0 ms after
         // entering the world" and set the character aside for an hour - on 2026-09-30 that
         // parked 105 of 500 bots outside the world (level ladder pass: online 395/500,
-        // offline eligible 2). Clear both, so only a genuine quick logout is held back.
+        // offline eligible 2). Clear both, so only a genuine quick logout is held back
+        // (in slices the age is set instead, see letGoAgeMs).
         m_wasBot[i] = 0;
         m_ageMs[i] = letGoAgeMs;
     }
