@@ -226,7 +226,7 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # (2D, same map) of each real player (and the test anchor, player=0). Below LivingNearMin, free pool bots on that map,
 # nearest first, get a travel target to one of the 3 travel nodes nearest the player within the radius; first in the
 # LivingMovesPerSecond budget. Never pulls past LivingNearMax (zone steers skip nodes in reach of a full player).
-# Per minute the director line adds " near=<guidLow>:<n>/<min>-<max> steerNear= relocated="; each steer logs
+# Per minute the director line adds " near=<guidLow>:<n>/<min>-<max> steerNear="; each steer logs
 # "director steer-near bot= player= fromYd= toNode= map=".
 # LivingNearMin, LivingNearMax (0-200 bots each; a Max below Min counts as Min) and LivingMovesPerSecond are read again about every 10 s; the others here once, at the start.
 # Log: a "run switch" line for each on every change.

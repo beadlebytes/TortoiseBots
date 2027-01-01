@@ -777,7 +777,7 @@ struct DirectorState
     double credit = 0.0;
     uint32_t steered = 0, arrived = 0, expired = 0, left = 0, stayed = 0;
     std::map<uint32_t, uint32_t> lastDemand, lastHave;
-    uint32_t steerNear = 0, relocated = 0;                  // N1/N2, since the minute line
+    uint32_t steerNear = 0;                                 // since the minute line
     std::vector<TortoiseBots::Director::NearCount> lastNear; // per player: bots within the radius and its band (last pass)
     // (player guidLow, zone) -> why pool bots were not steered to it, since the minute line (log only)
     std::map<std::pair<uint32_t, uint32_t>, TortoiseBots::Director::DonorTally> donors;
@@ -2610,7 +2610,7 @@ uint32_t s_nearLineMs = 0;   // the window's start
 // LOD go/no-go (planner 2026-12-19): the window's pool turn time by band (near/mid/far), and its combat part, on BOTPERF.
 uint64_t s_lodUs[3] = {};
 uint64_t s_lodCombatUs[3] = {};
-uint64_t s_lodRunUs[3] = {}; // ... and its dungeon-run part out of combat (never floored; wow)
+uint64_t s_lodRunUs[3] = {}; // ... and its dungeon-run part out of combat
 } // namespace
 
 // The override registry's switches and its restore (BotOverrides.h), the latter reusable per bot.
@@ -9857,8 +9857,8 @@ void BotManager::UpdateBots(uint32_t diff)
                 }
                 TB_LOG_BASIC("TortoiseBots: %s%s travelOnce=%u travelOnceOut=%u%s%s%s", TortoiseBots::Director::Line(
                     d.lastDemand, d.lastHave, d.steered, d.arrived, d.expired, static_cast<uint32_t>(d.enRoute.size()),
-                    d.left, d.stayed).c_str(), TortoiseBots::Director::NearPart(d.lastNear, d.steerNear,
-                    d.relocated).c_str(), travelOnceNow, travelOnceOut, Overrides::LinePart(overrides.Count(),
+                    d.left, d.stayed).c_str(), TortoiseBots::Director::NearPart(d.lastNear,
+                    d.steerNear).c_str(), travelOnceNow, travelOnceOut, Overrides::LinePart(overrides.Count(),
                     orphans, forcedLeftover).c_str(),
                     conf.stateGuard ? Overrides::GuardPart(d.guard).c_str() : "", d.tosses.Part().c_str());
                 d.tosses.NextLine();
@@ -9870,7 +9870,7 @@ void BotManager::UpdateBots(uint32_t diff)
                 d.guard.NextLine();
                 for (auto it = d.retargets.begin(); it != d.retargets.end();)
                     it = Overrides::RetargetForgettable(it->second, turnNowMs) ? d.retargets.erase(it) : std::next(it);
-                d.steered = d.arrived = d.expired = d.left = d.stayed = d.steerNear = d.relocated = 0;
+                d.steered = d.arrived = d.expired = d.left = d.stayed = d.steerNear = 0;
                 if (FarLodOn(turnNowMs) || !m_farParked.empty())
                 {
                     uint32_t heldMaxMs = 0;

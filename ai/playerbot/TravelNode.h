@@ -78,7 +78,7 @@ namespace ai
         // Whether this unit's plan may read a snapshot: a player bot, grounded, not on a
         // transport, on map 0 or 1. Any other plan reads the live bot.
         static bool Wanted(Unit* unit);
-        // The reads, in the order and with the conditions the old code had. Must run on the thread
+        // The reads, in the order and with the conditions a plan from the live bot has. Must run on the thread
         // that owns the bot: today the caller of getFullPath, which is the bot's map update thread
         // (MovementActions, FishAction) or the world thread (WalkTest, TravelRoute and DebugPosition
         // commands). Step 2 takes it there and only hands the plan to a worker.
@@ -113,8 +113,7 @@ namespace ai
         bool isAllianceTeam = false;     // GetTeam() == ALLIANCE (flight path mounts)
         FactionTemplateEntry const* factionTemplate = nullptr; // its race's, not the one it wears (game master, mind control)
         std::array<bool, 8 * 32 + 1> taxiNodeKnown{}; // IsTaximaskNodeKnown(i) for i < size; false above
-        bool realPlayerMaster = false;
-        // Area triggers this bot may not take. Every other trigger is usable: the old check
+        // Area triggers this bot may not take. Every other trigger is usable: the live check
         // refuses only by a failed condition (a teleport trigger on the bot's map), a refusal
         // AreaTriggerAction recorded, or the tram rule.
         std::unordered_set<uint32> areaTriggerRefused;

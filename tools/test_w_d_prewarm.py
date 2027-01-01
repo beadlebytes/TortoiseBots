@@ -7,7 +7,7 @@ T5 runs world bots' turns on pool threads. A static map a turn fills lazily, or 
 - MailAction's processor map: filled once (PrewarmProcessors), read with find.
 - The capital inns (EnchantCapital): one function owns the magic statics (CapitalInnFor).
 - PlayerbotAIConfig's load calls the three prewarms.
-Already safe and not repeated here: EmoteAction and PossibleRpgTargetsValue (std::call_once in the constructor),
+Already safe and not repeated here: EmoteAction (std::call_once in the constructor),
 ItemUsageValue's reagent and vendor sets (filled at load). Function-local statics stay under test_t4_static_rule.py.
 Run: python -I tools/test_w_d_prewarm.py
 """

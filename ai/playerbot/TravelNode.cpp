@@ -223,7 +223,7 @@ bool TravelPlanSnapshot::Wanted(Unit* unit)
     return !bot->GetTransport() && !bot->IsFlying() && !bot->IsTaxiFlying();
 }
 
-// Teleport area triggers: the only ones the old check can refuse (no teleport, no condition, and
+// Teleport area triggers: the only ones the live check (canUseAreaTrigger) can refuse (no teleport, no condition, and
 // AreaTriggerAction records a refusal only for a trigger with a teleport). Static after startup.
 static std::vector<uint32> const& TeleportAreaTriggers()
 {
@@ -288,7 +288,7 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
 
     // canUseAreaTrigger, for every trigger it could refuse. The refusal value is only read
     // where AreaTriggerAction created it: an uncreated one holds its default 0, never > now.
-    s.realPlayerMaster = ai && ai->HasRealPlayerMaster();
+    bool const realPlayerMaster = ai && ai->HasRealPlayerMaster();
     time_t const now = time(0);
     for (uint32 triggerId : TeleportAreaTriggers())
     {
@@ -305,7 +305,7 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
                 ai->GetAiObjectContext()->GetValue<time_t>("manual time", refused)->Get() > now)
                 usable = false;
 
-            if (usable && at && at->destination.mapId == MAP_DEEPRUN_TRAM && !s.realPlayerMaster)
+            if (usable && at && at->destination.mapId == MAP_DEEPRUN_TRAM && !realPlayerMaster)
                 usable = false;
         }
 
@@ -404,7 +404,7 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
         !s.isAlive ? "dead" :
         s.ignorePathfinding ? "goes without paths" :
         bot->IsInCombat() ? "in combat" :
-        s.realPlayerMaster ? "follows a player" :
+        realPlayerMaster ? "follows a player" :
         roadGroup && roadGroup->GetLeaderGuid() != bot->GetObjectGuid() ? "follows its group" :
         lastFlee && now - lastFlee <= kOwnTripAfterFleeSec ? "just fled" : nullptr;
 
