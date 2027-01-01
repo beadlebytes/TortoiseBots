@@ -42,6 +42,11 @@ class BotSlicesWiringTest(unittest.TestCase):
         self.in_order(update, ["ResolvePinnedBots();", "serve(m_sliceTurn.Next(slices));", "NotePresence(i);", "MaintainOnlinePool();"])
         self.assertEqual(update.count("MaintainOnlinePool();"), 1)
 
+    def test_a_new_list_of_characters_starts_without_old_marks(self):
+        load = body(SERVICE, "void RandomBotService::LoadCandidates(")
+        for name in ("m_ageMs", "m_strategyAgeMs", "m_randomizeAgeMs", "m_servedMs", "m_wasBot", "m_ladderRetryMs"):
+            self.assertIn(name + ".clear();", load)
+
     def test_a_bot_let_go_on_purpose_is_no_quick_logout(self):
         expired = body(SERVICE, "void RandomBotService::RemoveExpiredBots(")
         removals = expired.split("BotManager::Instance().RemoveBot(")[1:]
