@@ -443,6 +443,10 @@ AiPlayerbot.StuckTravelTeleport = 1
 # At most one line a bot in this many seconds (0 to 3600, 0 = every one); the totals count all.
 # AiPlayerbot.CasterMoveStuckLogEverySeconds = 10
 
+# 1 = a bot that walks from dry ground into deep water swims along the surface. 0 = as before: it follows the sea floor first
+# and comes up later. At 1 swimmers also stay up over the last 50 yd before a goal that is not under water. Line every five minutes, also at 0: "ways into deep water ...". Live on `.reload config`.
+# AiPlayerbot.LiftWalkIntoWater = 0
+
 # Bots leave an object alone when its spell holds the user for this many seconds or more (0 to 3600, 0 = off as before,
 # try 60), unless a real player orders that object: the consoles of the toy tanks at the Darkmoon Faire root their user for 300 s.
 # Log line, at most one a minute per object and place: "skipped an object that holds its user". Live on `.reload config`.

@@ -76,6 +76,7 @@
 #include "playerbot/policy/travel/MoveLegPolicy.h"
 #include "playerbot/policy/travel/PathFloorLookPolicy.h"
 #include "playerbot/policy/travel/BlindWalkPolicy.h"
+#include "playerbot/policy/travel/SeaFloorLiftPolicy.h"
 #include "playerbot/SlowTurnNote.h"
 #include "../../../../runtime/ThinkPool.h"
 #include "../../../../runtime/GraphCacheLock.h"
@@ -168,6 +169,17 @@ static bool ReplayStoredLeg(Player* bot, const WorldPosition& botPos, const std:
         return true;
     }
     return false;
+}
+
+// AiPlayerbot.LiftWalkIntoWater: the map's way from dry ground runs over the sea floor, so a bot dived off every beach. MoveTo2
+// lifts the way of a bot in the water before the dispatch; this is for the one it starts on land. tripEnd is the move's goal:
+// when it lies under water the lift leaves the last 50 yd before it, where the bot has to dive. Counted at 0 too.
+static void LiftWalkIntoWater(Player* bot, std::vector<WorldPosition>& path, WorldPosition const& tripEnd)
+{
+    auto const start = std::chrono::steady_clock::now();
+    SeaFloorLift::Result const result = SeaFloorLift::LiftWalk(path, tripEnd, bot, SeaFloorLift::On().load(std::memory_order_relaxed) != 0);
+    SeaFloorLift::Count(SeaFloorLift::Counters(), result,
+        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - start).count());
 }
 
 // One "move refused: magma" line per bot per this many seconds.
@@ -2316,7 +2328,7 @@ static void CountWalkSent(PlayerbotAI* ai, Player* bot, WorldPosition const& bot
     BlindWalk::WorstWalk().Offer(std::move(place));
 }
 
-bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking)
+bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, WorldPosition const& tripEnd)
 {
     MotionMaster& mm = *bot->GetMotionMaster();
     LastMovement& dispatchMove = AI_VALUE(LastMovement&, "last movement");
@@ -2484,6 +2496,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             course.shift = static_cast<std::ptrdiff_t>(replayPath.size()) - static_cast<std::ptrdiff_t>(replayedGoal + 1);
             replayPath.insert(replayPath.end(), path.begin() + replayedGoal + 1, path.end());
             path = std::move(replayPath);
+            LiftWalkIntoWater(bot, path, tripEnd);
         }
         else
         {
@@ -3647,7 +3660,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     }
 
     profMove.Next(profDispatchSlot, "move dispatch");
-    if (!DispatchMovement(movePath, generatePath, masterWalking))
+    if (!DispatchMovement(movePath, generatePath, masterWalking, endPos))
     {
         // DispatchMovement stamps its own site (dispatch-short / hazard-short).
         lastMove.setPath(TravelPath());
