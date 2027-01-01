@@ -18,9 +18,12 @@ namespace ai
         SwimTooLong,    // SwimHandoff: too long to check for magma
         PlanDeadline,   // the route search ran out of the turn's time
         PlanPending,    // the route is still being made on the think pool
+        FarTeleportRefused, // the core refused the teleport that stands in for a walk nobody sees
+        PlaceUnstick,   // no way, so the bot was put beside its master (TryPlaceUnstick)
         // Sent, or a wait that counts as done.
         StoodTeleport,  // waits out a walk skipped by teleport
         StoodTransport, // waits for a boat, zeppelin or lift
+        StoodFarTeleport, // the teleport that stands in for a walk nobody sees
         StoodFly,
         StoodSwim,      // the core's own swim (SwimHandoff)
         StoodSpecial,   // a portal, trigger, flight, boat or spell step
@@ -28,7 +31,7 @@ namespace ai
         StoodMap,       // the walking map's way to the end of the leg
         StoodMapPart,   // the walking map's way, then saved points
         StoodRoad,      // on a road, walked as stored
-        StoodSaved,     // saved points: the walking map had no way to any of them
+        StoodSaved,     // saved points: no way of the walking map was accepted
         StoodWater,     // saved points of a bot in the water, the walking map is not asked
         StoodHazard,    // a way bent round a hazard
         StoodRefused,   // the core refused the path
@@ -45,8 +48,11 @@ namespace ai
             case MoveNote::SwimTooLong: return "swim-too-long";
             case MoveNote::PlanDeadline: return "plan-deadline";
             case MoveNote::PlanPending: return "plan-pending";
+            case MoveNote::FarTeleportRefused: return "far-teleport-refused";
+            case MoveNote::PlaceUnstick: return "place-unstick";
             case MoveNote::StoodTeleport: return "stood-teleport";
             case MoveNote::StoodTransport: return "stood-transport";
+            case MoveNote::StoodFarTeleport: return "stood-far-teleport";
             case MoveNote::StoodFly: return "stood-fly";
             case MoveNote::StoodSwim: return "stood-swim";
             case MoveNote::StoodSpecial: return "stood-special";

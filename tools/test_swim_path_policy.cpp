@@ -653,7 +653,7 @@ static void TestDeclineNamesItsReason()
     for (std::uint32_t const type : types)
         for (int bits = 0; bits < 64; ++bits)
             for (float const ground : { 10.0f, 30.0f, 30.1f })
-                for (float const surface : { -4.1f, 0.0f, 4.1f })
+                for (float const surface : { -5.1f, -5.0f, 0.0f, 5.0f, 5.1f })
                     for (float const end : { 50.0f, 100.0f, 100.1f })
                     {
                         SwimHandoffFacts f;
@@ -676,6 +676,31 @@ static void TestDeclineNamesItsReason()
                         ++(kind == SwimHandoff::None ? declined : taken);
                     }
     CHECK(declined > 0 && taken > 0);
+
+    // One fact wrong at a time: that one is named.
+    SwimHandoffFacts good;
+    good.inWater = good.stalled = true;
+    good.coreType = kPathTypeNormal | kPathTypeNotUsingPath;
+    good.swimmableHere = good.endHasGround = good.surfaceLineClear = good.endInWater = true;
+    good.endSwimmable = good.coreLineHitsModel = false;
+    good.endGroundYd = 10.0f;
+    good.endFromSurfaceYd = 0.0f;
+    good.endFromBot = 50.0f;
+    good.surfaceBandYd = kSwimStallSurfaceBandYd;
+    auto const out = [&](auto&& change) { SwimHandoffFacts f = good; change(f); return std::string(SwimOutMiss(f)); };
+    auto const core = [&](auto&& change) { SwimHandoffFacts f = good; change(f); return std::string(SwimCoreLineMiss(f)); };
+    CHECK(out([](SwimHandoffFacts&) {}) == "fits" && core([](SwimHandoffFacts&) {}) == "fits");
+    CHECK(out([](SwimHandoffFacts& f) { f.swimmableHere = false; }) == "not-swimmable-here");
+    CHECK(out([](SwimHandoffFacts& f) { f.endSwimmable = true; }) == "end-in-water");
+    CHECK(out([](SwimHandoffFacts& f) { f.endHasGround = false; }) == "end-without-ground");
+    CHECK(out([](SwimHandoffFacts& f) { f.endGroundYd = 30.1f; }) == "end-too-far");
+    CHECK(out([](SwimHandoffFacts& f) { f.endFromSurfaceYd = 5.1f; }) == "end-off-the-surface");
+    CHECK(out([](SwimHandoffFacts& f) { f.endFromSurfaceYd = -5.1f; }) == "end-off-the-surface");
+    CHECK(out([](SwimHandoffFacts& f) { f.surfaceLineClear = false; }) == "line-blocked");
+    CHECK(core([](SwimHandoffFacts& f) { f.coreType = kPathTypeIncomplete; }) == "no-straight-line");
+    CHECK(core([](SwimHandoffFacts& f) { f.endInWater = false; }) == "end-not-in-water");
+    CHECK(core([](SwimHandoffFacts& f) { f.coreLineHitsModel = true; }) == "model-on-the-line");
+    CHECK(core([](SwimHandoffFacts& f) { f.endFromBot = 100.1f; }) == "line-too-long");
 }
 
 int main()

@@ -3,7 +3,8 @@
 Rows said "none" when a refusal had no reason, and when a move went out but the
 bot stood (MoveToTravelTargetAction counts that as a failed move too). This pins:
 - every `return false` of the travel move's own functions has a reason or a note
-  before it, and every way a move goes out has a note;
+  before it, every other way out is on a list, and every way a move goes out has a note;
+- each place that writes a note or a decline line, by function and in order, so none can go unseen;
 - only the row reads the note: no rule may choose by it;
 - the swim rescue's decline line has a stamp of its own, 60 s per bot.
 """
@@ -32,6 +33,7 @@ NAMES = ("moveFailReason = MOVE_FAIL_", "moveNote = ", "RefuseMagmaMove(", "Disp
 class MoveNoteWiringTest(unittest.TestCase):
     def check_named(self, name, pattern, lines_back=9):
         lines = body(MOVES, name).split("\n")
+        lines[0] = ""  # the function's own name names nothing
         found = 0
         for i, line in enumerate(lines):
             if re.search(pattern, line):
@@ -57,6 +59,42 @@ class MoveNoteWiringTest(unittest.TestCase):
         self.assertIn("dispatchMove.moveNote = refused ? ai::MoveNote::StoodRefused : sentNote;", dispatch)
         self.assertIn("moveNote = ai::MoveNote::StoodSwim;",
                       body(MOVES, "MovementAction::SwimHandoffResult MovementAction::SwimHandoff("))
+
+    def test_no_way_out_hides_in_another_call(self):
+        def others(name):
+            return [r for r in re.findall(r"\breturn ([^;]+);", "\n".join(l.split("//")[0] for l in body(MOVES, name).split("\n")))
+                    if r not in ("false", "true")]
+        self.assertEqual(others("bool MovementAction::MoveTo2("), ["HandleSpecialMovement(movePath)", "teleported"])
+        self.assertEqual(others("bool MovementAction::WalkChecked("), [])
+
+    def test_each_note_is_written_where_it_belongs(self):
+        written = {
+            "bool MovementAction::WalkChecked(": ["WalkBlocked", "WalkNear"],
+            "bool MovementAction::DispatchMovement(": ["OtherMap", "StoodPoint", "StoodPoint", "StoodHazard", "StoodWater", "StoodSaved",
+                "StoodRoad", "StoodMap", "StoodMapPart", "StoodRefused"],
+            "MovementAction::SwimHandoffResult MovementAction::SwimHandoff(": ["SwimClipped", "SwimClipped", "SwimTooLong", "StoodSwim"],
+            "bool MovementAction::MoveTo2(": ["None", "StoodTeleport", "StoodTransport", "StoodFly", "PlanDeadline", "PlanPending",
+                "StoodSpecial", "StoodFarTeleport", "FarTeleportRefused"],
+            "bool MovementAction::TryPlaceUnstick(": ["PlaceUnstick"],
+        }
+        for name, notes in written.items():
+            self.assertEqual(re.findall(r"MoveNote::(\w+)", body(MOVES, name)), notes, name)
+        self.assertEqual({n for notes in written.values() for n in notes}, set(re.findall(r"^        (\w+),", POLICY, re.M)))
+        # A note after the clear, which takes the reason with it.
+        unstick = body(MOVES, "bool MovementAction::TryPlaceUnstick(")
+        self.assertLess(unstick.index("lastMove.clear();"), unstick.index("MoveNote::PlaceUnstick;"))
+
+    def test_each_swim_rescue_that_declines_says_why(self):
+        swim = body(MOVES, "MovementAction::SwimHandoffResult MovementAction::SwimHandoff(")
+        self.assertIn("if (stalled)\n            LogSwimRescueDeclined(bot, lastMove, moveEnd, why, core);", swim)
+        self.assertEqual(re.findall(r"\bdeclined\((.*)\);", swim), ['"excluded"', "ai::SwimOutMiss(f), ai::SwimCoreLineMiss(f)",
+            '"core-path-empty"', '"clipped"', '"clipped"', '"too-long-to-check"', '"slime"', '"magma"'])
+        # From there on every refusal has such a line close before it.
+        tail = swim[swim.index("auto const declined"):].split("\n")
+        outs = [i for i, line in enumerate(tail) if re.search(r"return SwimHandoffResult::(NotTaken|Refused);", line)]
+        self.assertEqual(len(outs), 7)
+        for i in outs:
+            self.assertIn("declined(", "\n".join(tail[max(0, i - 14):i]), tail[i])
 
     def test_a_try_starts_without_a_note(self):
         self.assertIn("moveNote = ai::MoveNote::None;\n    ++lastMove.moveTries;", MOVES)

@@ -3535,11 +3535,13 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
         {
             time_t now = time(0);
             lastMove.SetNextTeleport(now + (time_t)MoveDelay(startPos.distance(teleportPosition)), now, NextTeleportBy::Far);
-            return bot->TeleportTo(teleportPosition.GetMapId(),
+            bool const teleported = bot->TeleportTo(teleportPosition.GetMapId(),
                 teleportPosition.getX(),
                 teleportPosition.getY(),
                 teleportPosition.getZ(),
                 startPos.GetAngleTo(teleportPosition));
+            lastMove.moveNote = teleported ? ai::MoveNote::StoodFarTeleport : ai::MoveNote::FarTeleportRefused;
+            return teleported;
         }
     }
 
@@ -3885,7 +3887,10 @@ bool MovementAction::TryPlaceUnstick(LastMovement& lastMove)
         bot->GetName(), state.lastStreakMs / 1000, static_cast<int>(in.masterYd), moved ? "teleported" : "refused");
 
     if (moved)
+    {
         lastMove.clear();
+        lastMove.moveNote = ai::MoveNote::PlaceUnstick; // the clear took the reason with it
+    }
     return moved;
 }
 
