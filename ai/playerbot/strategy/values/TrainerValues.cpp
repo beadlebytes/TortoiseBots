@@ -163,21 +163,21 @@ trainableSpellMap* TrainableSpellMapValue::Calculate()
 // The kept list, or a new one when the signature changed. In the first hour of a server run
 // some kept lists are made anew too, to see that they are still right.
 template <class List, class Make>
-static List KeptOrNew(Player* bot, bool& calculated, TrainerStateSignature& signature, List const& kept, Make make)
+static List KeptOrNew(TrainerLists::Which which, Player* bot, bool& calculated, TrainerStateSignature& signature, List const& kept, Make make)
 {
     TrainerStateSignature const now = TrainerStateSignature::Of(bot);
     if (calculated && now == signature)
     {
-        if (!TrainerLists::KeptAndCompare(TrainerLists::Counters(), sWorld.GetUptime()))
+        if (!TrainerLists::KeptAndCompare(TrainerLists::Counters(), which, sWorld.GetUptime()))
             return kept;
 
         List fresh = make();
-        TrainerLists::Compared(TrainerLists::Counters(), fresh == kept);
+        TrainerLists::Compared(TrainerLists::Counters(), which, fresh == kept);
         return fresh;
     }
     calculated = true;
     signature = now;
-    TrainerLists::Made(TrainerLists::Counters());
+    TrainerLists::Made(TrainerLists::Counters(), which);
     return make();
 }
 
@@ -188,19 +188,26 @@ TrainerStateSignature TrainerStateSignature::Of(Player* bot)
     // As Player::HasSpell counts them: a removed or disabled spell is not known.
     for (auto const& [spellId, spell] : bot->GetSpellMap())
         if (spell.state != PLAYERSPELL_REMOVED && !spell.disabled)
-            s.knownSpells += TrainerLists::SpellShare(spellId);
+            s.knownSpells += TrainerLists::Share(spellId);
     s.freeProfessionPoints = bot->GetFreePrimaryProfessionPoints();
-    // Skill value and bonus fields of every slot (Player.cpp PLAYER_SKILL_INDEX
-    // layout: id, value, bonus per slot): any skill-up changes the sum.
+    // Every skill with its value and permanent bonus (Player::GetSkillValueBase; Player.cpp PLAYER_SKILL_INDEX layout: id,
+    // value, bonus per slot, each in the low half but the permanent bonus). Gear and lures change only the temporary
+    // bonus, which no trainer asks for.
     for (uint32 slot = 0; slot < PLAYER_MAX_SKILLS; ++slot)
-        s.skills += uint64(bot->GetUInt32Value(PLAYER_SKILL_INFO_1_1 + slot * 3 + 1)) +
-            bot->GetUInt32Value(PLAYER_SKILL_INFO_1_1 + slot * 3 + 2);
+    {
+        uint32 const field = PLAYER_SKILL_INFO_1_1 + slot * 3;
+        uint32 const skill = bot->GetUInt32Value(field) & 0xFFFF;
+        if (!skill)
+            continue;
+        uint32 const base = (bot->GetUInt32Value(field + 1) & 0xFFFF) + (bot->GetUInt32Value(field + 2) >> 16);
+        s.skills += TrainerLists::Share((skill << 16) | (base & 0xFFFF));
+    }
     return s;
 }
 
 std::vector<TrainerSpell const*> TrainableSpellsValue::Calculate()
 {
-    return KeptOrNew(bot, calculated, signature, value, [this] { return MakeList(); });
+    return KeptOrNew(TrainerLists::kSpells, bot, calculated, signature, value, [this] { return MakeList(); });
 }
 
 std::vector<TrainerSpell const*> TrainableSpellsValue::MakeList()
@@ -262,7 +269,7 @@ std::string TrainableSpellsValue::Format()
 
 std::vector<int32> AvailableTrainersValue::Calculate()
 {
-    return KeptOrNew(bot, calculated, signature, value, [this] { return MakeList(); });
+    return KeptOrNew(TrainerLists::kTrainers, bot, calculated, signature, value, [this] { return MakeList(); });
 }
 
 std::vector<int32> AvailableTrainersValue::MakeList()
