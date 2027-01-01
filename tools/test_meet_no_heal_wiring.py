@@ -31,7 +31,7 @@ def query():
 
 
 def candidates():
-    return body(HEAL_VALUE, "Unit* PartyMemberToHeal::Calculate()")
+    return body(HEAL_VALUE, "Unit* PartyMemberToHeal::CalculatePick()")
 
 
 class MeetNoHealWiring(unittest.TestCase):

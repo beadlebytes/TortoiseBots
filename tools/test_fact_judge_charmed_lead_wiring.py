@@ -118,12 +118,12 @@ class Sites(unittest.TestCase):
     def test_order_judge(self):
         text = body("bool HandleCommanderOrder(ChatHandler* handler, char const* args)")
         self.assertEqual(helper_calls(text), [("order.lead", "charmJudge")])
-        # Key off, a dead lead: the first living bot, byte for byte as before.
+        # Key off, a dead lead: the first living bot on its map (SameMapNoAssert: GetMap asserts between maps).
         self.assertIn("""    order.judge = order.lead;
 """, text)
         self.assertIn("""    if (!order.lead->IsAlive() && !charmJudgeOn)
         for (Player* bot : order.bots)
-            if (bot->IsAlive() && bot->IsInWorld() && bot->GetMap() == order.lead->GetMap())
+            if (bot->IsAlive() && bot->IsInWorld() && SameMapNoAssert(bot, order.lead))
             {
                 order.judge = bot;
                 break;
