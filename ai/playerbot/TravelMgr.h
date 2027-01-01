@@ -447,7 +447,13 @@ namespace ai
 			clockCut = clockCut || TripClock::Shortens(expireMs, GetTimeLeft());
 			statusTime = GetExpiredTime() + expireMs;
 		}
-		// Its walk leads over a road ("trips out of time" line).
+		// Right before an arrival ends the trip ("trips out of time" line). Not in SetStatus: UnstuckAction puts a bot at work back there.
+		void CountArrival() const
+		{
+			if (m_status == TravelStatus::TRAVEL_STATUS_TRAVEL && !forced)
+				TripClock::Count(TripClock::Counters(), roadTrip, TripClock::kArrived);
+		}
+		// Its walk leads over a road (same line).
 		void MarkRoadTrip() { roadTrip = m_status == TravelStatus::TRAVEL_STATUS_TRAVEL; }
 		void SetForced(bool forced1) { forced = forced1; }
 		void SetGroupCopy(GuidPosition member) { groupMember = member; }

@@ -2,6 +2,7 @@
 
 The rules and the line are tested in test_trip_clock_policy.cpp; this checks where the module uses them."""
 import pathlib
+import re
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -28,10 +29,17 @@ class TripClockWiringTest(unittest.TestCase):
         out = check.index("if (statusTime != 0 && GetTimeLeft() <= 0 && !IsForced())")
         count = check.index("TripClock::Count(", out)
         self.assertLess(count, check.index("SetStatus(TravelStatus::TRAVEL_STATUS_EXPIRED);", out))
-        arrived = body(TRAVEL, "void TravelTarget::SetStatus(TravelStatus status)")
-        self.assertIn("if (m_status == TravelStatus::TRAVEL_STATUS_TRAVEL && status == TravelStatus::TRAVEL_STATUS_WORK && !IsForced())\n"
-                      "        TripClock::Count(TripClock::Counters(), roadTrip, TripClock::kArrived);\n    m_status = status;", arrived)
-        self.assertEqual(TRAVEL.count("TripClock::Count("), 2)
+        self.assertEqual(TRAVEL.count("TripClock::Count("), 1)
+
+    def test_every_arrival_is_counted_where_it_is_seen(self):
+        # Before the "travel once" branch, which ends the trip without work.
+        self.assertIn("if (HasArrived)\n        {\n            CountArrival();\n", TRAVEL)
+        self.assertIn("if (m_status == TravelStatus::TRAVEL_STATUS_TRAVEL && !forced)\n"
+                      "\t\t\t\tTripClock::Count(TripClock::Counters(), roadTrip, TripClock::kArrived);", TRAVEL_H)
+        service = read("ai/playerbot/strategy/actions/MoveToTravelTargetAction.cpp")
+        work = "target->SetStatus(TravelStatus::TRAVEL_STATUS_WORK);"
+        self.assertEqual(service.count(work), 3)
+        self.assertEqual(len(re.findall(r"target->CountArrival\(\);\n +" + re.escape(work), service)), 3)
 
     def test_only_a_trip_under_way_counts(self):
         check = body(TRAVEL, "void TravelTarget::CheckStatus()")

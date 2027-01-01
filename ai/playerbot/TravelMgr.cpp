@@ -1333,9 +1333,6 @@ void TravelTarget::CopyTarget(TravelTarget* const target) {
 }
 
 void TravelTarget::SetStatus(TravelStatus status) {
-    // Every arrival comes through here: CheckStatus, and a service reached in its wider radius (CheckServiceArrival).
-    if (m_status == TravelStatus::TRAVEL_STATUS_TRAVEL && status == TravelStatus::TRAVEL_STATUS_WORK && !IsForced())
-        TripClock::Count(TripClock::Counters(), roadTrip, TripClock::kArrived);
     m_status = status;
     roadTrip = clockCut = false;
     startTime = WorldTimer::getMSTime();
@@ -1529,6 +1526,7 @@ void TravelTarget::CheckStatus()
 
         if (HasArrived)
         {
+            CountArrival();
             if (ai->HasStrategy("travel once", BotState::BOT_STATE_NON_COMBAT))
             {
                 ai->TellDebug(ai->GetMaster(), "The target is clearing because it was a travel once destination.", "debug travel");

@@ -262,6 +262,7 @@ bool MoveToTravelTargetAction::CheckServiceArrival(TravelTarget* target, std::st
     {
         if (!ServiceTripAtPoint(purpose, entry, location.GetMapId() == bot->GetMapId(), WorldPosition(bot).distance(location)))
             return false;
+        target->CountArrival();
         target->SetStatus(TravelStatus::TRAVEL_STATUS_WORK);
         return true;
     }
@@ -273,6 +274,7 @@ bool MoveToTravelTargetAction::CheckServiceArrival(TravelTarget* target, std::st
         float const arrival = ServiceTripArrivalRadius(flags);
         if (bot->FindNearestCreature((uint32)entry, arrival))
         {
+            target->CountArrival();
             target->SetStatus(TravelStatus::TRAVEL_STATUS_WORK);
             return true;
         }
@@ -281,6 +283,7 @@ bool MoveToTravelTargetAction::CheckServiceArrival(TravelTarget* target, std::st
 
     if (bot->FindNearestGameObject((uint32)-entry, SERVICE_TRIP_COUNTER_ARRIVAL_YD))
     {
+        target->CountArrival();
         target->SetStatus(TravelStatus::TRAVEL_STATUS_WORK);
         return true;
     }
