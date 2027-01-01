@@ -344,8 +344,10 @@ void NoteCastResult(Player* bot, WorldPacket const& packet, std::uint32_t waitMs
     }
     else
     {
-        // A root is not in it: a rooted bot can cast.
-        bool const held = bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) || bot->IsPolymorphed() ||
+        // A root is not in it: a rooted bot can cast. Dead is: a death cuts the cast too, with the health already at 0 and
+        // the death state not set yet.
+        bool const held = !bot->IsAlive() || !bot->GetHealth() ||
+            bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) || bot->IsPolymorphed() ||
             bot->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_SILENCED);
         bool const moving = !bot->movespline->Finalized() || (bot->m_movementInfo.GetMovementFlags() & MOVEFLAG_MASK_MOVING);
         CS::CutWhile const state = held ? CS::CutWhile::Held : (moving ? CS::CutWhile::Walking : CS::CutWhile::Free);
@@ -354,7 +356,7 @@ void NoteCastResult(Player* bot, WorldPacket const& packet, std::uint32_t waitMs
         std::lock_guard<std::mutex> const guard(shard.lock);
         auto const it = shard.bots.find(guid);
         if (it != shard.bots.end())
-            it->second.NoteCutRest(waitMs, state, shard.totals);
+            it->second.NoteCutRest(waitMs, spellId, state, shard.totals);
     }
     NoteCut(bot, spellId);
 }

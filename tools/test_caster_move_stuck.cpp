@@ -243,36 +243,46 @@ int main()
         b.NoteCast(1000, 585, 2500, 0, t, kMin, kEvery, s);
         b.NoteUpdate(1400);
         b.NoteCutSent(1700, 585, false);
-        b.NoteCutRest(2100, CutWhile::Free, t); // 2500 - 400 stored, 300 ago
+        b.NoteCutRest(2100, 585, CutWhile::Free, t); // 2500 - 400 stored, 300 ago
         b.NoteCut(1720, 585, t);
         CHECK(t.cut == 1 && t.serverCut == 1 && t.restMs == 1800 && t.restMaxMs == 1800);
-        b.NoteCutRest(2100, CutWhile::Free, t); // told once
+        b.NoteCutRest(2100, 585, CutWhile::Free, t); // told once
         CHECK(t.serverCut == 1);
         // Its own cancel, and another spell's: not counted.
         b.NoteCast(3000, 585, 2500, 0, t, kMin, kEvery, s);
         b.NoteCutSent(3100, 585, true);
-        b.NoteCutRest(2400, CutWhile::Free, t);
+        b.NoteCutRest(2400, 585, CutWhile::Free, t);
         b.NoteCutSent(3100, 589, false);
-        b.NoteCutRest(2400, CutWhile::Free, t);
+        b.NoteCutRest(2400, 589, CutWhile::Free, t);
         CHECK(t.serverCut == 1);
         // The bot's turn came between the cut and the message: the time since the cut goes on top again.
         b.NoteCutSent(3100, 585, false);
         b.NoteUpdate(3150);
-        b.NoteCutRest(1000, CutWhile::Free, t);
+        b.NoteCutRest(1000, 585, CutWhile::Free, t);
         CHECK(t.serverCut == 2 && t.restMs == 2850 && t.restMaxMs == 1800);
         // Or it cast anew in that turn: the wait is the new cast's.
         b.NoteCast(5000, 585, 2500, 0, t, kMin, kEvery, s);
         b.NoteCutSent(5100, 585, false);
         b.NoteCast(5150, 585, 2500, 0, t, kMin, kEvery, s);
-        b.NoteCutRest(2500, CutWhile::Free, t);
+        b.NoteCutRest(2500, 585, CutWhile::Free, t);
         CHECK(t.serverCut == 2);
         // Walking and held go apart; a wait already over is 0.
         b.NoteUpdate(5150);
         b.NoteCutSent(5250, 585, false);
-        b.NoteCutRest(2500, CutWhile::Walking, t);
+        b.NoteCutRest(2500, 585, CutWhile::Walking, t);
         b.NoteCutSent(5250, 585, false);
-        b.NoteCutRest(50, CutWhile::Held, t);
+        b.NoteCutRest(50, 585, CutWhile::Held, t);
         CHECK(t.serverCut == 2 && t.walkCut == 1 && t.walkRestMs == 2400 && t.heldCut == 1 && t.heldRestMs == 0);
+        // Two cuts sent at once (the bar, then Auto Shot), both told later: the bar's still counts, and once.
+        b.NoteCast(8000, 20904, 3000, 0, t, kMin, kEvery, s);
+        b.NoteUpdate(8000);
+        b.NoteCutSent(8500, 20904, false);
+        b.NoteCutSent(8500, 75, false);
+        b.NoteCutRest(3000, 75, CutWhile::Held, t);
+        CHECK(t.heldCut == 1);
+        b.NoteCutRest(3000, 20904, CutWhile::Held, t);
+        b.NoteCutRest(3000, 20904, CutWhile::Held, t);
+        CHECK(t.heldCut == 2 && t.heldRestMs == 2500 && t.serverCut == 2);
     }
     // A long cast or channel gives no turns: one fight, its time counted, a death in it too. Longer than that is a gap.
     {

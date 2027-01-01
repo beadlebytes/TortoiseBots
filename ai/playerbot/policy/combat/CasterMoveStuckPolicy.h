@@ -262,17 +262,23 @@ public:
     // The core sends "interrupted", on any thread; ownTurn: from inside this bot's own update.
     void NoteCutSent(std::uint32_t nowMs, std::uint32_t spell, bool ownTurn)
     {
+        // Another spell's, such as the Auto Shot cut right after an Aimed Shot: the first cut is still on its way.
+        if (!spell || spell != m_castSpell)
+            return;
         m_cutSent = Mark();
-        if (ownTurn || !m_fight || !spell || spell != m_castSpell || m_cast.Ago(nowMs) > 2 * static_cast<std::int64_t>(m_barMs))
+        if (ownTurn || !m_fight || m_cast.Ago(nowMs) > 2 * static_cast<std::int64_t>(m_barMs))
             return;
         m_cutSent.Set(nowMs);
         m_cutCastMs = m_cast.ms;
+        m_cutSpell = spell;
     }
 
     // The same message reached the bot. waitMs: its wait as it stands, counted down only in the bot's updates; so the
     // time from the last update to the cut comes off (a bot updated since then: on).
-    void NoteCutRest(std::uint32_t waitMs, CutWhile state, Totals& totals)
+    void NoteCutRest(std::uint32_t waitMs, std::uint32_t spell, CutWhile state, Totals& totals)
     {
+        if (spell != m_cutSpell)
+            return;
         Mark const sent = m_cutSent;
         m_cutSent = Mark();
         if (!sent.set || !m_update.set || m_cutCastMs != m_cast.ms)
@@ -458,6 +464,7 @@ private:
     Mark m_update;
     Mark m_cutSent;
     std::uint32_t m_cutCastMs = 0; // the cast it cut
+    std::uint32_t m_cutSpell = 0;
 };
 
 // "reach spell" -> "reach_spell": one word per field.
