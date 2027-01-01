@@ -38,6 +38,7 @@
 #include "../ai/playerbot/policy/gear/TrainerListPolicy.h"
 #include "../ai/playerbot/policy/travel/GapCutPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteJoinPolicy.h"
+#include "../ai/playerbot/policy/travel/SeaFloorLiftPolicy.h"
 #include "../ai/playerbot/policy/travel/KeepPartPolicy.h"
 #include "../ai/playerbot/policy/travel/LongSearchPolicy.h"
 #include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
@@ -385,6 +386,9 @@ static void ReloadTurnCapKeys()
     if (holdSec != ai::HoldObject::LimitSec().exchange(holdSec))
         TB_LOG_BASIC("TortoiseBots: bots leave an object alone whose spell holds the user this long (AiPlayerbot.RpgSkipHoldSec): %u s%s",
             holdSec, holdSec ? "" : " (off)");
+    uint32 const liftWalk = ReadLiveConfUint("LiftWalkIntoWater", "AiPlayerbot.LiftWalkIntoWater") ? 1 : 0;
+    if (liftWalk != ai::SeaFloorLift::On().exchange(liftWalk))
+        TB_LOG_BASIC("TortoiseBots: a walk from dry ground into deep water goes along the surface (AiPlayerbot.LiftWalkIntoWater): %u", liftWalk);
     uint32 const triggerCheck = ReadLiveConfUint("TravelTriggerCheck", "AiPlayerbot.TravelTriggerCheck") ? 1 : 0;
     if (triggerCheck != ai::TravelTrigger::Check().exchange(triggerCheck))
         TB_LOG_BASIC("TortoiseBots: ask every teleport trigger's condition with the bot's own map (AiPlayerbot.TravelTriggerCheck): %u", triggerCheck);
@@ -786,7 +790,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             s_joinPlacesOn = on;
         }
     }
-    // The "jump searches", "elite step away", "travel stands", "travel routes", "moves at a long step", "routes with a bad join", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "direct ways of travel plans", "travel roads", "trips out of time", "trainer lists" and "frozen bots" lines every five minutes, whatever their
+    // The "jump searches", "elite step away", "travel stands", "travel routes", "moves at a long step", "routes with a bad join", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "direct ways of travel plans", "travel roads", "trips out of time", "trainer lists", "ways into deep water" and "frozen bots" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
@@ -825,6 +829,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 TB_LOG_BASIC("TortoiseBots: %s", tripLine.c_str());
                 std::string const trainerLine = ai::TrainerLists::TakeLine(ai::TrainerLists::Counters(), sinceMs / 1000);
                 TB_LOG_BASIC("TortoiseBots: %s", trainerLine.c_str());
+                std::string const liftLine = ai::SeaFloorLift::TakeLine(ai::SeaFloorLift::Counters(), sinceMs / 1000,
+                    ai::SeaFloorLift::On().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", liftLine.c_str());
                 namespace OF = ai::OldFightAnswer;
                 std::string const fightLine = OF::TakeLine(OF::Counters(), sinceMs / 1000);
                 TB_LOG_BASIC("TortoiseBots: %s", fightLine.c_str());

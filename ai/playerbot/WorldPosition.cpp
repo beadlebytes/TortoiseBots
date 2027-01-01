@@ -8,6 +8,7 @@
 #include "TravelNode.h"
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/SwimPathPolicy.h"
+#include "playerbot/policy/travel/SeaFloorLiftPolicy.h"
 #include "../../runtime/PlayerbotAIStorage.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
 #include "playerbot/policy/travel/PointDangerPolicy.h"
@@ -244,62 +245,31 @@ namespace
     }
 
     // See getPathStepFrom: a swimmer's route lifted off the sea floor while it runs over deep water (wow review of
-    // d12f8dfa2): leading shallows (a bot just waded in) are left as they are and the run starts at the first deep
-    // point; the run ends at the first shallow point after it, within kSwimDiveMaxPlaneYd of the end, or past
-    // kSwimLiftRouteYd along the route (cost: points come every 4 yd and the bot re-plans long before); and the
-    // longest prefix whose legs are swim lines is kept, its join to the next mesh point only asked to be in sight.
-    constexpr float kSwimLiftRouteYd = 120.0f;
-    void LiftSeaFloorRoute(std::vector<WorldPosition>& route, WorldPosition const& end, const Unit* bot)
+    // d12f8dfa2). The rule is SeaFloorLiftPolicy.h; here are its water, its swim line and its sight.
+    static_assert(ai::SeaFloorLift::kEndYd == kSwimDiveMaxPlaneYd && ai::SeaFloorLift::kMinDepthYd == kSwimSeaLegMinDepthYd,
+        "SeaFloorLiftPolicy.h out of step with the swim lines above");
+    // toDryGoal: also over the last 50 yd before a goal that is not under water (AiPlayerbot.LiftWalkIntoWater 1).
+    ai::SeaFloorLift::Result LiftSeaFloorRoute(std::vector<WorldPosition>& route, WorldPosition const& end, const Unit* bot, bool toDryGoal)
     {
         TerrainInfo const* const terrain = MoverTerrain(bot);
         Map const* const map = MoverMap(bot);
         if (!terrain || !map)
-            return;
-        std::vector<WorldPosition> lifted = route;
-        size_t first = 0, last = 0; // deep run [first, last], lifted in `lifted`
-        float along = 0.0f;
-        for (size_t i = 1; i < lifted.size(); ++i)
-        {
-            along += route[i - 1].distance(route[i]);
-            WorldPosition& p = lifted[i];
-            if (along > kSwimLiftRouteYd || std::sqrt(p.sqDistance2d(end)) <= kSwimDiveMaxPlaneYd)
-                break;
-            float ground = INVALID_HEIGHT;
-            float const level = terrain->GetWaterLevel(p.getX(), p.getY(), p.getZ(), &ground);
-            bool const deep = level > INVALID_HEIGHT && !(ground > INVALID_HEIGHT && level - ground < kSwimSeaLegMinDepthYd);
-            if (!deep)
+            return {};
+        return ai::SeaFloorLift::Lift(route, end, toDryGoal,
+            [terrain](WorldPosition const& p)
             {
-                if (first)
-                    break;
-                continue;
-            }
-            if (!first)
-                first = i;
-            last = i;
-            if (p.getZ() < level - 1.0f)
-                p.setZ(level - 1.0f);
-        }
-        if (!first)
-            return;
-        // The longest prefix of swim-line legs, from the point before the run.
-        size_t good = first - 1;
-        for (size_t k = first; k <= last; ++k)
-        {
-            if (!SwimPathFits({ lifted[k - 1], lifted[k] }, bot))
-                break;
-            good = k;
-        }
-        // Its join to the next point left on the mesh must be in sight; shorten until it is.
-        auto const inSight = [map](WorldPosition const& a, WorldPosition const& b)
-        {
-            return map->isInLineOfSight(a.getX(), a.getY(), a.getZ() + 0.5f, b.getX(), b.getY(), b.getZ() + 0.5f, true);
-        };
-        while (good >= first && good + 1 < route.size() && !inSight(lifted[good], route[good + 1]))
-            --good;
-        if (good < first)
-            return;
-        for (size_t k = first; k <= good; ++k)
-            route[k] = lifted[k];
+                ai::SeaFloorLift::Water water;
+                water.floor = INVALID_HEIGHT;
+                water.level = terrain->GetWaterLevel(p.getX(), p.getY(), p.getZ(), &water.floor);
+                water.any = water.level > INVALID_HEIGHT;
+                water.ground = water.floor > INVALID_HEIGHT;
+                return water;
+            },
+            [bot](WorldPosition const& a, WorldPosition const& b) { return SwimPathFits({ a, b }, bot); },
+            [map](WorldPosition const& a, WorldPosition const& b)
+            {
+                return map->isInLineOfSight(a.getX(), a.getY(), a.getZ() + 0.5f, b.getX(), b.getY(), b.getZ() + 0.5f, true);
+            });
     }
 }
 
@@ -2018,10 +1988,11 @@ std::vector<WorldPosition> WorldPosition::getPathStepFrom(const WorldPosition& s
     // follow; the stall swim-out then takes it back to the mainland shore 8 yd off). Its leading run of points
     // over deep water (kSwimSeaLegMinDepthYd) and further than kSwimDiveMaxPlaneYd from the end is lifted to
     // 1 yd under the surface, the same x,y; the shallows (a landing) and the dive near the end stay on the mesh.
+    // With LiftWalkIntoWater 1 that dive is kept only for an end under water.
     // Kept only when the lifted run is a swim line (SwimRouteFits); otherwise the route stands as it was.
     if ((type == PATHFIND_NORMAL || type == PATHFIND_INCOMPLETE) && grounded && bot && MoverInWater(bot) &&
         retvec.size() >= 2 && startPos.distance(MoverPosition(bot)) < 5.0f)
-        LiftSeaFloorRoute(retvec, end, bot);
+        LiftSeaFloorRoute(retvec, end, bot, ai::SeaFloorLift::On().load(std::memory_order_relaxed) != 0);
 
     // A partial path that stops in the water short of a point in the water swims
     // on toward it, at most 5 yd a step. Only when the whole straight line from the
@@ -2234,7 +2205,27 @@ bool WorldPosition::cropPathTo(std::vector<WorldPosition>& path, const float max
 void WorldPosition::LiftSeaFloorRouteFor(std::vector<WorldPosition>& route, WorldPosition const& end, const Unit* bot)
 {
     if (bot && route.size() >= 2)
-        LiftSeaFloorRoute(route, end, bot);
+        LiftSeaFloorRoute(route, end, bot, ai::SeaFloorLift::On().load(std::memory_order_relaxed) != 0);
+}
+
+ai::SeaFloorLift::Result ai::SeaFloorLift::LiftWalk(std::vector<WorldPosition>& route, WorldPosition const& end, Unit const* bot, bool change)
+{
+    TerrainInfo const* const terrain = bot ? MoverTerrain(bot) : nullptr;
+    if (!terrain || route.size() < 2)
+        return {};
+    // The way's points lie on the floor of the water, half a yard up at most.
+    auto const isDeep = [terrain](WorldPosition const& p)
+    {
+        GridMapLiquidData water{};
+        return terrain->getLiquidStatus(p.getX(), p.getY(), p.getZ(), MAP_LIQUID_TYPE_WATER | MAP_LIQUID_TYPE_OCEAN, &water) != LIQUID_MAP_NO_WATER &&
+            water.level - p.getZ() >= kMinDepthYd - 0.5f;
+    };
+    if (!MeetsDeepWater(route, isDeep))
+        return {};
+    if (change)
+        return LiftSeaFloorRoute(route, end, bot, true);
+    std::vector<WorldPosition> copy = route;
+    return LiftSeaFloorRoute(copy, end, bot, true);
 }
 
 std::vector<WorldPosition> WorldPosition::getPathFromPath(const std::vector<WorldPosition>& startPath, const Unit* bot, uint8 maxAttempt) const
