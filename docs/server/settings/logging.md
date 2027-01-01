@@ -528,6 +528,8 @@ Every line ends with `ran <ms>, waited <ms>: server log <n> (<ms>), bot log <n> 
 - `waited` long and one part long: that is the cause.
 - `waited` long and all parts short: something that is not counted. A database answer (the server log has the time of each statement), another lock, memory fetched back from disk, or another program on the PC.
 
+The line covers the bot's decision (`Engine::DoNextAction`). A turn of 100 ms or more in `BOTPERF slow` without a slow turn line had a decision of under 100 ms; the rest went to other parts, for example a jump landing or the reaction pass. Leave the line out of every count while `ActionPickCompare` is on, the compare is part of the turn.
+
 The line itself is written after the measuring: a wait in that write belongs to no turn. Before this version turns of 100 to 150 ms were held to one line a second, so a count of lines can go up by itself; compare turns of 150 ms and more with older logs.
 
 ### Jumps shown to players line (`AiPlayerbot.ShowJumpsToPlayers`)

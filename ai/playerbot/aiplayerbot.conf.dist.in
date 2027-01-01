@@ -4811,6 +4811,9 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.ActionPickSkipTriggers = 0
 # AiPlayerbot.ActionPickCompare = 0
 
+# A short walk asks the guards before it plans the path (0 = off, 1 = on). See conf/tortoise_bots.conf.dist.
+# AiPlayerbot.ShortWalkGuardsFirst = 0
+
 # AiPlayerbot.ParallelInstanceThreads = 4
 
 # Crash dumps (T4.2's stop rule: a crash must be readable). 1: at startup the server gets a crash handler that writes

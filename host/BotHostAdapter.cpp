@@ -51,6 +51,7 @@
 #include "../runtime/SafeSpotStats.h"
 #include "../runtime/SpellEpochStats.h"
 #include "../runtime/Cadence.h"
+#include "../runtime/ShortWalkPolicy.h"
 #include "../runtime/WorldPvpPolicy.h"
 #include "../ai/playerbot/strategy/SerialOnlyActions.h"
 #include "../ai/playerbot/WorldPosition.h"
@@ -387,6 +388,10 @@ static void ReloadTurnCapKeys()
     if (pickCompare != ai::actionpick::Compare().exchange(pickCompare))
         TB_LOG_BASIC("TortoiseBots: test only, 1 = compare the queue with the old way, 2 = time both (AiPlayerbot.ActionPickCompare): %u%s",
             pickCompare, pickCompare && !HostPerf::On() ? " (its BOTPERF actionPick lines need AiPlayerbot.BotPerfHost 1)" : "");
+    uint32 const guardsFirst = ReadLiveConfUint("ShortWalkGuardsFirst", "AiPlayerbot.ShortWalkGuardsFirst") ? 1 : 0;
+    if (guardsFirst != ShortWalk::GuardsFirst().exchange(guardsFirst))
+        TB_LOG_BASIC("TortoiseBots: a short walk asks the guards before it plans the path (AiPlayerbot.ShortWalkGuardsFirst): %u",
+            guardsFirst);
     uint32 const profileTop = std::min<uint32>(std::max<uint32>(
         ReadLiveConfUint("TurnProfileTop", "AiPlayerbot.TurnProfileTop", 40), 1), 5000);
     if (profileTop != sPlayerbotAIConfig.turnProfileTop)
@@ -909,6 +914,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 static_cast<unsigned long long>(serialDeferred.first), cadence.c_str());
             if (!serialDeferred.second.empty())
                 TB_LOG_BASIC("TortoiseBots: %s", serialDeferred.second.c_str());
+            TB_LOG_BASIC("TortoiseBots: %s", ShortWalk::TakeWindow().c_str());
             s_firstInstanceCalls = firstInstanceCalls;
             window.Reset();
             s_hostLineMs = nowMs ? nowMs : 1;

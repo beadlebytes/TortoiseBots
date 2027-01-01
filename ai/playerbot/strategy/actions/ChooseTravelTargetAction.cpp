@@ -2,6 +2,7 @@
 #include "runtime/BotOverrides.h"
 #include "runtime/NearStay.h"
 #include "runtime/OpenGroupQuery.h"
+#include "runtime/ShortWalkPolicy.h"
 #include "runtime/T4ParallelAudit.h"
 #include "runtime/T5Audit.h"
 #include "playerbot/GroupMembers.h"
@@ -895,6 +896,9 @@ static TortoiseBots::NearStay::Quiet WanderOnEmptyPick(PlayerbotAI* ai, Player* 
         return Quiet::None;
     slowturn::TurnNote& note = slowturn::Current();
     slowturn::PartTimer const walkTimer(note.wanders, note.wanderUs);
+    namespace SW = TortoiseBots::ShortWalk;
+    bool const guardsFirst = SW::GuardsFirst().load(std::memory_order_relaxed) != 0;
+    SW::Counts& counts = SW::TheCounts();
     for (int attempt = 0; attempt < 4; ++attempt)
     {
         ++note.wanderTries;
@@ -903,12 +907,27 @@ static TortoiseBots::NearStay::Quiet WanderOnEmptyPick(PlayerbotAI* ai, Player* 
         WorldPosition spot(bot->GetMapId(), botPos.getX() + cos(angle) * reach, botPos.getY() + sin(angle) * reach, botPos.getZ());
         if (!spot.ClosestCorrectPoint(10.0f, 20.0f, bot->GetInstanceId()) || spot.isInWater())
             continue;
-        std::vector<WorldPosition> path = botPos.GetPathTo(spot, bot);
-        if (path.size() < 2 || !spot.isPathTo(path, 3.0f) || GuardsCloseStand(spot, bot))
+        counts.places.fetch_add(1, std::memory_order_relaxed);
+        auto const guardsClose = [&]
+        {
+            bool const closed = GuardsCloseStand(spot, bot);
+            counts.guarded.fetch_add(closed ? 1 : 0, std::memory_order_relaxed);
+            return closed;
+        };
+        auto const hasPath = [&]
+        {
+            uint64 const startUs = slowturn::NowUs();
+            std::vector<WorldPosition> const path = botPos.GetPathTo(spot, bot);
+            counts.paths.fetch_add(1, std::memory_order_relaxed);
+            counts.pathUs.fetch_add(slowturn::NowUs() - startUs, std::memory_order_relaxed);
+            return path.size() >= 2 && spot.isPathTo(path, 3.0f);
+        };
+        if (!SW::Allowed(guardsFirst, guardsClose, hasPath))
             continue;
 
         if (!MovementAction::LaunchLandWalk(bot, spot))
             continue;
+        counts.walks.fetch_add(1, std::memory_order_relaxed);
         if (AI_VALUE2(time_t, "manual time", "empty pick wander log") <= time(0))
         {
             SET_AI_VALUE2(time_t, "manual time", "empty pick wander log", time(0) + 5 * MINUTE);
