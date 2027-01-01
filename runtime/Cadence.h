@@ -9,8 +9,7 @@
 // A nonzero value is the floor of the next-think delay in that state, plus a random 0..jitter% of it.
 // LOD (planner 2026-12-19, T5 "World north star"): a distance band per pool bot from the nearest real player, set by
 // BotManager's pool pass: near (<= the near radius, or any real player in its dungeon copy), mid (<= kMidYd), far.
-// cadMidMs / cadFarMs raise the floor of a mid / far bot's travel and idle turns; combat, dungeon runs (Run: training
-// groups run with no real player on their map, wow), companions (Ordered) and Other keep their rule. 0 = today. A bot going from mid/far to near is woken (wake "near").
+// A bot going from mid/far to near is woken (wake "near"); the "lod n/m/f" counts are turns per band.
 // The conf's tiers are live: read again on `.reload config` (RunTuningConfig.h ReloadCadenceConf), kept here in atomics.
 // The wake wait: from the scheduler's scan that first sees a pool bot attacked, called (command, invite, trade, summon)
 // or approached (near, with its tiers on) to the turn that answers it. BOTPERF host line, always printed:
@@ -50,15 +49,14 @@ inline char const* WakeName(Wake w)
 struct Tiers
 {
     uint32_t combatMs = 0, runMs = 0, travelMs = 0, idleMs = 0, jitterPct = 0;
-    uint32_t midMs = 0, farMs = 0; // LOD
-    bool On() const { return combatMs || runMs || travelMs || idleMs || midMs || farMs; }
+    bool On() const { return combatMs || runMs || travelMs || idleMs; }
 };
 
 // The conf's tiers. Written by the world thread (load, `.reload config`), read by any bot turn. A turn that reads during
 // a reload may mix old and new values; the bot reads them again within 5 s (PlayerbotAI::CadenceEvents).
 struct LiveTiers
 {
-    std::atomic<uint32_t> combatMs, runMs, travelMs, idleMs, jitterPct, midMs, farMs; // static storage: zero
+    std::atomic<uint32_t> combatMs, runMs, travelMs, idleMs, jitterPct; // static storage: zero
 };
 
 inline LiveTiers& TheLiveTiers()
@@ -76,8 +74,6 @@ inline bool SetLive(Tiers const& t)
     changed |= live.travelMs.exchange(t.travelMs, std::memory_order_relaxed) != t.travelMs;
     changed |= live.idleMs.exchange(t.idleMs, std::memory_order_relaxed) != t.idleMs;
     changed |= live.jitterPct.exchange(t.jitterPct, std::memory_order_relaxed) != t.jitterPct;
-    changed |= live.midMs.exchange(t.midMs, std::memory_order_relaxed) != t.midMs;
-    changed |= live.farMs.exchange(t.farMs, std::memory_order_relaxed) != t.farMs;
     return changed;
 }
 
@@ -90,8 +86,6 @@ inline Tiers Live()
     t.travelMs = live.travelMs.load(std::memory_order_relaxed);
     t.idleMs = live.idleMs.load(std::memory_order_relaxed);
     t.jitterPct = live.jitterPct.load(std::memory_order_relaxed);
-    t.midMs = live.midMs.load(std::memory_order_relaxed);
-    t.farMs = live.farMs.load(std::memory_order_relaxed);
     return t;
 }
 
@@ -136,24 +130,6 @@ inline char const* BandName(Band band)
         case BandFar: return "far";
         default: return "na";
     }
-}
-
-// The floor with the LOD band: a mid / far bot's travel and idle turns at least cadMidMs / cadFarMs. Run keeps cadRunMs
-// alone (wow: a far training group's positioning and pulls between fights would be slowed, and its genome scored on it).
-inline uint32_t BandFloorMs(Tiers const& t, TurnKinds::Kind kind, Band band)
-{
-    uint32_t const base = FloorMs(t, kind);
-    switch (kind)
-    {
-        case TurnKinds::Travel:
-        case TurnKinds::Idle:
-        case TurnKinds::Passive:
-            break;
-        default:
-            return base;
-    }
-    uint32_t const lod = band == BandMid ? t.midMs : band == BandFar ? t.farMs : 0;
-    return lod > base ? lod : base;
 }
 
 // The next-think delay with the floor: max(delay, floor + floor * jitter% * roll), roll in [0, 1]. A 0 floor leaves

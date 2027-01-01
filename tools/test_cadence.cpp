@@ -41,28 +41,12 @@ int main()
     CHECKC(C::Apply(100, 300, 20, 7.0) == 360);  // a roll is clamped to [0, 1]
     CHECKC(C::Apply(100, 300, 20, -1.0) == 300);
 
-    // LOD: bands by distance, and the band floor on travel/idle only.
+    // LOD: bands by distance.
     CHECKC(C::BandOf(false, false, 0.0f, 250.0f * 250.0f) == C::BandFar);      // no real player on the map
     CHECKC(C::BandOf(true, true, 1e12f, 250.0f * 250.0f) == C::BandNear);      // a real player in its dungeon copy
     CHECKC(C::BandOf(true, false, 249.0f * 249.0f, 250.0f * 250.0f) == C::BandNear);
     CHECKC(C::BandOf(true, false, 600.0f * 600.0f, 250.0f * 250.0f) == C::BandMid);
     CHECKC(C::BandOf(true, false, 1001.0f * 1001.0f, 250.0f * 250.0f) == C::BandFar);
-    C::Tiers lod;
-    CHECKC(!lod.On());
-    lod.midMs = 1500; lod.farMs = 5000;
-    CHECKC(lod.On());
-    CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandNear) == 0);       // near: today's rule
-    CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandUnknown) == 0);    // not a pool bot: today's rule
-    CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandMid) == 1500);
-    CHECKC(C::BandFloorMs(lod, TK::Travel, C::BandFar) == 5000);
-    CHECKC(C::BandFloorMs(lod, TK::Run, C::BandFar) == 0);         // a dungeon run keeps its rule (wow)
-    CHECKC(C::BandFloorMs(lod, TK::Passive, C::BandMid) == 1500);
-    CHECKC(C::BandFloorMs(lod, TK::Combat, C::BandFar) == 0);      // combat keeps its rule
-    CHECKC(C::BandFloorMs(lod, TK::Ordered, C::BandFar) == 0);     // a companion keeps its rule
-    CHECKC(C::BandFloorMs(lod, TK::Other, C::BandFar) == 0);
-    lod.idleMs = 8000;
-    CHECKC(C::BandFloorMs(lod, TK::Idle, C::BandFar) == 8000);     // the larger floor wins
-    CHECKC(C::BandFloorMs(off, TK::Idle, C::BandFar) == 0);        // all 0: today
     CHECKC(std::string(C::BandName(C::BandNear)) == "near" && std::string(C::BandName(C::BandMid)) == "mid" &&
         std::string(C::BandName(C::BandFar)) == "far" && std::string(C::BandName(C::BandUnknown)) == "na");
 
@@ -99,17 +83,15 @@ int main()
     idleOnly.idleMs = 3000; idleOnly.jitterPct = 20;
     CHECKC(C::SetLive(idleOnly));
     CHECKC(!C::SetLive(idleOnly));
-    CHECKC(C::Live().idleMs == 3000 && C::Live().jitterPct == 20 && C::Live().midMs == 0);
-    CHECKC(C::BandFloorMs(C::Live(), TK::Idle, C::BandNear) == 3000);
-    // Idle alone turns the wake-ups on (the near wake asked for a mid / far value before).
+    CHECKC(C::Live().idleMs == 3000 && C::Live().jitterPct == 20);
+    CHECKC(C::FloorMs(C::Live(), TK::Idle) == 3000);
+    // Idle alone turns the wake-ups on.
     CHECKC(C::Live().On());
-    C::Tiers seven;
-    seven.combatMs = 1; seven.runMs = 2; seven.travelMs = 3; seven.idleMs = 4; seven.jitterPct = 5; seven.midMs = 6;
-    seven.farMs = 7;
-    CHECKC(C::SetLive(seven));
+    C::Tiers five;
+    five.combatMs = 1; five.runMs = 2; five.travelMs = 3; five.idleMs = 4; five.jitterPct = 5;
+    CHECKC(C::SetLive(five));
     C::Tiers const got = C::Live();
-    CHECKC(got.combatMs == 1 && got.runMs == 2 && got.travelMs == 3 && got.idleMs == 4 && got.jitterPct == 5 &&
-        got.midMs == 6 && got.farMs == 7);
+    CHECKC(got.combatMs == 1 && got.runMs == 2 && got.travelMs == 3 && got.idleMs == 4 && got.jitterPct == 5);
     CHECKC(C::SetLive(off));
     CHECKC(!C::Live().On());
 

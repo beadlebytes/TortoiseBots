@@ -1385,8 +1385,6 @@ void PlayerbotAI::CadenceEvents(bool isCasting)
         m_cadTravelMs = t.cadTravelMs;
         m_cadIdleMs = t.cadIdleMs;
         m_cadJitterPct = t.cadJitterPct;
-        m_cadMidMs = t.cadMidMs;
-        m_cadFarMs = t.cadFarMs;
     }
 
     namespace C = TortoiseBots::Cadence;
@@ -1510,11 +1508,8 @@ void PlayerbotAI::CadenceAfterTurn(bool minimal)
         t.travelMs = m_cadTravelMs;
         t.idleMs = m_cadIdleMs;
         t.jitterPct = m_cadJitterPct;
-        t.midMs = m_cadMidMs;
-        t.farMs = m_cadFarMs;
         aiInternalUpdateDelay = TortoiseBots::Cadence::Apply(aiInternalUpdateDelay,
-            TortoiseBots::Cadence::BandFloorMs(t, kind, static_cast<TortoiseBots::Cadence::Band>(m_cadBand)),
-            t.jitterPct, urand(0, 1000) / 1000.0);
+            TortoiseBots::Cadence::FloorMs(t, kind), t.jitterPct, urand(0, 1000) / 1000.0);
     }
     TortoiseBots::Cadence::NoteDelay(kind, aiInternalUpdateDelay);
     TortoiseBots::Cadence::NoteBand(static_cast<TortoiseBots::Cadence::Band>(m_cadBand));
