@@ -587,7 +587,8 @@ bool ai::VendorTripNeeded(PlayerbotAI* ai)
     if (SellableStockWorthAVendorTrip(ai))
         return true;
 
-    return OutOfRations(ai) && AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::consumables) > 0;
+    //The purse first: looking through the bags costs more.
+    return AI_VALUE2(uint32, "free money for", (uint32)NeedMoneyFor::consumables) > 0 && OutOfRations(ai);
 }
 
 //May the bag-pressure vendor errand start while the bot already has a travel
