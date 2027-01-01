@@ -1604,7 +1604,6 @@ bool PlayerbotAIConfig::Initialize()
     autoShareConjuredOnTrade = config.GetBoolDefault("AiPlayerbot.AutoShareConjuredOnTrade", true);
     generateTravelNodes = config.GetBoolDefault("AiPlayerbot.GenerateTravelNodes", true);
     travelGraphBridge = static_cast<uint32>(std::min(5, std::max(0, static_cast<int>(config.GetIntDefault("AiPlayerbot.TravelGraphBridge", 0))))); // a negative value is off, not a save
-    travelRoadCandidateFile = config.GetStringDefault("AiPlayerbot.TravelRoadCandidateFile", "");
     generateFishLocations = config.GetBoolDefault("AiPlayerbot.GenerateFishLocations", false);
     asyncTravelPartitions = config.GetBoolDefault("AiPlayerbot.AsyncTravelPartitions", false); // false = travel/terrain lookups on main thread only (crash-safe on cores without concurrent terrain load)
     if (generateFishLocations)
