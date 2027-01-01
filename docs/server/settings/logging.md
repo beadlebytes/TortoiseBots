@@ -660,7 +660,7 @@ After a `.reload config` the next line covers both values of the setting.
 
 `TortoiseBots: travel roads (<s> s, TravelRoads <n>, <n> points): asked <n>, taken <n>, open country cheaper <n>, no road in reach <n>, not its own trip <n>, failed before <n>, no walk to the road <n>, no walk along it <n>, no walk off it <n>, plan time <n>, turn time <n>, left out after turn times <n>; planned road yards <n>, off road <n>, straight <n>; gaps crossed <n>, stretches closed <n>, longest plan in a turn <n> ms, on the pool <n> ms` is written every five minutes, also when all are 0.
 - `asked`: plans for trips within `TravelRoadsMinTripYd` and `TravelRoadsMaxTripYd`. Each ends in one of the counts after it. A bot plans a trip more than once, so these are not trips.
-- `not its own trip`: the bot is dead, in combat, fleeing or following. A plan without a snapshot of the bot (`TravelPlanSnapshot` 0, or a comparison plan of its mode 2) takes no road and is not counted at all.
+- `not its own trip`: the bot is dead, in combat, fleeing or following. A plan without a snapshot of the bot (in a dungeon, on a transport or in flight) takes no road and is not counted at all.
 - `failed before`: the same trip came to nothing (no walk, too long once walked, or out of time) less than `TravelRoadsRetrySec` ago.
 - `open country cheaper`: by air, or once the walks to and from the road were known.
 - With `AvoidHostileTowns` `1` a way refused because of enemy town guards has no count of its own: it is under `open country cheaper`, `no walk to the road`, `no walk along it` or `no walk off it`, and later under `failed before`.
@@ -746,7 +746,7 @@ These are path steps, not routes or bots: one bot that tries again and again cou
 - Think time a second try would cost, seen with the second try off everywhere: `on the pool` / seconds x the time per second try, which only a run with the setting on can give.
 - Share that got no full second try, with `LongSearchNodes` on and no `LongSearchAreas`: (`out of time` + `travel moves`) / (`travel moves` + `on the pool`). With entries, first take the sum of `left out by area` from `on the pool`; `travel moves` still holds all zones. With `LongSearchNodes` 0 and no entry above 2048 `out of time` is always 0.
 - If the core cannot set up the larger search, it says so once per map and size (`GetLongNavMeshQuery: Failed to initialize`), and the second tries run with the usual one.
-- With `TravelPlanSnapshot` 2 the plans it makes again to compare count too. The first line after a change of the setting covers both settings.
+- The first line after a change of the setting covers both settings.
 
 `TortoiseBots: travel routes (<s> s, TravelTriggerCheck <n>): plans <n>, over a stub link <n>, bots <n>, top <from>-<to> x<n> ..., over a trigger on the bot's map it may not use <n>, refused by the check <n>` is written every five minutes, also when all are 0. It counts the route plans of travel moves; a kept route, a plan that is still running and one that ran out of time are not plans.
 - `over a stub link`: plans over at least one walk link whose stored path ends more than 20 yd short of its node. `bots`: how many bots made them. `top`: the five links most often used, by node id (`ai_playerbot_travelnode`), or `-`; 0 is a node that is not in the database.

@@ -247,7 +247,6 @@ static void ReloadTravelRoadKeys()
         ai::TravelRoads::Load(file);
     firstLook = false;
     char const* const trouble = !on ? "" : !ai::TravelRoads::PointCount() ? " (no effect: no road lines loaded)" :
-        !ai::TravelPlanSnapshot::Mode() ? " (a plan made in a bot's turn takes no road: the server started with AiPlayerbot.TravelPlanSnapshot 0)" :
         live.minTripYd.load() > live.maxTripYd.load() ? " (no effect: the shortest trip is longer than the longest)" : "";
     if (on != live.on.exchange(on) || on)
         TB_LOG_BASIC("TortoiseBots: bots take the road (AiPlayerbot.TravelRoads): %u, a yard off it counts %.2f, trips of %u to %u yd, "

@@ -189,27 +189,7 @@ void TravelNodePath::calculateCost(bool distanceOnly)
     }
 }
 
-// AiPlayerbot.TravelPlanSnapshot: 0 = a long move plan reads the live bot (old), 1 = it reads a
-// TravelPlanSnapshot taken at its start, 2 = as 1, and one plan in 20 is also made the old way
-// twice and compared (PLANSNAP lines). Read here, not in PlayerbotAIConfig.
-static int TravelPlanSnapshotMode()
-{
-    static int const mode = []()
-    {
-        std::string value;
-        for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("TravelPlanSnapshot"))
-            if (entry.first == "AiPlayerbot.TravelPlanSnapshot")
-                value = entry.second;
-        if (value.empty())
-            value = sConfig.GetStringDefault("AiPlayerbot.TravelPlanSnapshot", "0");
-        int const read = value.empty() ? 0 : std::atoi(value.c_str());
-        return read < 0 ? 0 : read > 2 ? 2 : read;
-    }();
-    return mode;
-}
 constexpr time_t kOwnTripAfterFleeSec = 10;  // a bot that fled this short ago is not on a trip of its own
-constexpr uint32 kPlanSnapShadowEvery = 20;   // mode 2: one plan in 20 is also made the old way
-constexpr uint32 kPlanSnapSummaryEvery = 25;  // mode 2: a PLANSNAP summary line every 25 samples
 
 static TravelPlanSnapshot const*& CurrentPlanSnapshot()
 {
@@ -231,11 +211,6 @@ TravelPlanSnapshot const* TravelPlanSnapshot::For(Unit const* unit)
 {
     TravelPlanSnapshot const* const current = CurrentPlanSnapshot();
     return current && unit && current->unit == unit ? current : nullptr;
-}
-
-int TravelPlanSnapshot::Mode()
-{
-    return TravelPlanSnapshotMode();
 }
 
 bool TravelPlanSnapshot::Wanted(Unit* unit)
@@ -434,51 +409,6 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
         lastFlee && now - lastFlee <= kOwnTripAfterFleeSec ? "just fled" : nullptr;
 
     return s;
-}
-
-std::string TravelPlanSnapshot::Differ(TravelPlanSnapshot const& a, TravelPlanSnapshot const& b)
-{
-    std::string out;
-    auto const field = [&out](char const* name, bool same)
-    {
-        if (!same)
-            out += out.empty() ? name : std::string(",") + name;
-    };
-    field("mapId", a.mapId == b.mapId);
-    field("instanceId", a.instanceId == b.instanceId);
-    field("level", a.level == b.level);
-    field("isAlliance", a.isAlliance == b.isAlliance);
-    field("taxiCheater", a.taxiCheater == b.taxiCheater);
-    field("speed", a.speed == b.speed);
-    field("swimSpeed", a.swimSpeed == b.swimSpeed);
-    field("isAlive", a.isAlive == b.isAlive);
-    field("isAllianceTeam", a.isAllianceTeam == b.isAllianceTeam);
-    field("factionTemplate", a.factionTemplate == b.factionTemplate);
-    field("taxiNodeKnown", a.taxiNodeKnown == b.taxiNodeKnown);
-    field("realPlayerMaster", a.realPlayerMaster == b.realPlayerMaster);
-    field("areaTriggerRefused", a.areaTriggerRefused == b.areaTriggerRefused);
-    field("areaTriggerForbidden", a.areaTriggerForbidden == b.areaTriggerForbidden);
-    field("runSpeed", a.runSpeed == b.runSpeed);
-    field("routeSeed", a.routeSeed == b.routeSeed);
-    field("hasAi", a.hasAi == b.hasAi);
-    field("startGold", a.startGold == b.startGold);
-    field("hearthUsable", a.hearthUsable == b.hearthUsable);
-    field("homeBind", a.homeBind == b.homeBind);
-    field("deathCount", a.deathCount == b.deathCount);
-    field("teleSpells", a.teleSpells == b.teleSpells);
-    field("hearthUseful", a.hearthUseful == b.hearthUseful);
-    field("ignorePathfinding", a.ignorePathfinding == b.ignorePathfinding);
-    PathSource const& pa = a.pathSource;
-    PathSource const& pb = b.pathSource;
-    field("pathMap", pa.map == pb.map && pa.terrain == pb.terrain && pa.mapId == pb.mapId);
-    field("pathZoneArea", pa.zoneId == pb.zoneId && pa.areaId == pb.areaId);
-    field("pathPosition", pa.x == pb.x && pa.y == pb.y && pa.z == pb.z);
-    field("pathRadius", pa.boundingRadius == pb.boundingRadius);
-    field("pathMoveFlags", pa.canWalk == pb.canWalk && pa.canSwim == pb.canSwim && pa.canFly == pb.canFly &&
-        pa.isPlayer == pb.isPlayer && pa.isFlyingCreature == pb.isFlyingCreature && pa.ignorePathfinding == pb.ignorePathfinding);
-    field("inWater", a.inWater == b.inWater);
-    field("position", a.position == b.position);
-    return out;
 }
 
 TravelCostContext::TravelCostContext(Unit* unit)
@@ -3602,11 +3532,10 @@ TravelNodeRoute TravelNodeMap::getRoute(WorldPosition startPos, WorldPosition en
     return TravelNodeRoute();
 }
 
-// AiPlayerbot.TravelPlanSnapshot: whether the plan reads a snapshot of the bot (stage 2 step 1).
+// The plan reads a snapshot of the bot where one may be taken (Wanted), else the live bot.
 TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endPos, Unit* unit)
 {
-    int const mode = TravelPlanSnapshotMode();
-    if (mode == 0 || !TravelPlanSnapshot::Wanted(unit))
+    if (!TravelPlanSnapshot::Wanted(unit))
         return getFullPathPlan(startPos, endPos, unit);
 
     Player* bot = static_cast<Player*>(unit); // Wanted: a player
@@ -3618,53 +3547,8 @@ TravelPath TravelNodeMap::getFullPath(WorldPosition startPos, WorldPosition endP
         return TravelPlanSnapshot::Take(bot);
     }();
 
-    TravelPath path;
-    std::string routeFail;
-    {
-        TravelPlanSnapshot::Scope scope(&snap);
-        path = getFullPathPlan(startPos, endPos, unit);
-        routeFail = LastRouteFail();
-    }
-    TravelTrigger::PlanNote const note = LastPlanNote();
-
-    // Mode 2: one plan in 20 is also made the old way, twice. The walk memos and the random
-    // uid can make two old-way plans differ on their own; oldSelfDiffer counts that, and differ
-    // (snapshot vs old) should match it. The bot always gets the snapshot plan.
-    static std::atomic<uint32> plans{ 0 }, sampled{ 0 }, differ{ 0 }, oldSelfDiffer{ 0 };
-    // Not after a deadline abort (C1): the shadow plans would run the cut-short search twice more.
-    if (mode == 2 && routeFail != "deadline" && !ai::turndeadline::Over() &&
-        (plans.fetch_add(1, std::memory_order_relaxed) + 1) % kPlanSnapShadowEvery == 0)
-    {
-        uint32 const sample = sampled.fetch_add(1, std::memory_order_relaxed) + 1;
-
-        TravelPath oldPath = getFullPathPlan(startPos, endPos, unit);
-        std::string const oldFail = LastRouteFail();
-        TravelPath oldAgain = getFullPathPlan(startPos, endPos, unit);
-        std::string const oldAgainFail = LastRouteFail();
-        LastRouteFail() = routeFail; // the caller reads the snapshot plan's verdict
-        LastPlanNote() = note;
-
-        if (oldAgain.GetPath() != oldPath.GetPath() || oldAgainFail != oldFail)
-            oldSelfDiffer.fetch_add(1, std::memory_order_relaxed);
-
-        if (oldPath.GetPath() != path.GetPath() || oldFail != routeFail)
-        {
-            differ.fetch_add(1, std::memory_order_relaxed);
-            // Which reads moved since the start of the plan (empty: none did).
-            std::string const fields = TravelPlanSnapshot::Differ(snap, TravelPlanSnapshot::Take(bot));
-            sLog.outBasic("PLANSNAP differ bot=%s map=%u from=%.0f,%.0f to=%.0f,%.0f points=%u/%u/%u fail='%s'/'%s'/'%s' fields='%s'",
-                bot->GetName(), startPos.GetMapId(), startPos.getX(), startPos.getY(), endPos.getX(), endPos.getY(),
-                uint32(path.GetPath().size()), uint32(oldPath.GetPath().size()), uint32(oldAgain.GetPath().size()),
-                routeFail.c_str(), oldFail.c_str(), oldAgainFail.c_str(), fields.c_str());
-        }
-
-        if (sample % kPlanSnapSummaryEvery == 0)
-            sLog.outBasic("PLANSNAP summary plans=%u sampled=%u differ=%u oldSelfDiffer=%u",
-                plans.load(std::memory_order_relaxed), sample, differ.load(std::memory_order_relaxed),
-                oldSelfDiffer.load(std::memory_order_relaxed));
-    }
-
-    return path;
+    TravelPlanSnapshot::Scope scope(&snap);
+    return getFullPathPlan(startPos, endPos, unit);
 }
 
 void TravelNodeMap::notePlanRoute(TravelNodeRoute& route) const

@@ -458,7 +458,7 @@ Answer Plan(WorldPosition const& start, WorldPosition const& goal, Unit* unit, T
     TravelPath& path)
 {
     using Roads::End;
-    // No snapshot: TravelPlanSnapshot 0, or one of the plans its mode 2 makes the old way to compare.
+    // No snapshot: a dungeon or another map, a transport or a flight (TravelPlanSnapshot::Wanted).
     if (!snap)
         return Answer::AsBefore;
     LastNote().clear();

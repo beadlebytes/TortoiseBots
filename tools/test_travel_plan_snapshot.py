@@ -1,15 +1,12 @@
-"""AiPlayerbot.TravelPlanSnapshot (think vs act, stage 2 step 1): a long move plan
-(TravelNodeMap::getFullPath) may read a TravelPlanSnapshot taken once at its start
-instead of the live bot.
+"""Think vs act, stage 2 step 1: a long move plan (TravelNodeMap::getFullPath) reads a
+TravelPlanSnapshot taken once at its start instead of the live bot.
 
 The snapshot is exact only if:
-- Take reads what the old code reads, in the same order and under the same conditions;
+- Take reads what the live code reads, in the same order and under the same conditions;
 - every place that read the live bot reads the snapshot when the plan has one;
-- the old path is untouched when it has none.
+- the live reads stay for a plan that has none.
 
-It is taken only for grounded player bots on maps 0 and 1. The switch is off by default,
-read at its use site and documented. Mode 2 is a shadow compare (PLANSNAP) that never
-changes the plan the bot gets."""
+It is taken only for grounded player bots on maps 0 and 1."""
 import pathlib
 import re
 import unittest
@@ -18,11 +15,6 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 PB = ROOT / "ai" / "playerbot"
 CPP = (PB / "TravelNode.cpp").read_text(encoding="utf-8")
 HDR = (PB / "TravelNode.h").read_text(encoding="utf-8")
-CONFIG_H = (PB / "PlayerbotAIConfig.h").read_text(encoding="utf-8")
-CONF = (ROOT / "conf" / "tortoise_bots.conf.dist").read_text(encoding="utf-8")
-DOCS = (ROOT / "docs" / "server" / "settings" / "performance.md").read_text(encoding="utf-8")
-
-KEY = "AiPlayerbot.TravelPlanSnapshot"
 
 
 def strip_comments(text):
@@ -53,7 +45,7 @@ LIVE_START = SEARCH[SEARCH.index("else if (bot)\n    {\n        PlayerbotAI* ai 
 SNAP_START = SEARCH[SEARCH.index("startStub->currentGold = snap->startGold;"):SEARCH.index("else if (bot)\n    {\n        PlayerbotAI* ai = costContext.ai;")]
 
 
-class TakeMatchesOldReadsTest(unittest.TestCase):
+class TakeMatchesLiveReadsTest(unittest.TestCase):
     def test_cost_context_reads(self):
         for read in ("GetMapId()", "GetInstanceId()", "GetLevel()",
                      "isAlliance = bot->GetTeam() == ALLIANCE;", "IsTaxiCheater()",
@@ -143,10 +135,13 @@ class SnapshotReplacesLiveReadsTest(unittest.TestCase):
             self.assertIn(line, SRC, line)
 
 
-class SwitchTest(unittest.TestCase):
-    def test_mode_zero_and_unqualified_bots_take_the_old_path(self):
-        self.assertIn("if (mode == 0 || !TravelPlanSnapshot::Wanted(unit)) return getFullPathPlan(startPos, endPos, unit);",
+class WhoGetsASnapshotTest(unittest.TestCase):
+    def test_the_others_are_planned_with_the_live_bot(self):
+        self.assertIn("if (!TravelPlanSnapshot::Wanted(unit)) return getFullPathPlan(startPos, endPos, unit);",
                       squash(FULL))
+
+    def test_the_plan_runs_with_the_snapshot(self):
+        self.assertIn("TravelPlanSnapshot::Scope scope(&snap); return getFullPathPlan(startPos, endPos, unit);", squash(FULL))
 
     def test_snapshot_cost_is_profiled(self):
         self.assertIn('"route plan snapshot"', FULL)
@@ -160,26 +155,6 @@ class SwitchTest(unittest.TestCase):
         self.assertIn("CurrentPlanSnapshot() = previous;", SRC)
         self.assertIn("return current && unit && current->unit == unit ? current : nullptr;", SRC)
 
-    def test_shadow_compares_only(self):
-        shadow = FULL[FULL.index("if (mode == 2"):]
-        self.assertIn("% kPlanSnapShadowEvery == 0", shadow)
-        self.assertIn("constexpr uint32 kPlanSnapShadowEvery = 20;", SRC)
-        self.assertEqual(shadow.count("getFullPathPlan(startPos, endPos, unit);"), 2)
-        self.assertIn("LastRouteFail() = routeFail;", shadow)
-        self.assertIn("oldSelfDiffer.fetch_add(1, std::memory_order_relaxed);", shadow)
-        self.assertIn("PLANSNAP differ", shadow)
-        self.assertIn("PLANSNAP summary", shadow)
-        self.assertTrue(FULL.rstrip().endswith("return path;"))
-        for plain in ("++plans", "++sampled", "++differ", "++oldSelfDiffer"):
-            self.assertNotIn(plain, shadow)
-
-    def test_read_at_use_site_default_off(self):
-        reader = body(SRC, "static int TravelPlanSnapshotMode()")
-        self.assertIn('FindConfigEntries("TravelPlanSnapshot")', reader)
-        self.assertIn('sConfig.GetStringDefault("AiPlayerbot.TravelPlanSnapshot", "0")', reader)
-        self.assertIn("read > 2 ? 2 : read", reader)
-        self.assertNotIn("TravelPlanSnapshot", CONFIG_H)
-
     def test_movement_actions_snapshot_only_in_async_plan(self):
         # Move plan step 3 (AiPlayerbot.AsyncMovePlan) is the one MovementActions user: Take and Scope live in
         # AsyncMovePlanStep, nowhere else in the file (outside comments).
@@ -187,15 +162,10 @@ class SwitchTest(unittest.TestCase):
         body = moves.index("AsyncPlanStep AsyncMovePlanStep(")
         end = moves.index("\n    }\n", body)
         for i, line in enumerate(moves.splitlines()):
-            if "TravelPlanSnapshot" not in line or line.lstrip().startswith("//"):
+            if "TravelPlanSnapshot::" not in line or line.lstrip().startswith("//"):
                 continue
             offset = sum(len(l) + 1 for l in moves.splitlines()[:i])
             self.assertTrue(body < offset < end, "line %d: %s" % (i + 1, line.strip()))
-
-    def test_documented(self):
-        self.assertIn("# " + KEY + " = 0", CONF)
-        self.assertIn("### `" + KEY + "`", DOCS)
-        self.assertIn("oldSelfDiffer", DOCS)
 
 
 if __name__ == "__main__":

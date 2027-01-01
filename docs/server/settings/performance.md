@@ -46,7 +46,6 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.ActionPickSkipTriggers`](#aiplayerbotactionpickcache) | `0` | Chat and packet triggers are only checked after their event came in. |
 | [`AiPlayerbot.ActionPickCompare`](#aiplayerbotactionpickcache) | `0` | Test only: `1` compares both with the old way, `2` times them. |
 | [`AiPlayerbot.RpgTargetsSkipPlayers`](#aiplayerbotrpgtargetsskipplayers) | `0` | A travel target without an entry no longer makes every nearby player an rpg target. |
-| [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
 | [`AiPlayerbot.AsyncMovePlan`](#aiplayerbotasyncmoveplan) | `0` | A travel move's long plan runs on the think pool; the bot waits in place for it. |
 | [`AiPlayerbot.AsyncMovePlanRelaunch`](#aiplayerbotasyncmoveplanrelaunch) | `0` | How many times in a row an unusable pool plan is asked of the pool again. |
 | [`AiPlayerbot.AsyncMovePlanWaitMs`](#aiplayerbotasyncmoveplanwaitms) | `0` | How long a bot waits after a travel move's turn that ended without a route. |
@@ -528,32 +527,6 @@ With `BotPerfHost = 1`, a `BOTPERF cheapLookups` line comes about every 30 s, al
 
 </details>
 
-### `AiPlayerbot.TravelPlanSnapshot`
-Makes a long move plan (the travel-node route a bot walks) read a snapshot of the bot taken at the start of the plan instead of the live bot. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
-**Default:** `0` (off) · **Values:** `0` off, `1` on, `2` on with a shadow sample · **Restart:** needed
-
-<details>
-<summary>How it works in detail</summary>
-
-A long move plan asks the travel-node map for a route. It searches up to 25 pairs of start and end nodes, and every search reads the bot:
-- level, faction and speeds;
-- whether it is alive, its team, taxi cheat and known flight paths;
-- the area triggers it may take (conditions, refusals the server gave it, the Deeprun Tram rule);
-- the gold it and its group can spend;
-- its hearthstone and home bind, and its teleport spells.
-
-With `1` all of that is read once, on the bot's own map thread, when the plan starts. The plan then reads only that snapshot: the same values, so the same route. This is step 1 of moving the plan off the map thread (step 2 will run it on the think pool, see `AiPlayerbot.ThinkThreads`). It applies only to a grounded bot that is not on a transport, on Eastern Kingdoms or Kalimdor. Other plans read the live bot as before. The plan's navmesh walks read the snapshot too: the path finder gets the bot's map, place, size and movement flags from it (with the core's `PathSource`), and the swim checks get its map, terrain and whether it is in water. This needs the core with `PathSource` (PathFinder.h).
-
-With `2` the plan works as with `1`, and one plan in 20 is also made the old way twice, only to compare. Two old-way plans can differ on their own, because walk memos fill in between. The old-way plans run after the snapshot plan and read the memos it just wrote, as the second reads the first's. So `differ` = 0 shows the snapshot reads match; it does not show that the memos played no part. Whenever the snapshot plan and the first old-way plan differ, a `PLANSNAP differ` line gives:
-- the bot, map and both places;
-- the point count of each path;
-- each route-fail reason;
-- the snapshot fields that changed since the plan started (`fields`, empty when none did); the navmesh fields are `pathMap`, `pathZoneArea`, `pathPosition`, `pathRadius`, `pathMoveFlags`, `inWater` and `position`.
-
-Every 25 samples a `PLANSNAP summary` line gives `plans`, `sampled`, `differ` and `oldSelfDiffer`; `differ` close to `oldSelfDiffer` means the snapshot changes nothing. `BOTPROF` shows taking the snapshot as `route plan snapshot`. In mode 2 the extra plans count in "route by travel nodes", so read timing from a mode 1 run.
-
-</details>
-
 ### `AiPlayerbot.AsyncMovePlan`
 Makes a travel move's long plan (the travel-node route) on a think pool worker instead of in the bot's turn. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
 **Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** needed
@@ -561,7 +534,9 @@ Makes a travel move's long plan (the travel-node route) on a think pool worker i
 <details>
 <summary>How it works in detail</summary>
 
-Step 3 of moving the move plan off the map thread. With `1`, when a travel move needs a new long plan, the bot's turn takes a snapshot of the bot (as `AiPlayerbot.TravelPlanSnapshot` does, whatever that setting says) and hands the plan to a think pool worker. The bot stands in place while the plan runs; each turn it checks the plan again. When the plan is done the move uses it at once.
+A long move plan asks the travel-node map for a route. For a grounded bot in the Eastern Kingdoms or Kalimdor that is not on a transport, everything the plan needs to know about the bot (level, team, speeds, gold, flight paths, refused area triggers, hearthstone and teleport spells, place and movement flags) is read once, on the bot's own map thread, when the plan starts. The plan then reads only that snapshot. Other plans read the live bot. `BOTPROF` shows taking the snapshot as `route plan snapshot`.
+
+With `1`, when a travel move needs a new long plan, the bot's turn takes the snapshot and hands the plan to a think pool worker. The bot stands in place while the plan runs; each turn it checks the plan again. When the plan is done the move uses it at once.
 
 It needs `AiPlayerbot.ThinkThreads` > 0 and the terrain preloaded (the pool's `terrainSafe`). Without them, and for anything else, the plan is made in the turn as before. Only these plans go to the pool:
 - a travel move (one that may stop at the turn deadline);

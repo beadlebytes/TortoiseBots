@@ -356,8 +356,8 @@ AiPlayerbot.StuckTravelTeleport = 1
 
 # Bots take the road, as a person does. 1 = a bot on a trip of its own goes to the road, along it and off it again when that
 # is cheaper than straight across the country; the closer the goal, the straighter it goes. Only out of combat, alone or as
-# the leader of its group. 0 = as before. Needs a file with the road lines (below) and AiPlayerbot.TravelPlanSnapshot 1 (its
-# comparison in mode 2 knows no roads); works on maps 0 and 1. All eight are live on `.reload config`. Lines: "travel roads ..." every five minutes.
+# the leader of its group. 0 = as before. Needs a file with the road lines (below); works on maps 0 and 1.
+# All eight are live on `.reload config`. Lines: "travel roads ..." every five minutes.
 # AiPlayerbot.TravelRoads = 0
 # The road lines: rows "line kind seq map x y z", kind road or gap (a bridge). Not part of the module: it is made from the
 # game's own ground textures. Empty = none. Read at the server start, also with TravelRoads 0, and while TravelRoads is 1
