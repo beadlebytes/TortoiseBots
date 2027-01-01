@@ -5377,7 +5377,9 @@ AiPlayerbot.PerfMonEnabled = 0
 # log level 1 or higher.
 #   TurnProfile: 0 off (the default), 1 on.
 #   TurnProfileTop: how many names each window lists (1..5000, default 40).
-#       A full listing needs about 2000. The three lookups of
+#       A full listing needs about 2000, and writing it makes one world update
+#       about 0.2 s long, so raise it only for a while: this one is read at
+#       startup and on .reload config. The three lookups of
 #       AiPlayerbot.CheapLookups are always listed.
 AiPlayerbot.TurnProfile = 0
 AiPlayerbot.TurnProfileTop = 40

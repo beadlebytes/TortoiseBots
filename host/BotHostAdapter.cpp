@@ -391,6 +391,13 @@ static void ReloadTurnCapKeys()
     if (pickCompare != ai::actionpick::Compare().exchange(pickCompare))
         TB_LOG_BASIC("TortoiseBots: compare the queue with the old way, test only (AiPlayerbot.ActionPickCompare): %u%s",
             pickCompare, pickCompare && !HostPerf::On() ? " (its BOTPERF actionPick line needs AiPlayerbot.BotPerfHost 1)" : "");
+    uint32 const profileTop = std::min<uint32>(std::max<uint32>(
+        ReadLiveConfUint("TurnProfileTop", "AiPlayerbot.TurnProfileTop", 40), 1), 5000);
+    if (profileTop != sPlayerbotAIConfig.turnProfileTop)
+    {
+        sPlayerbotAIConfig.turnProfileTop = profileTop; // T4: world-thread, like its one reader (BotManager's BOTPROF lines)
+        TB_LOG_BASIC("TortoiseBots: names per turn profile window (AiPlayerbot.TurnProfileTop): %u", profileTop);
+    }
     ai::ReloadTravelRouteCheckKeys();
     ReloadPvpStartsKeys();
     ReloadWorldPvpOddsKeys();

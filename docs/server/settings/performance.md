@@ -894,7 +894,7 @@ The sample above predates `routeReuse`, `routeRebuild`, `keepoutScans`, `keepout
 
 It times the whole turn of a bot, so the sum over copies compares with `turnLoopUs` times `turns` on the `BOTPERF` line. Bots owned by a player (alts, hired bots) are not pool turns and are not counted.
 
-**Turn profile (`BOTPROF`):** set `AiPlayerbot.TurnProfile = 1` to log, with each `BOTPERF` line, what the bot turns of that window spent their time on. One `BOTPROF window` line gives the total timed microseconds (all AI turns, player-owned bots included) and the pool turns of the window, then one `BOTPROF kind=... name=...` line per name, costliest first (`AiPlayerbot.TurnProfileTop` lines, default 40, plus the three lookups of `AiPlayerbot.CheapLookups`):
+**Turn profile (`BOTPROF`):** set `AiPlayerbot.TurnProfile = 1` to log, with each `BOTPERF` line, what the bot turns of that window spent their time on. One `BOTPROF window` line gives the total timed microseconds (all AI turns, player-owned bots included) and the pool turns of the window, then one `BOTPROF kind=... name=...` line per name, costliest first (`AiPlayerbot.TurnProfileTop` lines, default 40, plus the three lookups of `AiPlayerbot.CheapLookups`; read at startup and on `.reload config`, a list of 1,000 makes one update per window about 0.2 s long):
 
 - `kind`: `V` value (a `Calculate()`), `T` trigger (a `Check()`), `A` action (an `Execute()`), `S` section. The `turn` section is the whole AI update of one bot; its self time is what a turn spends outside any value, trigger or action.
 - `calls`: How often it ran in the window.
