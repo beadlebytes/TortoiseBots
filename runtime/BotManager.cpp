@@ -10850,6 +10850,9 @@ void BotManager::UpdateBots(uint32_t diff)
             TB_LOG_BASIC("TortoiseBots: %s", ai::moveleg::TakeLine().c_str());
             TB_LOG_BASIC("TortoiseBots: %s", ai::cheaplookups::TakeLine().c_str());
             TB_LOG_BASIC("TortoiseBots: %s", ai::actionpick::TakeLine().c_str());
+            std::string const pickTimes = ai::actionpick::TakeTimeLine();
+            if (!pickTimes.empty())
+                TB_LOG_BASIC("TortoiseBots: %s", pickTimes.c_str());
             s_turnKinds.Reset();
         }
         TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u targetMs=%u lodNearUs=%llu lodMidUs=%llu lodFarUs=%llu lodNearCombatUs=%llu lodMidCombatUs=%llu lodFarCombatUs=%llu lodNearRunUs=%llu lodMidRunUs=%llu lodFarRunUs=%llu parked=%u",

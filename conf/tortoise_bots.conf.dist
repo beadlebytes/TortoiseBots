@@ -122,7 +122,8 @@ TortoiseBots.LogLevel = 2
 # Less work to fill a bot's list of possible actions each turn, with the same list as the result (0 = off, 1 = on).
 # ActionPickCache: found actions are remembered, an action that is listed already is not built again, and the default
 # actions of all strategies are kept as one list. ActionPickSkipTriggers: chat and packet triggers are only checked after
-# their event came in. ActionPickCompare, test only and costs time: the old way fills a second list, the two are compared.
+# their event came in. ActionPickCompare, test only and costs time: 1 = the old way fills a second list and the two are
+# compared, 2 = every decision is queued again in all four ways, each timed ("BOTPERF actionPickTime").
 # With BotPerfHost 1, "BOTPERF actionPick" counts it all every 30 s, also at 0; with Compare 1 its cmpDiffer=,
 # cmpSkippedFired= and cmpMarks= should stay 0, and "BOTPERF actionPick differ" names the first ones.
 # Read at startup and on .reload config. aiplayerbot.conf wins when it sets a key too.

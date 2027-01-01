@@ -222,7 +222,13 @@ namespace ai
             char const* pushType, bool cache);
         // A fired trigger's actions, straight from its own list (AiPlayerbot.ActionPickSkipTriggers).
         void PushHandlers(TriggerNode* node, Event const& event);
-        struct PickStep; // AiPlayerbot.ActionPickCompare, Engine.cpp
+        struct PickStep;  // AiPlayerbot.ActionPickCompare 1, Engine.cpp
+        struct PickTimer; // AiPlayerbot.ActionPickCompare 2, Engine.cpp
+        // AiPlayerbot.ActionPickCache, or the way a PickTimer is timing.
+        bool PickCache() const
+        {
+            return pickTimedCache < 0 ? actionpick::Cache().load(std::memory_order_relaxed) != 0 : pickTimedCache != 0;
+        }
 
         void LogAction(const char* format, ...);
         // Whether LogAction should build its line at all. Worked out once per bot turn.
@@ -250,6 +256,8 @@ namespace ai
         bool defaultActionsKnown = false;
         actionpick::Counts pickCounts;
         bool pickComparing = false; // a PickStep is open
+        PickTimer* pickTimer = nullptr; // set while it notes what this turn's triggers fired
+        int8_t pickTimedCache = -1;     // 0 or 1 while a PickTimer times a way: no log lines then
         float lastRelevance;
         std::string lastAction;
         bool actionLogOn = false;

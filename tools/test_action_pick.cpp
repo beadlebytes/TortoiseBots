@@ -78,7 +78,7 @@ int main()
     std::string line = TakeLine();
     for (char const* const field : {"cache=0 ", "skipTriggers=0 ", "compare=0 ", "passes=0 ", "pushes=0 ", "duplicates=0 ",
         "skipped=0 ", "queueTurns=0 ", "queueAvg=0.0 ", "queueMax=0 ", "cmpCombat=0 ", "cmpNonCombat=0 ", "cmpDead=0 ",
-        "cmpReaction=0 ", "cmpDungeon=0 ", "cmpSteps=0 ", "cmpDiffer=0 ", "cmpSkippedFired=0 ", "cmpMarks=0"})
+        "cmpReaction=0 ", "cmpDungeon=0 ", "cmpTown=0 ", "cmpSteps=0 ", "cmpDiffer=0 ", "cmpSkippedFired=0 ", "cmpMarks=0"})
         CHECK(Has(line, field));
 
     // counts of several threads add up, and a flush empties the engine's own counts
@@ -111,7 +111,7 @@ int main()
     // the longest line still fits
     for (std::atomic<uint64_t>* const value : {&TheStats().passes, &TheStats().pushes, &TheStats().duplicates,
         &TheStats().skipped, &TheStats().queueTurns, &TheStats().queueSum, &TheStats().queueMax, &TheStats().compared[0],
-        &TheStats().compared[1], &TheStats().compared[2], &TheStats().compared[3], &TheStats().comparedDungeon,
+        &TheStats().compared[1], &TheStats().compared[2], &TheStats().compared[3], &TheStats().comparedDungeon, &TheStats().comparedTown,
         &TheStats().steps, &TheStats().differ, &TheStats().skippedFired, &TheStats().marks})
         value->store(~uint64_t(0));
     CHECK(Has(TakeLine(), "cmpMarks=18446744073709551615"));
@@ -119,10 +119,44 @@ int main()
     // "differ" lines: the first few of each window
     uint64_t lines = 0;
     for (int i = 0; i < 50; ++i)
-        lines += LineDue() ? 1 : 0;
+        lines += LineDue(KIND_MARK) ? 1 : 0;
     CHECK(lines == DIFFER_LINES);
+    CHECK(LineDue(KIND_QUEUE)); // a flood of one kind leaves room for the others
     TakeLine();
-    CHECK(LineDue());
+    CHECK(LineDue(KIND_MARK));
+
+    // timing: every way comes equally often at each place, and after each other way
+    int at[WAYS][WAYS] = {}, after[WAYS][WAYS] = {};
+    for (uint64_t n = 0; n < WAYS; ++n)
+    {
+        int seen = 0;
+        for (int place = 0; place < WAYS; ++place)
+        {
+            int const way = WayAt(n, place);
+            CHECK(way >= 0 && way < WAYS);
+            seen |= 1 << way;
+            ++at[way][place];
+            if (place)
+                ++after[way][WayAt(n, place - 1)];
+        }
+        CHECK(seen == 15);
+    }
+    for (int way = 0; way < WAYS; ++way)
+        for (int place = 0; place < WAYS; ++place)
+            CHECK(at[way][place] == 1);
+    for (int way = 0; way < WAYS; ++way)
+        for (int before = 0; before < WAYS; ++before)
+            CHECK(after[way][before] == (way == before ? 0 : 1));
+
+    Compare().store(0);
+    CHECK(TakeTimeLine().empty());
+    Compare().store(2);
+    CHECK(Has(TakeTimeLine(), "decisions=0 interrupted=0 oldNs=0.0 cacheNs=0.0 skipNs=0.0 bothNs=0.0"));
+    NoteTimed({400, 200, 300, 100});
+    NoteTimed({600, 300, 400, 200});
+    NoteTimed({600, 300, MAX_TIMED_NS + 1, 200}); // interrupted: none of its four times counts
+    CHECK(Has(TakeTimeLine(), "decisions=2 interrupted=1 oldNs=500.0 cacheNs=250.0 skipNs=350.0 bothNs=150.0"));
+    CHECK(Has(TakeTimeLine(), "decisions=0 interrupted=0 "));
 
     std::printf("test_action_pick: %d checks passed\n", checks);
     return 0;

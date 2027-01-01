@@ -30,6 +30,7 @@ public:
     // AiPlayerbot.ActionPickCompare: a copy of the queue, to fill the old way. It owns its nodes: Clear() it.
     void CopyTo(Queue& other) const;
     void Clear();
+    void Swap(Queue& other) { actions.swap(other.actions); }
     // Same actions in the same order, with the same relevance, event, skip mark and age; else what differs first.
     bool SameAs(Queue const& other, std::string& what) const;
 	ActionNode* Pop(ActionBasket* action = nullptr);

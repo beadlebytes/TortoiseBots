@@ -283,6 +283,27 @@ private:
     bool m_entered = false;
 };
 
+// Nothing below it is timed while it lives (a test that times the same code itself).
+class Pause
+{
+public:
+    Pause() : m_paused(Active())
+    {
+        if (m_paused)
+            GetState().on.store(false, std::memory_order_relaxed);
+    }
+    ~Pause()
+    {
+        if (m_paused)
+            GetState().on.store(true, std::memory_order_relaxed);
+    }
+    Pause(Pause const&) = delete;
+    Pause& operator=(Pause const&) = delete;
+
+private:
+    bool m_paused;
+};
+
 // Times consecutive stretches of one long function: each Next() ends the
 // stretch before it and starts the next one; the destructor (any return) or
 // Stop() ends the last. Call Next() only at the function's top level, never

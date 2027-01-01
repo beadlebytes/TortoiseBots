@@ -4,6 +4,7 @@
 #include "playerbot/SlowTurnNote.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include <stdarg.h>
+#include <chrono>
 #include <cstring>
 #include <iomanip>
 #include <utility>
@@ -400,6 +401,108 @@ bool ai::SerialOnly::DeferInPhase(std::uint32_t guidLow, char const* why)
     return true;
 }
 
+// AiPlayerbot.ActionPickCompare 2 (test only): times one decision in all four ways. It copies the queue before the
+// triggers and notes what they fire; Run then queues the same again on copies of that queue, with the code the turn
+// itself uses. A trigger is not checked a second time, that could change something or roll a random number; only the chat
+// and packet triggers are, which do nothing without their event. The turn's own queue stays as it is.
+struct Engine::PickTimer
+{
+    explicit PickTimer(Engine& e) : engine(e)
+    {
+        if (actionpick::Compare().load(std::memory_order_relaxed) != 2)
+            return;
+        start = std::make_unique<Queue>();
+        e.queue.CopyTo(*start);
+        e.pickTimer = this;
+    }
+
+    ~PickTimer()
+    {
+        engine.pickTimer = nullptr;
+        engine.pickTimedCache = -1;
+        if (start)
+            start->Clear();
+    }
+
+    PickTimer(PickTimer const&) = delete;
+    PickTimer& operator=(PickTimer const&) = delete;
+
+    void Fired(TriggerNode* node, Event const& event) { fired.emplace_back(node, event); }
+
+    void Run(bool minimal)
+    {
+        if (!start)
+            return;
+        static uint16_t profSlot = 0;
+        turnprof::SectionScope profSection(profSlot, "engine pick compare");
+        turnprof::Pause const pause; // the real turn pays for no profile, and its lines must not hold these pushes
+        engine.pickTimer = nullptr;
+        for (TriggerNode* const node : engine.triggers)
+            if (node && node->FiresOnlyOnEvent())
+                waiting.push_back(node);
+        actionpick::Counts const counts = engine.pickCounts;
+        uint64_t const number = actionpick::TheStats().started.fetch_add(1, std::memory_order_relaxed);
+        uint64_t ns[actionpick::WAYS] = {};
+        for (int place = 0; place < actionpick::WAYS; ++place)
+        {
+            int const way = actionpick::WayAt(number, place);
+            ns[way] = Time((way & 1) != 0, (way & 2) != 0, minimal);
+        }
+        engine.pickCounts = counts;
+        actionpick::NoteTimed(ns);
+    }
+
+private:
+    uint64_t Time(bool cache, bool skip, bool minimal)
+    {
+        Queue trial;
+        start->CopyTo(trial);
+        engine.queue.Swap(trial);
+        engine.pickTimedCache = cache ? 1 : 0;
+        auto const begin = std::chrono::steady_clock::now();
+        if (skip)
+        {
+            // What the switch adds for every trigger of the walk.
+            for (TriggerNode* const node : engine.triggers)
+                if (node && node->FiresOnlyOnEvent() && !node->getTrigger()->IsAlreadyTriggered())
+                    ++engine.pickCounts.skipped;
+        }
+        else
+        {
+            int rebuffBypass = -1;
+            for (TriggerNode* const node : waiting)
+            {
+                Trigger* const trigger = node->getTrigger();
+                if (!trigger->IsAlreadyTriggered() && !trigger->needCheck(rebuffBypass))
+                    continue;
+                if (minimal && node->getFirstRelevance() < 100)
+                    continue;
+                Event const event = trigger->Check();
+                if (!!event)
+                    ++engine.pickCounts.skipped; // never: the walk has reset them all
+            }
+        }
+        for (auto const& [node, event] : fired)
+        {
+            if (skip)
+                engine.PushHandlers(node, event);
+            else
+                engine.MultiplyAndPush(node->getHandlers(), 0.0f, false, event, "trigger");
+        }
+        engine.PushDefaultActions();
+        auto const end = std::chrono::steady_clock::now();
+        engine.pickTimedCache = -1;
+        engine.queue.Swap(trial);
+        trial.Clear();
+        return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - begin).count());
+    }
+
+    Engine& engine;
+    std::unique_ptr<Queue> start;
+    std::vector<std::pair<TriggerNode*, Event>> fired;
+    std::vector<TriggerNode*> waiting; // the chat and packet triggers
+};
+
 bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
 {
     SlowTurnGuard const slowTurn(ai, depth == 0);
@@ -458,8 +561,12 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
     // re-derives them from its own trigger evaluations and casts.
     aiObjectContext->GetValue<bool>("manual bool", "force rebuff buff proposed")->Set(false);
     aiObjectContext->GetValue<bool>("manual bool", "force rebuff buff pending")->Set(false);
-    ProcessTriggers(minimal);
-    PushDefaultActions();
+    {
+        PickTimer timer(*this);
+        ProcessTriggers(minimal);
+        PushDefaultActions();
+        timer.Run(minimal);
+    }
     actionpick::NoteQueue(static_cast<uint64_t>(queue.Size()));
 
     // `.bot why`: the tick's candidate set, taken before the loop so the work
@@ -862,7 +969,7 @@ void Engine::ForgetStrategyCaches()
     defaultActionsKnown = false;
 }
 
-// AiPlayerbot.ActionPickCompare (test only): one step that fills the queue. It copies the queue first; the caller does
+// AiPlayerbot.ActionPickCompare 1 (test only): one step that fills the queue. It copies the queue first; the caller does
 // the step its way and then again the old way (Old) into the copy; at the end the two queues must be the same.
 // Every step starts from the real queue, so steps that all agree make a turn that agrees. Steps do not nest: one
 // inside another belongs to it.
@@ -870,7 +977,7 @@ struct Engine::PickStep
 {
     PickStep(Engine& e, char const* stepName, bool isPass = false) : engine(e), name(stepName), pass(isPass)
     {
-        if (e.pickComparing || !actionpick::Compare().load(std::memory_order_relaxed))
+        if (e.pickComparing || actionpick::Compare().load(std::memory_order_relaxed) != 1)
             return;
         static uint16_t profSlot = 0;
         turnprof::SectionScope profSection(profSlot, "engine pick compare");
@@ -897,12 +1004,20 @@ struct Engine::PickStep
             Map* const map = bot ? bot->FindMap() : nullptr;
             if (map && map->IsDungeon())
                 stats.comparedDungeon.fetch_add(1, std::memory_order_relaxed);
+            else if (bot && bot->HasFlag(PLAYER_FLAGS, PLAYER_FLAGS_RESTING))
+                stats.comparedTown.fetch_add(1, std::memory_order_relaxed);
         }
         std::string what;
-        if (!engine.queue.SameAs(*old, what))
+        bool same = engine.queue.SameAs(*old, what);
+        if (same && hasResult && newPushed != oldPushed)
+        {
+            same = false;
+            what = std::string("result new=") + (newPushed ? "1" : "0") + " old=" + (oldPushed ? "1" : "0");
+        }
+        if (!same)
         {
             stats.differ.fetch_add(1, std::memory_order_relaxed);
-            Line(what);
+            Line(actionpick::KIND_QUEUE, what);
         }
         old->Clear();
     }
@@ -912,8 +1027,8 @@ struct Engine::PickStep
 
     bool Open() const { return old != nullptr; }
 
-    // The old way of Engine::MultiplyAndPush, into the copy. Owns `actions`, like it. Its rules are written out here
-    // on purpose, not shared with the new way: a shared mistake would not show.
+    // The old way of Engine::MultiplyAndPush, into the copy. Owns `actions`, like it. Its rules for the
+    // relevance are written out here on purpose, not shared with the new way: a shared mistake would not show.
     void Old(NextAction** actions, float forceRelevance, bool skipPrerequisites, Event const& event, char const* pushType)
     {
         static uint16_t profSlot = 0;
@@ -926,7 +1041,7 @@ struct Engine::PickStep
             if (action && action->IsReaction() != engine.MarksReaction())
             {
                 actionpick::TheStats().marks.fetch_add(1, std::memory_order_relaxed);
-                Line("reaction mark of " + node->getName());
+                Line(actionpick::KIND_MARK, "reaction mark of " + node->getName());
             }
             engine.InitializeAction(node);
 
@@ -950,7 +1065,10 @@ struct Engine::PickStep
                 shouldPush = k > 0.0f;
 
             if (shouldPush)
+            {
                 old->Push(new ActionBasket(node, k, skipPrerequisites, event));
+                oldPushed = true;
+            }
             else
                 delete node;
         }
@@ -967,19 +1085,26 @@ struct Engine::PickStep
         Old(list, 0.0f, false, event, pushType);
     }
 
+    // What the new way answers its caller (whether it queued anything), to compare with the old way's answer.
+    void Result(bool pushed)
+    {
+        hasResult = true;
+        newPushed = pushed;
+    }
+
     // A trigger the pass left out: it must have nothing to say.
     void Skipped(Trigger* trigger)
     {
         if (!old || !trigger->Check())
             return;
         actionpick::TheStats().skippedFired.fetch_add(1, std::memory_order_relaxed);
-        Line("skipped trigger fires: " + trigger->getName());
+        Line(actionpick::KIND_TRIGGER, "skipped trigger fires: " + trigger->getName());
     }
 
 private:
-    void Line(std::string const& what) const
+    void Line(actionpick::Kind kind, std::string const& what) const
     {
-        if (!actionpick::LineDue())
+        if (!actionpick::LineDue(kind))
             return;
         Player* const bot = engine.ai->GetBot();
         TB_LOG_BASIC("TortoiseBots: BOTPERF actionPick differ: bot=%s engine=%s step=%s %s", bot ? bot->GetName() : "-",
@@ -989,6 +1114,7 @@ private:
     Engine& engine;
     char const* const name;
     bool const pass; // a pass over the triggers: counted as one decision
+    bool hasResult = false, newPushed = false, oldPushed = false;
     std::unique_ptr<Queue> old;
 };
 
@@ -1045,7 +1171,7 @@ bool Engine::PushOne(NextAction const& next, float forceRelevance, bool skipPrer
 
 bool Engine::MultiplyAndPush(NextAction** actions, float forceRelevance, bool skipPrerequisites, const Event& event, const char* pushType)
 {
-    bool const cache = actionpick::Cache().load(std::memory_order_relaxed) != 0;
+    bool const cache = PickCache();
     if (cache && (!actions || !actions[0]))
     {
         NextAction::destroy(actions);
@@ -1064,7 +1190,10 @@ bool Engine::MultiplyAndPush(NextAction** actions, float forceRelevance, bool sk
         NextAction::destroy(actions);
     }
     if (step.Open())
+    {
         step.Old(oldWay, forceRelevance, skipPrerequisites, event, pushType);
+        step.Result(pushed);
+    }
     return pushed;
 }
 
@@ -1073,7 +1202,7 @@ void Engine::PushHandlers(TriggerNode* node, Event const& event)
     NextAction* const* const own = node->OwnHandlers();
     if (own && own[0])
     {
-        bool const cache = actionpick::Cache().load(std::memory_order_relaxed) != 0;
+        bool const cache = PickCache();
         static uint16_t profSlot = 0;
         turnprof::SectionScope profSection(profSlot, "engine push actions");
         for (int j = 0; own[j]; j++)
@@ -1371,6 +1500,8 @@ void Engine::ProcessTriggers(bool minimal)
                 if (beginMs && ai::ForceRebuffPending(beginMs, WorldTimer::getMSTime()))
                     aiObjectContext->GetValue<bool>("manual bool", "force rebuff buff proposed")->Set(true);
             }
+            if (pickTimer)
+                pickTimer->Fired(node, event);
             if (skipTriggers)
                 PushHandlers(node, event);
             else
@@ -1406,7 +1537,7 @@ void Engine::PushDefaultActions()
 {
     static uint16_t profSlot = 0;
     turnprof::SectionScope profSection(profSlot, "engine default actions");
-    if (!actionpick::Cache().load(std::memory_order_relaxed))
+    if (!PickCache())
     {
         for (std::map<std::string, Strategy*>::iterator i = strategies.begin(); i != strategies.end(); i++)
         {
@@ -1645,6 +1776,9 @@ bool Engine::ComputeActionLogWanted(uint32 nowMs) const
 
 bool Engine::ActionLogWanted()
 {
+    if (pickTimedCache >= 0)
+        return false;
+
     // The answer is kept for the rest of the bot's turn: this runs for every line, about 18
     // times a turn, so the test between turns is two loads and a compare, with no clock read.
     // (The first form read the clock on every line; run U, 2026-12-14 05:42, showed the line

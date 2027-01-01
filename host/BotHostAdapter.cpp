@@ -387,10 +387,11 @@ static void ReloadTurnCapKeys()
     if (pickSkip != ai::actionpick::SkipTriggers().exchange(pickSkip))
         TB_LOG_BASIC("TortoiseBots: chat and packet triggers wait for their event "
             "(AiPlayerbot.ActionPickSkipTriggers): %u", pickSkip);
-    uint32 const pickCompare = ReadLiveConfUint("ActionPickCompare", "AiPlayerbot.ActionPickCompare") ? 1 : 0;
+    uint32 pickCompare = ReadLiveConfUint("ActionPickCompare", "AiPlayerbot.ActionPickCompare");
+    pickCompare = std::min<uint32>(pickCompare, 2);
     if (pickCompare != ai::actionpick::Compare().exchange(pickCompare))
-        TB_LOG_BASIC("TortoiseBots: compare the queue with the old way, test only (AiPlayerbot.ActionPickCompare): %u%s",
-            pickCompare, pickCompare && !HostPerf::On() ? " (its BOTPERF actionPick line needs AiPlayerbot.BotPerfHost 1)" : "");
+        TB_LOG_BASIC("TortoiseBots: test only, 1 = compare the queue with the old way, 2 = time both (AiPlayerbot.ActionPickCompare): %u%s",
+            pickCompare, pickCompare && !HostPerf::On() ? " (its BOTPERF actionPick lines need AiPlayerbot.BotPerfHost 1)" : "");
     uint32 const profileTop = std::min<uint32>(std::max<uint32>(
         ReadLiveConfUint("TurnProfileTop", "AiPlayerbot.TurnProfileTop", 40), 1), 5000);
     if (profileTop != sPlayerbotAIConfig.turnProfileTop)

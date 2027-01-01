@@ -44,7 +44,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick builds its rpg trigger list once per pick, not once per candidate. |
 | [`AiPlayerbot.ActionPickCache`](#aiplayerbotactionpickcache) | `0` | A bot's list of possible actions is filled with less work; the list is the same. |
 | [`AiPlayerbot.ActionPickSkipTriggers`](#aiplayerbotactionpickcache) | `0` | Chat and packet triggers are only checked after their event came in. |
-| [`AiPlayerbot.ActionPickCompare`](#aiplayerbotactionpickcache) | `0` | Test only: compares both with the old way. |
+| [`AiPlayerbot.ActionPickCompare`](#aiplayerbotactionpickcache) | `0` | Test only: `1` compares both with the old way, `2` times them. |
 | [`AiPlayerbot.CheapLookups`](#aiplayerbotcheaplookups) | `0` | Three lookups that grow with the crowd give the same answers with less work. |
 | [`AiPlayerbot.RpgTargetsSkipPlayers`](#aiplayerbotrpgtargetsskipplayers) | `0` | A travel target without an entry no longer makes every nearby player an rpg target. |
 | [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
@@ -489,18 +489,24 @@ Fills a bot's list of possible actions (the queue) each turn with less work and 
 
 - **`ActionPickCache`:** the engine remembers the action behind each name. An action that is already in the queue is found before anything is built for it. The default actions of all strategies are one list, made again when the strategies change.
 - **`ActionPickSkipTriggers`:** a chat command or packet trigger can only fire after its event came in, so until then it is not checked. The actions of a trigger that fired are read from its own list instead of a copy.
-- **`ActionPickCompare`:** for tests only, it costs time. Each step that fills the queue is also done the old way on a copy, and the two are compared: order, name, action, relevance, event, "skip prerequisites" mark and age.
+- **`ActionPickCompare = 1`:** for tests only, it costs time. Each step that fills the queue is also done the old way on a copy, and the two are compared: order, name, action, relevance, event, "skip prerequisites" mark and age, and whether anything was queued. Set the two switches to `1` first: with both at `0` the old way is compared with itself. Leave out the window in which a setting changed.
+- **`ActionPickCompare = 2`:** for tests only, it costs time. After each decision of the combat, non-combat and dead engines, the same triggers and default actions are queued again on copies of the queue, in four ways in changing order: old, `ActionPickCache` alone, `ActionPickSkipTriggers` alone, both. The two switches themselves can stay at `0`. The turn profile does not see these extra rounds, except as one line `engine pick compare`. Don't read speed from any other line while `ActionPickCompare` is on.
 
 With `BotPerfHost = 1`, a `BOTPERF actionPick` line comes about every 30 s, also with all three at `0`:
 
 - `cache`, `skipTriggers`, `compare`: The three settings.
 - `passes`: Passes over the triggers of one engine (combat, non-combat, dead or reaction).
-- `pushes`, `duplicates`: Actions newly queued, and actions asked for while they were queued already.
+- `pushes`, `duplicates`: Actions newly queued, and actions asked for while they were queued already. Actions put back while the bot picks count too, actions queued by a command don't.
 - `skipped`: Chat and packet triggers left out. `0` with `ActionPickSkipTriggers = 0`.
 - `queueTurns`, `queueAvg`, `queueMax`: Turns counted, and the length of the queue before the bot picks from it.
-- `cmpCombat`, `cmpNonCombat`, `cmpDead`, `cmpReaction`: Passes compared, by engine. `cmpDungeon`: how many of them in a dungeon or raid. All `cmp` fields are `0` with `ActionPickCompare = 0`.
+- `cmpCombat`, `cmpNonCombat`, `cmpDead`, `cmpReaction`: Passes compared, by engine. `cmpDungeon`: how many of them in a dungeon or raid; `cmpTown`: resting in a city or an inn. All `cmp` fields are `0` with `ActionPickCompare = 0`.
 - `cmpSteps`: Everything compared: the passes, the default actions, and the actions queued while the bot picks.
-- `cmpDiffer`, `cmpSkippedFired`, `cmpMarks`: Steps with a different queue, skipped triggers that would have fired, and actions with the wrong reaction mark. All three should be `0`. The first 5 per window also get a `BOTPERF actionPick differ` line.
+- `cmpDiffer`, `cmpSkippedFired`, `cmpMarks`: Steps with a different queue, skipped triggers that would have fired, and actions with the wrong reaction mark. All three should be `0`. `cmpSkippedFired` can only rise when a trigger class is marked wrongly in the code. The first 5 of each kind per window also get a `BOTPERF actionPick differ` line.
+
+With `ActionPickCompare = 2`, a line `BOTPERF actionPickTime` per window:
+
+- `decisions`: Decisions timed in all four ways. `interrupted`: left out because one way took over 1 ms, so something else ran in between.
+- `oldNs`, `cacheNs`, `skipNs`, `bothNs`: Average time of one decision in each way. Only the work the switches change is in it, so compare them with each other, not with the whole turn. Use windows with at least 1,000 decisions. A way is faster beyond the noise when it is below `oldNs` in at least nine of ten windows.
 
 </details>
 
@@ -902,7 +908,7 @@ It times the whole turn of a bot, so the sum over copies compares with `turnLoop
 - `inclUs`: Its time including the timed calls it made.
 - `maxUs`: Its longest single call.
 
-Jumps have four `S` lines: `travel jump jumped` and `travel jump refused` (tries on a trip that ended in a jump or not), `jump arc search` (the search for the landing spot, for every kind of jump; its time is in `inclUs` of the line that asked for it) and `jump landing`.
+Jumps have four `S` lines: `travel jump jumped` and `travel jump refused` (tries on a trip that ended in a jump or not), `jump arc search` (the search for the landing spot, for every kind of jump; its time is in `inclUs` of the line that asked for it) and `jump landing` (every landing, after a knockback too). The action that starts a run of jumps keeps its line too (`A`, `travel jump`); its tries are in its `inclUs`. `update ai stop and jump` no longer holds landings and tries in its `selfUs`: compare its `inclUs` with logs from before. `engine push actions` has fewer `calls` with `AiPlayerbot.ActionPickCache = 1`: compare its `selfUs` per turn, not per call.
 
 Summarise a log with `python tools/botprof_summary.py <log> --from-min 10 --to-min 15`. The profile costs about 1% of a turn while on and one branch per call while off.
 
