@@ -122,7 +122,7 @@ private:
     std::unordered_map<uint32_t, ActivityLease> m_leases;
     uint32_t m_elapsedMs = 0;
     LeaseExpiry::Earliest m_earliest; // under the lease lock, like the map
-    LeaseExpiry::Counts m_counts;     // world thread: Update and TakePerfLine
+    LeaseExpiry::Counts m_counts;     // T4: world-thread, Update and TakePerfLine
 };
 
 } // namespace TortoiseBots

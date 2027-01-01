@@ -53,7 +53,7 @@ private:
     uint64_t m_endMs = kNever;
 };
 
-// Since the last "BOTPERF leases" line. World thread only.
+// Since the last "BOTPERF leases" line. T4: world-thread only.
 struct Counts
 {
     uint32_t updates = 0;
