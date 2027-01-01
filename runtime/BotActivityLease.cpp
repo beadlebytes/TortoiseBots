@@ -44,6 +44,7 @@ bool BotActivityLeaseManager::TryAcquire(uint32_t guidLow, BotActivity activity,
         if (it == m_leases.end())
         {
             m_leases.emplace(guidLow, ActivityLease{activity, m_elapsedMs, maxDurationMs});
+            m_earliest.Taken(maxDurationMs);
             return true;
         }
 
@@ -51,6 +52,7 @@ bool BotActivityLeaseManager::TryAcquire(uint32_t guidLow, BotActivity activity,
         if (current == BotActivity::Idle)
         {
             it->second = ActivityLease{activity, m_elapsedMs, maxDurationMs};
+            m_earliest.Taken(maxDurationMs);
             return true;
         }
         if (current == activity)
@@ -58,6 +60,7 @@ bool BotActivityLeaseManager::TryAcquire(uint32_t guidLow, BotActivity activity,
             // Idempotent re-grant: extend duration.
             it->second.acquiredTick = m_elapsedMs;
             it->second.maxDurationMs = maxDurationMs;
+            m_earliest.Taken(maxDurationMs);
             return true;
         }
         if (current == BotActivity::PlayerMaster)
@@ -67,6 +70,7 @@ bool BotActivityLeaseManager::TryAcquire(uint32_t guidLow, BotActivity activity,
             return false;
         // Grinding is soft: structured background work preempts it.
         it->second = ActivityLease{activity, m_elapsedMs, maxDurationMs};
+        m_earliest.Taken(maxDurationMs);
     }
     EvictService(guidLow, BotActivity::Grinding); // outside the lock (a no-op for Grinding today)
     return true;
@@ -189,14 +193,24 @@ void BotActivityLeaseManager::Update(uint32_t diff)
     {
         std::unique_lock<std::shared_mutex> write(s_leaseLock);
         m_elapsedMs += diff;
+        m_earliest.Pass(diff);
+        ++m_counts.updates;
+        if (LeaseExpiry::ScanWhenDue().load(std::memory_order_relaxed) && !m_earliest.Due())
+            return;
+        ++m_counts.scans;
+        m_earliest.Begin();
         for (auto it = m_leases.begin(); it != m_leases.end(); )
         {
-            if (!it->second.maxDurationMs ||
-                (m_elapsedMs - it->second.acquiredTick) <= it->second.maxDurationMs)
+            uint32_t const overMs = LeaseExpiry::OverMs(m_elapsedMs, it->second.acquiredTick, it->second.maxDurationMs);
+            if (!overMs)
             {
+                m_earliest.Left(m_elapsedMs, it->second.acquiredTick, it->second.maxDurationMs);
                 ++it;
                 continue;
             }
+            ++m_counts.ends;
+            if (overMs > diff)
+                ++m_counts.late;
             // #404: an expiry is routine protection (a Trading trip that outran its lease), not an
             // operator event, so TB_LOG_DEBUG is enough.
             TB_LOG_DEBUG("TortoiseBots: activity lease %s for bot %u expired after %u ms, evicting",
@@ -215,6 +229,22 @@ void BotActivityLeaseManager::Clear()
     std::unique_lock<std::shared_mutex> write(s_leaseLock);
     m_leases.clear();
     m_elapsedMs = 0;
+    m_earliest.Clear();
+}
+
+std::string BotActivityLeaseManager::TakePerfLine()
+{
+    size_t leases = 0;
+    uint32_t overdue = 0;
+    {
+        std::shared_lock<std::shared_mutex> read(s_leaseLock);
+        leases = m_leases.size();
+        for (auto const& held : m_leases)
+            overdue += LeaseExpiry::OverMs(m_elapsedMs, held.second.acquiredTick, held.second.maxDurationMs) ? 1 : 0;
+    }
+    std::string const line = LeaseExpiry::Line(m_counts, leases, overdue);
+    m_counts = LeaseExpiry::Counts();
+    return line;
 }
 
 void BotActivityLeaseManager::EvictService(uint32_t guidLow, BotActivity evictedActivity)

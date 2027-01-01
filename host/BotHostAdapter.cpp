@@ -397,6 +397,9 @@ static void ReloadTurnCapKeys()
     if (guardsFirst != ShortWalk::GuardsFirst().exchange(guardsFirst))
         TB_LOG_BASIC("TortoiseBots: a short walk asks the guards before it plans the path (AiPlayerbot.ShortWalkGuardsFirst): %u",
             guardsFirst);
+    uint32 const leaseScan = ReadLiveConfUint("LeaseScanWhenDue", "AiPlayerbot.LeaseScanWhenDue") ? 1 : 0;
+    if (leaseScan != LeaseExpiry::ScanWhenDue().exchange(leaseScan))
+        TB_LOG_BASIC("TortoiseBots: look for ended leases only when one is due (AiPlayerbot.LeaseScanWhenDue): %u", leaseScan);
     uint32 const profileTop = std::min<uint32>(std::max<uint32>(
         ReadLiveConfUint("TurnProfileTop", "AiPlayerbot.TurnProfileTop", 40), 1), 5000);
     if (profileTop != sPlayerbotAIConfig.turnProfileTop)
@@ -920,6 +923,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             if (!serialDeferred.second.empty())
                 TB_LOG_BASIC("TortoiseBots: %s", serialDeferred.second.c_str());
             TB_LOG_BASIC("TortoiseBots: %s", ShortWalk::TakeWindow().c_str());
+            TB_LOG_BASIC("TortoiseBots: %s", BotActivityLeaseManager::Instance().TakePerfLine().c_str());
             s_firstInstanceCalls = firstInstanceCalls;
             window.Reset();
             s_hostLineMs = nowMs ? nowMs : 1;

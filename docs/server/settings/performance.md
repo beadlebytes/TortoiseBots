@@ -46,6 +46,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.ActionPickSkipTriggers`](#aiplayerbotactionpickcache) | `0` | Chat and packet triggers are only checked after their event came in. |
 | [`AiPlayerbot.ActionPickCompare`](#aiplayerbotactionpickcache) | `0` | Test only: `1` compares both with the old way, `2` times them. |
 | [`AiPlayerbot.ShortWalkGuardsFirst`](#aiplayerbotshortwalkguardsfirst) | `0` | A bot without a trip asks the guards before it plans a short walk. |
+| [`AiPlayerbot.LeaseScanWhenDue`](#aiplayerbotleasescanwhendue) | `0` | Looks for ended bot leases only when one is due, not every update. |
 | [`AiPlayerbot.CheapLookups`](#aiplayerbotcheaplookups) | `0` | Three lookups that grow with the crowd give the same answers with less work. |
 | [`AiPlayerbot.RpgTargetsSkipPlayers`](#aiplayerbotrpgtargetsskipplayers) | `0` | A travel target without an entry no longer makes every nearby player an rpg target. |
 | [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
@@ -486,6 +487,12 @@ A bot that found no trip looks at up to four random places 20 to 50 yards away f
 **Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config`)
 
 With `BotPerfHost = 1`, a `BOTPERF shortWalk` line comes about every 30 s, also at `0`: `guardsFirst` the setting, `places` asked about, `paths` planned, `pathUs` their time together, `guarded` places that guards close, `walks` that began. At `0` the guards are only asked about places that had a path, so `guarded` is the least number of paths that `1` would save, and it can not be compared with `guarded` at `1`. Compare `paths` per place and `walks` per place instead. Leave out the window in which the setting changed.
+
+### `AiPlayerbot.LeaseScanWhenDue`
+A lease says what keeps a bot busy: grinding, parked, a queue, a trade. Some have an end. `0` looks at every lease in each world update to find the ones that ended. `1` remembers the earliest end and looks only when that has passed. A lease ends at the same update either way.
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config`)
+
+With `BotPerfHost = 1`, a `BOTPERF leases` line comes about every 30 s, also at `0`: `scanWhenDue` the setting, `leases` held now, `updates` of the world, `scans` looks at all leases (at `0` one per update), `ends` leases that ended by their time, `late` those that ended later than the first update after their time, `overdue` leases still held now although their time is over. `late` and `overdue` should be `0`; `late` only says something when `ends` is above `0`. Leave out the window in which the setting changed. The time is in the `BOTPERF host` line as `leases`.
 
 ### `AiPlayerbot.ActionPickCache`
 Fills a bot's list of possible actions (the queue) each turn with less work and the same result, together with `AiPlayerbot.ActionPickSkipTriggers`. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
