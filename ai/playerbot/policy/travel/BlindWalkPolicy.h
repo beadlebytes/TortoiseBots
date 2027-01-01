@@ -209,7 +209,7 @@ namespace BlindWalk
         std::uint32_t goalMap = 0;
         Point goal;
         std::string goalKind;      // "vendor", "questgiver", ...; may be empty
-        std::int32_t goalEntry = 0; // creature, below 0 an object, 0 = none
+        std::int32_t goalEntry = 0; // creature, below 0 an object, explore: area, fishing: zone; 0 = none
     };
 
     // Which part of a stretch of `count` saved points to keep: all, or kMaxPoints of it from the climb on.
