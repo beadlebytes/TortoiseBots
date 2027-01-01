@@ -1,6 +1,9 @@
 #pragma once
 
+#include "LeaseExpiryPolicy.h"
+
 #include <cstdint>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -107,6 +110,8 @@ public:
 
     void Update(uint32_t diff);
     void Clear();
+    // "BOTPERF leases ...", and its counts start again. World thread.
+    std::string TakePerfLine();
 
 private:
     BotActivityLeaseManager() = default;
@@ -116,6 +121,8 @@ private:
 
     std::unordered_map<uint32_t, ActivityLease> m_leases;
     uint32_t m_elapsedMs = 0;
+    LeaseExpiry::Earliest m_earliest; // under the lease lock, like the map
+    LeaseExpiry::Counts m_counts;     // world thread: Update and TakePerfLine
 };
 
 } // namespace TortoiseBots

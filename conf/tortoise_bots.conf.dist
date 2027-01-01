@@ -129,6 +129,12 @@ TortoiseBots.LogLevel = 2
 # Read at startup and on .reload config. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.ShortWalkGuardsFirst = 0
 
+# A lease says what keeps a bot busy (grinding, parked, a queue, a trade), and some end by themselves. 0: every world update
+# looks at all of them. 1: only when the earliest end has passed. They end at the same update either way.
+# With BotPerfHost 1, "BOTPERF leases" counts updates, scans and ends every 30 s, also at 0; late= and overdue= should be 0.
+# Read at startup and on .reload config. aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.LeaseScanWhenDue = 0
+
 # No players among the rpg targets of a bot whose travel target has no entry (0 = off, 1 = on). A travel target without an
 # entry has entry 0, and so has every player, so with 0 every player nearby becomes an rpg target then. This changes what
 # bots pick. With BotPerfHost 1, "BOTPERF cheapLookups" counts it every 30 s at both values: entryZero= searches, playersLetIn= players.
