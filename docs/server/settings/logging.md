@@ -703,6 +703,12 @@ After a `.reload config` the next line covers both values of the setting.
 
 `.bot travelroute` says the same for one trip in a `roads:` line, with the place of each gap.
 
+### Trainer lists line
+
+`TortoiseBots: trainer lists (<s> s): kept <n>, made anew <n>, compared <n>, different <n>` is written every five minutes, also when all are 0. Temporary, log only. Each bot keeps the list of spells a trainer can teach it now, and the list of trainers that can, until its level, spells, skills or free professions change. Both lists count here, one per trainer type.
+- `kept`: the list was asked for and nothing had changed. `made anew`: something had changed, or the bot had no list yet.
+- `compared`: in the first hour of a server run, one kept list in 50 is made anew all the same. `different` must be 0: anything else means a list was kept too long.
+
 ### Trips out of time line
 
 `TortoiseBots: trips out of time (<s> s): over a road <n>, arrived <n>; others <n>, arrived <n>` is written every five minutes, also when all are 0. Temporary, log only. A bot has twice the straight running time for a trip, at least 30 seconds, and more while it waits for a group member; then the trip ends and the bot picks another.

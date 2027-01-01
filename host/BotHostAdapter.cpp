@@ -35,6 +35,7 @@
 #include "../ai/playerbot/policy/travel/LandWalkFloorPolicy.h"
 #include "../ai/playerbot/policy/travel/BlindWalkPolicy.h"
 #include "../ai/playerbot/policy/travel/TripClockPolicy.h"
+#include "../ai/playerbot/policy/gear/TrainerListPolicy.h"
 #include "../ai/playerbot/policy/travel/KeepPartPolicy.h"
 #include "../ai/playerbot/policy/travel/LongSearchPolicy.h"
 #include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
@@ -789,6 +790,8 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 TB_LOG_BASIC("TortoiseBots: %s", roadLine.c_str());
                 std::string const tripLine = ai::TripClock::TakeLine(ai::TripClock::Counters(), sinceMs / 1000);
                 TB_LOG_BASIC("TortoiseBots: %s", tripLine.c_str());
+                std::string const trainerLine = ai::TrainerLists::TakeLine(ai::TrainerLists::Counters(), sinceMs / 1000);
+                TB_LOG_BASIC("TortoiseBots: %s", trainerLine.c_str());
                 namespace OF = ai::OldFightAnswer;
                 std::string const fightLine = OF::TakeLine(OF::Counters(), sinceMs / 1000);
                 TB_LOG_BASIC("TortoiseBots: %s", fightLine.c_str());

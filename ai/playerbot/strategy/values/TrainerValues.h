@@ -53,7 +53,7 @@ namespace ai
     struct TrainerStateSignature
     {
         uint32 level = 0;
-        uint32 knownSpells = 0;
+        uint64 knownSpells = 0; // a sum over the spells it has, not their number
         uint32 freeProfessionPoints = 0;
         uint64 skills = 0;
 
@@ -73,7 +73,13 @@ namespace ai
         virtual std::vector<TrainerSpell const*> Calculate() override;
 
         virtual std::string Format() override;
+
+        // Left out of the clean-up of expired values: it would throw the kept list away with
+        // the signature that says whether it is still right.
+        virtual bool Protected() override { return true; }
     private:
+        std::vector<TrainerSpell const*> MakeList();
+
         bool calculated = false;
         TrainerStateSignature signature;
     };
@@ -84,7 +90,11 @@ namespace ai
         AvailableTrainersValue(PlayerbotAI* ai, std::string name = "available trainers", int checkInterval = 5) : CalculatedValue<std::vector<int32>>(ai, name, checkInterval), Qualified() {}
 
         virtual std::vector<int32> Calculate() override;
+
+        virtual bool Protected() override { return true; } // as for "trainable spells"
     private:
+        std::vector<int32> MakeList();
+
         bool calculated = false;
         TrainerStateSignature signature;
     };

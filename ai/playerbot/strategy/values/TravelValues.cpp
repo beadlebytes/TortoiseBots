@@ -230,6 +230,23 @@ bool NeedTravelPurposeValue::Calculate()
 {
     TravelDestinationPurpose purpose = TravelDestinationPurpose(stoi(getQualifier()));
 
+    // Turn profile (log only, temporary): which purpose the time goes to, one section each.
+    static uint16_t profSlots[32] = {}; // T4: main-thread-only (touched only while Active())
+    uint32 profIndex = 0; // 0 = not a single purpose
+    std::string profName;
+    if (turnprof::Active())
+    {
+        for (uint32 bit = 0; bit < 31; ++bit)
+            if (uint32(purpose) == 1u << bit)
+                profIndex = bit + 1;
+        if (!profSlots[profIndex])
+        {
+            auto const named = TravelDestinationPurposeName.find(purpose);
+            profName = "need purpose " + (profIndex && named != TravelDestinationPurposeName.end() ? named->second : std::string("other"));
+        }
+    }
+    turnprof::SectionScope profPurpose(profSlots[profIndex], profName.c_str());
+
     // Gather errands have two hard limits, applied before the per-purpose skill check below.
     //
     // Skinning is never a travel purpose. A GatherSkinning destination is a static spawn point of

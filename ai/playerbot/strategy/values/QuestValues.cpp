@@ -383,6 +383,7 @@ bool NeedForQuestValue::Calculate()
 			if (!AI_VALUE2(bool, "need quest objective", Qualified::MultiQualify(qualifier, ",")))
 				continue;
 
+			// The places are those of all objectives of the quest, so the first open one settles it.
 			DestinationList destinations = sTravelMgr.GetDestinations(info, uint32(TravelDestinationPurpose::QuestAllObjective), {int32(questId)}, false, 0);
 
 			for (auto destination : destinations)
@@ -391,6 +392,8 @@ bool NeedForQuestValue::Calculate()
 					return true;
 
 			}
+
+			break;
 		}
 	}
 
@@ -649,19 +652,24 @@ bool CanUseItemOn::Calculate()
             return guidP.IsCreature() && guidP.GetEntry() == 13016;                                                                 //Deeprun Rat
     }
 
-	if (guidP.IsUnit())
-		unit = guidP.GetUnit(bot->GetInstanceId());
-	else if (guidP.IsGameObject())
-		gameObject = guidP.GetGameObject(bot->GetInstanceId());
-
 	ItemPrototype const* proto = sObjectMgr.GetItemPrototype(itemId);
 
 	if (!proto)
 		return false;
 
-	bool tryRandomCast = !urand(0, 20);
+	// Only one yes in 21 counts (see below). A lost roll is a no whatever the cast check says,
+	// so it is not asked then. The Lazy Peon answer does not hang on the roll.
+	bool const tryRandomCast = !urand(0, 20);
 
 	uint32 spellId = proto->Spells[0].SpellId;
+	if (!tryRandomCast && spellId != 19938)
+		return false;
+
+	if (guidP.IsUnit())
+		unit = guidP.GetUnit(bot->GetInstanceId());
+	else if (guidP.IsGameObject())
+		gameObject = guidP.GetGameObject(bot->GetInstanceId());
+
 	if (spellId)
 	{
 		SpellEntry const* spellInfo = sServerFacade.LookupSpellInfo(spellId);

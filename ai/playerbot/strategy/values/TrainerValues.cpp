@@ -6,6 +6,7 @@
 #include "../../../../runtime/policy/provision/TradeTrainerPolicy.h"
 #include "../../../../runtime/ProfessionGrantPolicy.h"
 #include "playerbot/policy/gear/SpellRankPolicy.h"
+#include "playerbot/policy/gear/TrainerListPolicy.h"
 #include "BudgetValues.h"
 
 using namespace ai;
@@ -159,11 +160,35 @@ trainableSpellMap* TrainableSpellMapValue::Calculate()
     return spellMap;
 }
 
+// The kept list, or a new one when the signature changed. In the first hour of a server run
+// some kept lists are made anew too, to see that they are still right.
+template <class List, class Make>
+static List KeptOrNew(Player* bot, bool& calculated, TrainerStateSignature& signature, List const& kept, Make make)
+{
+    TrainerStateSignature const now = TrainerStateSignature::Of(bot);
+    if (calculated && now == signature)
+    {
+        if (!TrainerLists::KeptAndCompare(TrainerLists::Counters(), sWorld.GetUptime()))
+            return kept;
+
+        List fresh = make();
+        TrainerLists::Compared(TrainerLists::Counters(), fresh == kept);
+        return fresh;
+    }
+    calculated = true;
+    signature = now;
+    TrainerLists::Made(TrainerLists::Counters());
+    return make();
+}
+
 TrainerStateSignature TrainerStateSignature::Of(Player* bot)
 {
     TrainerStateSignature s;
     s.level = bot->GetLevel();
-    s.knownSpells = static_cast<uint32>(bot->GetSpellMap().size());
+    // As Player::HasSpell counts them: a removed or disabled spell is not known.
+    for (auto const& [spellId, spell] : bot->GetSpellMap())
+        if (spell.state != PLAYERSPELL_REMOVED && !spell.disabled)
+            s.knownSpells += TrainerLists::SpellShare(spellId);
     s.freeProfessionPoints = bot->GetFreePrimaryProfessionPoints();
     // Skill value and bonus fields of every slot (Player.cpp PLAYER_SKILL_INDEX
     // layout: id, value, bonus per slot): any skill-up changes the sum.
@@ -175,12 +200,11 @@ TrainerStateSignature TrainerStateSignature::Of(Player* bot)
 
 std::vector<TrainerSpell const*> TrainableSpellsValue::Calculate()
 {
-    TrainerStateSignature const now = TrainerStateSignature::Of(bot);
-    if (calculated && now == signature)
-        return value;
-    calculated = true;
-    signature = now;
+    return KeptOrNew(bot, calculated, signature, value, [this] { return MakeList(); });
+}
 
+std::vector<TrainerSpell const*> TrainableSpellsValue::MakeList()
+{
     std::vector<TrainerSpell const*> trainableSpells;
 
     int8 qualifierType = getQualifier().empty() ? -1 : stoi(getQualifier());
@@ -238,13 +262,15 @@ std::string TrainableSpellsValue::Format()
 
 std::vector<int32> AvailableTrainersValue::Calculate()
 {
-    TrainerStateSignature const now = TrainerStateSignature::Of(bot);
-    if (calculated && now == signature)
-        return value;
-    calculated = true;
-    signature = now;
+    return KeptOrNew(bot, calculated, signature, value, [this] { return MakeList(); });
+}
 
-    std::vector<TrainerSpell const*> trainableSpells = AI_VALUE2(std::vector<TrainerSpell const*>, "trainable spells", getQualifier());;
+std::vector<int32> AvailableTrainersValue::MakeList()
+{
+    // That value may answer from up to two seconds ago, before the spell or level that
+    // brought us here, and this list is kept until the next such change. So it looks again.
+    RESET_AI_VALUE2(std::vector<TrainerSpell const*>, "trainable spells", getQualifier());
+    std::vector<TrainerSpell const*> trainableSpells = AI_VALUE2(std::vector<TrainerSpell const*>, "trainable spells", getQualifier());
     std::vector<int32> retTrainers;
 
     int8 qualifierType = getQualifier().empty() ? -1 : stoi(getQualifier());
