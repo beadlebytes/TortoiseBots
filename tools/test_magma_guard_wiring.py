@@ -201,7 +201,7 @@ class MagmaGuardWiringTest(unittest.TestCase):
 
     def test_run_leader_holds_the_lead_while_resting(self):
         f = body(COMMANDS, "void TickDungeonRun(uint64 commanderRaw, uint32 dt)", "\n}\n")
-        tick = at(f, "TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);")
+        tick = at(f, "TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,")
         due = at(f, "TortoiseBots::DungeonRun::LeadStayDueWhileResting(slot.run, lead->IsAlive(), lead->IsInCombat(),")
         issue = at(f, "IssueRunOrder(commander, order, answer,")
         self.assertTrue(tick < due < issue)

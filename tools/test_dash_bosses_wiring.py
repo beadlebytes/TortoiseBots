@@ -32,7 +32,9 @@ class BossListWiring(unittest.TestCase):
 
     def test_the_list_is_read_on_the_leads_own_dungeon_map(self):
         fn = body(CMD, "static void FillCommanderBosses(")
-        self.assertIn("Map* map = lead->GetMap();", fn)
+        # FindMap, never GetMap: GetMap asserts while the lead is between maps (the crash of 2026-12-17).
+        self.assertIn("Map* map = lead->FindMap();", fn)
+        self.assertNotIn("GetMap()", fn)
         self.assertRegex(fn, r"if \(!map \|\| !map->IsDungeon\(\)\)\s*return;")
         self.assertIn("ref.bossesReported = true;", fn)
         self.assertIn("ref.bossesMap = lead->GetMapId();", fn)

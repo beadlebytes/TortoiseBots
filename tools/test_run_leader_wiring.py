@@ -31,7 +31,7 @@ def body(text, start, end):
 
 class RunLeaderWiringTest(unittest.TestCase):
     def test_refusal_reports_the_order_as_sent(self):
-        self.assertIn("order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);", COMMANDS)
+        self.assertIn("order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,", COMMANDS)
         self.assertIn("bool accepted = IssueRunOrder(commander, order, answer,\n"
                       "            TortoiseBots::DungeonRun::IsGatherOrder(it->second.run, order), &captured);", COMMANDS)
         self.assertIn("TortoiseBots::DungeonRun::OrderRefused(it->second.run, order, answer", COMMANDS)
@@ -74,7 +74,7 @@ class RunLeaderWiringTest(unittest.TestCase):
         facts = body(COMMANDS, "void ReadRunFacts(", "\n}\n")
         self.assertIn("member.name = bot->GetName();", facts)
         self.assertIn("member.yd = yd;", facts)
-        self.assertIn("member.dz = bot->GetMap() == lead->GetMap() ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;", facts)
+        self.assertIn("member.dz = SameMapNoAssert(bot, lead) ? bot->GetPositionZ() - lead->GetPositionZ() : 0.0f;", facts)
         # During a walk back out of sight the hop pulls are read around the next approach hop.
         self.assertIn("cx = f.approachX;", facts)
         self.assertIn("f.members.push_back(member);", facts)
@@ -667,7 +667,13 @@ class RunLeaderWiringTest(unittest.TestCase):
         self.assertIn('dungeonRunRezHold = config.GetBoolDefault("AiPlayerbot.DungeonRunRezHold", false);', config)
         self.assertIn("bool dungeonRunRezHold;", header)
         self.assertIn("AiPlayerbot.DungeonRunRezHold = 0", template)
-        self.assertIn("if (sPlayerbotAIConfig.dungeonRunRezHold && f.dead > 0)\n        ReadRezRoster(lead, bots, f);", COMMANDS)
+        # The key reaches the glue through the run's tuning, which is the config unless the run has its own.
+        facts = body(COMMANDS, "void ReadRunFacts(DungeonRunSlot const& slot,", "\n}\n")
+        self.assertIn("RunTuning const tuning = slot.tuning ? *slot.tuning : TortoiseBots::RunTuningFromConfig();", facts)
+        self.assertIn("if (tuning.rezHold && f.dead > 0)\n        ReadRezRoster(lead, bots, f);", facts)
+        self.assertEqual(COMMANDS.count("ReadRezRoster(lead, bots, f);"), 1)
+        self.assertIn("t.rezHold = sPlayerbotAIConfig.dungeonRunRezHold ? 1 : 0;",
+                      (ROOT / "ai/playerbot/RunTuningConfig.h").read_text())
         roster = body(COMMANDS, "void ReadRezRoster(", "\n}\n")
         self.assertIn("f.rezHold = true;", roster)
         # Rebirth's cooldown is a category cooldown and its seed a reagent; a cast under way holds the budget.
@@ -785,11 +791,13 @@ class RunLeaderWiringTest(unittest.TestCase):
         self.assertIn("return original && original->GetDefaultMovementType() == WAYPOINT_MOTION_TYPE ? original : nullptr;",
                       walk)
         self.assertIn("bool RunWalksPatrol(Creature* creature)\n{\n    return PatrolWalker(creature) != nullptr;\n}", COMMANDS)
-        # The pack is its own formations (DungeonRun::ScopeStandPullFacts), scoped on the tick's facts right after the read,
-        # with the corpses of its spawn-owned members.
-        self.assertIn("ReadRunFacts(slot, lead, bots, facts, binding->raid);\n"
-                      "    // A stand-pull pull row: only its own formations' units (DungeonRun::ScopeStandPullFacts).\n"
-                      "    TortoiseBots::DungeonRun::ScopeStandPullFacts(slot.run, facts);", COMMANDS)
+        # The pack is its own formations (DungeonRun::ScopeStandPullFacts), scoped on the tick's facts after the read and
+        # before the policy's tick, with the corpses of its spawn-owned members.
+        tick = body(COMMANDS, "void TickDungeonRun(uint64 commanderRaw, uint32 dt)", "\n}\n")
+        scope = tick.index("TortoiseBots::DungeonRun::ScopeStandPullFacts(slot.run, facts);")
+        self.assertLess(tick.index("ReadRunFacts(slot, lead, bots, facts, binding->raid);"), scope)
+        self.assertLess(scope, tick.index("TortoiseBots::PlayerLed::Tick(slot.run, slot.playerLed, facts, anchor, dt);"))
+        self.assertLess(scope, tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,"))
         self.assertIn("for (uint32 low : BossSpawnLowGuids(lead->GetMapId(), entry))", read)
         self.assertIn("if (member->GetEntry() != entry)\n                                        continue;", read)
         self.assertIn("f.standPullOwnRead.push_back(spawned.back().first);", read)
@@ -803,13 +811,21 @@ class RunLeaderWiringTest(unittest.TestCase):
         unit_block = read[read.index("if (standPull)\n                    {\n                        unit.x ="):
                           read.index("unit.spawnOwned = SpawnOwned(read, step->radius); // the pack's formations")]
         self.assertIn("unit.formation = RunFormationOf(creature);", unit_block)
-        # ... the patroller's block and this one: no third read of a unit's formation.
-        self.assertEqual(read.count("unit.formation = RunFormationOf(creature);"), 2)
+        # ... the patroller's block, this one and the patrol clear's: no fourth read of a unit's formation.
+        self.assertEqual(read.count("unit.formation = RunFormationOf(creature);"), 3)
+        clear = body(read, "else if (f.patrolClear && step->kind == ai::PlanStepKind::Pull)", "\n                    }\n")
+        self.assertIn("unit.formation = RunFormationOf(creature);", clear)
         add = read[read.index("auto addPatroller"):read.index("f.patrollers.push_back(unit);")]
         self.assertIn("if (standPull)\n                {\n                    unit.losLead = lead->IsWithinLOSInMap(creature);\n"
                       "                    unit.formation = RunFormationOf(creature);", add)
-        patrols = body(COMMANDS, "void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f)", "\n}\n")
-        self.assertIn("HostileCreaturesAround(lead, std::max(kStandPullClearMaxYd, f.leadShotYd + kStandPullPathClearYd), found);", patrols)
+        patrols = body(COMMANDS, "void ReadStandPatrols(Player* lead, TortoiseBots::DungeonRun::Facts& f, bool patrolClear = false)", "\n}\n")
+        self.assertIn("float radius = std::max(kStandPullClearMaxYd, f.leadShotYd + kStandPullPathClearYd);", patrols)
+        self.assertIn("HostileCreaturesAround(lead, radius, found);", patrols)
+        # Only the patrol clear reaches farther, and never less than the stand pull's radius.
+        between = patrols[patrols.index("float radius ="):patrols.index("HostileCreaturesAround(lead, radius, found);")]
+        self.assertLess(between.index("if (patrolClear)"), between.index("radius = std::min("))
+        self.assertEqual(between.count("radius = "), 4)
+        self.assertEqual(between.count("radius = std::min(std::max(radius, "), 3)
         self.assertIn("if (!c || !c->IsAlive() || c->IsInCombat() || !RunWalksPatrol(c))", patrols)
         self.assertIn("f.standPatrols.push_back(u);", patrols)
         formation = body(COMMANDS, "uint64 RunFormationOf(Creature* creature)\n{", "\n}\n")
@@ -843,7 +859,8 @@ class RunLeaderWiringTest(unittest.TestCase):
         self.assertIn("f.joinerCeiling = sPlayerbotAIConfig.dungeonRunAggroEstimate ? "
                       "sPlayerbotAIConfig.dungeonRunAggroCeiling : 0;", read)
         self.assertIn("if (step->kind == ai::PlanStepKind::Pull)\n"
-                      "                ReadPullJoiners(lead, bots, *step, slot.run.step, slot.run.stepPass, toPoint, f.joinerCeiling, "
+                      "                ReadPullJoiners(lead, bots, *step, slot.run.step, slot.run.stepPass, toPoint,\n"
+                      "                    f.joinerCeiling ? f.joinerCeiling : (f.peel ? kPeelReadCeiling : 0), "
                       "slot.run.joinerHeld, f,\n                    slot.pullEstCache);", read)
         joiners = body(COMMANDS, "void ReadPullJoiners(", "\n}\n")
         self.assertIn("if (!ceiling || f.units.empty())\n        return;", joiners)
@@ -974,11 +991,12 @@ class RunLeaderWiringTest(unittest.TestCase):
         # Every pull caller hands its tick length to the stand walk.
         self.assertIn("CcPick ccPick = PickCcOrder(r, f, pick->guid);", policy)
         self.assertIn("PullUnit(r, f, *pick, order, ccPick.unit, false, dt);", policy)
-        self.assertIn("PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true);", policy)
-        self.assertIn("PullUnit(r, f, *hopUnit, order, nullptr, true, dt);", policy)
+        fallback = ",\n            f.hopPullFallback && r.hopBodyPull.count(hopUnit->guid) != 0);"
+        self.assertIn("PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true" + fallback, policy)
+        self.assertIn("PullUnit(r, f, *hopUnit, order, nullptr, true, dt, false" + fallback, policy)
         # PLAN-ZF-NOFIGHT: a move's and the walk back's pulls are hop pulls; a hop unit the tank cannot shoot is
         # left out with no order (after the stand gate, before any pullback). The run-wide set holds hop units
-        # only, is read only by the two hop picks, is cleared by every regroup, and loses a unit that attacks.
+        # only, is read by the two hop picks and the patrol-first window, is cleared by every regroup, and loses a unit that attacks.
         self.assertIn("hop = hop || walkBack;", pull)
         nohop = pull.index("if (hop && PullStandRuleOn(r, f, hop) && !ShootableFromLead(f, u))")
         self.assertLess(gate, nohop)
@@ -990,7 +1008,10 @@ class RunLeaderWiringTest(unittest.TestCase):
         await_pull = body(policy, "inline void AwaitPull(", "\n}\n")
         self.assertIn("if (r.pullHop)\n        r.neverCame.insert(r.pullGuid);", await_pull)
         self.assertEqual(policy.count("PickPull(r, f.hopUnits, 0, true)"), 2)
-        self.assertEqual(policy.count("r.neverCame.count("), 1)
+        self.assertEqual(policy.count("r.neverCame.count("), 2)
+        self.assertIn("if (hop && r.neverCame.count(u.guid))\n            continue;",
+                      body(policy, "inline const UnitFact* PickPull(", "\n}\n"))
+        self.assertIn("|| r.neverCame.count(patrol.guid) ||", body(policy, "inline bool PatrolFirstWindow(", "\n}\n"))
         regroup = body(policy, "inline void BeginRegroup(", "\n}\n")
         self.assertIn("r.neverCame.clear();", regroup)
         tick_body = body(policy, "inline std::string TickBody(Run& r, const Facts& f, std::uint32_t dt, const RestLines& lines)\n{",
@@ -1494,7 +1515,7 @@ class RunHoldsItsDeadWiringTest(unittest.TestCase):
         self.assertIn("if (slot.run.leadWalkReset)\n    {\n        slot.run.leadWalkReset = false;\n"
                       "        StandLeadForWalk(lead);\n    }", tick)
         # After the policy's tick that set it, before the order goes out.
-        self.assertLess(tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);"), tick.index("StandLeadForWalk(lead);"))
+        self.assertLess(tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,"), tick.index("StandLeadForWalk(lead);"))
         self.assertLess(tick.index("StandLeadForWalk(lead);"), tick.index("IssueRunOrder(commander, order, answer,"))
         # The facts that gate it (DungeonRun::RestWalkResendDue): a rest state confirms the stall, a cast defers it.
         facts = body(code, "void ReadRunFacts(", "\n}\n")
@@ -1511,7 +1532,7 @@ class RunHoldsItsDeadWiringTest(unittest.TestCase):
                "        TB_LOG_DETAIL(\"TortoiseBots: run leader of %s: %s\", commander->GetName(), slot.run.deferLog.c_str());\n"
                "        slot.run.deferLog.clear();\n    }")
         self.assertIn(log, tick)
-        self.assertLess(tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);"), tick.index(log))
+        self.assertLess(tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,"), tick.index(log))
         self.assertLess(tick.index("TortoiseBots::DungeonRun::ApproachStandFound(slot.run, *told, found, sx, sy, sz);"),
                         tick.index(log))
 
@@ -1854,7 +1875,7 @@ class BossTacticsJoinWiringTest(unittest.TestCase):
         tick = body(strip_comments(COMMANDS), "void TickDungeonRun(uint64 commanderRaw, uint32 dt)", "\n}\n")
         self.assertIn("slot.run.liveTactics = &ai::GetBossTactics();", tick)
         self.assertLess(tick.index("slot.run.liveTactics = &ai::GetBossTactics();"),
-                        tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);"))
+                        tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,"))
         self.assertIn('#include "../ai/playerbot/BossTacticsMgr.h"', COMMANDS)
 
     def test_the_gate_reads_the_joined_subjects(self):
@@ -1874,9 +1895,9 @@ class RunTestSpeedWiringTest(unittest.TestCase):
         start = run[run.index('if (verb == "start")\n'):]
         self.assertIn("CheckTestSpeed(speedArgs.rate, playerLedStart.playerLed, realPlayer, IsBotAdministrator(Requester(handler)))", start)
         self.assertIn("if (!playerLedStart.playerLed)", start)
-        self.assertIn("arg = LowerCopy(speedArgs.rest);", start)
-        self.assertLess(start.index("CheckTestSpeed(speedArgs.rate,"), start.index("arg = LowerCopy(speedArgs.rest);"))
-        self.assertLess(start.index("arg = LowerCopy(speedArgs.rest);"), start.index("StartArgs const startArgs = ParseStartArgs(arg);"))
+        self.assertIn("arg = LowerCopy(tuneArgs.rest);", start)
+        self.assertLess(start.index("CheckTestSpeed(speedArgs.rate,"), start.index("arg = LowerCopy(tuneArgs.rest);"))
+        self.assertLess(start.index("arg = LowerCopy(tuneArgs.rest);"), start.index("StartArgs const startArgs = ParseStartArgs(arg);"))
         self.assertIn("!BotManager::Instance().IsBot(member.guid)", start[:start.index("CheckTestSpeed(speedArgs.rate,")])
         self.assertLess(start.index("slot.run.testSpeed = speedArgs.rate;"),
                         start.index("DungeonRunSlot& stored = DungeonRuns()[commanderRaw] = slot;"))
@@ -1884,13 +1905,13 @@ class RunTestSpeedWiringTest(unittest.TestCase):
     def test_the_tick_applies_before_its_order(self):
         code = strip_comments(COMMANDS)
         tick = body(code, "void TickDungeonRun(uint64 commanderRaw, uint32 dt)", "\n}\n")
-        self.assertLess(tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);"),
+        self.assertLess(tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,"),
                         tick.index("TortoiseBots::DungeonRun::SpeedRateNow(slot.run, facts, dt);"))
         self.assertLess(tick.index("ApplyRunSpeed(commanderRaw, lead, bots, speedRate);"),
                         tick.index("bool accepted = IssueRunOrder(commander, order, answer,"))
         # Round 1: the tick that advances onto a pull or boss step never starts fast (f.seen was read on the
         # step before). The cap sits between the rate read and the apply, before the order goes out.
-        self.assertLess(tick.index("stepBeforeTick"), tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);"))
+        self.assertLess(tick.index("stepBeforeTick"), tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,"))
         self.assertLess(tick.index("SpeedCapAfterTick(slot.run, stepBeforeTick)"),
                         tick.index("ApplyRunSpeed(commanderRaw, lead, bots, speedRate);"))
         self.assertLess(tick.index("ApplyRunSpeed(commanderRaw, lead, bots, speedRate);"),

@@ -726,7 +726,7 @@ class TankPostWiring(unittest.TestCase):
         self.assertEqual(ACTIONS.count("TankPostHealersNote(it->second.healerCount, 0);"), 2)
         self.assertEqual(ACTIONS.count("TankPostHealersNote(mine->second.healerCount, 0);"), 2)
         # The heal pick: after the Patchwerk block, before the bands, and a strict holder-or-nobody verdict.
-        heal = body(HEAL, "Unit* PartyMemberToHeal::Calculate()")
+        heal = body(HEAL, "Unit* PartyMemberToHeal::CalculatePick()")
         self.assertLess(heal.index("PatchwerkHealingTarget(ai)"), heal.index("FindTankPostHealDuty(ai, bot).holder"))
         self.assertLess(heal.index("FindTankPostHealDuty(ai, bot).holder"), heal.index("HealingBands const bands"))
         self.assertIn("return TankPostHealPickOf(true, Check(held)) == TankPostHealPick::Holder ? held : nullptr;",

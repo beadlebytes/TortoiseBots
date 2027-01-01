@@ -55,7 +55,7 @@ class WalkInterceptWiringTest(unittest.TestCase):
         gate = ("if (TortoiseBots::DungeonRun::DryWalkWanted(it->second.run, facts, order) && "
                 "lead->IsAlive() && lead->IsInWorld())")
         i = tick.index(gate)
-        self.assertLess(tick.index("order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt);"), i)
+        self.assertLess(tick.index("order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,"), i)
         issue = tick.index("bool accepted = IssueRunOrder(commander, order, answer,", i)
         self.assertLess(i, issue)
         block = tick[i:issue]
