@@ -123,7 +123,8 @@ class MeetNoHealWiring(unittest.TestCase):
         # The full shape: the check, the skip and nothing between them. Deleting the `return;` would let the `if` guard
         # the next block (issue #904) and keep the target.
         self.assertIn("        if (meetHealHeld(target))\n            return;\n", add)
-        # After the plain validity check, before the candidate is built, so every pick through the value is covered.
+        # After the plain validity check, before the candidate is built, so every new pick is covered (a pick
+        # kept within the same turn is not asked again: test_heal_reserve_wiring.py).
         self.assertLess(add.index("if (!Check(target))"), add.index("if (meetHealHeld(target))"))
         self.assertLess(add.index("if (meetHealHeld(target))"), add.index("HealingCandidate candidate{"))
         self.assertIn('#include "playerbot/strategy/actions/BossTacticsActions.h"', HEAL_VALUE)

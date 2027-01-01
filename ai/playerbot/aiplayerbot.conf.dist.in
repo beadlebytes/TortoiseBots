@@ -3775,18 +3775,8 @@ AiPlayerbot.TravelGraphBridge = 0
 
 # The area for TravelGraphBridge 4 and 5, in world coordinates: "map minX maxX minY maxY".
 # Example: 1 -3300 -1500 -1200 600. Empty = no navmesh graph is generated (log: "TRAVELNAVGRAPH
-# not run"). Read at startup. Set MmapLoadedTileCheck = 1 with it: at 0 the wrong navmesh tiles are
-# asked for.
+# not run"). Read at startup.
 # AiPlayerbot.TravelNavGraphArea =
-
-# How the module finds the navmesh tile of a place. 0 = the old way: the check whether it is loaded
-# always says no on Kalimdor and in the Eastern Kingdoms, and a missing tile is loaded from the
-# mirrored place. What needs the navmesh under a point is then skipped there: JumpFloorGuard,
-# rescue landings on the navmesh (a travel node is used if one is near), wandering without a target,
-# the check that a destination is on the navmesh, stepping off a mesa lift onto the floor. 1 = the
-# right tile is looked up and loaded (recommended). Read once, needs a
-# restart. Log line: "TRAVELMMAP AiPlayerbot.MmapLoadedTileCheck = 1".
-# AiPlayerbot.MmapLoadedTileCheck = 0
 
 # Walk links never cheaper than the line between their nodes. Some stored walk links
 # carry the 0.1 default distance though their nodes lie up to hundreds of yards apart,

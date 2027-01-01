@@ -31,7 +31,9 @@ def body(text, start, end):
 
 class RunLeaderWiringTest(unittest.TestCase):
     def test_refusal_reports_the_order_as_sent(self):
-        self.assertIn("order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,", COMMANDS)
+        # The run's own rest lines (tune=) go in with it.
+        self.assertIn("order = TortoiseBots::DungeonRun::Tick(slot.run, facts, dt, TortoiseBots::DungeonRun::RestLinesOf(\n"
+                      "            slot.tuning ? *slot.tuning : TortoiseBots::RunTuning()));", COMMANDS)
         self.assertIn("bool accepted = IssueRunOrder(commander, order, answer,\n"
                       "            TortoiseBots::DungeonRun::IsGatherOrder(it->second.run, order), &captured);", COMMANDS)
         self.assertIn("TortoiseBots::DungeonRun::OrderRefused(it->second.run, order, answer", COMMANDS)
@@ -796,6 +798,8 @@ class RunLeaderWiringTest(unittest.TestCase):
         tick = body(COMMANDS, "void TickDungeonRun(uint64 commanderRaw, uint32 dt)", "\n}\n")
         scope = tick.index("TortoiseBots::DungeonRun::ScopeStandPullFacts(slot.run, facts);")
         self.assertLess(tick.index("ReadRunFacts(slot, lead, bots, facts, binding->raid);"), scope)
+        self.assertLess(scope, tick.index("TortoiseBots::DungeonRun::ApplyPlayerFacts(facts);"))
+        self.assertLess(scope, tick.index("RefreshCombatMonitor(commanderRaw, *binding, lead, bots, facts, slot);"))
         self.assertLess(scope, tick.index("TortoiseBots::PlayerLed::Tick(slot.run, slot.playerLed, facts, anchor, dt);"))
         self.assertLess(scope, tick.index("TortoiseBots::DungeonRun::Tick(slot.run, facts, dt,"))
         self.assertIn("for (uint32 low : BossSpawnLowGuids(lead->GetMapId(), entry))", read)
@@ -823,9 +827,9 @@ class RunLeaderWiringTest(unittest.TestCase):
         self.assertIn("HostileCreaturesAround(lead, radius, found);", patrols)
         # Only the patrol clear reaches farther, and never less than the stand pull's radius.
         between = patrols[patrols.index("float radius ="):patrols.index("HostileCreaturesAround(lead, radius, found);")]
-        self.assertLess(between.index("if (patrolClear)"), between.index("radius = std::min("))
+        clear = body(between, "    if (patrolClear)\n    {\n", "\n    }\n")
         self.assertEqual(between.count("radius = "), 4)
-        self.assertEqual(between.count("radius = std::min(std::max(radius, "), 3)
+        self.assertEqual(clear.count("radius = std::min(std::max(radius, "), 3)
         self.assertIn("if (!c || !c->IsAlive() || c->IsInCombat() || !RunWalksPatrol(c))", patrols)
         self.assertIn("f.standPatrols.push_back(u);", patrols)
         formation = body(COMMANDS, "uint64 RunFormationOf(Creature* creature)\n{", "\n}\n")
@@ -995,8 +999,8 @@ class RunLeaderWiringTest(unittest.TestCase):
         self.assertIn("PullUnit(r, f, *hopUnit, order, nullptr, false, dt, true" + fallback, policy)
         self.assertIn("PullUnit(r, f, *hopUnit, order, nullptr, true, dt, false" + fallback, policy)
         # PLAN-ZF-NOFIGHT: a move's and the walk back's pulls are hop pulls; a hop unit the tank cannot shoot is
-        # left out with no order (after the stand gate, before any pullback). The run-wide set holds hop units
-        # only, is read by the two hop picks and the patrol-first window, is cleared by every regroup, and loses a unit that attacks.
+        # left out with no order (after the stand gate, before any pullback). The run-wide set holds the units
+        # of hop pulls and of the patrol-first pull, is read by the two hop picks and the patrol-first window, is cleared by every regroup, and loses a unit that attacks.
         self.assertIn("hop = hop || walkBack;", pull)
         nohop = pull.index("if (hop && PullStandRuleOn(r, f, hop) && !ShootableFromLead(f, u))")
         self.assertLess(gate, nohop)
