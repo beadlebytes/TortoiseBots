@@ -9,7 +9,8 @@ namespace ai
     // auctionCounts: stock kept for the auction house counts too. The list takes it
     // only now and then, on full bags. The second look always takes it: each sale
     // brings money and room, which turns "vendor" stock into "auction" stock, and
-    // that is no reason to stop a sale.
+    // that is no reason to stop a sale. Stock that money or room makes worth keeping
+    // (to disenchant, to craft with) does stop.
     template <class Usage>
     constexpr bool IsVendorStock(Usage usage, bool hasSellPrice, bool auctionCounts)
     {
@@ -22,10 +23,11 @@ namespace ai
         return usage == Usage::ITEM_USAGE_NONE && hasSellPrice;
     }
 
-    // Why an errand sale sold nothing. stopped: items the second look kept.
-    constexpr char const* SellErrandFailReason(unsigned stopped, unsigned sellable, unsigned vendorUsage)
+    // Why an errand sale sold nothing. stopped: stacks the second look kept. refused: items
+    // offered to the vendor that did not go; then the second look is not the reason.
+    constexpr char const* SellErrandFailReason(unsigned stopped, unsigned refused, unsigned sellable, unsigned vendorUsage)
     {
-        if (stopped)
+        if (stopped && !refused)
             return "stock is wanted after a new look";
         if (sellable)
             return "no vendor in reach";

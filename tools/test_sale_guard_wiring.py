@@ -19,17 +19,25 @@ class SaleGuardWiringTest(unittest.TestCase):
     def test_looks_right_before_the_sale_and_only_on_an_errand(self):
         execute = body(SELL, "bool SellAction::Execute(Event& event)")
         self.assertIn('bool const errandSale = event.GetSource() == "rpg action" && text == "vendor";', execute)
-        look = execute.index("if (errandSale && !StillVendorStock(*i))")
+        look = execute.index("if (errandSale && !StillVendorStock(*i, stopped))")
         self.assertLess(execute.index("AltBotMayVendorItem("), look)
         self.assertLess(look, execute.index("if (Sell(requester, *i, vendor))"))
         self.assertEqual(SELL.count("StillVendorStock("), 2)
 
     def test_the_second_look_is_a_plain_read(self):
-        look = body(SELL, "bool SellAction::StillVendorStock(Item* item)")
+        look = body(SELL, "bool SellAction::StillVendorStock(Item* item, std::vector<StoppedStock>& stopped)")
         self.assertIn('ItemUsage const now = AI_VALUE2(ItemUsage, "item usage", qualifier);', look)
         self.assertLess(look.index("AI_VALUE2_LAZY("), look.index("AI_VALUE2("))
         self.assertIn("IsVendorStock(now, item->GetProto()->SellPrice != 0, true)", look)
-        self.assertIn('"SellStopped"', look)
+
+    def test_one_row_for_all_stacks_of_an_item(self):
+        look = body(SELL, "bool SellAction::StillVendorStock(")
+        self.assertNotIn("logEvent(", look)
+        self.assertLess(look.index("stock.stacks++;"), look.index("stopped.push_back({qualifier, item->GetProto(), before, now, 1});"))
+        execute = body(SELL, "bool SellAction::Execute(Event& event)")
+        self.assertEqual(SELL.count('"SellStopped"'), 1)
+        self.assertLess(execute.index("for (StoppedStock const& stock : stopped)"), execute.index('"SellStopped"'))
+        self.assertIn("std::to_string(stock.stacks)", execute)
 
     def test_the_list_uses_the_same_rule(self):
         visitor = VISITORS[VISITORS.index("class FindVendorItemsVisitor"):]
@@ -38,8 +46,8 @@ class SaleGuardWiringTest(unittest.TestCase):
 
     def test_a_stop_clears_the_need_and_is_named(self):
         execute = body(SELL, "bool SellAction::Execute(Event& event)")
-        self.assertIn("SellErrandFailReason(stoppedItems, sellable, vendorUsage)", execute)
-        cleared = execute[execute.index("if (soldItems || stoppedItems)"):]
+        self.assertIn("SellErrandFailReason(stoppedStacks, refusedItems, sellable, vendorUsage)", execute)
+        cleared = execute[execute.index("if (soldItems || stoppedStacks)"):]
         for need in ("can sell", "should sell", "vendor trip needed"):
             self.assertIn('RESET_AI_VALUE(bool, "%s");' % need, cleared)
         self.assertNotIn("vendor trip since", cleared)

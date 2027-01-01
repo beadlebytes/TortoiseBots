@@ -68,9 +68,9 @@ bool SellAction::Execute(Event& event)
     if (text == "*" || text.empty())
         text = "gray";
 
-    //An errand sale sells exactly the list the trip need counted (VendorSaleStock),
+    //An errand sale starts from the list the trip need counted (VendorSaleStock),
     //so "should I walk to a vendor" and "what does the vendor buy" cannot drift
-    //apart. The occasional AH-stock top-up on full bags stays as it was.
+    //apart; what the bot has come to need since stays (StillVendorStock). The occasional AH-stock top-up on full bags stays as it was.
     std::list<Item*> items;
     bool const errandSale = event.GetSource() == "rpg action" && text == "vendor";
     if (errandSale)
@@ -84,7 +84,8 @@ bool SellAction::Execute(Event& event)
     }
 
     uint32 soldItems = 0;
-    uint32 stoppedItems = 0;
+    uint32 refusedItems = 0;
+    std::vector<StoppedStock> stopped;
     uint32 shouldSell = std::max(minAutoSellItems, uint32(items.size() * urand(minAutoSellPercentageOfBag, maxAutoSellPercentageOfBag) / 100));
 
     //The random cap exists so a bag-pressure top-up keeps some stock. A trip
@@ -132,17 +133,25 @@ bool SellAction::Execute(Event& event)
                 continue;
         }
 
-        if (errandSale && !StillVendorStock(*i))
-        {
-            stoppedItems++;
+        if (errandSale && !StillVendorStock(*i, stopped))
             continue;
-        }
 
         if (Sell(requester, *i, vendor))
             soldItems++;
+        else
+            refusedItems++;
 
         if (!allOrNothing && event.GetSource() == "rpg action" && soldItems >= shouldSell)
             break;
+    }
+
+    uint32 stoppedStacks = 0;
+    for (StoppedStock const& stock : stopped)
+    {
+        stoppedStacks += stock.stacks;
+        sPlayerbotAIConfig.logEvent(ai, "SellStopped", stock.proto->Name1,
+            std::to_string(stock.proto->ItemId) + ":" + std::to_string(uint32(stock.before)) + ":" +
+            std::to_string(uint32(stock.now)) + ":" + std::to_string(stock.stacks));
     }
 
     //An errand sale that sold nothing used to be invisible: 90 minutes of a live
@@ -174,9 +183,10 @@ bool SellAction::Execute(Event& event)
 
             // The usage breakdown tells "usage said VENDOR but SellPrice is 0"
             // (issue #408) apart from "nothing was even classified VENDOR".
-            std::string const reason = SellErrandFailReason(stoppedItems, sellable, vendorUsage);
+            // Last number: the stacks the second look kept; their new usage is no longer VENDOR.
+            std::string const reason = SellErrandFailReason(stoppedStacks, refusedItems, sellable, vendorUsage);
             sPlayerbotAIConfig.logEvent(ai, "SellErrandFailed", reason,
-                std::to_string(items.size()) + ":" + std::to_string(vendorUsage));
+                std::to_string(items.size()) + ":" + std::to_string(vendorUsage) + ":" + std::to_string(stoppedStacks));
         }
     }
 
@@ -194,7 +204,7 @@ bool SellAction::Execute(Event& event)
         RESET_AI_VALUE2(time_t, "manual time", "vendor trip since");
     }
     //A stopped item is no stock either: the same need values counted it.
-    if (soldItems || stoppedItems)
+    if (soldItems || stoppedStacks)
     {
         RESET_AI_VALUE(bool, "can sell");
         RESET_AI_VALUE(bool, "should sell");
@@ -241,7 +251,7 @@ std::string SellAction::RefusalReason(PlayerbotAI* botAI)
 // The sale list reads the kept "item usage", which can be older than a quest the bot
 // took or the other stack it just sold, and a sale can't be undone. So the errand asks
 // anew for each item right before it goes, by the rule of the list.
-bool SellAction::StillVendorStock(Item* item)
+bool SellAction::StillVendorStock(Item* item, std::vector<StoppedStock>& stopped)
 {
     std::string const qualifier = ItemQualifier(item).GetQualifier();
     ItemUsage const before = AI_VALUE2_LAZY(ItemUsage, "item usage", qualifier);
@@ -249,8 +259,14 @@ bool SellAction::StillVendorStock(Item* item)
     if (IsVendorStock(now, item->GetProto()->SellPrice != 0, true))
         return true;
 
-    sPlayerbotAIConfig.logEvent(ai, "SellStopped", item->GetProto()->Name1,
-        std::to_string(item->GetProto()->ItemId) + ":" + std::to_string(uint32(before)) + ":" + std::to_string(uint32(now)));
+    // A further stack finds the new answer already kept, so only the first one gives "before".
+    for (StoppedStock& stock : stopped)
+        if (stock.qualifier == qualifier)
+        {
+            stock.stacks++;
+            return false;
+        }
+    stopped.push_back({qualifier, item->GetProto(), before, now, 1});
     return false;
 }
 

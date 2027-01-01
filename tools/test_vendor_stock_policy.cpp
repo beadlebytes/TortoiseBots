@@ -56,11 +56,14 @@ int main()
     for (int usage : { 1, 2, 3, 4, 5, 6, 7, 8, 11, 13, 14, 15 })
         CHECK(!IsVendorStock(Usage(usage), true, true));
 
-    // Why nothing was sold: a stop is named first, the rest as before.
-    CHECK(SellErrandFailReason(2, 3, 1) == std::string("stock is wanted after a new look"));
-    CHECK(SellErrandFailReason(0, 3, 0) == std::string("no vendor in reach"));
-    CHECK(SellErrandFailReason(0, 0, 1) == std::string("no vendor-usable stock"));
-    CHECK(SellErrandFailReason(0, 0, 0) == std::string("no vendor-usage stock"));
+    // Why nothing was sold: a stop is named only if nothing else was offered, the rest as before.
+    CHECK(SellErrandFailReason(2, 0, 3, 1) == std::string("stock is wanted after a new look"));
+    CHECK(SellErrandFailReason(0, 0, 3, 0) == std::string("no vendor in reach"));
+    CHECK(SellErrandFailReason(0, 0, 0, 1) == std::string("no vendor-usable stock"));
+    CHECK(SellErrandFailReason(0, 0, 0, 0) == std::string("no vendor-usage stock"));
+
+    // Others were offered and did not go: not the second look's doing.
+    CHECK(SellErrandFailReason(2, 1, 3, 1) == std::string("no vendor in reach"));
 
     std::cout << "vendor stock policy OK\n";
     return 0;
