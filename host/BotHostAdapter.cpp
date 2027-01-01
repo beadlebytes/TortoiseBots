@@ -38,6 +38,8 @@
 #include "../ai/playerbot/policy/travel/LongSearchPolicy.h"
 #include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
 #include "../runtime/policy/movement/MoveFreezePolicy.h"
+#include "../runtime/CasterMoveStuckLog.h"
+#include "../ai/playerbot/policy/combat/CasterMoveStuckPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
@@ -354,6 +356,20 @@ static void ReloadTurnCapKeys()
     if (frozenSec != ai::MoveFreeze::LimitSec().exchange(frozenSec))
         TB_LOG_BASIC("TortoiseBots: a bot that wants to move and cannot counts as frozen after (AiPlayerbot.FrozenBotLogSec): %u s%s",
             frozenSec, frozenSec ? "" : " (off)");
+    {
+        namespace CS = ai::CasterMoveStuck;
+        CS::Settings& conf = CS::Conf();
+        uint32 const on = ReadLiveConfUint("CasterMoveStuckLog", "AiPlayerbot.CasterMoveStuckLog") ? 1 : 0;
+        uint32 const sec = CS::ClampSec(ReadLiveConfUint("CasterMoveStuckSeconds", "AiPlayerbot.CasterMoveStuckSeconds", CS::kDefaultSec));
+        uint32 const every = CS::ClampLogEverySec(ReadLiveConfUint("CasterMoveStuckLogEverySeconds",
+            "AiPlayerbot.CasterMoveStuckLogEverySeconds", CS::kDefaultLogEverySec));
+        bool changed = sec != conf.sec.exchange(sec);
+        changed = every != conf.logEverySec.exchange(every) || changed;
+        changed = on != conf.on.exchange(on) || changed;
+        if (changed)
+            TB_LOG_BASIC("TortoiseBots: log casters that keep moving with the target in range (AiPlayerbot.CasterMoveStuckLog): %u%s, "
+                "from %u s, a line a bot every %u s at most", on, on ? "" : " (off)", sec, every);
+    }
     uint32 const holdSec = ai::HoldObject::ClampSec(ReadLiveConfUint("RpgSkipHoldSec", "AiPlayerbot.RpgSkipHoldSec"));
     if (holdSec != ai::HoldObject::LimitSec().exchange(holdSec))
         TB_LOG_BASIC("TortoiseBots: bots leave an object alone whose spell holds the user this long (AiPlayerbot.RpgSkipHoldSec): %u s%s",
@@ -790,6 +806,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace MF = ai::MoveFreeze;
                 std::string const frozenLine = MF::TakeLine(MF::Counters(), sinceMs / 1000, MF::LimitSec().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", frozenLine.c_str());
+                std::string const casterLine = CasterMoveStuckLog::TakeLine(sinceMs / 1000); // empty with the setting 0
+                if (!casterLine.empty())
+                    TB_LOG_BASIC("TortoiseBots: %s", casterLine.c_str());
             }
             s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }

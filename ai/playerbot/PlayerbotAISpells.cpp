@@ -22,6 +22,7 @@
 #include "playerbot/MountDismountPolicy.h"
 #include "strategy/actions/BossTacticsActions.h"
 #include "../../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
+#include "../../runtime/CasterMoveStuckLog.h" // temporary, log only
 #include <shared_mutex>
 #include <unordered_map>
 
@@ -757,6 +758,7 @@ bool PlayerbotAI::CheckCanCastSpell(uint32 spellid, Unit* target, uint8 effectMa
             if (ai::CastStartBlockedByMove(bot->m_movementInfo.HasMovementFlag(MOVEFLAG_MASK_MOVING),
                 !bot->movespline->Finalized(), spellNeedsStandStill))
             {
+                TortoiseBots::CasterMoveStuckLog::NoteRefused(bot);
                 if (checkResult)
                 {
                     *checkResult = SPELL_FAILED_MOVING;
@@ -1343,6 +1345,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
             spell->cancel();
             botdiag::BotActionLog::Write(this, "CAST_GATE", "spell=%u targetGuid=0x%llx reason=moving-jump-fall", spellId, (unsigned long long)target->getObjectGuid().GetRawValue());
             NoteCastCheckFail(SPELL_FAILED_MOVING);
+            TortoiseBots::CasterMoveStuckLog::NoteRefused(bot);
             return false;
         }
 
@@ -1359,6 +1362,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
             spell->cancel();
             botdiag::BotActionLog::Write(this, "CAST_GATE", "spell=%u targetGuid=0x%llx reason=moving-no-master", spellId, (unsigned long long)target->getObjectGuid().GetRawValue());
             NoteCastCheckFail(SPELL_FAILED_MOVING);
+            TortoiseBots::CasterMoveStuckLog::NoteRefused(bot);
             return false;
         }
     }
@@ -1431,6 +1435,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
     }
     NoteSpellGlobalCooldown(pSpellInfo);
     C3NoteCast(pSpellInfo, GetSpellCastDuration(spell)); // C3-0 (BOTPERF host on): the cast gap
+    TortoiseBots::CasterMoveStuckLog::NoteCast(bot, spellId, GetSpellCastDuration(spell));
 
     PlayAttackEmote(6);
 
@@ -1587,6 +1592,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
         return false;
     NoteSpellGlobalCooldown(pSpellInfo);
     C3NoteCast(pSpellInfo, GetSpellCastDuration(spell)); // C3-0 (BOTPERF host on): the cast gap
+    TortoiseBots::CasterMoveStuckLog::NoteCast(bot, spellId, GetSpellCastDuration(spell));
 
     PlayAttackEmote(6);
 
@@ -1736,6 +1742,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
     if (coordPrep != SPELL_CAST_OK)
         return false;
     NoteSpellGlobalCooldown(pSpellInfo);
+    TortoiseBots::CasterMoveStuckLog::NoteCast(bot, spellId, GetSpellCastDuration(spell));
 
     if (pSpellInfo->Effect[0] == SPELL_EFFECT_OPEN_LOCK ||
         pSpellInfo->Effect[0] == SPELL_EFFECT_SKINNING)

@@ -69,6 +69,7 @@
 #include "playerbot/policy/travel/PointDangerPolicy.h"
 #include "playerbot/EliteAvoidEarly.h"
 #include "../../../../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
+#include "../../../../runtime/CasterMoveStuckLog.h" // temporary, log only
 #include "TravelJump.h" // R7 travel-jump counters (repaths, idle jumps)
 #include "../../../../runtime/policy/movement/JumpSearchPolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
@@ -4576,6 +4577,7 @@ bool MovementAction::HoldMeleeChaseOutOfMagma(WorldObject* target)
     bot->SetTargetGuid(chased->getObjectGuid());
     bot->Attack(chased, false);
     mm.MoveChase(chased, offset, chaseAngle);
+    TortoiseBots::CasterMoveStuckLog::NoteChase(bot, getName());
     return true;
 }
 
@@ -5007,6 +5009,7 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
     bot->Attack((Unit*)obj, false); //Needed to keep chase going in combat.
 
     mm.MoveChase((Unit*)obj, distance, angle);
+    TortoiseBots::CasterMoveStuckLog::NoteChase(bot, getName());
     float dist = sServerFacade.getDistance2d(bot, obj);
     float distDiff = dist > distance ? dist - distance : 0.f;
     sLog.outDetail("[BOT CHASE] %s -> %s: dist=%.1f target=%.1f wait=%.2f (MoveChase)",
@@ -8122,6 +8125,7 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     }
     uint32 const takeoffAt = runJump ? JumpRunAnnounce(ai) : 0; // 0: now
     ai->SetJumpStart(jumpStart());
+    TortoiseBots::CasterMoveStuckLog::NoteJump(bot);
     ai->SetJumpDestination(landing);
     bot->SetFallInformation(maxHeight);
 

@@ -58,6 +58,7 @@
 #include "../../runtime/RemoteCommanderTasks.h"
 #include "../../runtime/policy/movement/TeleportLandingPolicy.h"
 #include "../../runtime/JumpFloor.h"
+#include "../../runtime/CasterMoveStuckLog.h" // temporary, log only
 #include "../../runtime/AltBotService.h"
 #include "ByteBuffer.h"
 #include "ObjectAccessor.h"
@@ -4038,6 +4039,7 @@ void PlayerbotAI::SpellInterrupted(uint32 spellid)
     // Run trace (opt-in): the bot's own cast was cancelled.
     if (TortoiseBots::RunTraceService::Instance().Active())
         TortoiseBots::RunTraceService::Instance().NoteSpellInterrupted(this, spellid);
+    TortoiseBots::CasterMoveStuckLog::NoteCut(bot, spellid);
 
     LastSpellCast& lastSpell = aiObjectContext->GetValue<LastSpellCast&>("last spell cast")->Get();
     if (!spellid || lastSpell.id != spellid)
@@ -4211,6 +4213,7 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
     }
 
     healerDiagnostics.Sample(this);
+    TortoiseBots::CasterMoveStuckLog::Turn(this);
 
     if (minimal)
     {

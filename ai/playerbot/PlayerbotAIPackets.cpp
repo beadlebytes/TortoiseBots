@@ -17,6 +17,7 @@
 #include "runtime/GuildOrderStore.h"
 #include <iomanip>
 #include <sstream>
+#include "../../runtime/CasterMoveStuckLog.h" // temporary, log only
 
 using namespace ai;
 
@@ -579,6 +580,7 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
         bot->GetSession()->HandleMoveKnockBackAck(ack);
 
         SetJumpStart(MakeJumpStart("knockback", vcos, vsin, horizontalSpeed, verticalSpeed));
+        TortoiseBots::CasterMoveStuckLog::NoteKnockback(bot);
 
         // write jump time
         uint32 curTime = WorldTimer::getMSTime();

@@ -23,6 +23,7 @@ The native module has its own independent logging system. This allows administra
 | [`AiPlayerbot.AllowedLogFiles`](#aiplayerbotallowedlogfiles) | `bot_events.csv,deaths.csv` | Comma-separated list of structured diagnostic CSV files enabled for writing. |
 | [`AiPlayerbot.RaidBossDiagnostics`](#aiplayerbotraidbossdiagnostics) | `0` | Opt-in raid boss threat snapshots, spell-hit observations and bot speed-change acks in `bot_events.csv`. |
 | [`AiPlayerbot.BlindWalkLineSec`](#aiplayerbotblindwalklinesec) | `300` | Seconds between two lines that count walks on saved points without the walking map. |
+| [`AiPlayerbot.CasterMoveStuckLog`](#aiplayerbotcastermovestucklog) | `0` | Names the move that keeps a caster walking in a fight although it could stand and cast. |
 | [`AiPlayerbot.LogRetentionDays`](#aiplayerbotlogretentiondays) | `3` | Days to keep compressed historical CSV logs before automatic deletion. |
 | [`AiPlayerbot.UpdateCheck`](#aiplayerbotupdatecheck) | `1` | Looks up the newest TortoiseBots and addon releases on GitHub once at server start. |
 | [`AiPlayerbot.EnableActionLog`](#aiplayerbotenableactionlog) | `1` | Writes dedicated per-bot execution logs under `logs/bots/`. |
@@ -646,6 +647,32 @@ Before a bot walks a leg of its trip, the walking map is asked for a way to the 
 - The same way counts again each time the bot sets off on it. Long legs that a bot without a player close by skips by teleport are not walks.
 
 `TortoiseBots: worst walk on saved points: <bot>: map <n>[ (dungeon)] from <the bot's place> to <the end of the blind stretch>, <kind>, climb <yd> yd (saved points rise <yd> there) at <its foot>, player <0/1>, links <a>><b> ..., climb on <a>><b>, goal <map> <x> <y> <z>[ <kind>][ <entry>]` comes at most once a minute, only when there was a climb, and passes over the places of the last 16 lines. The numbers are node ids of `ai_playerbot_travelnode`. When the saved points hardly rise there and `climb on` is `-`, no link is to blame: the bot, or the end of the map's way, was below them. `climb on` names only links that are steep there themselves; when the climb is the bot's first step, that can be the last step of the link before, if the bot stands within 5 yards of its point. `links -`: no saved link has these points, they are from a path search; `links busy`: the travel graph was being changed. `goal` is the trip the bot was on when it set off, with the kind of place (`vendor`, `questgiver`, ...) and the creature's entry, below 0 an object's; for `explore` the number is the area's id, for a fishing trip (`gather`) the zone's. It is the end of the whole trip: the walk may lead to a flight master or a lift first. `goal none`: the bot was not on a trip, or had arrived. A bot on a trip that walks for another reason at that moment (a fight, a group) still gets its trip named.
+
+### `AiPlayerbot.CasterMoveStuckLog`
+Counts casters, healers and hunters that keep moving in a fight although they could stand and cast. Temporary, log only.
+**Default:** `0` (off) · **Values:** `0`, `1` · **Restart:** not needed, `.reload config`
+
+A stuck stretch: the bot is in combat, its current target is alive, hostile, in spell range and in sight, and in every turn the bot is "moving" by the test that refuses a spell with a cast time. Left out: fleeing and stepping away (for 8 seconds at most, or until a newer chase), and bots that are rooted, stunned, feared, charmed, polymorphed or silenced. A bot without mana counts; the line has its mana.
+
+- `AiPlayerbot.CasterMoveStuckSeconds` (default `5`, `1` to `60`): a stretch counts from this length on.
+- `AiPlayerbot.CasterMoveStuckLogEverySeconds` (default `10`, `0` to `3600`): at most one line a bot in this time, `0` = every one. The totals count all.
+
+`TortoiseBots: caster stuck moving: bot=<name> class= lvl= secs= turns= yards= spline=<0/1> move= flags=<hex> att_d= mana= lastmove= moveage_ms= walks= lastjump_ms= lastknock_ms= refused= newest= end=` comes when the stretch ends. What the bot did is that of its last stuck turn.
+- `turns`: turns seen in it. `yards`: the way between them, in straight pieces.
+- `spline` 1: a walk is really running. 0 with `flags` above 0: only the "moving" mark is left. `flags`: the moving marks.
+- `move`: the running move: `chase`, `point`, `follow`, `flee`, `confused`, `effect` (a jump or push), `charge`, `distancing`, `idle` (a walk the module started itself, or none) or `other`.
+- `att_d`: yards to the target. `mana`: per cent.
+- `lastmove`: the action that began the walk. `moveage_ms`: how long the walk had been running. For a chase both are exact, `-` and -1 when the walk began before the setting was switched on or was not begun by the module. Any other walk counts from the first turn of the fight that saw it, and `lastmove` is the newest action of that turn.
+- `walks`: different walks in the stretch; 1 = the same one all the time.
+- `lastjump_ms`, `lastknock_ms`: since the last jump and the last knockback, -1 = none since the setting was switched on.
+- `refused`: how often a spell with a cast time was refused for moving; one wish can ask several times.
+- `newest`: the newest action of the last stuck turn. It is noted before it runs, so it may have been refused.
+- `end`: `cast`, `instant-cast`, `stopped`, `target-dead`, `target-gone` (no target, and the old one is not to be found or still lives), `target-changed`, `not-hostile`, `out-of-range`, `no-sight`, `flee`, `held`, `died`, `combat-over`, `not-ranged` (a druid that changed its form) or `no-turn` (no turn for over 7 seconds).
+
+`TortoiseBots: caster stuck totals: last <s> s fights= fightsec= targetsec= fleesec= stucksec= stretches= over10s= casts= instants= cut= deaths= refused= noturn= linesheldback=` comes every five minutes, also when all are 0. All numbers are of the bots named above, in combat.
+- `targetsec`: the part of `fightsec` with a living hostile target. `stucksec`, `stretches` and `over10s` are counted when a stretch ends.
+- `casts`: accepted casts with a cast time or channel. `instants`: the others. `cut`: casts cancelled before their end, for any reason. The first cast of a fight, begun before the bot was in combat, is not in them.
+- `noturn`: fights that were cut in two because the bot had no turn for over 7 seconds.
 
 ### Travel stands line (no setting)
 
