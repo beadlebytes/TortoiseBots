@@ -4,6 +4,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/JumpPolicy.h"
+#include "playerbot/TurnProfile.h"
 #include "Config/Config.h"
 #include "../../../../runtime/policy/movement/IdleHopPolicy.h"
 #include "../../../../runtime/policy/movement/JumpSearchPolicy.h"
@@ -395,6 +396,9 @@ namespace
     // is one gap away, whatever the reason. onLanding: players got the landing in this same update.
     bool TryJump(PlayerbotAI* ai, Player* bot, TJ::BurstState& s, uint32 now, bool onLanding = false)
     {
+        // Turn profile: refused tries and jumps on separate lines; the last line before "return true" renames it.
+        static uint16_t profRefused = 0, profJumped = 0;
+        turnprof::SectionScope profTry(profRefused, "travel jump refused");
         TJ::Config& c = TJ::Cfg();
         s.nextJumpAtMs = now + TJ::Pick(c.gapMinMs.load(std::memory_order_relaxed),
             c.gapMaxMs.load(std::memory_order_relaxed), urand(0, 0x7fffffff));
@@ -494,6 +498,7 @@ namespace
         MaybeStartSpin(ai, bot, s, from, homeO, lead ? run->leadFromMs + lead : now);
         ++s.jumps;
         TJ::Count(TJ::Counters().jumps);
+        profTry.Rename(profJumped, "travel jump jumped");
         return true;
     }
 

@@ -902,6 +902,8 @@ It times the whole turn of a bot, so the sum over copies compares with `turnLoop
 - `inclUs`: Its time including the timed calls it made.
 - `maxUs`: Its longest single call.
 
+Jumps have four `S` lines: `travel jump jumped` and `travel jump refused` (tries on a trip that ended in a jump or not), `jump arc search` (the search for the landing spot, for every kind of jump; its time is in `inclUs` of the line that asked for it) and `jump landing`.
+
 Summarise a log with `python tools/botprof_summary.py <log> --from-min 10 --to-min 15`. The profile costs about 1% of a turn while on and one branch per call while off.
 
 With the profile on, one `BOTPROF graphcache` line per window shows the travel-graph cache lock (the walks between travel nodes, their links and the node routes, shared by all map threads). A walk or link is written on a map thread under a short lock. A move plan that runs on the think pool never writes them: it reads under a hold and keeps its own walks in a scratch that only it sees, which is emptied for the next plan. All counts are for the window:

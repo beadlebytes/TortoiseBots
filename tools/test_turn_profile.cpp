@@ -212,6 +212,40 @@ static void TestSequenceTimesConsecutiveStretches()
     End();
 }
 
+static void TestRenameBooksTheWholeCall()
+{
+    Begin(true);
+    static uint16_t turnSlot = 0, refusedSlot = 0, jumpedSlot = 0, innerSlot = 0;
+    for (bool const jumps : {false, true, true})
+    {
+        SectionScope turn(turnSlot, "rename turn");
+        SectionScope attempt(refusedSlot, "rename refused");
+        { SectionScope inner(innerSlot, "rename inner"); Spin(1); }
+        if (jumps)
+            attempt.Rename(jumpedSlot, "rename jumped");
+    }
+    uint64_t total = 0;
+    uint64_t refused = 0, jumped = 0, inner = 0, turns = 0;
+    for (ReportLine const& line : TakeReport(10, total))
+    {
+        if (line.name == "rename refused") refused = line.calls;
+        if (line.name == "rename jumped") jumped = line.calls;
+        if (line.name == "rename inner") inner = line.calls;
+        if (line.name == "rename turn") turns = line.calls;
+    }
+    CHECK(refused == 1 && jumped == 2 && inner == 3 && turns == 3);
+
+    // Off: nothing was entered, so nothing is renamed.
+    Begin(false);
+    {
+        SectionScope attempt(refusedSlot, "rename refused");
+        attempt.Rename(jumpedSlot, "rename jumped");
+    }
+    Begin(true);
+    CHECK(TakeReport(10, total).empty());
+    End();
+}
+
 int main()
 {
     TestOffRecordsNothing();
@@ -221,6 +255,7 @@ int main()
     TestReportIsCappedAndResets();
     TestReportAlwaysLists();
     TestSequenceTimesConsecutiveStretches();
+    TestRenameBooksTheWholeCall();
     std::printf("test_turn_profile: %d checks passed\n", checks);
     return 0;
 }

@@ -7620,6 +7620,8 @@ bool JumpAction::Execute(ai::Event &event)
 
 WorldPosition JumpAction::CalculateJumpParameters(const WorldPosition& src, Unit* jumper, float angle, float vSpeed, float hSpeed, float &timeToLand, float &distanceToLand, float &maxHeight, bool &goodLanding, std::vector<WorldPosition>& path, float maxJumpHeight)
 {
+    static uint16_t profSlot = 0;
+    turnprof::SectionScope profSection(profSlot, "jump arc search");
     if (!jumper)
         return WorldPosition();
 

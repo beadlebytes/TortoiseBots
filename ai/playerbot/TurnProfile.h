@@ -265,6 +265,17 @@ public:
         if (m_entered)
             Leave();
     }
+    // Books the whole call under another name, once its outcome is known. Only while this scope is the innermost one.
+    void Rename(uint16_t& slot, char const* name)
+    {
+        if (!m_entered)
+            return;
+        if (!slot)
+            slot = Resolve(KIND_SECTION, name);
+        State& state = GetState();
+        if (slot && state.depth > 0)
+            state.stack[state.depth - 1].slot = slot;
+    }
     SectionScope(SectionScope const&) = delete;
     SectionScope& operator=(SectionScope const&) = delete;
 
