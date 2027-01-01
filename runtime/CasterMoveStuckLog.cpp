@@ -10,7 +10,10 @@
 
 #include "Movement/MotionMaster.h"
 #include "Movement/spline/MoveSpline.h"
+#include "Spells/Spell.h"
+#include "Spells/SpellMgr.h"
 
+#include <algorithm>
 #include <array>
 #include <mutex>
 #include <unordered_map>
@@ -30,7 +33,8 @@ struct Shard
     std::unordered_map<std::uint32_t, CS::Bot> bots;
     CS::Totals totals;
 };
-constexpr std::size_t kShards = 32;
+constexpr std::size_t kShards = 32; // even: a shard holds only even or only odd ids, see TakeLine
+static_assert(kShards % 2 == 0, "the totals are split by even and odd ids");
 
 std::array<Shard, kShards>& Shards()
 {
@@ -45,7 +49,7 @@ std::uint32_t LogEveryMs() { return CS::Conf().logEverySec.load(std::memory_orde
 
 void Write(Player* bot, CS::Stretch const& stretch)
 {
-    std::string const line = CS::StretchLine(stretch, bot->GetName(), C3::ClassName(bot->GetClass()), bot->GetLevel());
+    std::string const line = CS::StretchLine(stretch, bot->GetName(), bot->GetGUIDLow(), C3::ClassName(bot->GetClass()), bot->GetLevel());
     TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
 }
 
@@ -77,7 +81,7 @@ bool Held(Player* bot)
 
 // The cheap questions first: the sight check is the only dear one, and only a moving bot in range gets there.
 CS::End Judge(PlayerbotAI* ai, Player* bot, Unit* target, std::uint64_t stuckTarget, std::int64_t chaseAgoMs,
-    CS::Turn& turn)
+    std::int64_t memberFleeAgoMs, CS::Turn& turn)
 {
     if (!target)
     {
@@ -99,7 +103,7 @@ CS::End Judge(PlayerbotAI* ai, Player* bot, Unit* target, std::uint64_t stuckTar
     LastMovement const& movement = ai->GetAiObjectContext()->GetValue<LastMovement&>("last movement")->Get();
     std::int64_t const fleeAgoMs = movement.lastSpreadStepMs
         ? static_cast<std::int64_t>(WorldTimer::getMSTimeDiff(movement.lastSpreadStepMs, turn.nowMs)) : -1;
-    if (CS::Fleeing(fleeAgoMs, turn.chase, chaseAgoMs))
+    if (CS::Fleeing(fleeAgoMs, turn.chase, chaseAgoMs) || CS::Fleeing(memberFleeAgoMs, turn.chase, chaseAgoMs))
         return CS::End::Flee;
     turn.targetYd = bot->GetDistance(target, SizeFactor::CombatReach);
     if (turn.targetYd > ai->GetRange("spell"))
@@ -129,6 +133,7 @@ void Turn(PlayerbotAI* ai)
     turn.generator = motion->GetCurrent();
     std::uint64_t stuckTarget = 0;
     std::int64_t chaseAgoMs = -1;
+    std::int64_t memberFleeAgoMs = -1;
     {
         std::lock_guard<std::mutex> const guard(shard.lock);
         auto const it = shard.bots.find(guid);
@@ -138,6 +143,7 @@ void Turn(PlayerbotAI* ai)
         {
             stuckTarget = it->second.StuckTarget();
             chaseAgoMs = it->second.ChaseAgoMs(turn.nowMs, turn.generator);
+            memberFleeAgoMs = it->second.FleeAgoMs(turn.nowMs);
         }
     }
 
@@ -159,7 +165,7 @@ void Turn(PlayerbotAI* ai)
         turn.action = action.c_str();
         Unit* const target = ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
         turn.target = target ? target->GetObjectGuid().GetRawValue() : 0;
-        turn.end = Judge(ai, bot, target, stuckTarget, chaseAgoMs, turn);
+        turn.end = Judge(ai, bot, target, stuckTarget, chaseAgoMs, memberFleeAgoMs, turn);
     }
 
     CS::Stretch stretch;
@@ -203,6 +209,16 @@ void NoteKnockback(Player* bot)
     shard.bots[guid].NoteKnockback(WorldTimer::getMSTime());
 }
 
+void NoteFlee(Player* bot)
+{
+    if (!On() || !bot)
+        return;
+    std::uint32_t const guid = bot->GetGUIDLow();
+    Shard& shard = ShardOf(guid);
+    std::lock_guard<std::mutex> const guard(shard.lock);
+    shard.bots[guid].NoteFlee(WorldTimer::getMSTime());
+}
+
 void NoteRefused(Player* bot)
 {
     if (!On() || !bot)
@@ -215,10 +231,15 @@ void NoteRefused(Player* bot)
         it->second.NoteRefused(shard.totals);
 }
 
-void NoteCast(Player* bot, std::uint32_t spellId, std::uint32_t castMs)
+void NoteCast(Player* bot, Spell* spell)
 {
-    if (!On() || !bot)
+    if (!On() || !bot || !spell)
         return;
+    SpellEntry const* const info = spell->m_spellInfo;
+    std::uint32_t const spellId = info->Id;
+    // The spell's own bar and channel, no global cooldown. A wand or bow that repeats by itself has neither.
+    std::uint32_t const barMs = spell->IsAutoRepeat() ? 0 : std::max<std::int32_t>(0, spell->GetCastTime());
+    std::uint32_t const channelMs = IsChanneledSpell(info) ? std::max<std::int32_t>(0, GetSpellDuration(info)) : 0;
     std::uint32_t const guid = bot->GetGUIDLow();
     Shard& shard = ShardOf(guid);
     CS::Stretch stretch;
@@ -227,7 +248,7 @@ void NoteCast(Player* bot, std::uint32_t spellId, std::uint32_t castMs)
         std::lock_guard<std::mutex> const guard(shard.lock);
         auto const it = shard.bots.find(guid);
         due = it != shard.bots.end() &&
-            it->second.NoteCast(WorldTimer::getMSTime(), spellId, castMs, shard.totals, MinMs(), LogEveryMs(), stretch);
+            it->second.NoteCast(WorldTimer::getMSTime(), spellId, barMs, channelMs, shard.totals, MinMs(), LogEveryMs(), stretch);
     }
     if (due)
         Write(bot, stretch);
@@ -245,16 +266,52 @@ void NoteCut(Player* bot, std::uint32_t spellId)
         it->second.NoteCut(WorldTimer::getMSTime(), spellId, shard.totals);
 }
 
-std::string TakeLine(std::uint32_t sec)
+void NoteCastResult(Player* bot, WorldPacket const& packet)
+{
+    if (!On() || !bot || packet.size() < 5)
+        return;
+    // uint32 spell, uint8 status (0 = ok), and the reason after a failure (Spell::SendCastResult).
+    WorldPacket p(packet);
+    p.rpos(0);
+    std::uint32_t spellId;
+    std::uint8_t status;
+    p >> spellId >> status;
+    if (status == 0)
+    {
+        std::uint32_t const guid = bot->GetGUIDLow();
+        Shard& shard = ShardOf(guid);
+        std::lock_guard<std::mutex> const guard(shard.lock);
+        auto const it = shard.bots.find(guid);
+        if (it != shard.bots.end())
+            it->second.NoteDone(spellId);
+        return;
+    }
+    if (packet.size() < 6)
+        return;
+    std::uint8_t reason;
+    p >> reason;
+    // "Interrupted" comes only from Spell::cancel. Any other reason is the bar's end, or the refusal of a new try that
+    // reaches us late: then the same spell is still being cast.
+    if (reason != SPELL_FAILED_INTERRUPTED)
+    {
+        Spell* const current = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);
+        if (current && current->m_spellInfo->Id == spellId)
+            return;
+    }
+    NoteCut(bot, spellId);
+}
+
+std::string TakeLine(std::uint32_t sec, bool odd)
 {
     CS::Totals sum;
-    for (Shard& shard : Shards())
+    for (std::size_t i = odd ? 1 : 0; i < kShards; i += 2)
     {
+        Shard& shard = Shards()[i];
         std::lock_guard<std::mutex> const guard(shard.lock);
         sum.Add(shard.totals);
         shard.totals = CS::Totals();
     }
-    return On() ? CS::TotalsLine(sum, sec) : std::string();
+    return On() ? CS::TotalsLine(sum, sec, odd) : std::string();
 }
 
 } // namespace CasterMoveStuckLog

@@ -5390,7 +5390,10 @@ bool MovementAction::Flee(Unit *target)
     {
         // A flee toward a group member is already under way: keep it.
         if (succeeded)
+        {
+            TortoiseBots::CasterMoveStuckLog::NoteFlee(bot);
             return true;
+        }
 
         bool fullDistance = false;
         if (target->IsPlayer())

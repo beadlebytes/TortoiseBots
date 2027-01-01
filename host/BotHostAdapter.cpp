@@ -806,9 +806,12 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace MF = ai::MoveFreeze;
                 std::string const frozenLine = MF::TakeLine(MF::Counters(), sinceMs / 1000, MF::LimitSec().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", frozenLine.c_str());
-                std::string const casterLine = CasterMoveStuckLog::TakeLine(sinceMs / 1000); // empty with the setting 0
-                if (!casterLine.empty())
-                    TB_LOG_BASIC("TortoiseBots: %s", casterLine.c_str());
+                for (bool const odd : {false, true})
+                {
+                    std::string const casterLine = CasterMoveStuckLog::TakeLine(sinceMs / 1000, odd); // empty with the setting 0
+                    if (!casterLine.empty())
+                        TB_LOG_BASIC("TortoiseBots: %s", casterLine.c_str());
+                }
             }
             s_jumpSearchLineMs = nowMs ? nowMs : 1;
         }

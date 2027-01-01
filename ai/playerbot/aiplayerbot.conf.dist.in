@@ -435,8 +435,8 @@ AiPlayerbot.StuckTravelTeleport = 1
 # AiPlayerbot.FrozenBotLogSec = 10
 
 # Log only, temporary: 1 = a "caster stuck moving" line when a caster, healer or hunter kept moving in a fight, with its
-# target in spell range and in sight, and started no cast. It names the move that was running. Every five minutes a
-# "caster stuck totals" line. 0 = off. Live on `.reload config`, like the two numbers.
+# target in spell range and in sight, and started no cast. It names the move that was running. Every five minutes two
+# "caster stuck totals" lines (even and odd bot ids). 0 = off. Live on `.reload config`, like the two numbers.
 # AiPlayerbot.CasterMoveStuckLog = 0
 # Seconds of such moving before it counts (1 to 60).
 # AiPlayerbot.CasterMoveStuckSeconds = 5

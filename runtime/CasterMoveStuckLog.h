@@ -7,6 +7,8 @@
 
 class Player;
 class PlayerbotAI;
+class Spell;
+class WorldPacket;
 
 namespace TortoiseBots {
 namespace CasterMoveStuckLog {
@@ -17,14 +19,18 @@ void Turn(PlayerbotAI* ai);
 void NoteChase(Player* bot, std::string const& action);
 void NoteJump(Player* bot);
 void NoteKnockback(Player* bot);
+// The bot began to flee to a group member. Other flee steps leave their time in "last movement".
+void NoteFlee(Player* bot);
 // A spell with a cast time was refused because the bot moves. A wish may ask several times.
 void NoteRefused(Player* bot);
-// The core accepted a cast; castMs: its cast time or channel, 0 = instant.
-void NoteCast(Player* bot, std::uint32_t spellId, std::uint32_t castMs);
-// The bot's spell was cancelled.
+// The core accepted this cast.
+void NoteCast(Player* bot, Spell* spell);
+// SMSG_CAST_RESULT: the core ended, cancelled or refused a cast.
+void NoteCastResult(Player* bot, WorldPacket const& packet);
+// The module cancelled the bot's spell.
 void NoteCut(Player* bot, std::uint32_t spellId);
-// World thread, every five minutes: the totals line; empty with the setting 0.
-std::string TakeLine(std::uint32_t sec);
+// World thread, every five minutes: the totals of the bots with even or odd ids; empty with the setting 0.
+std::string TakeLine(std::uint32_t sec, bool odd);
 
 } // namespace CasterMoveStuckLog
 } // namespace TortoiseBots

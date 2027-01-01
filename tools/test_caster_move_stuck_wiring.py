@@ -24,7 +24,7 @@ HOST = read("host/BotHostAdapter.cpp")
 class CasterMoveStuckWiringTest(unittest.TestCase):
     def test_every_call_leaves_at_once_when_off(self):
         calls = re.findall(r"^void (\w+)\(", HEADER, re.M)
-        self.assertEqual(len(calls), 7)
+        self.assertEqual(len(calls), 9)
         for name in calls:
             self.assertRegex(GLUE, r"\nvoid %s\([^)]*\)\n\{\n    if \(!On\(\)" % name)
 
@@ -39,15 +39,24 @@ class CasterMoveStuckWiringTest(unittest.TestCase):
     def test_every_accepted_cast_is_noted(self):
         # The three CastSpell forms: on a unit, an object, a place.
         gcd = re.findall(r"\n    NoteSpellGlobalCooldown\(pSpellInfo\);\n(?:    C3NoteCast[^\n]*\n)?(    [^\n]*)", SPELLS)
-        self.assertEqual(gcd, ["    " + LOG + "NoteCast(bot, spellId, GetSpellCastDuration(spell));"] * 3)
+        self.assertEqual(gcd, ["    " + LOG + "NoteCast(bot, spell);"] * 3)
+        # Its own bar and channel: GetSpellCastDuration holds the cooldown and is never 0.
+        self.assertNotIn("GetSpellCastDuration", GLUE)
+        self.assertIn("spell->GetCastTime()", GLUE)
 
     def test_every_noted_refusal_for_moving_counts(self):
         self.assertEqual(SPELLS.count("NoteCastCheckFail(SPELL_FAILED_MOVING);\n            " + LOG + "NoteRefused(bot);"), 2)
         self.assertEqual(SPELLS.count("NoteCastCheckFail(SPELL_FAILED_MOVING);"), 2)
+        self.assertEqual(SPELLS.count("spell->cancel();\n            " + LOG + "NoteRefused(bot);"), 2)  # object, place
         self.assertIn("spellNeedsStandStill))\n            {\n                " + LOG + "NoteRefused(bot);", SPELLS)
 
     def test_cut_casts_jumps_and_knockbacks(self):
         self.assertEqual(AI.count(LOG + "NoteCut(bot, spellid);"), 1)
+        # This core sends no SMSG_SPELL_FAILURE: what it cancels is seen in the cast result.
+        packets = read("ai/playerbot/PlayerbotAIPackets.cpp")
+        result = packets[packets.index("case SMSG_CAST_RESULT:"):packets.index("default:", packets.index("case SMSG_CAST_RESULT:"))]
+        self.assertIn("\n        " + LOG + "NoteCastResult(bot, packet);\n", result)
+        self.assertIn("        if (succeeded)\n        {\n            " + LOG + "NoteFlee(bot);\n            return true;", MOVES)
         self.assertIn("ai->SetJumpStart(jumpStart());\n    " + LOG + "NoteJump(bot);", MOVES)
         self.assertEqual(read("ai/playerbot/PlayerbotAIPackets.cpp").count(LOG + "NoteKnockback(bot);"), 1)
 
@@ -68,7 +77,7 @@ class CasterMoveStuckWiringTest(unittest.TestCase):
             self.assertIn("`AiPlayerbot.%s`" % key, read("docs/server/settings/logging.md"))
             self.assertIn("`AiPlayerbot.%s`" % key, read("CHANGELOG.md"))
         self.assertNotIn("casterMoveStuck", read("ai/playerbot/PlayerbotAIConfig.h"))
-        self.assertIn("CasterMoveStuckLog::TakeLine(sinceMs / 1000)", HOST)
+        self.assertIn("CasterMoveStuckLog::TakeLine(sinceMs / 1000, odd)", HOST)
         self.assertIn("/runtime/CasterMoveStuckLog.cpp", read("TortoiseBots.cmake"))
 
 

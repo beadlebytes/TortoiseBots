@@ -652,27 +652,27 @@ Before a bot walks a leg of its trip, the walking map is asked for a way to the 
 Counts casters, healers and hunters that keep moving in a fight although they could stand and cast. Temporary, log only.
 **Default:** `0` (off) · **Values:** `0`, `1` · **Restart:** not needed, `.reload config`
 
-A stuck stretch: the bot is in combat, its current target is alive, hostile, in spell range and in sight, and in every turn the bot is "moving" by the test that refuses a spell with a cast time. Left out: fleeing and stepping away (for 8 seconds at most, or until a newer chase), and bots that are rooted, stunned, feared, charmed, polymorphed or silenced. A bot without mana counts; the line has its mana.
+A stuck stretch: the bot is in combat, its current target is alive, hostile, in spell range and in sight, and in every turn the bot is "moving" by the test that refuses a spell with a cast time. Left out: the flee action and the spread step in dungeons (for 8 seconds at most, or until a newer chase), and bots that are rooted, stunned, feared, charmed, polymorphed or silenced. Other ways out, such as leaving an area spell, count: `lastmove` names them. A bot without mana counts too (the line has its mana), and so does a hunter that backs off from a target too close to shoot (`att_d`).
 
 - `AiPlayerbot.CasterMoveStuckSeconds` (default `5`, `1` to `60`): a stretch counts from this length on.
 - `AiPlayerbot.CasterMoveStuckLogEverySeconds` (default `10`, `0` to `3600`): at most one line a bot in this time, `0` = every one. The totals count all.
 
-`TortoiseBots: caster stuck moving: bot=<name> class= lvl= secs= turns= yards= spline=<0/1> move= flags=<hex> att_d= mana= lastmove= moveage_ms= walks= lastjump_ms= lastknock_ms= refused= newest= end=` comes when the stretch ends. What the bot did is that of its last stuck turn.
+`TortoiseBots: caster stuck moving: bot=<name> id= class= lvl= secs= turns= yards= spline=<0/1> move= flags=<hex> att_d= mana= lastmove= moveage_ms= walks= lastjump_ms= lastknock_ms= refused= newest= end=` comes when the stretch ends. What the bot did is that of its last stuck turn.
 - `turns`: turns seen in it. `yards`: the way between them, in straight pieces.
 - `spline` 1: a walk is really running. 0 with `flags` above 0: only the "moving" mark is left. `flags`: the moving marks.
 - `move`: the running move: `chase`, `point`, `follow`, `flee`, `confused`, `effect` (a jump or push), `charge`, `distancing`, `idle` (a walk the module started itself, or none) or `other`.
 - `att_d`: yards to the target. `mana`: per cent.
-- `lastmove`: the action that began the walk. `moveage_ms`: how long the walk had been running. For a chase both are exact, `-` and -1 when the walk began before the setting was switched on or was not begun by the module. Any other walk counts from the first turn of the fight that saw it, and `lastmove` is the newest action of that turn.
+- `lastmove`: the action that began the walk. `moveage_ms`: how long the walk had been running. For a chase both are exact, `-` and -1 when the walk began before the setting was switched on or was not begun by the module. Any other walk counts from the first turn of the fight that saw it, and `lastmove` is the newest action of that turn. Both are those of the last stuck turn, not of a walk begun as the stretch ended.
 - `walks`: different walks in the stretch; 1 = the same one all the time.
-- `lastjump_ms`, `lastknock_ms`: since the last jump and the last knockback, -1 = none since the setting was switched on.
+- `lastjump_ms`, `lastknock_ms`: since the last jump and the last knockback, -1 = none seen. Jumps and knockbacks are only seen while the setting is on.
 - `refused`: how often a spell with a cast time was refused for moving; one wish can ask several times.
 - `newest`: the newest action of the last stuck turn. It is noted before it runs, so it may have been refused.
-- `end`: `cast`, `instant-cast`, `stopped`, `target-dead`, `target-gone` (no target, and the old one is not to be found or still lives), `target-changed`, `not-hostile`, `out-of-range`, `no-sight`, `flee`, `held`, `died`, `combat-over`, `not-ranged` (a druid that changed its form) or `no-turn` (no turn for over 7 seconds).
+- `end`: `cast`, `instant-cast`, `stopped`, `target-dead`, `target-gone` (no target, and the old one is not to be found or still lives), `target-changed`, `not-hostile`, `out-of-range`, `no-sight`, `flee`, `held`, `died`, `combat-over`, `not-ranged` (a druid that changed its form) or `no-turn` (no turn for over 7 seconds, not counting a cast's own time).
 
-`TortoiseBots: caster stuck totals: last <s> s fights= fightsec= targetsec= fleesec= stucksec= stretches= over10s= casts= instants= cut= deaths= refused= noturn= linesheldback=` comes every five minutes, also when all are 0. All numbers are of the bots named above, in combat.
+`TortoiseBots: caster stuck totals <even|odd> ids: last <s> s fights= fightsec= targetsec= fleesec= stucksec= stretches= over10s= casts= instants= cut= deaths= refused= noturn= linesheldback=` comes twice every five minutes, for the bots with even and with odd ids (`id=`), also when all are 0. All numbers are of the bots named above, in combat.
 - `targetsec`: the part of `fightsec` with a living hostile target. `stucksec`, `stretches` and `over10s` are counted when a stretch ends.
-- `casts`: accepted casts with a cast time or channel. `instants`: the others. `cut`: casts cancelled before their end, for any reason. The first cast of a fight, begun before the bot was in combat, is not in them.
-- `noturn`: fights that were cut in two because the bot had no turn for over 7 seconds.
+- `casts`: accepted casts with a cast time or channel. `instants`: the others, also the start of a wand or bow that repeats by itself. `cut`: casts with a cast time that did not go off, for any reason (the bot moved, was hit by an interrupt, its target went away or out of range, the module cancelled it). A channel cut short is not in it: the server sends the bot nothing. The first cast of a fight, begun before the bot was in combat, is not in them.
+- `noturn`: fights that were cut in two because the bot had no turn for over 7 seconds, not counting a cast's own time.
 
 ### Travel stands line (no setting)
 

@@ -5,7 +5,8 @@
 //
 // A stuck stretch: a ranged bot in combat, a living hostile target in spell range and in sight, "moving" (by the test
 // that refuses the cast) in every turn, no cast started, not fleeing, not held by a spell. It counts from
-// CasterMoveStuckSeconds on. One line when it ends, one line of totals every five minutes.
+// CasterMoveStuckSeconds on. One line when it ends, two lines of totals (even and odd bot ids)
+// every five minutes.
 //
 // Plain C++ (tools/test_caster_move_stuck.cpp). The caller locks (runtime/CasterMoveStuckLog.cpp).
 #include <atomic>
@@ -20,7 +21,7 @@ namespace CasterMoveStuck {
 constexpr std::uint32_t kDefaultSec = 5;
 constexpr std::uint32_t kDefaultLogEverySec = 10;
 constexpr std::uint32_t kLongMs = 10000;   // the pass test's "a player notices these"
-constexpr std::uint32_t kTurnGapMs = 7000; // no turn for longer: what lay between is not known, stretch and fight end
+constexpr std::uint32_t kTurnGapMs = 7000; // no turn for longer, a cast's time added: what lay between is not known, both end
 constexpr std::uint32_t kFleeMs = 8000;    // a flee or spread step counts as running at most this long
 
 inline std::uint32_t ClampSec(std::uint32_t sec) { return sec < 1 ? 1 : (sec > 60 ? 60 : sec); }
@@ -178,6 +179,9 @@ public:
     }
     void NoteJump(std::uint32_t nowMs) { m_jump.Set(nowMs); }
     void NoteKnockback(std::uint32_t nowMs) { m_knock.Set(nowMs); }
+    // A flee to a group member: it leaves no time of its own in "last movement".
+    void NoteFlee(std::uint32_t nowMs) { m_flee.Set(nowMs); }
+    std::int64_t FleeAgoMs(std::uint32_t nowMs) const { return m_flee.Ago(nowMs); }
 
     void NoteRefused(Totals& totals)
     {
@@ -188,27 +192,44 @@ public:
             ++m_refused;
     }
 
-    // A cast the core accepted. True: a line is due.
-    bool NoteCast(std::uint32_t nowMs, std::uint32_t spell, std::uint32_t castMs, Totals& totals, std::uint32_t minMs,
-        std::uint32_t logEveryMs, Stretch& out)
+    // A cast the core accepted: its bar and its channel, both 0 = instant. True: a line is due.
+    bool NoteCast(std::uint32_t nowMs, std::uint32_t spell, std::uint32_t barMs, std::uint32_t channelMs, Totals& totals,
+        std::uint32_t minMs, std::uint32_t logEveryMs, Stretch& out)
     {
-        m_castSpell = castMs ? spell : 0;
+        std::uint32_t const castMs = barMs + channelMs;
+        bool const gap = Gap(nowMs); // before this cast is noted
+        m_castSpell = barMs ? spell : 0;
+        m_barMs = barMs;
         m_castMs = castMs;
         m_cast.Set(nowMs);
+        if (gap)
+        {
+            // It comes before its turn's Step: what lay before is over, and the fight begins anew with that Step.
+            ++totals.noTurn;
+            m_fight = false;
+            return Close(nowMs, End::NoTurn, false, totals, minMs, logEveryMs, out);
+        }
         if (!m_fight)
             return false;
         ++(castMs ? totals.casts : totals.instants);
         return Close(nowMs, castMs ? End::Cast : End::InstantCast, true, totals, minMs, logEveryMs, out);
     }
 
-    // The core or the module cancelled this spell. Both tell us, so it counts once. Twice the cast time is room for
-    // casts pushed back by hits.
+    // The bar ran to its end: a later refusal of the same spell is no cut.
+    void NoteDone(std::uint32_t spell)
+    {
+        if (spell == m_castSpell)
+            m_castSpell = 0;
+    }
+
+    // The core or the module cancelled this spell before its bar ended. Both tell us, so it counts once. Twice the cast
+    // time is room for casts pushed back by hits. Channels are not in it: the core sends nothing when one is cut.
     void NoteCut(std::uint32_t nowMs, std::uint32_t spell, Totals& totals)
     {
         if (!spell || spell != m_castSpell)
             return;
         m_castSpell = 0;
-        if (m_fight && m_cast.Ago(nowMs) <= 2 * static_cast<std::int64_t>(m_castMs))
+        if (m_fight && m_cast.Ago(nowMs) <= 2 * static_cast<std::int64_t>(m_barMs))
             ++totals.cut;
     }
 
@@ -216,7 +237,7 @@ public:
     bool Step(Turn const& turn, Totals& totals, std::uint32_t minMs, std::uint32_t logEveryMs, Stretch& out)
     {
         bool due = false;
-        if (m_fight && m_turn.Ago(turn.nowMs) > static_cast<std::int64_t>(kTurnGapMs))
+        if (Gap(turn.nowMs))
         {
             ++totals.noTurn;
             due = Close(turn.nowMs, End::NoTurn, false, totals, minMs, logEveryMs, out);
@@ -276,10 +297,21 @@ public:
         m_last = turn;
         m_lastAction = turn.action ? turn.action : "-";
         m_last.action = "-"; // the caller's string may go
+        // Kept now: the turn that ends the stretch may begin another walk before it is closed.
+        bool const known = turn.chase && m_chase.set && turn.generator == m_chaseGenerator;
+        m_lastWalkAgeMs = turn.chase ? (known ? m_chase.Ago(turn.nowMs) : -1) : m_walkFirst.Ago(turn.nowMs);
+        m_lastWalkAction = turn.chase ? (known ? m_chaseAction : std::string("-")) : m_walkAction;
         return due;
     }
 
 private:
+    // No turn for too long in a fight. A casting bot gets none until its cast ends.
+    bool Gap(std::uint32_t nowMs) const
+    {
+        constexpr std::int64_t limit = kTurnGapMs;
+        return m_fight && m_turn.Ago(nowMs) > limit && (!m_cast.set || m_cast.Ago(nowMs) > limit + static_cast<std::int64_t>(m_castMs));
+    }
+
     // Notes which walk runs. True: another one than in the turn before.
     bool SeeWalk(Turn const& turn)
     {
@@ -325,22 +357,8 @@ private:
         out.yards = m_yards;
         out.last = m_last;
         out.lastAction = m_lastAction;
-        // At the last stuck turn: what ends the stretch may have begun another walk already.
-        std::uint32_t const at = m_last.nowMs;
-        if (m_last.chase)
-        {
-            bool const known = m_chase.set && m_last.generator == m_chaseGenerator &&
-                static_cast<std::int32_t>(at - m_chase.ms) >= 0;
-            out.walkAgeMs = known ? m_chase.Ago(at) : -1;
-            out.walkAction = known ? m_chaseAction : "-";
-        }
-        else
-        {
-            out.walkAgeMs = m_walkFirst.Ago(at);
-            if (static_cast<std::int32_t>(at - m_walkFirst.ms) < 0)
-                out.walkAgeMs = -1;
-            out.walkAction = m_walkAction;
-        }
+        out.walkAgeMs = m_lastWalkAgeMs;
+        out.walkAction = m_lastWalkAction;
         out.jumpAgoMs = m_jump.Ago(nowMs);
         out.knockAgoMs = m_knock.Ago(nowMs);
         out.refused = m_refused;
@@ -359,10 +377,13 @@ private:
     float m_yards = 0.0f;
     Turn m_last;
     std::string m_lastAction;
+    std::string m_lastWalkAction;
+    std::int64_t m_lastWalkAgeMs = -1;
     Mark m_turn;
     Mark m_line;
     Mark m_jump;
     Mark m_knock;
+    Mark m_flee;
     Mark m_chase;
     void const* m_chaseGenerator = nullptr; // compared, never followed
     std::string m_chaseAction;
@@ -372,7 +393,8 @@ private:
     Mark m_walkFirst;
     std::string m_walkAction;
     std::uint32_t m_castSpell = 0;
-    std::uint32_t m_castMs = 0;
+    std::uint32_t m_barMs = 0;
+    std::uint32_t m_castMs = 0; // bar and channel
     Mark m_cast;
 };
 
@@ -385,24 +407,24 @@ inline std::string Word(std::string text)
     return text.empty() ? std::string("-") : text;
 }
 
-inline std::string StretchLine(Stretch const& s, std::string const& bot, char const* cls, std::uint32_t level)
+inline std::string StretchLine(Stretch const& s, std::string const& bot, std::uint32_t id, char const* cls, std::uint32_t level)
 {
     char buf[512];
-    std::snprintf(buf, sizeof(buf), " class=%s lvl=%u secs=%.1f turns=%u yards=%.1f spline=%d move=%s flags=%x att_d=%.1f "
+    std::snprintf(buf, sizeof(buf), " id=%u class=%s lvl=%u secs=%.1f turns=%u yards=%.1f spline=%d move=%s flags=%x att_d=%.1f "
         "mana=%u lastmove=%s moveage_ms=%lld walks=%u lastjump_ms=%lld lastknock_ms=%lld refused=%u newest=%s end=%s",
-        cls, level, s.ms / 1000.0, s.turns, s.yards, s.last.spline ? 1 : 0, s.last.move, s.last.flags, s.last.targetYd,
+        id, cls, level, s.ms / 1000.0, s.turns, s.yards, s.last.spline ? 1 : 0, s.last.move, s.last.flags, s.last.targetYd,
         s.last.manaPct, Word(s.walkAction).c_str(), static_cast<long long>(s.walkAgeMs), s.walks,
         static_cast<long long>(s.jumpAgoMs), static_cast<long long>(s.knockAgoMs), s.refused, Word(s.lastAction).c_str(),
         Name(s.end));
     return "caster stuck moving: bot=" + bot + buf;
 }
 
-inline std::string TotalsLine(Totals const& t, std::uint32_t sec)
+inline std::string TotalsLine(Totals const& t, std::uint32_t sec, bool odd)
 {
     char buf[512];
-    std::snprintf(buf, sizeof(buf), "caster stuck totals: last %u s fights=%llu fightsec=%llu targetsec=%llu fleesec=%llu "
+    std::snprintf(buf, sizeof(buf), "caster stuck totals %s ids: last %u s fights=%llu fightsec=%llu targetsec=%llu fleesec=%llu "
         "stucksec=%llu stretches=%llu over10s=%llu casts=%llu instants=%llu cut=%llu deaths=%llu refused=%llu noturn=%llu "
-        "linesheldback=%llu", sec,
+        "linesheldback=%llu", odd ? "odd" : "even", sec,
         static_cast<unsigned long long>(t.fights), static_cast<unsigned long long>(t.fightMs / 1000),
         static_cast<unsigned long long>(t.targetMs / 1000), static_cast<unsigned long long>(t.fleeMs / 1000),
         static_cast<unsigned long long>(t.stuckMs / 1000), static_cast<unsigned long long>(t.stretches),

@@ -636,6 +636,7 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
                 }
             }
         }
+        TortoiseBots::CasterMoveStuckLog::NoteCastResult(bot, packet);
         botOutgoingPacketHandlers.AddPacket(packet);
         return;
     }
