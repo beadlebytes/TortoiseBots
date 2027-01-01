@@ -24,7 +24,7 @@ class DisabledWorldUpdateTest(unittest.TestCase):
         logs = hook.index('    // C0a "BOTPERF slow": diff is the last')
         services = hook.index("    // Initialization stops before service configuration", logs)
         report = hook.index("    // \"BOTPERF host\": the tick's total", services)
-        self.assertNotIn("Instance().Update(", hook[logs:services] + hook[report:])
+        self.assertNotRegex(hook[logs:services] + hook[report:], r"(\.|::|->)Update\w*\(|BotCommands::")
         hook = hook[:logs] + hook[services:report] + "    (void)hostStartUs;\n}\n"
         fixture = r'''
 #include <atomic>

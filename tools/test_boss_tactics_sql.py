@@ -2704,6 +2704,8 @@ class BossTacticsCoreData(unittest.TestCase):
             map_id, boss = int(row[1]), int(row[2])
             if boss in self.SUMMONED or boss in self.CORE_UPDATE_ENTRIES:
                 continue
+            if (map_id, boss) == (249, 50143):  # Cindarion: test_cindarion_spawns_on_map_249, so a core without it hides no other boss
+                continue
             self.assertIn((map_id, boss), self.spawns,
                           "map %s boss %s has no creature row with its entry on that map (and no SUMMONED reason)" % (map_id, boss))
     def test_cindarion_spawns_on_map_249(self):
