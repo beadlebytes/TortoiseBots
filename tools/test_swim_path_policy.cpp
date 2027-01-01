@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <vector>
 
@@ -642,6 +643,41 @@ static void TestSwimOutRises()
     CHECK(!SwimOutNeedsRise(200.8f, 202.2f));     // 0.9 yd below the rise point: no rise
 }
 
+// The "swim rescue declined" line: for every mix of facts of a stalled swimmer, both parts name a miss exactly when
+// the hand-off takes no way out. So no decline can read "fits", and no reason hides a way that was there.
+static void TestDeclineNamesItsReason()
+{
+    std::uint32_t const types[] = { kPathTypeNormal, kPathTypeIncomplete, kPathTypeNoPath, kPathTypeNormal | kPathTypeUnderwater,
+        kPathTypeNormal | kPathTypeNotUsingPath, kPathTypeNormal | kPathTypeShortcut };
+    int declined = 0, taken = 0;
+    for (std::uint32_t const type : types)
+        for (int bits = 0; bits < 64; ++bits)
+            for (float const ground : { 10.0f, 30.0f, 30.1f })
+                for (float const surface : { -4.1f, 0.0f, 4.1f })
+                    for (float const end : { 50.0f, 100.0f, 100.1f })
+                    {
+                        SwimHandoffFacts f;
+                        f.inWater = f.stalled = true;
+                        f.coreType = type;
+                        f.swimmableHere = bits & 1;
+                        f.endSwimmable = bits & 2;
+                        f.endHasGround = bits & 4;
+                        f.surfaceLineClear = bits & 8;
+                        f.coreLineHitsModel = bits & 16;
+                        f.endInWater = bits & 32;
+                        f.endGroundYd = ground;
+                        f.endFromSurfaceYd = surface;
+                        f.endFromBot = end;
+                        f.surfaceBandYd = kSwimStallSurfaceBandYd;
+                        bool const out = !std::strcmp(SwimOutMiss(f), "fits");
+                        bool const line = !std::strcmp(SwimCoreLineMiss(f), "fits");
+                        SwimHandoff const kind = ChooseSwimHandoff(f);
+                        CHECK(kind == (out ? SwimHandoff::SwimOut : line ? SwimHandoff::CoreLine : SwimHandoff::None));
+                        ++(kind == SwimHandoff::None ? declined : taken);
+                    }
+    CHECK(declined > 0 && taken > 0);
+}
+
 int main()
 {
     TestSwimAnswersInWaterAreKept();
@@ -665,6 +701,7 @@ int main()
     TestLongHandoffRouteIsRefused();
     TestFirstFailingSampleIsNamed();
     TestSwimOutRises();
+    TestDeclineNamesItsReason();
     std::cout << "swim path policy: all tests passed\n";
     return 0;
 }

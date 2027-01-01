@@ -845,11 +845,17 @@ bool MovementAction::WalkChecked(const WorldPosition& endPos, bool walk)
         bot->IsFlying() || bot->IsTaxiFlying() || bot->GetTransport() || !bot->IsAlive() ||
         bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING) ||
         sServerFacade.IsUnderwater(bot))
+    {
+        AI_VALUE(LastMovement&, "last movement").moveNote = ai::MoveNote::WalkBlocked;
         return false;
+    }
 
     WorldPosition botPos(bot);
     if (botPos.distance(endPos) < sPlayerbotAIConfig.targetPosRecalcDistance)
+    {
+        AI_VALUE(LastMovement&, "last movement").moveNote = ai::MoveNote::WalkNear;
         return false;
+    }
 
     uint32 type = 0;
     if (!LaunchLandWalk(bot, endPos, walk, &type))
@@ -2337,7 +2343,10 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     // them before this dispatch (RideTaxi/UseTransport), so skip them here.
     for (auto const& step : movePath.GetPath())
         if (step.IsWalkable() && step.point.GetMapId() != bot->GetMapId())
+        {
+            dispatchMove.moveNote = ai::MoveNote::OtherMap;
             return false;
+        }
 
     // A path that leads nowhere - empty, or only the point the bot stands on - must not be
     // launched: the core rejects a one-point spline (MoveSplineInitArgs::Validate, path[0]
@@ -2397,6 +2406,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
                 movePosition.getZ(),
                 moveOptions);
             CountWalkSent(ai, bot, botPos, {}, BlindWalk::kOnePoint, {}, {});
+            dispatchMove.moveNote = ai::MoveNote::StoodPoint;
             WaitForReach(botPos.distance(movePosition));
             return true;
         }
@@ -2406,6 +2416,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             return false;
         }
         CountWalkSent(ai, bot, botPos, {}, BlindWalk::kOnePoint, {}, {});
+        dispatchMove.moveNote = ai::MoveNote::StoodPoint;
         return true;
     }
 
@@ -2427,6 +2438,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     LastMovement& replayLog = AI_VALUE(LastMovement&, "last movement");
     BlindWalk::Course course; // for the counter after the launch
     bool roadWalk = false;    // for the "trips out of time" line
+    ai::MoveNote sentNote = hazardRewrote ? ai::MoveNote::StoodHazard : ai::MoveNote::StoodWater;
     if (!hazardRewrote && ai::RouteReplayApplies(hazardRewrote,
             bot->IsInWater() || bot->IsUnderwater() || bot->HasMovementFlag(MOVEFLAG_SWIMMING) ||
             sServerFacade.IsUnderwater(bot)))
@@ -2448,8 +2460,11 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
         course.asked = true;
         course.roadAt = firstKept;
         roadWalk = firstKept < path.size();
+        sentNote = ai::MoveNote::StoodSaved;
         if (goals.empty())
         {
+            if (roadWalk)
+                sentNote = ai::MoveNote::StoodRoad;
             course.onRoad = firstKept < path.size();
             // On the road already. The launch puts the bot's place over the first point (MoveSplineInit::Launch), and the
             // leg's first point is the next one ahead: without this the bot would cut the corner there.
@@ -2464,6 +2479,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             // Walk the mesh's answer to the goal, then the stored tail past
             // it: progress (makeShortCut, leg chaining) still matches the
             // bot's position to stored points within TooCloseDistance.
+            sentNote = replayedGoal + 1 == path.size() ? ai::MoveNote::StoodMap : ai::MoveNote::StoodMapPart;
             course.mapPoints = replayPath.size();
             course.shift = static_cast<std::ptrdiff_t>(replayPath.size()) - static_cast<std::ptrdiff_t>(replayedGoal + 1);
             replayPath.insert(replayPath.end(), path.begin() + replayedGoal + 1, path.end());
@@ -2518,6 +2534,7 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
     init.Launch();
     bool const refused = bot->movespline->GetId() == firstId;
     course.asked = course.asked && !refused;
+    dispatchMove.moveNote = refused ? ai::MoveNote::StoodRefused : sentNote;
     if (roadWalk && !refused)
         AI_VALUE(TravelTarget*, "travel target")->MarkRoadTrip();
     CountWalkSent(ai, bot, botPos, course, refused ? BlindWalk::kRefused : hazardRewrote ? BlindWalk::kHazard : BlindWalk::kWater,
@@ -2577,6 +2594,22 @@ static void LogSwimHandoffRefused(Player* bot, LastMovement& lastMove, const cha
     TB_LOG_DETAIL("TortoiseBots: %s: swim hand-off refused (%s: %s) to %.1f %.1f %.1f (core path 0x%x; own route %u points, "
         "%.1f yd)", bot->GetName(), kind, reason, endPos.getX(), endPos.getY(), endPos.getZ(), coreType,
         static_cast<uint32>(routePoints), routeYd);
+}
+
+// The rescue of a stalled swimmer (SwimStallTarget, then SwimHandoff) did not act: which bot, where, and why. On a
+// stamp of its own, so the hand-off lines above keep their rate.
+static constexpr uint32 kSwimDeclineLogMs = 60000;
+
+static void LogSwimRescueDeclined(Player* bot, LastMovement& lastMove, const WorldPosition& endPos, const char* why,
+    const char* core = "-")
+{
+    uint32 const nowMs = WorldTimer::getMSTime();
+    if (lastMove.swimDeclineLogMs && WorldTimer::getMSTimeDiff(lastMove.swimDeclineLogMs, nowMs) < kSwimDeclineLogMs)
+        return;
+    lastMove.swimDeclineLogMs = nowMs ? nowMs : 1;
+    TB_LOG_DETAIL("TortoiseBots: swim rescue declined bot=%s at=map %u (%.1f %.1f %.1f) to=map %u (%.1f %.1f %.1f) why=%s core=%s",
+        bot->GetName(), bot->GetMapId(), bot->GetPositionX(), bot->GetPositionY(), bot->GetPositionZ(), endPos.GetMapId(),
+        endPos.getX(), endPos.getY(), endPos.getZ(), why, core);
 }
 
 // A hand-off leg run through the SAME ClipPath (hostile/hazard + packHold) as an ordinary route (round
@@ -2702,11 +2735,20 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     f.surfaceBandYd = stalled ? ai::kSwimStallSurfaceBandYd : ai::kSwimOutSurfaceBandYd;
     f.excluded = ai->IsRealPlayer() || bot->GetTransport() || bot->IsFlying() || bot->IsTaxiFlying() ||
         endPos.GetMapId() != bot->GetMapId();
+    // Log only: a stalled swimmer that gets no way out says why.
+    auto const declined = [&](const char* why, const char* core = "-")
+    {
+        if (stalled)
+            LogSwimRescueDeclined(bot, lastMove, moveEnd, why, core);
+    };
     // Round 1: a 1-point route far away is not "no progress": its distance is its progress.
     f.routeEndFromBot = route.empty() ? 0.0f : route.back().distance(startPos);
     f.endFromBot = startPos.distance(endPos);
     if (f.excluded || (!f.stalled && (!(f.endFromBot > ai::kSwimNoProgressYd) || f.routeEndFromBot > ai::kSwimNoProgressYd)))
+    {
+        declined("excluded");
         return SwimHandoffResult::NotTaken;
+    }
 
     PathFinder path(bot);
     WorldPosition::ExcludeSteepSlopes(path);
@@ -2768,6 +2810,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
                 LogSwimHandoffRefused(bot, lastMove, "core line", "over 100 yd", endPos, f.coreType,
                     route.size(), f.routeEndFromBot);
         }
+        declined(ai::SwimOutMiss(f), ai::SwimCoreLineMiss(f));
         return SwimHandoffResult::NotTaken;
     }
 
@@ -2789,7 +2832,10 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         }
         coreRoute.insert(coreRoute.begin(), startPos);
         if (coreRoute.size() < 2)
+        {
+            declined("core-path-empty");
             return SwimHandoffResult::NotTaken;
+        }
         TravelPath clipped;
         clipped.addPath(coreRoute);
         clipped.ClipPath(ai, bot, ignoreEnemyTargets, packHold);
@@ -2800,6 +2846,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
             {
                 LogSwimHandoffRefused(bot, lastMove, "core path", "clipped", endPos, f.coreType, route.size(),
                     f.routeEndFromBot);
+                declined("clipped");
+                lastMove.moveNote = ai::MoveNote::SwimClipped;
                 return SwimHandoffResult::Refused;
             }
             coreRoute = kept;
@@ -2832,6 +2880,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
             LogSwimHandoffRefused(bot, lastMove,
                 kind == ai::SwimHandoff::CoreLine ? "core line" : "swim out", "clipped", endPos, f.coreType,
                 route.size(), f.routeEndFromBot);
+            declined("clipped");
+            lastMove.moveNote = ai::MoveNote::SwimClipped;
             return SwimHandoffResult::Refused;
         }
     }
@@ -2856,6 +2906,8 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
         LogSwimHandoffRefused(bot, lastMove,
             kind == ai::SwimHandoff::CoreLine ? "core line" : "swim out", "route too long to check", endPos,
             f.coreType, route.size(), f.routeEndFromBot);
+        declined("too-long-to-check");
+        lastMove.moveNote = ai::MoveNote::SwimTooLong;
         return SwimHandoffResult::Refused;
     }
     TravelPath line;
@@ -2878,6 +2930,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
             LogSwimHandoffRefused(bot, lastMove,
                 kind == ai::SwimHandoff::CoreLine ? "core line" : "swim out", "slime", endPos, f.coreType,
                 route.size(), f.routeEndFromBot);
+            declined("slime");
         }
         else
         {
@@ -2886,6 +2939,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
             LogSwimHandoffRefused(bot, lastMove,
                 kind == ai::SwimHandoff::CoreLine ? "core line" : "swim out", "magma", endPos, f.coreType,
                 route.size(), f.routeEndFromBot);
+            declined("magma");
         }
         return SwimHandoffResult::Refused;
     }
@@ -2927,6 +2981,7 @@ MovementAction::SwimHandoffResult MovementAction::SwimHandoff(const WorldPositio
     lastMove.setPath(TravelPath()); // not reused: the next try asks again
     lastMove.movePathType = f.coreType;
     lastMove.moveFailReason = MOVE_FAIL_NONE;
+    lastMove.moveNote = ai::MoveNote::StoodSwim;
     WaitForReach(length);
     LogSwimHandoff(bot, lastMove, kind == ai::SwimHandoff::CoreLine ? (stalled ? "stall, core line" : "core line")
         : (stalled ? "stall, swim out" : "swim out"), endPos, length, f.coreType, route.size(), f.routeEndFromBot, why);
@@ -3037,6 +3092,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
             LogSwimHandoffRefused(bot, lastMove, "stall", "tries used up, the old way on", moveEnd, 0, route.size(), routeYd);
             ++lastMove.swimStallTries;
         }
+        LogSwimRescueDeclined(bot, lastMove, moveEnd, "tries-used-up");
         return false;
     }
     Map* const map = bot->GetMap();
@@ -3074,6 +3130,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
         return true;
     LogSwimHandoffRefused(bot, lastMove, "stall", "no dry route point or shore within 30 yd", moveEnd, 0, route.size(), routeYd);
     sPlayerbotAIConfig.logEvent(ai, "SwimStallNoDry", StallMapPos(moveEnd), StallPos(startPos), nextDry ? StallPos(*nextDry) : std::string("none"));
+    LogSwimRescueDeclined(bot, lastMove, moveEnd, "no-dry-spot");
     lastMove.swimStallAnchorMs = 0; // asked again only after another full stall
     return false;
 }
@@ -3093,6 +3150,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     if (ai::turndeadline::TakeMoveAbort())
         ai::asyncplan::TheStats().flagLeft.fetch_add(1, std::memory_order_relaxed);
     // A new try: its own fail reason and path type only (the FAILED line's note).
+    lastMove.moveNote = ai::MoveNote::None;
     ++lastMove.moveTries;
     lastMove.moveFailReason = MOVE_FAIL_NONE;
     lastMove.movePathType = 0;
@@ -3169,6 +3227,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
         if (lastMove.nextTeleport > now)
         {
             SetDuration((lastMove.nextTeleport - now) * 1000);
+            lastMove.moveNote = ai::MoveNote::StoodTeleport;
             return true;
         }
     }
@@ -3176,7 +3235,10 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
         lastMove.nextTeleport = 0;
 
     if (WaitForTransport())
+    {
+        lastMove.moveNote = ai::MoveNote::StoodTransport;
         return true;
+    }
 
     WorldPosition startPos(bot);
     float totalDistance = startPos.distance(endPos);
@@ -3198,7 +3260,10 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
 
     WorldPosition flyMovePosition;
     if (FlyDirect(startPos, endPos, flyMovePosition, lastMove.lastPath))
+    {
+        lastMove.moveNote = ai::MoveNote::StoodFly;
         return true;
+    }
 
 
     bool isWalking = false;
@@ -3224,6 +3289,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     {
         ai::turndeadline::SetMoveSearchAbort();
         ai::turndeadline::NoteAbort(ai::turndeadline::AbortSite::Move);
+        lastMove.moveNote = ai::MoveNote::PlanDeadline;
         waitForRoute();
         return false;
     }
@@ -3232,6 +3298,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     if (movePath.empty() && TravelNodeMap::LastRouteFail() == "pending")
     {
         ai::turndeadline::SetMoveAbort();
+        lastMove.moveNote = ai::MoveNote::PlanPending;
         waitForRoute();
         return false;
     }
@@ -3337,6 +3404,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
 
     if (specialMovement)
     {
+        lastMove.moveNote = ai::MoveNote::StoodSpecial; // the row reads it only when the step was done
         return HandleSpecialMovement(movePath); // a refused step has named itself in moveFailReason
     }
 
@@ -3830,6 +3898,7 @@ bool MovementAction::MoveTo(uint32 mapId, float x, float y, float z, bool idle, 
 bool MovementAction::MoveTo(Unit* target, float distance, const char* castCancelSite)
 {
     LastMovement& unitMove = AI_VALUE(LastMovement&, "last movement");
+    unitMove.moveNote = ai::MoveNote::None;
     ++unitMove.moveTries;
     unitMove.moveFailReason = MOVE_FAIL_NONE;
 

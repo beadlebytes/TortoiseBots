@@ -1613,7 +1613,9 @@ bool MoveToTravelTargetAction::Execute(Event& event)
             }
             failDetail += pathTag;
             failDetail += ":";
-            failDetail += MoveFailReasonName(AI_VALUE(LastMovement&, "last movement").moveFailReason);
+            // No fail reason: what the move did instead (MoveNotePolicy.h), for a bot that stands after it above all.
+            LastMovement const& tried = AI_VALUE(LastMovement&, "last movement");
+            failDetail += ai::MoveRowReason(tried.moveFailReason != MOVE_FAIL_NONE, MoveFailReasonName(tried.moveFailReason), tried.moveNote);
             failDetail += ":";
             failDetail += std::to_string((int32)botLocation.getZ()) + ">" + std::to_string((int32)location.getZ());
             // Fifth field: why the node route was empty (TravelNodeMap::getRoute), when one was asked for.

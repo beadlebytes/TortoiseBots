@@ -9,6 +9,7 @@
 #include "playerbot/MagmaHazardPolicy.h"
 #include "playerbot/PlaceUnstickPolicy.h"
 #include "playerbot/policy/travel/LandWalkFloorPolicy.h"
+#include "playerbot/policy/travel/MoveNotePolicy.h"
 #include "../../../../runtime/StayArrivalPolicy.h"
 
 #include <future>
@@ -160,11 +161,13 @@ namespace ai
             fleeBlocked = other.fleeBlocked;
             fleeMemberFailMs = other.fleeMemberFailMs;
             moveFailReason = other.moveFailReason;
+            moveNote = other.moveNote;
             movePathType = other.movePathType;
             positionMoveFailMs = other.positionMoveFailMs;
             moveTries = other.moveTries;
             magmaLogAt = other.magmaLogAt;
             swimHandoffLogAt = other.swimHandoffLogAt;
+            swimDeclineLogMs = other.swimDeclineLogMs;
             swimStallAnchor = other.swimStallAnchor;
             swimStallAnchorMs = other.swimStallAnchorMs;
             swimStallSeenMs = other.swimStallSeenMs;
@@ -273,6 +276,8 @@ namespace ai
         // `return false` so the TravelMoveFailed row can say more than the
         // navmesh probe bucket; cleared on success paths.
         uint32 moveFailReason;
+        // What the last MoveTo2 try did where moveFailReason is 0 (MoveNotePolicy.h): log only, no rule reads it.
+        MoveNote moveNote = MoveNote::None;
         // The core PathFinder's type for MoveTo2's own route on its last try
         // (WorldPosition::LastPathStepType; 0 = no pathfinding on that try, the
         // route was reused). The FAILED action-log line shows it (MoveFailNotePolicy.h).
@@ -291,6 +296,8 @@ namespace ai
         // Wall-clock of the last "swim hand-off" log line (one per bot per 10 s, MovementActions.cpp);
         // clear() leaves it alone.
         time_t swimHandoffLogAt = 0;
+        // WorldTimer ms of the last "swim rescue declined" line (one per bot a minute); 0 = none. clear() leaves it alone.
+        uint32 swimDeclineLogMs = 0;
         // The swim stall trigger (SwimPathPolicy.h kSwimStallMs): the spot a swimming bot was at and the
         // WorldTimer ms since it stayed within kSwimStallYd of it (0: no anchor; clear() drops it), and the
         // destination of the stall hand-offs so far with their count (kSwimStallMaxTries; clear() keeps them).

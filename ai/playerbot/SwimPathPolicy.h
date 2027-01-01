@@ -283,6 +283,39 @@ namespace ai
         return SwimHandoff::None;
     }
 
+    // Why ChooseSwimHandoff found no way out for a stalled swimmer (log only, the same tests in the same order): the
+    // swim up and out first, then the core's straight line. "fits" = this part did not say no.
+    inline const char* SwimOutMiss(SwimHandoffFacts const& f)
+    {
+        if (!f.swimmableHere)
+            return "not-swimmable-here";
+        if (f.endSwimmable)
+            return "end-in-water";
+        if (!f.endHasGround)
+            return "end-without-ground";
+        if (!(f.endGroundYd <= kSwimOutMaxGroundYd))
+            return "end-too-far";
+        if (!(std::fabs(f.endFromSurfaceYd) <= f.surfaceBandYd))
+            return "end-off-the-surface";
+        if (!f.surfaceLineClear)
+            return "line-blocked";
+        return "fits";
+    }
+
+    inline const char* SwimCoreLineMiss(SwimHandoffFacts const& f)
+    {
+        bool const shortcut = f.coreType == (kPathTypeNormal | kPathTypeNotUsingPath);
+        if (f.coreType != (kPathTypeNormal | kPathTypeUnderwater) && !shortcut)
+            return "no-straight-line";
+        if (shortcut && !(f.swimmableHere && f.endInWater))
+            return "end-not-in-water";
+        if (f.coreLineHitsModel)
+            return "model-on-the-line";
+        if (!(f.endFromBot <= kSwimHandoffMaxLineYd))
+            return "line-too-long";
+        return "fits";
+    }
+
     // Whether a swimmer has stalled: it has stayed within kSwimStallYd of its anchor for kSwimStallMs.
     inline bool SwimStalled(float fromAnchorYd, std::uint32_t heldMs)
     {
