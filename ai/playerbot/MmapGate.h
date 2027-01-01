@@ -3,8 +3,7 @@
 // isMmapLoaded through one gate that says, once per caller, when that caller first finds the navmesh
 // loaded on map 0 or 1. Until 2026-12-17 isMmapLoaded was false everywhere on those maps (its
 // tile-number check, TravelGraphGenPolicy.h), so these paths never ran on the continents.
-// AiPlayerbot.MmapLoadedTileCheck = 1 turns the corrected check on; the log then shows which of
-// them run for the first time.
+// The log shows which of them run for the first time.
 
 #include "Platform/Define.h"
 
@@ -29,10 +28,6 @@ namespace ai
         LoadMapAndVMap,       // WorldPosition::loadMapAndVMap
         Count
     };
-
-    // 0 = the old check (false on maps 0 and 1), 1 = the tile lookup alone, as core
-    // PathFinder::HaveTile does. Read once, from AiPlayerbot.MmapLoadedTileCheck (default 0).
-    int MmapLoadedTileCheck();
 
     // pos.isMmapLoaded(instanceId), and the first time it is true on map 0 or 1 for this site,
     // one log line "TRAVELMMAP gate first open site=[...]".

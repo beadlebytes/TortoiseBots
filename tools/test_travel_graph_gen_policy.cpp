@@ -195,9 +195,6 @@ int main()
         // Thunder Bluff: grid 34,31, file 0013431.mmtile, header (17, 21).
         ai::TravelGenDetourTileOf(-1280.0f, 130.0f, -9066.666f, -12799.999f, 533.33331f, tx, ty);
         CHECK(tx == 17 && ty == 21);
-        // The old grid-swap rule says no to both, which is why isMmapLoaded was false on the continents.
-        CHECK(!ai::TravelGenTileCoordsMatch(11, 20, 41, 33));
-        CHECK(!ai::TravelGenTileCoordsMatch(17, 21, 34, 31));
         // Tile loads take the grid transposed: Ironforge (41, 33) loads as (33, 41), file 0004133.
         CHECK(ai::TravelGenMmapLoadPair(41, 33) == std::make_pair(33, 41));
         CHECK(ai::TravelGenGridInBounds(0, 63, 64) && !ai::TravelGenGridInBounds(64, 0, 64) && !ai::TravelGenGridInBounds(0, -1, 64));

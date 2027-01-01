@@ -1599,14 +1599,6 @@ bool WorldPosition::isMmapLoaded(uint32 mapId, uint32 instanceId, int x, int y)
     WorldPosition corner(mapId, mGridPair(x, y));
     float point[VERTEX_SIZE] = { corner.getY() - SIZE_OF_GRIDS / 4, corner.getZ(), corner.getX() - SIZE_OF_GRIDS / 4 };
     int tx = 0, ty = 0;
-    if (ai::MmapLoadedTileCheck() == 0)
-    {
-        // The old check: false everywhere on maps 0 and 1 (TravelGraphGenPolicy.h).
-        navMesh->calcTileLoc(point, &tx, &ty);
-        if (!ai::TravelGenTileCoordsMatch(tx, ty, x, y))
-            return false;
-        return navMesh->getTileAt(tx, ty, 0) != nullptr;
-    }
     // Detour counts tiles from the navmesh origin, not from the grid, so the tile under the pulled-in
     // corner is the one to look for, as core PathFinder::HaveTile does.
     dtNavMeshParams const* params = navMesh->getParams();
@@ -1616,26 +1608,6 @@ bool WorldPosition::isMmapLoaded(uint32 mapId, uint32 instanceId, int x, int y)
 
 namespace ai
 {
-    int MmapLoadedTileCheck()
-    {
-        // AiPlayerbot.MmapLoadedTileCheck (default 0 = the old check). Read once, like
-        // TravelLinkFloor, not as a PlayerbotAIConfig member.
-        static int const mode = []()
-        {
-            std::string value;
-            for (auto const& entry : sPlayerbotAIConfig.FindConfigEntries("MmapLoadedTileCheck"))
-                if (entry.first == "AiPlayerbot.MmapLoadedTileCheck")
-                    value = entry.second;
-            if (value.empty())
-                value = sConfig.GetStringDefault("AiPlayerbot.MmapLoadedTileCheck", "0");
-            int const read = value.empty() ? 0 : std::atoi(value.c_str());
-            sLog.outString("TRAVELMMAP AiPlayerbot.MmapLoadedTileCheck = %d (%s)", read,
-                read ? "tile lookup alone" : "old check, false on maps 0 and 1");
-            return read;
-        }();
-        return mode;
-    }
-
     bool MmapLoadedAt(WorldPosition const& pos, uint32 instanceId, MmapGateSite site)
     {
         bool const loaded = pos.isMmapLoaded(instanceId);
@@ -1648,8 +1620,8 @@ namespace ai
             static std::atomic<bool> seen[static_cast<size_t>(MmapGateSite::Count)] = {};
             size_t const i = static_cast<size_t>(site);
             if (!seen[i].load(std::memory_order_relaxed) && !seen[i].exchange(true))
-                sLog.outString("TRAVELMMAP gate first open site=[%s] map %u at (%.1f %.1f %.1f), MmapLoadedTileCheck=%d",
-                    names[i], pos.getMapId(), pos.getX(), pos.getY(), pos.getZ(), MmapLoadedTileCheck());
+                sLog.outString("TRAVELMMAP gate first open site=[%s] map %u at (%.1f %.1f %.1f)",
+                    names[i], pos.getMapId(), pos.getX(), pos.getY(), pos.getZ());
         }
         return loaded;
     }
@@ -1789,34 +1761,20 @@ bool WorldPosition::loadMapAndVMap(uint32 mapId, uint32 instanceId, int x, int y
         }
     }
 
-    bool isLoaded = false;
-
-    if (ai::MmapLoadedTileCheck() == 1)
-    {
-        // Upstream 2931180c7, behind the same switch as the tile check it depends on. The load
-        // takes the grid transposed (TravelGenMmapLoadPair); the old call loaded the mirror tile
-        // and never the one asked for. A grid whose tile is not on disk is remembered: loadMap is
-        // also false for a tile already loaded, hence the GetNavMesh and loaded-check guard.
-        if (!ai::TravelGenGridInBounds(x, y, MAX_NUMBER_OF_GRIDS))
-            return false;
-        MMAP::MMapManager* const mmap = MMAP::MMapFactory::createOrGetMMapManager();
-        std::pair<int, int> const load = ai::TravelGenMmapLoadPair(x, y);
-        isLoaded = mmap && mmap->loadMap(mapId, load.first, load.second);
-        if (!isLoaded && mmap && mmap->GetNavMesh(mapId) &&
-            !((mapId == 0 || mapId == 1)
-                ? ai::MmapLoadedAt(WorldPosition(mapId, (32 - x - 0.5f) * SIZE_OF_GRIDS, (32 - y - 0.5f) * SIZE_OF_GRIDS, 0.0f), 0,
-                    ai::MmapGateSite::LoadMapAndVMap)
-                : isMmapLoaded(mapId, instanceId, x, y)))
-            sTravelMgr.AddBadMmap(mapId, x, y);
-    }
-    else
-    {
-        // Penqle owns one navmesh per map; instances do not need a separate load.
-        isLoaded = MMAP::MMapFactory::createOrGetMMapManager()->loadMap(mapId, x, y);
-
-        //if (!isLoaded)
-        //    sTravelMgr.AddBadMmap(mapId, x, y);
-    }
+    // Upstream 2931180c7: the load takes the grid transposed (TravelGenMmapLoadPair). A grid whose
+    // tile is not on disk is remembered: loadMap is also false for a tile already loaded, hence the
+    // GetNavMesh and loaded-check guard.
+    if (!ai::TravelGenGridInBounds(x, y, MAX_NUMBER_OF_GRIDS))
+        return false;
+    MMAP::MMapManager* const mmap = MMAP::MMapFactory::createOrGetMMapManager();
+    std::pair<int, int> const load = ai::TravelGenMmapLoadPair(x, y);
+    bool const isLoaded = mmap && mmap->loadMap(mapId, load.first, load.second);
+    if (!isLoaded && mmap && mmap->GetNavMesh(mapId) &&
+        !((mapId == 0 || mapId == 1)
+            ? ai::MmapLoadedAt(WorldPosition(mapId, (32 - x - 0.5f) * SIZE_OF_GRIDS, (32 - y - 0.5f) * SIZE_OF_GRIDS, 0.0f), 0,
+                ai::MmapGateSite::LoadMapAndVMap)
+            : isMmapLoaded(mapId, instanceId, x, y)))
+        sTravelMgr.AddBadMmap(mapId, x, y);
 
     //if (!hasVmap)
     //{

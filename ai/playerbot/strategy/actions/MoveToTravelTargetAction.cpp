@@ -867,7 +867,7 @@ bool MoveToTravelTargetAction::TryStepTowardTarget(WorldPosition const& location
     if (!ai::MmapLoadedAt(botPos, bot->GetInstanceId(), ai::MmapGateSite::StepTowardTarget))
         return false;
     // A swimmer is off the ground mesh by nature (ClosestCorrectPoint takes ground polys only), not stuck,
-    // and every stone below is ground too. With the gate live (MmapLoadedTileCheck 1, 2026-12-17) the hop
+    // and every stone below is ground too. With the gate live (2026-12-17) the hop
     // below teleported swimming bots onto the nearest rock or shore and the move sent them back into the
     // water: 1214 TravelMeshHop events in one regression, two bots 162 times each in 18 yd deep water off
     // Azshara (3581 -6196), and the Prince Nazjak pairs (Faldir's Cove, under water) lost. Leave a

@@ -154,7 +154,7 @@ Stormwind's streets are a deck about 37 yd over the terrain. Where the map's flo
 4. Water at the landing: it stays as it is.
 5. None of them: the bot goes back to where the jump began.
 
-A bot's own jump is judged before it starts, and one that would go back does not start at all. A knockback cannot be stopped, so its landing is put right instead. Where the navmesh is not loaded, nothing changes. The guard needs `AiPlayerbot.MmapLoadedTileCheck = 1`; without it the navmesh always reads as not loaded on Kalimdor and the Eastern Kingdoms. `AiPlayerbot.JumpHeightLimit` and `AiPlayerbot.TeleportLandingFall` work as before.
+A bot's own jump is judged before it starts, and one that would go back does not start at all. A knockback cannot be stopped, so its landing is put right instead. Where the navmesh is not loaded, nothing changes. `AiPlayerbot.JumpHeightLimit` and `AiPlayerbot.TeleportLandingFall` work as before.
 
 Because of rule 1, a jump down from a ledge whose level point is still over that ledge ends on the ledge. Because of rule 2, a jump where two walkable floors are only 2 to 4 yd apart can be cancelled for nothing.
 

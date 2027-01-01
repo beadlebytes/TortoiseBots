@@ -80,10 +80,6 @@ class JumpFloorWiringTest(unittest.TestCase):
         self.assertIn('"through"', POLICY)
         self.assertIn("`through`", docs)
 
-    def test_the_tile_check_it_needs_is_named(self):
-        for text in (TEMPLATE, read("docs/server/settings/party.md"), read("docs/server/settings/logging.md")):
-            self.assertIn("MmapLoadedTileCheck = 1", text)
-
     def test_with_the_guard_off_the_start_is_not_probed(self):
         fn = body(AI, "PlayerbotAI::GuardJumpStart(", "\n}\n")
         self.assertLess(fn.index("JumpFloor::Guard()"), fn.index("JumpFallLandingZ("))

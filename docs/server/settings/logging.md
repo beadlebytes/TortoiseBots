@@ -1080,7 +1080,7 @@ Always on. They show which bots end up far below where they stood (Stormwind's s
 | `end` | the height where the jump ended, before any fall from there. For `normal` that is the start height again |
 | `to` | where the jump puts it, before the guard changes anything |
 | `branch` | `normal`: the landing was worked out before the jump. `fall`: the jump hit something in the air and the bot falls from there |
-| `tile` | the navmesh is loaded at the landing (and at the level point). With 0 `feet`, `poly` and `water` are 0 and `over` is `none`, because nothing was looked up. Needs `AiPlayerbot.MmapLoadedTileCheck = 1`: without it `tile` is always 0 on maps 0 and 1 |
+| `tile` | the navmesh is loaded at the landing (and at the level point). With 0 `feet`, `poly` and `water` are 0 and `over` is `none`, because nothing was looked up |
 | `feet` | a walkable floor at or just under the point where the jump ended: for `normal`, where the arc is back at its start height; for `fall`, under the bot in the air |
 | `over` | the walkable polygon found at the point where the jump ended, at about the height the jump began: its height minus the start height. `none`: nothing there, or not looked for (`feet=1` or `tile=0`). It can lie further off than the rule allows; within 4 yd up or down and still not `through` means it was more than 0.5 yd to the side |
 | `poly`, `nopoly` | a walkable polygon within 2 yd of `to`; the landings without one (those with no navmesh are in `notile` only) |
