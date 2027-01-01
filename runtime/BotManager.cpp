@@ -679,14 +679,11 @@ struct LivingDirectorConf
     uint32_t sec = 10;
     uint32_t zoneTarget = 60;
     uint32_t neighbourTarget = 25;
-    // N1 near density (living world near density plan): LivingNearRadiusYd (200). N2's LivingRelocate (0), LivingHiddenYd
-    // (300), LivingRelocateFromYd (1000), LivingRelocateAfterPasses (3) are read and logged only (no relocation in N1).
+    // N1 near density (living world near density plan): LivingNearRadiusYd (200).
     float nearRadiusYd = 200.0f;
     float nearPullMaxYd = 1500.0f; // LivingNearPullMaxYd: no near donor farther than this from the player
-    bool relocate = false;
-    float hiddenYd = 300.0f, relocateFromYd = 1000.0f;
+    float hiddenYd = 300.0f; // LivingHiddenYd: a woken bot lands at least this far from every player (nearer: LivingNearSightYd)
     bool stateGuard = false; // O2
-    uint32_t relocateAfterPasses = 3;
 };
 std::string ReadLivingSetting(char const* shortName, char const* fullName, char const* fallback)
 {
@@ -717,10 +714,7 @@ LivingDirectorConf const& LivingDirector()
         };
         c.nearRadiusYd = static_cast<float>(readLong("LivingNearRadiusYd", "AiPlayerbot.LivingNearRadiusYd", "200", 10, 2000, 200));
         c.nearPullMaxYd = static_cast<float>(readLong("LivingNearPullMaxYd", "AiPlayerbot.LivingNearPullMaxYd", "1500", 100, 20000, 1500));
-        c.relocate = readLong("LivingRelocate", "AiPlayerbot.LivingRelocate", "0", 0, 1, 0) != 0;
         c.hiddenYd = static_cast<float>(readLong("LivingHiddenYd", "AiPlayerbot.LivingHiddenYd", "300", 50, 5000, 300));
-        c.relocateFromYd = static_cast<float>(readLong("LivingRelocateFromYd", "AiPlayerbot.LivingRelocateFromYd", "1000", 100, 20000, 1000));
-        c.relocateAfterPasses = static_cast<uint32_t>(readLong("LivingRelocateAfterPasses", "AiPlayerbot.LivingRelocateAfterPasses", "3", 1, 1000, 3));
         c.stateGuard = readLong("StateGuard", "AiPlayerbot.StateGuard", "0", 0, 1, 0) != 0;
         if (c.stateGuard)
             TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.StateGuard: 1 (override sweeper and idle re-target, on the "
@@ -728,9 +722,7 @@ LivingDirectorConf const& LivingDirector()
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingWorld: %u (director steering; sec=%u zoneTarget=%u "
             "neighbourTarget=%u)", c.on ? 1u : 0u, c.sec, c.zoneTarget, c.neighbourTarget);
         TB_LOG_BASIC("TortoiseBots: run switch AiPlayerbot.LivingNearRadiusYd/PullMaxYd: near is within %.0f yd, "
-            "donors within %.0f yd (near density); LivingRelocate: %u (hiddenYd=%.0f fromYd=%.0f afterPasses=%u; N2, not built: read only)",
-            c.nearRadiusYd, c.nearPullMaxYd, c.relocate ? 1u : 0u, c.hiddenYd, c.relocateFromYd,
-            c.relocateAfterPasses);
+            "donors within %.0f yd (near density), hiddenYd=%.0f", c.nearRadiusYd, c.nearPullMaxYd, c.hiddenYd);
         return c;
     }();
     return conf;

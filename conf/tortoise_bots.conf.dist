@@ -247,9 +247,8 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # nearest first, get a travel target to one of the 3 travel nodes nearest the player within the radius; first in the
 # LivingMovesPerSecond budget. Never pulls past LivingNearMax (zone steers skip nodes in reach of a full player).
 # Per minute the director line adds " near=<guidLow>:<n>/<min>-<max> steerNear= relocated="; each steer logs
-# "director steer-near bot= player= fromYd= toNode= map=". LivingRelocate and the three after it are N2's (relocation
-# of hidden bots): read and logged only, not built yet. LivingNearMin, LivingNearMax (0-200 bots each; a Max below Min counts
-# as Min) and LivingMovesPerSecond are read again about every 10 s; the others here once, at the start.
+# "director steer-near bot= player= fromYd= toNode= map=".
+# LivingNearMin, LivingNearMax (0-200 bots each; a Max below Min counts as Min) and LivingMovesPerSecond are read again about every 10 s; the others here once, at the start.
 # Log: a "run switch" line for each on every change.
 # AiPlayerbot.LivingNearMin = 10
 # AiPlayerbot.LivingNearMax = 15
@@ -293,12 +292,10 @@ AiPlayerbot.HolyPaladinMeleeWeave = 1
 # AiPlayerbot.LivingNearNeutralSplit = 0
 # AiPlayerbot.LivingNearRadiusYd = 200
 # Near donors: never a bot farther than this from the player (it would walk too long, always active while it
-# travels); N2 relocates those.
+# travels).
 # AiPlayerbot.LivingNearPullMaxYd = 1500
-# AiPlayerbot.LivingRelocate = 0
+# A woken bot lands at least this many yards from every player; nearer only where no player can see it (LivingNearSightYd).
 # AiPlayerbot.LivingHiddenYd = 300
-# AiPlayerbot.LivingRelocateFromYd = 1000
-# AiPlayerbot.LivingRelocateAfterPasses = 3
 # Flashlight (default 0 = off; needs LivingWorld 1): free pool bots with no player within 600 yd leave the world and wait
 # on paper, without turns. Up to LivingFarWakesPerTick a tick are woken when a player has fewer than LivingNearMin bots
 # nearby, or when something claims them. A woken bot lands at least LivingHiddenYd from every player and walks in. While this is 1 the director steers no bots
