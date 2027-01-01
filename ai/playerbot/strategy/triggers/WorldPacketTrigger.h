@@ -4,9 +4,12 @@
 
 namespace ai
 {
-    class WorldPacketTrigger : public Trigger {
+    // final: a subclass with a Check() of its own would have to answer FiresOnlyOnEvent itself.
+    class WorldPacketTrigger final : public Trigger {
     public:
         WorldPacketTrigger(PlayerbotAI* ai, std::string command) : Trigger(ai, command) {}
+
+        bool FiresOnlyOnEvent() const override { return true; }
 
         virtual void ExternalEvent(WorldPacket &packet, Player* owner = NULL) override
         {

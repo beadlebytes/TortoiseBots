@@ -59,7 +59,7 @@ def priorities():
 
 def merge_clears_skip_mark():
     """True when Queue::Push lets a fresh (non-skip) push clear the mark."""
-    body = function_body(QUEUE_CPP.read_text(), "void Queue::Push(")
+    body = function_body(QUEUE_CPP.read_text(), "bool Queue::Push(")
     return bool(re.search(r"if\s*\(\s*!\s*action->isSkipPrerequisites\(\)\s*\)\s*basket->clearSkipPrerequisites\(\);",
                           body))
 
@@ -164,7 +164,7 @@ class QueuePrerequisiteMergeTest(unittest.TestCase):
 
     def test_merge_clears_the_mark_only_on_a_fresh_push(self):
         self.assertTrue(merge_clears_skip_mark(), "Queue::Push must clear the skip mark on a fresh push")
-        body = function_body(QUEUE_CPP.read_text(), "void Queue::Push(")
+        body = function_body(QUEUE_CPP.read_text(), "bool Queue::Push(")
         # The merge never sets the mark: a PushAgain merging into a fresh
         # basket must not make the fresh request skip its walk.
         self.assertNotRegex(body, r"skipPrerequisites\s*=\s*true")

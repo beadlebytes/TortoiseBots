@@ -11,6 +11,7 @@
 #include "AiObjectContext.h"
 #include "Strategy.h"
 #include "playerbot/BotState.h"
+#include "playerbot/policy/engine/ActionPickPolicy.h"
 
 namespace ai
 {
@@ -143,7 +144,7 @@ namespace ai
         bool HasActionNode(std::string const& name) const
         {
             auto it = actionNodePrototypes.find(name);
-            return it != actionNodePrototypes.end() && it->second != nullptr;
+            return it != actionNodePrototypes.end() && it->second.node != nullptr;
         }
 
     public:
@@ -186,6 +187,8 @@ namespace ai
         void PushDefaultActions();
         void PushAgain(ActionNode* actionNode, float relevance, const Event& event);
         ActionNode* CreateActionNode(const std::string& name);
+        // What InitializeAction marks an action with (Action::SetReaction).
+        virtual bool MarksReaction() const { return false; }
         virtual Action* InitializeAction(ActionNode* actionNode);
         virtual bool ListenAndExecute(Action* action, Event& event);
         // Issue #84: bounded failure backoff + transition invalidation.
@@ -202,6 +205,25 @@ namespace ai
         void DrainQueue();
 
     private:
+        struct ActionPrototype
+        {
+            std::unique_ptr<ActionNode> node; // null: no strategy defines a node for this name
+            // The context's action for it (under the node's own name, if there is a node), once it was found
+            // (AiPlayerbot.ActionPickCache). Never stale: the context keeps an action until the bot's AI goes, which
+            // deletes its engines first, and a name that has an action never gets another. "Not found" is not
+            // remembered, that can change.
+            Action* action = nullptr;
+        };
+        ActionPrototype& FindPrototype(std::string const& name);
+        // Whatever was worked out from `strategies`: call on every change of it.
+        void ForgetStrategyCaches();
+        // Queues one action that a trigger, default, prerequisite... list names. True when it was pushed or merged.
+        bool PushOne(NextAction const& next, float forceRelevance, bool skipPrerequisites, Event const& event,
+            char const* pushType, bool cache);
+        // A fired trigger's actions, straight from its own list (AiPlayerbot.ActionPickSkipTriggers).
+        void PushHandlers(TriggerNode* node, Event const& event);
+        struct PickStep; // AiPlayerbot.ActionPickCompare, Engine.cpp
+
         void LogAction(const char* format, ...);
         // Whether LogAction should build its line at all. Worked out once per bot turn.
         bool ActionLogWanted();
@@ -218,10 +240,16 @@ namespace ai
         std::list<Multiplier*> multipliers;
         AiObjectContext* aiObjectContext;
         std::map<std::string, Strategy*> strategies;
-        // One ActionNode prototype per action name (null = no strategy node), copied by CreateActionNode.
-        // Per engine, world thread only; cleared whenever `strategies` changes.
+        // One ActionNode prototype per action name (null node = no strategy node), copied by CreateActionNode.
+        // Per engine, only the thread that runs the bot; cleared whenever `strategies` changes.
         static constexpr size_t kMaxActionNodePrototypes = 1024;
-        std::unordered_map<std::string, std::unique_ptr<ActionNode>> actionNodePrototypes;
+        std::unordered_map<std::string, ActionPrototype> actionNodePrototypes;
+        // The default actions of all strategies in their order (AiPlayerbot.ActionPickCache). Every strategy names
+        // a fixed list, so this only changes with `strategies`.
+        std::vector<NextAction> defaultActions;
+        bool defaultActionsKnown = false;
+        actionpick::Counts pickCounts;
+        bool pickComparing = false; // a PickStep is open
         float lastRelevance;
         std::string lastAction;
         bool actionLogOn = false;

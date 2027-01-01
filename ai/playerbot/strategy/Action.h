@@ -196,6 +196,8 @@ namespace ai
         Action* getAction() { return action; }
         void setAction(Action* action) { this->action = action; }
         std::string getName() { return name; }
+        // No copy; valid as long as the node.
+        std::string const& NameRef() const { return name; }
 
     public:
         NextAction** getContinuers() { return NextAction::merge(NextAction::clone(continuers), action->getContinuers()); }
@@ -223,6 +225,9 @@ namespace ai
 	public:
 		float getRelevance() {return relevance;}
 		ActionNode* getAction() {return action;}
+        void setAction(ActionNode* node) { action = node; }
+        Event const& EventRef() const { return event; }
+        time_t Created() const { return created; }
         Event getEvent() { return event; }
         bool isSkipPrerequisites() { return skipPrerequisites; }
         void clearSkipPrerequisites() { skipPrerequisites = false; }

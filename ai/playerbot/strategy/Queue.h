@@ -23,7 +23,15 @@ public:
 public:
     ~Queue(void) {}
 public:
-	void Push(ActionBasket *action);
+    // False when the action was queued already; the basket is then merged into that one and deleted.
+	bool Push(ActionBasket *action);
+    // The same for an action that is already queued, without a node or a basket of its own. False: it is not queued.
+    bool AskAgain(std::string const& name, float relevance, bool skipPrerequisites, Event const& event);
+    // AiPlayerbot.ActionPickCompare: a copy of the queue, to fill the old way. It owns its nodes: Clear() it.
+    void CopyTo(Queue& other) const;
+    void Clear();
+    // Same actions in the same order, with the same relevance, event, skip mark and age; else what differs first.
+    bool SameAs(Queue const& other, std::string& what) const;
 	ActionNode* Pop(ActionBasket* action = nullptr);
     ActionBasket* Peek();
 	int Size();

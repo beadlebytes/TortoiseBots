@@ -36,6 +36,9 @@ namespace ai
         }
         virtual bool IsActive() { return false; }
         virtual bool IsAlreadyTriggered() { return triggered; }
+        // True only when Check() does nothing and returns no event until an event has set the trigger
+        // (AiPlayerbot.ActionPickSkipTriggers leaves such a trigger out of the pass).
+        virtual bool FiresOnlyOnEvent() const { return false; }
         virtual NextAction** getHandlers() { return NULL; }
         void Update() {}  //Nonfunctional see AiObjectContext::Update() to enable.
         virtual void Reset() { triggered = false; }
@@ -111,19 +114,28 @@ namespace ai
     public:
         Trigger* getTrigger() { return trigger; }
         Trigger* GetTrigger() { return getTrigger(); }
-        void setTrigger(Trigger* trigger) { this->trigger = trigger; }
+        void setTrigger(Trigger* trigger)
+        {
+            this->trigger = trigger;
+            firesOnlyOnEvent = trigger && trigger->FiresOnlyOnEvent();
+        }
+        bool FiresOnlyOnEvent() const { return firesOnlyOnEvent; }
         std::string getName() { return name; }
         std::string GetName() { return getName(); }
 
     public:
         NextAction** getHandlers();
         NextAction** GetHandlers() { return getHandlers(); }
+        // The node's own list, not a copy: null or ends with a null, and stays the node's. getHandlers() adds the
+        // trigger's list (Trigger::getHandlers) behind it.
+        NextAction* const* OwnHandlers() const { return handlers; }
         float getFirstRelevance();
         float GetFirstRelevance() { return getFirstRelevance(); }
     private:
         std::string name;
         Trigger* trigger;
         NextAction** handlers;
+        bool firesOnlyOnEvent = false; // the trigger's answer, asked once
     };
 }
 

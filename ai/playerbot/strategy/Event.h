@@ -1,5 +1,7 @@
 #pragma once
 
+#include <cstring>
+
 #include "ObjectGuid.h"
 #include "WorldPacket.h"
 
@@ -49,6 +51,12 @@ namespace ai
         WorldPacket& GetPacket() { return getPacket(); }
         Player* GetOwner() { return getOwner(); }
         bool operator! () const { return source.empty(); }
+        bool SameAs(Event const& other) const
+        {
+            return source == other.source && param == other.param && ownerGuid == other.ownerGuid &&
+                packet.GetOpcode() == other.packet.GetOpcode() && packet.size() == other.packet.size() &&
+                (!packet.size() || !std::memcmp(packet.contents(), other.packet.contents(), packet.size()));
+        }
 
     protected:
         std::string source;

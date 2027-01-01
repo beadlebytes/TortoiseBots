@@ -119,6 +119,17 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.CheapLookups = 0
 
+# Less work to fill a bot's list of possible actions each turn, with the same list as the result (0 = off, 1 = on).
+# ActionPickCache: found actions are remembered, an action that is listed already is not built again, and the default
+# actions of all strategies are kept as one list. ActionPickSkipTriggers: chat and packet triggers are only checked after
+# their event came in. ActionPickCompare, test only and costs time: the old way fills a second list, the two are compared.
+# With BotPerfHost 1, "BOTPERF actionPick" counts it all every 30 s, also at 0; with Compare 1 its cmpDiffer=,
+# cmpSkippedFired= and cmpMarks= should stay 0, and "BOTPERF actionPick differ" names the first ones.
+# Read at startup and on .reload config. aiplayerbot.conf wins when it sets a key too.
+# AiPlayerbot.ActionPickCache = 0
+# AiPlayerbot.ActionPickSkipTriggers = 0
+# AiPlayerbot.ActionPickCompare = 0
+
 # No players among the rpg targets of a bot whose travel target has no entry (0 = off, 1 = on). A travel target without an
 # entry has entry 0, and so has every player, so with 0 every player nearby becomes an rpg target then. This changes what
 # bots pick. "BOTPERF cheapLookups" counts it at both values: entryZero= searches, playersLetIn= players.

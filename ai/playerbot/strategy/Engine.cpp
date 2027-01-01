@@ -14,6 +14,7 @@
 #include "playerbot/BotActionLog.h"
 #include "playerbot/ForceRebuffPolicy.h"
 #include "playerbot/RunTuningConfig.h"
+#include "host/ModuleLog.h"
 #include "playerbot/strategy/SerialOnlyActions.h"
 #include "runtime/T4ParallelAudit.h"
 #include "../../../runtime/AsyncMovePlanPolicy.h"
@@ -459,6 +460,7 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
     aiObjectContext->GetValue<bool>("manual bool", "force rebuff buff pending")->Set(false);
     ProcessTriggers(minimal);
     PushDefaultActions();
+    actionpick::NoteQueue(static_cast<uint64_t>(queue.Size()));
 
     // `.bot why`: the tick's candidate set, taken before the loop so the work
     // the loop pushes itself (continuers, prerequisite requeues) is not
@@ -810,12 +812,12 @@ bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
     return actionExecuted;
 }
 
-ActionNode* Engine::CreateActionNode(const std::string& name)
+Engine::ActionPrototype& Engine::FindPrototype(std::string const& name)
 {
     // The strategy factories build a fresh node on every GetAction() call (and the walk over every strategy
     // and factory costs a map lookup each), so the engine keeps one prototype per name and hands out copies.
-    // A null prototype remembers "no strategy defines a node for this name". The creators are pure functions
-    // of the name, so the answer only changes when the attached strategy set does (see the clear() calls).
+    // A null node remembers "no strategy defines a node for this name". The creators are pure functions
+    // of the name, so the answer only changes when the attached strategy set does (see ForgetStrategyCaches).
     auto found = actionNodePrototypes.find(name);
     if (found == actionNodePrototypes.end())
     {
@@ -823,12 +825,12 @@ ActionNode* Engine::CreateActionNode(const std::string& name)
         if (actionNodePrototypes.size() >= kMaxActionNodePrototypes)
             actionNodePrototypes.clear();
 
-        std::unique_ptr<ActionNode> prototype;
+        ActionPrototype prototype;
         for (std::map<std::string, Strategy*>::iterator i = strategies.begin(); i != strategies.end(); i++)
         {
             Strategy* strategy = i->second;
-            prototype.reset(strategy->GetAction(name));
-            if (prototype)
+            prototype.node.reset(strategy->GetAction(name));
+            if (prototype.node)
             {
                 break;
             }
@@ -836,74 +838,249 @@ ActionNode* Engine::CreateActionNode(const std::string& name)
 
         found = actionNodePrototypes.emplace(name, std::move(prototype)).first;
     }
+    return found->second;
+}
 
+ActionNode* Engine::CreateActionNode(const std::string& name)
+{
     // Every caller either queues the node (Engine::Reset deletes it when the
     // queue drains) or deletes it outright, so the engine must own what it gets
     // back: always a copy, never the prototype. (Handing out a node that a
     // strategy factory kept and then deleting it once double-freed it - issue:
     // .bot action commands killed the world server with heap corruption.)
-    if (found->second)
-        return new ActionNode(*found->second);
+    ActionPrototype const& prototype = FindPrototype(name);
+    if (prototype.node)
+        return new ActionNode(*prototype.node);
 
     return new ActionNode(name);
 }
 
+void Engine::ForgetStrategyCaches()
+{
+    actionNodePrototypes.clear();
+    defaultActions.clear();
+    defaultActionsKnown = false;
+}
+
+// AiPlayerbot.ActionPickCompare (test only): one step that fills the queue. It copies the queue first; the caller does
+// the step its way and then again the old way (Old) into the copy; at the end the two queues must be the same.
+// Every step starts from the real queue, so steps that all agree make a turn that agrees. Steps do not nest: one
+// inside another belongs to it.
+struct Engine::PickStep
+{
+    PickStep(Engine& e, char const* stepName, bool isPass = false) : engine(e), name(stepName), pass(isPass)
+    {
+        if (e.pickComparing || !actionpick::Compare().load(std::memory_order_relaxed))
+            return;
+        static uint16_t profSlot = 0;
+        turnprof::SectionScope profSection(profSlot, "engine pick compare");
+        old = std::make_unique<Queue>();
+        e.queue.CopyTo(*old);
+        e.pickComparing = true;
+    }
+
+    ~PickStep()
+    {
+        if (!old)
+            return;
+        static uint16_t profSlot = 0;
+        turnprof::SectionScope profSection(profSlot, "engine pick compare");
+        engine.pickComparing = false;
+        actionpick::Stats& stats = actionpick::TheStats();
+        stats.steps.fetch_add(1, std::memory_order_relaxed);
+        if (pass)
+        {
+            int const at = static_cast<int>(engine.state);
+            if (at >= 0 && at < actionpick::STATES)
+                stats.compared[at].fetch_add(1, std::memory_order_relaxed);
+            Player* const bot = engine.ai->GetBot();
+            Map* const map = bot ? bot->FindMap() : nullptr;
+            if (map && map->IsDungeon())
+                stats.comparedDungeon.fetch_add(1, std::memory_order_relaxed);
+        }
+        std::string what;
+        if (!engine.queue.SameAs(*old, what))
+        {
+            stats.differ.fetch_add(1, std::memory_order_relaxed);
+            Line(what);
+        }
+        old->Clear();
+    }
+
+    PickStep(PickStep const&) = delete;
+    PickStep& operator=(PickStep const&) = delete;
+
+    bool Open() const { return old != nullptr; }
+
+    // The old way of Engine::MultiplyAndPush, into the copy. Owns `actions`, like it. Its rules are written out here
+    // on purpose, not shared with the new way: a shared mistake would not show.
+    void Old(NextAction** actions, float forceRelevance, bool skipPrerequisites, Event const& event, char const* pushType)
+    {
+        static uint16_t profSlot = 0;
+        turnprof::SectionScope profSection(profSlot, "engine pick compare");
+        for (int j = 0; actions && actions[j]; j++)
+        {
+            ActionNode* const node = engine.CreateActionNode(actions[j]->getName());
+            // InitializeAction below sets the mark, so look first whether the new way left it right.
+            Action* const action = engine.aiObjectContext->GetAction(node->getName());
+            if (action && action->IsReaction() != engine.MarksReaction())
+            {
+                actionpick::TheStats().marks.fetch_add(1, std::memory_order_relaxed);
+                Line("reaction mark of " + node->getName());
+            }
+            engine.InitializeAction(node);
+
+            bool shouldPush = false;
+            float k = actions[j]->getRelevance();
+            if (forceRelevance > 0.0f)
+            {
+                k = forceRelevance;
+            }
+            else if (strcmp(pushType, "default") == 0)
+            {
+                k -= 200.0f;
+                shouldPush = true;
+            }
+            else if (strcmp(pushType, "prereq") == 0 || strcmp(pushType, "alt") == 0 || strcmp(pushType, "again") == 0)
+            {
+                k = forceRelevance;
+                shouldPush = true;
+            }
+            if (!shouldPush)
+                shouldPush = k > 0.0f;
+
+            if (shouldPush)
+                old->Push(new ActionBasket(node, k, skipPrerequisites, event));
+            else
+                delete node;
+        }
+        NextAction::destroy(actions);
+    }
+
+    void Old(std::vector<NextAction> const& actions, Event const& event, char const* pushType)
+    {
+        NextAction** const list = new NextAction*[actions.size() + 1];
+        size_t index = 0;
+        for (NextAction const& action : actions)
+            list[index++] = new NextAction(action);
+        list[index] = nullptr;
+        Old(list, 0.0f, false, event, pushType);
+    }
+
+    // A trigger the pass left out: it must have nothing to say.
+    void Skipped(Trigger* trigger)
+    {
+        if (!old || !trigger->Check())
+            return;
+        actionpick::TheStats().skippedFired.fetch_add(1, std::memory_order_relaxed);
+        Line("skipped trigger fires: " + trigger->getName());
+    }
+
+private:
+    void Line(std::string const& what) const
+    {
+        if (!actionpick::LineDue())
+            return;
+        Player* const bot = engine.ai->GetBot();
+        TB_LOG_BASIC("TortoiseBots: BOTPERF actionPick differ: bot=%s engine=%s step=%s %s", bot ? bot->GetName() : "-",
+            BotStateName(engine.state), name, what.c_str());
+    }
+
+    Engine& engine;
+    char const* const name;
+    bool const pass; // a pass over the triggers: counted as one decision
+    std::unique_ptr<Queue> old;
+};
+
+bool Engine::PushOne(NextAction const& next, float forceRelevance, bool skipPrerequisites, Event const& event,
+    char const* pushType, bool cache)
+{
+    actionpick::PushAt const at = actionpick::RelevanceFor(next.getRelevance(), forceRelevance, pushType);
+
+    if (!cache)
+    {
+        ActionNode* const actionNode = CreateActionNode(next.getName());
+        InitializeAction(actionNode);
+        if (!at.push)
+        {
+            delete actionNode;
+            return false;
+        }
+        LogAction("PUSH:%s - %f (%s) src=%s", actionNode->getName().c_str(), at.relevance, pushType, event.getSource().c_str());
+        if (queue.Push(new ActionBasket(actionNode, at.relevance, skipPrerequisites, event)))
+            ++pickCounts.pushes;
+        else
+            ++pickCounts.duplicates;
+        return true;
+    }
+
+    // The node's own name counts, in the queue and for its action: "taunt spell" makes a node named "taunt".
+    ActionPrototype* prototype = &FindPrototype(next.getName());
+    if (!prototype->action)
+    {
+        std::string const wanted = prototype->node ? prototype->node->NameRef() : next.getName();
+        Action* const found = aiObjectContext->GetAction(wanted);
+        prototype = &FindPrototype(next.getName()); // again: GetAction can run an action's constructor
+        prototype->action = found;
+    }
+    Action* const action = prototype->action;
+    if (action)
+        action->SetReaction(MarksReaction());
+    if (!at.push)
+        return false;
+    std::string const& name = prototype->node ? prototype->node->NameRef() : next.getName();
+    if (ActionLogWanted())
+        LogAction("PUSH:%s - %f (%s) src=%s", name.c_str(), at.relevance, pushType, event.getSource().c_str());
+    if (queue.AskAgain(name, at.relevance, skipPrerequisites, event))
+    {
+        ++pickCounts.duplicates;
+        return true;
+    }
+    ActionNode* const actionNode = prototype->node ? new ActionNode(*prototype->node) : new ActionNode(name);
+    actionNode->setAction(action);
+    queue.Push(new ActionBasket(actionNode, at.relevance, skipPrerequisites, event));
+    ++pickCounts.pushes;
+    return true;
+}
+
 bool Engine::MultiplyAndPush(NextAction** actions, float forceRelevance, bool skipPrerequisites, const Event& event, const char* pushType)
 {
-    static uint16_t profSlot = 0;
-    turnprof::SectionScope profSection(profSlot, "engine push actions");
-    bool pushed = false;
-    if (actions)
+    bool const cache = actionpick::Cache().load(std::memory_order_relaxed) != 0;
+    if (cache && (!actions || !actions[0]))
     {
-        for (int j=0; actions[j]; j++)
-        {
-            NextAction* nextAction = actions[j];
-            if (nextAction)
-            {
-                ActionNode* actionNode = CreateActionNode(nextAction->getName());
-                InitializeAction(actionNode);
-
-                bool shouldPush = false;
-                float k = nextAction->getRelevance();
-                if (forceRelevance > 0.0f)
-                {
-                    k = forceRelevance;
-                }
-                else if (strcmp(pushType, "default") == 0)
-                {
-                    k -= 200.0f;
-                    shouldPush = true;
-                }
-                else if (strcmp(pushType, "prereq") == 0 || strcmp(pushType, "alt") == 0 || strcmp(pushType, "again") == 0)
-                {
-                    k = forceRelevance;
-                    shouldPush = true;
-                }
-
-                if (!shouldPush)
-                {
-                    shouldPush = k > 0.0f;
-                }
-
-                if (shouldPush)
-                {
-                    LogAction("PUSH:%s - %f (%s) src=%s", actionNode->getName().c_str(), k, pushType, event.getSource().c_str());
-                    queue.Push(new ActionBasket(actionNode, k, skipPrerequisites, event));
-                    pushed = true;
-                }
-                else
-                {
-                    delete actionNode;
-                }
-
-                delete nextAction;
-            }
-            else
-                break;
-        }
-        delete[] actions;
+        NextAction::destroy(actions);
+        return false;
     }
+
+    PickStep step(*this, pushType);
+    NextAction** const oldWay = step.Open() ? NextAction::clone(actions) : nullptr;
+    bool pushed = false;
+    {
+        static uint16_t profSlot = 0;
+        turnprof::SectionScope profSection(profSlot, "engine push actions");
+        for (int j = 0; actions && actions[j]; j++)
+            if (PushOne(*actions[j], forceRelevance, skipPrerequisites, event, pushType, cache))
+                pushed = true;
+        NextAction::destroy(actions);
+    }
+    if (step.Open())
+        step.Old(oldWay, forceRelevance, skipPrerequisites, event, pushType);
     return pushed;
+}
+
+void Engine::PushHandlers(TriggerNode* node, Event const& event)
+{
+    NextAction* const* const own = node->OwnHandlers();
+    if (own && own[0])
+    {
+        bool const cache = actionpick::Cache().load(std::memory_order_relaxed) != 0;
+        static uint16_t profSlot = 0;
+        turnprof::SectionScope profSection(profSlot, "engine push actions");
+        for (int j = 0; own[j]; j++)
+            PushOne(*own[j], 0.0f, false, event, "trigger", cache);
+    }
+    if (NextAction** const more = node->getTrigger()->getHandlers())
+        MultiplyAndPush(more, 0.0f, false, event, "trigger");
 }
 
 bool Engine::MultiplyAndPush(const std::vector<NextAction>& actions, float forceRelevance,
@@ -1033,7 +1210,7 @@ void Engine::addStrategy(const std::string& name)
 
         LogAction("S:+%s", strategy->getName().c_str());
         strategies[strategy->getName()] = strategy;
-        actionNodePrototypes.clear();
+        ForgetStrategyCaches();
         strategy->OnStrategyAdded(state);
     }
 
@@ -1074,7 +1251,7 @@ bool Engine::removeStrategy(const std::string& name, bool init)
     LogAction("S:-%s", name.c_str());
     i->second->OnStrategyRemoved(state);
     strategies.erase(i);
-    actionNodePrototypes.clear();
+    ForgetStrategyCaches();
 
     if (init)
     {
@@ -1087,7 +1264,7 @@ bool Engine::removeStrategy(const std::string& name, bool init)
 void Engine::removeAllStrategies()
 {
     strategies.clear();
-    actionNodePrototypes.clear();
+    ForgetStrategyCaches();
     Init();
 }
 
@@ -1118,6 +1295,8 @@ void Engine::ProcessTriggers(bool minimal)
     static uint16_t profSlot = 0;
     turnprof::SectionScope profSection(profSlot, "engine triggers");
 
+    PickStep step(*this, "triggers", true);
+    bool const skipTriggers = actionpick::SkipTriggers().load(std::memory_order_relaxed) != 0;
     // Asked at most once per pass, by the first buff trigger that has a check interval
     // (see Trigger::needCheck).
     int rebuffBypass = -1;
@@ -1139,6 +1318,14 @@ void Engine::ProcessTriggers(bool minimal)
         if (!trigger)
             continue;
         ++profWalked;
+
+        // No event has set it, so its Check() would return nothing and do nothing.
+        if (skipTriggers && node->FiresOnlyOnEvent() && !trigger->IsAlreadyTriggered())
+        {
+            ++pickCounts.skipped;
+            step.Skipped(trigger);
+            continue;
+        }
 
         if (trigger->IsAlreadyTriggered() || trigger->needCheck(rebuffBypass))
         {
@@ -1184,10 +1371,17 @@ void Engine::ProcessTriggers(bool minimal)
                 if (beginMs && ai::ForceRebuffPending(beginMs, WorldTimer::getMSTime()))
                     aiObjectContext->GetValue<bool>("manual bool", "force rebuff buff proposed")->Set(true);
             }
-            MultiplyAndPush(node->getHandlers(), 0.0f, false, event, "trigger");
+            if (skipTriggers)
+                PushHandlers(node, event);
+            else
+                MultiplyAndPush(node->getHandlers(), 0.0f, false, event, "trigger");
+            if (step.Open())
+                step.Old(node->getHandlers(), 0.0f, false, event, "trigger");
             LogAction("T:%s src=%s", trigger->getName().c_str(), event.getSource().c_str());
         }
     }
+
+    actionpick::Flush(pickCounts);
 
     // Turn profile: the second walk over all triggers on its own line. "engine triggers" stayed
     // at 29 us a pass with about 37 checks, so most of it is walking triggers that are not
@@ -1212,11 +1406,48 @@ void Engine::PushDefaultActions()
 {
     static uint16_t profSlot = 0;
     turnprof::SectionScope profSection(profSlot, "engine default actions");
-    for (std::map<std::string, Strategy*>::iterator i = strategies.begin(); i != strategies.end(); i++)
+    if (!actionpick::Cache().load(std::memory_order_relaxed))
     {
-        Strategy* strategy = i->second;
-        MultiplyAndPush(strategy->getDefaultActions(state), 0.0f, false, Event(), "default");
-        MultiplyAndPush(strategy->getDefaultActions(), 0.0f, false, Event(), "default");
+        for (std::map<std::string, Strategy*>::iterator i = strategies.begin(); i != strategies.end(); i++)
+        {
+            Strategy* strategy = i->second;
+            MultiplyAndPush(strategy->getDefaultActions(state), 0.0f, false, Event(), "default");
+            MultiplyAndPush(strategy->getDefaultActions(), 0.0f, false, Event(), "default");
+        }
+        return;
+    }
+
+    if (!defaultActionsKnown)
+    {
+        defaultActions.clear();
+        for (auto const& entry : strategies)
+        {
+            NextAction** const forState = entry.second->getDefaultActions(state);
+            for (int j = 0; forState && forState[j]; j++)
+                defaultActions.push_back(*forState[j]);
+            NextAction::destroy(forState);
+            for (NextAction const& action : entry.second->getDefaultActions())
+                defaultActions.push_back(action);
+        }
+        defaultActionsKnown = true;
+    }
+
+    PickStep step(*this, "defaults");
+    Event const none;
+    if (!defaultActions.empty())
+    {
+        static uint16_t profPushSlot = 0;
+        turnprof::SectionScope profPush(profPushSlot, "engine push actions");
+        for (NextAction const& action : defaultActions)
+            PushOne(action, 0.0f, false, none, "default", true);
+    }
+    if (step.Open())
+    {
+        for (auto const& entry : strategies)
+        {
+            step.Old(entry.second->getDefaultActions(state), 0.0f, false, none, "default");
+            step.Old(entry.second->getDefaultActions(), none, "default");
+        }
     }
 }
 

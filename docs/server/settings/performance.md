@@ -42,6 +42,9 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.JumpSearchSpots`](#aiplayerbotjumpsearchspots) | `0` | How many spots a bot tries per turn when it looks for a place to jump from. |
 | [`AiPlayerbot.EliteAvoidRetrySec`](#aiplayerboteliteavoidretrysec) | `0` | Seconds a bot waits after it found no way away from an elite; its search stops at the turn limit. |
 | [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick builds its rpg trigger list once per pick, not once per candidate. |
+| [`AiPlayerbot.ActionPickCache`](#aiplayerbotactionpickcache) | `0` | A bot's list of possible actions is filled with less work; the list is the same. |
+| [`AiPlayerbot.ActionPickSkipTriggers`](#aiplayerbotactionpickcache) | `0` | Chat and packet triggers are only checked after their event came in. |
+| [`AiPlayerbot.ActionPickCompare`](#aiplayerbotactionpickcache) | `0` | Test only: compares both with the old way. |
 | [`AiPlayerbot.CheapLookups`](#aiplayerbotcheaplookups) | `0` | Three lookups that grow with the crowd give the same answers with less work. |
 | [`AiPlayerbot.RpgTargetsSkipPlayers`](#aiplayerbotrpgtargetsskipplayers) | `0` | A travel target without an entry no longer makes every nearby player an rpg target. |
 | [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
@@ -474,6 +477,30 @@ To score a nearby npc, object or player as an rpg target (up to 50 per pick), th
 With `1` the trigger list (trigger, first relevance, whether it leads to an rpg action, and its last rpg sub-action, whose reason name is asked per candidate because one depends on the target) is built once per pick, on the first candidate that needs it, in the same strategy and trigger order. Per candidate only the triggers are asked whether they fire, in the same order and with the same skips, so the relevance and reason come out the same. `BOTPROF` shows the two parts as `rpg relevance build` and `rpg relevance eval`. Inside the eval, each trigger's own time per candidate (whether it fires, and its reason name) has a line of its own, `rpg eval <trigger>`, so the eval's self time is what is left: the rpg target swap around each candidate. In the think A/B of 2026-12-17 the eval was 5.1 s of self time over 25,627 candidates, which the profile could not yet split between the triggers and the swap.
 
 With `2` the pick works as with `1`, and one candidate in 20 is also scored the old way twice, only to compare. Some rpg triggers roll a random number, so even two old-way runs can disagree. Whenever the cached result and the first old run differ in relevance or reason, an `RPGCACHE differ` line names the bot, the target's entry and all three results. Every 50 samples an `RPGCACHE summary` line gives `checks`, `sampled`, `differ` (cached vs old) and `oldSelfDiffer` (old vs old). `differ` close to `oldSelfDiffer` means the cache changes nothing beyond that chance.
+
+</details>
+
+### `AiPlayerbot.ActionPickCache`
+Fills a bot's list of possible actions (the queue) each turn with less work and the same result, together with `AiPlayerbot.ActionPickSkipTriggers`. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+- **`ActionPickCache`:** the engine remembers the action behind each name. An action that is already in the queue is found before anything is built for it. The default actions of all strategies are one list, made again when the strategies change.
+- **`ActionPickSkipTriggers`:** a chat command or packet trigger can only fire after its event came in, so until then it is not checked. The actions of a trigger that fired are read from its own list instead of a copy.
+- **`ActionPickCompare`:** for tests only, it costs time. Each step that fills the queue is also done the old way on a copy, and the two are compared: order, name, action, relevance, event, "skip prerequisites" mark and age.
+
+With `BotPerfHost = 1`, a `BOTPERF actionPick` line comes about every 30 s, also with all three at `0`:
+
+- `cache`, `skipTriggers`, `compare`: The three settings.
+- `passes`: Passes over the triggers of one engine (combat, non-combat, dead or reaction).
+- `pushes`, `duplicates`: Actions newly queued, and actions asked for while they were queued already.
+- `skipped`: Chat and packet triggers left out. `0` with `ActionPickSkipTriggers = 0`.
+- `queueTurns`, `queueAvg`, `queueMax`: Turns counted, and the length of the queue before the bot picks from it.
+- `cmpCombat`, `cmpNonCombat`, `cmpDead`, `cmpReaction`: Passes compared, by engine. `cmpDungeon`: how many of them in a dungeon or raid. All `cmp` fields are `0` with `ActionPickCompare = 0`.
+- `cmpSteps`: Everything compared: the passes, the default actions, and the actions queued while the bot picks.
+- `cmpDiffer`, `cmpSkippedFired`, `cmpMarks`: Steps with a different queue, skipped triggers that would have fired, and actions with the wrong reaction mark. All three should be `0`. The first 5 per window also get a `BOTPERF actionPick differ` line.
 
 </details>
 

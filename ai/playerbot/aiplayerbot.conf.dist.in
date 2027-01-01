@@ -4826,6 +4826,12 @@ AiPlayerbot.TargetWorldTickMs = 100
 # AiPlayerbot.CheapLookups = 0
 # AiPlayerbot.RpgTargetsSkipPlayers = 0
 
+# Less work to fill a bot's list of possible actions each turn, with the same result; Compare is for tests only.
+# See conf/tortoise_bots.conf.dist for these three (read at startup and on .reload config). 0 - off (Default)
+# AiPlayerbot.ActionPickCache = 0
+# AiPlayerbot.ActionPickSkipTriggers = 0
+# AiPlayerbot.ActionPickCompare = 0
+
 # AiPlayerbot.ParallelInstanceThreads = 4
 
 # Crash dumps (T4.2's stop rule: a crash must be readable). 1: at startup the server gets a crash handler that writes

@@ -41,6 +41,7 @@
 #include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
 #include "../ai/playerbot/policy/rpg/CheapLookupsPolicy.h"
+#include "../ai/playerbot/policy/engine/ActionPickPolicy.h"
 #include "../ai/playerbot/policy/rpg/HoldObjectPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteReachPolicy.h"
 #include "../ai/playerbot/policy/travel/RouteCheckKeys.h"
@@ -379,6 +380,17 @@ static void ReloadTurnCapKeys()
     if (skipPlayers != ai::cheaplookups::SkipPlayers().exchange(skipPlayers))
         TB_LOG_BASIC("TortoiseBots: a travel target without an entry lets no players into the rpg targets "
             "(AiPlayerbot.RpgTargetsSkipPlayers): %u", skipPlayers);
+    uint32 const pickCache = ReadLiveConfUint("ActionPickCache", "AiPlayerbot.ActionPickCache") ? 1 : 0;
+    if (pickCache != ai::actionpick::Cache().exchange(pickCache))
+        TB_LOG_BASIC("TortoiseBots: cheaper queueing of a bot's actions (AiPlayerbot.ActionPickCache): %u", pickCache);
+    uint32 const pickSkip = ReadLiveConfUint("ActionPickSkipTriggers", "AiPlayerbot.ActionPickSkipTriggers") ? 1 : 0;
+    if (pickSkip != ai::actionpick::SkipTriggers().exchange(pickSkip))
+        TB_LOG_BASIC("TortoiseBots: chat and packet triggers wait for their event "
+            "(AiPlayerbot.ActionPickSkipTriggers): %u", pickSkip);
+    uint32 const pickCompare = ReadLiveConfUint("ActionPickCompare", "AiPlayerbot.ActionPickCompare") ? 1 : 0;
+    if (pickCompare != ai::actionpick::Compare().exchange(pickCompare))
+        TB_LOG_BASIC("TortoiseBots: compare the queue with the old way, test only (AiPlayerbot.ActionPickCompare): %u%s",
+            pickCompare, pickCompare && !HostPerf::On() ? " (its BOTPERF actionPick line needs AiPlayerbot.BotPerfHost 1)" : "");
     ai::ReloadTravelRouteCheckKeys();
     ReloadPvpStartsKeys();
     ReloadWorldPvpOddsKeys();

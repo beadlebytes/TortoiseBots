@@ -55,6 +55,7 @@ namespace ai
         bool HasReactionAuraWork(Player* bot) const;
 
         Action* InitializeAction(ActionNode* actionNode) override;
+        bool MarksReaction() const override { return true; }
         bool ListenAndExecute(Action* action, Event& event) override;
 
     protected:
