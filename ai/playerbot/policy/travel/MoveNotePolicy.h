@@ -18,7 +18,7 @@ namespace ai
         SwimTooLong,    // SwimHandoff: too long to check for magma
         PlanDeadline,   // the route search ran out of the turn's time
         PlanPending,    // the route is still being made on the think pool
-        FarTeleportRefused, // the core refused the teleport that stands in for a walk nobody sees
+        FarTeleportRefused, // the teleport that stands in for a walk nobody sees: refused, or put off
         PlaceUnstick,   // no way, so the bot was put beside its master (TryPlaceUnstick)
         // Sent, or a wait that counts as done.
         StoodTeleport,  // waits out a walk skipped by teleport

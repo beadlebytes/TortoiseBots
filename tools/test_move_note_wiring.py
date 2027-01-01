@@ -80,6 +80,7 @@ class MoveNoteWiringTest(unittest.TestCase):
         for name, notes in written.items():
             self.assertEqual(re.findall(r"MoveNote::(\w+)", body(MOVES, name)), notes, name)
         self.assertEqual({n for notes in written.values() for n in notes}, set(re.findall(r"^        (\w+),", POLICY, re.M)))
+        self.assertIn("if (roadWalk)\n                sentNote = ai::MoveNote::StoodRoad;", body(MOVES, "bool MovementAction::DispatchMovement("))
         # A note after the clear, which takes the reason with it.
         unstick = body(MOVES, "bool MovementAction::TryPlaceUnstick(")
         self.assertLess(unstick.index("lastMove.clear();"), unstick.index("MoveNote::PlaceUnstick;"))
@@ -126,11 +127,12 @@ class MoveNoteWiringTest(unittest.TestCase):
     def test_decline_line_has_its_own_stamp(self):
         fn = body(MOVES, "static void LogSwimRescueDeclined(")
         self.assertNotIn("swimHandoffLogAt", fn)
+        self.assertIn("if (lastMove.swimDeclineLogMs && WorldTimer::getMSTimeDiff(lastMove.swimDeclineLogMs, nowMs) < kSwimDeclineLogMs)\n        return;", fn)
         self.assertIn("lastMove.swimDeclineLogMs = nowMs ? nowMs : 1;", fn)
         self.assertIn("kSwimDeclineLogMs = 60000;", MOVES)
         self.assertIn("swimDeclineLogMs = other.swimDeclineLogMs;", LASTMOVE)
         stall = body(MOVES, "bool MovementAction::SwimStallTarget(")
-        self.assertEqual(stall.count("LogSwimRescueDeclined("), 2)
+        self.assertEqual(re.findall(r'LogSwimRescueDeclined\(.*, "([a-z-]+)"\);', stall), ["tries-used-up", "no-dry-spot"])
 
 
 if __name__ == "__main__":
