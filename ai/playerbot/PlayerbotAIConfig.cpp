@@ -3,6 +3,7 @@
 #include "runtime/T4ParallelAudit.h"
 #include "runtime/NearStay.h"
 #include "playerbot/playerbot.h"
+#include "playerbot/SlowTurnNote.h"
 #include "playerbot/AmmoStackPolicy.h"
 #include "playerbot/PublicWhisperPolicy.h"
 #include "playerbot/BossTacticsMgr.h"
@@ -2103,6 +2104,7 @@ void PlayerbotAIConfig::log(std::string fileName, const char* line)
     if (!line)
         return;
 
+    ai::slowturn::PartTimer const logTimer(ai::slowturn::Current().botLogs, ai::slowturn::Current().botLogUs);
     std::lock_guard<std::mutex> guard(m_logMtx);
 
     if (!isLogOpen(fileName))
@@ -2128,6 +2130,7 @@ void PlayerbotAIConfig::logf(std::string fileName, const char* format, ...)
     if (!format)
         return;
 
+    ai::slowturn::PartTimer const logTimer(ai::slowturn::Current().botLogs, ai::slowturn::Current().botLogUs);
     std::lock_guard<std::mutex> guard(m_logMtx);
 
     if (!isLogOpen(fileName))

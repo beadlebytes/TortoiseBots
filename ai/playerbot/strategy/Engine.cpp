@@ -2,12 +2,18 @@
 #include "playerbot/playerbot.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/SlowTurnNote.h"
+#include "ThreadWaits.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include <stdarg.h>
 #include <chrono>
 #include <cstring>
 #include <iomanip>
 #include <utility>
+#ifdef _WIN32
+#include <intrin.h>
+#else
+#include <ctime>
+#endif
 
 #include "Engine.h"
 #include "playerbot/PlayerbotAIConfig.h"
@@ -275,9 +281,48 @@ void Engine::Init()
 
 namespace
 {
+// How long this thread really ran, as opposed to waited (a lock, the disk, another program on the processor).
+// On Windows both counts are in the processor's own clock steps, so only their ratio is used. Its GetThreadTimes moves in
+// steps of 15 ms.
+struct ThreadRun
+{
+#ifdef _WIN32
+    std::uint64_t ran = 0;
+    std::uint64_t all = 0;
+    static ThreadRun Now()
+    {
+        ThreadRun run;
+        ULONG64 cycles = 0;
+        if (QueryThreadCycleTime(GetCurrentThread(), &cycles))
+            run.ran = cycles;
+        run.all = __rdtsc();
+        return run;
+    }
+    std::uint64_t RanUs(ThreadRun const& start, std::uint64_t wallUs) const
+    {
+        return all > start.all && ran > start.ran ?
+            static_cast<std::uint64_t>(double(wallUs) * double(ran - start.ran) / double(all - start.all)) : 0;
+    }
+#else
+    std::uint64_t ranUs = 0;
+    static ThreadRun Now()
+    {
+        ThreadRun run;
+        timespec t{};
+        if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) == 0)
+            run.ranUs = std::uint64_t(t.tv_sec) * 1000000 + std::uint64_t(t.tv_nsec) / 1000;
+        return run;
+    }
+    std::uint64_t RanUs(ThreadRun const& start, std::uint64_t) const { return ranUs - start.ranUs; }
+#endif
+};
+
 // The "slow turn" line (playerbot/SlowTurnNote.h) of a top-level DoNextAction.
 struct SlowTurnGuard
 {
+    // Set at the start of the outermost turn only; the others write no line.
+    ThreadRun startRun;
+    ThreadWaits::Counts startWaits;
     PlayerbotAI* ai;
     bool on;
     std::uint64_t startUs;
@@ -287,7 +332,11 @@ struct SlowTurnGuard
             return;
         slowturn::TurnNote& note = slowturn::Current();
         if (note.depth == 0)
+        {
             note = slowturn::TurnNote();
+            startWaits = ThreadWaits::Mine();
+            startRun = ThreadRun::Now();
+        }
         ++note.depth;
     }
     ~SlowTurnGuard()
@@ -306,6 +355,16 @@ struct SlowTurnGuard
         bool const lineDue = us < slowturn::kSlowTurnAlwaysUs && slowturn::LineDue(lastLineUs, nowUs);
         if (!slowturn::TurnLineWanted(us, lineDue))
             return;
+        slowturn::TurnWaits waits;
+        waits.turnUs = us;
+        waits.cpuUs = ThreadRun::Now().RanUs(startRun, us);
+        ThreadWaits::Counts const& counts = ThreadWaits::Mine();
+        waits.logLines = counts.logLines - startWaits.logLines;
+        waits.logUs = counts.logUs - startWaits.logUs;
+        waits.tileWaits = counts.tileWaits - startWaits.tileWaits;
+        waits.tileWaitUs = counts.tileWaitUs - startWaits.tileWaitUs;
+        waits.tileLoads = counts.tileLoads - startWaits.tileLoads;
+        waits.tileLoadUs = counts.tileLoadUs - startWaits.tileLoadUs;
         slowturn::TurnNote const& note = slowturn::Current();
         Player* const bot = ai ? ai->GetBot() : nullptr;
         std::string const action = note.slowAction.empty() ? std::string("none") : note.slowAction;
@@ -319,13 +378,14 @@ struct SlowTurnGuard
                 uint32(note.fleeTrailUs / 1000));
         sLog.outString("TortoiseBots: slow turn: %s map %u instance %u band=%s: %u ms, slowest action %s %u ms, "
             "end walks %u (%u ms, longest %u ms), grace=%u, route plans %u (%u ms): direct %u (%u ms), "
-            "start walks %u (%u ms), node searches %u (%u ms)%s%s",
+            "start walks %u (%u ms), node searches %u (%u ms)%s%s%s%s",
             bot ? bot->GetName() : "-", bot ? bot->GetMapId() : 0u, bot ? bot->GetInstanceId() : 0u,
             ai ? ai->CadenceBandName() : "na", uint32(us / 1000), action.c_str(), uint32(note.slowActionUs / 1000), note.endWalks,
             uint32(note.endWalkUs / 1000), uint32(note.endWalkMaxUs / 1000),
             ai::turndeadline::GraceNow() ? 1u : 0u, note.routePlans, uint32(note.routeUs / 1000),
             note.directTries, uint32(note.directUs / 1000), note.startWalks, uint32(note.startWalkUs / 1000),
-            note.nodeSearches, uint32(note.nodeSearchUs / 1000), flee, slowturn::JumpPart(note).c_str());
+            note.nodeSearches, uint32(note.nodeSearchUs / 1000), flee, slowturn::JumpPart(note).c_str(),
+            slowturn::WanderPart(note).c_str(), slowturn::WaitPart(note, waits).c_str());
     }
 };
 }

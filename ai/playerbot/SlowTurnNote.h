@@ -16,6 +16,8 @@
 // flee took beyond those is picking the member, ground heights and the idle mob check.
 // A turn that tried to jump (JumpAction::Execute) gets that split: tries, the slowest one's kind, sight and path
 // checks. What the jumps took beyond those is random points, ground heights and the jump itself.
+// Every line ends with what the turn waited for (WaitPart, 2027-01-01): three turns of 407 to 677 ms had no part that
+// explained them. The bot's short walk after an empty search and its town spots get a part when they ran (WanderPart).
 // The turn's note is per thread (T4.2 safe); the rate limit is one atomic per kind.
 //
 #include <atomic>
@@ -29,7 +31,7 @@ namespace ai
 namespace slowturn
 {
 constexpr std::uint64_t kSlowTurnUs = 50000; // 200000 before R134c: T4 batch outliers of 118-254 ms had no line
-constexpr std::uint64_t kSlowTurnAlwaysUs = 150000; // at or over this, no rate limit
+constexpr std::uint64_t kSlowTurnAlwaysUs = 100000; // at or over this, no rate limit (150000 before 2027-01-01)
 constexpr std::uint64_t kSlowEndWalkUs = 50000;
 constexpr std::uint64_t kLineGapUs = 1000000;
 
@@ -78,6 +80,29 @@ struct TurnNote
     std::uint64_t jumpSightUs = 0;
     std::uint32_t jumpPaths = 0;
     std::uint64_t jumpPathUs = 0;
+    // The bot log files (PlayerbotAIConfig::log and logf): written, flushed, and the wait for their lock.
+    std::uint32_t botLogs = 0;
+    std::uint64_t botLogUs = 0;
+    // WanderOnEmptyPick: its town spots (NearStayCityRoutine) and its short walk.
+    std::uint32_t cityRoutines = 0;
+    std::uint64_t cityUs = 0;
+    std::uint32_t citySpots = 0; // spots looked at for a place to stand
+    std::uint32_t wanders = 0;
+    std::uint64_t wanderUs = 0;
+    std::uint32_t wanderTries = 0; // places asked
+};
+
+// What the thread did during the turn, from the core's ThreadWaits.h and the processor's count.
+struct TurnWaits
+{
+    std::uint64_t turnUs = 0;
+    std::uint64_t cpuUs = 0; // the thread really ran this long; the rest of the turn it waited
+    std::uint32_t logLines = 0;
+    std::uint64_t logUs = 0;
+    std::uint32_t tileWaits = 0;
+    std::uint64_t tileWaitUs = 0;
+    std::uint32_t tileLoads = 0;
+    std::uint64_t tileLoadUs = 0;
 };
 
 inline TurnNote& Current()
@@ -176,6 +201,29 @@ inline std::string JumpPart(TurnNote const& note)
     std::snprintf(buf, sizeof(buf), ", jump %u (%u ms, slowest %s %u ms): sight %u (%u ms), path checks %u (%u ms)",
         note.jumps, ms(note.jumpUs), note.jumpKind, ms(note.jumpMaxUs), note.jumpSights, ms(note.jumpSightUs),
         note.jumpPaths, ms(note.jumpPathUs));
+    return buf;
+}
+
+// Pure: the town spots and the short walk of the line, empty when neither ran.
+inline std::string WanderPart(TurnNote const& note)
+{
+    if (!note.cityRoutines && !note.wanders)
+        return "";
+    char buf[128];
+    std::snprintf(buf, sizeof(buf), ", town spots %u (%u ms), short walk %u tries (%u ms)",
+        note.citySpots, static_cast<unsigned>(note.cityUs / 1000), note.wanderTries, static_cast<unsigned>(note.wanderUs / 1000));
+    return buf;
+}
+
+// Pure: what the turn waited for. Always there, also when all is 0.
+inline std::string WaitPart(TurnNote const& note, TurnWaits const& waits)
+{
+    auto const ms = [](std::uint64_t us) { return static_cast<unsigned>(us / 1000); };
+    char buf[224];
+    std::snprintf(buf, sizeof(buf), ", ran %u ms, waited %u ms: server log %u (%u ms), bot log %u (%u ms), "
+        "map square lock %u (%u ms), map squares read %u (%u ms)",
+        ms(waits.cpuUs), ms(waits.turnUs > waits.cpuUs ? waits.turnUs - waits.cpuUs : 0), waits.logLines, ms(waits.logUs),
+        note.botLogs, ms(note.botLogUs), waits.tileWaits, ms(waits.tileWaitUs), waits.tileLoads, ms(waits.tileLoadUs));
     return buf;
 }
 

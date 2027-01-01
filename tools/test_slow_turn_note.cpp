@@ -1,7 +1,8 @@
 // Standalone test for the slow turn line's rules (ai/playerbot/SlowTurnNote.h).
 // Covers: no line under kSlowTurnUs; between it and kSlowTurnAlwaysUs only when the
 // one-a-second limit allows; at or over kSlowTurnAlwaysUs always; the part timers add
-// to the turn's note; a route plan inside a plan counts once; the jump part and its kinds.
+// to the turn's note; a route plan inside a plan counts once; the jump part and its kinds;
+// the town spots and short walk part; the wait part, also with more run time than turn time.
 //
 // Build and run:
 //   cl /std:c++17 /W4 /EHsc tools/test_slow_turn_note.cpp   (or g++ -std=c++17 -Wall -Wextra)
@@ -109,12 +110,50 @@ static void TestJumpPart()
     Current() = TurnNote();
 }
 
+static void TestWanderPart()
+{
+    TurnNote note;
+    CHECK(WanderPart(note).empty());
+    note.cityRoutines = 1;
+    CHECK(WanderPart(note) == ", town spots 0 (0 ms), short walk 0 tries (0 ms)");
+    note.citySpots = 3;
+    note.cityUs = 12999;
+    note.wanders = 1;
+    note.wanderTries = 4;
+    note.wanderUs = 88000;
+    CHECK(WanderPart(note) == ", town spots 3 (12 ms), short walk 4 tries (88 ms)");
+}
+
+static void TestWaitPart()
+{
+    TurnNote note;
+    TurnWaits waits;
+    CHECK(WaitPart(note, waits) == ", ran 0 ms, waited 0 ms: server log 0 (0 ms), bot log 0 (0 ms), "
+        "map square lock 0 (0 ms), map squares read 0 (0 ms)");
+    waits.turnUs = 677000;
+    waits.cpuUs = 7000;
+    waits.logLines = 2;
+    waits.logUs = 660000;
+    waits.tileWaits = 1;
+    waits.tileWaitUs = 3000;
+    waits.tileLoads = 5;
+    waits.tileLoadUs = 6000;
+    note.botLogs = 4;
+    note.botLogUs = 1000;
+    CHECK(WaitPart(note, waits) == ", ran 7 ms, waited 670 ms: server log 2 (660 ms), bot log 4 (1 ms), "
+        "map square lock 1 (3 ms), map squares read 5 (6 ms)");
+    waits.cpuUs = 677500; // the two clocks may differ a little: never a negative wait
+    CHECK(WaitPart(note, waits).find("waited 0 ms") != std::string::npos);
+}
+
 int main()
 {
     TestTurnLineWanted();
     TestLineDue();
     TestPartTimers();
     TestJumpPart();
+    TestWanderPart();
+    TestWaitPart();
     std::printf("slow turn note: %d checks passed\n", checks);
     return 0;
 }

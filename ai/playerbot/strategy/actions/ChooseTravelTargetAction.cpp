@@ -7,6 +7,7 @@
 #include "playerbot/GroupMembers.h"
 #include "playerbot/playerbot.h"
 #include "playerbot/LootObjectStack.h"
+#include "playerbot/SlowTurnNote.h"
 #include "Maps/PathFinder.h"
 #include "Maps/NavMeshGate.h"
 #include "Maps/NavMeshSwap.h"
@@ -633,6 +634,8 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
     N::Mark stay;
     if (!stays.FindLimit(guid, stay))
         return false;
+    slowturn::TurnNote& note = slowturn::Current();
+    slowturn::PartTimer const routineTimer(note.cityRoutines, note.cityUs);
     if (!stay.spots || stay.spots->empty())
     {
         stays.Quieted(guid, N::Quiet::NoList);
@@ -756,6 +759,7 @@ static bool NearStayCityRoutine(PlayerbotAI* ai, Player* bot, WorldPosition cons
     {
         WorldPosition stand;
         N::PointRefusals refused;
+        ++note.citySpots;
         if (!FindSpotStand(bot, spot, stay.keepBusy, stand, refused))
         {
             failed(spot, "nopoint " + refused.Text());
@@ -889,8 +893,11 @@ static TortoiseBots::NearStay::Quiet WanderOnEmptyPick(PlayerbotAI* ai, Player* 
     SET_AI_VALUE2(time_t, "manual time", "empty pick wander at", time(0));
     if (NearStayCityRoutine(ai, bot, botPos))
         return Quiet::None;
+    slowturn::TurnNote& note = slowturn::Current();
+    slowturn::PartTimer const walkTimer(note.wanders, note.wanderUs);
     for (int attempt = 0; attempt < 4; ++attempt)
     {
+        ++note.wanderTries;
         float const angle = rand_norm_f() * 2 * M_PI_F;
         float const reach = 20.0f + rand_norm_f() * 30.0f;
         WorldPosition spot(bot->GetMapId(), botPos.getX() + cos(angle) * reach, botPos.getY() + sin(angle) * reach, botPos.getZ());
