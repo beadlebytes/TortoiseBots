@@ -499,9 +499,9 @@ With `BotPerfHost = 1`, a `BOTPERF actionPick` line comes about every 30 s, also
 - `pushes`, `duplicates`: Actions newly queued, and actions asked for while they were queued already. Actions put back while the bot picks count too, actions queued by a command don't.
 - `skipped`: Chat and packet triggers left out. `0` with `ActionPickSkipTriggers = 0`.
 - `queueTurns`, `queueAvg`, `queueMax`: Turns counted, and the length of the queue before the bot picks from it.
-- `cmpCombat`, `cmpNonCombat`, `cmpDead`, `cmpReaction`: Passes compared, by engine. `cmpDungeon`: how many of them in a dungeon or raid; `cmpTown`: resting in a city or an inn. All `cmp` fields are `0` with `ActionPickCompare = 0`.
+- `cmpCombat`, `cmpNonCombat`, `cmpDead`, `cmpReaction`: Passes compared, by engine. `cmpDungeon`: how many of them in a dungeon or raid; `cmpTown`: resting in a city or an inn. All `cmp` fields are `0` unless `ActionPickCompare = 1`.
 - `cmpSteps`: Everything compared: the passes, the default actions, and the actions queued while the bot picks.
-- `cmpDiffer`, `cmpSkippedFired`, `cmpMarks`: Steps with a different queue, skipped triggers that would have fired, and actions with the wrong reaction mark. All three should be `0`. `cmpSkippedFired` can only rise when a trigger class is marked wrongly in the code. The first 5 of each kind per window also get a `BOTPERF actionPick differ` line.
+- `cmpDiffer`, `cmpSkippedFired`, `cmpMarks`: Steps with a different queue, skipped triggers that would have fired, and actions with the wrong reaction mark. All three should be `0`, and that only counts with `cmpSteps` above `0`. `cmpSkippedFired` can only rise when a trigger class is marked wrongly in the code. The first 5 of each kind per window also get a `BOTPERF actionPick differ` line.
 
 With `ActionPickCompare = 2`, a line `BOTPERF actionPickTime` per window:
 

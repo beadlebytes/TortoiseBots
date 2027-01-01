@@ -437,9 +437,6 @@ struct Engine::PickTimer
         turnprof::SectionScope profSection(profSlot, "engine pick compare");
         turnprof::Pause const pause; // the real turn pays for no profile, and its lines must not hold these pushes
         engine.pickTimer = nullptr;
-        for (TriggerNode* const node : engine.triggers)
-            if (node && node->FiresOnlyOnEvent())
-                waiting.push_back(node);
         actionpick::Counts const counts = engine.pickCounts;
         uint64_t const number = actionpick::TheStats().started.fetch_add(1, std::memory_order_relaxed);
         uint64_t ns[actionpick::WAYS] = {};
@@ -460,27 +457,25 @@ private:
         engine.queue.Swap(trial);
         engine.pickTimedCache = cache ? 1 : 0;
         auto const begin = std::chrono::steady_clock::now();
-        if (skip)
+        // Every way walks the whole list, like the real pass; only the chat and packet triggers differ.
+        int rebuffBypass = -1;
+        for (TriggerNode* const node : engine.triggers)
         {
-            // What the switch adds for every trigger of the walk.
-            for (TriggerNode* const node : engine.triggers)
-                if (node && node->FiresOnlyOnEvent() && !node->getTrigger()->IsAlreadyTriggered())
-                    ++engine.pickCounts.skipped;
-        }
-        else
-        {
-            int rebuffBypass = -1;
-            for (TriggerNode* const node : waiting)
+            if (!node || !node->FiresOnlyOnEvent())
+                continue;
+            Trigger* const trigger = node->getTrigger();
+            if (skip && !trigger->IsAlreadyTriggered())
             {
-                Trigger* const trigger = node->getTrigger();
-                if (!trigger->IsAlreadyTriggered() && !trigger->needCheck(rebuffBypass))
-                    continue;
-                if (minimal && node->getFirstRelevance() < 100)
-                    continue;
-                Event const event = trigger->Check();
-                if (!!event)
-                    ++engine.pickCounts.skipped; // never: the walk has reset them all
+                ++engine.pickCounts.skipped;
+                continue;
             }
+            if (!trigger->IsAlreadyTriggered() && !trigger->needCheck(rebuffBypass))
+                continue;
+            if (minimal && node->getFirstRelevance() < 100)
+                continue;
+            Event const event = trigger->Check();
+            if (!!event)
+                ++engine.pickCounts.skipped; // never: the walk has reset them all
         }
         for (auto const& [node, event] : fired)
         {
@@ -500,7 +495,6 @@ private:
     Engine& engine;
     std::unique_ptr<Queue> start;
     std::vector<std::pair<TriggerNode*, Event>> fired;
-    std::vector<TriggerNode*> waiting; // the chat and packet triggers
 };
 
 bool Engine::DoNextAction(Unit* unit, int depth, bool minimal, bool isStunned)
