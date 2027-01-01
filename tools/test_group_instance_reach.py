@@ -44,7 +44,7 @@ struct Map { int kind=0; bool IsDungeon(){return kind==1 || kind==2;} };
 struct Unit {
  bool grouped=false, rooted=false, held=false, combat=false, melee=false, runner=false, unreachable=false;
  Map* map=nullptr; Unit* victim=nullptr;
- void* GetGroup(){return grouped?this:nullptr;} Map* GetMap(){return map;}
+ void* GetGroup(){return grouped?this:nullptr;} Map* GetMap(){return map;} Map* FindMap(){return map;}
  float GetPositionX(){return 0;} float GetPositionY(){return 0;}
  int getObjectGuid(){return 42;} Unit* GetVictim(){return victim;}
  bool HasUnitState(int){return runner;} bool IsInCombat(){return combat;}

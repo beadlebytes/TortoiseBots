@@ -363,6 +363,15 @@ struct BotState
     static const int BOT_STATE_COMBAT = 1;
 };
 
+// Which object a player may hold (HoldObject.h) has its own test, tools/test_hold_object.cpp: none here.
+namespace HoldObject
+{
+    enum class From { Loot };
+    inline bool Skips(Player*, GOInfo const*, From) { return false; }
+}
+// The sight rule for hostiles near the object: nobody is near one here.
+inline void DropHiddenBlockers(Player*, WorldObject*, std::list<Unit*>&, char const*) {}
+
 struct PlayerbotSecurityLevel
 {
     static const int PLAYERBOT_SECURITY_ALLOW_ALL = 0;
@@ -375,6 +384,11 @@ namespace TortoiseBots
     {
         static HireLifecycle& Instance() { static HireLifecycle lifecycle; return lifecycle; }
         bool IsHired(ObjectGuid) const { return false; }
+    };
+    struct EventEnemies
+    {
+        static EventEnemies& Instance() { static EventEnemies enemies; return enemies; }
+        bool NoLoot(uint32, uint64_t) const { return false; }
     };
     struct BotCommands
     {

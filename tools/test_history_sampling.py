@@ -23,6 +23,8 @@ class HistorySamplingTest(unittest.TestCase):
 using uint8 = unsigned char;
 using uint32 = unsigned;
 struct PlayerbotAI {};
+// TurnProfile.h: who a turn's time goes to. Nothing here depends on it.
+namespace turnprof { enum Kind { KIND_VALUE }; struct ObjectScope { ObjectScope(void const*, Kind) {} ~ObjectScope() {} }; }
 struct UntypedValue {
     UntypedValue(PlayerbotAI*, std::string) {}
     virtual ~UntypedValue() = default;

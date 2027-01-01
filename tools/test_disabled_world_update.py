@@ -19,16 +19,44 @@ class DisabledWorldUpdateTest(unittest.TestCase):
         start = source.index("void BotHostAdapter::OnUpdate(uint32 diff)")
         end = source.index("void BotHostAdapter::OnShutdown()", start)
         hook = source[start:end]
+        # The lines the hook logs about itself are not tested here: the minute lines before the services, and the
+        # "BOTPERF host" line after them.
+        logs = hook.index('    // C0a "BOTPERF slow": diff is the last')
+        services = hook.index("    // Initialization stops before service configuration", logs)
+        report = hook.index("    // \"BOTPERF host\": the tick's total", services)
+        self.assertNotIn("Instance().Update(", hook[logs:services] + hook[report:])
+        hook = hook[:logs] + hook[services:report] + "    (void)hostStartUs;\n}\n"
         fixture = r'''
 #include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <vector>
+#include "HOST_PERF"
 using uint32 = uint32_t;
 // A `.reload config` (OnAfterConfigLoad) marks the run leader's keys due; the tick reads them again.
 struct { bool enabled = false; unsigned reloads = 0; bool ReloadDungeonRunKeys() { ++reloads; return enabled; } } sPlayerbotAIConfig;
+// The other keys a reload marks due, one count for each function that reads some of them.
+std::vector<char> keyReads;
+namespace ai {
+void TravelJumpReloadConfig() { keyReads.push_back('a'); }
+void JumpSearchReloadConfig() { keyReads.push_back('b'); }
+void JumpShowReloadConfig() { keyReads.push_back('c'); }
+void JumpRunReloadConfig() { keyReads.push_back('d'); }
+void WalkPathReloadConfig() { keyReads.push_back('e'); }
+void IdleHopReloadConfig() { keyReads.push_back('f'); }
+void ReloadLowLevelMountKeys() { keyReads.push_back('j'); }
+}
 namespace TortoiseBots {
+void ReloadTurnCapKeys() { keyReads.push_back('g'); }
+void ReloadTravelRoadKeys() { keyReads.push_back('h'); }
+void ReloadCadenceConf() { keyReads.push_back('i'); }
+struct PassingBuffsService {
+    static PassingBuffsService& Instance() { static PassingBuffsService service; return service; }
+    void ReloadConfig() { keyReads.push_back('k'); }
+};
 std::atomic<bool> s_dungeonRunKeysDue{false};
+std::atomic<bool> s_travelJumpKeysDue{false};
+std::atomic<bool> s_turnCapKeysDue{false};
 // The dashboard's live stream keys use the same reload path.
 std::atomic<bool> s_realtimeKeysDue{false};
 std::vector<unsigned> calls;
@@ -57,6 +85,8 @@ using BotPacketAdapter = Service<11>;
 using RunTraceService = Service<13>;
 // `.bot why`: the trace timeout, a traced bot leaving the world.
 using WhyTraceService = Service<18>;
+// `.bot make`, when an order runs.
+using BotOrderService = Service<21>;
 // Decision capture: reaps the segment writers a finished capture left.
 struct DecisionCaptureService {
     static DecisionCaptureService& Instance() { static DecisionCaptureService service; return service; }
@@ -65,9 +95,10 @@ struct DecisionCaptureService {
 // Guild orders: the per-tick order update (give-up clock, progress, group gate).
 namespace GuildOrders { inline void Update(uint32 diff) { assert(diff == 50); calls.push_back(15); } }
 // Issue #884: the remote commander's binding sweep.
-namespace BotCommands { inline void UpdateRemoteCommanders(uint32 diff) { assert(diff == 50); calls.push_back(12); } inline void UpdateObservedRaids(uint32 diff) { assert(diff == 50); calls.push_back(16); } inline void CleanupRunGivenItemsTick() { calls.push_back(14); } }
+namespace BotCommands { inline void UpdateRemoteCommanders(uint32 diff) { assert(diff == 50); calls.push_back(12); } inline void UpdateObservedRaids(uint32 diff) { assert(diff == 50); calls.push_back(16); } inline void UpdateWalkTest(uint32 diff) { assert(diff == 50); calls.push_back(20); } inline void CleanupRunGivenItemsTick() { calls.push_back(14); } }
 struct BotHostAdapter { uint32 m_ticks = 0; void OnUpdate(uint32 diff); };
 '''
+        fixture = fixture.replace('HOST_PERF', (root / 'runtime/HostPerf.h').as_posix())
         fixture += hook + r'''
 }
 int main() {
@@ -89,13 +120,13 @@ int main() {
     // Enabled: lease expiry, then the commands (#846: they run the deferred
     // bot items queued ahead of each), then the rest of the deferred items
     // up to the bound the command drain returned, then the services (the
-    // remote commander sweep, 12, right after the bot update; the observed-raid sampler, 16, after it; the run trace, 13, then the decision capture, 17, last).
+    // remote commander sweep, 12, right after the bot update; the observed-raid sampler, 16, after it; the walk test, 20, and the bot order, 21, after the pool; the run trace, 13, then the decision capture, 17, last).
     adapter.OnUpdate(50);
-    assert((calls == std::vector<unsigned>{1,10,11,2,12,16,3,4,5,6,15,7,19,8,9,14,13,18,17}));
+    assert((calls == std::vector<unsigned>{1,10,11,2,12,16,3,4,20,21,5,6,15,7,19,8,9,14,13,18,17}));
     assert(adapter.m_ticks == 1);
     sPlayerbotAIConfig.enabled = false;
     adapter.OnUpdate(50);
-    assert((calls == std::vector<unsigned>{1,10,11,2,12,16,3,4,5,6,15,7,19,8,9,14,13,18,17,10,13,17,18}));
+    assert((calls == std::vector<unsigned>{1,10,11,2,12,16,3,4,20,21,5,6,15,7,19,8,9,14,13,18,17,10,13,17,18}));
     assert(adapter.m_ticks == 1);
     // A config reload: the run leader's keys are read again once, on the next tick, enabled or not.
     assert(sPlayerbotAIConfig.reloads == 0);
@@ -103,6 +134,13 @@ int main() {
     adapter.OnUpdate(50);
     adapter.OnUpdate(50);
     assert(sPlayerbotAIConfig.reloads == 1 && !s_dungeonRunKeysDue.load());
+    // The travel jump keys and the turn cap keys too, each function once.
+    assert(keyReads.empty());
+    s_travelJumpKeysDue.store(true);
+    s_turnCapKeysDue.store(true);
+    adapter.OnUpdate(50);
+    adapter.OnUpdate(50);
+    assert((keyReads == std::vector<char>{'a','b','c','d','e','f','g','h','i','k','j'}));
 }
 '''
         with tempfile.TemporaryDirectory(prefix="disabled-world-update-") as folder:

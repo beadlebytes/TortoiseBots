@@ -10,9 +10,7 @@ import argparse
 import csv
 import json
 import os
-import os
 import re
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -2696,14 +2694,17 @@ _REGISTRATIONS = {}
 
 def _script_registration_files(script_name, core=CORE_DIR):
     """Core-relative paths of the .cpp files under src/ that register `script_name` (`Name = "<script_name>"`)."""
-    key = (str(core), script_name)
-    if key not in _REGISTRATIONS:
-        out = subprocess.run(
-            ["grep", "-rlE", "--include=*.cpp", r'Name\s*=\s*"%s"' % re.escape(script_name), str(core / "src")],
-            capture_output=True, text=True, check=False,
-        ).stdout.split()
-        _REGISTRATIONS[key] = {str(Path(p).relative_to(core)) for p in out}
-    return _REGISTRATIONS[key]
+    names = _REGISTRATIONS.get(str(core))
+    if names is None:
+        # Read once for all scripts, without grep: Windows has none.
+        names = _REGISTRATIONS[str(core)] = {}
+        for folder, _, files in os.walk(core / "src"):
+            for file in files:
+                if file.endswith(".cpp"):
+                    path = Path(folder) / file
+                    for name in re.findall(r'Name\s*=\s*"([^"\n]*)"', path.read_text(encoding="utf-8", errors="replace")):
+                        names.setdefault(name, set()).add(path.relative_to(core).as_posix())
+    return names.get(script_name, set())
 
 
 def _script_cite_problems(row, script_name, slots=(), core=CORE_DIR):

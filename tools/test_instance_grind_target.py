@@ -48,8 +48,10 @@ class InstanceGrindTargetTest(unittest.TestCase):
 #include <string>
 #include <type_traits>
 #include <vector>
+#include "WORLD_PVP_POLICY"
 using ObjectGuid = unsigned;
 struct Unit;
+struct Player;
 struct Threat {
     std::map<Unit*,float> threat;
     float getThreat(Unit* u) { return threat[u]; }
@@ -68,6 +70,8 @@ struct Unit {
     Unit* GetVictim() { return victim; }
     Threat& GetThreatManager() { return threat; }
     bool IsCreature() { return entry!=0; }
+    Player* owner=nullptr;
+    Player* GetCharmerOrOwnerPlayerOrPlayerItself() { return owner; }
 };
 struct Creature: Unit {
     bool evade=false, unreachable=false;
@@ -119,6 +123,7 @@ struct RtiTargetValue { static int GetRtiIndex(std::string s) { return s=="skull
 struct { bool IsAlive(Unit* u) { return u->IsAlive(); } } sServerFacade;
 struct GuidPosition { GuidPosition(Unit*) {} };
 struct CanFreeMoveValue { static bool CanFreeTarget(PlayerbotAI*,GuidPosition) { return true; } };
+struct WorldPvpSeekChecks { static inline bool fights=false; static bool Fights(PlayerbotAI*,Player*,Player*) { return fights; } };
 struct Event {};
 namespace ai {
 struct GrindTargetValue { static bool IsAllowedInstanceTarget(PlayerbotAI*,Unit*); };
@@ -135,6 +140,7 @@ struct AttackAnythingAction: AttackAction {
 }
 using namespace ai;
 '''
+        fixture = fixture.replace('WORLD_PVP_POLICY', (ROOT / 'runtime/WorldPvpPolicy.h').as_posix())
         fixture += guard + '\n' + execute
         pre = 'auto IsAllowedInstanceTarget=GrindTargetValue::IsAllowedInstanceTarget;auto* bot=ai->GetBot();auto* context=ai->GetAiObjectContext();auto logGrind=[](Unit*,std::string){};\n'
         fixture += '\nUnit* First(PlayerbotAI* ai) {' + pre + first + 'return nullptr;}\n'
@@ -171,6 +177,11 @@ int main() {
     ai.human=false;expect(true);ai.human=true;
     bot.group=nullptr;expect(true);bot.group=&group;
     master.group=nullptr;expect(true);master.group=&group;
+    // AiPlayerbot.GrindSkipPlayers: the search passes over a player's pet, unless it fights the bot already.
+    bot.group=nullptr;cave.owner=&outsider;
+    TortoiseBots::GrindSkipPlayers().store(false);assert(Fresh(&ai)==&cave);
+    TortoiseBots::GrindSkipPlayers().store(true);assert(!Fresh(&ai));
+    WorldPvpSeekChecks::fights=true;assert(Fresh(&ai)==&cave);
     std::cout<<"PASS: three candidate paths and pre-attack dispatch; fresh/foreign rejected, group/pet defense and orders allowed; world/solo unchanged\n";
 }
 '''

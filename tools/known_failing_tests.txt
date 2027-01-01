@@ -1,0 +1,8 @@
+# Python tests that fail for a known reason: <test name> | <reason>
+# Read by C:\Games\WoW\scripts\python-tests.py: any other failure is new, and so is a test here that passes again.
+tools/test_bot_revive_door_wiring.py::CoreRepopHookTest::test_an_unknown_or_foreign_door_falls_back | our core is older than the change that lets the module pick the entrance a released bot revives at (core commit 217790fa9)
+tools/test_bot_revive_door_wiring.py::CoreRepopHookTest::test_the_core_asks_before_the_revive_and_keeps_its_trigger | our core is older than the change that lets the module pick the entrance a released bot revives at (core commit 217790fa9)
+tools/test_bot_revive_door_wiring.py::CoreRepopHookTest::test_the_core_hook_matches | our core is older than the change that lets the module pick the entrance a released bot revives at (core commit 217790fa9)
+tools/test_bot_revive_door_wiring.py::CoreRepopHookTest::test_the_wrapper_returns_the_answer | our core is older than the change that lets the module pick the entrance a released bot revives at (core commit 217790fa9)
+tools/test_boss_tactics_sql.py::BossTacticsCoreData::test_bosses_spawn_on_their_map | Cindarion (50143) has no spawn in our core: its world update 20261108142635 (core commit b26c3ccb3) is newer
+tools/test_boss_tactics_sql.py::BossTacticsCoreData::test_cindarion_spawns_on_map_249 | Cindarion (50143) has no spawn in our core: its world update 20261108142635 (core commit b26c3ccb3) is newer

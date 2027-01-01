@@ -33,6 +33,7 @@ class RaidStrategyRestore(unittest.TestCase):
 #include <vector>
 #include "ai/playerbot/MovementModePolicy.h"
 using namespace ai;
+#define T4_GUARD(where) ((void)0)
 using uint64 = unsigned long long;
 namespace BotState { enum State {BOT_STATE_COMBAT, BOT_STATE_NON_COMBAT, BOT_STATE_DEAD, BOT_STATE_REACTION}; }
 struct Guid { uint64 GetRawValue() { return 1; } };
