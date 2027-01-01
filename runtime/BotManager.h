@@ -7,6 +7,7 @@
 #include <mutex>
 #include <vector>
 // pi-lens-ignore: clang:pp_file_not_found
+#include "BotSlices.h"
 #include "ObjectGuid.h"
 #include "BotTurnScheduler.h"
 #include "AdaptiveBudget.h"
@@ -276,6 +277,7 @@ private:
 
 
     std::unordered_map<uint32_t, BotEntry> m_bots; // key = guid counter
+    BotSlices::Turn m_settledTurn;                 // AiPlayerbot.SettledBotSlices
     // Parked made bots (ParkBot; key = guid counter): since when, AI turns held, the name for the lines.
     struct ParkedBot
     {

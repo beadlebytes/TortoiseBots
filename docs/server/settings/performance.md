@@ -47,6 +47,8 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.ActionPickCompare`](#aiplayerbotactionpickcache) | `0` | Test only: `1` compares both with the old way, `2` times them. |
 | [`AiPlayerbot.ShortWalkGuardsFirst`](#aiplayerbotshortwalkguardsfirst) | `0` | A bot without a trip asks the guards before it plans a short walk. |
 | [`AiPlayerbot.LeaseScanWhenDue`](#aiplayerbotleasescanwhendue) | `0` | Looks for ended bot leases only when one is due, not every update. |
+| [`AiPlayerbot.SettledBotSlices`](#aiplayerbotsettledbotslices) | `0` | Gives each update's whole look at a bot to one in this many; the others are only asked whether they are in the world. |
+| [`AiPlayerbot.RandomBotSlices`](#aiplayerbotrandombotslices) | `0` | Spreads the pool service's round over its bots in this many parts. |
 | [`AiPlayerbot.RpgTargetsSkipPlayers`](#aiplayerbotrpgtargetsskipplayers) | `0` | A travel target without an entry no longer makes every nearby player an rpg target. |
 | [`AiPlayerbot.AsyncMovePlan`](#aiplayerbotasyncmoveplan) | `0` | A travel move's long plan runs on the think pool; the bot waits in place for it. |
 | [`AiPlayerbot.AsyncMovePlanRelaunch`](#aiplayerbotasyncmoveplanrelaunch) | `0` | How many times in a row an unusable pool plan is asked of the pool again. |
@@ -491,6 +493,18 @@ A lease says what keeps a bot busy: grinding, parked, a queue, a trade. Some hav
 **Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config`)
 
 With `BotPerfHost = 1`, a `BOTPERF leases` line comes about every 30 s, also at `0`: `scanWhenDue` the setting, `leases` held now, `updates` of the world, `scans` looks at all leases (at `0` one per update), `ends` leases that ended by their time, `late` those that ended later than the first update after their time, `overdue` leases still held now although their time is over. `late` and `overdue` should be `0`; `late` only says something when `ends` is above `0`. Leave out the window in which the setting changed. The time is in the `BOTPERF host` line as `leases`.
+
+### `AiPlayerbot.SettledBotSlices`
+Each world update looks at every bot to see whether it logged in, left, changed maps or was taken over by a player. With `8`, one bot in eight gets the whole look in an update. The others are only asked whether they are still attached and in the world. A bot that is logging in, leaving or changing maps always gets the whole look, so these are seen as fast as before.
+**Default:** `0` (all bots) · **Values:** `0` or `1` all, `2` to `64` slices, try `8` · **Restart:** not needed (`.reload config`)
+
+With `BotPerfHost = 1`, a `BOTPERF slices` line comes about every 30 s, also at `0`: `settled` the setting, `updates` of the world, `looks` whole looks, `glances` bots that were only asked, `hidden` whole looks that found something wrong with a bot the short question calls fine. `hidden` should be `0`, and it counts at `0` too, so that shows beforehand whether the short question is enough. The time is in the `BOTPERF host` line as `botsLoop`.
+
+### `AiPlayerbot.RandomBotSlices`
+The pool service goes round all its bots once per `RandomBotUpdateInterval` (at least once a second): level, clean-up, strategy and gear timers, timed logout. At `0` all in one update. With `10`, a tenth of the bots after each tenth of that time. A bot always belongs to the same part, by its guid, so each comes exactly once a round, also when bots come and go. Its timers count its own time since the last visit. Logins and the count of the pool stay once a round.
+**Default:** `0` (all at once) · **Values:** `0` or `1` all at once, `2` to `64` parts, try `10` · **Restart:** not needed (`.reload config`)
+
+In the `BOTPERF slices` line: `randomBots` the setting, `visits` at a bot, `gapMinMs` and `gapMaxMs` the shortest and longest time between two visits at the same bot, `sliceUsMax` the longest time for one part (at `0` for all bots). Leave out the window in which the setting changed. In the `BOTPERF host` line, `randomBot` is the whole service; `randomPrices` (the copy of the auction prices) and `randomUpkeep` (logins and the pool as a whole) are parts of it, and the setting does not spread them.
 
 ### `AiPlayerbot.ActionPickCache`
 Fills a bot's list of possible actions (the queue) each turn with less work and the same result, together with `AiPlayerbot.ActionPickSkipTriggers`. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.

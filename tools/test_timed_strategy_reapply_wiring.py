@@ -1,6 +1,6 @@
 """An LFT-filled pool bot in a group keeps the role the dungeon finder gave it (#1605).
 
-`RandomBotService::Update` re-applies `AiPlayerbot.RandomBotCombatStrategies`
+`RandomBotService::ServeBots` re-applies `AiPlayerbot.RandomBotCombatStrategies`
 and `RandomBotNonCombatStrategies` through `RandomBotFacade::ChangeStrategy`
 every Min..MaxRandomBotChangeStrategyTime. It must not do that for a bot whose
 role the dungeon finder (or `.bot role` / the hire provisioner) set while the
@@ -73,7 +73,7 @@ class TimedStrategyReapplyWiringTest(unittest.TestCase):
     def test_timer_still_drives_the_facade(self):
         # The timer call site is unchanged: the timer still resets the bot's
         # age after the call, so a skipped re-apply waits a full interval.
-        upd = strip_comments(body(SERVICE, "void RandomBotService::Update(uint32_t diff)", "\n}\n"))
+        upd = strip_comments(body(SERVICE, "void RandomBotService::ServeBots(", "\n}\n"))
         self.assertIn("sRandomBotFacade.ChangeStrategy(player);", upd)
         self.assertLess(upd.index("sRandomBotFacade.ChangeStrategy(player);"),
                         upd.index("m_strategyAgeMs[i] = 0;", upd.index("sRandomBotFacade.ChangeStrategy(player);")))

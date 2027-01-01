@@ -87,6 +87,11 @@ bool PlayerbotAIAdapter::IsUsable() const
         PlayerbotAIStorage::Instance().GetAI(bot_) == ai_;
 }
 
+bool PlayerbotAIAdapter::IsAttachedInWorld() const
+{
+    return initialized_ && bot_ && bot_->IsInWorld();
+}
+
 void PlayerbotAIAdapter::RebindMaster(Player* master)
 {
     master_ = master;

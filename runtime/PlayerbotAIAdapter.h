@@ -48,6 +48,9 @@ public:
     // expected in-world bot, have a usable action engine/context, and remain
     // registered in the module-local storage used by command callers.
     bool IsUsable() const;
+    // The short question for a bot found usable before: still attached and in the world? Shutdown clears the mark in both
+    // logout hooks, before the core deletes the Player.
+    bool IsAttachedInWorld() const;
 
 private:
     Player* bot_;

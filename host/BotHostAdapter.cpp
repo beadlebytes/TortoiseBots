@@ -1,6 +1,7 @@
 #include "BotHostAdapter.h"
 
 #include "../behavior/PlayerConvenience.h"
+#include "../runtime/BotSlices.h"
 #include "../runtime/BotActivityLease.h"
 #include "../runtime/BotManager.h"
 #include "../runtime/BotOverrides.h"
@@ -395,6 +396,12 @@ static void ReloadTurnCapKeys()
     uint32 const leaseScan = ReadLiveConfUint("LeaseScanWhenDue", "AiPlayerbot.LeaseScanWhenDue") ? 1 : 0;
     if (leaseScan != LeaseExpiry::ScanWhenDue().exchange(leaseScan))
         TB_LOG_BASIC("TortoiseBots: look for ended leases only when one is due (AiPlayerbot.LeaseScanWhenDue): %u", leaseScan);
+    uint32 const settledSlices = BotSlices::Clean(ReadLiveConfUint("SettledBotSlices", "AiPlayerbot.SettledBotSlices"));
+    if (settledSlices != BotSlices::Settled().exchange(settledSlices))
+        TB_LOG_BASIC("TortoiseBots: slices of the look at every bot in each update (AiPlayerbot.SettledBotSlices): %u", settledSlices);
+    uint32 const randomSlices = BotSlices::Clean(ReadLiveConfUint("RandomBotSlices", "AiPlayerbot.RandomBotSlices"));
+    if (randomSlices != BotSlices::RandomBots().exchange(randomSlices))
+        TB_LOG_BASIC("TortoiseBots: slices of the pool service's round over its bots (AiPlayerbot.RandomBotSlices): %u", randomSlices);
     uint32 const profileTop = std::min<uint32>(std::max<uint32>(
         ReadLiveConfUint("TurnProfileTop", "AiPlayerbot.TurnProfileTop", 40), 1), 5000);
     if (profileTop != sPlayerbotAIConfig.turnProfileTop)
@@ -919,6 +926,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 TB_LOG_BASIC("TortoiseBots: %s", serialDeferred.second.c_str());
             TB_LOG_BASIC("TortoiseBots: %s", ShortWalk::TakeWindow().c_str());
             TB_LOG_BASIC("TortoiseBots: %s", BotActivityLeaseManager::Instance().TakePerfLine().c_str());
+            TB_LOG_BASIC("TortoiseBots: %s", BotSlices::TakeLine().c_str());
             s_firstInstanceCalls = firstInstanceCalls;
             window.Reset();
             s_hostLineMs = nowMs ? nowMs : 1;

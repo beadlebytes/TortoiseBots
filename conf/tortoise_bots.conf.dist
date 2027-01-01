@@ -135,6 +135,19 @@ TortoiseBots.LogLevel = 2
 # Read at startup and on .reload config. aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.LeaseScanWhenDue = 0
 
+# Every world update looks at each bot to see whether it is still there. 8: one in eight gets that whole look, in turn; the
+# others are only asked whether they are still in the world. Logins, logouts and map changes are seen as fast as before.
+# 0 or 1: all of them, 64 at most.
+# With BotPerfHost 1, "BOTPERF slices" comes every 30 s, also at 0; hidden= should be 0.
+# Read at startup and on .reload config. aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.SettledBotSlices = 0
+
+# The pool service goes round all its bots once per RandomBotUpdateInterval (at least once a second), all in one update.
+# 10: a tenth of the bots after each tenth of that time. Each bot still comes once a round, with its own time since the last.
+# 0 or 1: all in one update, 64 at most. Same log line as above: gapMinMs= and gapMaxMs= are the times between two visits.
+# Read at startup and on .reload config. aiplayerbot.conf wins when it sets the key too.
+# AiPlayerbot.RandomBotSlices = 0
+
 # No players among the rpg targets of a bot whose travel target has no entry (0 = off, 1 = on). A travel target without an
 # entry has entry 0, and so has every player, so with 0 every player nearby becomes an rpg target then. This changes what
 # bots pick. With BotPerfHost 1, "BOTPERF cheapLookups" counts it every 30 s at both values: entryZero= searches, playersLetIn= players.

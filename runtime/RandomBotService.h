@@ -1,5 +1,6 @@
 #pragma once
 
+#include "BotSlices.h"
 #include <cstdint>
 #include <vector>
 #include <unordered_map>
@@ -125,7 +126,14 @@ private:
     // before the pinned, ladder and ring passes.
     void QueueOrderBots(uint32_t target, uint32_t perInterval, uint32_t& online, uint32_t& added);
     void LadderLog(uint32_t diff);
-    void RemoveExpiredBots(uint32_t diff);
+    void RemoveExpiredBots(BotSlices::Slice slice);
+    // Was this candidate a random bot at the last look, and is it one now? One that is gone within a minute of entering
+    // the world is set aside (the level ladder's hour). Returns whether it is one now.
+    bool NotePresence(size_t i);
+    // The regular work on the online bots of a slice: level, values' clean-up, strategy and seek rolls, gear.
+    void ServeBots(BotSlices::Slice slice, uint32_t cadence);
+    // Time since ServeBots came past this candidate last.
+    uint32_t GapMs(size_t i) const { return m_serviceClockMs - m_servedMs[i]; }
     uint32_t TargetCount() const;
     uint32_t DesiredTargetCount() const;
     bool TryAutoCreate(LineageRequest const* lineage = nullptr);
@@ -171,6 +179,9 @@ private:
     std::unordered_map<uint32_t, XpProgress> m_xpProgress;
     uint32_t m_quickLogoutLogMs = 0;
     uint32_t m_serviceElapsedMs = 0;
+    uint32_t m_serviceClockMs = 0;     // the pool service's own clock
+    std::vector<uint32_t> m_servedMs;  // per candidate: that clock when ServeBots came past it last
+    BotSlices::Turn m_sliceTurn;       // AiPlayerbot.RandomBotSlices
     // Service pass counter; spreads ProcessBot so each bot gets it about once
     // every kProcessBotIntervalMs, whatever the service cadence.
     uint32_t m_servicePass = 0;

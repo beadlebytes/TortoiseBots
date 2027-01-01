@@ -54,6 +54,7 @@
 #include <array>
 #include <cstring>
 #include "HostPerf.h"
+#include "BotSlices.h"
 #include "CombatQueuePerf.h"
 #include "BandWaitProof.h"
 #include "TurnKind.h"
@@ -11041,13 +11042,30 @@ void BotManager::OnWorldUpdate(uint32_t diff)
     // Core owns Headless session lifecycle (queue, LoginPlayer dispatch, reclaim).
     // Module only tracks BotRecord and polls adapter state. No pending promotion.
     uint32_t pendingAdd = 0; // L-io: logins in flight (AiPlayerbot.PoolLoginsInFlight)
+    // AiPlayerbot.SettledBotSlices: a settled bot of another slice is only asked whether it is still in the world, so a
+    // map change is seen in the same update as before. A logout clears the mark and a login has not set it yet.
+    BotSlices::Counts& looks = BotSlices::Window();
+    ++looks.updates;
+    BotSlices::Slice const slice = m_settledTurn.Next(BotSlices::Settled().load(std::memory_order_relaxed));
     for (auto it = m_bots.begin(); it != m_bots.end(); )
     {
         BotEntry& entry = it->second;
         BotRecord& rec = entry.record;
         if (rec.lifecycle == BotLifecycle::PendingAdd)
             ++pendingAdd;
+        bool const settled = rec.lifecycle == BotLifecycle::InWorld && rec.enteredWorld && rec.syncedInWorld &&
+            entry.aiAdapter && entry.aiAdapter->IsAttachedInWorld();
+        if (settled && !slice.Has(it->first))
+        {
+            ++looks.glances;
+            ++rec.ticksInWorld;
+            ++it;
+            continue;
+        }
+        ++looks.looks;
         ::Player* p = sObjectAccessor.FindPlayer(rec.characterGuid);
+        if (settled && (!p || !p->GetSession() || p->GetSession()->HasNetworkTransport() || !entry.aiAdapter->IsUsable()))
+            ++looks.hidden;
         HeadlessSessionState state = BotSessionAdapter::GetHeadlessSessionState(rec.characterGuid);
 
         if (rec.lifecycle == BotLifecycle::Removing)

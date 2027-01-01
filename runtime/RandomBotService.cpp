@@ -9,6 +9,7 @@
 #include "runtime/policy/pvp/WorldPvpSeekPolicy.h"
 #include "runtime/policy/pvp/WorldPvpFightPolicy.h"
 #include "HireLifecycle.h"
+#include "HostPerf.h"
 #include "CommandedGroupQuery.h"
 #include "ClaimLifecycle.h"
 #include "AltBotService.h"
@@ -288,6 +289,7 @@ void RandomBotService::LoadCandidates()
     m_ageMs.clear();
     m_strategyAgeMs.clear();
     m_randomizeAgeMs.clear();
+    m_servedMs.clear();
     m_rndBotAccountIds.clear();
     m_nextCandidate = 0;
 
@@ -1245,7 +1247,49 @@ void RandomBotService::ForgetDeliberateLogout(ObjectGuid guid)
     }
 }
 
-void RandomBotService::RemoveExpiredBots(uint32_t diff)
+bool RandomBotService::NotePresence(size_t i)
+{
+    Candidate const& candidate = m_candidates[i];
+    if (m_wasBot.size() != m_candidates.size())
+        m_wasBot.resize(m_candidates.size(), 0);
+    if (!BotManager::Instance().IsRandomBot(candidate.characterGuid))
+    {
+        // Was a bot last interval and is gone within a minute of entering the world (or
+        // never entered it): whatever threw it out - a saved stun, a bad spot, a refused
+        // login - will do so again, so the level ladder does not pick it again for an
+        // hour instead of every interval.
+        if (sPlayerbotAIConfig.levelLadder && m_wasBot[i] && m_ageMs[i] < 60000)
+        {
+            if (m_ladderRetryMs.size() != m_candidates.size())
+                m_ladderRetryMs.resize(m_candidates.size(), 0);
+            uint32_t nowMs = WorldTimer::getMSTime();
+            m_ladderRetryMs[i] = nowMs + LADDER_QUICK_LOGOUT_HOLD_MS;
+            ++m_quickLogouts;
+            if (nowMs - m_quickLogoutLogMs >= 60000)
+            {
+                m_quickLogoutLogMs = nowMs;
+                TB_LOG_BASIC("TortoiseBots: level ladder: %s (level %u) left %u ms after entering the world - set aside for an hour (%u such quick logouts so far)",
+                    candidate.characterGuid.GetString().c_str(), uint32(candidate.level), m_ageMs[i], m_quickLogouts);
+            }
+        }
+        m_wasBot[i] = 0;
+        m_ageMs[i] = 0;
+        m_xpProgress.erase(candidate.characterGuid.GetCounter());
+        return false;
+    }
+    // In slices the look over all bots can come right after a removal and find the record still leaving. That bot was let
+    // go on purpose or is on its way out already: marking it here again would read as a quick logout once it is gone.
+    if (!m_wasBot[i] && BotSlices::RandomBots().load(std::memory_order_relaxed))
+    {
+        BotRecord const* const record = BotManager::Instance().FindBot(candidate.characterGuid);
+        if (record && record->lifecycle == BotLifecycle::Removing)
+            return true;
+    }
+    m_wasBot[i] = 1;
+    return true;
+}
+
+void RandomBotService::RemoveExpiredBots(BotSlices::Slice slice)
 {
     std::set<uint32_t> unfinishedOrderBots;
     if (GuildOrders::IsAvailable())
@@ -1256,34 +1300,11 @@ void RandomBotService::RemoveExpiredBots(uint32_t diff)
     for (size_t i = 0; i < m_candidates.size(); ++i)
     {
         Candidate const& candidate = m_candidates[i];
-        if (m_wasBot.size() != m_candidates.size())
-            m_wasBot.resize(m_candidates.size(), 0);
-        if (!BotManager::Instance().IsRandomBot(candidate.characterGuid))
-        {
-            // Was a bot last interval and is gone within a minute of entering the world (or
-            // never entered it): whatever threw it out - a saved stun, a bad spot, a refused
-            // login - will do so again, so the level ladder does not pick it again for an
-            // hour instead of every interval.
-            if (sPlayerbotAIConfig.levelLadder && m_wasBot[i] && m_ageMs[i] < 60000)
-            {
-                if (m_ladderRetryMs.size() != m_candidates.size())
-                    m_ladderRetryMs.resize(m_candidates.size(), 0);
-                uint32_t nowMs = WorldTimer::getMSTime();
-                m_ladderRetryMs[i] = nowMs + LADDER_QUICK_LOGOUT_HOLD_MS;
-                ++m_quickLogouts;
-                if (nowMs - m_quickLogoutLogMs >= 60000)
-                {
-                    m_quickLogoutLogMs = nowMs;
-                    TB_LOG_BASIC("TortoiseBots: level ladder: %s (level %u) left %u ms after entering the world - set aside for an hour (%u such quick logouts so far)",
-                        candidate.characterGuid.GetString().c_str(), uint32(candidate.level), m_ageMs[i], m_quickLogouts);
-                }
-            }
-            m_wasBot[i] = 0;
-            m_ageMs[i] = 0;
-            m_xpProgress.erase(candidate.characterGuid.GetCounter());
+        if (!slice.Has(candidate.characterGuid.GetCounter()))
             continue;
-        }
-        m_wasBot[i] = 1;
+        uint32_t const diff = GapMs(i);
+        if (!NotePresence(i))
+            continue;
 
         BotRecord* record = BotManager::Instance().FindBot(candidate.characterGuid);
         if (!record || !record->enteredWorld)
@@ -2048,45 +2069,91 @@ void RandomBotService::Update(uint32_t diff)
 
     uint32_t cadence = std::max<uint32_t>(1000, sPlayerbotAIConfig.randomBotUpdateInterval);
     m_serviceElapsedMs += diff;
-    if (m_serviceElapsedMs < cadence)
+    m_serviceClockMs += diff;
+    bool const roundDue = m_serviceElapsedMs >= cadence;
+    // AiPlayerbot.RandomBotSlices: the bots are served a slice at a time all through the round, the work on the pool as a
+    // whole still once at its end. 0: everything at the end of the round.
+    uint32_t const slices = BotSlices::RandomBots().load(std::memory_order_relaxed);
+    uint32_t const slicesDue = m_sliceTurn.Due(diff, cadence, slices);
+    if (!roundDue && !slicesDue)
         return;
 
-    uint32_t elapsed = m_serviceElapsedMs;
-    m_serviceElapsedMs = 0;
-
-    // Bounded auto-create: up to 5 creations per cadence if progressing toward target
-    if (sPlayerbotAIConfig.randomBotAutoCreate)
+    uint32_t const elapsed = m_serviceElapsedMs;
+    if (roundDue)
     {
-        static uint32_t autoCreateBatch = 0;
-        StartZoneCountsForBatch(++autoCreateBatch);
-        for (int i = 0; i < 5; ++i)
+        m_serviceElapsedMs = 0;
+
+        HostPerf::Scope upkeepTimer(HostPerf::RandomUpkeep);
+        // Bounded auto-create: up to 5 creations per cadence if progressing toward target
+        if (sPlayerbotAIConfig.randomBotAutoCreate)
         {
-            if (!TryAutoCreate())
-                break;
+            static uint32_t autoCreateBatch = 0;
+            StartZoneCountsForBatch(++autoCreateBatch);
+            for (int i = 0; i < 5; ++i)
+            {
+                if (!TryAutoCreate())
+                    break;
+            }
         }
+
+        UpdateLineage(elapsed);
     }
 
-    UpdateLineage(elapsed);
-
     if (!sPlayerbotAIConfig.randomBotAutologin)
+    {
+        m_servedMs.clear(); // no age grows meanwhile
         return;
+    }
 
     if (!m_pinnedResolved)
         ResolvePinnedBots();
-    RemoveExpiredBots(elapsed);
+    if (m_servedMs.size() != m_candidates.size())
+        m_servedMs.resize(m_candidates.size(), m_serviceClockMs - elapsed);
+
+    auto const serve = [this, cadence](BotSlices::Slice slice)
+    {
+        uint64_t const startUs = HostPerf::On() ? HostPerf::NowUs() : 0;
+        RemoveExpiredBots(slice);
+        ServeBots(slice, cadence);
+        if (startUs)
+            BotSlices::Window().sliceUsMax = std::max(BotSlices::Window().sliceUsMax,
+                static_cast<uint32_t>(HostPerf::NowUs() - startUs));
+    };
+    for (uint32_t i = 0; i < slicesDue; ++i)
+        serve(m_sliceTurn.Next(slices));
+    if (!roundDue)
+        return;
+
+    if (!slices)
+        serve(BotSlices::Slice());
+    HostPerf::Scope upkeepTimer(HostPerf::RandomUpkeep);
+    // The pool must not log a bot in again before its quick logout is noted, whichever slice it belongs to.
+    if (slices)
+        for (size_t i = 0; i < m_candidates.size(); ++i)
+            NotePresence(i);
     if (sPlayerbotAIConfig.levelLadder)
         LadderLog(elapsed);
+    MaintainOnlinePool();
+}
 
-    ++m_servicePass;
+void RandomBotService::ServeBots(BotSlices::Slice slice, uint32_t cadence)
+{
+    if (!slice.index)
+        ++m_servicePass;
     int64_t const passTime = int64_t(time(nullptr));
     uint32 const processEvery = std::max<uint32>(1, kProcessBotIntervalMs / std::max<uint32>(1, cadence));
     for (size_t i = 0; i < m_candidates.size(); ++i)
     {
         Candidate const& candidate = m_candidates[i];
+        if (!slice.Has(candidate.characterGuid.GetCounter()))
+            continue;
+        uint32_t const elapsed = GapMs(i);
+        m_servedMs[i] = m_serviceClockMs;
         BotRecord* record = BotManager::Instance().FindBot(candidate.characterGuid);
         Player* player = sObjectAccessor.FindPlayer(candidate.characterGuid);
         if (!record || !record->enteredWorld || !player)
             continue;
+        BotSlices::Window().Visit(elapsed);
 
         // Keep the cached level current for the level ladder (a level-up while online).
         uint8_t const cachedLevel = m_candidates[i].level;
@@ -2167,8 +2234,6 @@ void RandomBotService::Update(uint32_t diff)
             m_randomizeAgeMs[i] = 0;
         }
     }
-
-    MaintainOnlinePool();
 }
 
 void RandomBotService::Shutdown()

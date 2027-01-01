@@ -4,6 +4,7 @@
 // do not own sessions, players, AI instances, or random-bot population.
 
 #include "LockWaitStats.h"
+#include "HostPerf.h"
 #include "CommandedGroupQuery.h"
 #include "../ai/playerbot/RandomBotFacade.h"
 #include "runtime/BotActivityLease.h"
@@ -445,6 +446,7 @@ void RandomBotFacade::RefreshAuctionPrices(uint32 diff)
     if (elapsed >= intervalMs)
     {
         elapsed = 0;
+        TortoiseBots::HostPerf::Scope timer(TortoiseBots::HostPerf::RandomPrices);
         LoadAuctionPrices();
     }
 }
