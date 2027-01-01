@@ -290,6 +290,9 @@ void RandomBotService::LoadCandidates()
     m_strategyAgeMs.clear();
     m_randomizeAgeMs.clear();
     m_servedMs.clear();
+    // By place in the list, like the ages: a new character must not take over the mark or the hold of an old one.
+    m_wasBot.clear();
+    m_ladderRetryMs.clear();
     m_rndBotAccountIds.clear();
     m_nextCandidate = 0;
 
