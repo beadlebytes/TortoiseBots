@@ -7,6 +7,7 @@ import collections
 import pathlib
 import re
 import sys
+import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 TABLE_RE = re.compile(r'^\s*\{"([A-Za-z0-9_-]+)",\s*(Handle\w+)\s*,', re.M)
@@ -33,6 +34,11 @@ def main():
         print("FAIL", f)
     print("OK" if not failures else f"FAILED {len(failures)}")
     return 1 if failures else 0
+
+
+class CommandNames(unittest.TestCase):
+    def test_no_name_or_handler_twice(self):
+        self.assertEqual(main(), 0)
 
 
 if __name__ == "__main__":
