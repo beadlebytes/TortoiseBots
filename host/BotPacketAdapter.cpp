@@ -6,6 +6,7 @@
 #include "../runtime/BotChatGate.h"
 #include "../runtime/BotLfgWhisperInbox.h"
 #include "../runtime/BotManager.h"
+#include "../runtime/CasterMoveStuckLog.h" // temporary, log only
 #include "../runtime/MeleeFlankProbeGlue.h" // melee flank probe (temporary)
 #include "../runtime/DeathRecapGlue.h"
 #include "../runtime/OpenGroupService.h"
@@ -292,6 +293,8 @@ bool BotPacketAdapter::CanPacketSend(WorldSession* session, WorldPacket const& p
         if (!PlayerbotAIStorage::Instance().GetBotGuid(session->GetPlayer(), botGuid,
                 opcode == SMSG_MESSAGECHAT ? &gate : nullptr))
             return true;
+        if (opcode == SMSG_CAST_RESULT)
+            CasterMoveStuckLog::NoteCastResultSent(botGuid.GetCounter(), packet); // temporary, log only
         if (opcode == SMSG_GROUP_INVITE)
             TB_LOG_DEBUG("TortoiseBots: ServerScript CanPacketSend bot outgoing SMSG_GROUP_INVITE to bot guid %u", botGuid.GetCounter());
         // A real player whispering an advertising bot LFG leader talks to BotLfgService, not to the AI.

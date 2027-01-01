@@ -25,10 +25,23 @@ void NoteFlee(Player* bot);
 void NoteRefused(Player* bot);
 // The core accepted this cast.
 void NoteCast(Player* bot, Spell* spell);
-// SMSG_CAST_RESULT: the core ended, cancelled or refused a cast.
-void NoteCastResult(Player* bot, WorldPacket const& packet);
+// SMSG_CAST_RESULT leaves the core, on the thread that sends it; the message may reach the bot later.
+void NoteCastResultSent(std::uint32_t guidLow, WorldPacket const& packet);
+// SMSG_CAST_RESULT reached the bot: the core ended, cancelled or refused a cast. waitMs: the bot's wait as it stands.
+void NoteCastResult(Player* bot, WorldPacket const& packet, std::uint32_t waitMs);
 // The module cancelled the bot's spell.
 void NoteCut(Player* bot, std::uint32_t spellId);
+// One update of the bot (PlayerbotAI::UpdateAI): what this thread cuts of the bot's casts meanwhile is the bot's doing.
+class UpdateScope
+{
+public:
+    explicit UpdateScope(Player* bot);
+    ~UpdateScope();
+    UpdateScope(UpdateScope const&) = delete;
+    UpdateScope& operator=(UpdateScope const&) = delete;
+private:
+    std::uint32_t m_before;
+};
 // World thread, every five minutes: the totals of the bots with even or odd ids; empty with the setting 0.
 std::string TakeLine(std::uint32_t sec, bool odd);
 

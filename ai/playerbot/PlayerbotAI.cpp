@@ -490,6 +490,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
                 self->C3EndTurn(combat, startUs);
         }
     } const c3Scope{this, c3On, c3Combat, c3Combat ? TortoiseBots::HostPerf::NowUs() : 0};
+    TortoiseBots::CasterMoveStuckLog::UpdateScope const casterUpdate(bot); // temporary, log only
 
     ai::turnprof::SectionSequence profUpdateAi;
     static uint16_t profUpdateAi1 = 0;

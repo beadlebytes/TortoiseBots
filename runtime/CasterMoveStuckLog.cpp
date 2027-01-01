@@ -43,6 +43,13 @@ std::array<Shard, kShards>& Shards()
 }
 Shard& ShardOf(std::uint32_t guid) { return Shards()[guid % kShards]; }
 
+// The bot whose update runs on this thread, 0 = none.
+std::uint32_t& UpdatingBot()
+{
+    static thread_local std::uint32_t guidLow = 0; // T4: thread-local
+    return guidLow;
+}
+
 bool On() { return CS::Conf().on.load(std::memory_order_relaxed) != 0; }
 std::uint32_t MinMs() { return CS::Conf().sec.load(std::memory_order_relaxed) * 1000; }
 std::uint32_t LogEveryMs() { return CS::Conf().logEverySec.load(std::memory_order_relaxed) * 1000; }
@@ -266,7 +273,44 @@ void NoteCut(Player* bot, std::uint32_t spellId)
         it->second.NoteCut(WorldTimer::getMSTime(), spellId, shard.totals);
 }
 
-void NoteCastResult(Player* bot, WorldPacket const& packet)
+void NoteCastResultSent(std::uint32_t guidLow, WorldPacket const& packet)
+{
+    if (!On() || packet.size() < 6)
+        return;
+    WorldPacket p(packet);
+    p.rpos(0);
+    std::uint32_t spellId;
+    std::uint8_t status;
+    std::uint8_t reason;
+    p >> spellId >> status >> reason;
+    if (status == 0 || reason != SPELL_FAILED_INTERRUPTED)
+        return;
+    Shard& shard = ShardOf(guidLow);
+    std::lock_guard<std::mutex> const guard(shard.lock);
+    auto const it = shard.bots.find(guidLow);
+    if (it != shard.bots.end())
+        it->second.NoteCutSent(WorldTimer::getMSTime(), spellId, UpdatingBot() == guidLow);
+}
+
+UpdateScope::UpdateScope(Player* bot) : m_before(UpdatingBot())
+{
+    if (!On() || !bot)
+        return;
+    std::uint32_t const guid = bot->GetGUIDLow();
+    UpdatingBot() = guid;
+    Shard& shard = ShardOf(guid);
+    std::lock_guard<std::mutex> const guard(shard.lock);
+    auto const it = shard.bots.find(guid);
+    if (it != shard.bots.end())
+        it->second.NoteUpdate(WorldTimer::getMSTime());
+}
+
+UpdateScope::~UpdateScope()
+{
+    UpdatingBot() = m_before;
+}
+
+void NoteCastResult(Player* bot, WorldPacket const& packet, std::uint32_t waitMs)
 {
     if (!On() || !bot || packet.size() < 5)
         return;
@@ -297,6 +341,20 @@ void NoteCastResult(Player* bot, WorldPacket const& packet)
         Spell* const current = bot->GetCurrentSpell(CURRENT_GENERIC_SPELL);
         if (current && current->m_spellInfo->Id == spellId)
             return;
+    }
+    else
+    {
+        // A root is not in it: a rooted bot can cast.
+        bool const held = bot->HasUnitState(UNIT_STAT_CAN_NOT_REACT_OR_LOST_CONTROL) || bot->IsPolymorphed() ||
+            bot->HasFlag(UNIT_FIELD_FLAGS, UNIT_FLAG_SILENCED);
+        bool const moving = !bot->movespline->Finalized() || (bot->m_movementInfo.GetMovementFlags() & MOVEFLAG_MASK_MOVING);
+        CS::CutWhile const state = held ? CS::CutWhile::Held : (moving ? CS::CutWhile::Walking : CS::CutWhile::Free);
+        std::uint32_t const guid = bot->GetGUIDLow();
+        Shard& shard = ShardOf(guid);
+        std::lock_guard<std::mutex> const guard(shard.lock);
+        auto const it = shard.bots.find(guid);
+        if (it != shard.bots.end())
+            it->second.NoteCutRest(waitMs, state, shard.totals);
     }
     NoteCut(bot, spellId);
 }

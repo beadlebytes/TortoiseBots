@@ -70,6 +70,14 @@ inline char const* Name(End end)
     return end < End::Count ? names[static_cast<std::size_t>(end)] : "?";
 }
 
+// What the bot was doing when a cut from outside reached it.
+enum class CutWhile : std::uint8_t
+{
+    Free,    // it could have gone on at once
+    Walking, // most likely its own walk ended the cast
+    Held     // stunned, feared, silenced: it could do nothing anyway
+};
+
 // What one turn saw, after the engine ran.
 struct Turn
 {
@@ -106,6 +114,14 @@ struct Totals
     std::uint64_t refused = 0;
     std::uint64_t noTurn = 0;
     std::uint64_t heldBack = 0;
+    // Cuts that came from outside the bot's own turn, and what was left of the bot's wait for its cast.
+    std::uint64_t serverCut = 0;
+    std::uint64_t restMs = 0;
+    std::uint64_t restMaxMs = 0;
+    std::uint64_t walkCut = 0; // CutWhile::Walking and Held: counted apart, not in the three above
+    std::uint64_t walkRestMs = 0;
+    std::uint64_t heldCut = 0;
+    std::uint64_t heldRestMs = 0;
 
     void Add(Totals const& o)
     {
@@ -123,6 +139,13 @@ struct Totals
         refused += o.refused;
         noTurn += o.noTurn;
         heldBack += o.heldBack;
+        serverCut += o.serverCut;
+        restMs += o.restMs;
+        restMaxMs = restMaxMs > o.restMaxMs ? restMaxMs : o.restMaxMs;
+        walkCut += o.walkCut;
+        walkRestMs += o.walkRestMs;
+        heldCut += o.heldCut;
+        heldRestMs += o.heldRestMs;
     }
 };
 
@@ -231,6 +254,42 @@ public:
         m_castSpell = 0;
         if (m_fight && m_cast.Ago(nowMs) <= 2 * static_cast<std::int64_t>(m_barMs))
             ++totals.cut;
+    }
+
+    // The bot's update began: its wait was just counted down to this moment.
+    void NoteUpdate(std::uint32_t nowMs) { m_update.Set(nowMs); }
+
+    // The core sends "interrupted", on any thread; ownTurn: from inside this bot's own update.
+    void NoteCutSent(std::uint32_t nowMs, std::uint32_t spell, bool ownTurn)
+    {
+        m_cutSent = Mark();
+        if (ownTurn || !m_fight || !spell || spell != m_castSpell || m_cast.Ago(nowMs) > 2 * static_cast<std::int64_t>(m_barMs))
+            return;
+        m_cutSent.Set(nowMs);
+        m_cutCastMs = m_cast.ms;
+    }
+
+    // The same message reached the bot. waitMs: its wait as it stands, counted down only in the bot's updates; so the
+    // time from the last update to the cut comes off (a bot updated since then: on).
+    void NoteCutRest(std::uint32_t waitMs, CutWhile state, Totals& totals)
+    {
+        Mark const sent = m_cutSent;
+        m_cutSent = Mark();
+        if (!sent.set || !m_update.set || m_cutCastMs != m_cast.ms)
+            return;
+        std::int64_t const left = static_cast<std::int64_t>(waitMs) - static_cast<std::int32_t>(sent.ms - m_update.ms);
+        std::uint64_t const restMs = left > 0 ? static_cast<std::uint64_t>(left) : 0;
+        if (state != CutWhile::Free)
+        {
+            bool const walking = state == CutWhile::Walking;
+            ++(walking ? totals.walkCut : totals.heldCut);
+            (walking ? totals.walkRestMs : totals.heldRestMs) += restMs;
+            return;
+        }
+        ++totals.serverCut;
+        totals.restMs += restMs;
+        if (restMs > totals.restMaxMs)
+            totals.restMaxMs = restMs;
     }
 
     // One turn. True: a line is due.
@@ -396,6 +455,9 @@ private:
     std::uint32_t m_barMs = 0;
     std::uint32_t m_castMs = 0; // bar and channel
     Mark m_cast;
+    Mark m_update;
+    Mark m_cutSent;
+    std::uint32_t m_cutCastMs = 0; // the cast it cut
 };
 
 // "reach spell" -> "reach_spell": one word per field.
@@ -421,17 +483,22 @@ inline std::string StretchLine(Stretch const& s, std::string const& bot, std::ui
 
 inline std::string TotalsLine(Totals const& t, std::uint32_t sec, bool odd)
 {
-    char buf[512];
+    char buf[768];
     std::snprintf(buf, sizeof(buf), "caster stuck totals %s ids: last %u s fights=%llu fightsec=%llu targetsec=%llu fleesec=%llu "
         "stucksec=%llu stretches=%llu over10s=%llu casts=%llu instants=%llu cut=%llu deaths=%llu refused=%llu noturn=%llu "
-        "linesheldback=%llu", odd ? "odd" : "even", sec,
+        "linesheldback=%llu servercut=%llu restms=%llu restmaxms=%llu walkcut=%llu walkrestms=%llu "
+        "heldcut=%llu heldrestms=%llu", odd ? "odd" : "even", sec,
         static_cast<unsigned long long>(t.fights), static_cast<unsigned long long>(t.fightMs / 1000),
         static_cast<unsigned long long>(t.targetMs / 1000), static_cast<unsigned long long>(t.fleeMs / 1000),
         static_cast<unsigned long long>(t.stuckMs / 1000), static_cast<unsigned long long>(t.stretches),
         static_cast<unsigned long long>(t.longOnes), static_cast<unsigned long long>(t.casts),
         static_cast<unsigned long long>(t.instants), static_cast<unsigned long long>(t.cut),
         static_cast<unsigned long long>(t.deaths), static_cast<unsigned long long>(t.refused),
-        static_cast<unsigned long long>(t.noTurn), static_cast<unsigned long long>(t.heldBack));
+        static_cast<unsigned long long>(t.noTurn), static_cast<unsigned long long>(t.heldBack),
+        static_cast<unsigned long long>(t.serverCut), static_cast<unsigned long long>(t.restMs),
+        static_cast<unsigned long long>(t.restMaxMs), static_cast<unsigned long long>(t.walkCut),
+        static_cast<unsigned long long>(t.walkRestMs), static_cast<unsigned long long>(t.heldCut),
+        static_cast<unsigned long long>(t.heldRestMs));
     return buf;
 }
 

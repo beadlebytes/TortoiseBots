@@ -24,7 +24,7 @@ HOST = read("host/BotHostAdapter.cpp")
 class CasterMoveStuckWiringTest(unittest.TestCase):
     def test_every_call_leaves_at_once_when_off(self):
         calls = re.findall(r"^void (\w+)\(", HEADER, re.M)
-        self.assertEqual(len(calls), 9)
+        self.assertEqual(len(calls), 10)
         for name in calls:
             self.assertRegex(GLUE, r"\nvoid %s\([^)]*\)\n\{\n    if \(!On\(\)" % name)
 
@@ -55,7 +55,13 @@ class CasterMoveStuckWiringTest(unittest.TestCase):
         # This core sends no SMSG_SPELL_FAILURE: what it cancels is seen in the cast result.
         packets = read("ai/playerbot/PlayerbotAIPackets.cpp")
         result = packets[packets.index("case SMSG_CAST_RESULT:"):packets.index("default:", packets.index("case SMSG_CAST_RESULT:"))]
-        self.assertIn("\n        " + LOG + "NoteCastResult(bot, packet);\n", result)
+        self.assertIn("\n        " + LOG + "NoteCastResult(bot, packet, GetAIInternalUpdateDelay());\n", result)
+        # Whose turn cut it is known only on the sending thread, before the message waits in a queue.
+        host = read("host/BotPacketAdapter.cpp")
+        sent = host.index("CasterMoveStuckLog::NoteCastResultSent(botGuid.GetCounter(), packet);")
+        self.assertLess(sent, host.index("DeliverNowOrHold(botGuid.GetRawValue(), PacketRoute::BotOutgoing, packet);"))
+        update = AI[AI.index("void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)"):]
+        self.assertLess(update.index(LOG + "UpdateScope const casterUpdate(bot);"), update.index("aiInternalUpdateDelay -= elapsed;"))
         self.assertIn("\"member\" : \"no spot\";\n    if (succeeded)\n        " + LOG + "NoteFlee(bot);\n", MOVES)
         self.assertIn("ai->SetJumpStart(jumpStart());\n    " + LOG + "NoteJump(bot);", MOVES)
         self.assertEqual(read("ai/playerbot/PlayerbotAIPackets.cpp").count(LOG + "NoteKnockback(bot);"), 1)

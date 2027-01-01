@@ -234,6 +234,46 @@ int main()
         b.NoteCut(5000, 15407, t);
         CHECK(t.cut == 0 && t.casts == 2 && t.instants == 0);
     }
+    // A cut from outside the bot's turn: the wait left is the stored one less the time since the bot's last update.
+    {
+        Bot b;
+        Totals t;
+        b.Step(Chasing(0, End::Stopped), t, kMin, kEvery, s);
+        b.NoteUpdate(1000);
+        b.NoteCast(1000, 585, 2500, 0, t, kMin, kEvery, s);
+        b.NoteUpdate(1400);
+        b.NoteCutSent(1700, 585, false);
+        b.NoteCutRest(2100, CutWhile::Free, t); // 2500 - 400 stored, 300 ago
+        b.NoteCut(1720, 585, t);
+        CHECK(t.cut == 1 && t.serverCut == 1 && t.restMs == 1800 && t.restMaxMs == 1800);
+        b.NoteCutRest(2100, CutWhile::Free, t); // told once
+        CHECK(t.serverCut == 1);
+        // Its own cancel, and another spell's: not counted.
+        b.NoteCast(3000, 585, 2500, 0, t, kMin, kEvery, s);
+        b.NoteCutSent(3100, 585, true);
+        b.NoteCutRest(2400, CutWhile::Free, t);
+        b.NoteCutSent(3100, 589, false);
+        b.NoteCutRest(2400, CutWhile::Free, t);
+        CHECK(t.serverCut == 1);
+        // The bot's turn came between the cut and the message: the time since the cut goes on top again.
+        b.NoteCutSent(3100, 585, false);
+        b.NoteUpdate(3150);
+        b.NoteCutRest(1000, CutWhile::Free, t);
+        CHECK(t.serverCut == 2 && t.restMs == 2850 && t.restMaxMs == 1800);
+        // Or it cast anew in that turn: the wait is the new cast's.
+        b.NoteCast(5000, 585, 2500, 0, t, kMin, kEvery, s);
+        b.NoteCutSent(5100, 585, false);
+        b.NoteCast(5150, 585, 2500, 0, t, kMin, kEvery, s);
+        b.NoteCutRest(2500, CutWhile::Free, t);
+        CHECK(t.serverCut == 2);
+        // Walking and held go apart; a wait already over is 0.
+        b.NoteUpdate(5150);
+        b.NoteCutSent(5250, 585, false);
+        b.NoteCutRest(2500, CutWhile::Walking, t);
+        b.NoteCutSent(5250, 585, false);
+        b.NoteCutRest(50, CutWhile::Held, t);
+        CHECK(t.serverCut == 2 && t.walkCut == 1 && t.walkRestMs == 2400 && t.heldCut == 1 && t.heldRestMs == 0);
+    }
     // A long cast or channel gives no turns: one fight, its time counted, a death in it too. Longer than that is a gap.
     {
         Bot b;
@@ -290,12 +330,12 @@ int main()
     {
         Totals a, b;
         CHECK(TotalsLine(a, 300, false) == "caster stuck totals even ids: last 300 s fights=0 fightsec=0 targetsec=0 fleesec=0 stucksec=0 "
-            "stretches=0 over10s=0 casts=0 instants=0 cut=0 deaths=0 refused=0 noturn=0 linesheldback=0");
-        b = {1, 2000, 3000, 4000, 5000, 6, 7, 8, 9, 10, 11, 12, 13, 14};
+            "stretches=0 over10s=0 casts=0 instants=0 cut=0 deaths=0 refused=0 noturn=0 linesheldback=0 servercut=0 restms=0 restmaxms=0 walkcut=0 walkrestms=0 heldcut=0 heldrestms=0");
+        b = {1, 2000, 3000, 4000, 5000, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21};
         a.Add(b);
         a.Add(b);
         CHECK(TotalsLine(a, 1, true) == "caster stuck totals odd ids: last 1 s fights=2 fightsec=4 targetsec=6 fleesec=8 stucksec=10 "
-            "stretches=12 over10s=14 casts=16 instants=18 cut=20 deaths=22 refused=24 noturn=26 linesheldback=28");
+            "stretches=12 over10s=14 casts=16 instants=18 cut=20 deaths=22 refused=24 noturn=26 linesheldback=28 servercut=30 restms=32 restmaxms=17 walkcut=36 walkrestms=38 heldcut=40 heldrestms=42");
     }
     CHECK(Conf().on.load() == 0 && Conf().sec.load() == 5 && Conf().logEverySec.load() == 10);
 
