@@ -45,6 +45,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.ActionPickCache`](#aiplayerbotactionpickcache) | `0` | A bot's list of possible actions is filled with less work; the list is the same. |
 | [`AiPlayerbot.ActionPickSkipTriggers`](#aiplayerbotactionpickcache) | `0` | Chat and packet triggers are only checked after their event came in. |
 | [`AiPlayerbot.ActionPickCompare`](#aiplayerbotactionpickcache) | `0` | Test only: `1` compares both with the old way, `2` times them. |
+| [`AiPlayerbot.ShortWalkGuardsFirst`](#aiplayerbotshortwalkguardsfirst) | `0` | A bot without a trip asks the guards before it plans a short walk. |
 | [`AiPlayerbot.CheapLookups`](#aiplayerbotcheaplookups) | `0` | Three lookups that grow with the crowd give the same answers with less work. |
 | [`AiPlayerbot.RpgTargetsSkipPlayers`](#aiplayerbotrpgtargetsskipplayers) | `0` | A travel target without an entry no longer makes every nearby player an rpg target. |
 | [`AiPlayerbot.TravelPlanSnapshot`](#aiplayerbottravelplansnapshot) | `0` | A long move plan reads a snapshot of the bot taken at its start, not the live bot. |
@@ -479,6 +480,12 @@ With `1` the trigger list (trigger, first relevance, whether it leads to an rpg 
 With `2` the pick works as with `1`, and one candidate in 20 is also scored the old way twice, only to compare. Some rpg triggers roll a random number, so even two old-way runs can disagree. Whenever the cached result and the first old run differ in relevance or reason, an `RPGCACHE differ` line names the bot, the target's entry and all three results. Every 50 samples an `RPGCACHE summary` line gives `checks`, `sampled`, `differ` (cached vs old) and `oldSelfDiffer` (old vs old). `differ` close to `oldSelfDiffer` means the cache changes nothing beyond that chance.
 
 </details>
+
+### `AiPlayerbot.ShortWalkGuardsFirst`
+A bot that found no trip looks at up to four random places 20 to 50 yards away for a short walk. `0` plans the path to the place first and then asks whether guards close it for the bot. `1` asks the guards first, which is a look in a list, so no path is planned to a place where the bot may not stand. The bot takes the same walks either way, with one exception: a path search also loads the navmesh squares around it. With `1` that search is missing at a guarded place, so a later place in a square that is not loaded yet is skipped.
+**Default:** `0` (off) · **Values:** `0` off, `1` on · **Restart:** not needed (`.reload config`)
+
+With `BotPerfHost = 1`, a `BOTPERF shortWalk` line comes about every 30 s, also at `0`: `guardsFirst` the setting, `places` asked about, `paths` planned, `pathUs` their time together, `guarded` places that guards close, `walks` that began. At `0` the guards are only asked about places that had a path, so `guarded` is the least number of paths that `1` would save, and it can not be compared with `guarded` at `1`. Compare `paths` per place and `walks` per place instead. Leave out the window in which the setting changed.
 
 ### `AiPlayerbot.ActionPickCache`
 Fills a bot's list of possible actions (the queue) each turn with less work and the same result, together with `AiPlayerbot.ActionPickSkipTriggers`. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
