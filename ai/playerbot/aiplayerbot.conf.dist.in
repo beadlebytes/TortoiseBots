@@ -3782,19 +3782,6 @@ AiPlayerbot.TravelGraphBridge = 0
 # before any save of the travel graph.
 AiPlayerbot.TravelLinkFloor = 1
 
-# Road waypoint check. The path of a tab-separated file of places that might become
-# travel nodes (first line: column names; needed: map, x, y and z_ground or z;
-# optional: cand, zone). z_ground is a terrain height: the highest walkable ground
-# from 65 yd above to 25 yd below it is taken, so a place on a bridge lands on the
-# deck. z is a height someone stood at: the nearest ground within 5 yd is taken.
-# At startup each place is looked up on the navmesh and walk links are tried to its
-# nearest places in the file and to the nearest travel nodes, with the same test as
-# the bridge check. The result is logged (TRAVELROAD lines: where each place came
-# to rest, every link tried, and which pieces of the graph a chain of places would
-# join). A dry run: nothing is added to the graph and nothing is saved. It makes
-# that start slower. Empty = off (the default).
-AiPlayerbot.TravelRoadCandidateFile =
-
 # Generate and persist fish-location points when no FISH_LOCATION rows exist.
 # This scans populated grids and writes a potentially large cache to World.
 # Leave disabled for normal startup; deploy a precomputed named-location cache
