@@ -1,7 +1,8 @@
 #pragma once
 
 // A quiet world for the walk test (AiPlayerbot.TravelWalkTestQuiet, read at each ".bot walktest start"): the living crowd
-// parks while a run goes on, parked bots walk too when no free one is left, and everything is given back afterwards.
+// parks while a run goes on, parked bots walk too when no free one that fits is left, and everything is given back
+// afterwards.
 //
 // Pure: no core includes. Test: tools/test_walktest_quiet_policy.cpp.
 

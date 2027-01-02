@@ -4572,12 +4572,13 @@ AiPlayerbot.TargetWorldTickMs = 100
 # and at full health and mana (a hurt bot with an old "in a fight" answer does not set off); it keeps that health and mana
 # afterwards. 0 = as before. The "start state" line shows what was left over, at 0 too. The errand of the old trip (mail,
 # vendor, ...) is dropped at 0 as well: with it a goal within 10 yd counted as reached.
-# Quiet: 1 = the world is quiet while a run goes on, so many more bots can walk. The test anchors (TestAnchor, TestAnchorList)
-# sleep, so the crowd around them parks (needs LivingWorld and LivingFarLod). Parked bots are woken to walk when no free one is
-# left, and go back on paper after it. Walkers have no reactions: one in a fight walks on. A real player's crowd stays awake, but a town they come to
-# new may fill slower: the walkers are bots it could have had. A TRAVELWALKTEST quiet=1 line at the start, each minute, at the
-# end and for ten minutes after it counts them all. Everything is given back when the run ends or is stopped; a run with
-# nobody to walk for ten minutes ends by itself. A quiet run proves paths, not how bots behave in a crowd. 0 = as before.
+# Quiet: 1 = the world is quiet while a run goes on, so many more bots can walk. The test anchors (TestAnchor,
+# TestAnchorList) sleep, so the crowd around them parks (needs LivingWorld and LivingFarLod). Parked bots are woken to walk
+# when no free one that fits is left (a walk into a capital wants a bot of that city's side), and go back on paper after it.
+# Walkers have no reactions: one in a fight walks on. A real player's crowd stays awake, but a town they come to new may
+# fill slower: the walkers are bots it could have had. A TRAVELWALKTEST quiet=1 line at the start, each minute, at the end
+# and for ten minutes after it counts them all. Everything is given back when the run ends or is stopped; a run with nobody
+# to walk for ten minutes ends by itself. A quiet run proves paths, not how bots behave in a crowd. 0 = as before.
 # WakesPerTick: with Quiet, at most that many parked bots are woken in one world update (1 to 20).
 # AiPlayerbot.TravelWalkTestQuiet = 0
 # AiPlayerbot.TravelWalkTestWakesPerTick = 4

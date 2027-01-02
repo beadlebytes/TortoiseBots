@@ -37,8 +37,8 @@
 // The errand of that trip (purpose, conditions) is dropped before every walk, whatever that setting says.
 //
 // AiPlayerbot.TravelWalkTestQuiet (off by default) gives the run a quiet world (WalkTestQuietPolicy.h): the test anchors
-// sleep, so the crowd around them parks; parked bots are woken to walk when no free one is left and go back on paper after
-// it; and the walkers have no reactions.
+// sleep, so the crowd around them parks; parked bots are woken to walk when no free one that fits is left and go back on
+// paper after it; and the walkers have no reactions.
 //
 // Log only: nothing is written to the world database. Bots are moved, so their saved positions
 // (characters database) change while a test runs and are restored after it.
