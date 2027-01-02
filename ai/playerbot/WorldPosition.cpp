@@ -2225,7 +2225,9 @@ ai::SeaFloorLift::Result ai::SeaFloorLift::LiftWalk(std::vector<WorldPosition>& 
     auto const isDeep = [terrain](WorldPosition const& p)
     {
         GridMapLiquidData water{};
-        return ai::SwimSampleInWater(terrain->getLiquidStatus(p.getX(), p.getY(), p.getZ(), ai::kSwimLiquidRequest, &water), water.type_flags) &&
+        // Asked first, in a line of its own: it fills in the flags.
+        uint32 const status = static_cast<uint32>(terrain->getLiquidStatus(p.getX(), p.getY(), p.getZ(), ai::kSwimLiquidRequest, &water));
+        return ai::SwimSampleInWater(status, water.type_flags) &&
             water.level - p.getZ() >= kMinDepthYd - 0.5f;
     };
     if (!MeetsDeepWater(route, isDeep))

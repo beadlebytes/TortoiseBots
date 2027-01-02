@@ -97,7 +97,7 @@ namespace SeaFloorLift
         {
             Point const& from = lifted[k - 1];
             Point const& to = lifted[k];
-            float const meets = firstLevel - kMeetsYd; // a hair under the surface, where the core says "in the water"
+            float const meets = firstLevel - kMeetsYd; // a hair under the surface, which still counts as in the water
             bool const goesIn = toDryGoal && k == first && from.getZ() > firstLevel && to.getZ() < meets;
             if (!(goesIn ? inSight(from, to) && fits(between(from, to, (from.getZ() - meets) / (from.getZ() - to.getZ())), to) : fits(from, to)))
                 break;

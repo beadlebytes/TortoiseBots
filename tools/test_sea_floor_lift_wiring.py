@@ -45,8 +45,10 @@ class SeaFloorLiftWiringTest(unittest.TestCase):
 
     def test_the_first_look_asks_as_the_swim_line_does(self):
         begin = POSITION.index("ai::SeaFloorLift::LiftWalk(")
-        self.assertIn("ai::SwimSampleInWater(terrain->getLiquidStatus(p.getX(), p.getY(), p.getZ(), ai::kSwimLiquidRequest, &water), water.type_flags)",
-                      POSITION[begin:POSITION.index("\n}\n", begin)])
+        body = POSITION[begin:POSITION.index("\n}\n", begin)]
+        # The flags are filled in by the question: in one call with it, the compiler may read them before.
+        self.assertLess(body.index("= static_cast<uint32>(terrain->getLiquidStatus(p.getX(), p.getY(), p.getZ(), ai::kSwimLiquidRequest, &water));"),
+                        body.index("ai::SwimSampleInWater(status, water.type_flags)"))
 
     def test_one_lift_for_both(self):
         self.assertEqual(POSITION.count("SeaFloorLift::Lift("), 1)
