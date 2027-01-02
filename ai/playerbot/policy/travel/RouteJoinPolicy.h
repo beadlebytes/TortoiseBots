@@ -31,8 +31,9 @@ namespace RouteJoin
     constexpr float kPlaceYd = 60.0f;            // places are counted in squares of this size
     constexpr std::size_t kMaxPlaces = 2000;     // more squares than this in an hour are only summed up
     constexpr std::size_t kTopPlaces = 5;
+    constexpr float kSameStepYd = 1.0f;          // two steps are as close to a bot when they differ by less
     constexpr std::uint32_t kPlacesMs = 3600000; // one line of places in this time
-    constexpr std::uint32_t kBotLineMs = 60000;  // one line per bot in this time
+    constexpr std::uint32_t kBotLineMs = 60000;  // one line per bot in this time for far joins, and one for the rest
 
     inline std::atomic<std::uint32_t>& On()
     {
@@ -74,49 +75,66 @@ namespace RouteJoin
     // Where a bot takes up a route again when it can't get to its join point.
     struct TakeUp
     {
-        std::size_t held = 0;  // the point of the route the bot is at: the last one within closeSq, else the nearest (of two as near the later one)
+        std::size_t held = 0;  // the point of the route the bot is at
         std::size_t at = 0;    // the first point of the route it goes on with: held, or the next one when the bot is past held
         bool beside = false;   // on its route: it goes on without a path search
     };
 
     // usable(i): on the bot's map and walked to; there is at least one. distSq(i): the bot to the point.
     // project(i): where the bot is on the step from i to i + 1, 0 to 1 on it. offStepSq(i, t): the bot to that place of the step.
-    // A bot past a point never goes back to it: on a long step that would send it to and fro between the two.
+    // 1. The last point within closeSq. 2. Else the step the bot is on, of those that pass within closeSq: the closest, or the last
+    // that is less than kSameStepYd farther off (out and back on one road). It starts from the step's end nearer to the bot: the
+    // move after it starts at the nearest point too, and goes on to the step's end. 3. Else the nearest point, of two as near the later
+    // one, or the one behind it when the bot is past it: a bot sent back to a point it has passed goes to and fro.
+    // The step counts, not the step behind the nearest point: of two points on one spot before a long step the first can be nearest.
     template <class Usable, class DistSq, class Project, class OffStepSq>
     inline TakeUp FindTakeUp(std::size_t count, float closeSq, Usable const& usable, DistSq const& distSq, Project const& project, OffStepSq const& offStepSq)
     {
         TakeUp up;
-        bool any = false, isClose = false;
-        float bestSq = 0.0f;
+        bool any = false, isClose = false, onStep = false, wasUsable = false;
+        float bestSq = 0.0f, lastSq = 0.0f, stepYd = 0.0f;
+        std::size_t step = 0;
         for (std::size_t i = 0; i < count; ++i)
         {
-            if (!usable(i))
-                continue;
-            float const sq = distSq(i);
-            if (sq < closeSq || (!isClose && (!any || sq <= bestSq)))
+            bool const isUsable = usable(i);
+            float const sq = isUsable ? distSq(i) : 0.0f;
+            if (isUsable && (sq < closeSq || (!isClose && (!any || sq <= bestSq))))
             {
                 up.held = i;
                 bestSq = sq;
                 any = true;
                 isClose = isClose || sq < closeSq;
             }
+            if (isUsable && wasUsable && !isClose)
+            {
+                float const t = project(i - 1);
+                float const offSq = t > 0.0f && t < 1.0f ? offStepSq(i - 1, t) : closeSq;
+                if (offSq < closeSq && (!onStep || std::sqrt(offSq) < stepYd + kSameStepYd))
+                {
+                    stepYd = onStep ? std::min(stepYd, std::sqrt(offSq)) : std::sqrt(offSq);
+                    step = lastSq < sq ? i - 1 : i;
+                    onStep = true;
+                }
+            }
+            wasUsable = isUsable;
+            lastSq = sq;
         }
+        up.beside = isClose || onStep;
+        if (onStep && !isClose)
+            up.held = step;
         up.at = up.held;
-        up.beside = isClose;
-        if (isClose || up.held + 1 >= count || !usable(up.held + 1))
+        if (up.beside || up.held + 1 >= count || !usable(up.held + 1))
             return up;
         float const t = project(up.held);
-        if (t <= 0.0f || t >= 1.0f)
-            return up;
-        up.beside = offStepSq(up.held, t) < closeSq;
-        up.at = up.beside ? up.held : up.held + 1;
+        if (t > 0.0f && t < 1.0f)
+            up.at = up.held + 1;
         return up;
     }
 
     struct Stats
     {
         std::array<std::atomic<std::uint32_t>, kBads> dropped{};
-        std::atomic<std::uint32_t> farBeside{0}; // far joins without a path, dropped or kept, with the bot beside its route
+        std::atomic<std::uint32_t> beside{0}; // dropped or kept, with the bot beside its route
         std::atomic<std::uint32_t> kept{0};
     };
     inline Stats& Counters()
@@ -206,8 +224,8 @@ namespace RouteJoin
             s.kept.fetch_add(1, relaxed);
         else
             s.dropped[result.bad].fetch_add(1, relaxed);
-        if (result.bad == kFar && result.beside)
-            s.farBeside.fetch_add(1, relaxed);
+        if (result.beside)
+            s.beside.fetch_add(1, relaxed);
     }
 
     // May this bot write its line now? lineMs: when it wrote the last one, 0 = never.
@@ -233,10 +251,10 @@ namespace RouteJoin
     {
         auto const take = [](std::atomic<std::uint32_t>& n) { return n.exchange(0, std::memory_order_relaxed); };
         std::uint32_t const fars = take(s.dropped[kFar]), nearest = take(s.dropped[kNearest]), out = take(s.dropped[kOutOfReach]);
-        std::uint32_t const kept = take(s.kept), beside = take(s.farBeside);
+        std::uint32_t const kept = take(s.kept), beside = take(s.beside);
         char line[256];
         std::snprintf(line, sizeof(line), "routes with a bad join (%u s, RouteKeepOnBadJoin %u): dropped, no path to a far join %u, no path to the nearest point %u, "
-            "out of reach %u, kept %u, far joins with the bot beside its route %u", seconds, on, fars, nearest, out, kept, beside);
+            "out of reach %u, kept %u, with the bot beside its route %u", seconds, on, fars, nearest, out, kept, beside);
         return line;
     }
 }

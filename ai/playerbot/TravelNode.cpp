@@ -1482,8 +1482,8 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
     std::vector<WorldPosition> toPath = startPos.GetPathTo(beginPos, bot);
     if (!beginPos.isPathTo(toPath, 3.0f, 5.0f))
     {
-        // No path to the join point. AiPlayerbot.RouteKeepOnBadJoin: when the bot is at an earlier point of the route, it goes
-        // on from there (RouteJoinPolicy.h).
+        // No path to the join point. AiPlayerbot.RouteKeepOnBadJoin: the bot goes on from where it is on the route, or from the
+        // route's point it is at when that is nearer than the join point (RouteJoinPolicy.h).
         std::size_t const joinAt = fullPath.size() - newPath.size();
         float const closeYd = sPlayerbotAIConfig.tooCloseDistance;
         RouteJoin::TakeUp const up = RouteJoin::FindTakeUp(fullPath.size(), closeYd * closeYd,
@@ -1512,8 +1512,9 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
             if (fullPath[i].isWalkable() && fullPath[i + 1].isWalkable())
                 badJoin.alongYd += fullPath[i].point.distance(fullPath[i + 1].point);
 
-        // up.at == joinAt: the search to that very point has just failed.
-        if (badJoin.bad == RouteJoin::kFar && RouteJoin::On().load(std::memory_order_relaxed) && (up.beside || up.at != joinAt))
+        // up.at == joinAt: the search to that very point has just failed. On its route the bot needs none.
+        bool const mayKeep = up.beside || (badJoin.bad == RouteJoin::kFar && up.at != joinAt);
+        if (mayKeep && RouteJoin::On().load(std::memory_order_relaxed))
         {
             WorldPosition const upPos = fullPath[up.at].point;
             toPath.clear();

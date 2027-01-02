@@ -24,7 +24,7 @@ class RouteJoinTest(unittest.TestCase):
     def test_only_a_join_without_a_path_gets_there(self):
         order = ["badJoin.bad = RouteJoin::kOutOfReach;", "//The old path seems to be the best.", "//We are (nearly) on the new path.",
                  "if (!beginPos.isPathTo(toPath, 3.0f, 5.0f))", "badJoin.bad = heldSq < beginPos.sqDistance(startPos) ? RouteJoin::kFar : RouteJoin::kNearest;",
-                 "if (badJoin.bad == RouteJoin::kFar && RouteJoin::On()", "badJoin.kept = true;", "        clear();\n        return;\n    }\n",
+                 "if (mayKeep && RouteJoin::On()", "badJoin.kept = true;", "        clear();\n        return;\n    }\n",
                  "//Move to the new path and continue."]
         places, at = [], 0
         for text in order:
@@ -33,9 +33,9 @@ class RouteJoinTest(unittest.TestCase):
         self.assertEqual(places, sorted(places))
 
     def test_the_route_is_taken_up_where_the_bot_is(self):
-        keep = CUT[CUT.index("if (badJoin.bad == RouteJoin::kFar && RouteJoin::On()"):]
+        keep = CUT[CUT.index("bool const mayKeep"):]
         self.assertIn("float const closeYd = sPlayerbotAIConfig.tooCloseDistance;", CUT)
-        self.assertIn("&& (up.beside || up.at != joinAt))", keep)  # the same search is not made twice
+        self.assertIn("mayKeep = up.beside || (badJoin.bad == RouteJoin::kFar && up.at != joinAt);", keep)  # the same search is not made twice
         self.assertIn("if (up.beside || upPos.isPathTo(toPath, 3.0f, 5.0f))", keep)
         rest = [keep.index(t) for t in ("newPath.assign(fullPath.begin() + up.at, fullPath.end());", "fullPath.clear();", "addPath(toPath);", "addPath(newPath);")]
         self.assertEqual(rest, sorted(rest))

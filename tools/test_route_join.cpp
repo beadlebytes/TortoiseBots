@@ -18,12 +18,13 @@ int main()
     std::vector<float> xs;
     float botX = 0.0f, botY = 0.0f;
     std::size_t unusable = 99;
+    std::vector<float> offs; // how far a step lies beside the line
     auto const take = [&]()
     {
         return FindTakeUp(xs.size(), 25.0f, [&](std::size_t i) { return i != unusable; },
             [&](std::size_t i) { return (xs[i] - botX) * (xs[i] - botX) + botY * botY; },
             [&](std::size_t i) { return xs[i] == xs[i + 1] ? 0.0f : (botX - xs[i]) / (xs[i + 1] - xs[i]); },
-            [&](std::size_t, float) { return botY * botY; });
+            [&](std::size_t i, float) { float const y = botY - (i < offs.size() ? offs[i] : 0.0f); return y * y; });
     };
     auto const is = [&](std::size_t held, std::size_t at, bool beside) { TakeUp const u = take(); return u.held == held && u.at == at && u.beside == beside; };
     xs = { 0.0f, 10.0f, 20.0f, 80.0f };
@@ -33,6 +34,37 @@ int main()
     CHECK(is(2, 2, true)); // 21 yd behind it, on the line of the long step: goes on, not back
     botY = 8.0f;
     CHECK(is(2, 3, false)); // past it beside the line: a path to the next point, never back
+    botY = 0.0f;
+    botX = 51.0f;
+    CHECK(is(3, 3, true)); // past the middle of the long step: on to its end, no search
+    botX = 74.0f;
+    CHECK(is(3, 3, true));
+    xs = { 0.0f, 10.0f, 20.0f, 80.0f, 90.0f };
+    botX = 60.0f;
+    CHECK(is(3, 3, true));
+    botY = 8.0f;
+    CHECK(is(3, 3, false)); // beside the line there: a path to the step's end
+    xs = { 0.0f, 10.0f, 10.4f, 37.0f };
+    botX = 22.0f;
+    botY = 1.0f;
+    CHECK(is(2, 2, true)); // two points almost on one spot, then a long step
+    xs = { 0.0f, 10.4f, 10.0f, 37.0f };
+    CHECK(is(2, 2, true)); // the first of the two is the nearest: still the step, not back
+    xs = { 0.0f, 60.0f, 0.0f };
+    botX = 25.0f;
+    CHECK(is(2, 2, true)); // out and back on one line: the way back
+    offs = { 0.0f, 3.0f };
+    CHECK(is(0, 0, true)); // a sharp bend: the step the bot is on, not the one that comes back near it
+    offs = { 0.0f, 0.5f };
+    CHECK(is(2, 2, true)); // the same road, half a yard beside
+    offs = { 3.0f, 0.0f };
+    CHECK(is(2, 2, true));
+    offs.clear();
+    unusable = 1;
+    CHECK(!take().beside); // no step to or from a portal
+    unusable = 99;
+    xs = { 0.0f, 10.0f, 20.0f, 80.0f };
+    botY = 8.0f;
     botX = -20.0f;
     CHECK(is(0, 0, false)); // before the route: a path to its first point
     botX = 95.0f;
@@ -56,7 +88,7 @@ int main()
     Result r;
     Count(s, r); // a good join is not counted
     CHECK(TakeLine(s, 300, 0) == "routes with a bad join (300 s, RouteKeepOnBadJoin 0): dropped, no path to a far join 0, no path to the nearest point 0, "
-        "out of reach 0, kept 0, far joins with the bot beside its route 0");
+        "out of reach 0, kept 0, with the bot beside its route 0");
     r.bad = kFar;
     r.straightYd = 131.0f;
     r.alongYd = 4232.0f;
@@ -77,14 +109,15 @@ int main()
     r.beside = true;
     Count(s, r);
     r.bad = kOutOfReach;
+    r.beside = false;
     Count(s, r);
     Count(s, r);
     CHECK(TakeLine(s, 301, 1) == "routes with a bad join (301 s, RouteKeepOnBadJoin 1): dropped, no path to a far join 2, no path to the nearest point 1, "
-        "out of reach 2, kept 1, far joins with the bot beside its route 2");
-    CHECK(TakeLine(s, 300, 1).find("far join 0, no path to the nearest point 0, out of reach 0, kept 0, far joins with the bot beside its route 0") != std::string::npos);
+        "out of reach 2, kept 1, with the bot beside its route 3");
+    CHECK(TakeLine(s, 300, 1).find("far join 0, no path to the nearest point 0, out of reach 0, kept 0, with the bot beside its route 0") != std::string::npos);
     for (auto& n : s.dropped)
         n = 4294967295u;
-    s.kept = s.farBeside = 4294967295u;
+    s.kept = s.beside = 4294967295u;
     CHECK(TakeLine(s, 4294967295u, 1).find("beside its route 4294967295") != std::string::npos); // the longest line fits
 
     // Places: squares of 60 yd, most first, five at most, then forgotten.
