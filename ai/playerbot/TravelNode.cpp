@@ -45,6 +45,7 @@
 #include "strategy/values/BudgetValues.h"
 #include "strategy/values/LastMovementValue.h"
 #include "playerbot/ServerFacade.h"
+#include "playerbot/SpellReagents.h"
 #include "playerbot/RandomBotFacade.h"
 #include "Maps/MoveMap.h"
 #include "Maps/NavMeshSwap.h"
@@ -386,12 +387,8 @@ TravelPlanSnapshot TravelPlanSnapshot::Take(Player* bot)
         if (!sSpellMgr.GetSpellTargetPosition(spellId))
             continue;
 
-        if (ai)
-        {
-            AiObjectContext* context = ai->GetAiObjectContext();
-            if (AI_VALUE2(uint32, "has reagents for", spellId) == 0)
-                continue;
-        }
+        if (!CarriesSpellReagents(bot, spellId))
+            continue;
 
         s.teleSpells.push_back(spellId);
     }
@@ -2504,12 +2501,8 @@ TravelNodeRoute TravelNodeMap::getRoute(TravelNode* start, TravelNode* goal, Uni
             if (!sSpellMgr.GetSpellTargetPosition(spellId))
                 continue;
 
-            if (ai)
-            {
-                AiObjectContext* context = ai->GetAiObjectContext();
-                if (AI_VALUE2(uint32, "has reagents for", spellId) == 0)
-                    continue;
-            }
+            if (!CarriesSpellReagents(bot, spellId))
+                continue;
 
             WorldPosition telePos(sSpellMgr.GetSpellTargetPosition(spellId));
 

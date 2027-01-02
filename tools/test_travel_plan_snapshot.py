@@ -80,7 +80,7 @@ class TakeMatchesLiveReadsTest(unittest.TestCase):
                      "std::vector<uint32> teleSpells = { 3561,3562,3563,3565,3566,3567,18960 };",
                      "if (bot->IsInCombat())", "if (!bot->HasSpell(spellId))", "if (!sServerFacade.IsSpellReady(bot, spellId))",
                      "if (!sSpellMgr.GetSpellTargetPosition(spellId))",
-                     'AI_VALUE2(uint32, "has reagents for", spellId) == 0'):
+                     "if (!CarriesSpellReagents(bot, spellId))"):
             self.assertIn(read, LIVE_START, read)
             self.assertIn(read, TAKE, read)
         self.assertIn('AI_VALUE2(bool, "action useful", "hearthstone") && bot->IsAlive()', LIVE_START)
