@@ -20,12 +20,12 @@ namespace StandingTurns {
 enum Did : uint8_t
 {
     Fight,     // in a fight or with a victim after the turn
-    Cut,       // stopped at the turn deadline (AiPlayerbot.BotTurnDeadlineMs): the work goes on next turn
+    Cut,       // stopped at the turn deadline (AiPlayerbot.BotTurnDeadlineMs) or the grace limit after it
     Route,     // planned a route, or put one from the think pool in place: any walk whose route was not kept, short ones too
-    RouteWait, // gave a route to the think pool (AiPlayerbot.AsyncMovePlan), or stands waiting for it
+    RouteWait, // gave a route to the think pool (AiPlayerbot.AsyncMovePlan), or asked for it and it was not ready
     Trip,      // searched for, chose or set off on a trip (travel target now PREPARE, READY or TRAVEL)
-    NoTrip,    // a trip search ended without a trip
-    TripEnd,   // its trip arrived, ended or was dropped
+    NoTrip,    // a search ended without a trip, or a pause between trips began or ended
+    TripEnd,   // arrived, or its trip was dropped (travel target was READY or TRAVEL and is no longer)
     Visit,     // chose the next person or thing to visit (rpg target)
     Walk,      // moves now (a flight or a jump too), for none of the reasons above
     Busy,      // held by a cast, a reaction or a wait order
@@ -48,12 +48,12 @@ struct Facts
     bool inWorld = true, fighting = false, moving = false, casting = false; // after the turn
     bool cut = false;            // the deadline stopped it
     bool routePlanned = false;   // during it
-    bool routeLaunched = false;  // a plan is out on the think pool that was not before
-    bool routePending = false;   // one is out
+    bool routeLaunched = false;  // a plan went to the think pool in this turn and is still out
+    bool routePending = false;   // the turn asked for a plan sent earlier and it was not ready
     bool tripChanged = false;    // the travel target's status differs from before the turn
     bool tripOpen = false;       // that status is now PREPARE, READY or TRAVEL
     bool tripSearching = false;  // ... and it is PREPARE: a search goes on, changed or not
-    bool tripSearched = false;   // it was PREPARE before the turn
+    bool tripWasOpen = false;    // it was READY or TRAVEL before the turn
     bool visitChosen = false;    // another rpg target than before, not none
     bool thought = false, busy = false; // Cadence::TurnOutcome
 };
@@ -73,7 +73,7 @@ inline Did DidOf(Facts const& f)
     if ((f.tripChanged && f.tripOpen) || (f.thought && f.tripSearching))
         return Trip;
     if (f.tripChanged)
-        return f.tripSearched ? NoTrip : TripEnd;
+        return f.tripWasOpen ? TripEnd : NoTrip;
     if (f.visitChosen)
         return Visit;
     if (f.moving)

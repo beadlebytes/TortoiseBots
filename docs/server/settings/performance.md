@@ -898,10 +898,12 @@ Jumps have four `S` lines: `travel jump jumped` and `travel jump refused` (tries
 **Standing bots (`STANDING`, `STANDPROF`):** a turn counts as standing when the bot stood there before it, with no fight, dungeon run or master (kind `idle` of `BOTPERF kinds`). What the turn then did is another matter. With `AiPlayerbot.BotPerfHost = 1`, one `STANDING` line per window sorts these turns, each name as turns/microseconds in all/longest turn. A turn goes to one name only:
 
 - `fight`: In a fight, or with a victim, after the turn.
-- `cut`: Stopped at the turn deadline (`AiPlayerbot.BotTurnDeadlineMs`); the work goes on next turn.
+- `cut`: Stopped at the turn deadline (`AiPlayerbot.BotTurnDeadlineMs`) or at the grace limit after it; the work mostly goes on next turn. Lists of people to visit that were cut short are not in here (`rpgStops`).
 - `route`: Planned a route, or put a finished one from the think pool in place. Any walk whose route was not kept counts, short ones too, so walks to a person to visit are mostly here.
-- `routeWait`: Gave a route to the think pool (`AiPlayerbot.AsyncMovePlan`), or stands waiting for it.
-- `trip`, `noTrip`, `tripEnd`: Searched for, chose or set off on a trip; ended a search without one; its trip arrived, ended or was dropped.
+- `routeWait`: Gave a route to the think pool (`AiPlayerbot.AsyncMovePlan`), or asked for it and it was not ready. Turns in between where the engine did not run are `waited`.
+- `trip`: Searched for, chose or set off on a trip.
+- `tripEnd`: Arrived, or its trip was dropped. At most once per trip.
+- `noTrip`: A search ended without a trip, or a pause between trips began or ended (the end of the work at the goal too).
 - `visit`: Chose the next person or thing to visit.
 - `walk`: Moves now (a flight or a jump too), for none of the reasons above.
 - `busy`, `waited`: Held by a cast, a reaction or a wait order; the engine did not run.
