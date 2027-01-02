@@ -76,6 +76,7 @@
 #include "playerbot/policy/travel/MoveLegPolicy.h"
 #include "playerbot/policy/travel/PathFloorLookPolicy.h"
 #include "playerbot/policy/travel/BlindWalkPolicy.h"
+#include "playerbot/policy/travel/RouteJoinPolicy.h"
 #include "playerbot/SlowTurnNote.h"
 #include "../../../../runtime/ThinkPool.h"
 #include "../../../../runtime/GraphCacheLock.h"
@@ -3375,7 +3376,16 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     {
         static uint16_t profSlot = 0;
         ai::turnprof::SectionScope profSection(profSlot, "move shortcut");
-        movePath.makeShortCut(startPos, sPlayerbotAIConfig.reactDistance, bot);
+        RouteJoin::Result badJoin;
+        movePath.makeShortCut(startPos, sPlayerbotAIConfig.reactDistance, bot, badJoin);
+        if (badJoin.bad != RouteJoin::kNone)
+        {
+            RouteJoin::Count(RouteJoin::Counters(), badJoin);
+            RouteJoin::BadPlaces().Add(startPos.GetMapId(), startPos.getX(), startPos.getY(), startPos.getZ(), badJoin.bad == RouteJoin::kFar);
+            if (RouteJoin::LineDue(lastMove.routeJoinLogMs, WorldTimer::getMSTime()))
+                TB_LOG_BASIC("TortoiseBots: bad join %s: at map %u %.1f %.1f %.1f, %s", bot->GetName(), startPos.GetMapId(),
+                    startPos.getX(), startPos.getY(), startPos.getZ(), RouteJoin::Detail(badJoin).c_str());
+        }
     }
 
     if (movePath.empty())

@@ -169,6 +169,7 @@ namespace ai
             magmaLogAt = other.magmaLogAt;
             swimHandoffLogAt = other.swimHandoffLogAt;
             swimDeclineLogMs = other.swimDeclineLogMs;
+            routeJoinLogMs = other.routeJoinLogMs;
             swimStallAnchor = other.swimStallAnchor;
             swimStallAnchorMs = other.swimStallAnchorMs;
             swimStallSeenMs = other.swimStallSeenMs;
@@ -299,6 +300,7 @@ namespace ai
         time_t swimHandoffLogAt = 0;
         // WorldTimer ms of the last "swim rescue declined" line (one per bot a minute); 0 = none. clear() leaves it alone.
         uint32 swimDeclineLogMs = 0;
+        uint32 routeJoinLogMs = 0; // the last "bad join" line of this bot, 0 = none (RouteJoinPolicy.h). clear() leaves it alone.
         // The swim stall trigger (SwimPathPolicy.h kSwimStallMs): the spot a swimming bot was at and the
         // WorldTimer ms since it stayed within kSwimStallYd of it (0: no anchor; clear() drops it), and the
         // destination of the stall hand-offs so far with their count (kSwimStallMaxTries; clear() keeps them).

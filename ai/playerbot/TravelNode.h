@@ -475,6 +475,8 @@ namespace ai
         WorldPosition point;
     };
 
+    namespace RouteJoin { struct Result; }
+
     //A complete list of points the bots has to walk to or teleport to.
     class TravelPath
     {
@@ -506,7 +508,8 @@ namespace ai
         std::vector<WorldPosition> getPointPath() { std::vector<WorldPosition> retVec; for (const auto& p : fullPath) retVec.push_back(p.point); return retVec; };
         std::vector<WorldPosition> GetPointPath() { return getPointPath(); }
 
-        void makeShortCut(WorldPosition startPos, float maxDist, Unit* bot);
+        // badJoin: filled when the join point can't be reached; the route is then empty unless kept (RouteJoinPolicy.h).
+        void makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, RouteJoin::Result& badJoin);
         bool shouldMoveToNextPoint(WorldPosition startPos, std::vector<PathNodePoint>::iterator beg, std::vector<PathNodePoint>::iterator ed, std::vector<PathNodePoint>::iterator p, float& moveDist, float maxDist);
         bool UpcommingSpecialMovement(WorldPosition startPos, float maxDist, bool onTransport);
 

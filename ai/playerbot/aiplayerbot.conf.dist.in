@@ -465,6 +465,12 @@ AiPlayerbot.StuckTravelTeleport = 1
 # Line every five minutes: "moves at a long step of their route ...".
 # AiPlayerbot.GapCutMinLegYd = 0
 
+# A bot may go on with its route at a later point that is close in a straight line (up to ReactDistance). 1 = when there is
+# no path to that point, as behind a wall, it goes on at the route's nearest point. 0 = as before: the whole route was
+# dropped and planned again, and some bots ran to and fro on stairs for minutes. Live on `.reload config`.
+# Lines: "routes with a bad join ..." every five minutes, "places of routes with a bad join ..." every hour.
+# AiPlayerbot.RouteKeepOnBadJoin = 0
+
 # Guild-order auction leg: an arrived trip at a committed auction house with no
 # auctioneer in interact range moves the leg down the ladder after this many
 # visits (0 disables the exit, the leg keeps waiting for a seller). Default 3.

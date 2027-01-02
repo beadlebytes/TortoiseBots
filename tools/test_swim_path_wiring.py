@@ -136,7 +136,7 @@ class SwimHandoffWiringTest(unittest.TestCase):
         self.assertLess(resolve, first)
         self.assertLess(first, empty)
         second = self.move2.index("switch (SwimHandoff(startPos, endPos, movePath, lastMove, packHold, ignoreEnemyTargets))", first + 1)
-        self.assertLess(self.move2.index("movePath.makeShortCut(startPos, sPlayerbotAIConfig.reactDistance, bot);"), second)
+        self.assertLess(self.move2.index("movePath.makeShortCut(startPos, sPlayerbotAIConfig.reactDistance, bot, badJoin);"), second)
         # Collapsed route with no swim counts as a failure (MoveFailReason
         # shortcut-empty), so the travel budget fills and the drop/rescue
         # machinery runs; a swim handoff still reports Moving.

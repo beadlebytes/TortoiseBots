@@ -37,6 +37,7 @@
 #include "../ai/playerbot/policy/travel/TripClockPolicy.h"
 #include "../ai/playerbot/policy/gear/TrainerListPolicy.h"
 #include "../ai/playerbot/policy/travel/GapCutPolicy.h"
+#include "../ai/playerbot/policy/travel/RouteJoinPolicy.h"
 #include "../ai/playerbot/policy/travel/KeepPartPolicy.h"
 #include "../ai/playerbot/policy/travel/LongSearchPolicy.h"
 #include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
@@ -341,6 +342,9 @@ static void ReloadTurnCapKeys()
     if (gapCutYd != ai::GapCut::MinLegYd().exchange(gapCutYd))
         TB_LOG_BASIC("TortoiseBots: a move goes on over a long step of its route that comes sooner than this (AiPlayerbot.GapCutMinLegYd): %.1f yd%s",
             gapCutYd, gapCutYd > 0.0f ? "" : " (off)");
+    uint32 const routeKeep = ReadLiveConfUint("RouteKeepOnBadJoin", "AiPlayerbot.RouteKeepOnBadJoin") ? 1 : 0;
+    if (routeKeep != ai::RouteJoin::On().exchange(routeKeep))
+        TB_LOG_BASIC("TortoiseBots: a route with no path to its join point is taken up at its nearest point (AiPlayerbot.RouteKeepOnBadJoin): %u", routeKeep);
     uint32 const keepPart = ReadLiveConfUint("KeepPartOverNoPath", "AiPlayerbot.KeepPartOverNoPath") ? 1 : 0;
     if (keepPart != ai::KeepPart::On().exchange(keepPart))
         TB_LOG_BASIC("TortoiseBots: a failed second path search does not replace the part found (AiPlayerbot.KeepPartOverNoPath): %u", keepPart);
@@ -764,7 +768,25 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             }
         }
     }
-    // The "jump searches", "elite step away", "travel stands", "travel routes", "moves at a long step", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "direct ways of travel plans", "travel roads", "trips out of time", "trainer lists" and "frozen bots" lines every five minutes, whatever their
+    // The "places of routes with a bad join" line once an hour, and when AiPlayerbot.RouteKeepOnBadJoin changes, for the time before.
+    if (sPlayerbotAIConfig.enabled)
+    {
+        namespace RJ = ai::RouteJoin;
+        static uint32 s_joinPlacesMs = 0, s_joinPlacesOn = 0; // T4: world-thread
+        uint32 const nowMs = WorldTimer::getMSTime(), on = RJ::On().load(std::memory_order_relaxed);
+        uint32 const sinceMs = s_joinPlacesMs ? WorldTimer::getMSTimeDiff(s_joinPlacesMs, nowMs) : 0;
+        if (!s_joinPlacesMs || sinceMs >= RJ::kPlacesMs || on != s_joinPlacesOn)
+        {
+            if (s_joinPlacesMs)
+            {
+                std::string const line = RJ::BadPlaces().TakeLine(sinceMs / 1000, s_joinPlacesOn);
+                TB_LOG_BASIC("TortoiseBots: %s", line.c_str());
+            }
+            s_joinPlacesMs = nowMs ? nowMs : 1;
+            s_joinPlacesOn = on;
+        }
+    }
+    // The "jump searches", "elite step away", "travel stands", "travel routes", "moves at a long step", "routes with a bad join", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "direct ways of travel plans", "travel roads", "trips out of time", "trainer lists" and "frozen bots" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {
@@ -790,6 +812,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace GC = ai::GapCut;
                 std::string const gapLine = GC::TakeLine(GC::Counters(), sinceMs / 1000, GC::MinLegYd().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", gapLine.c_str());
+                namespace RJ = ai::RouteJoin;
+                std::string const joinLine = RJ::TakeLine(RJ::Counters(), sinceMs / 1000, RJ::On().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", joinLine.c_str());
                 namespace FP = ai::FlightPlanGoal;
                 std::string const planLine = FP::TakeLine(FP::Counters(), sinceMs / 1000, FP::GoalYd().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", planLine.c_str());

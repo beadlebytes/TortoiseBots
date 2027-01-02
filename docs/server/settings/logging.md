@@ -805,6 +805,16 @@ These are path steps, not routes or bots: one bot that tries again and again cou
 - `gone over`: the move went on because of the setting; 0 with the setting at 0. One move counts once for each step it goes over, and again in `cut` when a later step ends it. An enemy or hazard further on can still end it.
 - The first line after a change of the setting covers both settings.
 
+`TortoiseBots: routes with a bad join (<s> s, RouteKeepOnBadJoin <n>): dropped, no path to a far join <n>, no path to the nearest point <n>, out of reach <n>, kept <n>, far joins with the bot beside its route <n>` is written every five minutes, also when all are 0. It counts moves of bots that couldn't get to the point where they wanted to go on with their route.
+- `no path to a far join`: that point was a later or earlier one than the route's nearest, and no path led there. With `RouteKeepOnBadJoin` `1` only those whose nearest point had no path either.
+- `no path to the nearest point`: it was the nearest one. `out of reach`: no point of the route lay on the bot's map within `AiPlayerbot.ReactDistance`. The setting changes neither.
+- `kept`: a far join without a path, and the bot went on at the nearest point; 0 with the setting at 0. `far joins with the bot beside its route`: the nearest point was under 5 yards away, dropped or kept. At 0 this is what 1 would keep for certain.
+- The first line after a change of the setting covers both settings.
+
+`TortoiseBots: places of routes with a bad join (<s> s, RouteKeepOnBadJoin <n>): <n> places, beyond the limit <n>, top map <id> <x y z> x<n> (far <n>), ...` is written every hour, and when the setting changes for the time before. A place is a square of 60 yards, shown by the first bot there; the five with the most cases are named, kept routes included, `far` are those of a far join. `beyond the limit` are cases at places that no longer fitted in the list of 2,000.
+
+`TortoiseBots: bad join <bot>: at map <id> <x y z>, <case>, join <x y z>, straight <yd>, along the route <yd>, nearest point <yd>, <kept or dropped>` is written at most once a minute per bot. `straight` is the way from the bot to the join point, `along the route` from the nearest point to it without portals, ships and flights, `nearest point` from the bot to the nearest point of its route. A route out of reach has no join point (`0 0 0`); -1 is not known.
+
 `TortoiseBots: travel trigger <bot>: trigger <id>, condition <n> not met, teleported` (or `closed for 30 min`) is written when the server refuses a bot at a teleport trigger whose condition it does not meet. `teleported` only occurs with `TravelTriggerCheck` 0.
 
 In a `TravelMoveFailed` row a refused special step has its own name: `special-hearth-` or `special-spell-` with the reason (`no-stone`, `cooldown`, `flying`, `not-useful`, `no-reagent`, `cast`), `special-flight`, `special-portal`, `special-boat`, `special-trigger-teleport`, `special-no-route` (no way was found at all) or `special-other`. `special-trigger-armed` is no failure: the bot stands at the trigger and uses it on its next turn.

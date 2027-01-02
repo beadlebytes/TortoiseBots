@@ -20,6 +20,7 @@
 #include "playerbot/TurnProfile.h"
 #include "playerbot/policy/travel/BlindWalkPolicy.h"
 #include "playerbot/policy/travel/GapCutPolicy.h"
+#include "playerbot/policy/travel/RouteJoinPolicy.h"
 #include "playerbot/policy/travel/KeepPartPolicy.h"
 #include "playerbot/policy/travel/LongSearchPolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
@@ -1405,7 +1406,7 @@ bool TravelPath::cutTo(PathNodePoint point, bool including)
 }
 
 //Attempts to move ahead of the path.
-void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot)
+void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, RouteJoin::Result& badJoin)
 {
     if (getPath().empty())
         return;
@@ -1454,6 +1455,9 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot)
 
     if (newPath.empty() || minDist > maxDistSq || newPath.front().point.GetMapId() != startPos.GetMapId())
     {
+        badJoin.bad = RouteJoin::kOutOfReach;
+        if (minDist >= 0.0f)
+            badJoin.straightYd = std::sqrt(minDist);
         clear();
         return;
     }
@@ -1477,6 +1481,40 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot)
     std::vector<WorldPosition> toPath = startPos.GetPathTo(beginPos, bot);
     if (!beginPos.isPathTo(toPath, 3.0f, 5.0f))
     {
+        // No path to the join point. AiPlayerbot.RouteKeepOnBadJoin: when that was a later point of the route than the one
+        // the bot is at, take the route up there, by the same rules.
+        std::size_t const joinAt = fullPath.size() - newPath.size();
+        std::size_t const nearestAt = RouteJoin::Nearest(fullPath.size(),
+            [&](std::size_t i) { return fullPath[i].point.GetMapId() == startPos.GetMapId() && fullPath[i].isWalkable(); },
+            [&](std::size_t i) { return fullPath[i].point.sqDistance(startPos); });
+        WorldPosition const nearestPos = fullPath[nearestAt].point; // there is one: the join point
+        badJoin.bad = nearestAt == joinAt ? RouteJoin::kNearest : RouteJoin::kFar;
+        badJoin.straightYd = beginPos.distance(startPos);
+        badJoin.nearestYd = nearestPos.distance(startPos);
+        badJoin.joinX = beginPos.getX();
+        badJoin.joinY = beginPos.getY();
+        badJoin.joinZ = beginPos.getZ();
+        badJoin.alongYd = 0.0f;
+        for (std::size_t i = std::min(nearestAt, joinAt); i < std::max(nearestAt, joinAt); ++i)
+            if (fullPath[i].isWalkable() && fullPath[i + 1].isWalkable())
+                badJoin.alongYd += fullPath[i].point.distance(fullPath[i + 1].point);
+
+        if (badJoin.bad == RouteJoin::kFar && RouteJoin::On().load(std::memory_order_relaxed))
+        {
+            bool const beside = badJoin.nearestYd < sPlayerbotAIConfig.tooCloseDistance;
+            toPath.clear();
+            if (!beside)
+                toPath = startPos.GetPathTo(nearestPos, bot);
+            if (beside || nearestPos.isPathTo(toPath, 3.0f, 5.0f))
+            {
+                badJoin.kept = true;
+                newPath.assign(fullPath.begin() + nearestAt, fullPath.end());
+                fullPath.clear();
+                addPath(toPath);
+                addPath(newPath);
+                return;
+            }
+        }
         clear();
         return;
     }
