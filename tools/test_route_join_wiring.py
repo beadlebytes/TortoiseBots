@@ -23,7 +23,7 @@ HOST = read(ROOT / "host/BotHostAdapter.cpp")
 class RouteJoinTest(unittest.TestCase):
     def test_only_a_join_without_a_path_gets_there(self):
         order = ["badJoin.bad = RouteJoin::kOutOfReach;", "//The old path seems to be the best.", "//We are (nearly) on the new path.",
-                 "if (!beginPos.isPathTo(toPath, 3.0f, 5.0f))", "badJoin.bad = nearestAt == joinAt ? RouteJoin::kNearest : RouteJoin::kFar;",
+                 "if (!beginPos.isPathTo(toPath, 3.0f, 5.0f))", "badJoin.bad = heldSq < beginPos.sqDistance(startPos) ? RouteJoin::kFar : RouteJoin::kNearest;",
                  "if (badJoin.bad == RouteJoin::kFar && RouteJoin::On()", "badJoin.kept = true;", "        clear();\n        return;\n    }\n",
                  "//Move to the new path and continue."]
         places, at = [], 0
@@ -32,17 +32,18 @@ class RouteJoinTest(unittest.TestCase):
             places.append(at)
         self.assertEqual(places, sorted(places))
 
-    def test_the_route_is_taken_up_at_its_nearest_point_by_the_same_rules(self):
+    def test_the_route_is_taken_up_where_the_bot_is(self):
         keep = CUT[CUT.index("if (badJoin.bad == RouteJoin::kFar && RouteJoin::On()"):]
-        self.assertIn("bool const beside = badJoin.nearestYd < sPlayerbotAIConfig.tooCloseDistance;", keep)
-        self.assertIn("if (beside || nearestPos.isPathTo(toPath, 3.0f, 5.0f))", keep)
-        rest = [keep.index(t) for t in ("newPath.assign(fullPath.begin() + nearestAt, fullPath.end());", "fullPath.clear();", "addPath(toPath);", "addPath(newPath);")]
+        self.assertIn("float const closeYd = sPlayerbotAIConfig.tooCloseDistance;", CUT)
+        self.assertIn("&& (up.beside || up.at != joinAt))", keep)  # the same search is not made twice
+        self.assertIn("if (up.beside || upPos.isPathTo(toPath, 3.0f, 5.0f))", keep)
+        rest = [keep.index(t) for t in ("newPath.assign(fullPath.begin() + up.at, fullPath.end());", "fullPath.clear();", "addPath(toPath);", "addPath(newPath);")]
         self.assertEqual(rest, sorted(rest))
 
     def test_counted_at_both_settings(self):
         at = MOVE.index("movePath.makeShortCut(startPos, sPlayerbotAIConfig.reactDistance, bot, badJoin);")
         block = MOVE[at:at + 900]
-        for text in ("RouteJoin::Count(RouteJoin::Counters(), badJoin);", "RouteJoin::BadPlaces().Add(", "RouteJoin::LineDue(lastMove.routeJoinLogMs"):
+        for text in ("RouteJoin::Count(RouteJoin::Counters(), badJoin);", "RouteJoin::BadPlaces().Add(", "RouteJoin::LineDue(badJoin.bad == RouteJoin::kFar ? lastMove.farJoinLogMs : lastMove.routeJoinLogMs"):
             self.assertIn(text, block)
         self.assertNotIn("RouteJoin::On()", block)
         self.assertEqual(MOVE.count(".makeShortCut("), 1)

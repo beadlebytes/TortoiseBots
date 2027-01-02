@@ -344,7 +344,7 @@ static void ReloadTurnCapKeys()
             gapCutYd, gapCutYd > 0.0f ? "" : " (off)");
     uint32 const routeKeep = ReadLiveConfUint("RouteKeepOnBadJoin", "AiPlayerbot.RouteKeepOnBadJoin") ? 1 : 0;
     if (routeKeep != ai::RouteJoin::On().exchange(routeKeep))
-        TB_LOG_BASIC("TortoiseBots: a route with no path to its join point is taken up at its nearest point (AiPlayerbot.RouteKeepOnBadJoin): %u", routeKeep);
+        TB_LOG_BASIC("TortoiseBots: a route with no path to its join point is taken up where the bot is on it (AiPlayerbot.RouteKeepOnBadJoin): %u", routeKeep);
     uint32 const keepPart = ReadLiveConfUint("KeepPartOverNoPath", "AiPlayerbot.KeepPartOverNoPath") ? 1 : 0;
     if (keepPart != ai::KeepPart::On().exchange(keepPart))
         TB_LOG_BASIC("TortoiseBots: a failed second path search does not replace the part found (AiPlayerbot.KeepPartOverNoPath): %u", keepPart);

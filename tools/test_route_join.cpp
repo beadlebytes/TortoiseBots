@@ -14,13 +14,43 @@ int main()
 {
     CHECK(On().load() == 0);
 
-    // The nearest usable point; of two as near the later one.
-    std::vector<float> const sq{ 9.0f, 4.0f, 1.0f, 16.0f, 1.0f, 50.0f };
-    auto const at = [&](std::size_t i) { return sq[i]; };
-    CHECK(Nearest(sq.size(), [](std::size_t) { return true; }, at) == 4);
-    CHECK(Nearest(sq.size(), [](std::size_t i) { return i != 4; }, at) == 2);
-    CHECK(Nearest(sq.size(), [](std::size_t) { return false; }, at) == sq.size());
-    CHECK(Nearest(0, [](std::size_t) { return true; }, at) == 0);
+    // Where the bot takes up its route, on a line of points along x (y and z 0).
+    std::vector<float> xs;
+    float botX = 0.0f, botY = 0.0f;
+    std::size_t unusable = 99;
+    auto const take = [&]()
+    {
+        return FindTakeUp(xs.size(), 25.0f, [&](std::size_t i) { return i != unusable; },
+            [&](std::size_t i) { return (xs[i] - botX) * (xs[i] - botX) + botY * botY; },
+            [&](std::size_t i) { return xs[i] == xs[i + 1] ? 0.0f : (botX - xs[i]) / (xs[i + 1] - xs[i]); },
+            [&](std::size_t, float) { return botY * botY; });
+    };
+    auto const is = [&](std::size_t held, std::size_t at, bool beside) { TakeUp const u = take(); return u.held == held && u.at == at && u.beside == beside; };
+    xs = { 0.0f, 10.0f, 20.0f, 80.0f };
+    botX = 10.5f;
+    CHECK(is(1, 1, true)); // within 5 yd of a point
+    botX = 41.0f;
+    CHECK(is(2, 2, true)); // 21 yd behind it, on the line of the long step: goes on, not back
+    botY = 8.0f;
+    CHECK(is(2, 3, false)); // past it beside the line: a path to the next point, never back
+    botX = -20.0f;
+    CHECK(is(0, 0, false)); // before the route: a path to its first point
+    botX = 95.0f;
+    CHECK(is(3, 3, false)); // behind the end
+    botX = 41.0f;
+    unusable = 3;
+    CHECK(is(2, 2, false)); // the next point is a portal or on another map
+    unusable = 99;
+    botY = 0.0f;
+    xs = { 0.0f, 10.0f, 20.0f, 13.0f, 3.0f }; // out and back on the same road
+    botX = 10.5f;
+    CHECK(is(3, 3, true)); // the last point within 5 yd, not the nearest: no second trip out
+    botX = -12.0f;
+    xs = { 40.0f, 0.0f, 0.0f, 30.0f };
+    CHECK(is(2, 2, false)); // twice the same point: the later one
+    unusable = 0;
+    xs = { -12.0f, 0.0f };
+    CHECK(is(1, 1, false)); // a point that can't be walked to is never the one
 
     Stats s;
     Result r;
@@ -31,6 +61,7 @@ int main()
     r.straightYd = 131.0f;
     r.alongYd = 4232.0f;
     r.nearestYd = 0.6f;
+    r.beside = true;
     r.joinX = -8512.7f;
     r.joinY = 959.7f;
     r.joinZ = 96.6f;
@@ -40,10 +71,10 @@ int main()
     Count(s, r);
     CHECK(Detail(r).find(", kept") != std::string::npos);
     r.kept = false;
-    r.nearestYd = 20.0f; // a far join, but the bot is off its route
+    r.beside = false; // a far join, but the bot is off its route
     Count(s, r);
     r.bad = kNearest;
-    r.nearestYd = 1.0f;
+    r.beside = true;
     Count(s, r);
     r.bad = kOutOfReach;
     Count(s, r);
@@ -59,18 +90,22 @@ int main()
     // Places: squares of 60 yd, most first, five at most, then forgotten.
     Places p;
     CHECK(p.TakeLine(3600, 0) == "places of routes with a bad join (3600 s, RouteKeepOnBadJoin 0): 0 places, beyond the limit 0, top -");
+    Result far1, kept1, other;
+    far1.bad = kept1.bad = kFar;
+    kept1.kept = true;
+    other.bad = kNearest;
     for (int i = 0; i < 7; ++i)
         for (int n = 0; n <= i; ++n)
-            p.Add(1, 100.0f * i + 5.0f, -30.0f, 10.0f, n == 0);
-    p.Add(0, 605.0f, -30.0f, 10.0f, false); // the same square on another map is another place
+            p.Add(1, 100.0f * i + 5.0f, -30.0f, 10.0f, n == 0 ? far1 : n < 3 ? kept1 : other);
+    p.Add(0, 605.0f, -30.0f, 10.0f, other); // the same square on another map is another place
     std::string const line = p.TakeLine(3600, 1);
-    CHECK(line == "places of routes with a bad join (3600 s, RouteKeepOnBadJoin 1): 8 places, beyond the limit 0, top map 1 605 -30 10 x7 (far 1), "
-        "map 1 505 -30 10 x6 (far 1), map 1 405 -30 10 x5 (far 1), map 1 305 -30 10 x4 (far 1), map 1 205 -30 10 x3 (far 1)");
+    CHECK(line == "places of routes with a bad join (3600 s, RouteKeepOnBadJoin 1): 8 places, beyond the limit 0, top map 1 605 -30 10 x7 (dropped far 1, kept 2), "
+        "map 1 505 -30 10 x6 (dropped far 1, kept 2), map 1 405 -30 10 x5 (dropped far 1, kept 2), map 1 305 -30 10 x4 (dropped far 1, kept 2), map 1 205 -30 10 x3 (dropped far 1, kept 2)");
     CHECK(p.TakeLine(3600, 1).find("0 places") != std::string::npos);
     for (std::size_t i = 0; i < kMaxPlaces + 3; ++i)
-        p.Add(0, 60.0f * i + 1.0f, 0.0f, 0.0f, true);
-    p.Add(0, 1.0f, 0.0f, 0.0f, true); // a known square still counts at the limit
-    CHECK(p.TakeLine(1, 0).find("2000 places, beyond the limit 3, top map 0 1 0 0 x2 (far 2)") != std::string::npos);
+        p.Add(0, 60.0f * i + 1.0f, 0.0f, 0.0f, far1);
+    p.Add(0, 1.0f, 0.0f, 0.0f, far1); // a known square still counts at the limit
+    CHECK(p.TakeLine(1, 0).find("2000 places, beyond the limit 3, top map 0 1 0 0 x2 (dropped far 2, kept 0)") != std::string::npos);
 
     // One line per bot and minute, also over the wrap of the clock.
     std::uint32_t last = 0;

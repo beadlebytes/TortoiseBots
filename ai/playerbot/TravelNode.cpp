@@ -1477,38 +1477,52 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
 
     // The route is walked as one spline from the bot's position, so a join
     // point with no real path to it would be reached in a straight line.
-    // Drop the route instead; the caller plans a new one.
+    // Drop the route instead, and the caller plans a new one; with AiPlayerbot.RouteKeepOnBadJoin it may go on from where
+    // the bot is on it.
     std::vector<WorldPosition> toPath = startPos.GetPathTo(beginPos, bot);
     if (!beginPos.isPathTo(toPath, 3.0f, 5.0f))
     {
-        // No path to the join point. AiPlayerbot.RouteKeepOnBadJoin: when that was a later point of the route than the one
-        // the bot is at, take the route up there, by the same rules.
+        // No path to the join point. AiPlayerbot.RouteKeepOnBadJoin: when the bot is at an earlier point of the route, it goes
+        // on from there (RouteJoinPolicy.h).
         std::size_t const joinAt = fullPath.size() - newPath.size();
-        std::size_t const nearestAt = RouteJoin::Nearest(fullPath.size(),
+        float const closeYd = sPlayerbotAIConfig.tooCloseDistance;
+        RouteJoin::TakeUp const up = RouteJoin::FindTakeUp(fullPath.size(), closeYd * closeYd,
             [&](std::size_t i) { return fullPath[i].point.GetMapId() == startPos.GetMapId() && fullPath[i].isWalkable(); },
-            [&](std::size_t i) { return fullPath[i].point.sqDistance(startPos); });
-        WorldPosition const nearestPos = fullPath[nearestAt].point; // there is one: the join point
-        badJoin.bad = nearestAt == joinAt ? RouteJoin::kNearest : RouteJoin::kFar;
+            [&](std::size_t i) { return fullPath[i].point.sqDistance(startPos); },
+            [&](std::size_t i) { return startPos.projectOnSegment(fullPath[i].point, fullPath[i + 1].point); },
+            [&](std::size_t i, float t)
+            {
+                WorldPosition const& a = fullPath[i].point;
+                WorldPosition const& b = fullPath[i + 1].point;
+                float const dx = a.getX() + (b.getX() - a.getX()) * t - startPos.getX();
+                float const dy = a.getY() + (b.getY() - a.getY()) * t - startPos.getY();
+                float const dz = a.getZ() + (b.getZ() - a.getZ()) * t - startPos.getZ();
+                return dx * dx + dy * dy + dz * dz;
+            });
+        float const heldSq = fullPath[up.held].point.sqDistance(startPos);
+        badJoin.bad = heldSq < beginPos.sqDistance(startPos) ? RouteJoin::kFar : RouteJoin::kNearest;
+        badJoin.beside = up.beside;
         badJoin.straightYd = beginPos.distance(startPos);
-        badJoin.nearestYd = nearestPos.distance(startPos);
+        badJoin.nearestYd = std::sqrt(heldSq);
         badJoin.joinX = beginPos.getX();
         badJoin.joinY = beginPos.getY();
         badJoin.joinZ = beginPos.getZ();
         badJoin.alongYd = 0.0f;
-        for (std::size_t i = std::min(nearestAt, joinAt); i < std::max(nearestAt, joinAt); ++i)
+        for (std::size_t i = std::min(up.held, joinAt); i < std::max(up.held, joinAt); ++i)
             if (fullPath[i].isWalkable() && fullPath[i + 1].isWalkable())
                 badJoin.alongYd += fullPath[i].point.distance(fullPath[i + 1].point);
 
-        if (badJoin.bad == RouteJoin::kFar && RouteJoin::On().load(std::memory_order_relaxed))
+        // up.at == joinAt: the search to that very point has just failed.
+        if (badJoin.bad == RouteJoin::kFar && RouteJoin::On().load(std::memory_order_relaxed) && (up.beside || up.at != joinAt))
         {
-            bool const beside = badJoin.nearestYd < sPlayerbotAIConfig.tooCloseDistance;
+            WorldPosition const upPos = fullPath[up.at].point;
             toPath.clear();
-            if (!beside)
-                toPath = startPos.GetPathTo(nearestPos, bot);
-            if (beside || nearestPos.isPathTo(toPath, 3.0f, 5.0f))
+            if (!up.beside)
+                toPath = startPos.GetPathTo(upPos, bot);
+            if (up.beside || upPos.isPathTo(toPath, 3.0f, 5.0f))
             {
                 badJoin.kept = true;
-                newPath.assign(fullPath.begin() + nearestAt, fullPath.end());
+                newPath.assign(fullPath.begin() + up.at, fullPath.end());
                 fullPath.clear();
                 addPath(toPath);
                 addPath(newPath);

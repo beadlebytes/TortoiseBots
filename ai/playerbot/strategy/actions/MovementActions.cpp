@@ -3381,8 +3381,8 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
         if (badJoin.bad != RouteJoin::kNone)
         {
             RouteJoin::Count(RouteJoin::Counters(), badJoin);
-            RouteJoin::BadPlaces().Add(startPos.GetMapId(), startPos.getX(), startPos.getY(), startPos.getZ(), badJoin.bad == RouteJoin::kFar);
-            if (RouteJoin::LineDue(lastMove.routeJoinLogMs, WorldTimer::getMSTime()))
+            RouteJoin::BadPlaces().Add(startPos.GetMapId(), startPos.getX(), startPos.getY(), startPos.getZ(), badJoin);
+            if (RouteJoin::LineDue(badJoin.bad == RouteJoin::kFar ? lastMove.farJoinLogMs : lastMove.routeJoinLogMs, WorldTimer::getMSTime()))
                 TB_LOG_BASIC("TortoiseBots: bad join %s: at map %u %.1f %.1f %.1f, %s", bot->GetName(), startPos.GetMapId(),
                     startPos.getX(), startPos.getY(), startPos.getZ(), RouteJoin::Detail(badJoin).c_str());
         }
