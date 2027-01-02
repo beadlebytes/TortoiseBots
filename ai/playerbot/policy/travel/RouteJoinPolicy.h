@@ -34,6 +34,7 @@ namespace RouteJoin
     constexpr std::size_t kTopPlaces = 5;
     constexpr float kAheadYd = 1.0f;             // a route kept on a step goes on from a point this far ahead on it
     constexpr float kSameStepYd = 1.0f;          // two steps are as close to a bot when they differ by less
+    constexpr float kSamePlaceYd = 3.0f;         // a path that ends this close to a point has got to it (isPathTo)
     constexpr std::uint32_t kPlacesMs = 3600000; // one line of places in this time
     constexpr std::uint32_t kBotLineMs = 60000;  // one line per bot in this time for far joins, and one for the rest
 
@@ -139,6 +140,17 @@ namespace RouteJoin
         if (t > 0.0f && t < 1.0f)
             up.at = up.held + 1;
         return up;
+    }
+
+    // Does a move that gets to point at have a later point to go for? Not when the route ends, is not walked on or has a long step
+    // before one over kSamePlaceYd away: route points can lie on one spot. usable(i): on the bot's map and walked to.
+    template <class Usable, class StepSq>
+    inline bool MoveGoesOn(std::size_t count, std::size_t at, float longStepSq, Usable const& usable, StepSq const& stepSq)
+    {
+        for (std::size_t i = at + 1; i < count && usable(i) && stepSq(i - 1, i) <= longStepSq; ++i)
+            if (stepSq(at, i) > kSamePlaceYd * kSamePlaceYd)
+                return true;
+        return false;
     }
 
     // The join point without a path is the end of the bot's own step, and the move would end there too (the route does, or a long

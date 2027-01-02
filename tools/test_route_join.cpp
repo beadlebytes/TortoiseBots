@@ -146,6 +146,23 @@ int main()
     CHECK(!OnlyTheFailedJoin(up, up.at, true) && !OnlyTheFailedJoin(up, up.at + 1, false)); // a later point, or another join: kept
     up.onStep = false;
     CHECK(!OnlyTheFailedJoin(up, up.at, false));
+    std::size_t closed = 99;
+    auto const goesOn = [&](std::size_t at)
+    {
+        return MoveGoesOn(way.size(), at, 125.0f, [&](std::size_t i) { return i != closed; },
+            [&](std::size_t a, std::size_t b) { return (way[a].x - way[b].x) * (way[a].x - way[b].x) + (way[a].y - way[b].y) * (way[a].y - way[b].y); });
+    };
+    CHECK(!goesOn(1)); // the route ends
+    way = { { 0, 0 }, { 60, 0 }, { 60, 0 } };
+    CHECK(!goesOn(1)); // twice on one spot, then the end
+    way = { { 0, 0 }, { 60, 0 }, { 60, 0 }, { 60.8f, 0 }, { 90, 0 } };
+    CHECK(!goesOn(1)); // three points close together, then a long step
+    way = { { 0, 0 }, { 60, 0 }, { 60, 0 }, { 66, 0 }, { 90, 0 } };
+    CHECK(goesOn(1)); // a real later point behind the twin
+    closed = 3;
+    CHECK(!goesOn(1)); // not walked to
+    way = { { 0, 0 }, { 60, 0 }, { 72, 0 } };
+    CHECK(!goesOn(1)); // a long step right behind it
 
     Stats s;
     Result r;

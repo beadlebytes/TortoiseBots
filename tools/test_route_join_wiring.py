@@ -34,7 +34,7 @@ class RouteJoinTest(unittest.TestCase):
 
     def test_the_route_is_taken_up_where_the_bot_is(self):
         keep = CUT[CUT.index("bool const mayKeep"):]
-        self.assertIn("sqDistance(fullPath[up.at].point) <= GapCut::kLongStepSq;", CUT)  # the step ClipPath ends a move at
+        self.assertIn("RouteJoin::MoveGoesOn(fullPath.size(), up.at, GapCut::kLongStepSq,", CUT)  # the step ClipPath ends a move at
         self.assertIn("float const closeYd = sPlayerbotAIConfig.tooCloseDistance;", CUT)
         self.assertIn("mayKeep = up.beside ? !RouteJoin::OnlyTheFailedJoin(up, joinAt, goesOn) : badJoin.bad == RouteJoin::kFar && up.at != joinAt;", keep)  # the same search is not made twice
         self.assertIn("if (up.beside || upPos.isPathTo(toPath, 3.0f, 5.0f))", keep)
