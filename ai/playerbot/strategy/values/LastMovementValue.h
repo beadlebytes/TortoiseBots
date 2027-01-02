@@ -10,6 +10,7 @@
 #include "playerbot/PlaceUnstickPolicy.h"
 #include "playerbot/policy/travel/LandWalkFloorPolicy.h"
 #include "playerbot/policy/travel/MoveNotePolicy.h"
+#include "playerbot/policy/combat/CasterStopPolicy.h"
 #include "../../../../runtime/StayArrivalPolicy.h"
 
 #include <future>
@@ -175,6 +176,7 @@ namespace ai
             swimStallAnchorMs = other.swimStallAnchorMs;
             swimStallSeenMs = other.swimStallSeenMs;
             moveWaitMs = other.moveWaitMs;
+            chase = other.chase;
             swimStallDest = other.swimStallDest;
             swimStallTries = other.swimStallTries;
             swimStallOutMs = other.swimStallOutMs;
@@ -256,6 +258,8 @@ namespace ai
         FleeSearchResume fleeResume;
         FleeBlockedMemory fleeBlocked;
         uint32 fleeMemberFailMs = 0;
+        // Who chases whom, for AiPlayerbot.CasterStopsInRange. clear() leaves it alone: it names its own move.
+        CasterStop::Chase chase;
         TravelPath lastPath;
         // What the last long-route rebuild was asked and produced (TravelRouteCachePolicy.h):
         // lets ResolveMovePath keep a partial route for a few seconds instead of rebuilding

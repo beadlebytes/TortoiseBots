@@ -435,13 +435,18 @@ AiPlayerbot.StuckTravelTeleport = 1
 # AiPlayerbot.FrozenBotLogSec = 10
 
 # Log only, temporary: 1 = a "caster stuck moving" line when a caster, healer or hunter kept moving in a fight, with its
-# target in spell range and in sight, and started no cast. It names the move that was running. Every five minutes two
-# "caster stuck totals" lines (even and odd bot ids). 0 = off. Live on `.reload config`, like the two numbers.
+# target in spell range and in sight, and started no cast. It names the move that was running. Every five minutes four
+# "caster stuck totals" lines (by the bot id divided by 4, what is left over). 0 = off. Live on `.reload config`, like the two numbers.
 # AiPlayerbot.CasterMoveStuckLog = 0
 # Seconds of such moving before it counts (1 to 60).
 # AiPlayerbot.CasterMoveStuckSeconds = 5
 # At most one line a bot in this many seconds (0 to 3600, 0 = every one); the totals count all.
 # AiPlayerbot.CasterMoveStuckLogEverySeconds = 10
+
+# 1 = a caster, healer or hunter that runs towards its target to cast stops as soon as the target is in range and in sight.
+# 0 = as before: with the target coming closer it can run on, and a moving bot can't cast. 2 = only bots with an even id, to
+# compare. Live on `.reload config`.
+# AiPlayerbot.CasterStopsInRange = 0
 
 # 1 = a bot that walks from dry ground into deep water swims along the surface. 0 = as before: it follows the sea floor first
 # and comes up later. At 1 swimmers also stay up over the last 50 yd before a goal that is not under water. Line every five minutes, also at 0: "ways into deep water ...". Live on `.reload config`.

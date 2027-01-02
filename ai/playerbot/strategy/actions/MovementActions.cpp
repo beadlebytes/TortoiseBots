@@ -24,6 +24,7 @@
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
 #include "playerbot/SpellReagents.h"
+#include "playerbot/policy/combat/RangedApproachPolicy.h"
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/Stances.h"
 #include "Movement/TargetedMovementGenerator.h"
@@ -783,6 +784,45 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
 
 // Counts each stop of a bot on land once, by the walk that brought it there, and names those that end above the floor.
 // A stop in shallow water, or under a bridge or dock, is counted apart, and named when the bot is under the ground there.
+bool MovementAction::StopReachInRange(PlayerbotAI* ai, Unit* target, float range, bool moving)
+{
+    Player* const bot = ai->GetBot();
+    // The distance first: the sight check is the dear part.
+    if (!RangedApproachInPosition(bot->GetDistance(target), range, true) || !bot->IsWithinLOSInMap(target, true))
+        return false;
+    if (moving)
+        ai->StopMoving();
+    return true;
+}
+
+void MovementAction::StopCasterInRange(PlayerbotAI* ai, LastMovement const& lastMove)
+{
+    std::uint32_t const mode = CasterStop::Mode().load(std::memory_order_relaxed);
+    Player* const bot = ai->GetBot();
+    if (!mode || lastMove.chase.range <= ATTACK_DISTANCE || !CasterStop::AppliesTo(mode, bot->GetGUIDLow()))
+        return;
+    if (!bot->IsAlive() || !sServerFacade.IsInCombat(bot))
+        return;
+    // A cast is refused by the movement flag, and the core's own mark can be gone before it: either one is running.
+    if (bot->IsStopped() && !bot->m_movementInfo.HasMovementFlag(MOVEFLAG_MASK_MOVING))
+        return;
+    // Only the chase itself: a flee, a jump, a knockback, a walk to a point each run a move of their own.
+    MotionMaster const* const motion = bot->GetMotionMaster();
+    if (motion->GetCurrentMovementGeneratorType() != CHASE_MOTION_TYPE)
+        return;
+    if (ai->IsJumping() || bot->m_movementInfo.HasMovementFlag(MOVEFLAG_JUMPING | MOVEFLAG_FALLINGFAR) ||
+        bot->GetTransport() || bot->IsTaxiFlying())
+        return;
+    Unit* const target = ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
+    if (!target || !lastMove.chase.Runs(motion->GetCurrent(), target->GetObjectGuid().GetRawValue()) ||
+        !sServerFacade.IsAlive(target) || !sServerFacade.IsHostileTo(bot, target))
+        return;
+    if (!ai->IsRanged(bot) && !PlayerbotAI::IsHeal(bot))
+        return;
+    if (StopReachInRange(ai, target, lastMove.chase.range, true))
+        TortoiseBots::CasterMoveStuckLog::NoteStop(bot);
+}
+
 void MovementAction::NoteFloorAtRest(Player* bot, LastMovement& lastMove)
 {
     if (!lastMove.floorMark.NewStop(bot->movespline->GetId(), bot->movespline->Finalized()))
@@ -4695,6 +4735,7 @@ bool MovementAction::HoldMeleeChaseOutOfMagma(WorldObject* target)
     bot->Attack(chased, false);
     mm.MoveChase(chased, offset, chaseAngle);
     TortoiseBots::CasterMoveStuckLog::NoteChase(bot, getName());
+    AI_VALUE(LastMovement&, "last movement").chase = CasterStop::Chase(); // around magma: never stopped early
     return true;
 }
 
@@ -5127,6 +5168,7 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
 
     mm.MoveChase((Unit*)obj, distance, angle);
     TortoiseBots::CasterMoveStuckLog::NoteChase(bot, getName());
+    AI_VALUE(LastMovement&, "last movement").chase = {mm.GetCurrent(), obj->GetObjectGuid().GetRawValue(), ChaseCastRange()};
     float dist = sServerFacade.getDistance2d(bot, obj);
     float distDiff = dist > distance ? dist - distance : 0.f;
     sLog.outDetail("[BOT CHASE] %s -> %s: dist=%.1f target=%.1f wait=%.2f (MoveChase)",

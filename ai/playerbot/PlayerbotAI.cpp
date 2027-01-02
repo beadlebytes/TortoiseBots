@@ -4203,6 +4203,10 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
     if (bot->m_movementInfo.HasMovementFlag(MOVEFLAG_WALK_MODE))
         bot->m_movementInfo.RemoveMovementFlag(MOVEFLAG_WALK_MODE);
 
+    // Before the engine, so the cast can start in this very turn.
+    if (!minimal && !min)
+        MovementAction::StopCasterInRange(this, movement);
+
     SC_PHASE("DoNextAction.engineDoNextAction", bot ? bot->GetName() : "(null)");
     currentEngine->DoNextAction(NULL, 0, (minimal || min), bot->IsTaxiFlying());
     SC_PHASE("DoNextAction.afterEngine", bot ? bot->GetName() : "(null)");

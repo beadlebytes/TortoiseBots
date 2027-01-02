@@ -21,6 +21,8 @@ void NoteJump(Player* bot);
 void NoteKnockback(Player* bot);
 // The bot began to flee to a group member. Other flee steps leave their time in "last movement".
 void NoteFlee(Player* bot);
+// AiPlayerbot.CasterStopsInRange stopped the bot.
+void NoteStop(Player* bot);
 // A spell with a cast time was refused because the bot moves. A wish may ask several times.
 void NoteRefused(Player* bot);
 // The core accepted this cast.
@@ -42,8 +44,8 @@ public:
 private:
     std::uint32_t m_before;
 };
-// World thread, every five minutes: the totals of the bots with even or odd ids; empty with the setting 0.
-std::string TakeLine(std::uint32_t sec, bool odd);
+// World thread, every five minutes: the totals of the bots with id % kGroups == group; empty with the setting 0.
+std::string TakeLine(std::uint32_t sec, std::uint32_t group);
 
 } // namespace CasterMoveStuckLog
 } // namespace TortoiseBots

@@ -339,13 +339,13 @@ int main()
     CHECK(Word("") == "-" && Word("reach party member to heal") == "reach_party_member_to_heal");
     {
         Totals a, b;
-        CHECK(TotalsLine(a, 300, false) == "caster stuck totals even ids: last 300 s fights=0 fightsec=0 targetsec=0 fleesec=0 stucksec=0 "
-            "stretches=0 over10s=0 casts=0 instants=0 cut=0 deaths=0 refused=0 noturn=0 linesheldback=0 servercut=0 restms=0 restmaxms=0 walkcut=0 walkrestms=0 heldcut=0 heldrestms=0");
-        b = {1, 2000, 3000, 4000, 5000, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21};
+        CHECK(TotalsLine(a, 300, 0) == "caster stuck totals id%4=0: last 300 s fights=0 fightsec=0 targetsec=0 fleesec=0 stucksec=0 "
+            "stretches=0 over10s=0 casts=0 instants=0 cut=0 deaths=0 refused=0 noturn=0 linesheldback=0 servercut=0 restms=0 restmaxms=0 walkcut=0 walkrestms=0 heldcut=0 heldrestms=0 stops=0");
+        b = {1, 2000, 3000, 4000, 5000, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22};
         a.Add(b);
         a.Add(b);
-        CHECK(TotalsLine(a, 1, true) == "caster stuck totals odd ids: last 1 s fights=2 fightsec=4 targetsec=6 fleesec=8 stucksec=10 "
-            "stretches=12 over10s=14 casts=16 instants=18 cut=20 deaths=22 refused=24 noturn=26 linesheldback=28 servercut=30 restms=32 restmaxms=17 walkcut=36 walkrestms=38 heldcut=40 heldrestms=42");
+        CHECK(TotalsLine(a, 1, 3) == "caster stuck totals id%4=3: last 1 s fights=2 fightsec=4 targetsec=6 fleesec=8 stucksec=10 "
+            "stretches=12 over10s=14 casts=16 instants=18 cut=20 deaths=22 refused=24 noturn=26 linesheldback=28 servercut=30 restms=32 restmaxms=17 walkcut=36 walkrestms=38 heldcut=40 heldrestms=42 stops=44");
     }
     CHECK(Conf().on.load() == 0 && Conf().sec.load() == 5 && Conf().logEverySec.load() == 10);
 
