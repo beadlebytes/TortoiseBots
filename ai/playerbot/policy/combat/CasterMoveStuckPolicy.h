@@ -3,7 +3,7 @@
 // casting", step 1). Which move keeps a caster, healer or hunter walking in a fight although its target stands in spell
 // range and in sight? A moving bot may not start a spell with a cast time. Remove it with the fix's clean-up.
 //
-// A stuck stretch: a ranged bot in combat, a living hostile target in spell range and in sight, "moving" (by the test
+// A stuck stretch: a ranged bot in combat, a living target that is not friendly in spell range and in sight, "moving" (by the test
 // that refuses the cast) in every turn, no cast started, not fleeing, not held by a spell. It counts from
 // CasterMoveStuckSeconds on. One line when it ends, kGroups lines of totals (by the bot's id) every five minutes.
 //
@@ -85,7 +85,7 @@ struct Turn
 {
     std::uint32_t nowMs = 0;
     End end = End::None;     // None = every condition of a stretch holds
-    bool hostile = false;    // a living hostile target, for the totals
+    bool hostile = false;    // a living target that is not friendly, for the totals
     std::uint64_t target = 0;
     float x = 0.0f;
     float y = 0.0f;

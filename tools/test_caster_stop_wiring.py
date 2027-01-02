@@ -48,9 +48,9 @@ class CasterStopWiringTest(unittest.TestCase):
         self.assertNotIn("IsHostileTo", STOP)
         self.assertNotIn("IsHostileTo", read("runtime/CasterMoveStuckLog.cpp"))
 
-    def test_a_joined_chase_serves_the_new_action(self):
+    def test_joining_a_chase_only_raises_its_range(self):
         joined = MOVES[MOVES.index("sServerFacade.GetChaseTarget(bot) == obj"):]
-        self.assertLess(joined.index("chase.range = ChaseCastRange();"), joined.index("return true;"))
+        self.assertLess(joined.index("&& chase.range < ChaseCastRange())\n                chase.range = ChaseCastRange();"), joined.index("return true;"))
 
     def test_setting_and_docs(self):
         self.assertIn('ReadLiveConfUint("CasterStopsInRange", "AiPlayerbot.CasterStopsInRange")', read("host/BotHostAdapter.cpp"))
