@@ -23,6 +23,7 @@
 #include "playerbot/LootObjectStack.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
+#include "playerbot/SpellReagents.h"
 #include "playerbot/strategy/values/PositionValue.h"
 #include "playerbot/strategy/values/Stances.h"
 #include "Movement/TargetedMovementGenerator.h"
@@ -1303,7 +1304,7 @@ namespace
                     return false;
             }
             else if (bot->IsInCombat() || !bot->HasSpell(step.entry) || !sServerFacade.IsSpellReady(bot, step.entry) ||
-                AI_VALUE2(uint32, "has reagents for", step.entry) == 0)
+                !CarriesSpellReagents(bot, step.entry))
                 return false;
         }
         return true;
@@ -2225,7 +2226,7 @@ bool MovementAction::HandleSpecialMovement(TravelPath& path)
             why = !bot->HasItemCount(6948, 1) ? MOVE_FAIL_HEARTH_NO_STONE : !canCastNow ? MOVE_FAIL_HEARTH_FLYING :
                 !AI_VALUE2(bool, "spell ready", 8690) ? MOVE_FAIL_HEARTH_COOLDOWN : MOVE_FAIL_HEARTH_NOT_USEFUL;
         }
-        else if (sServerFacade.IsSpellReady(bot, nextPoint.entry) && canCastNow && AI_VALUE2(uint32, "has reagents for", nextPoint.entry) > 0)
+        else if (sServerFacade.IsSpellReady(bot, nextPoint.entry) && canCastNow && CarriesSpellReagents(bot, nextPoint.entry))
         {
             if (AI_VALUE2(uint32, "current mount speed", "self target"))
             {
