@@ -1,4 +1,4 @@
-"""AiPlayerbot.CasterStopsInRange: one rule, asked before the turn, only for the chase "reach spell" began."""
+"""AiPlayerbot.CasterStopsInRange: one rule, asked before the turn, only for the chase "reach spell" began or joined."""
 import pathlib
 import re
 import unittest

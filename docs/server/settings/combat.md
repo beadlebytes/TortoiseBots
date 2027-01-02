@@ -290,7 +290,7 @@ The core refuses two casts because of where the target faces: a from-behind-only
 
 ### `AiPlayerbot.CasterStopsInRange`
 Whether a caster, healer or hunter stops running at its next turn once its target is in casting range and in sight.
-**Default:** `0` · **Values:** `0` off (as before), `1` on, `2` on for bots with an even id, to compare both halves in the same hour · **Restart:** not needed (`.reload config`)
+**Default:** `0` · **Values:** `0` off (as before), `1` on, `2` on for bots with an even id, to compare both halves in the same hour, `3` on for those with an odd id, the halves swapped · **Restart:** not needed (`.reload config`)
 
 <details>
 <summary>How it works in detail</summary>
@@ -305,7 +305,7 @@ The line `caster stuck totals` counts the stops (`stops=`) while [`AiPlayerbot.C
 
 ### `AiPlayerbot.CutCastEndsWait`
 Whether a bot goes on at its next update when the server breaks off its cast.
-**Default:** `0` · **Values:** `0` off (as before), `1` on, `2` on for bots whose id divided by 2 is even, to compare both halves in the same hour · **Restart:** not needed (`.reload config`)
+**Default:** `0` · **Values:** `0` off (as before), `1` on, `2` on for bots whose id divided by 2 (rounded down) is even, to compare both halves in the same hour, `3` on for those where it is odd, the halves swapped · **Restart:** not needed (`.reload config`)
 
 <details>
 <summary>How it works in detail</summary>

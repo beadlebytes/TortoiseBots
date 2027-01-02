@@ -10,14 +10,15 @@
 namespace ai {
 namespace CasterStop {
 
-// 0 = off, 1 = every bot, 2 = bots with an even id, to compare both halves in the same hour. Live, read from any bot thread.
+// 0 = off, 1 = every bot, 2 = bots with an even id, to compare both halves in the same hour, 3 = the odd
+// ones. Live, read from any bot thread.
 inline std::atomic<std::uint32_t>& Mode()
 {
     static std::atomic<std::uint32_t> mode{0};
     return mode;
 }
-inline std::uint32_t ClampMode(std::uint32_t mode) { return mode > 2 ? 2 : mode; }
-inline bool AppliesTo(std::uint32_t mode, std::uint32_t botId) { return mode == 1 || (mode == 2 && botId % 2 == 0); }
+inline std::uint32_t ClampMode(std::uint32_t mode) { return mode > 3 ? 3 : mode; }
+inline bool AppliesTo(std::uint32_t mode, std::uint32_t botId) { return mode == 1 || (mode > 1 && botId % 2 == mode - 2); }
 
 // The newest core chase the module gave the bot, emptied by the stop. Every new one of the module overwrites it; the
 // core's own chases (a charmed player) do not.

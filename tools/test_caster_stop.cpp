@@ -10,9 +10,9 @@ int main()
 {
     namespace CS = ai::CasterStop;
     CHECK(CS::Mode().load() == 0);
-    CHECK(CS::ClampMode(0) == 0 && CS::ClampMode(1) == 1 && CS::ClampMode(2) == 2 && CS::ClampMode(9) == 2);
+    CHECK(CS::ClampMode(0) == 0 && CS::ClampMode(1) == 1 && CS::ClampMode(3) == 3 && CS::ClampMode(9) == 3);
     for (std::uint32_t id = 1; id < 9; ++id)
-        CHECK(!CS::AppliesTo(0, id) && CS::AppliesTo(1, id) && CS::AppliesTo(2, id) == (id % 2 == 0));
+        CHECK(!CS::AppliesTo(0, id) && CS::AppliesTo(1, id) && CS::AppliesTo(2, id) == (id % 2 == 0) && CS::AppliesTo(3, id) != CS::AppliesTo(2, id));
 
     int genA = 0, genB = 0;
     CHECK(!CS::Chase().Runs(nullptr, 0) && !CS::Chase().Runs(&genA, 7));

@@ -391,11 +391,11 @@ static void ReloadTurnCapKeys()
     uint32 const casterStop = ai::CasterStop::ClampMode(ReadLiveConfUint("CasterStopsInRange", "AiPlayerbot.CasterStopsInRange"));
     if (casterStop != ai::CasterStop::Mode().exchange(casterStop))
         TB_LOG_BASIC("TortoiseBots: casters stop running once their target is in range and in sight (AiPlayerbot.CasterStopsInRange): %u%s",
-            casterStop, casterStop == 2 ? " (even ids)" : "");
+            casterStop, casterStop == 2 ? " (even ids)" : casterStop == 3 ? " (odd ids)" : "");
     uint32 const cutWait = ai::CutCastWait::ClampMode(ReadLiveConfUint("CutCastEndsWait", "AiPlayerbot.CutCastEndsWait"));
     if (cutWait != ai::CutCastWait::Mode().exchange(cutWait))
         TB_LOG_BASIC("TortoiseBots: a cast the server breaks off ends the bot's wait for it (AiPlayerbot.CutCastEndsWait): %u%s",
-            cutWait, cutWait == 2 ? " (id / 2 even)" : "");
+            cutWait, cutWait == 2 ? " (id / 2 even)" : cutWait == 3 ? " (id / 2 odd)" : "");
     uint32 const holdSec = ai::HoldObject::ClampSec(ReadLiveConfUint("RpgSkipHoldSec", "AiPlayerbot.RpgSkipHoldSec"));
     if (holdSec != ai::HoldObject::LimitSec().exchange(holdSec))
         TB_LOG_BASIC("TortoiseBots: bots leave an object alone whose spell holds the user this long (AiPlayerbot.RpgSkipHoldSec): %u s%s",

@@ -10,9 +10,9 @@ int main()
 {
     namespace CW = ai::CutCastWait;
     CHECK(CW::Mode().load() == 0);
-    CHECK(CW::ClampMode(0) == 0 && CW::ClampMode(1) == 1 && CW::ClampMode(2) == 2 && CW::ClampMode(9) == 2);
+    CHECK(CW::ClampMode(0) == 0 && CW::ClampMode(1) == 1 && CW::ClampMode(3) == 3 && CW::ClampMode(9) == 3);
     for (std::uint32_t id = 1; id < 13; ++id)
-        CHECK(!CW::AppliesTo(0, id) && CW::AppliesTo(1, id) && CW::AppliesTo(2, id) == (id % 4 < 2));
+        CHECK(!CW::AppliesTo(0, id) && CW::AppliesTo(1, id) && CW::AppliesTo(2, id) == (id % 4 < 2) && CW::AppliesTo(3, id) != CW::AppliesTo(2, id));
 
     std::uint32_t gcd = 9;
     {

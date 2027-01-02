@@ -10,14 +10,15 @@
 namespace ai {
 namespace CutCastWait {
 
-// 0 = off, 1 = every bot, 2 = bots whose id / 2 is even, so it crosses CasterStopsInRange 2. Live, read from any bot thread.
+// 0 = off, 1 = every bot, 2 = bots whose id / 2 is even, so it crosses CasterStopsInRange 2, 3 = the
+// others. Live, read from any bot thread.
 inline std::atomic<std::uint32_t>& Mode()
 {
     static std::atomic<std::uint32_t> mode{0};
     return mode;
 }
-inline std::uint32_t ClampMode(std::uint32_t mode) { return mode > 2 ? 2 : mode; }
-inline bool AppliesTo(std::uint32_t mode, std::uint32_t botId) { return mode == 1 || (mode == 2 && (botId / 2) % 2 == 0); }
+inline std::uint32_t ClampMode(std::uint32_t mode) { return mode > 3 ? 3 : mode; }
+inline bool AppliesTo(std::uint32_t mode, std::uint32_t botId) { return mode == 1 || (mode > 1 && (botId / 2) % 2 == mode - 2); }
 
 // The cast the bot's wait belongs to. Only the bot's own thread of the moment touches it.
 class Note
