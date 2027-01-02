@@ -23,7 +23,7 @@ HOST = read(ROOT / "host/BotHostAdapter.cpp")
 class RouteJoinTest(unittest.TestCase):
     def test_only_a_join_without_a_path_gets_there(self):
         order = ["badJoin.bad = RouteJoin::kOutOfReach;", "//The old path seems to be the best.", "//We are (nearly) on the new path.",
-                 "if (!beginPos.isPathTo(toPath, 3.0f, 5.0f))", "badJoin.bad = heldSq < beginPos.sqDistance(startPos) ? RouteJoin::kFar : RouteJoin::kNearest;",
+                 "if (!beginPos.isPathTo(toPath, 3.0f, 5.0f))", "badJoin.bad = up.nearestSq < beginPos.sqDistance(startPos) ? RouteJoin::kFar : RouteJoin::kNearest;",
                  "if (mayKeep && RouteJoin::On()", "badJoin.kept = true;", "        clear();\n        return;\n    }\n",
                  "//Move to the new path and continue."]
         places, at = [], 0
@@ -37,6 +37,7 @@ class RouteJoinTest(unittest.TestCase):
         self.assertIn("float const closeYd = sPlayerbotAIConfig.tooCloseDistance;", CUT)
         self.assertIn("mayKeep = up.beside || (badJoin.bad == RouteJoin::kFar && up.at != joinAt);", keep)  # the same search is not made twice
         self.assertIn("if (up.beside || upPos.isPathTo(toPath, 3.0f, 5.0f))", keep)
+        self.assertLess(keep.index("toPath.push_back(startPos);"), keep.index("else if (!up.beside)"))  # on a step: the bot's own place in front
         rest = [keep.index(t) for t in ("newPath.assign(fullPath.begin() + up.at, fullPath.end());", "fullPath.clear();", "addPath(toPath);", "addPath(newPath);")]
         self.assertEqual(rest, sorted(rest))
 

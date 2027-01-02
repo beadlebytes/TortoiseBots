@@ -1500,7 +1500,7 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
                 return dx * dx + dy * dy + dz * dz;
             });
         float const heldSq = fullPath[up.held].point.sqDistance(startPos);
-        badJoin.bad = heldSq < beginPos.sqDistance(startPos) ? RouteJoin::kFar : RouteJoin::kNearest;
+        badJoin.bad = up.nearestSq < beginPos.sqDistance(startPos) ? RouteJoin::kFar : RouteJoin::kNearest;
         badJoin.beside = up.beside;
         badJoin.straightYd = beginPos.distance(startPos);
         badJoin.nearestYd = std::sqrt(heldSq);
@@ -1518,7 +1518,9 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
         {
             WorldPosition const upPos = fullPath[up.at].point;
             toPath.clear();
-            if (!up.beside)
+            if (up.onStep)
+                toPath.push_back(startPos); // else the move could start at a later point that is nearer, through a wall
+            else if (!up.beside)
                 toPath = startPos.GetPathTo(upPos, bot);
             if (up.beside || upPos.isPathTo(toPath, 3.0f, 5.0f))
             {
@@ -1605,7 +1607,7 @@ bool TravelPath::shouldMoveToNextPoint(WorldPosition startPos, std::vector<PathN
 }
 
 //Next position to move to
-std::vector<PathNodePoint>::iterator TravelPath::getNextPoint(WorldPosition startPos, float maxDist, bool onTransport)
+std::vector<PathNodePoint>::iterator TravelPath::getNextPoint(WorldPosition startPos, float maxDist, bool onTransport, bool gapCutRule)
 {
     float minDist = FLT_MAX;
     auto startP = fullPath.begin();
@@ -1633,6 +1635,12 @@ std::vector<PathNodePoint>::iterator TravelPath::getNextPoint(WorldPosition star
 
     if (startP == fullPath.end())
         return startP;
+
+    if (gapCutRule && !onTransport) // GapCutPolicy.h: of points almost on one spot, the one whose step the bot is on
+        startP = GapCut::StartAt(startP, fullPath.end(), GapCut::MinLegYd().load(std::memory_order_relaxed),
+            [&](PathNodePoint const& p) { return p.point.GetMapId() == startPos.GetMapId() && p.IsWalkable(); },
+            [&](PathNodePoint const& p) { return p.point.distance(startPos); },
+            [&](PathNodePoint const& a, PathNodePoint const& b) { return startPos.projectOnSegment(a.point, b.point); });
 
     float moveDist = startP->point.distance(startPos);
 
@@ -1771,7 +1779,7 @@ bool TravelPath::UpcommingSpecialMovement(WorldPosition startPos, float maxDist,
 
 void TravelPath::ClipPath(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets, PackHoldResult* packHold, bool gapCutRule)
 {
-    auto startP = getNextPoint(mover, 0.0f, false);
+    auto startP = getNextPoint(mover, 0.0f, false, gapCutRule);
 
     cutTo(*startP, false);
 

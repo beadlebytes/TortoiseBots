@@ -5,7 +5,7 @@
 // close in a straight line (ReactDistance, 150 yd) but far along the route. When that "far join" lies behind a wall there is
 // no path to it, and the whole route was thrown away and planned again: on the stairs of the Stormwind cathedral the route
 // passes 130 yd off outside, 4,200 yd later, and bots ran up and down for minutes (2027-01-01).
-// 1 = the route is then taken up where the bot is on it: within 5 yd of a point or of the step it is on, go on; else it needs
+// 1 = the route is then taken up where the bot is on it: within 5 yd of a point or of a step between two, go on; else it needs
 // a path to the nearest point, or to the next one when the bot is past that; else it is dropped. 0 = as before. The cases are
 // counted at both.
 // The setting and the counters are atomics, the places sit behind a lock taken only by a bad join. Tested in
@@ -44,7 +44,7 @@ namespace RouteJoin
     enum Bad : std::uint32_t
     {
         kNone = 0,
-        kFar,        // no path to a join point farther off than the route's point the bot is at
+        kFar,        // no path to a join point farther off than another point of the route
         kNearest,    // no path to the route's nearest point
         kOutOfReach, // no point of the route on the bot's map within ReactDistance
         kBads
@@ -75,29 +75,34 @@ namespace RouteJoin
     // Where a bot takes up a route again when it can't get to its join point.
     struct TakeUp
     {
-        std::size_t held = 0;  // the point of the route the bot is at
-        std::size_t at = 0;    // the first point of the route it goes on with: held, or the next one when the bot is past held
-        bool beside = false;   // on its route: it goes on without a path search
+        std::size_t held = 0;    // the point of the route the bot is at
+        std::size_t at = 0;      // the first point of the route it goes on with: held, or the next one when the bot is past held
+        bool beside = false;     // on its route: it goes on without a path search
+        bool onStep = false;     // on a step, away from its ends: the route goes on from the bot's own place to the step's end
+        float nearestSq = 0.0f;  // the bot to the nearest of all points
     };
 
     // usable(i): on the bot's map and walked to; there is at least one. distSq(i): the bot to the point.
     // project(i): where the bot is on the step from i to i + 1, 0 to 1 on it. offStepSq(i, t): the bot to that place of the step.
     // 1. The last point within closeSq. 2. Else the step the bot is on, of those that pass within closeSq: the closest, or the last
-    // that is less than kSameStepYd farther off (out and back on one road). It starts from the step's end nearer to the bot: the
-    // move after it starts at the nearest point too, and goes on to the step's end. 3. Else the nearest point, of two as near the later
-    // one, or the one behind it when the bot is past it: a bot sent back to a point it has passed goes to and fro.
+    // that is less than kSameStepYd farther off (out and back on one road). The bot's own place goes in front then: the move starts at
+    // the nearest point of the whole route, and a later one behind a wall may be nearer than the step's ends.
+    // 3. Else the nearest point, of two as near the later one, or the one behind it when the bot is past it: a bot sent back to a
+    // point it has passed goes to and fro.
     // The step counts, not the step behind the nearest point: of two points on one spot before a long step the first can be nearest.
     template <class Usable, class DistSq, class Project, class OffStepSq>
     inline TakeUp FindTakeUp(std::size_t count, float closeSq, Usable const& usable, DistSq const& distSq, Project const& project, OffStepSq const& offStepSq)
     {
         TakeUp up;
-        bool any = false, isClose = false, onStep = false, wasUsable = false;
+        bool any = false, isClose = false, wasUsable = false;
         float bestSq = 0.0f, lastSq = 0.0f, stepYd = 0.0f;
-        std::size_t step = 0;
+        std::size_t step = 0, stepHeld = 0;
         for (std::size_t i = 0; i < count; ++i)
         {
             bool const isUsable = usable(i);
             float const sq = isUsable ? distSq(i) : 0.0f;
+            if (isUsable && (!any || sq < up.nearestSq))
+                up.nearestSq = sq;
             if (isUsable && (sq < closeSq || (!isClose && (!any || sq <= bestSq))))
             {
                 up.held = i;
@@ -109,20 +114,22 @@ namespace RouteJoin
             {
                 float const t = project(i - 1);
                 float const offSq = t > 0.0f && t < 1.0f ? offStepSq(i - 1, t) : closeSq;
-                if (offSq < closeSq && (!onStep || std::sqrt(offSq) < stepYd + kSameStepYd))
+                if (offSq < closeSq && (!up.onStep || std::sqrt(offSq) < stepYd + kSameStepYd))
                 {
-                    stepYd = onStep ? std::min(stepYd, std::sqrt(offSq)) : std::sqrt(offSq);
-                    step = lastSq < sq ? i - 1 : i;
-                    onStep = true;
+                    stepYd = up.onStep ? std::min(stepYd, std::sqrt(offSq)) : std::sqrt(offSq);
+                    step = i;
+                    stepHeld = lastSq < sq ? i - 1 : i;
+                    up.onStep = true;
                 }
             }
             wasUsable = isUsable;
             lastSq = sq;
         }
-        up.beside = isClose || onStep;
-        if (onStep && !isClose)
-            up.held = step;
-        up.at = up.held;
+        up.onStep = up.onStep && !isClose;
+        up.beside = isClose || up.onStep;
+        if (up.onStep)
+            up.held = stepHeld;
+        up.at = up.onStep ? step : up.held;
         if (up.beside || up.held + 1 >= count || !usable(up.held + 1))
             return up;
         float const t = project(up.held);
@@ -135,7 +142,7 @@ namespace RouteJoin
     {
         std::array<std::atomic<std::uint32_t>, kBads> dropped{};
         std::atomic<std::uint32_t> beside{0}; // dropped or kept, with the bot beside its route
-        std::atomic<std::uint32_t> kept{0};
+        std::atomic<std::uint32_t> kept{0}, keptNearest{0}; // far joins, and where the nearest point itself had no path
     };
     inline Stats& Counters()
     {
@@ -160,11 +167,12 @@ namespace RouteJoin
                     ++m_others;
                     return;
                 }
-                found = m_places.emplace(key, Place{ map, x, y, z, 0, 0, 0 }).first;
+                found = m_places.emplace(key, Place{ map, x, y, z, 0, 0, 0, 0 }).first;
             }
             ++found->second.all;
             found->second.fars += result.bad == kFar && !result.kept ? 1 : 0;
-            found->second.kept += result.kept ? 1 : 0;
+            found->second.kept += result.bad == kFar && result.kept ? 1 : 0;
+            found->second.keptNearest += result.bad == kNearest && result.kept ? 1 : 0;
         }
         // The line of places; forgets them.
         std::string TakeLine(std::uint32_t seconds, std::uint32_t on)
@@ -191,8 +199,8 @@ namespace RouteJoin
             std::string line = text;
             for (std::size_t i = 0; i < shown; ++i)
             {
-                std::snprintf(text, sizeof(text), "%s map %u %.0f %.0f %.0f x%u (dropped far %u, kept %u)", i ? "," : "", top[i].map, top[i].x, top[i].y, top[i].z,
-                    top[i].all, top[i].fars, top[i].kept);
+                std::snprintf(text, sizeof(text), "%s map %u %.0f %.0f %.0f x%u (dropped far %u, kept far %u, kept nearest %u)", i ? "," : "", top[i].map, top[i].x, top[i].y, top[i].z,
+                    top[i].all, top[i].fars, top[i].kept, top[i].keptNearest);
                 line += text;
             }
             return shown ? line : line + " -";
@@ -203,7 +211,7 @@ namespace RouteJoin
         {
             std::uint32_t map;
             float x, y, z; // the first bot there
-            std::uint32_t all, fars, kept;
+            std::uint32_t all, fars, kept, keptNearest;
         };
         std::mutex m_lock;
         std::map<std::tuple<std::uint32_t, std::int32_t, std::int32_t>, Place> m_places; // under m_lock
@@ -221,7 +229,7 @@ namespace RouteJoin
             return;
         auto const relaxed = std::memory_order_relaxed;
         if (result.kept)
-            s.kept.fetch_add(1, relaxed);
+            (result.bad == kFar ? s.kept : s.keptNearest).fetch_add(1, relaxed);
         else
             s.dropped[result.bad].fetch_add(1, relaxed);
         if (result.beside)
@@ -251,10 +259,10 @@ namespace RouteJoin
     {
         auto const take = [](std::atomic<std::uint32_t>& n) { return n.exchange(0, std::memory_order_relaxed); };
         std::uint32_t const fars = take(s.dropped[kFar]), nearest = take(s.dropped[kNearest]), out = take(s.dropped[kOutOfReach]);
-        std::uint32_t const kept = take(s.kept), beside = take(s.beside);
-        char line[256];
+        std::uint32_t const kept = take(s.kept), keptNearest = take(s.keptNearest), beside = take(s.beside);
+        char line[288];
         std::snprintf(line, sizeof(line), "routes with a bad join (%u s, RouteKeepOnBadJoin %u): dropped, no path to a far join %u, no path to the nearest point %u, "
-            "out of reach %u, kept %u, with the bot beside its route %u", seconds, on, fars, nearest, out, kept, beside);
+            "out of reach %u, kept, far join %u, nearest point %u, with the bot beside its route %u", seconds, on, fars, nearest, out, kept, keptNearest, beside);
         return line;
     }
 }

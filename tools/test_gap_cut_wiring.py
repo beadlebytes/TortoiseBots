@@ -40,6 +40,13 @@ class GapCutTest(unittest.TestCase):
         places = [clip.index(text) for text in order]
         self.assertEqual(places, sorted(places))
 
+    def test_the_start_of_a_move(self):
+        node = read(BOT / "TravelNode.cpp")
+        start = body(node, "TravelPath::getNextPoint(")
+        self.assertLess(start.index("if (gapCutRule && !onTransport)"), start.index("float moveDist ="))
+        self.assertEqual(re.findall(r"getNextPoint\(([^;{]*)\);", node), ["startPos, maxDist, onTransport", "mover, 0.0f, false, gapCutRule"])
+        self.assertIn("bool onTransport, bool gapCutRule = false);", read(BOT / "TravelNode.h"))
+
     def test_live_key_line_and_docs(self):
         self.assertNotIn("GapCutMinLegYd", read(BOT / "PlayerbotAIConfig.h"))
         self.assertIn('ClampYd(ReadLiveConfFloat("GapCutMinLegYd", "%s", 0.0f))' % KEY,

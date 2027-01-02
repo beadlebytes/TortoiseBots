@@ -519,7 +519,7 @@ namespace ai
         void ClipPath(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets, PackHoldResult* packHold = nullptr, bool gapCutRule = false);
         std::ostringstream print();
     private:
-        std::vector<PathNodePoint>::iterator getNextPoint(WorldPosition startPos, float maxDist, bool onTransport);
+        std::vector<PathNodePoint>::iterator getNextPoint(WorldPosition startPos, float maxDist, bool onTransport, bool gapCutRule = false);
         void ClipBeforePack(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets, PackHoldResult& packHold);
 
         std::vector<PathNodePoint> fullPath;

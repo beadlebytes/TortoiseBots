@@ -461,7 +461,8 @@ AiPlayerbot.StuckTravelTeleport = 1
 
 # A move ends before the first long step of its route (over about 11 yards between two points). When the stretch from its
 # first point to that step is shorter than this many yards (0 to 20, try 3), it goes on over the step instead: such a tiny
-# move sent bots to and fro. 0 = every long step behind the first point ends the move, as before. Live on `.reload config`.
+# move sent bots to and fro. Of points almost on one spot the move then starts at the one whose step the bot is on.
+# 0 = every long step behind the first point ends the move, as before. Live on `.reload config`.
 # Line every five minutes: "moves at a long step of their route ...".
 # AiPlayerbot.GapCutMinLegYd = 0
 
