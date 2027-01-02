@@ -876,6 +876,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         {
             //bot->SetFallInformation(0, bot->m_movementInfo.pos.z);
             bot->m_movementInfo.AddMovementFlag(MOVEFLAG_JUMPING);
+            bot->m_movementInfo.jump.startClientTime = 0; // the arc ended here: whoever sees the bot appear now sees it fall
             // simulate falling
             bool feetFloor = false;
             float const landingHeight = JumpFallLandingZ(bot->m_movementInfo.pos.x, bot->m_movementInfo.pos.y, bot->m_movementInfo.pos.z, feetFloor);

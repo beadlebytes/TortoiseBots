@@ -8169,6 +8169,10 @@ bool JumpAction::DoJump(const WorldPosition &dest, const WorldPosition& highestP
     bot->m_movementInfo.jump.cosAngle = vcos;
     bot->m_movementInfo.jump.sinAngle = vsin;
     bot->m_movementInfo.jump.xyspeed = slowJump ? 0.f : hSpeed;
+    // Where and when the arc starts: the core works out from it where a bot is that comes into view in mid-jump
+    // (Visibility.HeadlessAppearAheadMs). The bot itself stands above the top of the arc until it lands.
+    bot->m_movementInfo.jump.start = bot->m_movementInfo.pos;
+    bot->m_movementInfo.jump.startClientTime = curTime;
 
     sLog.outDetail("%s: Jump x: %f, y: %f, z: %f, time: %f, dist: %f, inPlace: %u, landTime: %u, curTime: %u", bot->GetName(), landing.getX(), landing.getY(), landing.getZ(), timeToLand, distanceToLand, jumpInPlace, jumpTime, curTime);
 

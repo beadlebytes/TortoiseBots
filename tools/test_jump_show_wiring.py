@@ -32,6 +32,19 @@ class JumpShowWiringTest(unittest.TestCase):
         self.assertEqual(len(sends), 4)
         self.assertEqual(JUMP.count("QueuePacket(") + JUMP.count("SendMessageToSetExcept("), 4)
 
+    def test_the_take_off_is_noted_before_the_bot_goes_to_the_top(self):
+        # The core reads it for a bot that comes into view in the air (Visibility.HeadlessAppearAheadMs).
+        order = ["uint32 curTime = takeoffAt ? takeoffAt", "jump.start = bot->m_movementInfo.pos;", "jump.startClientTime = curTime;",
+                 "AddMovementFlag(MOVEFLAG_JUMPING);", "bot->Relocate(highestPoint"]
+        self.assertEqual([JUMP.count(x) for x in order], [1] * 5)
+        self.assertEqual(sorted(order, key=JUMP.index), order)
+        knock = read(BOT / "PlayerbotAIPackets.cpp")
+        knock = knock[knock.index("HandleMoveKnockBackAck(ack);"):]
+        order = ["jump.start = bot->m_movementInfo.pos;", "jump.startClientTime = curTime;", "bot->Relocate(highestPoint"]
+        self.assertEqual(sorted(order, key=knock.index), order)
+        fall = AI[AI.index("bot->m_movementInfo.AddMovementFlag(MOVEFLAG_JUMPING);"):]
+        self.assertLess(fall.index("jump.startClientTime = 0;"), fall.index("// simulate falling"))
+
     def test_turn_and_landing(self):
         self.assertRegex(TRAVEL, r"if \(!ShowJumpMove\(bot, MSG_MOVE_SET_FACING, [^\n]*\)\)\n\s+ai->QueuePacket\(turn\);")
         self.assertRegex(AI, r"if \(!ai::ShowJumpMove\(bot, MSG_MOVE_FALL_LAND, [^\n]*\)\)\n\s+QueuePacket\(land\);")

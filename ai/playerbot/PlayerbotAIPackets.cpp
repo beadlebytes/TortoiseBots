@@ -584,6 +584,8 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
 
         // write jump time
         uint32 curTime = WorldTimer::getMSTime();
+        bot->m_movementInfo.jump.start = bot->m_movementInfo.pos; // as in JumpAction::DoJump
+        bot->m_movementInfo.jump.startClientTime = curTime;
         jumpTime = curTime + sWorld.GetAverageDiff() + (uint32)(timeToLand * static_cast<uint32>(IN_MILLISECONDS)) + 1000;
         SetJumpDestination(dest_calculated);
 
