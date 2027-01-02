@@ -11,6 +11,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
+#include <iterator>
 #include <string>
 
 namespace ai
@@ -31,7 +32,16 @@ namespace GapCut
         return yd;
     }
 
-    // stretchYd: along the route, from the move's first point to the near side of the long step.
+    // Along the route, from the move's first point to the near side of the long step. yards(a, b): between two points.
+    template <class It, class Yards>
+    float Stretch(It first, It nearSide, Yards&& yards)
+    {
+        float sum = 0.0f;
+        for (; first != nearSide; ++first)
+            sum += yards(*first, *std::next(first));
+        return sum;
+    }
+
     inline bool GoesOver(float stretchYd, float minLegYd)
     {
         return stretchYd < minLegYd;

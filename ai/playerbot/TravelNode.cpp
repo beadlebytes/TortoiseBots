@@ -1792,9 +1792,8 @@ void TravelPath::ClipPath(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets,
             bool over = false;
             if (gapCutRule) // GapCutPolicy.h: a leg that would end right behind its first point goes on over the gap
             {
-                float stretch = 0.0f;
-                for (auto q = fullPath.begin(); q != prevP; ++q)
-                    stretch += std::next(q)->point.distance(q->point);
+                float const stretch = GapCut::Stretch(fullPath.begin(), prevP,
+                    [](PathNodePoint const& a, PathNodePoint const& b) { return a.point.distance(b.point); });
                 over = GapCut::GoesOver(stretch, GapCut::MinLegYd().load(std::memory_order_relaxed));
                 GapCut::Count(GapCut::Counters(), stretch, over);
             }

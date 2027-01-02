@@ -764,7 +764,7 @@ void BotHostAdapter::OnUpdate(uint32 diff)
             }
         }
     }
-    // The "jump searches", "elite step away", "travel stands", "travel routes", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "direct ways of travel plans", "travel roads", "trips out of time", "trainer lists" and "frozen bots" lines every five minutes, whatever their
+    // The "jump searches", "elite step away", "travel stands", "travel routes", "moves at a long step", "flight plans", "old fight answers", "walks on the floor", "path floor lookups", "second path searches", "direct ways of travel plans", "travel roads", "trips out of time", "trainer lists" and "frozen bots" lines every five minutes, whatever their
     // settings say and also when all 0.
     if (sPlayerbotAIConfig.enabled)
     {

@@ -5,6 +5,7 @@
 
 #include <iostream>
 #include <limits>
+#include <vector>
 
 using namespace ai::GapCut;
 
@@ -22,6 +23,14 @@ int main()
     CHECK(!GoesOver(0.0f, 0.0f) && !GoesOver(0.8f, 0.0f) && !GoesOver(50.0f, 0.0f));
     // At 3: Booty Bay's 0.8 yd goes on, 3 yd and more is cut.
     CHECK(GoesOver(0.8f, 3.0f) && GoesOver(2.9f, 3.0f) && !GoesOver(3.0f, 3.0f) && !GoesOver(16.0f, 3.0f));
+
+    // Booty Bay: points at 0, 0.8 and 14.6 yd; the long step begins at the second one. The way counts, not the straight line.
+    auto const yards = [](float a, float b) { return b > a ? b - a : a - b; };
+    std::vector<float> const way{ 0.0f, 0.8f, 14.6f, 10.6f, 30.0f };
+    CHECK(Stretch(way.begin(), way.begin(), yards) == 0.0f);
+    CHECK(GoesOver(Stretch(way.begin(), way.begin() + 1, yards), 3.0f) && Stretch(way.begin(), way.begin() + 1, yards) == 0.8f);
+    float const second = Stretch(way.begin(), way.begin() + 3, yards); // the step gone over counts for the next long one
+    CHECK(second > 18.5f && second < 18.7f && !GoesOver(second, 3.0f));
 
     Stats s;
     CHECK(TakeLine(s, 300, 0.0f) == "moves at a long step of their route (300 s, GapCutMinLegYd 0.0): cut 0, of them under 3 yd long 0, gone over 0");
