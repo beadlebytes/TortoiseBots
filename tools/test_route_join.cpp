@@ -187,6 +187,30 @@ int main()
     moveStart();
     CHECK(up.at == 1 && up.next == 1); // close to the point before it
 
+    // The place where a bot beside its route takes it up: what it must see, or get to by a path.
+    auto const length = [&](std::size_t i) { return std::sqrt(apart(way[i], way[i + 1])); };
+    auto const placeOf = [&](std::vector<P> const& route, P at)
+    {
+        way = route;
+        bot = at;
+        moveStart(); // cuts way
+        way = route;
+        float const t = PlaceOnStep(up, along, length);
+        return t < 1.0f ? onWay(up.next - 1, t) : way[up.next];
+    };
+    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 }, { 40, 0 } }, { 10, 4 }), 11, 0) && up.onStep); // on a step: its own place, a yard on
+    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 }, { 40, 0 } }, { -3, 2 }), 0, 0) && !up.onStep); // before a point: the point
+    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 }, { 40, 0 } }, { 22, 3 }), 22, 0) && !up.onStep && up.at == 1); // past it: on the step behind it
+    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 }, { 40, 0 } }, { 20, 0 }), 20, 0) && up.next == 2); // at the very point
+    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 } }, { 21, 3 }), 20, 0)); // behind the route's end
+    // Stormwind, 2051>2047: the bots stood behind a house, 3 to 5 yd from this step.
+    P const house = placeOf({ { -8714.7f, 728.5f }, { -8699.8f, 715.8f } }, { -8708.0f, 716.8f });
+    CHECK(up.beside && up.onStep && std::sqrt(apart(house, { -8705.1f, 720.4f })) < 1.1f);
+
+    // The limit on the distance.
+    CHECK(MaxYd().load() == 15.0f && IsNearEnough(15.0f, 15.0f) && !IsNearEnough(15.1f, 15.0f) && IsNearEnough(300.0f, 0.0f));
+    CHECK(ClampMaxYd(-1.0f) == 0.0f && ClampMaxYd(std::nanf("")) == 0.0f && ClampMaxYd(20.0f) == 20.0f && ClampMaxYd(5000.0f) == 1000.0f);
+
     // Any short route, bot and join point without a path, against the move itself: getNextPoint's start, ClipPath's end (the first
     // step is never too long), and the map is asked for any point but the first. Kept when one of those lies away from the join.
     unsigned seed = 7;
@@ -244,7 +268,10 @@ int main()
     CHECK(Detail(r) == "no path to a far join, join -8513 960 97, straight 131 yd, along the route 4232 yd, the point it is at 0.6 yd, dropped");
     r.kept = true;
     Count(s, r);
-    CHECK(Detail(r).find(", kept") != std::string::npos);
+    CHECK(Detail(r).find(" at 0.6 yd, on a step, kept") != std::string::npos);
+    r.byPath = true;
+    CHECK(Detail(r).find(" at 0.6 yd, by a path, kept") != std::string::npos);
+    r.byPath = false;
     r.kept = false;
     r.beside = false; // a far join, but the bot is off its route
     Count(s, r);

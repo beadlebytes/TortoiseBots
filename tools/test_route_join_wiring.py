@@ -36,13 +36,29 @@ class RouteJoinTest(unittest.TestCase):
         keep = CUT[CUT.index("bool const mayKeep"):]
         self.assertIn("RouteJoin::MoveHasAnotherPoint(fullPath.size(), up, GapCut::kLongStepSq,", CUT)  # the step ClipPath ends a move at
         self.assertIn("float const closeYd = sPlayerbotAIConfig.tooCloseDistance;", CUT)
-        self.assertIn("mayKeep = up.beside ? another : badJoin.bad == RouteJoin::kFar && up.at != joinAt;", keep)  # the same search is not made twice
-        self.assertIn("if (up.beside || upPos.isPathTo(toPath, 3.0f, 5.0f))", keep)
-        self.assertLess(keep.index("toPath.push_back(startPos);"), keep.index("else if (!up.beside)"))  # on a step: the bot's own place in front
-        self.assertIn("RouteJoin::AheadOnStep(startPos.projectOnSegment(from.point, upPos), stepYd)", keep)
-        self.assertIn("isRoad(from) && isRoad(fullPath[up.at])", keep)  # the step that leaves a road is not walked as stored
-        rest = [keep.index(t) for t in ("newPath.assign(fullPath.begin() + up.at, fullPath.end());", "fullPath.clear();", "addPath(toPath);", "addPoint(*ahead);", "addPath(newPath);")]
+        self.assertIn("mayKeep = (up.beside ? another : badJoin.bad == RouteJoin::kFar && up.at != joinAt) &&", keep)  # the same search is not made twice
+        self.assertIn("RouteJoin::IsNearEnough(badJoin.nearestYd, RouteJoin::MaxYd()", keep)
+        self.assertIn("there = badJoin.byPath = upPos.isPathTo(toPath, 3.0f, 5.0f);", keep)
+        self.assertIn("else if (up.onStep)\n                    toPath.push_back(startPos);", keep)  # on a step: the bot's own place in front
+        self.assertIn("isRoad(a) && isRoad(b)", keep)  # the step that leaves a road is not walked as stored
+        rest = [keep.index(t) for t in ("if (there)", "newPath.assign(fullPath.begin() + from, fullPath.end());", "fullPath.clear();", "addPath(toPath);", "addPoint(*ahead);", "addPath(newPath);")]
         self.assertEqual(rest, sorted(rest))
+
+    def test_no_route_is_taken_up_through_a_wall(self):
+        beside = CUT[CUT.index("            if (up.beside)\n"):CUT.index("            if (there)")]
+        # sight first, the search only without it; a search that found nothing holds one point, the bot's own
+        order = [beside.index(t) for t in ("RouteJoin::PlaceOnStep(up,", "there = InstanceReads::Los(startPos, place,", "if (!there)", "toPath = startPos.GetPathTo(place, bot);",
+                                           "there = toPath.size() > 1 && place.isPathTo(toPath, RouteJoin::kPlaceReachedYd, RouteJoin::kPlaceReachedUpYd);", "from = up.next;")]
+        self.assertEqual(order, sorted(order))
+        self.assertIn("bool there = false;", CUT)
+        self.assertNotIn("there = true", CUT)
+
+    def test_the_distance_limit_is_a_live_setting(self):
+        self.assertIn('ReadLiveConfFloat("RouteKeepMaxYd", "AiPlayerbot.RouteKeepMaxYd", ai::RouteJoin::kDefaultMaxYd)', HOST)
+        self.assertIn("# AiPlayerbot.RouteKeepMaxYd = 15", read(BOT / "aiplayerbot.conf.dist.in"))
+        docs = read(ROOT / "docs/server/settings/world-population.md")
+        self.assertIn("**Default:** `15`", docs[docs.index("### `AiPlayerbot.RouteKeepMaxYd`"):][:200])
+        self.assertIn("AiPlayerbot.RouteKeepMaxYd", read(ROOT / "CHANGELOG.md"))
 
     def test_counted_at_both_settings(self):
         at = MOVE.index("movePath.makeShortCut(startPos, sPlayerbotAIConfig.reactDistance, bot, badJoin);")

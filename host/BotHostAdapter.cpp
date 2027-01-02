@@ -346,6 +346,10 @@ static void ReloadTurnCapKeys()
     uint32 const routeKeep = ReadLiveConfUint("RouteKeepOnBadJoin", "AiPlayerbot.RouteKeepOnBadJoin") ? 1 : 0;
     if (routeKeep != ai::RouteJoin::On().exchange(routeKeep))
         TB_LOG_BASIC("TortoiseBots: a route with no path to its join point is taken up where the bot is on it (AiPlayerbot.RouteKeepOnBadJoin): %u", routeKeep);
+    float const routeKeepMax = ai::RouteJoin::ClampMaxYd(ReadLiveConfFloat("RouteKeepMaxYd", "AiPlayerbot.RouteKeepMaxYd", ai::RouteJoin::kDefaultMaxYd));
+    if (routeKeepMax != ai::RouteJoin::MaxYd().exchange(routeKeepMax))
+        TB_LOG_BASIC("TortoiseBots: a route is kept only when its point the bot is at is at most this far off (AiPlayerbot.RouteKeepMaxYd): %.1f yd%s",
+            routeKeepMax, routeKeepMax > 0.0f ? "" : " (no limit)");
     uint32 const keepPart = ReadLiveConfUint("KeepPartOverNoPath", "AiPlayerbot.KeepPartOverNoPath") ? 1 : 0;
     if (keepPart != ai::KeepPart::On().exchange(keepPart))
         TB_LOG_BASIC("TortoiseBots: a failed second path search does not replace the part found (AiPlayerbot.KeepPartOverNoPath): %u", keepPart);

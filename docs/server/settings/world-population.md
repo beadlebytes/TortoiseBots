@@ -93,6 +93,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.PathFloorMaxUpYd`](#aiplayerbotpathfloormaxupyd) | `0` | How far above a path point its floor may lie, in yards; 0 = no limit. |
 | [`AiPlayerbot.GapCutMinLegYd`](#aiplayerbotgapcutminlegyd) | `0` | A move does not end at a long step of its route when it would end right behind its first point. |
 | [`AiPlayerbot.RouteKeepOnBadJoin`](#aiplayerbotroutekeeponbadjoin) | `0` | A route is not dropped when there is no path to a later point of it that is close in a straight line. |
+| [`AiPlayerbot.RouteKeepMaxYd`](#aiplayerbotroutekeepmaxyd) | `15` | How far the bot may be from the point of a route that is kept that way; 0 = no limit. |
 | [`AiPlayerbot.KeepPartOverNoPath`](#aiplayerbotkeeppartovernopath) | `0` | A path search that fails does not replace the part of the way already found. |
 | [`AiPlayerbot.LongSearchNodes`](#aiplayerbotlongsearchnodes) | `0` | Room for a second try when the direct way of a travel plan ends short. |
 | [`AiPlayerbot.LongSearchAreas`](#aiplayerbotlongsearchareas) | (empty) | Its own room for that second try in single zones and subzones. |
@@ -1089,7 +1090,13 @@ Saved paths have a point every few yards, but nearly all of them also have steps
 Whether a bot keeps its route when it can't get to the point where it wants to go on with it.
 **Default:** `0` (as before) · **Values:** `0` or `1` · **Restart:** not needed, `.reload config`
 
-At every move a bot looks for the point of its route to go on from. That may be a later one that is close in a straight line, up to `AiPlayerbot.ReactDistance`, so that a bot doesn't walk a loop it can cut. When such a point lies behind a wall there is no path to it. The whole route was then dropped and planned again, with the same result at the next move. On the stairs of the cathedral in Stormwind bots ran up and down for minutes. With `1` the bot goes on from where it is on its route: at once when it is within `AiPlayerbot.TooCloseDistance` (5 yards) of a point of it or of the line between two points, where it heads for the end of that line. Farther away it needs a path to the nearest point, or to the one behind that when the bot is already past it; it is never sent back. If there is no path, the route is dropped as before; also when the end of the bot's own line is the point without a path and the move would end there. Cutting a loop works as before when there is a path. See the bad join lines in [Logging](logging.md).
+At every move a bot looks for the point of its route to go on from. That may be a later one that is close in a straight line, up to `AiPlayerbot.ReactDistance`, so that a bot doesn't walk a loop it can cut. When such a point lies behind a wall there is no path to it. The whole route was then dropped and planned again, with the same result at the next move. On the stairs of the cathedral in Stormwind bots ran up and down for minutes. With `1` the bot goes on from where it is on its route: at once when it is within `AiPlayerbot.TooCloseDistance` (5 yards) of a point of it or of the line between two points, where it heads for the end of that line. For that it must see the place where it takes the route up, or find a path to it, for a wall can lie between. Farther away it needs a path to the nearest point, or to the one behind that when the bot is already past it; it is never sent back. If there is no path, the route is dropped as before; also when the end of the bot's own line is the point without a path and the move would end there. Cutting a loop works as before when there is a path. See the bad join lines in [Logging](logging.md).
+
+### `AiPlayerbot.RouteKeepMaxYd`
+How far a bot may be from its route when `AiPlayerbot.RouteKeepOnBadJoin` keeps it.
+**Default:** `15` · **Values:** `0` (no limit) to `1000`, in yards · **Restart:** not needed, `.reload config`
+
+It counts from the bot to the point of the route it is at, the distance at the end of the `bad join` line. A route farther off is dropped and planned again, as without `RouteKeepOnBadJoin`. A bot on the line between two points that lie more than twice this far apart can be over the limit at both.
 
 ### `AiPlayerbot.KeepPartOverNoPath`
 Whether a path search that fails may replace the part of the way already found.
