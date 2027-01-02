@@ -46,6 +46,7 @@
 #include "OpenTowns.h"
 #include "TownCrowd.h"
 #include "TestAnchor.h"
+#include "WalkTestQuietPolicy.h"
 #include "TravelHostileTown.h"
 #include "../ai/playerbot/TravelNode.h"
 #include "../ai/playerbot/TaxiRouteGuard.h"
@@ -286,9 +287,14 @@ std::string AnchorLabel(uint32_t index)
 }
 } // namespace
 
+namespace { std::atomic<bool> s_anchorsAsleep{false}; } // TestAnchor::Sleep
 uint32_t TestAnchor::Count()
 {
-    return static_cast<uint32_t>(ReadAnchors().anchors.size());
+    return s_anchorsAsleep.load(std::memory_order_relaxed) ? 0 : static_cast<uint32_t>(ReadAnchors().anchors.size());
+}
+void TestAnchor::Sleep(bool asleep)
+{
+    s_anchorsAsleep.store(asleep, std::memory_order_relaxed);
 }
 TestAnchor::Spot const& TestAnchor::Get(uint32_t index)
 {
@@ -2142,6 +2148,8 @@ bool NearPlayerNow(uint32_t playerGuid, TortoiseBots::Director::NearPlayer& p, M
         return true;
     }
     uint32_t const index = TestAnchor::IndexOf(playerGuid);
+    if (index >= TestAnchor::Count())
+        return false; // asleep: a wake planned before that is let go
     uint32_t const zone = TestAnchorZone(index);
     if (!zone)
         return false;
@@ -7320,6 +7328,55 @@ bool BotManager::LandFarParkedAround(uint32_t guidLow, uint32_t mapId, float x, 
         return false;
     return LandFarParked(guidLow, spot->node, "event", 0, nowMs, &z,
         FarPark::SightText(sight ? &*sight : nullptr, spot, d.flashNodes, us));
+}
+
+// For the walk test's quiet world: the parked bot that fits best, woken at its paper spot.
+::Player* BotManager::LendFarParked(uint32_t mapId, bool avoidAlliance, bool avoidHorde, std::vector<uint32_t> const& passedOver,
+    uint32_t nowMs, uint32_t& tried)
+{
+    namespace Q = TortoiseBots::WalkTestQuiet;
+    tried = 0;
+    std::vector<FarPark::Node> const& nodes = s_director.flashNodes;
+    uint32_t best = 0, bestRank = Q::kNoRank;
+    for (auto const& [guidLow, mark] : m_farParked)
+    {
+        if (mark.node >= nodes.size() || Q::BestRankOnMap(nodes[mark.node].map == mapId) >= bestRank)
+            continue;
+        auto const it = m_bots.find(guidLow);
+        ::Player* const bot = it != m_bots.end() && it->second.record.lifecycle == BotLifecycle::InWorld ?
+            sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
+        if (!bot || bot->IsInWorld() || !bot->IsBeingTeleportedFar() || !bot->IsAlive())
+            continue; // still on its way out, or its mark is about to go
+        uint32_t const rank = Q::LendRank(nodes[mark.node].map == mapId, bot->GetTeam() == HORDE ? avoidHorde : avoidAlliance);
+        if (rank >= bestRank)
+            continue;
+        // Claimed by something else, or meant to stay awake for it: as in the sweep of the marks (FarParkTick).
+        if (BotActivityLeaseManager::Instance().GetActivity(guidLow) != BotActivity::Parked || bot->GetGroup() ||
+            HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || IsPlayerOwnedBot(ClassifyBot(it->second)) ||
+            FarAlwaysAwake(guidLow) != FarPark::Always::None ||
+            std::find(passedOver.begin(), passedOver.end(), guidLow) != passedOver.end())
+            continue;
+        best = guidLow;
+        bestRank = rank;
+        if (rank == Q::kBestRank)
+            break;
+    }
+    if (bestRank == Q::kNoRank)
+        return nullptr;
+    tried = best;
+    ObjectGuid const guid = m_bots.find(best)->second.record.characterGuid;
+    return WakeFarParkedAtPaper(best, "walktest", nowMs) ? sObjectAccessor.FindPlayer(guid) : nullptr;
+}
+
+// Straight back to paper, by the rules of every park. False: it stays where it is, and the park scan goes on asking.
+bool BotManager::ParkLentBot(uint32_t guidLow, uint32_t nowMs)
+{
+    DirectorState& d = s_director;
+    if (!d.built || !FarLodOn(nowMs) || !TryFarPark(guidLow, FlashViewers(), nowMs))
+        return false;
+    d.failedWalk.erase(guidLow);
+    d.flashWoken.erase(guidLow); // not a bounce: it was woken for a walk, not for a player
+    return true;
 }
 
 // For a claim, or the switch going off: at its paper spot, or out of sight of a viewer there. False: it stays parked.

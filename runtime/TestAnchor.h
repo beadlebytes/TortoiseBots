@@ -259,7 +259,10 @@ inline std::string MinuteLine(std::string const& name, bool inTown, uint32_t con
 }
 
 // The configured anchors, each at the spot it stands on now (BotManager.cpp; any thread may read them). index < Count().
-uint32_t Count();
+uint32_t Count(); // 0 while they sleep
+// The quiet world of the walk test: nobody counts the anchors and no bot is woken for them, as if there were none. Their
+// spots stay, so a number from before is still good in Get. Set on the world thread; any thread may ask Count.
+void Sleep(bool asleep);
 Spot const& Get(uint32_t index);
 
 } // namespace TestAnchor
