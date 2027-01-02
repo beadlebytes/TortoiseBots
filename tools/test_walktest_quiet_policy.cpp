@@ -68,7 +68,16 @@ int main()
     counts.lent = 7;
     counts.wakes = 8;
     counts.missed = 2;
-    CHECK(Line("end", counts, 31, 1) == "quiet=1 parkedLent=7 crowdAwake=31 wakes=8 missed=2 owed=1 at=end");
+    Moment moment;
+    moment.asked = 50;
+    moment.walking = 49;
+    moment.crowdAwake = 31;
+    moment.owed = 1;
+    CHECK(Line("end", counts, moment) ==
+        "quiet=1 asked=50 walking=49 parkedLent=7 crowdAwake=31 wakes=8 missed=2 owed=1 at=end");
+
+    CHECK(LinesGoOn(1000, 1000, 0) && LinesGoOn(1000, 1000 + kAfterMs - 1, 0) && !LinesGoOn(1000, 1000 + kAfterMs, 0));
+    CHECK(LinesGoOn(1000, 1000 + 3 * kAfterMs, 1)); // never silent while a bot is owed
 
     std::printf("walktest quiet policy: %d checks passed\n", checks);
     return 0;

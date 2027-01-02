@@ -7395,11 +7395,13 @@ bool BotManager::LandFarParkedAround(uint32_t guidLow, uint32_t mapId, float x, 
     namespace Q = TortoiseBots::WalkTestQuiet;
     tried = 0;
     std::vector<FarPark::Node> const& nodes = s_director.flashNodes;
-    uint32_t best = 0, bestRank = Q::kNoRank;
+    uint32_t best = 0, bestRank = Q::kNoRank, looks = 0;
     for (auto const& [guidLow, mark] : m_farParked)
     {
         if (mark.node >= nodes.size() || Q::BestRankOnMap(nodes[mark.node].map == mapId) >= bestRank)
             continue;
+        if (best && ++looks > Q::kLendLooks)
+            break; // one that fits better is rare by now
         auto const it = m_bots.find(guidLow);
         ::Player* const bot = it != m_bots.end() && it->second.record.lifecycle == BotLifecycle::InWorld ?
             sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
@@ -7426,11 +7428,16 @@ bool BotManager::LandFarParkedAround(uint32_t guidLow, uint32_t mapId, float x, 
     return WakeFarParkedAtPaper(best, "walktest", nowMs) ? sObjectAccessor.FindPlayer(guid) : nullptr;
 }
 
-// Straight back to paper, by the rules of every park. False: it stays where it is, and the park scan goes on asking.
+bool BotManager::FarParkOn(uint32_t nowMs) const
+{
+    return s_director.built && FarLodOn(nowMs);
+}
+
+// Straight back to paper, by the rules of every park. False: it stays where it is.
 bool BotManager::ParkLentBot(uint32_t guidLow, uint32_t nowMs)
 {
     DirectorState& d = s_director;
-    if (!d.built || !FarLodOn(nowMs) || !TryFarPark(guidLow, FlashViewers(), nowMs))
+    if (!FarParkOn(nowMs) || !TryFarPark(guidLow, FlashViewers(), nowMs))
         return false;
     d.failedWalk.erase(guidLow);
     d.flashWoken.erase(guidLow); // not a bounce: it was woken for a walk, not for a player

@@ -161,7 +161,9 @@ namespace
         uint32 unservedMs = 0;                       // walking time the bot's turn was overdue, left out of the clocks
         uint32 checkMs = 0;                          // the last walking check, for unservedMs
         bool quiet = false;                          // the run has a quiet world: also given back when out of the world now
-        bool fromPaper = false;                      // it was parked before: back on paper, not to where it was woken
+        bool fromPaper = false;                      // it was parked before: back on paper
+        uint32 owedMs = 0;                           // since when it is owed
+        bool owedLetGo = false;                      // ... and no longer held: too long out of the world
     };
 
     // The settings of the run in hand (WalkTestTrailPolicy.h). World thread only.
@@ -192,7 +194,8 @@ namespace
     {
         WalkTestQuiet::Settings const quiet = WalkTestQuiet::Clean(
             std::atoi(ReadSetting("TravelWalkTestQuiet", "AiPlayerbot.TravelWalkTestQuiet", "0").c_str()),
-            std::atoi(ReadSetting("TravelWalkTestWakesPerTick", "AiPlayerbot.TravelWalkTestWakesPerTick", "4").c_str()));
+            std::atoi(ReadSetting("TravelWalkTestWakesPerTick", "AiPlayerbot.TravelWalkTestWakesPerTick",
+                std::to_string(WalkTestQuiet::kDefaultWakesPerTick).c_str()).c_str()));
         sLog.outString("TRAVELWALKTEST run quiet world: %s", quiet.on ? ("on, at most " + std::to_string(quiet.wakesPerTick) +
             " parked bots woken in one update").c_str() : "off");
         return quiet;
@@ -319,7 +322,8 @@ namespace
         uint32 sinceCheckMs = 0;
         uint32 noBotLoggedMs = 0;
         uint32 testsStarted = 0;
-        std::vector<uint32> passedOver;              // bots whose lease would not take, or that could not be woken
+        std::vector<uint32> passedOver;              // bots whose lease would not take
+        std::vector<uint32> notWoken;                // quiet: parked bots that could not be woken, left alone for a minute
         WalkTestQuiet::Settings quiet;
         WalkTestQuiet::WakeBudget wakes;             // of this update
         WalkTestQuiet::Counts quietCounts;
@@ -678,12 +682,19 @@ namespace
         ai->RequestTurnWake();
     }
 
-    // Quiet world: walkers that were between two maps when their walk ended (ReturnOwed). They outlive the run.
-    // World thread only.
+    // Quiet world: walkers still to be given back (ReturnOwed): lent ones waiting their turn after a run, and any that were
+    // between two maps when their walk ended. They outlive the run. World thread only.
     std::vector<Test>& Owed()
     {
         static std::vector<Test> owed; // T4: world-thread
         return owed;
+    }
+
+    void Owe(Test const& test)
+    {
+        Owed().push_back(test);
+        Owed().back().rest.clear();
+        Owed().back().owedMs = WorldTimer::getMSTime();
     }
 
     // Held a little longer each time it is looked at, so nobody else takes the bot before it has its strategies back.
@@ -692,93 +703,140 @@ namespace
         return BotActivityLeaseManager::Instance().TryAcquire(test.bot.GetCounter(), BotActivity::Dungeon, 60000);
     }
 
+    void EndHold(Test const& test)
+    {
+        Overrides::Service::Instance().Release(test.bot.GetCounter(), Overrides::Owner::WalkTest, Overrides::How::Exit,
+            WorldTimer::getMSTime());
+        BotActivityLeaseManager::Instance().Release(test.bot.GetCounter(), BotActivity::Dungeon);
+    }
+
     // Puts a borrowed bot back as it was found, whether or not it is where the test left it.
     void GiveBack(Test const& test)
     {
         ::Player* bot = sObjectAccessor.FindPlayer(test.bot);
-        if (!bot && test.quiet && sObjectAccessor.FindPlayerNotInWorld(test.bot) && HoldOwed(test))
+        if (!bot && test.quiet && sObjectAccessor.FindPlayerNotInWorld(test.bot))
         {
             sLog.outString("TRAVELWALKTEST given back later test=%u bot=%s: out of the world just now; ms=%u", test.id,
                 test.botName.c_str(), WorldTimer::getMSTime());
-            Owed().push_back(test);
-            Owed().back().rest.clear();
-            return;
+            return Owe(test);
         }
+        bool const taken = bot && test.quiet && !HoldOwed(test); // a player's by now: it gets its own self back, and stays
         if (bot)
         {
             if (PlayerbotAI* ai = PlayerbotAIStorage::Instance().GetAI(bot))
             {
                 if (ai::TravelTarget* target = TravelTargetOf(ai))
+                {
                     sTravelMgr.SetNullTravelTarget(target);
+                    if (test.quiet)
+                        target->SetForced(false); // the walk's (GiveTarget); without LivingFarRepark it would never park again
+                }
                 ForgetLastPath(ai);
                 ai->ResetStrategies();
             }
             bot->SetGameMaster(false);
             bot->UpdateSpeed(MOVE_RUN, true); // its own speed again (WalkSpeed; forced, as it was set)
             bot->UpdateSpeed(MOVE_WALK, true);
-            bool const sent = !test.fromPaper && bot->IsInWorld() && !bot->IsBeingTeleported() &&
+        }
+        bool const lent = bot && !taken && test.fromPaper;
+        if (lent)
+            EndHold(test); // or it could not be parked
+        bool const parked = lent && BotManager::Instance().ParkLentBot(test.bot.GetCounter(), WorldTimer::getMSTime());
+        if (!bot)
+            sLog.outString("TRAVELWALKTEST given back test=%u bot=%s: not found, hold released; ms=%u", test.id, test.botName.c_str(), WorldTimer::getMSTime());
+        else if (parked || taken)
+            sLog.outString("TRAVELWALKTEST given back test=%u bot=%s: %s; ms=%u", test.id, test.botName.c_str(),
+                parked ? "parked again" : "taken by someone else meanwhile, stays where it is", WorldTimer::getMSTime());
+        else
+        {
+            // Also a lent one that can't park here (a player near, aboard a ship, dead): its paper spot is where it was woken.
+            bool const sent = bot->IsInWorld() && !bot->IsBeingTeleported() &&
                 bot->TeleportTo(test.originMap, test.ox, test.oy, test.oz, test.oo, 0);
             // Who sends a bot to its borrow spot, and when (2026-12-15: landings overridden by it).
-            if (!test.fromPaper)
-                sLog.outString("TRAVELWALKTEST given back test=%u bot=%s to map %u (%.1f %.1f %.1f): %s; ms=%u", test.id, test.botName.c_str(),
-                    test.originMap, test.ox, test.oy, test.oz, sent ? "teleport sent" : "no teleport (not in world or mid teleport)", WorldTimer::getMSTime());
+            sLog.outString("TRAVELWALKTEST given back test=%u bot=%s to map %u (%.1f %.1f %.1f): %s; ms=%u", test.id, test.botName.c_str(),
+                test.originMap, test.ox, test.oy, test.oz, sent ? "teleport sent" : "no teleport (not in world or mid teleport)", WorldTimer::getMSTime());
         }
-        else
-            sLog.outString("TRAVELWALKTEST given back test=%u bot=%s: not found, hold released; ms=%u", test.id, test.botName.c_str(), WorldTimer::getMSTime());
-        Overrides::Service::Instance().Release(test.bot.GetCounter(), Overrides::Owner::WalkTest, Overrides::How::Exit,
-            WorldTimer::getMSTime());
-        BotActivityLeaseManager::Instance().Release(test.bot.GetCounter(), BotActivity::Dungeon);
-        // At once, or it would stand at B without the game master's cover until the park scan comes round.
-        if (bot && test.fromPaper)
-        {
-            bool const parked = BotManager::Instance().ParkLentBot(test.bot.GetCounter(), WorldTimer::getMSTime());
-            sLog.outString("TRAVELWALKTEST given back test=%u bot=%s: %s; ms=%u", test.id, test.botName.c_str(),
-                parked ? "parked again" : "left where it is for the park scan", WorldTimer::getMSTime());
-        }
+        if (!lent)
+            EndHold(test);
     }
 
-    // Once a second, also after the run: the owed bots that are in the world again.
-    void ReturnOwed(uint32 diff)
+    // Each update, also after the run: a few of the owed bots that are in the world. Once a second the others are held on.
+    void ReturnOwed(bool look, uint32 now)
     {
-        static uint32 s_sinceMs = 0; // T4: world-thread
         std::vector<Test>& owed = Owed();
-        if (owed.empty())
-            return;
-        s_sinceMs += diff;
-        if (s_sinceMs < kCheckEveryMs)
-            return;
-        s_sinceMs = 0;
-        for (size_t i = owed.size(); i-- > 0;)
+        uint32 left = WalkTestQuiet::kBackPerTick;
+        for (size_t i = owed.size(); i-- > 0 && (look || left);)
         {
             bool const inWorld = sObjectAccessor.FindPlayer(owed[i].bot) != nullptr;
-            bool const online = inWorld || sObjectAccessor.FindPlayerNotInWorld(owed[i].bot);
-            bool const held = online && HoldOwed(owed[i]);
-            if (held && !inWorld)
-                continue;
-            Test const test = std::move(owed[i]);
-            owed.erase(owed.begin() + i);
-            if (held)
+            bool const offline = !inWorld && !sObjectAccessor.FindPlayerNotInWorld(owed[i].bot);
+            if ((inWorld && left) || offline)
             {
-                GiveBack(test);
+                Test const test = std::move(owed[i]);
+                owed.erase(owed.begin() + i);
+                left -= inWorld;
+                GiveBack(test); // offline: only the hold; it gets its strategies anew at its next login
                 continue;
             }
-            // Logged out: it gets its strategies anew at its next login. Taken by a player: theirs to set.
-            sLog.outString("TRAVELWALKTEST given back test=%u bot=%s: %s; ms=%u", test.id, test.botName.c_str(),
-                online ? "taken by someone else meanwhile" : "logged out meanwhile", WorldTimer::getMSTime());
-            Overrides::Service::Instance().Release(test.bot.GetCounter(), Overrides::Owner::WalkTest, Overrides::How::Exit,
-                WorldTimer::getMSTime());
-            BotActivityLeaseManager::Instance().Release(test.bot.GetCounter(), BotActivity::Dungeon);
+            if (!look || owed[i].owedLetGo)
+                continue;
+            if (inWorld || WorldTimer::getMSTimeDiff(owed[i].owedMs, now) < WalkTestQuiet::kOwedHoldMs)
+            {
+                HoldOwed(owed[i]);
+                continue;
+            }
+            owed[i].owedLetGo = true;
+            EndHold(owed[i]);
+            sLog.outString("TRAVELWALKTEST owed test=%u bot=%s: out of the world for ten minutes, no longer held; it gets its strategies back "
+                "when it returns; ms=%u", owed[i].id, owed[i].botName.c_str(), now);
         }
     }
 
-    void QuietLine(Run const& run, char const* at)
+    // What the count lines go on with after a quiet run.
+    struct QuietAfter
     {
+        bool on = false;
+        bool owed = false;
+        uint32 asked = 0;
+        uint32 endMs = 0;
+        uint32 lineMs = 0;
+        WalkTestQuiet::Counts counts;
+    };
+    QuietAfter& AfterRun()
+    {
+        static QuietAfter after; // T4: world-thread
+        return after;
+    }
+
+    void QuietLine(char const* at, uint32 asked, WalkTestQuiet::Counts const& counts, std::vector<Test> const& tests)
+    {
+        WalkTestQuiet::Moment moment;
+        moment.asked = asked;
+        moment.walking = static_cast<uint32>(tests.size());
+        moment.owed = static_cast<uint32>(Owed().size());
+        uint32 ours = 0;
+        for (std::vector<Test> const* list : { &tests, static_cast<std::vector<Test> const*>(&Owed()) })
+            for (Test const& test : *list)
+                ours += sObjectAccessor.FindPlayer(test.bot) != nullptr;
         uint32 const awake = static_cast<uint32>(BotManager::Instance().GetAllBots().size());
-        uint32 walking = 0;
-        for (Test const& test : run.tests)
-            walking += sObjectAccessor.FindPlayer(test.bot) != nullptr;
-        sLog.outString("TRAVELWALKTEST %s", WalkTestQuiet::Line(at, run.quietCounts, awake > walking ? awake - walking : 0,
-            static_cast<uint32>(Owed().size())).c_str());
+        moment.crowdAwake = awake > ours ? awake - ours : 0;
+        sLog.outString("TRAVELWALKTEST %s", WalkTestQuiet::Line(at, counts, moment).c_str());
+    }
+
+    // Once a second while no run is active: the crowd comes back, and nobody is left behind.
+    void LookAfterRun(uint32 now)
+    {
+        QuietAfter& after = AfterRun();
+        if (!after.on)
+            return;
+        bool const owed = !Owed().empty();
+        bool const back = after.owed && !owed;
+        after.owed = owed;
+        bool const goOn = WalkTestQuiet::LinesGoOn(after.endMs, now, static_cast<uint32>(Owed().size()));
+        if (!back && goOn && WorldTimer::getMSTimeDiff(after.lineMs, now) < WalkTestQuiet::kMinuteMs)
+            return;
+        after.lineMs = now;
+        after.on = goOn;
+        QuietLine(back ? "back" : "after", after.asked, after.counts, {});
     }
 
     // A failing bot's B on a navmesh island (Hatecrest, 2026-12-16: naga in a sealed cave under a Feralas hill,
@@ -1095,23 +1153,26 @@ namespace
     // Quiet world: a parked bot, woken for this walk, when none is free. In the world when it is returned.
     ::Player* LendBot(Run& run, Pair const& pair)
     {
-        if (!run.wakes.Take(run.quiet))
-            return nullptr;
         auto const enemy = [&pair](Team team)
         {
             return InEnemyCapital(pair.mapId, pair.ax, pair.ay, pair.az, team) || InEnemyCapital(pair.mapId, pair.bx, pair.by, pair.bz, team);
         };
-        uint32_t tried = 0;
-        ::Player* const bot = BotManager::Instance().LendFarParked(pair.mapId, enemy(ALLIANCE), enemy(HORDE), run.passedOver,
-            WorldTimer::getMSTime(), tried);
-        if (bot)
-            ++run.quietCounts.wakes;
-        else if (tried)
+        bool const avoidAlliance = enemy(ALLIANCE), avoidHorde = enemy(HORDE);
+        while (run.wakes.Take(run.quiet)) // one that can't be woken uses up a try as well
         {
+            uint32_t tried = 0;
+            if (::Player* const bot = BotManager::Instance().LendFarParked(pair.mapId, avoidAlliance, avoidHorde, run.notWoken,
+                WorldTimer::getMSTime(), tried))
+            {
+                ++run.quietCounts.wakes;
+                return bot;
+            }
+            if (!tried)
+                return nullptr;
             ++run.quietCounts.missed;
-            run.passedOver.push_back(tried); // or the same one would be picked each time
+            run.notWoken.push_back(tried);
         }
-        return bot;
+        return nullptr;
     }
 
     bool StartTest(Run& run, std::deque<Pair> const& chain)
@@ -1147,7 +1208,11 @@ namespace
         if (!BotActivityLeaseManager::Instance().TryAcquire(bot->GetGUIDLow(), BotActivity::Dungeon, HoldMs(test.allowedMs) + kFarSettleMs + kSettleMs + 60000))
         {
             run.passedOver.push_back(bot->GetGUIDLow()); // another bot is tried on the next check
-            run.quietCounts.missed += fromPaper;
+            if (fromPaper)
+            {
+                ++run.quietCounts.missed;
+                run.notWoken.push_back(bot->GetGUIDLow());
+            }
             return false;
         }
         run.quietCounts.lent += fromPaper;
@@ -1723,12 +1788,19 @@ namespace
     void StopRun(Run& run, char const* why)
     {
         uint32 const cutOff = static_cast<uint32>(run.tests.size());
-        if (run.quiet.on)
-            QuietLine(run, "end");
         for (Test const& test : run.tests)
-            GiveBack(test);
+            if (test.fromPaper)
+                Owe(test); // a few in each update (ReturnOwed): each one costs a search for a paper spot
+            else
+                GiveBack(test);
+        run.tests.clear();
         if (run.quiet.on)
-            TestAnchor::Sleep(false); // after the lent bots are parked: they need not ask about the anchors first
+        {
+            TestAnchor::Sleep(false);
+            uint32 const now = WorldTimer::getMSTime();
+            AfterRun() = { true, !Owed().empty(), run.botsAtOnce, now, now, run.quietCounts };
+            QuietLine("end", run.botsAtOnce, run.quietCounts, run.tests);
+        }
         if (TrailFile().is_open())
             TrailFile().close();
         sLog.outString("TRAVELWALKTEST %s: %u arrived, %u arrived with hops, %u failed, %u on an island; %u tests were cut off", why,
@@ -1840,10 +1912,12 @@ namespace
     }
 
     // As many waiting walks as there are places and bots for; in a quiet world also as many as may be woken in one update.
-    void StartWaiting(Run& run, uint32 now)
+    // newLook: the look of each second. Between two looks no awake bot is asked for again when the last one found none.
+    void StartWaiting(Run& run, uint32 now, bool newLook)
     {
         run.wakes.NewTick();
-        run.noneFree = false;
+        if (newLook)
+            run.noneFree = false;
         // One queue over the zones, in file order: when a zone has nothing left to start, the next
         // zone's rows start beside its last walks (2026-12-15: each zone used to wait for its slowest
         // walk, and a 19-walk edges zone then ran on its own). Each zone is still reported done, in
@@ -1867,7 +1941,8 @@ namespace
                     if (!run.wakes.Wanted() && now - run.noBotLoggedMs > 30000)
                     {
                         run.noBotLoggedMs = now;
-                        sLog.outString("TRAVELWALKTEST zone=[%s]: no free pool bot to borrow just now (%u tests walking, %u pairs waiting)", zone.c_str(),
+                        sLog.outString("TRAVELWALKTEST zone=[%s]: no free pool bot to borrow just now%s (%u tests walking, %u pairs waiting)", zone.c_str(),
+                            run.quiet.on ? ", nor a parked one that can be woken" : "",
                             static_cast<uint32>(run.tests.size()), static_cast<uint32>(waiting.size()));
                     }
                     noBot = true;
@@ -1884,8 +1959,18 @@ namespace
 
 void UpdateWalkTest(uint32_t diff)
 {
-    ReturnOwed(diff);
     Run& run = TheRun();
+    if (!Owed().empty() || (AfterRun().on && !run.active))
+    {
+        static uint32 s_sinceMs = 0; // T4: world-thread
+        s_sinceMs += diff;
+        bool const look = s_sinceMs >= kCheckEveryMs;
+        if (look)
+            s_sinceMs = 0;
+        ReturnOwed(look, WorldTimer::getMSTime());
+        if (look && !run.active)
+            LookAfterRun(WorldTimer::getMSTime());
+    }
     if (!run.active)
         return;
     NearTrail(run);
@@ -1893,7 +1978,7 @@ void UpdateWalkTest(uint32_t diff)
     if (run.sinceCheckMs < kCheckEveryMs)
     {
         if (run.wakes.Wanted()) // quiet world: walks wait only for this update's wakes
-            StartWaiting(run, WorldTimer::getMSTime());
+            StartWaiting(run, WorldTimer::getMSTime(), false);
         return;
     }
     run.sinceCheckMs = 0;
@@ -1906,16 +1991,23 @@ void UpdateWalkTest(uint32_t diff)
     if (TrailFile().is_open())
         TrailFile().flush();
 
-    StartWaiting(run, now);
+    StartWaiting(run, now, true);
     if (run.quiet.on)
     {
         if (WorldTimer::getMSTimeDiff(run.quietLineMs, now) >= WalkTestQuiet::kMinuteMs)
         {
             run.quietLineMs = now;
-            QuietLine(run, "minute");
+            run.notWoken.clear(); // the player who stood there may have moved on
+            QuietLine("minute", run.botsAtOnce, run.quietCounts, run.tests);
         }
         if (WalkTestQuiet::NobodyWalks(static_cast<uint32>(run.tests.size()), run.lastWalkMs, now))
-            return StopRun(run, "ended, no bot to borrow for ten minutes"); // or the crowd would stay parked for good
+        {
+            size_t left = 0;
+            for (auto const& [zone, chains] : run.waiting)
+                left += chains.size();
+            // Or the crowd would stay parked for good.
+            return StopRun(run, ("ended early, no bot to borrow for ten minutes, " + std::to_string(left) + " walks never started").c_str());
+        }
     }
     while (run.zoneIndex < run.zones.size())
     {
@@ -1954,7 +2046,9 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
     {
         if (!run.active)
             handler->PSendSysMessage("Walk test: not running.");
-        else
+        if (!Owed().empty())
+            handler->PSendSysMessage("Walk test: %u borrowed bots still to be given back.", static_cast<uint32>(Owed().size()));
+        if (run.active)
         {
             size_t waitingAll = 0;
             for (auto const& [zone, chains] : run.waiting)
@@ -1986,7 +2080,11 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
         else
         {
             StopRun(run, "stopped by command");
-            handler->PSendSysMessage("Walk test stopped; the borrowed bots were put back.");
+            if (Owed().empty())
+                handler->PSendSysMessage("Walk test stopped; the borrowed bots were put back.");
+            else
+                handler->PSendSysMessage("Walk test stopped; the borrowed bots were put back, %u of them in the next moments (bot walktest status).",
+                    static_cast<uint32>(Owed().size()));
         }
         return true;
     }
@@ -2041,8 +2139,15 @@ bool HandleWalkTest(ChatHandler* handler, char const* args)
         run.lastWalkMs = run.quietLineMs = WorldTimer::getMSTime();
         if (run.quiet.on)
         {
-            QuietLine(run, "start");
+            AfterRun().on = false;
+            QuietLine("start", run.botsAtOnce, run.quietCounts, run.tests);
             TestAnchor::Sleep(true);
+            if (!BotManager::Instance().FarParkOn(WorldTimer::getMSTime()))
+            {
+                char const* const warning = "quiet world: LivingWorld and LivingFarLod are not both on, so no crowd parks and no parked bot can be lent";
+                sLog.outString("TRAVELWALKTEST run %s", warning);
+                handler->PSendSysMessage("Walk test: %s.", warning);
+            }
         }
         OpenTrail();
         OpenGapFile();

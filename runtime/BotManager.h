@@ -231,7 +231,8 @@ public:
     // could not be woken now. tried: the one picked, 0 if none. World thread.
     Player* LendFarParked(uint32_t mapId, bool avoidAlliance, bool avoidHorde, std::vector<uint32_t> const& passedOver,
         uint32_t nowMs, uint32_t& tried);
-    bool ParkLentBot(uint32_t guidLow, uint32_t nowMs); // ... and back on paper, its lease given up before. False: later
+    bool ParkLentBot(uint32_t guidLow, uint32_t nowMs); // ... and back on paper, its lease given up before. False: not now
+    bool FarParkOn(uint32_t nowMs) const;               // LivingWorld and LivingFarLod on: bots park, and can be lent
     uint32_t GetBotCount() const { return static_cast<uint32_t>(m_bots.size()); }
     // Diagnostics: AI updates so far and ms since the last one (0, 0 when unknown).
     void GetAiVisitInfo(uint32_t guidLow, uint32_t& visits, uint32_t& ageMs) const;
