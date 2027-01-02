@@ -57,9 +57,9 @@ static void TestDid()
     f.visitChosen = true;
     CHECK(DidOf(f) == Visit);
     f.tripChanged = true;
+    CHECK(DidOf(f) == NoTrip); // the pause after a trip ran out
+    f.tripWasOpen = true;
     CHECK(DidOf(f) == TripEnd);
-    f.tripSearched = true;
-    CHECK(DidOf(f) == NoTrip);
     f.tripOpen = true;
     CHECK(DidOf(f) == Trip);
     f.routeLaunched = true;

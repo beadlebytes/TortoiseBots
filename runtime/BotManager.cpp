@@ -509,7 +509,8 @@ struct StandingBefore
     ai::TravelStatus trip = ai::TravelStatus::TRAVEL_STATUS_NONE;
     uint64_t visit = 0;
     uint32_t routes = 0;
-    void const* plan = nullptr; // the plan out on the think pool, only compared
+    uint64_t planLaunchedUs = 0; // the plan in the bot's slot (0 = none) and how often a turn found it not ready
+    uint32_t planWaits = 0;
 };
 StandingBefore StandingSpot(PlayerbotAI* ai)
 {
@@ -520,7 +521,11 @@ StandingBefore StandingSpot(PlayerbotAI* ai)
     if (ai::TravelTarget* const target = context->GetValue<ai::TravelTarget*>("travel target")->Get())
         spot.trip = target->GetStatus();
     spot.visit = context->GetValue<ai::GuidPosition>("rpg target")->Get().GetRawValue();
-    spot.plan = context->GetValue<ai::LastMovement&>("last movement")->Get().asyncPlan.get();
+    if (auto const& plan = context->GetValue<ai::LastMovement&>("last movement")->Get().asyncPlan)
+    {
+        spot.planLaunchedUs = plan->launchedUs;
+        spot.planWaits = plan->waitTurns;
+    }
     if (!T4::InParallelBotPhase())
         spot.routes = ai::MovementAction::routeRebuildCount.load(std::memory_order_relaxed);
     return spot;
@@ -538,10 +543,12 @@ TortoiseBots::StandingTurns::Did StandingDid(StandingBefore const& before, Stand
     }
     facts.cut = cut;
     facts.routePlanned = after.routes != before.routes;
-    facts.routePending = after.plan != nullptr;
-    facts.routeLaunched = after.plan && after.plan != before.plan;
+    facts.routeLaunched = after.planLaunchedUs && after.planLaunchedUs != before.planLaunchedUs;
+    // Not "a plan is in the slot": a finished one that no move asks for any more stays there.
+    facts.routePending = after.planLaunchedUs == before.planLaunchedUs && after.planWaits > before.planWaits;
     facts.tripChanged = after.trip != before.trip;
-    facts.tripSearched = before.trip == ai::TravelStatus::TRAVEL_STATUS_PREPARE;
+    facts.tripWasOpen = before.trip == ai::TravelStatus::TRAVEL_STATUS_READY ||
+        before.trip == ai::TravelStatus::TRAVEL_STATUS_TRAVEL;
     facts.tripSearching = after.trip == ai::TravelStatus::TRAVEL_STATUS_PREPARE;
     facts.tripOpen = facts.tripSearching || after.trip == ai::TravelStatus::TRAVEL_STATUS_READY ||
         after.trip == ai::TravelStatus::TRAVEL_STATUS_TRAVEL;
