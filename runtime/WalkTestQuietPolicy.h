@@ -19,7 +19,7 @@ constexpr uint32_t kBackPerTick = 4;                  // lent bots that go back 
 constexpr uint32_t kLendLooks = 500;                  // parked bots looked up for one walk before one that fits less will do
 constexpr uint32_t kMinuteMs = 60 * 1000;             // the count line, this often
 constexpr uint32_t kAfterMs = 10 * 60 * 1000;         // ... and so long after the end, to see the crowd come back
-constexpr uint32_t kOwedHoldMs = 10 * 60 * 1000;      // a walker that stays between two places this long is no longer waited for
+constexpr uint32_t kOwedHoldMs = 10 * 60 * 1000;      // a teleport unanswered this long is no longer waited for; a walker out of the world this long no longer held
 constexpr uint32_t kNobodyWalksMs = 10 * 60 * 1000;   // a run that has nobody to walk for this long ends, and the crowd wakes
 
 struct Settings

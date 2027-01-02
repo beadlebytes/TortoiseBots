@@ -323,6 +323,7 @@ namespace
         uint32 noBotLoggedMs = 0;
         uint32 testsStarted = 0;
         std::vector<uint32> passedOver;              // bots whose lease would not take
+        bool noneOfSide[2] = {};                     // quiet: no parked bot to lend for a walk that avoids the Alliance [0], the Horde [1]; asked anew each second
         std::vector<uint32> notWoken;                // quiet: parked bots that could not be woken, left alone for a minute
         WalkTestQuiet::Settings quiet;
         WalkTestQuiet::WakeBudget wakes;             // of this update
@@ -1186,17 +1187,23 @@ namespace
         {
             return InEnemyCapital(pair.mapId, pair.ax, pair.ay, pair.az, team) || InEnemyCapital(pair.mapId, pair.bx, pair.by, pair.bz, team);
         };
-        bool const avoidAlliance = enemy(ALLIANCE), avoidHorde = enemy(HORDE);
+        bool const alliance = enemy(ALLIANCE), horde = enemy(HORDE);
+        bool const choosy = alliance != horde; // as in BorrowBot: a walk from one side's capital to the other's takes either
+        // None of that side found before in this second: any will do, or each try would look through every parked bot again.
+        bool const ask = choosy && !run.noneOfSide[horde];
         while (run.wakes.Take(run.quiet)) // one that can't be woken uses up a try as well
         {
             uint32_t tried = 0;
-            if (::Player* const bot = BotManager::Instance().LendFarParked(pair.mapId, avoidAlliance, avoidHorde, run.notWoken,
+            if (::Player* const bot = BotManager::Instance().LendFarParked(pair.mapId, ask && alliance, ask && horde, run.notWoken,
                 WorldTimer::getMSTime(), tried))
             {
                 ++run.quietCounts.wakes;
-                if (bot->GetTeam() == ALLIANCE ? avoidAlliance : avoidHorde)
-                    sLog.outString("TRAVELWALKTEST faction pick zone=[%s] label=[%s]: lent bot=%s (%s), none of the other faction parked",
+                if (choosy && (bot->GetTeam() == ALLIANCE ? alliance : horde))
+                {
+                    run.noneOfSide[horde] = true;
+                    sLog.outString("TRAVELWALKTEST faction pick zone=[%s] label=[%s]: lent bot=%s (%s), none of the other faction could be lent",
                         pair.zone.c_str(), pair.label.c_str(), bot->GetName(), bot->GetTeam() == ALLIANCE ? "alliance" : "horde");
+                }
                 return bot;
             }
             if (!tried)
@@ -1950,7 +1957,7 @@ namespace
     {
         run.wakes.NewTick();
         if (newLook)
-            run.noneFree = false;
+            run.noneFree = run.noneOfSide[0] = run.noneOfSide[1] = false;
         // One queue over the zones, in file order: when a zone has nothing left to start, the next
         // zone's rows start beside its last walks (2026-12-15: each zone used to wait for its slowest
         // walk, and a 19-walk edges zone then ran on its own). Each zone is still reported done, in
