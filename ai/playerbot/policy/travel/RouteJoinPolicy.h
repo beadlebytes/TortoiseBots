@@ -9,6 +9,9 @@
 // a path to the nearest point, or to the next one when the bot is past that; else it is dropped. Also dropped when the move
 // would have nothing but the join point that has no path (MoveHasAnotherPoint). 0 = as before. The cases are
 // counted at both.
+// Within 5 yd there can still be a wall: three bots behind a house in Stormwind, 3 to 5 yd from their route, went through it
+// (2027-01-02). So a bot beside its route must see the place where it takes it up, or a path must get there (PlaceOnStep).
+// AiPlayerbot.RouteKeepMaxYd: a route is kept only when its point the bot is at is no farther off than this.
 // The setting and the counters are atomics, the places sit behind a lock taken only by a bad join. Tested in
 // tools/test_route_join.cpp.
 
@@ -34,6 +37,9 @@ namespace RouteJoin
     constexpr std::size_t kTopPlaces = 5;
     constexpr float kAheadYd = 1.0f;             // a route kept on a step goes on from a point this far ahead on it
     constexpr float kSameStepYd = 1.0f;          // two steps are as close to a bot when they differ by less
+    constexpr float kDefaultMaxYd = 15.0f;       // RouteKeepMaxYd: saved steps are up to 30 yd long, a bot on one is at most half that from an end
+    constexpr float kPlaceReachedYd = 1.0f;      // beside its route: a path that ends this close to the place has got there. Less than
+    constexpr float kPlaceReachedUpYd = 2.0f;    // for a join point, or a path that ends at the near side of a wall would count
     constexpr float kSamePlaceYd = 3.0f;         // a path that ends this close to a point has got to it (isPathTo)
     constexpr std::uint32_t kPlacesMs = 3600000; // one line of places in this time
     constexpr std::uint32_t kBotLineMs = 60000;  // one line per bot in this time for far joins, and one for the rest
@@ -42,6 +48,21 @@ namespace RouteJoin
     {
         static std::atomic<std::uint32_t> on{0}; // T4: locked (atomic)
         return on;
+    }
+
+    // AiPlayerbot.RouteKeepMaxYd, 0 = no limit.
+    inline std::atomic<float>& MaxYd()
+    {
+        static std::atomic<float> yd{kDefaultMaxYd}; // T4: locked (atomic)
+        return yd;
+    }
+    inline float ClampMaxYd(float yd)
+    {
+        return yd > 0.0f ? std::min(yd, 1000.0f) : 0.0f; // not a number counts as 0
+    }
+    inline bool IsNearEnough(float nearestYd, float maxYd)
+    {
+        return maxYd <= 0.0f || nearestYd <= maxYd;
     }
 
     enum Bad : std::uint32_t
@@ -68,7 +89,8 @@ namespace RouteJoin
     {
         Bad bad = kNone;
         bool kept = false;        // the route was taken up where the bot is on it
-        bool beside = false;      // the bot is on its route: 1 keeps it without a path search
+        bool byPath = false;      // kept: a path search led to the route; else the bot was beside it and saw the place
+        bool beside = false;      // the bot is on its route: 1 keeps it when it sees the place or a path gets there
         float straightYd = -1.0f; // the bot to the join point (out of reach: the nearest tried), -1 = none on its map
         float alongYd = -1.0f;   // along the route from the point the bot is at to a far join
         float nearestYd = -1.0f; // the bot to the route's point it is at
@@ -80,7 +102,7 @@ namespace RouteJoin
     {
         std::size_t held = 0;    // the point of the route the bot is at
         std::size_t at = 0;      // the first point of the route it goes on with: held, or the next one when the bot is past held
-        bool beside = false;     // on its route: it goes on without a path search
+        bool beside = false;     // on its route: it goes on without a path search when it sees the place (PlaceOnStep)
         bool onStep = false;     // on a step, away from its ends: the route goes on from the bot's own place to the step's end
         float nearestSq = 0.0f;  // the bot to the nearest of all points
         std::size_t next = 0;    // the point the move makes for: at, or the one behind it when the bot is already past at
@@ -172,6 +194,19 @@ namespace RouteJoin
     inline float AheadOnStep(float t, float stepYd)
     {
         return stepYd > 0.0f ? std::min(1.0f, t + kAheadYd / stepYd) : 1.0f;
+    }
+
+    // Where a bot beside its route takes it up: this far (0 to 1) along the step that ends at up.next, or, when the answer is not
+    // below 1, at the point up.next itself. Near a point it has passed the bot makes for the next one, so its own place on that step
+    // counts, not the point behind it.
+    // project(i): where the bot is on the step from i to i + 1. stepYd(i): its length.
+    template <class Project, class StepYd>
+    inline float PlaceOnStep(TakeUp const& up, Project const& project, StepYd const& stepYd)
+    {
+        if (!up.onStep && up.next == up.at)
+            return 1.0f;
+        float const t = std::max(0.0f, std::min(1.0f, project(up.next - 1)));
+        return up.onStep ? AheadOnStep(t, stepYd(up.next - 1)) : t;
     }
 
     struct Stats
@@ -286,7 +321,7 @@ namespace RouteJoin
     {
         char text[224];
         std::snprintf(text, sizeof(text), "%s, join %.0f %.0f %.0f, straight %.0f yd, along the route %.0f yd, the point it is at %.1f yd, %s",
-            BadName(r.bad), r.joinX, r.joinY, r.joinZ, r.straightYd, r.alongYd, r.nearestYd, r.kept ? "kept" : "dropped");
+            BadName(r.bad), r.joinX, r.joinY, r.joinZ, r.straightYd, r.alongYd, r.nearestYd, r.kept ? (r.byPath ? "by a path, kept" : "on a step, kept") : "dropped");
         return text;
     }
 
