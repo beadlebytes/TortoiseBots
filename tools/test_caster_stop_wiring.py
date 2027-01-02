@@ -41,8 +41,16 @@ class CasterStopWiringTest(unittest.TestCase):
 
     def test_what_is_left_alone(self):
         for guard in ("!mode", "AppliesTo(mode", "IsInCombat(bot)", "!= CHASE_MOTION_TYPE", "ai->IsJumping()",
-                      "MOVEFLAG_JUMPING | MOVEFLAG_FALLINGFAR", "bot->GetTransport()", "IsTaxiFlying()", "IsHostileTo(bot, target)"):
+                      "MOVEFLAG_JUMPING | MOVEFLAG_FALLINGFAR", "bot->GetTransport()", "IsTaxiFlying()", "IsFriendlyTo(bot, target)"):
             self.assertLess(STOP.index(guard), STOP.index("StopReachInRange(ai"), guard)
+
+    def test_a_neutral_beast_counts_like_an_enemy(self):
+        self.assertNotIn("IsHostileTo", STOP)
+        self.assertNotIn("IsHostileTo", read("runtime/CasterMoveStuckLog.cpp"))
+
+    def test_a_joined_chase_serves_the_new_action(self):
+        joined = MOVES[MOVES.index("sServerFacade.GetChaseTarget(bot) == obj"):]
+        self.assertLess(joined.index("chase.range = ChaseCastRange();"), joined.index("return true;"))
 
     def test_setting_and_docs(self):
         self.assertIn('ReadLiveConfUint("CasterStopsInRange", "AiPlayerbot.CasterStopsInRange")', read("host/BotHostAdapter.cpp"))

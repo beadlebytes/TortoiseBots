@@ -36,8 +36,12 @@ void NoteCastWait(Player* bot, AiObjectContext* context, SpellEntry const* info,
 {
     if (!ai::CutCastWait::AppliesTo(ai::CutCastWait::Mode().load(std::memory_order_relaxed), bot->GetGUIDLow()))
         return;
+    ai::CutCastWait::Note& wait = context->GetValue<LastSpellCast&>("last spell cast")->Get().wait;
+    // A wand or bow that repeats: its cooldown is the shot's and outlives a cut.
+    if (info->IsAutoRepeatRangedSpell())
+        return wait.Forget();
     bool const ownGcd = info->StartRecoveryCategory == SPELLCATEGORY_GLOBAL && info->StartRecoveryTime;
-    context->GetValue<LastSpellCast&>("last spell cast")->Get().wait.Begin(info->Id, ownGcd ? gcdStartMs : 0);
+    wait.Begin(info->Id, ownGcd ? gcdStartMs : 0);
 }
 
 // Would Spell::prepare() refuse this cast for lack of power?
@@ -1769,6 +1773,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
             LootObject loot = *aiObjectContext->GetValue<LootObject>("loot target");
             if (!loot.IsLootPossible(bot))
             {
+                aiObjectContext->GetValue<LastSpellCast&>("last spell cast")->Get().wait.Forget(); // no wait was set for it
                 spell->cancel();
                 //delete spell;
                 return false;

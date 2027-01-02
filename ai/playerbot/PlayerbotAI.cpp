@@ -601,6 +601,7 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
     }
 
     // AiPlayerbot.CutCastEndsWait: the server broke the bot's cast off, so the rest of the wait for it is idle time.
+    // One lookup by name per waiting update, only with the setting on; a member would rebuild every file.
     bool const cutCastEndsWait = ai::CutCastWait::AppliesTo(ai::CutCastWait::Mode().load(std::memory_order_relaxed), bot->GetGUIDLow());
     if (cutCastEndsWait && !isWaiting && aiInternalUpdateDelay > sPlayerbotAIConfig.reactDelay)
     {
@@ -1740,6 +1741,9 @@ void PlayerbotAI::SetActionDuration(const Action* action)
 
 void PlayerbotAI::SetActionDuration(uint32 duration)
 {
+    // A wait of its own, often set from outside the bot's turn (a hold, a walk): not that of a cast under way.
+    if (ai::CutCastWait::AppliesTo(ai::CutCastWait::Mode().load(std::memory_order_relaxed), bot->GetGUIDLow()))
+        aiObjectContext->GetValue<LastSpellCast&>("last spell cast")->Get().wait.Forget();
     SetAIInternalUpdateDelay(duration);
 }
 

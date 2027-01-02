@@ -42,6 +42,12 @@ class CutCastWaitWiringTest(unittest.TestCase):
         own = AI[AI.index("void PlayerbotAI::SpellInterrupted("):AI.index("void PlayerbotAI::NoteSpellGlobalCooldown(")]
         self.assertIn("lastSpell.wait.Forget();", own)
 
+    def test_other_waits_and_repeating_shots_are_not_the_casts(self):
+        hold = AI[AI.index("void PlayerbotAI::SetActionDuration(uint32 duration)"):]
+        self.assertLess(hold.index(".wait.Forget();"), hold.index("SetAIInternalUpdateDelay(duration);"))
+        self.assertIn("if (info->IsAutoRepeatRangedSpell())\n        return wait.Forget();", SPELLS)
+        self.assertRegex(SPELLS, r"wait\.Forget\(\);[^\n]*\n\s*spell->cancel\(\);")
+
     def test_setting_and_docs(self):
         self.assertIn('ReadLiveConfUint("CutCastEndsWait", "AiPlayerbot.CutCastEndsWait")', read("host/BotHostAdapter.cpp"))
         self.assertIn("\n# AiPlayerbot.CutCastEndsWait = 0\n", read("ai/playerbot/aiplayerbot.conf.dist.in"))

@@ -19,7 +19,8 @@ inline std::atomic<std::uint32_t>& Mode()
 inline std::uint32_t ClampMode(std::uint32_t mode) { return mode > 2 ? 2 : mode; }
 inline bool AppliesTo(std::uint32_t mode, std::uint32_t botId) { return mode == 1 || (mode == 2 && botId % 2 == 0); }
 
-// The newest core chase the module gave the bot. Every new chase overwrites it, so a stale one matches no running move.
+// The newest core chase the module gave the bot, emptied by the stop. Every new one of the module overwrites it; the
+// core's own chases (a charmed player) do not.
 struct Chase
 {
     void const* generator = nullptr; // compared, never followed
