@@ -256,9 +256,11 @@ namespace
         if (!terrain || !map)
             return {};
         return ai::SeaFloorLift::Lift(route, end, toDryGoal,
-            [terrain](WorldPosition const& p)
+            [terrain, map](WorldPosition const& p)
             {
                 ai::SeaFloorLift::Water water;
+                if (p.GetMapId() != map->GetId()) // the goal behind a ship or a portal: nothing here to dive to
+                    return water;
                 water.floor = INVALID_HEIGHT;
                 water.level = terrain->GetWaterLevel(p.getX(), p.getY(), p.getZ(), &water.floor);
                 water.any = water.level > INVALID_HEIGHT;
@@ -269,6 +271,11 @@ namespace
             [map](WorldPosition const& a, WorldPosition const& b)
             {
                 return map->isInLineOfSight(a.getX(), a.getY(), a.getZ() + 0.5f, b.getX(), b.getY(), b.getZ() + 0.5f, true);
+            },
+            [](WorldPosition const& a, WorldPosition const& b, float share)
+            {
+                return WorldPosition(a.GetMapId(), a.getX() + (b.getX() - a.getX()) * share, a.getY() + (b.getY() - a.getY()) * share,
+                    a.getZ() + (b.getZ() - a.getZ()) * share);
             });
     }
 }
@@ -2213,11 +2220,12 @@ ai::SeaFloorLift::Result ai::SeaFloorLift::LiftWalk(std::vector<WorldPosition>& 
     TerrainInfo const* const terrain = bot ? MoverTerrain(bot) : nullptr;
     if (!terrain || route.size() < 2)
         return {};
-    // The way's points lie on the floor of the water, half a yard up at most.
+    // The way's points lie on the floor of the water, half a yard up at most. Any liquid is asked for, then judged by its flags:
+    // asked for water only, the core finds none in Blackfathom Deeps (kSwimLiquidRequest).
     auto const isDeep = [terrain](WorldPosition const& p)
     {
         GridMapLiquidData water{};
-        return terrain->getLiquidStatus(p.getX(), p.getY(), p.getZ(), MAP_LIQUID_TYPE_WATER | MAP_LIQUID_TYPE_OCEAN, &water) != LIQUID_MAP_NO_WATER &&
+        return ai::SwimSampleInWater(terrain->getLiquidStatus(p.getX(), p.getY(), p.getZ(), ai::kSwimLiquidRequest, &water), water.type_flags) &&
             water.level - p.getZ() >= kMinDepthYd - 0.5f;
     };
     if (!MeetsDeepWater(route, isDeep))

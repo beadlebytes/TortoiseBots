@@ -23,6 +23,7 @@
 #include "playerbot/policy/travel/GapCutPolicy.h"
 #include "playerbot/policy/travel/RouteJoinPolicy.h"
 #include "playerbot/policy/travel/KeepPartPolicy.h"
+#include "playerbot/policy/travel/SeaFloorLiftPolicy.h"
 #include "playerbot/policy/travel/LongSearchPolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/travel/TravelGraphGenPolicy.h"
@@ -2780,7 +2781,11 @@ constexpr size_t kEndWalkMemoMax = 8192; // emptied whole when full: a path is a
 // next use. A walk is found and stored in one tick or under one OffTickRead, so no swap comes between the two.
 // The same when AiPlayerbot.KeepPartOverNoPath changes: it decides what a walk gives. So the map can be emptied at
 // any call: ask for it once under the lock, and let StoreWalk keep a new walk.
-uint32 WalkRuleNow() { return KeepPart::WalkRule(MMAP::NavMeshSwap::Instance().Count()); }
+// And when AiPlayerbot.LiftWalkIntoWater changes: a swimmer's start walk is kept as it was lifted.
+uint32 WalkRuleNow()
+{
+    return KeepPart::WalkRule(MMAP::NavMeshSwap::Instance().Count()) * 2 + SeaFloorLift::On().load(std::memory_order_relaxed);
+}
 // Called with EndWalkMemoMutex held; swapsSeen is that memo's own.
 template <class Memo>
 void DropWalksOfOldNavMesh(Memo& memo, uint32& swapsSeen)

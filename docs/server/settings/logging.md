@@ -720,9 +720,10 @@ After a `.reload config` the next line covers both values of the setting.
 ### Ways into deep water line
 
 `TortoiseBots: ways into deep water (<s> s, LiftWalkIntoWater <0/1>): ways from dry ground <n>, over deep water <n>, lifted whole <n>, in part <n>, not <n>; deepest <yd> yd; <us> us a way, longest <us> us` is written every five minutes, also at 0, where it says `would be lifted` instead of `lifted`.
-- `ways from dry ground`: walks that begin on dry ground and take the walking map's own way. `over deep water`: of these, the ones with 3 yards of water or more on the first 120 yards. A stretch shorter than about 12 yards can be missed.
-- `lifted whole`, `in part`, `not`: how much of the first deep stretch is a clear swim at the surface. A second stretch after a shallow spot is not looked at. The last 50 yards before the move's goal are left alone only when the goal lies 3 yards or more under water.
+- `ways from dry ground`: walks that begin on dry ground and take the walking map's own way. `over deep water`: of these, the ones with 3 yards of water or more on the first 120 yards. A stretch shorter than about 12 yards can be missed, and a way whose only deep water lies in the last 50 yards before a goal under water is not counted.
+- `lifted whole`, `in part`, `not`: how much of the first deep stretch is a clear swim at the surface. `in part` also counts a way whose later points were saved at the surface already, so nothing dives there. A second stretch after a shallow spot is not looked at. The last 50 yards before the move's goal are left alone only when the goal lies 3 yards or more under water.
 - `deepest`: the lowest point of those stretches under the surface, before the lift.
+- The first line after a change of the setting covers both settings.
 
 ### Flight plan lines
 

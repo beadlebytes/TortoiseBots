@@ -22,10 +22,11 @@ class WorldPosition;
 
 namespace SeaFloorLift
 {
-    constexpr float kRouteYd = 120.0f;  // looked at along the way: points come every 4 yd, and the bot plans again long before
+    constexpr float kRouteYd = 120.0f;  // looked at along the way: points come every 4 to 8 yd, and the bot plans again long before
     constexpr float kEndYd = 50.0f;     // left alone this near a goal under water: the bot has to dive to it (kSwimDiveMaxPlaneYd)
     constexpr float kMinDepthYd = 3.0f; // less water than this is wading (kSwimSeaLegMinDepthYd)
     constexpr float kUnderYd = 1.0f;    // lifted to this far under the surface: the bot keeps breathing
+    constexpr float kMeetsYd = 0.05f;
 
     struct Water
     {
@@ -52,15 +53,18 @@ namespace SeaFloorLift
     // point after it, within kEndYd of the end, or past kRouteYd. With `toDryGoal` the
     // last kEndYd are left alone only before an end under water. The longest part whose legs are swim lines is kept, and
     // its join to the next point has to be in sight. route[0] is never changed, and a way without deep water is not touched.
-    // waterAt(point) -> Water, fits(a, b) -> a swim line, inSight(a, b) -> nothing solid between.
-    template <class Point, class WaterAt, class Fits, class InSight>
-    Result Lift(std::vector<Point>& route, Point const& end, bool toDryGoal, WaterAt&& waterAt, Fits&& fits, InSight&& inSight)
+    // On a steep shore the point before the stretch lies above the surface, and that is no swim line. With `toDryGoal` the
+    // bot goes in there: in sight, and a swim line from where the leg meets the water on.
+    // waterAt(point) -> Water, fits(a, b) -> a swim line, inSight(a, b) -> nothing solid between, between(a, b, share) -> the
+    // point that share of the way from a to b.
+    template <class Point, class WaterAt, class Fits, class InSight, class Between>
+    Result Lift(std::vector<Point>& route, Point const& end, bool toDryGoal, WaterAt&& waterAt, Fits&& fits, InSight&& inSight, Between&& between)
     {
         Result result;
         std::vector<Point> lifted = route;
         bool const keepEnd = !toDryGoal || UnderWater(waterAt(end), end.getZ());
         std::size_t first = 0, last = 0; // the deep stretch [first, last], lifted in `lifted`
-        float along = 0.0f;
+        float along = 0.0f, firstLevel = 0.0f;
         for (std::size_t i = 1; i < lifted.size(); ++i)
         {
             along += route[i - 1].distance(route[i]);
@@ -75,7 +79,10 @@ namespace SeaFloorLift
                 continue;
             }
             if (!first)
+            {
                 first = i;
+                firstLevel = water.level;
+            }
             last = i;
             if (water.level - p.getZ() > result.deepestYd)
                 result.deepestYd = water.level - p.getZ();
@@ -88,7 +95,11 @@ namespace SeaFloorLift
         std::size_t good = first - 1;
         for (std::size_t k = first; k <= last; ++k)
         {
-            if (!fits(lifted[k - 1], lifted[k]))
+            Point const& from = lifted[k - 1];
+            Point const& to = lifted[k];
+            float const meets = firstLevel - kMeetsYd; // a hair under the surface, where the core says "in the water"
+            bool const goesIn = toDryGoal && k == first && from.getZ() > firstLevel && to.getZ() < meets;
+            if (!(goesIn ? inSight(from, to) && fits(between(from, to, (from.getZ() - meets) / (from.getZ() - to.getZ())), to) : fits(from, to)))
                 break;
             good = k;
         }
@@ -102,22 +113,26 @@ namespace SeaFloorLift
         return result;
     }
 
-    // A walk start from dry ground, mostly one that never meets water: one point in kAskEvery is asked first, so a stretch
-    // of deep water shorter than about 12 yd can be missed.
-    constexpr std::size_t kAskEvery = 3;
+    // A walk start from dry ground, mostly one that never meets water: first only points at most kAskYd apart are asked (every
+    // point where they lie farther apart), and the last one. So a stretch of deep water shorter than kAskYd can be missed.
+    constexpr float kAskYd = 12.0f;
 
     // isDeep(point): the point lies deep under water. True: the whole rule is worth its price.
     template <class Point, class IsDeep>
     bool MeetsDeepWater(std::vector<Point> const& route, IsDeep&& isDeep)
     {
-        float along = 0.0f;
+        float along = 0.0f, asked = 0.0f; // yards along the way: to this point, to the last one asked
         for (std::size_t i = 1; i < route.size(); ++i)
         {
             along += route[i - 1].distance(route[i]);
             if (along > kRouteYd)
                 return false;
-            if (i % kAskEvery == 0 && isDeep(route[i]))
+            float const next = i + 1 < route.size() ? along + route[i].distance(route[i + 1]) : kRouteYd + 1.0f;
+            if (next <= kRouteYd && next - asked <= kAskYd)
+                continue;
+            if (isDeep(route[i]))
                 return true;
+            asked = along;
         }
         return false;
     }
