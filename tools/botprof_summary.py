@@ -29,8 +29,8 @@ LINE = re.compile(r"BOTPROF kind=(\w) calls=(\d+) selfUs=(\d+) inclUs=(\d+) maxU
 KINDS = {"V": "value", "T": "trigger", "A": "action", "S": "section"}
 
 
-def read(path, from_min, to_min):
-    """Sum the BOTPROF windows inside the minutes asked for."""
+def read(path, from_min, to_min, standing=False):
+    """Sum the BOTPROF windows (or the STANDPROF ones) inside the minutes asked for."""
     first = None
     inside = False
     names = {}
@@ -39,9 +39,11 @@ def read(path, from_min, to_min):
     windows = 0
     with open(path, "r", encoding="utf-8", errors="replace") as handle:
         for raw in handle:
-            if "BOTPERF" not in raw and "BOTPROF" not in raw:
+            if "BOTPERF" not in raw and "BOTPROF" not in raw and "STANDPROF" not in raw:
                 continue
             line = raw.rstrip("\r\n")
+            if standing:
+                line = line.replace("BOTPROF ", "- ").replace("STANDPROF ", "BOTPROF ")
             stamp = STAMP.match(line)
             if not stamp:
                 continue
@@ -76,12 +78,15 @@ def main():
     parser.add_argument("--to-min", type=float, default=None,
                         help="window end, minutes after the first line (default: end of log)")
     parser.add_argument("--top", type=int, default=30, help="names to print (default 30)")
+    parser.add_argument("--standing", action="store_true",
+                        help="only the turns of standing bots (STANDPROF lines)")
     parser.add_argument("--csv", help="write every name to this CSV file")
     args = parser.parse_args()
 
-    names, total_us, turns, windows = read(args.log, args.from_min, args.to_min)
+    names, total_us, turns, windows = read(args.log, args.from_min, args.to_min, args.standing)
     if not windows or not total_us:
-        print("No BOTPROF windows in that part of %s (is AiPlayerbot.TurnProfile = 1?)" % args.log,
+        print("No %s windows in that part of %s (is AiPlayerbot.TurnProfile = 1?)" % (
+            "STANDPROF" if args.standing else "BOTPROF", args.log),
               file=sys.stderr)
         return 1
 
@@ -92,7 +97,7 @@ def main():
     for (kind, _), item in ranked:
         by_kind[kind] = by_kind.get(kind, 0) + item["self"]
 
-    print("Window: %g min to %s after the first line, %d BOTPROF windows (~%.0f s), %d pool turns" % (
+    print("Window: %g min to %s after the first line, %d profile windows (~%.0f s), %d turns" % (
         args.from_min, "end of log" if args.to_min is None else "%g min" % args.to_min,
         windows, seconds, turns))
     print("Timed in total: %.1f ms per second of server time; the names below cover %.0f%% of it" % (
