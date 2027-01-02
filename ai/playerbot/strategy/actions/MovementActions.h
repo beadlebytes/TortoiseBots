@@ -49,7 +49,7 @@ namespace ai
         // One place decides that a ranged reach has arrived: the target within `range` less the stop band, and in sight.
         // Then it stops the bot if it is `moving`, and says true.
         static bool StopReachInRange(PlayerbotAI* ai, Unit* target, float range, bool moving);
-        // AiPlayerbot.CasterStopsInRange: the same for the chase "reach spell" began, before the bot's turn.
+        // AiPlayerbot.CasterStopsInRange: the same for the chase "reach spell" began or joined, before the bot's turn.
         static void StopCasterInRange(PlayerbotAI* ai, LastMovement& lastMove);
         static std::atomic<uint32_t> routeReuseCount;
         static std::atomic<uint32_t> routeRebuildCount;
