@@ -4572,6 +4572,14 @@ AiPlayerbot.TargetWorldTickMs = 100
 # and at full health and mana (a hurt bot with an old "in a fight" answer does not set off); it keeps that health and mana
 # afterwards. 0 = as before. The "start state" line shows what was left over, at 0 too. The errand of the old trip (mail,
 # vendor, ...) is dropped at 0 as well: with it a goal within 10 yd counted as reached.
+# Quiet: 1 = the world is quiet while a run goes on, so many more bots can walk. The test anchors (TestAnchor, TestAnchorList)
+# sleep, so the crowd around them parks (needs LivingWorld and LivingFarLod); a real player's crowd stays. Parked bots are
+# woken to walk when no free one is left, and go back on paper after it. Walkers have no reactions. A TRAVELWALKTEST quiet=1
+# line at the start, each minute and at the end counts them. Everything is given back when the run ends or is stopped; a run
+# with nobody to walk for ten minutes ends by itself. A quiet run proves paths, not how bots behave in a crowd. 0 = as before.
+# WakesPerTick: with Quiet, at most that many parked bots are woken in one world update (1 to 20).
+# AiPlayerbot.TravelWalkTestQuiet = 0
+# AiPlayerbot.TravelWalkTestWakesPerTick = 4
 # AiPlayerbot.TravelWalkTestNearTrailMs = 0
 # AiPlayerbot.TravelWalkTestNearTrailYd = 15
 # AiPlayerbot.TravelWalkTestArriveYd = 12
