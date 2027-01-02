@@ -91,6 +91,8 @@ int main()
     auto const sq = [&](P a) { return (a.x - bot.x) * (a.x - bot.x) + (a.y - bot.y) * (a.y - bot.y); };
     auto const along = [&](std::size_t i)
     {
+        if (i + 1 >= way.size())
+            return 0.0f;
         P const a = way[i], d{ way[i + 1].x - a.x, way[i + 1].y - a.y };
         return ((bot.x - a.x) * d.x + (bot.y - a.y) * d.y) / (d.x * d.x + d.y * d.y);
     };
@@ -118,7 +120,7 @@ int main()
         for (std::size_t i = 1; i < way.size(); ++i)
             if (sq(way[i]) <= sq(way[first]))
                 first = i;
-        if (sq(way[first]) == 0.0f) // shouldMoveToNextPoint: on from a point at the bot's own place
+        if (sq(way[first]) == 0.0f && first + 1 < way.size()) // shouldMoveToNextPoint: on from a point at the bot's own place
             ++first;
         float const t = along(first);
         return way[t > 0.0f && t < 1.0f ? first + 1 : first];
@@ -139,31 +141,78 @@ int main()
     CHECK(!up.beside); // the point ahead would lie over 5 yd off, and the next move might go back to it
     CHECK(AheadOnStep(0.5f, 10.0f) > 0.59f && AheadOnStep(0.5f, 10.0f) < 0.61f && AheadOnStep(0.95f, 10.0f) == 1.0f && AheadOnStep(0.0f, 0.0f) == 1.0f);
 
-    way = { { 0, 0 }, { 60, 0 } };
-    bot = { 30, 1 };
-    moveStart();
-    CHECK(up.onStep && OnlyTheFailedJoin(up, 0.0f, false)); // the step's end has no path and the move has no later point: dropped
-    CHECK(OnlyTheFailedJoin(up, 0.8f * 0.8f, false)); // the join is a second point on the same spot, nearer to the bot: dropped too
-    CHECK(!OnlyTheFailedJoin(up, 0.0f, true) && !OnlyTheFailedJoin(up, 3.1f * 3.1f, false)); // a later point, or another join: kept
-    up.onStep = false;
-    CHECK(!OnlyTheFailedJoin(up, 0.0f, false));
     std::size_t closed = 99;
-    auto const goesOn = [&](std::size_t at)
+    auto const apart = [](P a, P b) { return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y); };
+    auto const another = [&](std::size_t next, P join)
     {
-        return MoveGoesOn(way.size(), at, 125.0f, [&](std::size_t i) { return i != closed; },
-            [&](std::size_t a, std::size_t b) { return (way[a].x - way[b].x) * (way[a].x - way[b].x) + (way[a].y - way[b].y) * (way[a].y - way[b].y); });
+        return MoveHasAnotherPoint(way.size(), next, 125.0f, [&](std::size_t i) { return i != closed; },
+            [&](std::size_t i) { return apart(way[i], way[i + 1]); }, [&](std::size_t i) { return apart(way[i], join); });
     };
-    CHECK(!goesOn(1)); // the route ends
-    way = { { 0, 0 }, { 60, 0 }, { 60, 0 } };
-    CHECK(!goesOn(1)); // twice on one spot, then the end
+    way = { { 0, 0 }, { 60, 0 } };
+    CHECK(!another(1, { 60, 0 })); // the route ends at the point without a path: dropped
+    CHECK(another(1, { 90, 0 })); // another join: kept
+    way = { { 0, 0 }, { 60, 0 }, { 59.2f, 0 } };
+    CHECK(!another(1, { 60, 0 }) && !another(1, { 59.2f, 0 })); // two points on one spot, then the end; the join is either
     way = { { 0, 0 }, { 60, 0 }, { 60, 0 }, { 60.8f, 0 }, { 90, 0 } };
-    CHECK(!goesOn(1)); // three points close together, then a long step
+    CHECK(!another(1, { 60, 0 })); // three points close together, then a long step
+    way = { { 0, 0 }, { 60, 0 }, { 62, 0 }, { 64, 0 } };
+    CHECK(!another(1, { 62, 0 })); // the join between two others
     way = { { 0, 0 }, { 60, 0 }, { 60, 0 }, { 66, 0 }, { 90, 0 } };
-    CHECK(goesOn(1)); // a real later point behind the twin
+    CHECK(another(1, { 60, 0 })); // a real later point behind the twin
     closed = 3;
-    CHECK(!goesOn(1)); // not walked to
+    CHECK(!another(1, { 60, 0 })); // not walked to
     way = { { 0, 0 }, { 60, 0 }, { 72, 0 } };
-    CHECK(!goesOn(1)); // a long step right behind it
+    CHECK(!another(1, { 60, 0 })); // a long step right behind it
+    closed = 99;
+    way = { { -10, 0 }, { 0, 0 }, { 14, 0 }, { 14.8f, 0 }, { 40, 0 } };
+    bot = { 4.5f, 0 };
+    moveStart();
+    CHECK(up.beside && !up.onStep && up.at == 1 && up.next == 2); // close to the point it has just left: it makes for the next one
+    bot = { -4, 0 };
+    way = { { -10, 0 }, { 0, 0 }, { 14, 0 } };
+    moveStart();
+    CHECK(up.at == 1 && up.next == 1); // close to the point before it
+
+    // Any short route, bot and join point without a path: a kept route never gives a move that has only points at that join.
+    unsigned seed = 7;
+    auto const roll = [&](unsigned n) { seed = seed * 1103515245u + 12345u; return static_cast<float>((seed >> 16) % n); };
+    int kept = 0, blind = 0, dropped = 0, elsewhere = 0;
+    for (int round = 0; round < 200000; ++round)
+    {
+        static float const steps[] = { 0.0f, 0.8f, 2.0f, 6.0f, 10.0f, 14.0f, 30.0f };
+        way = { { 0, 0 } };
+        for (int i = 0; i < 5; ++i)
+        {
+            float const turn = roll(8) * 0.785398f, len = steps[static_cast<int>(roll(7))];
+            way.push_back({ way.back().x + std::cos(turn) * len, way.back().y + std::sin(turn) * len });
+        }
+        P const near = way[static_cast<std::size_t>(roll(6))];
+        bot = { near.x + roll(21) - 10.0f, near.y + roll(21) - 10.0f };
+        std::vector<P> const all = way;
+        P const join = all[static_cast<std::size_t>(roll(6))];
+        if (sq(join) < 25.0f)
+            continue; // the bot is at it: no search
+        P const start = moveStart(); // cuts way, sets up
+        if (!up.beside)
+            continue; // needs a path of its own
+        way = all;
+        if (!another(up.next, join))
+        {
+            ++dropped;
+            continue;
+        }
+        ++kept;
+        std::size_t i = up.next;
+        elsewhere += !up.onStep && !isAt(start, all[i].x, all[i].y); // the move makes for another point than next
+        bool other = apart(join, all[i]) > 9.0f;
+        for (; !other && i + 1 < all.size() && apart(all[i], all[i + 1]) <= 125.0f; ++i)
+            other = apart(join, all[i + 1]) > 9.0f;
+        blind += !other;
+    }
+    CHECK(kept > 1000 && dropped > 1000);
+    CHECK(blind == 0 && elsewhere == 0);
+    if (blind || elsewhere)
+        std::cout << blind << " blind, " << elsewhere << " elsewhere of " << kept << "\n";
 
     Stats s;
     Result r;

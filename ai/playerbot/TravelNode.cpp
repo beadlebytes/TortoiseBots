@@ -1514,10 +1514,11 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
                 badJoin.alongYd += fullPath[i].point.distance(fullPath[i + 1].point);
 
         // up.at == joinAt: the search to that very point has just failed. On its route the bot needs none.
-        bool const goesOn = RouteJoin::MoveGoesOn(fullPath.size(), up.at, GapCut::kLongStepSq, // ClipPath ends a move at a long step
+        bool const another = RouteJoin::MoveHasAnotherPoint(fullPath.size(), up.next, GapCut::kLongStepSq, // ClipPath ends a move at a long step
             [&](std::size_t i) { return fullPath[i].point.GetMapId() == startPos.GetMapId() && fullPath[i].isWalkable(); },
-            [&](std::size_t a, std::size_t b) { return fullPath[a].point.sqDistance(fullPath[b].point); });
-        bool const mayKeep = up.beside ? !RouteJoin::OnlyTheFailedJoin(up, beginPos.sqDistance(fullPath[up.at].point), goesOn) : badJoin.bad == RouteJoin::kFar && up.at != joinAt;
+            [&](std::size_t i) { return fullPath[i].point.sqDistance(fullPath[i + 1].point); },
+            [&](std::size_t i) { return fullPath[i].point.sqDistance(beginPos); });
+        bool const mayKeep = up.beside ? another : badJoin.bad == RouteJoin::kFar && up.at != joinAt;
         if (mayKeep && RouteJoin::On().load(std::memory_order_relaxed))
         {
             WorldPosition const upPos = fullPath[up.at].point;

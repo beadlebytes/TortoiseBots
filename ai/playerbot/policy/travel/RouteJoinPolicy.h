@@ -7,7 +7,7 @@
 // passes 130 yd off outside, 4,200 yd later, and bots ran up and down for minutes (2027-01-01).
 // 1 = the route is then taken up where the bot is on it: within 5 yd of a point or of a step between two, go on; else it needs
 // a path to the nearest point, or to the next one when the bot is past that; else it is dropped. Also dropped when the move
-// would have nothing but the join point that has no path (OnlyTheFailedJoin). 0 = as before. The cases are
+// would have nothing but the join point that has no path (MoveHasAnotherPoint). 0 = as before. The cases are
 // counted at both.
 // The setting and the counters are atomics, the places sit behind a lock taken only by a bad join. Tested in
 // tools/test_route_join.cpp.
@@ -83,6 +83,7 @@ namespace RouteJoin
         bool beside = false;     // on its route: it goes on without a path search
         bool onStep = false;     // on a step, away from its ends: the route goes on from the bot's own place to the step's end
         float nearestSq = 0.0f;  // the bot to the nearest of all points
+        std::size_t next = 0;    // the point the move makes for: at, or the one behind it when the bot is already past at
     };
 
     // usable(i): on the bot's map and walked to; there is at least one. distSq(i): the bot to the point.
@@ -134,30 +135,34 @@ namespace RouteJoin
         if (up.onStep)
             up.held = stepHeld;
         up.at = up.onStep ? step : up.held;
-        if (up.beside || up.held + 1 >= count || !usable(up.held + 1))
+        up.next = up.at;
+        if (up.onStep)
             return up;
-        float const t = project(up.held);
-        if (t > 0.0f && t < 1.0f)
-            up.at = up.held + 1;
+        // As getNextPoint: on from a point at the bot's own place, then to the next point when the bot is past this one.
+        if (distSq(up.next) == 0.0f && up.next + 1 < count && usable(up.next + 1))
+            ++up.next;
+        if (up.next + 1 < count && usable(up.next + 1))
+        {
+            float const t = project(up.next);
+            if (t > 0.0f && t < 1.0f)
+                ++up.next;
+        }
+        if (!up.beside)
+            up.at = up.next;
         return up;
     }
 
-    // Does a move that gets to point at have a later point to go for? Not when the route ends, is not walked on or has a long step
-    // before one over kSamePlaceYd away: route points can lie on one spot. usable(i): on the bot's map and walked to.
-    template <class Usable, class StepSq>
-    inline bool MoveGoesOn(std::size_t count, std::size_t at, float longStepSq, Usable const& usable, StepSq const& stepSq)
+    // Does the move that starts at next (TakeUp::next) have a point away from the join point without a path? It ends with the route, at
+    // a point that is not walked to and at a long step. Without one the same search would fail again and the bot go straight to the
+    // join: such a route is dropped as at 0. By place, not by number: route points can lie on one spot.
+    // usable(i): on the bot's map and walked to. stepSq(i): from i to i + 1. toJoinSq(i): from i to the join point.
+    template <class Usable, class StepSq, class ToJoinSq>
+    inline bool MoveHasAnotherPoint(std::size_t count, std::size_t next, float longStepSq, Usable const& usable, StepSq const& stepSq, ToJoinSq const& toJoinSq)
     {
-        for (std::size_t i = at + 1; i < count && usable(i) && stepSq(i - 1, i) <= longStepSq; ++i)
-            if (stepSq(at, i) > kSamePlaceYd * kSamePlaceYd)
-                return true;
-        return false;
-    }
-
-    // The join point without a path is the end of the bot's own step or on the same spot, and the move would end there too (the route
-    // does, or a long step follows): the same search would fail again, and the bot go straight to it. Dropped as at 0.
-    inline bool OnlyTheFailedJoin(TakeUp const& up, float joinToAtSq, bool moveGoesOn)
-    {
-        return up.onStep && joinToAtSq <= kSamePlaceYd * kSamePlaceYd && !moveGoesOn;
+        for (std::size_t i = next; toJoinSq(i) <= kSamePlaceYd * kSamePlaceYd; ++i)
+            if (i + 1 >= count || !usable(i + 1) || stepSq(i) > longStepSq)
+                return false;
+        return true;
     }
 
     // The place on a step where the route goes on: kAheadYd ahead of t, 0 to 1. 1 = its end is nearer than that.
