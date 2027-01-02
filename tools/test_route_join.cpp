@@ -131,9 +131,21 @@ int main()
     bot = { 45, 2 };
     CHECK(isAt(moveStart(), 46, 0) && way[2].x == 60.0f); // a sharp bend behind the step: its end is not left out
     way = { { 0, 0 }, { 60, 0 }, { 20, 20 }, { 20, 80 } };
-    bot = { 59.5f, -4.99f };
-    CHECK(isAt(moveStart(), 60, 0) && way.size() == 4); // less than a yard to the end: no point ahead
+    bot = { 59.5f, -4.89f };
+    CHECK(isAt(moveStart(), 60, 0) && !up.onStep); // a yard before the end: it is close to the end itself
+    way = { { 0, 0 }, { 60, 0 }, { 20, 20 }, { 20, 80 } };
+    bot = { 30, 4.95f };
+    moveStart();
+    CHECK(!up.beside); // the point ahead would lie over 5 yd off, and the next move might go back to it
     CHECK(AheadOnStep(0.5f, 10.0f) > 0.59f && AheadOnStep(0.5f, 10.0f) < 0.61f && AheadOnStep(0.95f, 10.0f) == 1.0f && AheadOnStep(0.0f, 0.0f) == 1.0f);
+
+    way = { { 0, 0 }, { 60, 0 } };
+    bot = { 30, 1 };
+    moveStart();
+    CHECK(up.onStep && OnlyTheFailedJoin(up, up.at, false)); // the step's end has no path and the move has no later point: dropped
+    CHECK(!OnlyTheFailedJoin(up, up.at, true) && !OnlyTheFailedJoin(up, up.at + 1, false)); // a later point, or another join: kept
+    up.onStep = false;
+    CHECK(!OnlyTheFailedJoin(up, up.at, false));
 
     Stats s;
     Result r;
@@ -149,7 +161,7 @@ int main()
     r.joinY = 959.7f;
     r.joinZ = 96.6f;
     Count(s, r);
-    CHECK(Detail(r) == "no path to a far join, join -8513 960 97, straight 131 yd, along the route 4232 yd, nearest point 0.6 yd, dropped");
+    CHECK(Detail(r) == "no path to a far join, join -8513 960 97, straight 131 yd, along the route 4232 yd, the point it is at 0.6 yd, dropped");
     r.kept = true;
     Count(s, r);
     CHECK(Detail(r).find(", kept") != std::string::npos);

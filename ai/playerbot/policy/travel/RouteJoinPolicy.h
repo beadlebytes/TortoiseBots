@@ -6,7 +6,8 @@
 // no path to it, and the whole route was thrown away and planned again: on the stairs of the Stormwind cathedral the route
 // passes 130 yd off outside, 4,200 yd later, and bots ran up and down for minutes (2027-01-01).
 // 1 = the route is then taken up where the bot is on it: within 5 yd of a point or of a step between two, go on; else it needs
-// a path to the nearest point, or to the next one when the bot is past that; else it is dropped. 0 = as before. The cases are
+// a path to the nearest point, or to the next one when the bot is past that; else it is dropped. Also dropped when the move
+// would have nothing but the join point that has no path (OnlyTheFailedJoin). 0 = as before. The cases are
 // counted at both.
 // The setting and the counters are atomics, the places sit behind a lock taken only by a bad join. Tested in
 // tools/test_route_join.cpp.
@@ -85,7 +86,7 @@ namespace RouteJoin
 
     // usable(i): on the bot's map and walked to; there is at least one. distSq(i): the bot to the point.
     // project(i): where the bot is on the step from i to i + 1, 0 to 1 on it. offStepSq(i, t): the bot to that place of the step.
-    // 1. The last point within closeSq. 2. Else the step the bot is on, of those that pass within closeSq: the closest, or the last
+    // 1. The last point within closeSq. 2. Else the step the bot is on, of those that pass within closeSq (less kAheadYd): the closest, or the last
     // that is less than kSameStepYd farther off (out and back on one road). The bot's own place and one just ahead on
     // the step go in front then (AheadOnStep): the move picks its start again, from all points, and could leave out the step's end.
     // 3. Else the nearest point, of two as near the later one, or the one behind it when the bot is past it: a bot sent back to a
@@ -98,6 +99,7 @@ namespace RouteJoin
         bool any = false, isClose = false, wasUsable = false;
         float bestSq = 0.0f, lastSq = 0.0f, stepYd = 0.0f;
         std::size_t step = 0, stepHeld = 0;
+        float const stepSq = closeSq - kAheadYd * kAheadYd; // the point ahead lies within closeSq too, or the next move may go back to it
         for (std::size_t i = 0; i < count; ++i)
         {
             bool const isUsable = usable(i);
@@ -114,8 +116,8 @@ namespace RouteJoin
             if (isUsable && wasUsable && !isClose)
             {
                 float const t = project(i - 1);
-                float const offSq = t > 0.0f && t < 1.0f ? offStepSq(i - 1, t) : closeSq;
-                if (offSq < closeSq && (!up.onStep || std::sqrt(offSq) < stepYd + kSameStepYd))
+                float const offSq = t > 0.0f && t < 1.0f ? offStepSq(i - 1, t) : stepSq;
+                if (offSq < stepSq && (!up.onStep || std::sqrt(offSq) < stepYd + kSameStepYd))
                 {
                     stepYd = up.onStep ? std::min(stepYd, std::sqrt(offSq)) : std::sqrt(offSq);
                     step = i;
@@ -137,6 +139,13 @@ namespace RouteJoin
         if (t > 0.0f && t < 1.0f)
             up.at = up.held + 1;
         return up;
+    }
+
+    // The join point without a path is the end of the bot's own step, and the move would end there too (the route does, or a long
+    // step follows): the same search would fail again, and the bot go straight to it. Such a route is dropped as at 0.
+    inline bool OnlyTheFailedJoin(TakeUp const& up, std::size_t joinAt, bool moveGoesOn)
+    {
+        return up.onStep && up.at == joinAt && !moveGoesOn;
     }
 
     // The place on a step where the route goes on: kAheadYd ahead of t, 0 to 1. 1 = its end is nearer than that.
@@ -256,7 +265,7 @@ namespace RouteJoin
     inline std::string Detail(Result const& r)
     {
         char text[224];
-        std::snprintf(text, sizeof(text), "%s, join %.0f %.0f %.0f, straight %.0f yd, along the route %.0f yd, nearest point %.1f yd, %s",
+        std::snprintf(text, sizeof(text), "%s, join %.0f %.0f %.0f, straight %.0f yd, along the route %.0f yd, the point it is at %.1f yd, %s",
             BadName(r.bad), r.joinX, r.joinY, r.joinZ, r.straightYd, r.alongYd, r.nearestYd, r.kept ? "kept" : "dropped");
         return text;
     }

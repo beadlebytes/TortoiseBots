@@ -34,11 +34,13 @@ class RouteJoinTest(unittest.TestCase):
 
     def test_the_route_is_taken_up_where_the_bot_is(self):
         keep = CUT[CUT.index("bool const mayKeep"):]
+        self.assertIn("sqDistance(fullPath[up.at].point) <= GapCut::kLongStepSq;", CUT)  # the step ClipPath ends a move at
         self.assertIn("float const closeYd = sPlayerbotAIConfig.tooCloseDistance;", CUT)
-        self.assertIn("mayKeep = up.beside || (badJoin.bad == RouteJoin::kFar && up.at != joinAt);", keep)  # the same search is not made twice
+        self.assertIn("mayKeep = up.beside ? !RouteJoin::OnlyTheFailedJoin(up, joinAt, goesOn) : badJoin.bad == RouteJoin::kFar && up.at != joinAt;", keep)  # the same search is not made twice
         self.assertIn("if (up.beside || upPos.isPathTo(toPath, 3.0f, 5.0f))", keep)
         self.assertLess(keep.index("toPath.push_back(startPos);"), keep.index("else if (!up.beside)"))  # on a step: the bot's own place in front
         self.assertIn("RouteJoin::AheadOnStep(startPos.projectOnSegment(from.point, upPos), stepYd)", keep)
+        self.assertIn("isRoad(from) && isRoad(fullPath[up.at])", keep)  # the step that leaves a road is not walked as stored
         rest = [keep.index(t) for t in ("newPath.assign(fullPath.begin() + up.at, fullPath.end());", "fullPath.clear();", "addPath(toPath);", "addPoint(*ahead);", "addPath(newPath);")]
         self.assertEqual(rest, sorted(rest))
 

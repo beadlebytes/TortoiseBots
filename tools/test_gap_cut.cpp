@@ -40,7 +40,7 @@ int main()
     auto const dist = [](P a, P b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); };
     auto const start = [&](std::size_t nearest, float minLegYd)
     {
-        return StartAt(route.begin() + nearest, route.end(), minLegYd, [&](P p) { return p.x != closed; }, [&](P p) { return dist(p, bot); }, dist,
+        return StartAt(route.begin(), route.begin() + nearest, route.end(), minLegYd, [&](P p) { return p.x != closed; }, [&](P p) { return dist(p, bot); }, dist,
             [&](P a, P b) { float const l = dist(a, b); return l == 0.0f ? 0.0f : ((bot.x - a.x) * (b.x - a.x) + (bot.y - a.y) * (b.y - a.y)) / (l * l); }) - route.begin();
     };
     CHECK(start(1, 0.0f) == 1); // at 0 the nearest point, as before
@@ -71,19 +71,38 @@ int main()
     route = { { 20, 20 }, { 20, 0 }, { 21, 0 }, { 61, 40 } };
     bot = { 20, 9 };
     CHECK(start(1, 3.0f) == 1); // 9 yd before a sharp bend with two points: the long step behind it is not the bot's yet
+    // Still before a bend: the long step behind it comes back beside the bot.
+    route = { { 0, 0 }, { 9, 0 }, { 9, 4 }, { -30, 4 } };
+    bot = { 1, 0 };
+    CHECK(start(0, 20.0f) == 0);
+    route = { { -40, 0 }, { 0, 0 }, { 1.5f, 2.5f }, { -30, 2.5f } };
+    bot = { -4, 0 };
+    CHECK(start(1, 3.0f) == 1 && start(1, 20.0f) == 1);
+    route = { { 0, 0 }, { 0, 2.9f }, { 15, 2.9f } };
+    bot = { 0.5f, -1 };
+    CHECK(start(0, 3.0f) == 0);
+    route = { { 0, 0 }, { 2, 0 }, { 2.5f, 0.5f }, { -15, 0.5f } };
+    bot = { 0, 0 };
+    CHECK(start(0, 20.0f) == 0);
+    route = { { 0, 0 }, { 1, 0 }, { 7, 0 }, { -28, 20 } }; // a route kept on a step: the bot, a point ahead, the step's end
+    CHECK(start(0, 20.0f) == 0);
+    route = { { -40, 0 }, { 0, 0 }, { 0.1f, 0 }, { -40, 0 } }; // out and back on one line: on, not back to the turn
+    bot = { -15, 0 };
+    CHECK(start(1, 3.0f) == 2);
 
     Stats s;
-    CHECK(TakeLine(s, 300, 0.0f) == "moves at a long step of their route (300 s, GapCutMinLegYd 0.0): cut 0, of them under 3 yd long 0, gone over 0");
+    CHECK(TakeLine(s, 300, 0.0f) == "moves at a long step of their route (300 s, GapCutMinLegYd 0.0): cut 0, of them under 3 yd long 0, gone over 0, begun at the step 0");
     Count(s, 0.8f, false);
     Count(s, 40.0f, false);
     Count(s, 3.0f, false);
     Count(s, 0.8f, true);
     Count(s, 12.0f, true);
-    CHECK(TakeLine(s, 301, 3.0f) == "moves at a long step of their route (301 s, GapCutMinLegYd 3.0): cut 3, of them under 3 yd long 1, gone over 2");
-    CHECK(TakeLine(s, 300, 3.0f) == "moves at a long step of their route (300 s, GapCutMinLegYd 3.0): cut 0, of them under 3 yd long 0, gone over 0");
+    ++s.begun;
+    CHECK(TakeLine(s, 301, 3.0f) == "moves at a long step of their route (301 s, GapCutMinLegYd 3.0): cut 3, of them under 3 yd long 1, gone over 2, begun at the step 1");
+    CHECK(TakeLine(s, 300, 3.0f) == "moves at a long step of their route (300 s, GapCutMinLegYd 3.0): cut 0, of them under 3 yd long 0, gone over 0, begun at the step 0");
     // The longest line fits.
-    s.cut = s.cutShort = s.over = 4294967295u;
-    CHECK(TakeLine(s, 4294967295u, kMaxYd).find("gone over 4294967295") != std::string::npos);
+    s.cut = s.cutShort = s.over = s.begun = 4294967295u;
+    CHECK(TakeLine(s, 4294967295u, kMaxYd).find("begun at the step 4294967295") != std::string::npos);
 
     std::cout << "test_gap_cut: " << (s_failed ? "FAILED" : std::to_string(s_checks) + " checks passed") << "\n";
     return s_failed ? 1 : 0;

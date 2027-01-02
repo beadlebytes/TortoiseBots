@@ -1514,7 +1514,9 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
                 badJoin.alongYd += fullPath[i].point.distance(fullPath[i + 1].point);
 
         // up.at == joinAt: the search to that very point has just failed. On its route the bot needs none.
-        bool const mayKeep = up.beside || (badJoin.bad == RouteJoin::kFar && up.at != joinAt);
+        bool const goesOn = up.at + 1 < fullPath.size() && fullPath[up.at + 1].isWalkable() && fullPath[up.at + 1].point.GetMapId() == startPos.GetMapId()
+            && fullPath[up.at + 1].point.sqDistance(fullPath[up.at].point) <= GapCut::kLongStepSq; // else ClipPath ends the move at up.at
+        bool const mayKeep = up.beside ? !RouteJoin::OnlyTheFailedJoin(up, joinAt, goesOn) : badJoin.bad == RouteJoin::kFar && up.at != joinAt;
         if (mayKeep && RouteJoin::On().load(std::memory_order_relaxed))
         {
             WorldPosition const upPos = fullPath[up.at].point;
@@ -1534,7 +1536,8 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
                     place.setX(place.getX() + (upPos.getX() - place.getX()) * t);
                     place.setY(place.getY() + (upPos.getY() - place.getY()) * t);
                     place.setZ(place.getZ() + (upPos.getZ() - place.getZ()) * t);
-                    bool const road = from.type == PathNodeType::NODE_PATH && from.entry == kKeptPointEntry; // walked as stored
+                    auto const isRoad = [](PathNodePoint const& p) { return p.type == PathNodeType::NODE_PATH && p.entry == kKeptPointEntry; };
+                    bool const road = isRoad(from) && isRoad(fullPath[up.at]); // walked as stored; not the step that leaves the road
                     ahead = PathNodePoint{ place, PathNodeType::NODE_PATH, road ? kKeptPointEntry : 0u };
                 }
             }
@@ -1657,11 +1660,16 @@ std::vector<PathNodePoint>::iterator TravelPath::getNextPoint(WorldPosition star
         return startP;
 
     if (gapCutRule && !onTransport) // GapCutPolicy.h: before the long step the bot is on, not at a point just before that
-        startP = GapCut::StartAt(startP, fullPath.end(), GapCut::MinLegYd().load(std::memory_order_relaxed),
+    {
+        auto const nearestP = startP;
+        startP = GapCut::StartAt(fullPath.begin(), nearestP, fullPath.end(), GapCut::MinLegYd().load(std::memory_order_relaxed),
             [&](PathNodePoint const& p) { return p.point.GetMapId() == startPos.GetMapId() && p.IsWalkable(); },
             [&](PathNodePoint const& p) { return p.point.distance(startPos); },
             [](PathNodePoint const& a, PathNodePoint const& b) { return a.point.distance(b.point); },
             [&](PathNodePoint const& a, PathNodePoint const& b) { return startPos.projectOnSegment(a.point, b.point); });
+        if (startP != nearestP)
+            GapCut::Counters().begun.fetch_add(1, std::memory_order_relaxed);
+    }
 
     float moveDist = startP->point.distance(startPos);
 
