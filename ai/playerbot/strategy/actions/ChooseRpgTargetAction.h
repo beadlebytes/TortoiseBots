@@ -8,6 +8,8 @@
 
 namespace ai
 {
+    int RpgRelevanceCacheMode(); // AiPlayerbot.RpgRelevanceCache, read once
+
     class RpgSubAction;
 
     class ChooseRpgTargetAction : public Action {

@@ -10,6 +10,10 @@ namespace ai
 	public:
         NewPlayerNearbyValue(PlayerbotAI* ai) : CalculatedValue<ObjectGuid>(ai, "new player nearby") {}
         virtual ObjectGuid Calculate() override;
+
+    private:
+        // The first real player of "nearest friendly players" that the bot has not seen yet.
+        ObjectGuid FirstUnseen();
     };
 
     class AlreadySeenPlayersValue : public ManualSetValue<std::set<ObjectGuid>& >

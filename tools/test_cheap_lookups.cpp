@@ -295,12 +295,12 @@ static void TestLine()
     SkipPlayers() = 1;
     CHECK(TakeLine() == "BOTPERF cheapLookups: skipPlayers=1 craftChecks=2 craftYes=1 friendlyChecks=1 friendlyYes=1"
         " rpgTargetsChecks=0 rpgTargetsYes=0 entryZero=3 playersLetIn=40 listsForOther=0 listsForService=2 listsForVendor=0 listsForChoice=1"
-        " listsForUseful=0 listsServiceAlone=1");
+        " listsForUseful=0 listsServiceAlone=1 greetAsked=0 greetNear=0 greetFound=0 greetMissed=0");
 
     SkipPlayers() = 0;
     CHECK(TakeLine() == "BOTPERF cheapLookups: skipPlayers=0 craftChecks=0 craftYes=0 friendlyChecks=0 friendlyYes=0"
         " rpgTargetsChecks=0 rpgTargetsYes=0 entryZero=0 playersLetIn=0 listsForOther=0 listsForService=0 listsForVendor=0 listsForChoice=0"
-        " listsForUseful=0 listsServiceAlone=0");
+        " listsForUseful=0 listsServiceAlone=0 greetAsked=0 greetNear=0 greetFound=0 greetMissed=0");
 }
 
 int main()

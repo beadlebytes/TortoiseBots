@@ -74,6 +74,10 @@ namespace ai::cheaplookups
         std::atomic<uint64_t> entryZero{0};    // "possible rpg targets" searches with a travel target of entry 0
         std::atomic<uint64_t> playersLetIn{0}; // players accepted because their entry (0) matched that
         std::atomic<uint64_t> listsMade[size_t(ListAsker::Count)]{}; // "possible rpg targets" lists, by who had it made
+        std::atomic<uint64_t> greetAsked{0};  // "new player nearby" asked with RpgRelevanceCache on
+        std::atomic<uint64_t> greetNear{0};   // a real player was near, so the list was read
+        std::atomic<uint64_t> greetFound{0};  // somebody to greet was found
+        std::atomic<uint64_t> greetMissed{0}; // RpgRelevanceCache 2: nobody near, but the list had somebody
         std::atomic<uint64_t> serviceAlone{0}; // made for the service questions and read by nobody else until gone
     };
 
@@ -308,6 +312,10 @@ namespace ai::cheaplookups
         for (size_t i = 0; i < size_t(ListAsker::Count); ++i)
             line += std::string(" listsFor") + askers[i] + "=" + std::to_string(take(s.listsMade[i]));
         line += " listsServiceAlone=" + std::to_string(take(s.serviceAlone));
+        line += " greetAsked=" + std::to_string(take(s.greetAsked));
+        line += " greetNear=" + std::to_string(take(s.greetNear));
+        line += " greetFound=" + std::to_string(take(s.greetFound));
+        line += " greetMissed=" + std::to_string(take(s.greetMissed));
         return line;
     }
 }

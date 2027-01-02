@@ -84,7 +84,7 @@ std::unordered_map<uint64_t, uint32_t> ChooseRpgTargetAction::CountBotsByTarget(
 // bots that go for it (old), 1 = these are worked out once per GetTargets call (TargetPick), and the triggers are asked
 // from the best score down, until one fires, 2 = as 1, and one target in 20 also runs the old path and logs RPGCACHE
 // lines when the score differs. Read here, not in PlayerbotAIConfig.
-static int RpgRelevanceCacheMode()
+int ai::RpgRelevanceCacheMode()
 {
     static int const mode = []()
     {

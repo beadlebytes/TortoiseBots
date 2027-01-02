@@ -187,7 +187,7 @@ class SwitchTest(unittest.TestCase):
         self.assertLess(stop, TARGETS.index("GuidPosition guidP(guid, bot->GetMapId(), bot->GetInstanceId());"))
 
     def test_read_at_use_site_default_off(self):
-        reader = body(SRC, "static int RpgRelevanceCacheMode()")
+        reader = body(SRC, "int ai::RpgRelevanceCacheMode()")
         self.assertIn('FindConfigEntries("RpgRelevanceCache")', reader)
         self.assertIn('sConfig.GetStringDefault("AiPlayerbot.RpgRelevanceCache", "0")', reader)
         self.assertIn("read > 2 ? 2 : read", reader)
