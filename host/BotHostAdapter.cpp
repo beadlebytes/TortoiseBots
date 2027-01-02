@@ -45,6 +45,7 @@
 #include "../runtime/policy/movement/MoveFreezePolicy.h"
 #include "../runtime/CasterMoveStuckLog.h"
 #include "../ai/playerbot/policy/combat/CasterMoveStuckPolicy.h"
+#include "../ai/playerbot/policy/combat/CasterStopPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
@@ -382,6 +383,10 @@ static void ReloadTurnCapKeys()
             TB_LOG_BASIC("TortoiseBots: log casters that keep moving with the target in range (AiPlayerbot.CasterMoveStuckLog): %u%s, "
                 "from %u s, a line a bot every %u s at most", on, on ? "" : " (off)", sec, every);
     }
+    uint32 const casterStop = ai::CasterStop::ClampMode(ReadLiveConfUint("CasterStopsInRange", "AiPlayerbot.CasterStopsInRange"));
+    if (casterStop != ai::CasterStop::Mode().exchange(casterStop))
+        TB_LOG_BASIC("TortoiseBots: casters stop running once their target is in range and in sight (AiPlayerbot.CasterStopsInRange): %u%s",
+            casterStop, casterStop == 2 ? " (even ids)" : "");
     uint32 const holdSec = ai::HoldObject::ClampSec(ReadLiveConfUint("RpgSkipHoldSec", "AiPlayerbot.RpgSkipHoldSec"));
     if (holdSec != ai::HoldObject::LimitSec().exchange(holdSec))
         TB_LOG_BASIC("TortoiseBots: bots leave an object alone whose spell holds the user this long (AiPlayerbot.RpgSkipHoldSec): %u s%s",
@@ -852,9 +857,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace MF = ai::MoveFreeze;
                 std::string const frozenLine = MF::TakeLine(MF::Counters(), sinceMs / 1000, MF::LimitSec().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", frozenLine.c_str());
-                for (bool const odd : {false, true})
+                for (uint32 group = 0; group < ai::CasterMoveStuck::kGroups; ++group)
                 {
-                    std::string const casterLine = CasterMoveStuckLog::TakeLine(sinceMs / 1000, odd); // empty with the setting 0
+                    std::string const casterLine = CasterMoveStuckLog::TakeLine(sinceMs / 1000, group); // empty with the setting 0
                     if (!casterLine.empty())
                         TB_LOG_BASIC("TortoiseBots: %s", casterLine.c_str());
                 }

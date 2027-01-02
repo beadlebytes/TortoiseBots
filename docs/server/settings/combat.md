@@ -35,6 +35,7 @@ These settings configure health and mana trigger percentages, engagement ranges,
 | [`AiPlayerbot.InterruptIgnoresThreat`](#aiplayerbotinterruptignoresthreat) | `0` | Pure interrupts (Kick, Pummel, Counterspell...) skip the threat back-off like heals. Recommended on. |
 | [`AiPlayerbot.InterruptAllowStun`](#aiplayerbotinterruptallowstun) | `0` | A stun (Bash, Hammer of Justice, War Stomp, Repentance, Intercept) counts as an interrupt. Recommended on. |
 | [`AiPlayerbot.SpellFacingPrecheck`](#aiplayerbotspellfacingprecheck) | `0` | Bots skip casts the target's facing makes impossible (Gouge from behind, Backstab from the front) without probing them. Recommended on. |
+| [`AiPlayerbot.CasterStopsInRange`](#aiplayerbotcasterstopsinrange) | `0` | Casters, healers and hunters stop running as soon as their target is in casting range and in sight. |
 | [`AiPlayerbot.RangedPull`](#aiplayerbotrangedpull) | `1` | Enables automatic ranged openings for commanded tank pulls. |
 | [`AiPlayerbot.RangedPullMeleeApproach`](#aiplayerbotrangedpullmeleeapproach) | `20` | Walk-in approach threshold in yards before tank pulls open from range. |
 | [`AiPlayerbot.PullDpsJoinDelay`](#aiplayerbotpulldpsjoindelay) | `10` | Seconds party DPS wait after a tank pull before joining combat. |
@@ -283,6 +284,21 @@ Whether bots refuse a cast the target's facing makes impossible before they ask 
 <summary>How it works in detail</summary>
 
 The core refuses two casts because of where the target faces: a from-behind-only spell while the target has the caster in its front arc (`SPELL_FAILED_NOT_BEHIND`), and Gouge (spell attributes exactly `0x150010`) while it does not (`SPELL_FAILED_NOT_INFRONT`). No turn of the caster fixes either. The bot's cast check (`PlayerbotAI::CanCastSpell`) used to find out by probing the core's cast check, which sends a spell failure to every client nearby on each probe, and it read the Gouge answer as castable, so a rogue on the `behind` strategy tried Gouge about 20 times a second and none landed (Tortoise Trials Kick test: 0 Gouges in 4 reps, 338 failures in one). With the key on the bot runs the same two tests itself first (`TargetFacingRefuses`) and refuses the cast without the probe, so the engine moves on to its next action in the same tick. The precheck runs before the core's other cast checks (cooldown, range, power and so on), so the answer for such a cast becomes `NOT_INFRONT` or `NOT_BEHIND` where the core would sometimes have named another reason first. It can only refuse a cast that the core always refuses on facing; every other cast goes to the core's check as before.
+
+</details>
+
+### `AiPlayerbot.CasterStopsInRange`
+Whether a caster, healer or hunter stops running as soon as its target is in casting range and in sight.
+**Default:** `0` · **Values:** `0` off (as before), `1` on, `2` on for bots with an even id, to compare both halves in the same hour · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+A bot out of range runs to its target with the action `reach spell`. In the open that is a chase of the core: it follows the target until the bot is told otherwise. `reach spell` has a rule that stops it at the right distance, but that rule is only asked while the target is out of range. When the target itself comes closer, nothing asks it any more, the chase runs on, and a moving bot may not start a spell with a cast time.
+
+With the setting on, the same rule is asked at the start of each of the bot's turns in a fight, for the chase that `reach spell` began and as long as its target is still the bot's target. The stop distance is the same: 3 yards inside the range. Nothing else is stopped: fleeing, spreading out, jumps, knockbacks, walks to a point (also most walks into range inside dungeons), melee and walks to a friend to heal.
+
+The line `caster stuck totals` counts the stops (`stops=`) while [`AiPlayerbot.CasterMoveStuckLog`](logging.md#aiplayerbotcastermovestucklog) is on.
 
 </details>
 

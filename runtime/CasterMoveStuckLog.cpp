@@ -33,8 +33,8 @@ struct Shard
     std::unordered_map<std::uint32_t, CS::Bot> bots;
     CS::Totals totals;
 };
-constexpr std::size_t kShards = 32; // even: a shard holds only even or only odd ids, see TakeLine
-static_assert(kShards % 2 == 0, "the totals are split by even and odd ids");
+constexpr std::size_t kShards = 32; // a shard holds ids of one group only, see TakeLine
+static_assert(kShards % CS::kGroups == 0, "the totals are split by id % kGroups");
 
 std::array<Shard, kShards>& Shards()
 {
@@ -226,6 +226,15 @@ void NoteFlee(Player* bot)
     shard.bots[guid].NoteFlee(WorldTimer::getMSTime());
 }
 
+void NoteStop(Player* bot)
+{
+    if (!On() || !bot)
+        return;
+    Shard& shard = ShardOf(bot->GetGUIDLow());
+    std::lock_guard<std::mutex> const guard(shard.lock);
+    ++shard.totals.stops;
+}
+
 void NoteRefused(Player* bot)
 {
     if (!On() || !bot)
@@ -361,17 +370,17 @@ void NoteCastResult(Player* bot, WorldPacket const& packet, std::uint32_t waitMs
     NoteCut(bot, spellId);
 }
 
-std::string TakeLine(std::uint32_t sec, bool odd)
+std::string TakeLine(std::uint32_t sec, std::uint32_t group)
 {
     CS::Totals sum;
-    for (std::size_t i = odd ? 1 : 0; i < kShards; i += 2)
+    for (std::size_t i = group; i < kShards; i += CS::kGroups)
     {
         Shard& shard = Shards()[i];
         std::lock_guard<std::mutex> const guard(shard.lock);
         sum.Add(shard.totals);
         shard.totals = CS::Totals();
     }
-    return On() ? CS::TotalsLine(sum, sec, odd) : std::string();
+    return On() ? CS::TotalsLine(sum, sec, group) : std::string();
 }
 
 } // namespace CasterMoveStuckLog

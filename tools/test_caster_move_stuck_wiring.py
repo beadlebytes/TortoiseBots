@@ -24,7 +24,7 @@ HOST = read("host/BotHostAdapter.cpp")
 class CasterMoveStuckWiringTest(unittest.TestCase):
     def test_every_call_leaves_at_once_when_off(self):
         calls = re.findall(r"^void (\w+)\(", HEADER, re.M)
-        self.assertEqual(len(calls), 10)
+        self.assertEqual(len(calls), 11)
         for name in calls:
             self.assertRegex(GLUE, r"\nvoid %s\([^)]*\)\n\{\n    if \(!On\(\)" % name)
 
@@ -83,7 +83,7 @@ class CasterMoveStuckWiringTest(unittest.TestCase):
             self.assertIn("`AiPlayerbot.%s`" % key, read("docs/server/settings/logging.md"))
             self.assertIn("`AiPlayerbot.%s`" % key, read("CHANGELOG.md"))
         self.assertNotIn("casterMoveStuck", read("ai/playerbot/PlayerbotAIConfig.h"))
-        self.assertIn("CasterMoveStuckLog::TakeLine(sinceMs / 1000, odd)", HOST)
+        self.assertIn("CasterMoveStuckLog::TakeLine(sinceMs / 1000, group)", HOST)
         self.assertIn("/runtime/CasterMoveStuckLog.cpp", read("TortoiseBots.cmake"))
 
 

@@ -137,13 +137,8 @@ namespace ai
                 // re-book it while the cast is already possible.
                 if (range > ATTACK_DISTANCE && !RequiresAttackableTarget())
                 {
-                    float const stopDist = bot->GetDistance(target);
-                    if (RangedApproachInPosition(stopDist, range, bot->IsWithinLOSInMap(target, true)))
-                    {
-                        if (!bot->IsStopped())
-                            ai->StopMoving();
+                    if (StopReachInRange(ai, target, range, !bot->IsStopped()))
                         return true;
-                    }
                 }
 
                 // Ignore movement if too far
@@ -975,6 +970,8 @@ namespace ai
                 return false;
             return ReachTargetAction::MoveIntoRange(target, distance);
         }
+
+        float ChaseCastRange() const override { return range; }
     };
 
     // Reach for a crowd-control cast: the spell's range minus

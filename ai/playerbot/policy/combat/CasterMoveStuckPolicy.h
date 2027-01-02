@@ -5,8 +5,7 @@
 //
 // A stuck stretch: a ranged bot in combat, a living hostile target in spell range and in sight, "moving" (by the test
 // that refuses the cast) in every turn, no cast started, not fleeing, not held by a spell. It counts from
-// CasterMoveStuckSeconds on. One line when it ends, two lines of totals (even and odd bot ids)
-// every five minutes.
+// CasterMoveStuckSeconds on. One line when it ends, kGroups lines of totals (by the bot's id) every five minutes.
 //
 // Plain C++ (tools/test_caster_move_stuck.cpp). The caller locks (runtime/CasterMoveStuckLog.cpp).
 #include <atomic>
@@ -20,6 +19,9 @@ namespace CasterMoveStuck {
 
 constexpr std::uint32_t kDefaultSec = 5;
 constexpr std::uint32_t kDefaultLogEverySec = 10;
+// The totals by id % 4, so one hour can compare two settings at once: CasterStopsInRange 2 = groups 0 and 2,
+// CutCastEndsWait 2 = groups 0 and 1.
+constexpr std::uint32_t kGroups = 4;
 constexpr std::uint32_t kLongMs = 10000;   // the pass test's "a player notices these"
 constexpr std::uint32_t kTurnGapMs = 7000; // no turn for longer, a cast's time added: what lay between is not known, both end
 constexpr std::uint32_t kFleeMs = 8000;    // a flee or spread step counts as running at most this long
@@ -122,6 +124,7 @@ struct Totals
     std::uint64_t walkRestMs = 0;
     std::uint64_t heldCut = 0;
     std::uint64_t heldRestMs = 0;
+    std::uint64_t stops = 0; // AiPlayerbot.CasterStopsInRange stopped the bot
 
     void Add(Totals const& o)
     {
@@ -146,6 +149,7 @@ struct Totals
         walkRestMs += o.walkRestMs;
         heldCut += o.heldCut;
         heldRestMs += o.heldRestMs;
+        stops += o.stops;
     }
 };
 
@@ -488,13 +492,13 @@ inline std::string StretchLine(Stretch const& s, std::string const& bot, std::ui
     return "caster stuck moving: bot=" + bot + buf;
 }
 
-inline std::string TotalsLine(Totals const& t, std::uint32_t sec, bool odd)
+inline std::string TotalsLine(Totals const& t, std::uint32_t sec, std::uint32_t group)
 {
-    char buf[768];
-    std::snprintf(buf, sizeof(buf), "caster stuck totals %s ids: last %u s fights=%llu fightsec=%llu targetsec=%llu fleesec=%llu "
+    char buf[1024];
+    std::snprintf(buf, sizeof(buf), "caster stuck totals id%%%u=%u: last %u s fights=%llu fightsec=%llu targetsec=%llu fleesec=%llu "
         "stucksec=%llu stretches=%llu over10s=%llu casts=%llu instants=%llu cut=%llu deaths=%llu refused=%llu noturn=%llu "
         "linesheldback=%llu servercut=%llu restms=%llu restmaxms=%llu walkcut=%llu walkrestms=%llu "
-        "heldcut=%llu heldrestms=%llu", odd ? "odd" : "even", sec,
+        "heldcut=%llu heldrestms=%llu stops=%llu", kGroups, group, sec,
         static_cast<unsigned long long>(t.fights), static_cast<unsigned long long>(t.fightMs / 1000),
         static_cast<unsigned long long>(t.targetMs / 1000), static_cast<unsigned long long>(t.fleeMs / 1000),
         static_cast<unsigned long long>(t.stuckMs / 1000), static_cast<unsigned long long>(t.stretches),
@@ -505,7 +509,7 @@ inline std::string TotalsLine(Totals const& t, std::uint32_t sec, bool odd)
         static_cast<unsigned long long>(t.serverCut), static_cast<unsigned long long>(t.restMs),
         static_cast<unsigned long long>(t.restMaxMs), static_cast<unsigned long long>(t.walkCut),
         static_cast<unsigned long long>(t.walkRestMs), static_cast<unsigned long long>(t.heldCut),
-        static_cast<unsigned long long>(t.heldRestMs));
+        static_cast<unsigned long long>(t.heldRestMs), static_cast<unsigned long long>(t.stops));
     return buf;
 }
 

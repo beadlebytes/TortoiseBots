@@ -46,6 +46,11 @@ namespace ai
         // reads and resets both when it writes the BOTPERF line.
         static bool LaunchLandWalk(Player* bot, const WorldPosition& endPos, bool walk = false, uint32* pathTypeOut = nullptr);
         static void NoteFloorAtRest(Player* bot, LastMovement& lastMove); // counts a stop once (LandWalkFloorPolicy.h)
+        // One place decides that a ranged reach has arrived: the target within `range` less the stop band, and in sight.
+        // Then it stops the bot if it is `moving`, and says true.
+        static bool StopReachInRange(PlayerbotAI* ai, Unit* target, float range, bool moving);
+        // AiPlayerbot.CasterStopsInRange: the same for the chase "reach spell" began, before the bot's turn.
+        static void StopCasterInRange(PlayerbotAI* ai, LastMovement const& lastMove);
         static std::atomic<uint32_t> routeReuseCount;
         static std::atomic<uint32_t> routeRebuildCount;
     protected:
@@ -56,6 +61,8 @@ namespace ai
         static bool MoveOffTransport(PlayerbotAI* ai, WorldPosition exitPos, bool doTeleport);
 
         bool ChaseTo(WorldObject *obj, float distance = 0.0f, float angle = 0.0f);
+        // The casting range for which a chase of this action may be stopped early; 0 = never (CasterStopPolicy.h).
+        virtual float ChaseCastRange() const { return 0.0f; }
         bool MoveNear(uint32 mapId, float x, float y, float z, float distance = sPlayerbotAIConfig.contactDistance);
         bool FlyDirect(const WorldPosition &startPosition,  const WorldPosition &endPosition , WorldPosition& movePosition, TravelPath movePath);
 
