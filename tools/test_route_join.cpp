@@ -86,24 +86,54 @@ int main()
 
     // From the join to the start of the move: a later stretch passes near the bot, behind a wall or a floor higher.
     struct P { float x, y; };
-    std::vector<P> way{ { -40, 0 }, { -30, 0 }, { 30, 0 }, { 40, 0 }, { 40, 60 }, { 0, 60 }, { 0, 12 }, { 0, 70 } };
-    P const bot{ 1, 0 };
+    std::vector<P> way;
+    P bot{ 1, 0 };
     auto const sq = [&](P a) { return (a.x - bot.x) * (a.x - bot.x) + (a.y - bot.y) * (a.y - bot.y); };
     auto const along = [&](std::size_t i)
     {
         P const a = way[i], d{ way[i + 1].x - a.x, way[i + 1].y - a.y };
         return ((bot.x - a.x) * d.x + (bot.y - a.y) * d.y) / (d.x * d.x + d.y * d.y);
     };
-    TakeUp const up = FindTakeUp(way.size(), 25.0f, [](std::size_t) { return true; }, [&](std::size_t i) { return sq(way[i]); }, along,
-        [&](std::size_t i, float t) { return sq({ way[i].x + (way[i + 1].x - way[i].x) * t, way[i].y + (way[i + 1].y - way[i].y) * t }); });
-    CHECK(up.onStep && up.held == 2 && up.at == 2 && up.nearestSq < 146.0f && up.nearestSq > 144.0f);
-    std::vector<P> kept{ bot }; // as makeShortCut builds it
-    kept.insert(kept.end(), way.begin() + up.at, way.end());
-    std::size_t first = 0; // as getNextPoint starts: the nearest of all, the later of two as near
-    for (std::size_t i = 1; i < kept.size(); ++i)
-        if (sq(kept[i]) <= sq(kept[first]))
-            first = i;
-    CHECK(first == 0 && kept[1].x == 30.0f); // the bot's own place, then the end of its step
+    TakeUp up;
+    auto const onWay = [&](std::size_t i, float t) { return P{ way[i].x + (way[i + 1].x - way[i].x) * t, way[i].y + (way[i + 1].y - way[i].y) * t }; };
+    // Where the move starts on the kept route: makeShortCut, then getNextPoint with maxDist 0.
+    auto const moveStart = [&]
+    {
+        up = FindTakeUp(way.size(), 25.0f, [](std::size_t) { return true; }, [&](std::size_t i) { return sq(way[i]); }, along,
+            [&](std::size_t i, float t) { return sq(onWay(i, t)); });
+        std::size_t const at = up.at;
+        if (up.onStep)
+        {
+            P const a = way[at - 1], b = way[at];
+            float const t = AheadOnStep(along(at - 1), std::sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)));
+            std::vector<P> front{ bot };
+            if (t < 1.0f)
+                front.push_back(onWay(at - 1, t));
+            way.erase(way.begin(), way.begin() + at);
+            way.insert(way.begin(), front.begin(), front.end());
+        }
+        else
+            way.erase(way.begin(), way.begin() + at);
+        std::size_t first = 0; // the nearest of all, the later of two as near
+        for (std::size_t i = 1; i < way.size(); ++i)
+            if (sq(way[i]) <= sq(way[first]))
+                first = i;
+        if (sq(way[first]) == 0.0f) // shouldMoveToNextPoint: on from a point at the bot's own place
+            ++first;
+        float const t = along(first);
+        return way[t > 0.0f && t < 1.0f ? first + 1 : first];
+    };
+    auto const isAt = [](P a, float x, float y) { return std::fabs(a.x - x) < 0.01f && std::fabs(a.y - y) < 0.01f; };
+    way = { { -40, 0 }, { -30, 0 }, { 30, 0 }, { 40, 0 }, { 40, 60 }, { 0, 60 }, { 0, 12 }, { 0, 70 } };
+    CHECK(isAt(moveStart(), 2, 0) && up.onStep && up.held == 2 && up.at == 2 && std::fabs(up.nearestSq - 145.0f) < 0.1f);
+    CHECK(way[2].x == 30.0f); // then the end of its step
+    way = { { 0, 0 }, { 60, 0 }, { 20, 20 }, { 20, 80 } };
+    bot = { 45, 2 };
+    CHECK(isAt(moveStart(), 46, 0) && way[2].x == 60.0f); // a sharp bend behind the step: its end is not left out
+    way = { { 0, 0 }, { 60, 0 }, { 20, 20 }, { 20, 80 } };
+    bot = { 59.5f, -4.99f };
+    CHECK(isAt(moveStart(), 60, 0) && way.size() == 4); // less than a yard to the end: no point ahead
+    CHECK(AheadOnStep(0.5f, 10.0f) > 0.59f && AheadOnStep(0.5f, 10.0f) < 0.61f && AheadOnStep(0.95f, 10.0f) == 1.0f && AheadOnStep(0.0f, 0.0f) == 1.0f);
 
     Stats s;
     Result r;

@@ -16,6 +16,7 @@
 #include "TravelNode.h"
 #include "TravelRoads.h"
 #include "TravelLinkCostPolicy.h"
+#include "playerbot/RouteReplayPolicy.h"
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/policy/travel/BlindWalkPolicy.h"
@@ -1518,8 +1519,25 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
         {
             WorldPosition const upPos = fullPath[up.at].point;
             toPath.clear();
+            std::optional<PathNodePoint> ahead;
             if (up.onStep)
-                toPath.push_back(startPos); // else the move could start at a later point that is nearer, through a wall
+            {
+                // getNextPoint picks its own start. The bot's place in front: no later point is nearer, behind a wall. A point just
+                // ahead on the step: it doesn't look past the step's end, where a sharp bend would make it leave that end out.
+                toPath.push_back(startPos);
+                PathNodePoint const& from = fullPath[up.at - 1];
+                float const stepYd = from.point.distance(upPos);
+                float const t = RouteJoin::AheadOnStep(startPos.projectOnSegment(from.point, upPos), stepYd);
+                if (t < 1.0f)
+                {
+                    WorldPosition place = from.point;
+                    place.setX(place.getX() + (upPos.getX() - place.getX()) * t);
+                    place.setY(place.getY() + (upPos.getY() - place.getY()) * t);
+                    place.setZ(place.getZ() + (upPos.getZ() - place.getZ()) * t);
+                    bool const road = from.type == PathNodeType::NODE_PATH && from.entry == kKeptPointEntry; // walked as stored
+                    ahead = PathNodePoint{ place, PathNodeType::NODE_PATH, road ? kKeptPointEntry : 0u };
+                }
+            }
             else if (!up.beside)
                 toPath = startPos.GetPathTo(upPos, bot);
             if (up.beside || upPos.isPathTo(toPath, 3.0f, 5.0f))
@@ -1528,6 +1546,8 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
                 newPath.assign(fullPath.begin() + up.at, fullPath.end());
                 fullPath.clear();
                 addPath(toPath);
+                if (ahead)
+                    addPoint(*ahead);
                 addPath(newPath);
                 return;
             }

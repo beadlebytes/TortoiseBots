@@ -38,7 +38,8 @@ class RouteJoinTest(unittest.TestCase):
         self.assertIn("mayKeep = up.beside || (badJoin.bad == RouteJoin::kFar && up.at != joinAt);", keep)  # the same search is not made twice
         self.assertIn("if (up.beside || upPos.isPathTo(toPath, 3.0f, 5.0f))", keep)
         self.assertLess(keep.index("toPath.push_back(startPos);"), keep.index("else if (!up.beside)"))  # on a step: the bot's own place in front
-        rest = [keep.index(t) for t in ("newPath.assign(fullPath.begin() + up.at, fullPath.end());", "fullPath.clear();", "addPath(toPath);", "addPath(newPath);")]
+        self.assertIn("RouteJoin::AheadOnStep(startPos.projectOnSegment(from.point, upPos), stepYd)", keep)
+        rest = [keep.index(t) for t in ("newPath.assign(fullPath.begin() + up.at, fullPath.end());", "fullPath.clear();", "addPath(toPath);", "addPoint(*ahead);", "addPath(newPath);")]
         self.assertEqual(rest, sorted(rest))
 
     def test_counted_at_both_settings(self):

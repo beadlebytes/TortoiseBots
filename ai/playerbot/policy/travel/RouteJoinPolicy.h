@@ -31,6 +31,7 @@ namespace RouteJoin
     constexpr float kPlaceYd = 60.0f;            // places are counted in squares of this size
     constexpr std::size_t kMaxPlaces = 2000;     // more squares than this in an hour are only summed up
     constexpr std::size_t kTopPlaces = 5;
+    constexpr float kAheadYd = 1.0f;             // a route kept on a step goes on from a point this far ahead on it
     constexpr float kSameStepYd = 1.0f;          // two steps are as close to a bot when they differ by less
     constexpr std::uint32_t kPlacesMs = 3600000; // one line of places in this time
     constexpr std::uint32_t kBotLineMs = 60000;  // one line per bot in this time for far joins, and one for the rest
@@ -85,8 +86,8 @@ namespace RouteJoin
     // usable(i): on the bot's map and walked to; there is at least one. distSq(i): the bot to the point.
     // project(i): where the bot is on the step from i to i + 1, 0 to 1 on it. offStepSq(i, t): the bot to that place of the step.
     // 1. The last point within closeSq. 2. Else the step the bot is on, of those that pass within closeSq: the closest, or the last
-    // that is less than kSameStepYd farther off (out and back on one road). The bot's own place goes in front then: the move starts at
-    // the nearest point of the whole route, and a later one behind a wall may be nearer than the step's ends.
+    // that is less than kSameStepYd farther off (out and back on one road). The bot's own place and one just ahead on
+    // the step go in front then (AheadOnStep): the move picks its start again, from all points, and could leave out the step's end.
     // 3. Else the nearest point, of two as near the later one, or the one behind it when the bot is past it: a bot sent back to a
     // point it has passed goes to and fro.
     // The step counts, not the step behind the nearest point: of two points on one spot before a long step the first can be nearest.
@@ -136,6 +137,12 @@ namespace RouteJoin
         if (t > 0.0f && t < 1.0f)
             up.at = up.held + 1;
         return up;
+    }
+
+    // The place on a step where the route goes on: kAheadYd ahead of t, 0 to 1. 1 = its end is nearer than that.
+    inline float AheadOnStep(float t, float stepYd)
+    {
+        return stepYd > 0.0f ? std::min(1.0f, t + kAheadYd / stepYd) : 1.0f;
     }
 
     struct Stats
