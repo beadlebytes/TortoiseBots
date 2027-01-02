@@ -57,8 +57,9 @@ class RouteJoinTest(unittest.TestCase):
         self.assertIn("road ? kKeptPointEntry : kLeadPointEntry", CUT)
         send = MOVE[MOVE.index("route replay kept the stored leg"):]
         send = send[:send.index("toPointsArray(path)")]
-        for text in ("!course.mapPoints && !course.shift", "entry == ai::kLeadPointEntry", "path.insert(path.begin(), botPos);", "course.shift = 1;"):
+        for text in ("!course.mapPoints && !course.shift", "entry == ai::kLeadPointEntry ||", "entry == ai::kKeptPointEntry)", "path.insert(path.begin(), botPos);", "course.shift = 1;"):
             self.assertIn(text, send)
+        self.assertNotIn("hazardRewrote", send[send.index("// Walked as stored"):]) # a leg bent round a hazard too
 
     def test_the_distance_limit_is_a_live_setting(self):
         self.assertIn('ReadLiveConfFloat("RouteKeepMaxYd", "AiPlayerbot.RouteKeepMaxYd", ai::RouteJoin::kDefaultMaxYd)', HOST)
