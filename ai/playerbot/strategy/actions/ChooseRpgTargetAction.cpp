@@ -555,7 +555,8 @@ float ChooseRpgTargetAction::getMaxRelevanceCached(GuidPosition guidP, std::vect
     return floor((maxRelevance - 1.0) * 1000.0f);
 }
 
-// Scores the target once the new way and twice the old way, all with the quest item roll won, so luck makes no difference.
+// Scores the target once the new way and twice the old way, all with the quest item roll won. The other dice can't change
+// a pool bot's score; only a bot with "rpg player" still rolls for trading with or enchanting for a player.
 // The old way runs with the pick closed, as it did before there was one. Reason and selected target are put back.
 void ChooseRpgTargetAction::CompareRelevance(GuidPosition const& guidP, std::vector<RpgRelevanceNode> const& nodes)
 {
@@ -574,6 +575,7 @@ void ChooseRpgTargetAction::CompareRelevance(GuidPosition const& guidP, std::vec
         return relevance;
     };
     float const now = run(0, [&] { return getMaxRelevanceCached(guidP, nodes); });
+    bool const itemUsable = won.usable; // the new way got as far as the quest items, and one could be used
     float old = 0.0f, oldAgain = 0.0f;
     {
         cheaplookups::TargetPick const closed(nullptr);
@@ -588,7 +590,7 @@ void ChooseRpgTargetAction::CompareRelevance(GuidPosition const& guidP, std::vec
     bot->SetSelectionGuid(selected);
 
     uint32 const sample = rpgCompare.sampled.fetch_add(1, std::memory_order_relaxed) + 1;
-    if (won.usable)
+    if (itemUsable)
         rpgCompare.itemUsable.fetch_add(1, std::memory_order_relaxed);
     if (old != oldAgain)
         rpgCompare.oldSelfDiffer.fetch_add(1, std::memory_order_relaxed);
@@ -597,7 +599,7 @@ void ChooseRpgTargetAction::CompareRelevance(GuidPosition const& guidP, std::vec
     if (now != old || old != oldAgain)
         sLog.outBasic("RPGCACHE differ bot=%s entry=%u new=%.0f '%s' old=%.0f '%s' oldAgain=%.0f '%s' itemUsable=%u",
             bot->GetName(), guidP.GetEntry(), now, reasons[0].c_str(), old, reasons[1].c_str(), oldAgain, reasons[2].c_str(),
-            won.usable ? 1 : 0);
+            itemUsable ? 1 : 0);
     if (sample % kRpgCacheSummaryEvery == 0)
         sLog.outBasic("RPGCACHE summary sampled=%u differ=%u oldSelfDiffer=%u itemUsable=%u botsSampled=%u botsYes=%u botsDiffer=%u",
             sample, rpgCompare.differ.load(std::memory_order_relaxed), rpgCompare.oldSelfDiffer.load(std::memory_order_relaxed),

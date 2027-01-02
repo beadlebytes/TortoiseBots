@@ -75,8 +75,8 @@ namespace ai::cheaplookups
         std::atomic<uint64_t> playersLetIn{0}; // players accepted because their entry (0) matched that
         std::atomic<uint64_t> listsMade[size_t(ListAsker::Count)]{}; // "possible rpg targets" lists, by who had it made
         std::atomic<uint64_t> greetAsked{0};  // "new player nearby" asked with RpgRelevanceCache on
-        std::atomic<uint64_t> greetNear{0};   // a real player was near, so the list was read
-        std::atomic<uint64_t> greetFound{0};  // somebody to greet was found
+        std::atomic<uint64_t> greetNear{0};   // a real player or a test anchor was near, so the list was read
+        std::atomic<uint64_t> greetFound{0};  // meetings: the greet action found somebody new, at any RpgRelevanceCache
         std::atomic<uint64_t> greetMissed{0}; // RpgRelevanceCache 2: nobody near, but the list had somebody
         std::atomic<uint64_t> serviceAlone{0}; // made for the service questions and read by nobody else until gone
     };

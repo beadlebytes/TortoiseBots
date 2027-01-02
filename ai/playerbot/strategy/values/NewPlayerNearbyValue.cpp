@@ -22,16 +22,17 @@ ObjectGuid NewPlayerNearbyValue::Calculate()
     stats.greetAsked.fetch_add(1, std::memory_order_relaxed);
     if (!ai->HasPlayerNearby(sPlayerbotAIConfig.sightDistance + kGreetMarginYd))
     {
-        if (mode == 2 && FirstUnseen())
-            stats.greetMissed.fetch_add(1, std::memory_order_relaxed);
+        if (mode == 2)
+        {
+            Player* const missed = sObjectMgr.GetPlayer(FirstUnseen());
+            if (missed && (!missed->IsGameMaster() || missed->IsGMVisible())) // an invisible game master is left out on purpose
+                stats.greetMissed.fetch_add(1, std::memory_order_relaxed);
+        }
         return ObjectGuid();
     }
 
     stats.greetNear.fetch_add(1, std::memory_order_relaxed);
-    ObjectGuid const found = FirstUnseen();
-    if (found)
-        stats.greetFound.fetch_add(1, std::memory_order_relaxed);
-    return found;
+    return FirstUnseen();
 }
 
 ObjectGuid NewPlayerNearbyValue::FirstUnseen()

@@ -41,7 +41,7 @@ The total bot population is a major factor in server CPU and memory usage. When 
 | [`AiPlayerbot.FleeStepCap`](#aiplayerbotfleestepcap) | `0` | A bot's flee search stops after 8 ms of a turn and goes on in the next one. |
 | [`AiPlayerbot.JumpSearchSpots`](#aiplayerbotjumpsearchspots) | `0` | How many spots a bot tries per turn when it looks for a place to jump from. |
 | [`AiPlayerbot.EliteAvoidRetrySec`](#aiplayerboteliteavoidretrysec) | `0` | Seconds a bot waits after it found no way away from an elite; its search stops at the turn limit. |
-| [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick builds its rpg trigger list once per pick, not once per candidate. |
+| [`AiPlayerbot.RpgRelevanceCache`](#aiplayerbotrpgrelevancecache) | `0` | The rpg target pick works out the trigger list, the quest items and the bots per target once per pick, not once per candidate, and asks the best action first. Bots search for a player to greet only when a real player is near. |
 | [`AiPlayerbot.ActionPickCache`](#aiplayerbotactionpickcache) | `0` | A bot's list of possible actions is filled with less work; the list is the same. |
 | [`AiPlayerbot.ActionPickSkipTriggers`](#aiplayerbotactionpickcache) | `0` | Chat and packet triggers are only checked after their event came in. |
 | [`AiPlayerbot.ActionPickCompare`](#aiplayerbotactionpickcache) | `0` | Test only: `1` compares both with the old way, `2` times them. |
@@ -478,12 +478,12 @@ To score a nearby npc, object or player as an rpg target (up to 50 per pick), th
 
 With `1` these are worked out once per pick, when a candidate first needs them: the trigger list, the quest items, what can be crafted and the number of bots per target. Only triggers that lead to an rpg action are kept, the best first. Per candidate they are asked from the best down, and the first that fires gives the score, so the rest are not asked. The score is the same. When two actions of the same score would fire, the reason named in debug lines can be the other one. A bot that looks for a new player to greet first asks whether a real player is near (sight distance plus 10 yards), and searches the crowd only then; an invisible game master is not greeted. `BOTPROF` shows `rpg relevance build` and `rpg relevance eval`, and inside the eval each trigger's own time in a line `rpg eval <trigger>`.
 
-With `2` the pick works as with `1`, and one candidate in 20 is also scored once more the new way and twice the old way, only to compare. Whether a quest item can be used on a target counts one time in 21 by a roll. In these extra runs the roll is always won, so luck makes no difference. The selected target and the reason are put back afterwards. An `RPGCACHE differ` line names the bot, the target's entry and the three scores when they are not all equal (`itemUsable=1`: a quest item could be used there). Every 50 samples an `RPGCACHE summary` line gives the counts since the server start:
+With `2` the pick works as with `1`, and one candidate in 20 is also scored once more the new way and twice the old way, only to compare. Whether a quest item can be used on a target counts one time in 21 by a roll. In these extra runs the roll is always won. No other dice change a pool bot's score; a bot with the strategy `rpg player` still rolls for trading with or enchanting for a player, so its rows don't count. The selected target and the reason are put back afterwards. An `RPGCACHE differ` line names the bot, the target's entry and the three scores when they are not all equal (`itemUsable=1`: a quest item could be used there). Every 50 samples an `RPGCACHE summary` line gives the counts since the server start:
 
 - `sampled`: Candidates scored both ways.
 - `differ`: The new score was another one, and the old way agreed with itself. Should be `0`.
 - `oldSelfDiffer`: The two old runs gave different scores, so the candidate says nothing.
-- `itemUsable`: Candidates a quest item could be used on.
+- `itemUsable`: Candidates on which the new way found a quest item that could be used.
 - `botsSampled`, `botsYes`, `botsDiffer`: One question in 20 "do too many bots have this target" asked both ways with the same limit, how often the old way said yes, and how often the answers differed. A bot that changes its target during the pick can make a difference.
 
 </details>
@@ -560,7 +560,9 @@ With `BotPerfHost = 1`, a `BOTPERF cheapLookups` line comes about every 30 s, al
 - `playersLetIn`: Players that became rpg targets that way. `0` with this setting on, by design.
 - `listsForOther`, `listsForService`, `listsForVendor`, `listsForChoice`, `listsForUseful` (temporary): `possible rpg targets` lists made new, by the question that had them made: another one, the service nearby, a vendor in reach, the choice of an rpg target, and whether that choice is useful.
 - `listsServiceAlone` (temporary): Lists made for the service or vendor question that no other question read before they were made anew. Only these would be saved by a smaller search of its own.
-- `greetAsked`, `greetNear`, `greetFound`, `greetMissed`: With `RpgRelevanceCache` on: how often bots looked for a new player to greet, how often a real player was near, how often one was found, and (only with `2`) how often the full search would have found one although nobody was near.
+- `greetAsked`, `greetNear`: With `RpgRelevanceCache` on: how often bots looked for a new player to greet, and how often a real player or a test anchor was near. Questions, not meetings: one meeting asks at least twice.
+- `greetFound`: Meetings: a bot met a real player it had not seen yet.
+- `greetMissed`: Only with `RpgRelevanceCache` `2`: nobody was near, but the full search would have found somebody. Should be `0`. A bot near a test anchor always searches, so it can't count a miss: compare away from the anchors. An invisible game master does not count. A player whose connection broke can count for the seconds the character stays in the world.
 
 </details>
 

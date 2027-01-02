@@ -4,6 +4,7 @@
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/PlayerbotAIConfig.h"
 #include "playerbot/ServerFacade.h"
+#include "playerbot/policy/rpg/CheapLookupsPolicy.h"
 using namespace ai;
 
 GreetAction::GreetAction(PlayerbotAI* ai) : Action(ai, "greet")
@@ -17,6 +18,9 @@ bool GreetAction::Execute(Event& event)
 
     Player* player = dynamic_cast<Player*>(ai->GetUnit(guid));
     if (!player) return false;
+
+    // Counted here, once per meeting: every way out below marks the player as seen.
+    cheaplookups::TheStats().greetFound.fetch_add(1, std::memory_order_relaxed);
 
     std::set<ObjectGuid>& alreadySeenPlayers = ai->GetAiObjectContext()->GetValue<std::set<ObjectGuid>& >("already seen players")->Get();
     std::list<ObjectGuid> nearestPlayers = ai->GetAiObjectContext()->GetValue<std::list<ObjectGuid> >("nearest friendly players")->Get();
