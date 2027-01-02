@@ -37,6 +37,14 @@ class WalkTestQuietWiring(unittest.TestCase):
         update = body(WALK, "void UpdateWalkTest(", "\n}\n")
         self.assertLess(update.index("ReturnOwed("), update.index("if (!run.active)\n        return;"))
 
+    def test_a_new_run_ends_the_lines_of_the_last_one(self):
+        start = WALK[WALK.index('if (sub == "start")'):]
+        self.assertLess(start.index("AfterRun().on = false;"), start.index("if (run.quiet.on)"))
+
+    def test_an_owed_bot_is_put_off_only_once(self):
+        self.assertIn("test.quiet && !waited && online && !Landed(online)", body(WALK, "    void GiveBack("))
+        self.assertIn("GiveBack(test, true);", body(WALK, "    void ReturnOwed("))
+
     def test_a_lent_bot_is_free_before_it_parks_and_goes_to_paper_if_it_cannot(self):
         back = body(WALK, "    void GiveBack(")
         self.assertLess(back.index("SetForced(false)"), back.index("ParkLentBot("))
