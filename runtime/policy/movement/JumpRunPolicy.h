@@ -17,6 +17,9 @@
 // does. One that is due at once flies with running legs. So players get the bot's place now and, right after it, the jump
 // with a stamp LeadMs later, from the spot the bot runs to by then. The server takes off at that time too.
 //
+// PlaceAgain, with LeadMs only: a client may let the bot fall a little by itself while the jump waits, and a falling bot gets no
+// jump pose (read in the client, not proven on screen). So the bot's place at the take-off goes out too, due 1 ms before the jump.
+//
 // With "forward" on the client runs the bot straight on until it hears something else. clientRuns remembers that, and
 // Next() pays it back on every way out: a place, a path or a stop.
 //
@@ -53,6 +56,7 @@ namespace ai::JumpRunPolicy
         std::atomic<std::uint32_t> holdMs{150};
         std::atomic<std::uint32_t> heartbeatMs{500};
         std::atomic<std::uint32_t> leadMs{0};
+        std::atomic<bool> placeAgain{false};
         // A style above 0 was set since the start: until then nothing here runs, and after a switch back to 0 the bots
         // that still run hidden are put right.
         std::atomic<bool> used{false};
@@ -73,8 +77,9 @@ namespace ai::JumpRunPolicy
     }
 
     inline void Apply(Config& c, std::string const& style, std::string const& hold, std::string const& heartbeat,
-        std::string const& lead)
+        std::string const& lead, std::string const& placeAgain)
     {
+        c.placeAgain.store(std::atoi(placeAgain.c_str()) > 0, std::memory_order_relaxed);
         c.leadMs.store(ParseClamped(lead, 0, kMaxLeadMs, 0), std::memory_order_relaxed);
         c.holdMs.store(ParseClamped(hold, 0, kMaxHoldMs, 150), std::memory_order_relaxed);
         c.heartbeatMs.store(ParseClamped(heartbeat, kMinHeartbeatMs, kMaxHeartbeatMs, 500), std::memory_order_relaxed);
@@ -345,6 +350,7 @@ namespace ai::JumpRunPolicy
     {
         std::atomic<std::uint32_t> takeOffs{0};  // jumps out of the run
         std::atomic<std::uint32_t> announced{0}; // of those, sent with a lead
+        std::atomic<std::uint32_t> placedAgain{0}; // of those, with the place sent a second time
         std::atomic<std::uint32_t> cancelled{0}; // and never landed: a teleport or a reset came first
         std::atomic<std::uint32_t> landings{0};  // landings of a burst
         std::atomic<std::uint32_t> runOn{0};     // that kept "forward" on
@@ -407,13 +413,13 @@ namespace ai::JumpRunPolicy
     {
         auto const take = [](std::atomic<std::uint32_t>& c) { return c.exchange(0, std::memory_order_relaxed); };
         char buf[512];
-        std::uint32_t const takeOffs = take(s.takeOffs), announced = take(s.announced), cancelled = take(s.cancelled), landings = take(s.landings), runOn = take(s.runOn), held = take(s.held),
+        std::uint32_t const takeOffs = take(s.takeOffs), announced = take(s.announced), placedAgain = take(s.placedAgain), cancelled = take(s.cancelled), landings = take(s.landings), runOn = take(s.runOn), held = take(s.held),
             heldAway = take(s.heldAway), hidden = take(s.hidden), hiddenStops = take(s.hiddenStops), spare = take(s.spare), shown = take(s.shown),
             places = take(s.places), stops = take(s.stops), movedBack = take(s.movedBack), soon = take(s.soon);
         std::snprintf(buf, sizeof(buf),
-            "JUMPRUN style %u | take-offs %u (announced %u, cancelled %u), landings %u (run on %u) | paths held %u (never sent %u), hidden %u (stops %u, spare %u), "
+            "JUMPRUN style %u | take-offs %u (announced %u, placed again %u, cancelled %u), landings %u (run on %u) | paths held %u (never sent %u), hidden %u (stops %u, spare %u), "
             "shown again %u | places %u, stops %u (moved back %u) | paths soon after a landing %u",
-            style, takeOffs, announced, cancelled, landings, runOn, held, heldAway, hidden, hiddenStops, spare, shown, places, stops, movedBack, soon);
+            style, takeOffs, announced, placedAgain, cancelled, landings, runOn, held, heldAway, hidden, hiddenStops, spare, shown, places, stops, movedBack, soon);
         std::string line = buf;
         std::uint32_t rest = soon;
         std::string by;

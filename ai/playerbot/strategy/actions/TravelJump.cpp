@@ -981,7 +981,17 @@ uint32 ai::JumpRunAnnounce(PlayerbotAI* ai)
     }
     r.announced = true;
     JR::Count(JR::Counters().announced);
-    return r.leadFromMs + r.leadMs;
+    uint32 const takeOffMs = r.leadFromMs + r.leadMs;
+    if (JR::Cfg().placeAgain.load(std::memory_order_relaxed))
+    {
+        // The spot the jump starts from, as the jump packet will say it, but running and not in the air.
+        MovementInfo info = bot->m_movementInfo;
+        info.SetMovementFlags(MOVEFLAG_FORWARD);
+        info.jump = MovementInfo::JumpInfo();
+        ShowJumpMove(bot, MSG_MOVE_HEARTBEAT, info, JumpShowPolicy::MovePlace, takeOffMs - 1);
+        JR::Count(JR::Counters().placedAgain);
+    }
+    return takeOffMs;
 }
 
 void ai::JumpRunDrive(PlayerbotAI* ai)
@@ -1114,10 +1124,10 @@ void ai::JumpRunTold(Player* bot, MovementInfo const& info)
 void ai::JumpRunReloadConfig()
 {
     static char const* const kKeys[] = {"AiPlayerbot.ShowJumpRunStyle", "AiPlayerbot.ShowJumpPathHoldMs",
-        "AiPlayerbot.ShowJumpHeartbeatMs", "AiPlayerbot.ShowJumpLeadMs"};
-    std::string value[4];
+        "AiPlayerbot.ShowJumpHeartbeatMs", "AiPlayerbot.ShowJumpLeadMs", "AiPlayerbot.ShowJumpPlaceAgain"};
+    std::string value[5];
     auto const entries = sPlayerbotAIConfig.FindConfigEntries("ShowJump");
-    for (int i = 0; i < 4; ++i)
+    for (int i = 0; i < 5; ++i)
     {
         for (auto const& e : entries)
             if (e.first == kKeys[i])
@@ -1126,7 +1136,7 @@ void ai::JumpRunReloadConfig()
             value[i] = sConfig.GetStringDefault(kKeys[i], "");
     }
 #ifdef JUMP_RUN_CORE_HOOK
-    JR::Apply(JR::Cfg(), value[0], value[1], value[2], value[3]);
+    JR::Apply(JR::Cfg(), value[0], value[1], value[2], value[3], value[4]);
     if (RunUsed())
         Movement::HidePathHook().store(&HidePath, std::memory_order_release);
 #endif

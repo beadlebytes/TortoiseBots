@@ -26,17 +26,17 @@ static void Config_()
 {
     CHECK(Cfg().style.load() == 0 && !Cfg().used.load()); // off by default
     Config c;
-    Apply(c, "", "", "", "");
-    CHECK(c.leadMs == 0u); // off by default
+    Apply(c, "", "", "", "", "");
+    CHECK(c.leadMs == 0u && !c.placeAgain); // off by default
     CHECK(c.style == 0u && c.holdMs == 150u && c.heartbeatMs == 500u && !c.used);
-    Apply(c, "2", "0", "250", "100");
-    CHECK(c.leadMs == 100u);
+    Apply(c, "2", "0", "250", "100", "1");
+    CHECK(c.leadMs == 100u && c.placeAgain);
     CHECK(c.style == 2u && c.holdMs == 0u && c.heartbeatMs == 250u && c.used);
-    Apply(c, "7", "99999", "1", "999");
-    CHECK(c.leadMs == kMaxLeadMs);
+    Apply(c, "7", "99999", "1", "999", "0");
+    CHECK(c.leadMs == kMaxLeadMs && !c.placeAgain);
     CHECK(c.style == 2u && c.holdMs == kMaxHoldMs && c.heartbeatMs == kMinHeartbeatMs);
-    Apply(c, "-1", "-5", "99999", "-1");
-    CHECK(c.leadMs == 0u);
+    Apply(c, "-1", "-5", "99999", "-1", "-1");
+    CHECK(c.leadMs == 0u && !c.placeAgain);
     CHECK(c.style == 0u && c.holdMs == 0u && c.heartbeatMs == kMaxHeartbeatMs);
     CHECK(c.used); // back to 0: the bots that still run hidden have to be put right
 }
@@ -200,7 +200,7 @@ static void Decide()
 static void Line()
 {
     Stats s;
-    CHECK(TakeLine(s, 0) == "JUMPRUN style 0 | take-offs 0 (announced 0, cancelled 0), landings 0 (run on 0) | paths held 0 (never sent 0), hidden 0 (stops 0, spare 0), "
+    CHECK(TakeLine(s, 0) == "JUMPRUN style 0 | take-offs 0 (announced 0, placed again 0, cancelled 0), landings 0 (run on 0) | paths held 0 (never sent 0), hidden 0 (stops 0, spare 0), "
         "shown again 0 | places 0, stops 0 (moved back 0) | paths soon after a landing 0");
     static char const* const a = "TravelJumpResume";
     static char const* const b = "StopMoving";
@@ -209,7 +209,11 @@ static void Line()
     Soon(s, a);
     Soon(s, nullptr);
     Count(s.places);
+    Count(s.announced);
+    Count(s.announced);
+    Count(s.placedAgain);
     std::string const line = TakeLine(s, 2);
+    CHECK(line.find("(announced 2, placed again 1, cancelled 0)") != std::string::npos);
     CHECK(line.find("style 2 ") != std::string::npos && line.find("places 1, ") != std::string::npos);
     CHECK(line.find("after a landing 4 (TravelJumpResume 2, StopMoving 1, other 1)") != std::string::npos);
     CHECK(TakeLine(s, 2).back() == '0'); // taken, the names stay out

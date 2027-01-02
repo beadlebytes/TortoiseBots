@@ -8,7 +8,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 BOT = ROOT / "ai" / "playerbot"
 KEYS = ("AiPlayerbot.ShowJumpRunStyle", "AiPlayerbot.ShowJumpPathHoldMs", "AiPlayerbot.ShowJumpHeartbeatMs",
-        "AiPlayerbot.ShowJumpLeadMs")
+        "AiPlayerbot.ShowJumpLeadMs", "AiPlayerbot.ShowJumpPlaceAgain")
 
 
 def read(path):
@@ -54,7 +54,11 @@ class JumpRunWiringTest(unittest.TestCase):
                              "ShowJumpMove(bot, MSG_MOVE_JUMP, bot->m_movementInfo, JumpShowPolicy::MoveJump, takeoffAt)"])
         self.assertNotIn("return false;", JUMP[JUMP.index("JumpRunAnnounce(ai)"):])  # an announced jump is made
         told = body(TRAVEL, "uint32 ai::JumpRunAnnounce(")
-        self.in_order(told, ["if (!r.leadMs)", "if (!r.leadTold)", "ShowJumpMove(bot, MSG_MOVE_HEARTBEAT", "return r.leadFromMs + r.leadMs;"])
+        self.in_order(told, ["if (!r.leadMs)", "if (!r.leadTold)", "ShowJumpMove(bot, MSG_MOVE_HEARTBEAT", "takeOffMs = r.leadFromMs + r.leadMs;",
+                             "if (JR::Cfg().placeAgain", "JumpShowPolicy::MovePlace, takeOffMs - 1)", "return takeOffMs;"])
+        again = told[told.index("placeAgain"):]
+        self.in_order(again, ["info = bot->m_movementInfo;", "SetMovementFlags(MOVEFLAG_FORWARD)", "info.jump = ", "placedAgain"])
+        self.assertNotIn("ChangePosition", again)  # the very spot of the jump packet
         self.assertIn("RunStyle() == 2 ? JR::Cfg().leadMs", body(TRAVEL, "bool TryJump(", "\n    }\n"))
 
     def test_a_stop_drops_the_held_path(self):
@@ -98,7 +102,7 @@ class JumpRunWiringTest(unittest.TestCase):
         self.assertIn("ai::JumpRunPolicy::TakeLine(", HOST)
         dist, header = read(BOT / "aiplayerbot.conf.dist.in"), read(BOT / "PlayerbotAIConfig.h")
         docs = read(ROOT / "docs/server/settings/logging.md")
-        for key, value in zip(KEYS, ("0", "150", "500", "0")):
+        for key, value in zip(KEYS, ("0", "150", "500", "0", "0"), strict=True):
             self.assertIn(f'"{key}"', TRAVEL)
             self.assertRegex(dist, rf"(?m)^#{re.escape(key)} = {value}$")
             self.assertIn(key.split(".")[1], docs)

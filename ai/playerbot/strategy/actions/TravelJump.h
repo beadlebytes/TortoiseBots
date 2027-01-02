@@ -161,8 +161,8 @@ namespace ai
     // DoJump, right before it stops the bot: true for a jump out of the run, which needs no stop and no start forward.
     bool JumpRunTakesOff(PlayerbotAI* ai);
 
-    // DoJump, once such a jump is sure and the bot's path is gone. With ShowJumpLeadMs players get the bot's place here, and
-    // the answer is the time the jump takes off at: its stamp, and the start of its arc. 0: now.
+    // DoJump, once such a jump is sure and the bot's path is gone. With ShowJumpLeadMs players get the bot's place here (with
+    // ShowJumpPlaceAgain also the one at the take-off), and the answer is the time the jump takes off at: its stamp, and the start of its arc. 0: now.
     uint32 JumpRunAnnounce(PlayerbotAI* ai);
 
     // UpdateAI hook after TravelJumpDrive, once a style above 0 was set: sends the held path, the places of a hidden run,
@@ -181,7 +181,7 @@ namespace ai
     // Players were sent this move (ShowJumpMove): does it leave the bot running on their screen?
     void JumpRunTold(Player* bot, MovementInfo const& info);
 
-    // Re-reads AiPlayerbot.ShowJumpRunStyle, ShowJumpPathHoldMs, ShowJumpHeartbeatMs and ShowJumpLeadMs.
+    // Re-reads AiPlayerbot.ShowJumpRunStyle, ShowJumpPathHoldMs, ShowJumpHeartbeatMs, ShowJumpLeadMs and ShowJumpPlaceAgain.
     void JumpRunReloadConfig();
 
     // The same for AiPlayerbot.ShowOnePathPerWalk (runtime/policy/movement/WalkPathPolicy.h). It works without a jump style.
