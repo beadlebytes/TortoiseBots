@@ -49,7 +49,21 @@ std::list<ObjectGuid> PossibleRpgTargetsValue::Calculate()
 {
     std::list<ObjectGuid> results = NearestUnitsValue::Calculate();
     cheaplookups::TheStats().rpgTargets.Count(!results.empty());
+    use.Made();
     return results;
+}
+
+std::list<ObjectGuid> PossibleRpgTargetsValue::Get()
+{
+    std::list<ObjectGuid> results = NearestUnitsValue::Get();
+    use.Read();
+    return results;
+}
+
+std::list<ObjectGuid> PossibleRpgTargetsValue::AskedBy(cheaplookups::ListAsker asker, AiObjectContext* context)
+{
+    cheaplookups::AskingList const asking(asker);
+    return AI_VALUE(std::list<ObjectGuid>, "possible rpg targets");
 }
 
 void PossibleRpgTargetsValue::FindUnits(std::list<Unit*> &targets)

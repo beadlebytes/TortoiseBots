@@ -65,14 +65,16 @@ class QuestQuestionsTest(unittest.TestCase):
         self.assertIn("\t\t\tbreak;\n\t\t}", after)
 
     def test_roll_comes_before_the_cast_check(self):
-        use = body(self.source, "bool CanUseItemOn::Calculate()")
-        flute, roll = use.index("case 17117:"), use.index("bool const tryRandomCast = !urand(0, 20);")
+        use = body(self.source, "bool CanUseItemOn::Ask(")
+        flute, roll = use.index("case 17117:"), use.index("bool const tryRandomCast = won || !urand(0, 20);")
         lost = use.index("if (!tryRandomCast && spellId != 19938)\n\t\treturn false;")
         self.assertLess(flute, roll)
         self.assertLess(roll, lost)
         self.assertLess(lost, use.index("CanCastSpell("))
         self.assertLess(lost, use.index("GetUnit("))
         self.assertEqual(use.count("urand("), 1)
+        # Only the compare of RpgRelevanceCache 2 wins the roll for its own bot.
+        self.assertIn("bool const won = cheaplookups::WonItemRoll::For(ai) != nullptr;", use)
 
 
 class PurposeSectionsTest(unittest.TestCase):

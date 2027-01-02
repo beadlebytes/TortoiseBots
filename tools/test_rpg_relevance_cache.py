@@ -3,13 +3,17 @@ list once per pick (BuildRpgRelevanceNodes) instead of once per candidate
 (getMaxRelevance). The cache is exact only if:
 - the list is built the same way as getMaxRelevance (same strategy filter, same
   trigger lookups and handler reads);
-- the per-target pass keeps the same skips, order, reason rules and result scale;
+- the per-target pass asks the best first and stops at the first that fires, which
+  is the highest relevance that fires, as in the old loop, on the same scale;
 - no trigger has handlers that depend on state (Trigger::getHandlers is never
   overridden).
 The switch is off by default, read at its use site and documented. Mode 2 is a
 shadow compare (RPGCACHE) that never changes the pick."""
 import pathlib
 import re
+import shutil
+import subprocess
+import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -37,6 +41,8 @@ OLD = body(SRC, "float ChooseRpgTargetAction::getMaxRelevance(GuidPosition guidP
 BUILD = body(SRC, "ChooseRpgTargetAction::BuildRpgRelevanceNodes()")
 CACHED = body(SRC, "float ChooseRpgTargetAction::getMaxRelevanceCached(")
 TARGETS = body(SRC, "std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(")
+
+COMPARE = body(SRC, "void ChooseRpgTargetAction::CompareRelevance(")
 
 
 def squash(text):
@@ -80,22 +86,24 @@ class BuildMatchesOldTest(unittest.TestCase):
 
 
 class CachedPassMatchesOldTest(unittest.TestCase):
-    def test_same_skips_in_same_order(self):
+    def test_best_first_and_the_first_that_fires_wins(self):
         self.assertIn("< maxRelevance", OLD)
-        self.assertIn("if (node.relevance < maxRelevance)", CACHED)
-        self.assertLess(CACHED.index("node.relevance < maxRelevance"), CACHED.index("node.trigger->IsActive()"))
+        self.assertIn("return a.relevance > b.relevance;", BUILD)
+        self.assertIn("std::stable_sort(nodes.begin(), nodes.end(),", BUILD)
+        self.assertIn("if (node.isRpg) nodes.push_back(std::move(node));", squash(BUILD))
+        loop = CACHED[CACHED.index("node.trigger->IsActive()"):]
+        self.assertLess(loop.index("maxRelevance = node.relevance;"), loop.index("break;"))
         self.assertIn("if (!trigger->IsActive())", OLD)
         self.assertIn("for (RpgRelevanceNode const& node : nodes)", CACHED)
 
     def test_same_reason_rules(self):
         self.assertIn("rgpActionReason[guidP] = subAction->GetRpgActionName();", OLD)
-        self.assertIn("if (node.lastSubAction) rgpActionReason[guidP] = node.lastSubAction->GetRpgActionName();",
+        self.assertIn("std::string& reason = rgpActionReason[guidP]; if (node.lastSubAction) "
+                      "reason = node.lastSubAction->GetRpgActionName(); if (reason.empty()) reason = node.triggerName;",
                       squash(CACHED))
         # The name is asked after the candidate is the rpg target (the craft sub action reads it).
         self.assertLess(CACHED.index('SET_AI_VALUE(GuidPosition, "rpg target", guidP);'),
                         CACHED.index("GetRpgActionName()"))
-        self.assertIn("if (node.isRpg) { maxRelevance = node.relevance; if (rgpActionReason[guidP].empty()) "
-                      "rgpActionReason[guidP] = node.triggerName; }", squash(CACHED))
         self.assertIn("rgpActionReason[guidP] = triggerNode->GetName();", OLD)
 
     def test_last_sub_action_wins_like_the_old_loop(self):
@@ -133,27 +141,50 @@ class SwitchTest(unittest.TestCase):
         self.assertIn('if (ai::turnprof::Active()) node.profSlot = ai::turnprof::Resolve('
                       'ai::turnprof::KIND_SECTION, "rpg eval " + node.triggerName);', squash(BUILD))
         self.assertIn("uint16_t profSlot = 0;", HDR)
-        # Each node's work for a target is timed after the relevance skip, around IsActive and the reason.
+        # Each node's work for a target is timed around IsActive and the reason.
         start = CACHED.index("NodeProfile const profile(node.profSlot);")
-        self.assertLess(CACHED.index("if (node.relevance < maxRelevance)"), start)
         self.assertLess(start, CACHED.index("node.trigger->IsActive()"))
         self.assertIn("~NodeProfile() { if (entered) ai::turnprof::Leave(); }", CACHED)
         self.assertIn("slot && ai::turnprof::Active() && ai::turnprof::Enter(slot)", CACHED)
         self.assertIn("rpg eval <trigger>", DOCS)
 
     def test_shadow_compares_only_and_has_a_control(self):
-        shadow = TARGETS[TARGETS.index("relevanceCacheMode == 2"):]
-        self.assertIn("% kRpgCacheShadowEvery == 0", shadow)
         self.assertIn("constexpr uint32 kRpgCacheShadowEvery = 20;", SRC)
-        self.assertEqual(shadow.count("runOld("), 2)
-        self.assertIn("rpgOldSelfDiffer.fetch_add(1, std::memory_order_relaxed);", shadow)
-        self.assertIn("RPGCACHE differ", shadow)
-        self.assertIn("RPGCACHE summary", shadow)
-        # The cached reason is put back, and relevance is never overwritten by the old run.
-        self.assertIn("rgpActionReason[guidP] = cachedReason;", shadow)
-        self.assertNotIn("relevance = oldRelevance", shadow)
-        for plain in ("++rpgChecks", "++rpgSampled", "++rpgDiffer", "++rpgOldSelfDiffer"):
-            self.assertNotIn(plain, shadow)
+        self.assertEqual(TARGETS.count("% kRpgCacheShadowEvery == 0"), 2)
+        self.assertIn("CompareRelevance(guidP, relevanceNodes);", TARGETS)
+        self.assertNotIn("= CompareRelevance(", TARGETS)
+        # The old way runs twice, with the pick closed, and everybody's roll is won.
+        self.assertEqual(COMPARE.count("return getMaxRelevance(guidP);"), 2)
+        self.assertLess(COMPARE.index("WonItemRoll won(ai);"), COMPARE.index("getMaxRelevanceCached(guidP, nodes)"))
+        self.assertLess(COMPARE.index("TargetPick const closed(nullptr);"), COMPARE.index("return getMaxRelevance(guidP);"))
+        for line in ("RPGCACHE differ", "RPGCACHE summary"):
+            self.assertIn(line, COMPARE)
+        # What the bot had is put back.
+        self.assertIn("rgpActionReason[guidP] = reason;", COMPARE)
+        self.assertLess(COMPARE.index("bot->GetSelectionGuid()"), COMPARE.index("WonItemRoll won(ai);"))
+        self.assertLess(COMPARE.index("oldAgain = run("), COMPARE.index("bot->SetSelectionGuid(selected);"))
+        for count in ("sampled", "differ", "oldSelfDiffer", "itemUsable", "botsSampled", "botsYes", "botsDiffer"):
+            self.assertIn("std::atomic<uint32> %s{ 0 };" % count, SRC)
+            self.assertIn(count + "=%u", COMPARE)
+            self.assertIn("`%s`" % count, DOCS)
+
+    def test_bots_counted_like_the_old_question(self):
+        old, new = body(SRC, "bool ChooseRpgTargetAction::HasSameTarget("), body(SRC, "ChooseRpgTargetAction::CountBotsByTarget(")
+        for part in ("sObjectMgr.GetPlayer(", "ai->IsSafe(player)", "GetAI(player)", "AllowActivity(GRIND_ACTIVITY)", "PAI_VALUE(GuidPosition"):
+            self.assertIn(part, old)
+            self.assertIn(part, new)
+        self.assertIn("num >= max", old)
+        self.assertIn("CountBotsByTarget(possiblePlayers); }) >= most;", TARGETS)
+        self.assertIn("else if (!ai->HasRealPlayerMaster())", TARGETS)
+        self.assertEqual(TARGETS.count("urand(5, 15)"), 1)
+
+    def test_mode_zero_opens_no_pick(self):
+        self.assertIn("cheaplookups::TargetPick pick(relevanceCacheMode ? ai : nullptr);", TARGETS)
+
+    def test_stops_before_the_position_is_looked_up(self):
+        stop = TARGETS.index("if ((stopped || checked >= maxCheck) && !isTravelTarget)")
+        self.assertLess(TARGETS.index("StopScoring(yields, scored)"), stop)
+        self.assertLess(stop, TARGETS.index("GuidPosition guidP(guid, bot->GetMapId(), bot->GetInstanceId());"))
 
     def test_read_at_use_site_default_off(self):
         reader = body(SRC, "static int RpgRelevanceCacheMode()")
@@ -166,6 +197,15 @@ class SwitchTest(unittest.TestCase):
         self.assertIn("# " + KEY + " = 0", CONF)
         self.assertIn("### `" + KEY + "`", DOCS)
         self.assertIn("oldSelfDiffer", DOCS)
+
+
+class PolicyProgramTest(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("g++"), "g++ unavailable")
+    def test_cheap_lookups_program(self):
+        with tempfile.TemporaryDirectory() as folder:
+            exe = pathlib.Path(folder) / "test_cheap_lookups.exe"
+            subprocess.run(["g++", "-std=c++17", "-Wall", "-Wextra", str(ROOT / "tools/test_cheap_lookups.cpp"), "-o", str(exe)], check=True)
+            subprocess.run([str(exe)], check=True)
 
 
 if __name__ == "__main__":

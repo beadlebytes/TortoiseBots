@@ -468,17 +468,23 @@ The `elite step away` line (see [Logging](logging.md)) is written with either va
 </details>
 
 ### `AiPlayerbot.RpgRelevanceCache`
-Makes the rpg target pick build the list of rpg triggers once per pick instead of once per candidate target. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
+Makes the rpg target pick work out once per pick what is the same for all its candidate targets. Read from `aiplayerbot.conf`, else `tortoise_bots.conf`.
 **Default:** `0` (off) · **Values:** `0` off, `1` on, `2` on with a shadow sample · **Restart:** needed
 
 <details>
 <summary>How it works in detail</summary>
 
-To score a nearby npc, object or player as an rpg target (up to 50 per pick), the pick looks for the most relevant rpg action that would fire there. With `0` it does that from scratch for every candidate: it lists all strategies, builds each enabled rpg strategy's trigger list, looks every trigger and action up by name and frees the list again. That made the pick cost about 12 ms on average and up to about 100 ms of one bot's turn.
+To score a nearby npc, object or player as an rpg target (up to 50 per pick), the pick looks for the most relevant rpg action that would fire there. With `0` it does that from scratch for every candidate: it lists all strategies, builds each enabled rpg strategy's trigger list, looks every trigger and action up by name and frees the list again. It also searches the bags for quest items, asks what the bot can craft, and goes through all players nearby to count the bots that have this target.
 
-With `1` the trigger list (trigger, first relevance, whether it leads to an rpg action, and its last rpg sub-action, whose reason name is asked per candidate because one depends on the target) is built once per pick, on the first candidate that needs it, in the same strategy and trigger order. Per candidate only the triggers are asked whether they fire, in the same order and with the same skips, so the relevance and reason come out the same. `BOTPROF` shows the two parts as `rpg relevance build` and `rpg relevance eval`. Inside the eval, each trigger's own time per candidate (whether it fires, and its reason name) has a line of its own, `rpg eval <trigger>`, so the eval's self time is what is left: the rpg target swap around each candidate. In the think A/B of 2026-12-17 the eval was 5.1 s of self time over 25,627 candidates, which the profile could not yet split between the triggers and the swap.
+With `1` these are worked out once per pick, when a candidate first needs them: the trigger list, the quest items, what can be crafted and the number of bots per target. Only triggers that lead to an rpg action are kept, the best first. Per candidate they are asked from the best down, and the first that fires gives the score, so the rest are not asked. The score is the same. When two actions of the same score would fire, the reason named in debug lines can be the other one. `BOTPROF` shows `rpg relevance build` and `rpg relevance eval`, and inside the eval each trigger's own time in a line `rpg eval <trigger>`.
 
-With `2` the pick works as with `1`, and one candidate in 20 is also scored the old way twice, only to compare. Some rpg triggers roll a random number, so even two old-way runs can disagree. Whenever the cached result and the first old run differ in relevance or reason, an `RPGCACHE differ` line names the bot, the target's entry and all three results. Every 50 samples an `RPGCACHE summary` line gives `checks`, `sampled`, `differ` (cached vs old) and `oldSelfDiffer` (old vs old). `differ` close to `oldSelfDiffer` means the cache changes nothing beyond that chance.
+With `2` the pick works as with `1`, and one candidate in 20 is also scored once more the new way and twice the old way, only to compare. Whether a quest item can be used on a target counts one time in 21 by a roll. In these extra runs the roll is always won, so luck makes no difference. The selected target and the reason are put back afterwards. An `RPGCACHE differ` line names the bot, the target's entry and the three scores when they are not all equal (`itemUsable=1`: a quest item could be used there). Every 50 samples an `RPGCACHE summary` line gives the counts since the server start:
+
+- `sampled`: Candidates scored both ways.
+- `differ`: The new score was another one, and the old way agreed with itself. Should be `0`.
+- `oldSelfDiffer`: The two old runs gave different scores, so the candidate says nothing.
+- `itemUsable`: Candidates a quest item could be used on.
+- `botsSampled`, `botsYes`, `botsDiffer`: One question in 20 "do too many bots have this target" asked both ways with the same limit, how often the old way said yes, and how often the answers differed. A bot that changes its target during the pick can make a difference.
 
 </details>
 
@@ -552,6 +558,8 @@ With `BotPerfHost = 1`, a `BOTPERF cheapLookups` line comes about every 30 s, al
 - `craftYes`, `friendlyYes`, `rpgTargetsYes`: How many of those were "can craft here", or a list that was not empty.
 - `entryZero`: `possible rpg targets` searches by a bot whose travel target has entry 0.
 - `playersLetIn`: Players that became rpg targets that way. `0` with this setting on, by design.
+- `listsForOther`, `listsForService`, `listsForVendor`, `listsForChoice`, `listsForUseful` (temporary): `possible rpg targets` lists made new, by the question that had them made: another one, the service nearby, a vendor in reach, the choice of an rpg target, and whether that choice is useful.
+- `listsServiceAlone` (temporary): Lists made for the service or vendor question that no other question read before they were made anew. Only these would be saved by a smaller search of its own.
 
 </details>
 

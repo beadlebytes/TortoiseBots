@@ -213,7 +213,7 @@ namespace ai
         virtual bool IsActive() override;
 
     private:
-        // Asked outside an rpg target pick (cheaplookups::CraftPick): goes through every recipe for this one target.
+        // Asked outside an rpg target pick (cheaplookups::TargetPick): goes through every recipe for this one target.
         // The bags and the target itself are checked before.
         bool CanCraftOutsidePick(GuidPosition const& guidP);
     };
@@ -246,6 +246,10 @@ namespace ai
     public:
         RpgItemTrigger(PlayerbotAI* ai, std::string name = "rpg item") : RpgTrigger(ai, name) { maxDistance = INTERACTION_DISTANCE * 2; }
         virtual bool IsActive() override;
+
+    private:
+        // One of the bot's quest items can be used on the rpg target.
+        bool AnyItemFits();
     };
 
     class RpgGossipTalkTrigger : public RpgTrigger

@@ -13,12 +13,14 @@
 #include "../../../runtime/AltBotService.h"
 #include "../../../runtime/DowntimeService.h"
 #include "playerbot/strategy/values/TrainerValues.h"
+#include "playerbot/strategy/values/QuestValues.h"
 #include "playerbot/CampMgr.h"
 #include "playerbot/policy/rpg/CampPolicy.h"
 #include "playerbot/policy/rpg/CheapLookupsPolicy.h"
 #include "playerbot/HoldObject.h"
 #include "Timer.h"
 #include "World.h"
+#include <algorithm>
 #include <ctime>
 using namespace ai;
 
@@ -606,7 +608,7 @@ bool RpgCraftTrigger::IsActive()
         return false;
 
     cheaplookups::Lookup& counts = cheaplookups::TheStats().craft;
-    cheaplookups::CraftPick* const pick = cheaplookups::CraftPick::For(ai);
+    cheaplookups::TargetPick* const pick = cheaplookups::TargetPick::For(ai);
     if (!pick)
     {
         bool const active = CanCraftOutsidePick(guidP);
@@ -819,10 +821,32 @@ bool RpgDuelTrigger::IsActive()
 
 bool RpgItemTrigger::IsActive()
 {
+    bool const active = AnyItemFits();
+    if (cheaplookups::WonItemRoll* const won = cheaplookups::WonItemRoll::For(ai))
+        won->usable = won->usable || active;
+    return active;
+}
+
+bool RpgItemTrigger::AnyItemFits()
+{
     GuidPosition guidP(getGuidP());
 
     if (guidP.IsPlayer())
         return false;
+
+    // Inside an rpg target pick: the bags are searched once for all targets.
+    if (cheaplookups::TargetPick* const pick = cheaplookups::TargetPick::For(ai))
+    {
+        std::vector<uint32> const& itemIds = pick->QuestItems([&]
+        {
+            std::vector<uint32> ids;
+            for (Item* item : AI_VALUE2(std::list<Item*>, "inventory items", "quest"))
+                ids.push_back(item->GetProto()->ItemId);
+            return ids;
+        });
+        return std::any_of(itemIds.begin(), itemIds.end(),
+            [&](uint32 itemId) { return CanUseItemOn::Ask(ai, itemId, guidP); });
+    }
 
     std::list<Item*> questItems = AI_VALUE2(std::list<Item*>, "inventory items", "quest");
 

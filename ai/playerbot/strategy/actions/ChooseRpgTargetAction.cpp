@@ -18,6 +18,7 @@
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
 #include "playerbot/policy/rpg/CheapLookupsPolicy.h"
 #include "playerbot/HoldObject.h"
+#include <algorithm>
 #include <iomanip>
 #include <atomic>
 #include <cstdlib>
@@ -61,10 +62,28 @@ bool ChooseRpgTargetAction::HasSameTarget(ObjectGuid guid, uint32 max, std::list
     return false;
 }
 
-// AiPlayerbot.RpgRelevanceCache: 0 = getMaxRelevance rebuilds the rpg trigger list for every
-// candidate target (old), 1 = the list is built once per GetTargets call and only IsActive runs
-// per target, 2 = as 1, and one target in 20 also runs the old path and logs RPGCACHE lines
-// when relevance or reason differ. Read here, not in PlayerbotAIConfig.
+std::unordered_map<uint64_t, uint32_t> ChooseRpgTargetAction::CountBotsByTarget(std::list<ObjectGuid> const& nearGuids)
+{
+    std::unordered_map<uint64_t, uint32_t> counts;
+    for (ObjectGuid const& guid : nearGuids)
+    {
+        Player* player = sObjectMgr.GetPlayer(guid);
+        if (!player || !ai->IsSafe(player))
+            continue;
+
+        PlayerbotAI* const otherAi = PlayerbotAIStorage::Instance().GetAI(player);
+        if (!otherAi || !otherAi->AllowActivity(GRIND_ACTIVITY))
+            continue;
+
+        ++counts[PAI_VALUE(GuidPosition, "rpg target").GetRawValue()];
+    }
+    return counts;
+}
+
+// AiPlayerbot.RpgRelevanceCache: 0 = every candidate target is scored from scratch: trigger list, quest items and the
+// bots that go for it (old), 1 = these are worked out once per GetTargets call (TargetPick), and the triggers are asked
+// from the best score down, until one fires, 2 = as 1, and one target in 20 also runs the old path and logs RPGCACHE
+// lines when the score differs. Read here, not in PlayerbotAIConfig.
 static int RpgRelevanceCacheMode()
 {
     static int const mode = []()
@@ -98,6 +117,27 @@ static bool RpgTargetYieldOn()
 constexpr uint32 kRpgCacheShadowEvery = 20;   // mode 2: one target in 20 also runs the old path
 constexpr uint32 kRpgCacheSummaryEvery = 50;  // mode 2: an RPGCACHE summary line every 50 samples
 
+// Mode 2's counts since the server start, printed by CompareRelevance. T4: atomics only.
+static struct RpgCompare
+{
+    std::atomic<uint32> sampled{ 0 };       // targets scored both ways
+    std::atomic<uint32> differ{ 0 };        // the new score is another one, and the old way agrees with itself
+    std::atomic<uint32> oldSelfDiffer{ 0 }; // the old way disagrees with itself, so the target says nothing
+    std::atomic<uint32> itemUsable{ 0 };    // of sampled: a quest item could be used on it
+    std::atomic<uint32> botsSampled{ 0 };   // "too many bots" asked both ways
+    std::atomic<uint32> botsYes{ 0 };       // the old way said yes
+    std::atomic<uint32> botsDiffer{ 0 };
+
+    void Bots(bool oldWay, bool newWay)
+    {
+        botsSampled.fetch_add(1, std::memory_order_relaxed);
+        if (oldWay)
+            botsYes.fetch_add(1, std::memory_order_relaxed);
+        if (oldWay != newWay)
+            botsDiffer.fetch_add(1, std::memory_order_relaxed);
+    }
+} rpgCompare;
+
 #define SkipRpgTarget(reason){ if(debug) debugTargets[guidP] = reason; continue;}
 
 std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* requester, bool debug)
@@ -116,7 +156,7 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
     std::vector<ObjectGuid> targetList;
 
     //Gather all nearby npc's (+some creatures), game objects and players.
-    std::list<ObjectGuid> possibleTargets = AI_VALUE(std::list<ObjectGuid>, "possible rpg targets");
+    std::list<ObjectGuid> possibleTargets = PossibleRpgTargetsValue::AskedBy(cheaplookups::ListAsker::Choice, context);
     std::list<ObjectGuid> possibleObjects = bot->GetMap()->IsDungeon() ? AI_VALUE(std::list<ObjectGuid>, "nearest game objects") : AI_VALUE(std::list<ObjectGuid>, "nearest game objects no los");
     std::list<ObjectGuid> possiblePlayers = AI_VALUE(std::list<ObjectGuid>, "nearest friendly players");
 
@@ -192,23 +232,29 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
     std::vector<RpgRelevanceNode> relevanceNodes;
     bool relevanceNodesBuilt = false;
 
-    cheaplookups::CraftPick craftPick(ai); // what the bot can craft: worked out once for all targets below
+    // What is the same for all targets below. With mode 0 it is nobody's pick: everything is asked for each target.
+    cheaplookups::TargetPick pick(relevanceCacheMode ? ai : nullptr);
 
     bool const yields = RpgTargetYieldOn();
     uint32 scored = 0;    // targets Execute can choose from
     bool stopped = false; // only the travel target is still scored
 
+    uint32 const travelEntry = (uint32)std::abs(travelTarget->GetEntry());
+
     for (auto& guid : targetList)
     {
-        GuidPosition guidP(guid, bot->GetMapId(), bot->GetInstanceId());
-
         if (!stopped && ai::turndeadline::StopScoring(yields, scored))
         {
             stopped = true;
             ai::turndeadline::TheStats().rpgStops.fetch_add(1, std::memory_order_relaxed);
         }
-        if (stopped && (!travelTarget->GetEntry() || (uint32)std::abs(travelTarget->GetEntry()) != guidP.GetEntry()))
+        bool const isTravelTarget = travelEntry && travelEntry == guid.GetEntry();
+
+        // Stop to save performance, before the position and the area are looked up.
+        if ((stopped || checked >= maxCheck) && !isTravelTarget)
             continue;
+
+        GuidPosition guidP(guid, bot->GetMapId(), bot->GetInstanceId());
 
         if (!guidP)
             SkipRpgTarget("not found on map/instance.");
@@ -235,13 +281,6 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
             if (isIgnoredNpc)
                 SkipRpgTarget("NPC is a challenge-quest giver that bots must ignore.");
         }
-
-        bool isTravelTarget = (travelTarget->GetEntry() != 0 &&
-                               (uint32)std::abs(travelTarget->GetEntry()) == guidP.GetEntry());
-
-        //Stop to save peformance.
-        if (checked >= maxCheck && !isTravelTarget)
-            continue;
 
         //Check if we are allowed to move to this position. This is based on movement strategies follow, free, guard, stay. Bots are limited to finding targets near the center of those movement strategies.
         //For bots with real players they are also slightly limited in range unless the player stands still for a while. See free move values.
@@ -303,7 +342,21 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
         }
 
         //Limit the amount of bots that can rpg with 1 target. Only if the calculation doesn't involve checking 200+ players.
-        if (possiblePlayers.size() < 200 && HasSameTarget(guidP, urand(5, 15), possiblePlayers))
+        bool tooManyBots = false;
+        if (possiblePlayers.size() < 200)
+        {
+            uint32 const most = urand(5, 15);
+            if (relevanceCacheMode == 0)
+                tooManyBots = HasSameTarget(guidP, most, possiblePlayers);
+            else if (!ai->HasRealPlayerMaster())
+            {
+                tooManyBots = pick.BotsAt(guidP.GetRawValue(), [&] { return CountBotsByTarget(possiblePlayers); }) >= most;
+                static std::atomic<uint32> asked{ 0 };
+                if (relevanceCacheMode == 2 && (asked.fetch_add(1, std::memory_order_relaxed) + 1) % kRpgCacheShadowEvery == 0)
+                    rpgCompare.Bots(HasSameTarget(guidP, most, possiblePlayers), tooManyBots);
+            }
+        }
+        if (tooManyBots)
         {
             sametarget++;
             SkipRpgTarget("Too many bots are rpging with this npc.");
@@ -328,52 +381,10 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
                 relevance = getMaxRelevanceCached(guidP, relevanceNodes);
             }
 
-            // Mode 2: one target in 20 also runs the old path, twice. Some rpg triggers roll
-            // a random number, so the old path can disagree with itself: oldSelfDiffer counts
-            // that, and differ (cached vs old) should match it. The bot keeps the cached
-            // result either way, so mode 2 picks exactly like mode 1.
-            static std::atomic<uint32> rpgChecks{ 0 }, rpgSampled{ 0 }, rpgDiffer{ 0 }, rpgOldSelfDiffer{ 0 };
-            if (relevanceCacheMode == 2 &&
-                (rpgChecks.fetch_add(1, std::memory_order_relaxed) + 1) % kRpgCacheShadowEvery == 0)
-            {
-                uint32 const sample = rpgSampled.fetch_add(1, std::memory_order_relaxed) + 1;
-                auto const cachedIt = rgpActionReason.find(guidP);
-                bool const cachedHas = cachedIt != rgpActionReason.end();
-                std::string const cachedReason = cachedHas ? cachedIt->second : std::string();
-
-                // One old-path run from the same start the cached run had: no reason entry yet.
-                auto runOld = [&](float& oldRelevance, std::string& oldReason)
-                {
-                    rgpActionReason.erase(guidP);
-                    oldRelevance = getMaxRelevance(guidP);
-                    auto const oldIt = rgpActionReason.find(guidP);
-                    oldReason = oldIt != rgpActionReason.end() ? oldIt->second : std::string();
-                };
-                float oldRelevance = 0.0f, oldRelevance2 = 0.0f;
-                std::string oldReason, oldReason2;
-                runOld(oldRelevance, oldReason);
-                runOld(oldRelevance2, oldReason2);
-
-                if (cachedHas)
-                    rgpActionReason[guidP] = cachedReason;
-                else
-                    rgpActionReason.erase(guidP);
-
-                if (oldRelevance2 != oldRelevance || oldReason2 != oldReason)
-                    rpgOldSelfDiffer.fetch_add(1, std::memory_order_relaxed);
-
-                if (oldRelevance != relevance || oldReason != cachedReason)
-                {
-                    rpgDiffer.fetch_add(1, std::memory_order_relaxed);
-                    sLog.outBasic("RPGCACHE differ bot=%s entry=%u cached=%.0f '%s' old=%.0f '%s' oldAgain=%.0f '%s'",
-                        bot->GetName(), guidP.GetEntry(), relevance, cachedReason.c_str(), oldRelevance, oldReason.c_str(),
-                        oldRelevance2, oldReason2.c_str());
-                }
-                if (sample % kRpgCacheSummaryEvery == 0)
-                    sLog.outBasic("RPGCACHE summary checks=%u sampled=%u differ=%u oldSelfDiffer=%u",
-                        rpgChecks.load(std::memory_order_relaxed), sample, rpgDiffer.load(std::memory_order_relaxed),
-                        rpgOldSelfDiffer.load(std::memory_order_relaxed));
-            }
+            // The bot keeps the score it has, so mode 2 picks exactly like mode 1.
+            static std::atomic<uint32> targetsScored{ 0 };
+            if (relevanceCacheMode == 2 && (targetsScored.fetch_add(1, std::memory_order_relaxed) + 1) % kRpgCacheShadowEvery == 0)
+                CompareRelevance(guidP, relevanceNodes);
         }
 
         //If this rpg target is our travel target increase the relevance by 50% to make it more likely to be picked.
@@ -432,8 +443,8 @@ std::unordered_map<ObjectGuid, float> ChooseRpgTargetAction::GetTargets(Player* 
 }
 
 // AiPlayerbot.RpgRelevanceCache: the part of getMaxRelevance that does not depend on the target.
-// Same strategy order, same trigger order, same lookups; a node with a first relevance above 2
-// is never read there, so it is left out. Trigger handlers come from the strategy and from
+// Same lookups; a node with a first relevance above 2 is never read there, and one without an rpg
+// action never scores, so both are left out. Trigger handlers come from the strategy and from
 // Trigger::getHandlers, which no trigger overrides, so they are the same for every target.
 std::vector<ChooseRpgTargetAction::RpgRelevanceNode> ChooseRpgTargetAction::BuildRpgRelevanceNodes()
 {
@@ -485,7 +496,8 @@ std::vector<ChooseRpgTargetAction::RpgRelevanceNode> ChooseRpgTargetAction::Buil
             }
             NextAction::destroy(nextActions);
 
-            nodes.push_back(std::move(node));
+            if (node.isRpg) // only these can give a score
+                nodes.push_back(std::move(node));
         }
 
         for (TriggerNode* triggerNode : triggerNodes)
@@ -494,10 +506,14 @@ std::vector<ChooseRpgTargetAction::RpgRelevanceNode> ChooseRpgTargetAction::Buil
         triggerNodes.clear();
     }
 
+    // Best first: the first one that fires gives the score, and the rest need not be asked.
+    std::stable_sort(nodes.begin(), nodes.end(),
+        [](RpgRelevanceNode const& a, RpgRelevanceNode const& b) { return a.relevance > b.relevance; });
     return nodes;
 }
 
-// getMaxRelevance on a prebuilt node list: the same reads, in the same order, with the same result.
+// getMaxRelevance on a prebuilt node list, best first: the same score. The reason can be another one of the same score
+// (the old path keeps the last of them, this one the first); it goes only to debug lines and GoAction.
 float ChooseRpgTargetAction::getMaxRelevanceCached(GuidPosition guidP, std::vector<RpgRelevanceNode> const& nodes)
 {
     GuidPosition currentRpgTarget = AI_VALUE(GuidPosition, "rpg target");
@@ -515,24 +531,20 @@ float ChooseRpgTargetAction::getMaxRelevanceCached(GuidPosition guidP, std::vect
 
     for (RpgRelevanceNode const& node : nodes)
     {
-        if (node.relevance < maxRelevance)
-            continue;
-
         NodeProfile const profile(node.profSlot);
 
         if (!node.trigger->IsActive())
             continue;
 
-        // Asked here, with the candidate as rpg target, as the old path did.
-        if (node.lastSubAction)
-            rgpActionReason[guidP] = node.lastSubAction->GetRpgActionName();
+        maxRelevance = node.relevance;
 
-        if (node.isRpg)
-        {
-            maxRelevance = node.relevance;
-            if (rgpActionReason[guidP].empty())
-                rgpActionReason[guidP] = node.triggerName;
-        }
+        // Asked here, with the candidate as rpg target, as the old path did.
+        std::string& reason = rgpActionReason[guidP];
+        if (node.lastSubAction)
+            reason = node.lastSubAction->GetRpgActionName();
+        if (reason.empty())
+            reason = node.triggerName;
+        break;
     }
 
     SET_AI_VALUE(GuidPosition, "rpg target", currentRpgTarget);
@@ -541,6 +553,56 @@ float ChooseRpgTargetAction::getMaxRelevanceCached(GuidPosition guidP, std::vect
         return 0.0;
 
     return floor((maxRelevance - 1.0) * 1000.0f);
+}
+
+// Scores the target once the new way and twice the old way, all with the quest item roll won, so luck makes no difference.
+// The old way runs with the pick closed, as it did before there was one. Reason and selected target are put back.
+void ChooseRpgTargetAction::CompareRelevance(GuidPosition const& guidP, std::vector<RpgRelevanceNode> const& nodes)
+{
+    auto const reasonIt = rgpActionReason.find(guidP);
+    bool const hadReason = reasonIt != rgpActionReason.end();
+    std::string const reason = hadReason ? reasonIt->second : std::string();
+    ObjectGuid const selected = bot->GetSelectionGuid(); // the cast check on an object selects it
+
+    cheaplookups::WonItemRoll won(ai);
+    std::string reasons[3];
+    auto const run = [&](int i, auto const& score)
+    {
+        rgpActionReason.erase(guidP);
+        float const relevance = score();
+        reasons[i] = GetRpgActionReason(guidP);
+        return relevance;
+    };
+    float const now = run(0, [&] { return getMaxRelevanceCached(guidP, nodes); });
+    float old = 0.0f, oldAgain = 0.0f;
+    {
+        cheaplookups::TargetPick const closed(nullptr);
+        old = run(1, [&] { return getMaxRelevance(guidP); });
+        oldAgain = run(2, [&] { return getMaxRelevance(guidP); });
+    }
+
+    if (hadReason)
+        rgpActionReason[guidP] = reason;
+    else
+        rgpActionReason.erase(guidP);
+    bot->SetSelectionGuid(selected);
+
+    uint32 const sample = rpgCompare.sampled.fetch_add(1, std::memory_order_relaxed) + 1;
+    if (won.usable)
+        rpgCompare.itemUsable.fetch_add(1, std::memory_order_relaxed);
+    if (old != oldAgain)
+        rpgCompare.oldSelfDiffer.fetch_add(1, std::memory_order_relaxed);
+    else if (now != old)
+        rpgCompare.differ.fetch_add(1, std::memory_order_relaxed);
+    if (now != old || old != oldAgain)
+        sLog.outBasic("RPGCACHE differ bot=%s entry=%u new=%.0f '%s' old=%.0f '%s' oldAgain=%.0f '%s' itemUsable=%u",
+            bot->GetName(), guidP.GetEntry(), now, reasons[0].c_str(), old, reasons[1].c_str(), oldAgain, reasons[2].c_str(),
+            won.usable ? 1 : 0);
+    if (sample % kRpgCacheSummaryEvery == 0)
+        sLog.outBasic("RPGCACHE summary sampled=%u differ=%u oldSelfDiffer=%u itemUsable=%u botsSampled=%u botsYes=%u botsDiffer=%u",
+            sample, rpgCompare.differ.load(std::memory_order_relaxed), rpgCompare.oldSelfDiffer.load(std::memory_order_relaxed),
+            rpgCompare.itemUsable.load(std::memory_order_relaxed), rpgCompare.botsSampled.load(std::memory_order_relaxed),
+            rpgCompare.botsYes.load(std::memory_order_relaxed), rpgCompare.botsDiffer.load(std::memory_order_relaxed));
 }
 
 //This method will temporary set the rpg target and finds the highest rpg action relevance that 'could' be triggered when near the target.
@@ -840,7 +902,7 @@ bool ChooseRpgTargetAction::isUseful()
     if (TravelJourneyInFlight(ai))
         return false;
 
-    if (AI_VALUE(std::list<ObjectGuid>, "possible rpg targets").empty())
+    if (PossibleRpgTargetsValue::AskedBy(cheaplookups::ListAsker::Useful, context).empty())
         return false;
 
     //Not stay, not guard, not combat, not trading and group ready.

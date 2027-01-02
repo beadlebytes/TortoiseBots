@@ -11,6 +11,7 @@
 #include "runtime/GuildOrderStore.h"
 #include "playerbot/strategy/values/GuildValues.h"
 #include "TrainerValues.h"
+#include "PossibleRpgTargetsValue.h"
 #include "playerbot/strategy/actions/AcceptQuestAction.h"
 #include "playerbot/strategy/triggers/RpgTriggers.h"
 #include "playerbot/RandomBotFacade.h"
@@ -334,7 +335,7 @@ GuidPosition ai::NearbyServiceTarget(PlayerbotAI* ai)
 
     std::vector<GuidPosition> nearby;
     std::vector<NearbyServiceCandidate> candidates;
-    for (ObjectGuid guid : AI_VALUE(std::list<ObjectGuid>, "possible rpg targets"))
+    for (ObjectGuid guid : PossibleRpgTargetsValue::AskedBy(cheaplookups::ListAsker::Service, context))
     {
         if (!guid.IsCreature())
             continue;
@@ -407,7 +408,7 @@ static bool VendorWithinNearbyServiceRange(PlayerbotAI* ai)
     Player* bot = ai->GetBot();
     AiObjectContext* context = ai->GetAiObjectContext();
 
-    for (ObjectGuid guid : AI_VALUE(std::list<ObjectGuid>, "possible rpg targets"))
+    for (ObjectGuid guid : PossibleRpgTargetsValue::AskedBy(cheaplookups::ListAsker::Vendor, context))
     {
         GuidPosition guidP(guid, bot->GetMapId(), bot->GetInstanceId());
 

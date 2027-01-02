@@ -5,6 +5,7 @@
 #include "ItemUsageValue.h"
 #include "MaintenanceValues.h"
 #include "playerbot/TravelMgr.h"
+#include "playerbot/policy/rpg/CheapLookupsPolicy.h"
 
 using namespace ai;
 
@@ -638,7 +639,13 @@ bool CanUseItemOn::Calculate()
 {
 	uint32 itemId = getMultiQualifierInt(getQualifier(), 0, ",");
 	std::string guidPString = getMultiQualifierStr(getQualifier(), 1, ",");
-	GuidPosition guidP(guidPString);
+
+	return Ask(ai, itemId, GuidPosition(guidPString));
+}
+
+bool CanUseItemOn::Ask(PlayerbotAI* ai, uint32 itemId, GuidPosition const& guidP)
+{
+	Player* const bot = ai->GetBot();
 
 	Unit* unit = nullptr;
 	GameObject* gameObject = nullptr;
@@ -659,7 +666,8 @@ bool CanUseItemOn::Calculate()
 
 	// Only one yes in 21 counts (see below). A lost roll is a no whatever the cast check says,
 	// so it is not asked then. The Lazy Peon answer does not hang on the roll.
-	bool const tryRandomCast = !urand(0, 20);
+	bool const won = cheaplookups::WonItemRoll::For(ai) != nullptr; // only in the compare of RpgRelevanceCache 2
+	bool const tryRandomCast = won || !urand(0, 20);
 
 	uint32 spellId = proto->Spells[0].SpellId;
 	if (!tryRandomCast && spellId != 19938)

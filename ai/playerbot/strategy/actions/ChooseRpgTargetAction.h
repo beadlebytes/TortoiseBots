@@ -4,6 +4,7 @@
 #include "playerbot/strategy/Action.h"
 #include "RpgAction.h"
 #include "playerbot/strategy/values/LastMovementValue.h"
+#include <unordered_map>
 
 namespace ai
 {
@@ -44,6 +45,10 @@ namespace ai
         float getMaxRelevanceCached(GuidPosition guidP, std::vector<RpgRelevanceNode> const& nodes);
         float getMaxRelevance(GuidPosition guidP);
         bool HasSameTarget(ObjectGuid guid, uint32 max, std::list<ObjectGuid>& nearGuids);
+        // HasSameTarget's count for all targets at once: raw guid of the rpg target -> bots of nearGuids that have it.
+        std::unordered_map<uint64_t, uint32_t> CountBotsByTarget(std::list<ObjectGuid> const& nearGuids);
+        // RpgRelevanceCache 2: scores the target both ways with the same luck and logs a difference. Changes nothing.
+        void CompareRelevance(GuidPosition const& guidP, std::vector<RpgRelevanceNode> const& nodes);
 
         std::unordered_map <ObjectGuid, std::string> rgpActionReason;
     };

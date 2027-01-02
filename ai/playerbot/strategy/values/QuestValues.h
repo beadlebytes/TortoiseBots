@@ -220,6 +220,8 @@ namespace ai
     public:
         CanUseItemOn(PlayerbotAI* ai) : BoolCalculatedValue(ai, "can use item on"), Qualified() {}
         virtual bool Calculate() override;
+        // The same question without a named value: for a pick that asks it for every target.
+        static bool Ask(PlayerbotAI* ai, uint32 itemId, GuidPosition const& guidP);
     };
 
     // quest reward

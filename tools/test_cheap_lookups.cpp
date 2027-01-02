@@ -53,7 +53,7 @@ struct Bot
         return false;
     }
 
-    bool InPick(CraftPick& pick, uint32_t forge)
+    bool InPick(TargetPick& pick, uint32_t forge)
     {
         return pick.Answer(forge, [this] { ++loads; return recipes; },
             [this](uint32_t spellId) { return Craftable(spellId); });
@@ -73,22 +73,22 @@ static void TestCraftCases()
     uint32_t const NPC = 0, ANVIL = 1, FIRE = 4;
 
     Bot none;
-    { CraftPick pick(&none); CHECK(!none.InPick(pick, NPC)); CHECK(!none.InPick(pick, ANVIL)); }
+    { TargetPick pick(&none); CHECK(!none.InPick(pick, NPC)); CHECK(!none.InPick(pick, ANVIL)); }
 
     Bot bandage{{{100, 0}}, {100}};
-    { CraftPick pick(&bandage); CHECK(bandage.InPick(pick, NPC)); CHECK(bandage.InPick(pick, ANVIL)); }
+    { TargetPick pick(&bandage); CHECK(bandage.InPick(pick, NPC)); CHECK(bandage.InPick(pick, ANVIL)); }
 
     Bot smith{{{200, ANVIL}}, {200}};
-    { CraftPick pick(&smith); CHECK(smith.InPick(pick, ANVIL)); CHECK(!smith.InPick(pick, FIRE)); CHECK(!smith.InPick(pick, NPC)); }
+    { TargetPick pick(&smith); CHECK(smith.InPick(pick, ANVIL)); CHECK(!smith.InPick(pick, FIRE)); CHECK(!smith.InPick(pick, NPC)); }
 
     Bot noMaterials{{{100, 0}, {200, ANVIL}}, {}};
-    { CraftPick pick(&noMaterials); CHECK(!noMaterials.InPick(pick, ANVIL)); CHECK(!noMaterials.InPick(pick, NPC)); }
+    { TargetPick pick(&noMaterials); CHECK(!noMaterials.InPick(pick, ANVIL)); CHECK(!noMaterials.InPick(pick, NPC)); }
 }
 
 static void TestFactsAskedOnce()
 {
     Bot bot{{{1, 0}, {2, 1}, {3, 4}, {4, 9}}, {}};
-    CraftPick pick(&bot);
+    TargetPick pick(&bot);
     for (int target = 0; target < 50; ++target)
         CHECK(!bot.InPick(pick, target % 2)); // npcs and anvils
     CHECK(bot.loads == 1);
@@ -108,7 +108,7 @@ static void TestCraftSameAsPlainRule()
             if (rng() % 4 == 0)
                 bot.craftable.push_back(spell);
         }
-        CraftPick pick(&bot);
+        TargetPick pick(&bot);
         for (int target = 0; target < 10; ++target)
         {
             uint32_t const forge = rng() % 5;
@@ -123,22 +123,22 @@ static void TestCraftSameAsPlainRule()
 static void TestPickScope()
 {
     int botA = 0, botB = 0;
-    CHECK(!CraftPick::For(&botA));
+    CHECK(!TargetPick::For(&botA));
     {
-        CraftPick pick(&botA);
-        CHECK(CraftPick::For(&botA) == &pick);
-        CHECK(!CraftPick::For(&botB));
+        TargetPick pick(&botA);
+        CHECK(TargetPick::For(&botA) == &pick);
+        CHECK(!TargetPick::For(&botB));
         {
-            CraftPick inner(&botB);
-            CHECK(CraftPick::For(&botB) == &inner);
-            CHECK(!CraftPick::For(&botA));
+            TargetPick inner(&botB);
+            CHECK(TargetPick::For(&botB) == &inner);
+            CHECK(!TargetPick::For(&botA));
         }
-        CHECK(CraftPick::For(&botA) == &pick);
-        CraftPick* elsewhere = &pick;
-        std::thread([&] { elsewhere = CraftPick::For(&botA); }).join();
+        CHECK(TargetPick::For(&botA) == &pick);
+        TargetPick* elsewhere = &pick;
+        std::thread([&] { elsewhere = TargetPick::For(&botA); }).join();
         CHECK(!elsewhere); // only the thread that runs the pick sees it
     }
-    CHECK(!CraftPick::For(&botA));
+    CHECK(!TargetPick::For(&botA));
 }
 
 struct FakeUnit
@@ -230,6 +230,43 @@ static void TestRpgTargetOddsAreTheSame()
     }
 }
 
+static void TestPickFacts()
+{
+    int bot = 0, loads = 0;
+    TargetPick pick(&bot);
+    auto const items = [&] { ++loads; return std::vector<uint32_t>{5, 7, 5}; }; // two stacks of 5: two chances
+    CHECK(pick.QuestItems(items).size() == 3);
+    CHECK(pick.QuestItems(items)[2] == 5);
+    CHECK(loads == 1);
+
+    auto const bots = [&] { ++loads; return std::unordered_map<uint64_t, uint32_t>{{11, 6}}; };
+    CHECK(pick.BotsAt(11, bots) == 6);
+    CHECK(pick.BotsAt(12, bots) == 0);
+    CHECK(loads == 2);
+
+    TargetPick none(&bot);
+    auto const nothing = [&] { ++loads; return std::vector<uint32_t>{}; };
+    CHECK(none.QuestItems(nothing).empty() && none.QuestItems(nothing).empty());
+    CHECK(loads == 3); // an empty answer is an answer
+    {
+        TargetPick const closed(nullptr); // the compare of RpgRelevanceCache 2
+        CHECK(TargetPick::For(&bot) == nullptr);
+    }
+    CHECK(TargetPick::For(&bot) == &none);
+}
+
+static void TestWonRoll()
+{
+    int bot = 0, other = 0;
+    CHECK(!WonItemRoll::For(&bot));
+    {
+        WonItemRoll won(&bot);
+        CHECK(WonItemRoll::For(&bot) == &won);
+        CHECK(!WonItemRoll::For(&other)); // another bot keeps its own luck
+    }
+    CHECK(!WonItemRoll::For(&bot));
+}
+
 static void TestLine()
 {
     TakeLine();
@@ -238,13 +275,32 @@ static void TestLine()
     TheStats().friendly.Count(true);
     TheStats().entryZero += 3;
     TheStats().playersLetIn += 40;
+    {
+        ListUse list;
+        auto const ask = [&](ListAsker asker, bool makes)
+        {
+            AskingList const asking(asker);
+            if (makes)
+                list.Made();
+            list.Read();
+        };
+        ask(ListAsker::Service, true);  // nobody else reads it: alone
+        ask(ListAsker::Vendor, false);
+        ask(ListAsker::Service, true);  // the choice reads it in time
+        ask(ListAsker::Choice, false);
+        ask(ListAsker::Choice, true);   // made for the choice, read by the service question: not alone
+        ask(ListAsker::Service, false);
+        CHECK(AskingList::Current() == ListAsker::Other);
+    }
     SkipPlayers() = 1;
     CHECK(TakeLine() == "BOTPERF cheapLookups: skipPlayers=1 craftChecks=2 craftYes=1 friendlyChecks=1 friendlyYes=1"
-        " rpgTargetsChecks=0 rpgTargetsYes=0 entryZero=3 playersLetIn=40");
+        " rpgTargetsChecks=0 rpgTargetsYes=0 entryZero=3 playersLetIn=40 listsForOther=0 listsForService=2 listsForVendor=0 listsForChoice=1"
+        " listsForUseful=0 listsServiceAlone=1");
 
     SkipPlayers() = 0;
     CHECK(TakeLine() == "BOTPERF cheapLookups: skipPlayers=0 craftChecks=0 craftYes=0 friendlyChecks=0 friendlyYes=0"
-        " rpgTargetsChecks=0 rpgTargetsYes=0 entryZero=0 playersLetIn=0");
+        " rpgTargetsChecks=0 rpgTargetsYes=0 entryZero=0 playersLetIn=0 listsForOther=0 listsForService=0 listsForVendor=0 listsForChoice=0"
+        " listsForUseful=0 listsServiceAlone=0");
 }
 
 int main()
@@ -256,6 +312,8 @@ int main()
     TestPickScope();
     TestRpgTargetsSameAsPlainRule();
     TestRpgTargetOddsAreTheSame();
+    TestPickFacts();
+    TestWonRoll();
     TestLine();
     std::printf("test_cheap_lookups: %d checks passed\n", checks);
     return 0;

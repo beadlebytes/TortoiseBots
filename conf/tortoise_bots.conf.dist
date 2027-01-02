@@ -100,13 +100,13 @@ TortoiseBots.LogLevel = 2
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.FleeStepCap = 0
 
-# Rpg target pick, trigger list built once (0 = off, 1 = on, 2 = on with a shadow
-# sample: one target in 20 also runs the old way twice and logs an RPGCACHE line
-# when relevance or reason differ, plus a summary every 50 whose differ should match
-# oldSelfDiffer, since some rpg triggers roll dice). For each nearby candidate
-# (up to 50) the pick rebuilds every enabled rpg strategy's trigger list to find the
-# best rpg action; 1 builds that list once per pick and only asks each trigger
-# whether it fires for the target. Same order, same result. Read once; restart to change.
+# Rpg target pick, what is the same for all targets worked out once (0 = off, 1 = on,
+# 2 = on with a shadow sample: one target in 20 is also scored the old way twice, and an
+# RPGCACHE line tells when the score differs, plus a summary every 50 whose differ should
+# be 0). For each nearby candidate (up to 50) the pick rebuilds every enabled rpg
+# strategy's trigger list, searches the bags for quest items and counts the bots that go
+# for it. 1 does that once per pick and asks the best triggers first, until one fires.
+# Same score. Read once; restart to change.
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.RpgRelevanceCache = 0
 
