@@ -107,7 +107,7 @@ TortoiseBots.LogLevel = 2
 # strategy's trigger list, searches the bags for quest items and counts the bots that go
 # for it. 1 does that once per pick and asks the best triggers first, until one fires.
 # Same score. With 1 and 2 a bot also searches the crowd for a new player to greet only when
-# a real player is near (an invisible game master is not greeted). Read once; restart to change.
+# a real player is near (an invisible game master alone does not count). Read once; restart to change.
 # aiplayerbot.conf wins when it sets the key too.
 # AiPlayerbot.RpgRelevanceCache = 0
 
