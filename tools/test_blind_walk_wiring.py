@@ -50,7 +50,7 @@ class BlindWalkWiring(unittest.TestCase):
         self.assertLess(COUNT.index('"travel target"'), COUNT.index("WorstWalk().Offer("))
 
     def test_the_course_is_noted_where_the_path_is_put_together(self):
-        self.assertEqual(MAIN.count("course.shift ="), 2)
+        self.assertEqual(MAIN.count("course.shift ="), 3)  # the third: a leg that starts where a kept route is taken up
         on_road = MAIN[MAIN.index("if (goals.empty())"):MAIN.index("ReplayStoredLeg(")]
         self.assertIn("course.onRoad = firstKept < path.size();", on_road)
         self.assertLess(MAIN.index("course.roadAt = firstKept;"), MAIN.index("if (goals.empty())"))
