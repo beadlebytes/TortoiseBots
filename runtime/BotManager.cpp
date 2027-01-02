@@ -7342,8 +7342,8 @@ bool BotManager::LandFarParkedAround(uint32_t guidLow, uint32_t mapId, float x, 
     {
         if (mark.node >= nodes.size() || Q::BestRankOnMap(nodes[mark.node].map == mapId) >= bestRank)
             continue;
-        if (best && ++looks > Q::kLendLooks)
-            break; // one that fits better is rare by now
+        if (Q::SideFits(bestRank) && ++looks > Q::kLendLooks)
+            break; // one on the right map is rare by now. For one of the right side it looks at them all
         auto const it = m_bots.find(guidLow);
         ::Player* const bot = it != m_bots.end() && it->second.record.lifecycle == BotLifecycle::InWorld ?
             sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
