@@ -2517,6 +2517,14 @@ bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bo
             }
         }
     }
+    // Walked as stored, and its first point is where a kept route is taken up (kLeadPointEntry): the bot goes there first. The
+    // launch puts the bot's place over the first point.
+    if (!hazardRewrote && !course.mapPoints && !course.shift && !movePath.empty() && movePath.GetPath().front().isWalkable() &&
+        movePath.GetPath().front().entry == ai::kLeadPointEntry && path.front().distance(botPos) > 0.5f)
+    {
+        path.insert(path.begin(), botPos);
+        course.shift = 1;
+    }
 
     std::vector<G3D::Vector3> pointPath = WorldPosition().toPointsArray(path);
     float size = WorldPosition().GetPathLength(path);

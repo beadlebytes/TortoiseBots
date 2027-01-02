@@ -29,7 +29,9 @@ int main()
     auto const is = [&](std::size_t held, std::size_t at, bool beside) { TakeUp const u = take(); return u.held == held && u.at == at && u.beside == beside; };
     xs = { 0.0f, 10.0f, 20.0f, 80.0f };
     botX = 10.5f;
-    CHECK(is(1, 1, true)); // within 5 yd of a point
+    CHECK(is(1, 2, true)); // within 5 yd of a point and past it: on to the next
+    botX = 9.0f;
+    CHECK(is(1, 1, true) && !take().onStep); // before it
     botX = 41.0f;
     CHECK(is(2, 3, true)); // 21 yd behind it, on the line of the long step: goes on, not back
     botY = 8.0f;
@@ -76,7 +78,7 @@ int main()
     botY = 0.0f;
     xs = { 0.0f, 10.0f, 20.0f, 13.0f, 3.0f }; // out and back on the same road
     botX = 10.5f;
-    CHECK(is(3, 3, true)); // the last point within 5 yd, not the nearest: no second trip out
+    CHECK(is(3, 4, true)); // the last point within 5 yd, not the nearest: no second trip out
     botX = -12.0f;
     xs = { 40.0f, 0.0f, 0.0f, 30.0f };
     CHECK(is(2, 2, false)); // twice the same point: the later one
@@ -141,7 +143,7 @@ int main()
     bot = { 30, 4.95f };
     moveStart();
     CHECK(!up.beside); // the point ahead would lie over 5 yd off, and the next move might go back to it
-    CHECK(AheadOnStep(0.5f, 10.0f) > 0.59f && AheadOnStep(0.5f, 10.0f) < 0.61f && AheadOnStep(0.95f, 10.0f) == 1.0f && AheadOnStep(0.0f, 0.0f) == 1.0f);
+    CHECK(AheadOnStep(0.5f, 10.0f) > 0.59f && AheadOnStep(0.5f, 10.0f) < 0.61f && std::fabs(AheadOnStep(0.95f, 10.0f) - 0.975f) < 0.0001f && AheadOnStep(0.0f, 0.0f) == 1.0f);
 
     std::size_t closed = 99;
     auto const apart = [](P a, P b) { return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y); };
@@ -154,7 +156,7 @@ int main()
     {
         TakeUp u;
         u.onStep = true;
-        u.next = next;
+        u.at = next;
         return has(u, join);
     };
     way = { { 0, 0 }, { 60, 0 } };
@@ -176,16 +178,18 @@ int main()
     way = { { -10, 0 }, { 0, 0 }, { 14, 0 }, { 14.8f, 0 }, { 40, 0 } };
     bot = { 4.5f, 0 };
     moveStart();
-    CHECK(up.beside && !up.onStep && up.at == 1 && up.next == 2); // close to the point it has just left: it makes for the next one
+    CHECK(up.beside && up.onStep && up.held == 1 && up.at == 2); // close to the point it has just left: it makes for the next one
     way = { { -10, 0 }, { 0, 0 }, { 14, 0 }, { 40, 0 } };
-    CHECK(has(up, { 14, 0 })); // near a point the move goes over the step behind the one it makes for
+    CHECK(!has(up, { 14, 0 })); // the move ends at the long step behind the one it makes for
     way = { { -10, 0 }, { 0, 0 }, { 14, 0 }, { 14.8f, 0 }, { 40, 0 } };
-    CHECK(!has(up, { 14, 0 })); // not over the one after that
+    CHECK(!has(up, { 14, 0 })); // nor behind its twin
     way = { { -10, 0 }, { 0, 0 }, { 14, 0 } };
     CHECK(!has(up, { 14, 0 }) && has(up, { 40, 0 })); // one point left: the join, or not
     bot = { -4, 0 };
     moveStart();
-    CHECK(up.at == 1 && up.next == 1); // close to the point before it
+    CHECK(up.at == 1 && !up.onStep); // close to the point before it
+    way = { { -10, 0 }, { 0, 0 }, { 14, 0 } };
+    CHECK(has(up, { 0, 0 })); // it goes over the step behind that one
 
     // The place where a bot beside its route takes it up: what it must see, or get to by a path.
     auto const length = [&](std::size_t i) { return std::sqrt(apart(way[i], way[i + 1])); };
@@ -195,17 +199,37 @@ int main()
         bot = at;
         moveStart(); // cuts way
         way = route;
-        float const t = PlaceOnStep(up, along, length);
-        return t < 1.0f ? onWay(up.next - 1, t) : way[up.next];
+        float const t = up.onStep ? PlaceOnStep(up, along(up.at - 1), length(up.at - 1)) : 1.0f;
+        return t < 1.0f ? onWay(up.at - 1, t) : way[up.at];
     };
     CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 }, { 40, 0 } }, { 10, 4 }), 11, 0) && up.onStep); // on a step: its own place, a yard on
     CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 }, { 40, 0 } }, { -3, 2 }), 0, 0) && !up.onStep); // before a point: the point
-    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 }, { 40, 0 } }, { 22, 3 }), 22, 0) && !up.onStep && up.at == 1); // past it: on the step behind it
-    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 }, { 40, 0 } }, { 20, 0 }), 20, 0) && up.next == 2); // at the very point
-    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 } }, { 21, 3 }), 20, 0)); // behind the route's end
+    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 }, { 40, 0 } }, { 22, 3 }), 23, 0) && up.onStep && up.held == 1); // past it: on the step behind it
+    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 }, { 40, 0 } }, { 20, 0 }), 21, 0) && up.at == 2); // at the very point
+    CHECK(isAt(placeOf({ { 0, 0 }, { 20, 0 } }, { 21, 3 }), 20, 0) && !up.onStep); // behind the route's end
     // Stormwind, 2051>2047: the bots stood behind a house, 3 to 5 yd from this step.
     P const house = placeOf({ { -8714.7f, 728.5f }, { -8699.8f, 715.8f } }, { -8708.0f, 716.8f });
-    CHECK(up.beside && up.onStep && std::sqrt(apart(house, { -8705.1f, 720.4f })) < 1.1f);
+    CHECK(up.beside && up.onStep && std::sqrt(apart(house, { -8705.1f, 720.4f })) < 1.2f); // a yard on from its own place on the step
+
+    // A way round a wall: getNextPoint starts at the bot's own place and leaves the next point out when the bot is beside the step
+    // behind it. With a point more on the first stretch it goes to that one.
+    auto const second = [&](bool lead)
+    {
+        std::vector<P> const& w = way;
+        P const a = w[0], b = w[1];
+        float const t = LeadShare(length(0));
+        P const first = lead ? P{ a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t } : b, then = lead ? b : w[2];
+        P const d{ then.x - first.x, then.y - first.y };
+        float const on = ((bot.x - first.x) * d.x + (bot.y - first.y) * d.y) / (d.x * d.x + d.y * d.y);
+        return !(on > 0.0f && on < 1.0f); // the first one is not left out
+    };
+    bot = { 0, 0 };
+    way = { { 0, 0 }, { -8, 0.5f }, { -0.4f, 3 }, { 1, 3.5f } };
+    CHECK(!second(false) && second(true));
+    way = { { 0, 0 }, { -2, 0.2f }, { -0.65f, 1.7f }, { 1, 3.5f } };
+    CHECK(!second(false) && second(true));
+    way = { { 0, 0 }, { 0.6f, 0 }, { 0, 1 } };
+    CHECK(second(true) && LeadShare(0.6f) == 0.5f && LeadShare(0.0f) == 0.0f && LeadShare(4.0f) == 0.25f);
 
     // The limit on the distance.
     CHECK(MaxYd().load() == 15.0f && IsNearEnough(15.0f, 15.0f) && !IsNearEnough(15.1f, 15.0f) && IsNearEnough(300.0f, 0.0f));
@@ -269,9 +293,9 @@ int main()
     r.kept = true;
     Count(s, r);
     CHECK(Detail(r).find(" at 0.6 yd, on a step, kept") != std::string::npos);
-    r.byPath = true;
-    CHECK(Detail(r).find(" at 0.6 yd, by a path, kept") != std::string::npos);
-    r.byPath = false;
+    r.pathYd = 12.4f;
+    CHECK(Detail(r).find(" at 0.6 yd, by a path of 12 yd, kept") != std::string::npos);
+    r.pathYd = -1.0f;
     r.kept = false;
     r.beside = false; // a far join, but the bot is off its route
     Count(s, r);
