@@ -323,14 +323,13 @@ namespace
         uint32 noBotLoggedMs = 0;
         uint32 testsStarted = 0;
         std::vector<uint32> passedOver;              // bots whose lease would not take
-        bool noneOfSide[2] = {};                     // quiet: no parked bot to lend for a walk that avoids the Alliance [0], the Horde [1]; asked anew each second
         std::vector<uint32> notWoken;                // quiet: parked bots that could not be woken, left alone for a minute
         WalkTestQuiet::Settings quiet;
         WalkTestQuiet::WakeBudget wakes;             // of this update
         WalkTestQuiet::Counts quietCounts;
         uint32 quietLineMs = 0;
         uint32 lastWalkMs = 0;                       // when somebody last walked; at first the run's start
-        bool noneFree = false;                       // this round of starts found no free bot: only parked ones are left
+        WalkTestQuiet::Empties empties;              // where nobody was left at the last look
     };
 
     // The trail file of the run in hand. Kept apart from Run, which is copied.
@@ -1047,6 +1046,18 @@ namespace
         return area && (area->Flags & AREA_FLAG_CAPITAL);
     }
 
+    // The side whose bots a walk should not get: it starts or ends in their enemies' capital. From one side's capital to the
+    // other's it takes either.
+    WalkTestQuiet::Avoid AvoidedSide(Pair const& pair)
+    {
+        auto const enemy = [&pair](Team team)
+        {
+            return InEnemyCapital(pair.mapId, pair.ax, pair.ay, pair.az, team) || InEnemyCapital(pair.mapId, pair.bx, pair.by, pair.bz, team);
+        };
+        bool const alliance = enemy(ALLIANCE), horde = enemy(HORDE);
+        return alliance == horde ? WalkTestQuiet::Avoid::Nobody : alliance ? WalkTestQuiet::Avoid::Alliance : WalkTestQuiet::Avoid::Horde;
+    }
+
     // A pool bot that nothing else is using right now.
     // A free bot, one already on mapId if there is one (no far teleport then). For a test that
     // starts or ends in a capital city, one of that city's faction first: the route planner
@@ -1055,24 +1066,18 @@ namespace
     // Undead bots walked out of the gate to Kharanos and towards Loch Modan. Random bots don't
     // go to enemy capitals, so that tests nothing real. Any free bot when none of the faction is.
     // (Until 2026-12-31 a Horde test bot, being a game master, was priced as Alliance, so enemy prices don't explain those two.)
-    ::Player* BorrowBot(Run const& run, Pair const& pair)
+    // fits: one of that faction may be asked for (pass 0-1); any: one of either (2-3).
+    ::Player* BorrowBot(Run const& run, Pair const& pair, WalkTestQuiet::Avoid avoid, bool fits, bool any)
     {
         uint32 const mapId = pair.mapId;
         std::vector<::Player*> const bots = BotManager::Instance().GetAllBots();
-        bool avoid[2] = { false, false }; // [0] alliance bots, [1] horde bots
-        for (int side = 0; side < 2; ++side)
-        {
-            Team const team = side == 0 ? ALLIANCE : HORDE;
-            avoid[side] = InEnemyCapital(pair.mapId, pair.ax, pair.ay, pair.az, team) ||
-                InEnemyCapital(pair.mapId, pair.bx, pair.by, pair.bz, team);
-        }
-        bool const preferFaction = avoid[0] != avoid[1];
-        for (int pass = preferFaction ? 0 : 2; pass < 4; ++pass)
+        bool const preferFaction = avoid != WalkTestQuiet::Avoid::Nobody;
+        for (int pass = preferFaction && fits ? 0 : 2; pass < (any ? 4 : 2); ++pass)
         for (::Player* bot : bots)
         {
             if (bot && pass % 2 == 0 && bot->GetMapId() != mapId)
                 continue;
-            if (bot && pass < 2 && avoid[bot->GetTeam() == ALLIANCE ? 0 : 1])
+            if (bot && pass < 2 && avoid == (bot->GetTeam() == ALLIANCE ? WalkTestQuiet::Avoid::Alliance : WalkTestQuiet::Avoid::Horde))
                 continue;
             if (!bot || !bot->IsInWorld() || !bot->IsAlive() || bot->IsInCombat() || bot->GetGroup() || bot->InBattleGround() ||
                 bot->IsTaxiFlying() || bot->IsBeingTeleported() || bot->IsGameMaster())
@@ -1095,8 +1100,9 @@ namespace
             // faction the test wanted, and whether a bot of it was free (pass 0-1) or not (2-3).
             if (preferFaction)
                 sLog.outString("TRAVELWALKTEST faction pick zone=[%s] label=[%s]: wants %s, got bot=%s (%s)%s",
-                    pair.zone.c_str(), pair.label.c_str(), avoid[0] ? "horde" : "alliance", bot->GetName(),
-                    bot->GetTeam() == ALLIANCE ? "alliance" : "horde", pass < 2 ? "" : ", none of that faction free");
+                    pair.zone.c_str(), pair.label.c_str(), avoid == WalkTestQuiet::Avoid::Alliance ? "horde" : "alliance", bot->GetName(),
+                    bot->GetTeam() == ALLIANCE ? "alliance" : "horde", pass < 2 ? "" :
+                    run.quiet.on ? ", none of that faction free or parked" : ", none of that faction free");
             return bot;
         }
         return nullptr;
@@ -1180,50 +1186,55 @@ namespace
         return true;
     }
 
-    // Quiet world: a parked bot, woken for this walk, when none is free. In the world when it is returned.
-    ::Player* LendBot(Run& run, Pair const& pair)
+    // Quiet world: a parked bot, woken for this walk. In the world when it is returned. avoid: never one of that side.
+    ::Player* LendBot(Run& run, Pair const& pair, WalkTestQuiet::Avoid avoid)
     {
-        auto const enemy = [&pair](Team team)
-        {
-            return InEnemyCapital(pair.mapId, pair.ax, pair.ay, pair.az, team) || InEnemyCapital(pair.mapId, pair.bx, pair.by, pair.bz, team);
-        };
-        bool const alliance = enemy(ALLIANCE), horde = enemy(HORDE);
-        bool const choosy = alliance != horde; // as in BorrowBot: a walk from one side's capital to the other's takes either
-        // None of that side found before in this second: any will do, or each try would look through every parked bot again.
-        bool const ask = choosy && !run.noneOfSide[horde];
         while (run.wakes.Take(run.quiet)) // one that can't be woken uses up a try as well
         {
             uint32_t tried = 0;
-            if (::Player* const bot = BotManager::Instance().LendFarParked(pair.mapId, ask && alliance, ask && horde, run.notWoken,
-                WorldTimer::getMSTime(), tried))
+            if (::Player* const bot = BotManager::Instance().LendFarParked(pair.mapId, avoid == WalkTestQuiet::Avoid::Alliance,
+                avoid == WalkTestQuiet::Avoid::Horde, run.notWoken, WorldTimer::getMSTime(), tried))
             {
                 ++run.quietCounts.wakes;
-                if (choosy && (bot->GetTeam() == ALLIANCE ? alliance : horde))
-                {
-                    run.noneOfSide[horde] = true;
-                    sLog.outString("TRAVELWALKTEST faction pick zone=[%s] label=[%s]: lent bot=%s (%s), none of the other faction could be lent",
-                        pair.zone.c_str(), pair.label.c_str(), bot->GetName(), bot->GetTeam() == ALLIANCE ? "alliance" : "horde");
-                }
                 return bot;
             }
             if (!tried)
+            {
+                run.wakes.Untake();
                 return nullptr;
+            }
             ++run.quietCounts.missed;
             run.notWoken.push_back(tried);
         }
         return nullptr;
     }
 
+    // Quiet off: a free bot. On: also a parked one, in the order of WalkTestQuiet::Source.
+    ::Player* FindBot(Run& run, Pair const& pair, bool& fromPaper)
+    {
+        using WalkTestQuiet::Source;
+        fromPaper = false;
+        WalkTestQuiet::Avoid const avoid = AvoidedSide(pair);
+        if (!run.quiet.on)
+            return BorrowBot(run, pair, avoid, true, true);
+        return WalkTestQuiet::FindWalker(run.empties, avoid, run.wakes, [&](Source source) -> ::Player*
+        {
+            if (source == Source::FreeFits || source == Source::FreeAny)
+                return BorrowBot(run, pair, avoid, source == Source::FreeFits, source == Source::FreeAny);
+            ::Player* const bot = LendBot(run, pair, source == Source::ParkedFits ? avoid : WalkTestQuiet::Avoid::Nobody);
+            fromPaper = bot != nullptr;
+            if (bot && source == Source::ParkedAny && avoid != WalkTestQuiet::Avoid::Nobody)
+                sLog.outString("TRAVELWALKTEST faction pick zone=[%s] label=[%s]: lent bot=%s (%s), none of the other faction free or parked",
+                    pair.zone.c_str(), pair.label.c_str(), bot->GetName(), bot->GetTeam() == ALLIANCE ? "alliance" : "horde");
+            return bot;
+        });
+    }
+
     bool StartTest(Run& run, std::deque<Pair> const& chain)
     {
         Pair const& pair = chain.front();
-        ::Player* bot = run.noneFree ? nullptr : BorrowBot(run, pair);
-        bool const fromPaper = !bot && run.quiet.on;
-        if (fromPaper)
-        {
-            run.noneFree = true;
-            bot = LendBot(run, pair);
-        }
+        bool fromPaper = false;
+        ::Player* const bot = FindBot(run, pair, fromPaper);
         if (!bot)
             return false;
         float const straight = std::sqrt((pair.ax - pair.bx) * (pair.ax - pair.bx) + (pair.ay - pair.by) * (pair.ay - pair.by));
@@ -1261,7 +1272,9 @@ namespace
         // GiveBack's ResetStrategies puts the bot's own set back.
         ai->ClearStrategies(BotState::BOT_STATE_NON_COMBAT);
         ai->ChangeStrategy("+passive", BotState::BOT_STATE_COMBAT);
-        if (run.quiet.on) // "passive" forbids the reactions, but each turn still looks for one
+        // "passive" has no effect on the reactions: a walker of a normal run still enters a fight, drinks and answers chat. In
+        // a quiet run it does none of that and walks on.
+        if (run.quiet.on)
             ai->ClearStrategies(BotState::BOT_STATE_REACTION);
         ai->ChangeStrategy("+passive", BotState::BOT_STATE_REACTION);
         if (ai::TravelTarget* target = TravelTargetOf(ai))
@@ -1952,12 +1965,12 @@ namespace
     }
 
     // As many waiting walks as there are places and bots for; in a quiet world also as many as may be woken in one update.
-    // newLook: the look of each second. Between two looks no awake bot is asked for again when the last one found none.
+    // newLook: the look of each second. Between two looks nobody is looked for again where the last one found none.
     void StartWaiting(Run& run, uint32 now, bool newLook)
     {
         run.wakes.NewTick();
         if (newLook)
-            run.noneFree = run.noneOfSide[0] = run.noneOfSide[1] = false;
+            run.empties = {};
         // One queue over the zones, in file order: when a zone has nothing left to start, the next
         // zone's rows start beside its last walks (2026-12-15: each zone used to wait for its slowest
         // walk, and a 19-walk edges zone then ran on its own). Each zone is still reported done, in

@@ -54,8 +54,15 @@ class WalkTestQuietWiring(unittest.TestCase):
 
     def test_nothing_is_lent_or_cleared_with_the_switch_off(self):
         start = body(WALK, "    bool StartTest(")
-        self.assertIn("bool const fromPaper = !bot && run.quiet.on;", start)
+        self.assertIn("FindBot(run, pair, fromPaper)", start)
+        find = body(WALK, "    ::Player* FindBot(")
+        self.assertIn("if (!run.quiet.on)\n            return BorrowBot(run, pair, avoid, true, true);", find)
+        self.assertLess(find.index("if (!run.quiet.on)"), find.index("LendBot("))
         self.assertRegex(start, r"if \(run\.quiet\.on\)[^\n]*\n\s*ai->ClearStrategies\(BotState::BOT_STATE_REACTION\);")
+
+    def test_one_place_says_which_parked_bot_is_claimed(self):
+        self.assertIn("FarParkClaimed(", body(MANAGER, "::Player* BotManager::LendFarParked(", "\n}\n"))
+        self.assertIn("FarParkClaimed(", body(MANAGER, "void BotManager::FarParkTick(", "\n}\n"))
 
     def test_sleeping_anchors_count_as_none_and_let_planned_wakes_go(self):
         self.assertRegex(MANAGER, r"uint32_t TestAnchor::Count\(\)\n\{\n    return s_anchorsAsleep\.load\([^)]*\) \? 0 :")

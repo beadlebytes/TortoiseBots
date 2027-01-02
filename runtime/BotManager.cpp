@@ -6855,6 +6855,14 @@ float BotManager::FarParkFromYd(uint32_t guidLow, uint32_t nowMs) const
         FarPark::kParkFromYd;
 }
 
+// Is a parked bot claimed by something else, or meant to stay awake for it? The sweep of the marks and the walk test ask here.
+bool BotManager::FarParkClaimed(uint32_t guidLow, ::Player* bot, BotEntry const& entry) const
+{
+    return BotActivityLeaseManager::Instance().GetActivity(guidLow) != BotActivity::Parked || bot->GetGroup() ||
+        HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || IsPlayerOwnedBot(ClassifyBot(entry)) ||
+        FarAlwaysAwake(guidLow) != FarPark::Always::None;
+}
+
 // Is this bot meant to stay awake wherever it is? The park, the claim wake and the log all ask here.
 FarPark::Always BotManager::FarAlwaysAwake(uint32_t guidLow) const
 {
@@ -7388,40 +7396,35 @@ bool BotManager::LandFarParkedAround(uint32_t guidLow, uint32_t mapId, float x, 
         FarPark::SightText(sight ? &*sight : nullptr, spot, d.flashNodes, us));
 }
 
-// For the walk test's quiet world: the parked bot that fits best, woken at its paper spot.
+// For the walk test's quiet world: a parked bot of a side that fits, one of this map first, woken at its paper spot.
 ::Player* BotManager::LendFarParked(uint32_t mapId, bool avoidAlliance, bool avoidHorde, std::vector<uint32_t> const& passedOver,
     uint32_t nowMs, uint32_t& tried)
 {
-    namespace Q = TortoiseBots::WalkTestQuiet;
     tried = 0;
     std::vector<FarPark::Node> const& nodes = s_director.flashNodes;
-    uint32_t best = 0, bestRank = Q::kNoRank, looks = 0;
+    uint32_t best = 0, looks = 0;
     for (auto const& [guidLow, mark] : m_farParked)
     {
-        if (mark.node >= nodes.size() || Q::BestRankOnMap(nodes[mark.node].map == mapId) >= bestRank)
+        if (mark.node >= nodes.size())
             continue;
-        if (Q::SideFits(bestRank) && ++looks > Q::kLendLooks)
-            break; // one on the right map is rare by now. For one of the right side it looks at them all
+        bool const sameMap = nodes[mark.node].map == mapId;
+        if (best && !sameMap)
+            continue;
+        if (best && ++looks > TortoiseBots::WalkTestQuiet::kLendLooks)
+            break; // one on the right map is rare by now
         auto const it = m_bots.find(guidLow);
         ::Player* const bot = it != m_bots.end() && it->second.record.lifecycle == BotLifecycle::InWorld ?
             sObjectAccessor.FindPlayerNotInWorld(it->second.record.characterGuid) : nullptr;
         if (!bot || bot->IsInWorld() || !bot->IsBeingTeleportedFar() || !bot->IsAlive())
             continue; // still on its way out, or its mark is about to go
-        uint32_t const rank = Q::LendRank(nodes[mark.node].map == mapId, bot->GetTeam() == HORDE ? avoidHorde : avoidAlliance);
-        if (rank >= bestRank)
-            continue;
-        // Claimed by something else, or meant to stay awake for it: as in the sweep of the marks (FarParkTick).
-        if (BotActivityLeaseManager::Instance().GetActivity(guidLow) != BotActivity::Parked || bot->GetGroup() ||
-            HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || IsPlayerOwnedBot(ClassifyBot(it->second)) ||
-            FarAlwaysAwake(guidLow) != FarPark::Always::None ||
+        if ((bot->GetTeam() == HORDE ? avoidHorde : avoidAlliance) || FarParkClaimed(guidLow, bot, it->second) ||
             std::find(passedOver.begin(), passedOver.end(), guidLow) != passedOver.end())
             continue;
         best = guidLow;
-        bestRank = rank;
-        if (rank == Q::kBestRank)
+        if (sameMap)
             break;
     }
-    if (bestRank == Q::kNoRank)
+    if (!best)
         return nullptr;
     tried = best;
     ObjectGuid const guid = m_bots.find(best)->second.record.characterGuid;
@@ -7437,10 +7440,10 @@ bool BotManager::FarParkOn(uint32_t nowMs) const
 bool BotManager::ParkLentBot(uint32_t guidLow, uint32_t nowMs)
 {
     DirectorState& d = s_director;
+    d.flashWoken.erase(guidLow); // not a bounce, now or when it parks later: it was woken for a walk, not for a player
     if (!FarParkOn(nowMs) || !TryFarPark(guidLow, FlashViewers(), nowMs))
         return false;
     d.failedWalk.erase(guidLow);
-    d.flashWoken.erase(guidLow); // not a bounce: it was woken for a walk, not for a player
     return true;
 }
 
@@ -7833,10 +7836,7 @@ void BotManager::FarParkTick(std::vector<uint32_t> const& poolGuids, uint32_t no
             }
             continue;
         }
-        bool const claimed = BotActivityLeaseManager::Instance().GetActivity(guidLow) != BotActivity::Parked || bot->GetGroup() ||
-            HireLifecycle::Instance().IsHired(bot->GetObjectGuid()) || IsPlayerOwnedBot(ClassifyBot(it->second)) ||
-            FarAlwaysAwake(guidLow) != FarPark::Always::None;
-        if (claimed || !on)
+        if (!on || FarParkClaimed(guidLow, bot, it->second))
             d.claims.Add(guidLow, nowMs);
     }
     if (!on)

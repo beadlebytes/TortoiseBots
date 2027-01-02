@@ -16,7 +16,7 @@ namespace WalkTestQuiet
 constexpr uint32_t kDefaultWakesPerTick = 4;
 constexpr uint32_t kMaxWakesPerTick = 20;             // each one puts a bot into the world twice: at its paper spot and at A
 constexpr uint32_t kBackPerTick = 4;                  // lent bots that go back on paper in one world update when a run ends
-constexpr uint32_t kLendLooks = 500;                  // parked bots looked up for one walk before one that fits less will do
+constexpr uint32_t kLendLooks = 500;                  // parked bots on the right map looked up for one walk before one on another map will do
 constexpr uint32_t kMinuteMs = 60 * 1000;             // the count line, this often
 constexpr uint32_t kAfterMs = 10 * 60 * 1000;         // ... and so long after the end, to see the crowd come back
 constexpr uint32_t kOwedHoldMs = 10 * 60 * 1000;      // a teleport unanswered this long is no longer waited for; a walker out of the world this long no longer held
@@ -37,15 +37,6 @@ inline Settings Clean(int on, int wakesPerTick)
     return s;
 }
 
-// Which parked bot to lend, 0 the best: the order the walk test takes free bots in. One whose side does not fit the walk
-// (its start or goal lies in that side's enemy capital) comes after every one that fits, one parked on another map second.
-constexpr uint32_t kBestRank = 0;
-constexpr uint32_t kNoRank = 4;
-inline uint32_t LendRank(bool sameMap, bool wrongSide) { return (wrongSide ? 2u : 0u) + (sameMap ? 0u : 1u); }
-inline bool SideFits(uint32_t rank) { return rank < LendRank(true, true); }
-// The best it can get by its map alone, asked before the bot itself is looked up.
-inline uint32_t BestRankOnMap(bool sameMap) { return LendRank(sameMap, false); }
-
 // The wakes of one world update.
 class WakeBudget
 {
@@ -62,12 +53,50 @@ public:
         ++m_used;
         return true;
     }
+    void Untake() { --m_used; } // there was nobody to wake
     bool Wanted() const { return m_wanted; }
 
 private:
     uint32_t m_used = 0;
     bool m_wanted = false;
 };
+
+// Where a walker is looked for, in this order. A walk that starts or ends in one side's capital avoids the other side: a bot
+// of that side walks around the city, so a good path looks bad. It gets one only when no bot that fits is left, parked ones too.
+enum class Source { FreeFits, ParkedFits, FreeAny, ParkedAny };
+// The side a walk avoids. Nobody: either side will do, so only the last two sources are asked.
+enum class Avoid { Alliance, Horde, Nobody };
+
+// The sources that had nobody left. Forgotten at each look of the run, once a second.
+class Empties
+{
+public:
+    bool Is(Source s, Avoid avoid) const { return m_empty[static_cast<int>(s)][Row(s, avoid)]; }
+    void Set(Source s, Avoid avoid) { m_empty[static_cast<int>(s)][Row(s, avoid)] = true; }
+
+private:
+    static int Row(Source s, Avoid avoid) { return s == Source::FreeFits || s == Source::ParkedFits ? static_cast<int>(avoid) : 0; }
+    bool m_empty[4][3] = {};
+};
+
+// look(source) gives a walker, or nothing. It gives up, rather than take one that fits less, when only the wakes of this update
+// are used up: the walk is asked for again in the next update.
+template <class Look>
+auto FindWalker(Empties& empties, Avoid avoid, WakeBudget const& wakes, Look&& look) -> decltype(look(Source::FreeAny))
+{
+    for (Source const source : { Source::FreeFits, Source::ParkedFits, Source::FreeAny, Source::ParkedAny })
+    {
+        bool const fits = source == Source::FreeFits || source == Source::ParkedFits;
+        if ((fits && avoid == Avoid::Nobody) || empties.Is(source, avoid))
+            continue;
+        if (auto const walker = look(source))
+            return walker;
+        if (wakes.Wanted())
+            break;
+        empties.Set(source, avoid);
+    }
+    return {};
+}
 
 // Nobody has walked for kNobodyWalksMs. lastWalkMs: when somebody last did, at first the run's start.
 inline bool NobodyWalks(uint32_t walking, uint32_t lastWalkMs, uint32_t nowMs)

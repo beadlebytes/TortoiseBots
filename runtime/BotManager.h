@@ -226,9 +226,9 @@ public:
     // Brings one of them into the world for an event (EventHelpService): minYd to maxYd from the point, out of every
     // player's sight, with a walk to it. False: it stays on paper. The caller claims it at once and gives it its trip.
     bool LandFarParkedAround(uint32_t guidLow, uint32_t map, float x, float y, float z, float minYd, float maxYd, uint32_t nowMs);
-    // The walk test's quiet world (WalkTestQuietPolicy.h): wakes the parked bot that fits a walk on this map best and returns
-    // it, in the world at its paper spot and without a lease; the caller takes one at once. Null: none, or the one picked
-    // could not be woken now. tried: the one picked, 0 if none. World thread.
+    // The walk test's quiet world (WalkTestQuietPolicy.h): wakes a parked bot, one on this map first and none of a side to
+    // avoid, and returns it, in the world at its paper spot and without a lease; the caller takes one at once. Null: none, or
+    // the one picked could not be woken now. tried: the one picked, 0 if none. World thread.
     Player* LendFarParked(uint32_t mapId, bool avoidAlliance, bool avoidHorde, std::vector<uint32_t> const& passedOver,
         uint32_t nowMs, uint32_t& tried);
     bool ParkLentBot(uint32_t guidLow, uint32_t nowMs); // ... and back on paper, its lease given up before. False: not now
@@ -310,6 +310,7 @@ private:
     NearStay::MarkFacts NearStayFacts(uint32_t guidLow, ::Player* bot, PlayerbotAI* ai) const;
     bool TryFarPark(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers, uint32_t nowMs);
     FarPark::Always FarAlwaysAwake(uint32_t guidLow) const;
+    bool FarParkClaimed(uint32_t guidLow, ::Player* bot, BotEntry const& entry) const; // a parked bot: something else wants it awake
     float FarParkFromYd(uint32_t guidLow, uint32_t nowMs) const;
     FarPark::Awake FarAwakeReason(uint32_t guidLow, std::vector<FarPark::Viewer> const& viewers); // log only
     FarPark::Woken CountFarWoken(); // log only
