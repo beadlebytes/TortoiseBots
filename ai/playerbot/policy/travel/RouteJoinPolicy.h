@@ -153,11 +153,11 @@ namespace RouteJoin
         return false;
     }
 
-    // The join point without a path is the end of the bot's own step, and the move would end there too (the route does, or a long
-    // step follows): the same search would fail again, and the bot go straight to it. Such a route is dropped as at 0.
-    inline bool OnlyTheFailedJoin(TakeUp const& up, std::size_t joinAt, bool moveGoesOn)
+    // The join point without a path is the end of the bot's own step or on the same spot, and the move would end there too (the route
+    // does, or a long step follows): the same search would fail again, and the bot go straight to it. Dropped as at 0.
+    inline bool OnlyTheFailedJoin(TakeUp const& up, float joinToAtSq, bool moveGoesOn)
     {
-        return up.onStep && up.at == joinAt && !moveGoesOn;
+        return up.onStep && joinToAtSq <= kSamePlaceYd * kSamePlaceYd && !moveGoesOn;
     }
 
     // The place on a step where the route goes on: kAheadYd ahead of t, 0 to 1. 1 = its end is nearer than that.

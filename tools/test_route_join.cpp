@@ -142,10 +142,11 @@ int main()
     way = { { 0, 0 }, { 60, 0 } };
     bot = { 30, 1 };
     moveStart();
-    CHECK(up.onStep && OnlyTheFailedJoin(up, up.at, false)); // the step's end has no path and the move has no later point: dropped
-    CHECK(!OnlyTheFailedJoin(up, up.at, true) && !OnlyTheFailedJoin(up, up.at + 1, false)); // a later point, or another join: kept
+    CHECK(up.onStep && OnlyTheFailedJoin(up, 0.0f, false)); // the step's end has no path and the move has no later point: dropped
+    CHECK(OnlyTheFailedJoin(up, 0.8f * 0.8f, false)); // the join is a second point on the same spot, nearer to the bot: dropped too
+    CHECK(!OnlyTheFailedJoin(up, 0.0f, true) && !OnlyTheFailedJoin(up, 3.1f * 3.1f, false)); // a later point, or another join: kept
     up.onStep = false;
-    CHECK(!OnlyTheFailedJoin(up, up.at, false));
+    CHECK(!OnlyTheFailedJoin(up, 0.0f, false));
     std::size_t closed = 99;
     auto const goesOn = [&](std::size_t at)
     {

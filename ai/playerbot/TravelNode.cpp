@@ -1517,7 +1517,7 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
         bool const goesOn = RouteJoin::MoveGoesOn(fullPath.size(), up.at, GapCut::kLongStepSq, // ClipPath ends a move at a long step
             [&](std::size_t i) { return fullPath[i].point.GetMapId() == startPos.GetMapId() && fullPath[i].isWalkable(); },
             [&](std::size_t a, std::size_t b) { return fullPath[a].point.sqDistance(fullPath[b].point); });
-        bool const mayKeep = up.beside ? !RouteJoin::OnlyTheFailedJoin(up, joinAt, goesOn) : badJoin.bad == RouteJoin::kFar && up.at != joinAt;
+        bool const mayKeep = up.beside ? !RouteJoin::OnlyTheFailedJoin(up, beginPos.sqDistance(fullPath[up.at].point), goesOn) : badJoin.bad == RouteJoin::kFar && up.at != joinAt;
         if (mayKeep && RouteJoin::On().load(std::memory_order_relaxed))
         {
             WorldPosition const upPos = fullPath[up.at].point;
