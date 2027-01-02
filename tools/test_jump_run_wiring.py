@@ -97,6 +97,16 @@ class JumpRunWiringTest(unittest.TestCase):
     def test_turns_come_in_time(self):
         self.assertIn("aiDelayMs = ai::JumpRunTurnWaitMs(stepAi, aiDelayMs);", read(ROOT / "runtime" / "BotManager.cpp"))
 
+    def test_each_setting_goes_to_its_own_place(self):
+        load = body(TRAVEL, "void ai::JumpRunReloadConfig()")
+        self.assertEqual(re.findall(r'"(AiPlayerbot\.ShowJump\w+)"', load), list(KEYS))
+        n = len(KEYS)
+        self.in_order(load, [f"std::string value[{n}];", f"for (int i = 0; i < {n}; ++i)",
+                             "JR::Apply(JR::Cfg(), " + ", ".join(f"value[{i}]" for i in range(n)) + ");"])
+        policy = read(ROOT / "runtime/policy/movement/JumpRunPolicy.h")
+        self.assertRegex(policy, r"Apply\(Config& c, std::string const& style, std::string const& hold, std::string const& heartbeat,\s+"
+                                 r"std::string const& lead, std::string const& placeAgain\)")
+
     def test_settings_live_and_documented(self):
         self.in_order(HOST, ["ai::JumpShowReloadConfig();", "ai::JumpRunReloadConfig();"])
         self.assertIn("ai::JumpRunPolicy::TakeLine(", HOST)

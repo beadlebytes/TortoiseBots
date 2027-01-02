@@ -5283,9 +5283,9 @@ AiPlayerbot.JumpInBg = 0
 # Style 2: players get a running jump this long before it takes off, 0 to 300 ms. The game
 # client starts the jump pose only for a jump it gets early. 0 = at take-off, try 100.
 #AiPlayerbot.ShowJumpLeadMs = 0
-# 1 = with ShowJumpLeadMs, players also get the bot's place at the take-off, due 1 ms before
-# the jump, on foot and mounted. It should end a small fall the game client may start by itself
-# while the jump waits, which would cost the jump its pose. 0 = not sent.
+# Style 2 with ShowJumpLeadMs above 0: 1 = players also get the bot's place at the take-off,
+# due 1 ms before the jump, on foot and mounted. It should end a small fall the game client
+# may start by itself while the jump waits, which would cost the jump its pose. 0 = not sent.
 #AiPlayerbot.ShowJumpPlaceAgain = 0
 # 1 = players get one path when a bot sets off. 0 = two at once, the core's own and right after
 # it the checked route the bot walks. Works without the jump settings above. Live on

@@ -570,7 +570,7 @@ A player's client plays jumps and landings a little later, by their time stamp. 
 
 With style 2, `ShowJumpLeadMs` (default 0, try 100, at most 300) sends each running jump that long before it takes off. The client starts the jump pose only for a jump that has to wait there; one that is due at once flies with running legs. In the same moment players get the bot's place with "forward" on (after a landing the landing is that place), then the jump from the spot the bot runs to by then. The server takes off at that time too, so the arc, a turn in the air and the landing count from there. A bend, or the end of the way, before the take-off skips the jump, counted in `cornerSkips`. The time from a mounted landing to the next jump in the `TRAVELJUMP` line is without the lead.
 
-`ShowJumpPlaceAgain` (default 0, try 1) needs `ShowJumpLeadMs` above 0. Between the place and the jump players then also get the bot's place at the take-off, due 1 ms before the jump, on foot and mounted. The game client drops the pose of a jump when it already has the bot falling, and it may start such a fall by itself while the jump waits; a place that says "running" ends it. That is read in the client, not proven on screen.
+`ShowJumpPlaceAgain` (default 0, try 1) needs style 2 and `ShowJumpLeadMs` above 0. Between the place and the jump players then also get the bot's place at the take-off, due 1 ms before the jump, on foot and mounted. The game client drops the pose of a jump when it already has the bot falling, and it may start such a fall by itself while the jump waits; a place that says "running" ends it. That is read in the client, not proven on screen.
 
 A bot takes a new style at its next jump or landing. A bot in a hidden run when the style, `TravelJump` or `ShowJumpsToPlayers` is switched off gets its path or a stop within a turn.
 
@@ -582,7 +582,7 @@ A player who comes into view during a hidden run gets the bot with its whole pat
 - `paths held`: held back after a landing. `never sent`: the next jump came first, or the bot was stopped, attacked or teleported.
 - `hidden`: paths of style 2 that players did not get. `stops`: the stops before a jump. `spare`: the straight path that comes with every kept route and used to go out right before it.
 - `shown again`: hidden runs that ended with their path sent.
-- `places`: places sent in a run. `stops`: stops sent because nothing else had told players that the bot stands, or in place of the core's own stop. `moved back`: the server was more than 0.25 yd further than the bot on the players' screens, so the stop went to the players' spot and the bot with it. The `JUMPSHOW` line has the same two, with what players really got.
+- `places`: places sent in a run. `stops`: stops sent because nothing else had told players that the bot stands, or in place of the core's own stop. `moved back`: the server was more than 0.25 yd further than the bot on the players' screens, so the stop went to the players' spot and the bot with it. The `JUMPSHOW` line has the same two, with what players really got; its `places` also counts the second places of `ShowJumpPlaceAgain`.
 - `paths soon after a landing`: paths and stops that went out within `ShowJumpPathHoldMs` of a landing in style 1 or 2, by the name of what sent them. These can still swallow a landing. Without any, the brackets are missing.
 
 ### One path per walk line (`AiPlayerbot.ShowOnePathPerWalk`)
