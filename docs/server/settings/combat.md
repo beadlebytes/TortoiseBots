@@ -36,6 +36,7 @@ These settings configure health and mana trigger percentages, engagement ranges,
 | [`AiPlayerbot.InterruptAllowStun`](#aiplayerbotinterruptallowstun) | `0` | A stun (Bash, Hammer of Justice, War Stomp, Repentance, Intercept) counts as an interrupt. Recommended on. |
 | [`AiPlayerbot.SpellFacingPrecheck`](#aiplayerbotspellfacingprecheck) | `0` | Bots skip casts the target's facing makes impossible (Gouge from behind, Backstab from the front) without probing them. Recommended on. |
 | [`AiPlayerbot.CasterStopsInRange`](#aiplayerbotcasterstopsinrange) | `0` | Casters, healers and hunters stop running as soon as their target is in casting range and in sight. |
+| [`AiPlayerbot.CutCastEndsWait`](#aiplayerbotcutcastendswait) | `0` | A bot whose cast the server breaks off goes on at once, not after the rest of the cast's time. |
 | [`AiPlayerbot.RangedPull`](#aiplayerbotrangedpull) | `1` | Enables automatic ranged openings for commanded tank pulls. |
 | [`AiPlayerbot.RangedPullMeleeApproach`](#aiplayerbotrangedpullmeleeapproach) | `20` | Walk-in approach threshold in yards before tank pulls open from range. |
 | [`AiPlayerbot.PullDpsJoinDelay`](#aiplayerbotpulldpsjoindelay) | `10` | Seconds party DPS wait after a tank pull before joining combat. |
@@ -299,6 +300,21 @@ A bot out of range runs to its target with the action `reach spell`. In the open
 With the setting on, the same rule is asked at the start of each of the bot's turns in a fight, for the chase that `reach spell` began and as long as its target is still the bot's target. The stop distance is the same: 3 yards inside the range. Nothing else is stopped: fleeing, spreading out, jumps, knockbacks, walks to a point (also most walks into range inside dungeons), melee and walks to a friend to heal.
 
 The line `caster stuck totals` counts the stops (`stops=`) while [`AiPlayerbot.CasterMoveStuckLog`](logging.md#aiplayerbotcastermovestucklog) is on.
+
+</details>
+
+### `AiPlayerbot.CutCastEndsWait`
+Whether a bot goes on at once when the server breaks off its cast.
+**Default:** `0` · **Values:** `0` off (as before), `1` on, `2` on for bots whose id divided by 2 is even, to compare both halves in the same hour · **Restart:** not needed (`.reload config`)
+
+<details>
+<summary>How it works in detail</summary>
+
+A bot that begins a cast waits for the cast's time, or for the global cooldown if that is longer. When the server breaks the cast off (an interrupt such as Kick, a target that is gone), nothing ended that wait: the bot stood idle for the rest of it.
+
+With the setting on, the server's message leaves a note, and the bot's next update ends the wait, unless another cast is running or something else set a new wait in the meantime, such as a walk. The bot also forgets the global cooldown of the broken-off cast, as the server does. An order to wait still counts in full. A channel that is cut short is not covered: the server sends the bot nothing then.
+
+The line `caster stuck totals` counts the ended waits (`waitsended=`) and the time from a cut to the next cast (`nextcastms=`) while [`AiPlayerbot.CasterMoveStuckLog`](logging.md#aiplayerbotcastermovestucklog) is on.
 
 </details>
 

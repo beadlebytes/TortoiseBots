@@ -2,6 +2,7 @@
 #include "playerbot/PlayerbotAI.h"
 #include "playerbot/strategy/AiObjectContext.h"
 #include "playerbot/strategy/Value.h"
+#include "playerbot/policy/combat/CutCastWaitPolicy.h"
 
 namespace ai
 {
@@ -23,11 +24,13 @@ namespace ai
             id = 0;
             target.Set(0);
             time = 0;
+            wait.Forget();
         }
     public:
         uint32 id;
         ObjectGuid target;
         time_t time;
+        CutCastWait::Note wait; // the cast the bot's wait belongs to; also an instant one, which `id` leaves out
     };
 
     class LastSpellCastValue : public ManualSetValue<LastSpellCast&>

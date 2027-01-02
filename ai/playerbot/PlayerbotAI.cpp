@@ -600,6 +600,22 @@ void PlayerbotAI::UpdateAI(uint32 elapsed, bool minimal)
         UpdateLeadTrail();
     }
 
+    // AiPlayerbot.CutCastEndsWait: the server broke the bot's cast off, so the rest of the wait for it is idle time.
+    bool const cutCastEndsWait = ai::CutCastWait::AppliesTo(ai::CutCastWait::Mode().load(std::memory_order_relaxed), bot->GetGUIDLow());
+    if (cutCastEndsWait && !isWaiting && aiInternalUpdateDelay > sPlayerbotAIConfig.reactDelay)
+    {
+        ai::CutCastWait::Note& castWait = aiObjectContext->GetValue<LastSpellCast&>("last spell cast")->Get().wait;
+        uint32 gcdStartMs = 0;
+        if (castWait.IsCut() && castWait.Take(aiInternalUpdateDelay, bot->IsNonMeleeSpellCasted(false, false, true), gcdStartMs))
+        {
+            aiInternalUpdateDelay = sPlayerbotAIConfig.reactDelay;
+            // The core dropped its global cooldown with the cast.
+            if (gcdStartMs && gcdStartMs == spellGcdStartMs_)
+                spellGcdDurationMs_ = 0;
+            TortoiseBots::CasterMoveStuckLog::NoteWaitEnded(bot);
+        }
+    }
+
     if(aiInternalUpdateDelay > elapsed)
     {
         aiInternalUpdateDelay -= elapsed;
@@ -4057,6 +4073,7 @@ void PlayerbotAI::SpellInterrupted(uint32 spellid)
     else
         SetAIInternalUpdateDelay(sPlayerbotAIConfig.reactDelay);
 
+    lastSpell.wait.Forget(); // the wait set here stands (CutCastEndsWait)
     lastSpell.id = 0;
 }
 
@@ -4202,6 +4219,10 @@ void PlayerbotAI::DoNextAction(bool min, bool forceActivity)
     // reload). Clear it before any move of the new tick is dispatched.
     if (bot->m_movementInfo.HasMovementFlag(MOVEFLAG_WALK_MODE))
         bot->m_movementInfo.RemoveMovementFlag(MOVEFLAG_WALK_MODE);
+
+    // From here on the bot's wait is this turn's, no longer that of an older cast.
+    if (ai::CutCastWait::AppliesTo(ai::CutCastWait::Mode().load(std::memory_order_relaxed), bot->GetGUIDLow()))
+        aiObjectContext->GetValue<LastSpellCast&>("last spell cast")->Get().wait.Forget();
 
     // Before the engine, so the cast can start in this very turn.
     if (!minimal && !min)
@@ -4968,6 +4989,9 @@ bool PlayerbotAI::DoSpecificAction(const std::string& name, Event event, bool si
     // is an order the trace shows. Internal callers pass the bot as owner.
     if (requester && bot && requester->GetObjectGuid() != bot->GetObjectGuid())
         TortoiseBots::WhyTraceService::Instance().NoteOrderAction(this, requester, name, event.getSource());
+    // An action outside the bot's own turn, such as an order: a wait it sets is not that of an older cast.
+    if (ai::CutCastWait::AppliesTo(ai::CutCastWait::Mode().load(std::memory_order_relaxed), bot->GetGUIDLow()))
+        aiObjectContext->GetValue<LastSpellCast&>("last spell cast")->Get().wait.Forget();
     for (uint8 i = 0 ; i < (uint8)BotState::BOT_STATE_ALL; i++)
     {
         Engine* engine = engines[i];
