@@ -97,7 +97,7 @@ CS::End Judge(PlayerbotAI* ai, Player* bot, Unit* target, std::uint64_t stuckTar
     }
     if (!sServerFacade.IsAlive(target))
         return CS::End::TargetDead;
-    if (target == bot || !sServerFacade.IsHostileTo(bot, target))
+    if (target == bot || sServerFacade.IsFriendlyTo(bot, target)) // neutral beasts are prey
         return CS::End::NotHostile;
     turn.hostile = true;
     if (bot->IsNonMeleeSpellCasted(false, false, true))

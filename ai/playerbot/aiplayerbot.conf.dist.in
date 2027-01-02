@@ -443,12 +443,13 @@ AiPlayerbot.StuckTravelTeleport = 1
 # At most one line a bot in this many seconds (0 to 3600, 0 = every one); the totals count all.
 # AiPlayerbot.CasterMoveStuckLogEverySeconds = 10
 
-# 1 = a caster, healer or hunter that runs towards its target to cast stops as soon as the target is in range and in sight.
-# 0 = as before: with the target coming closer it can run on, and a moving bot can't cast. 2 = only bots with an even id, to
+# 1 = a caster, healer or hunter that runs towards its target to cast stops at its next turn once the target is in range and in sight.
+# 0 = as before: with the target coming closer it can run on, and a moving bot can't start a spell with a cast time. 2 = only bots with an even id, to
 # compare. Live on `.reload config`.
 # AiPlayerbot.CasterStopsInRange = 0
 
-# 1 = when the server breaks off a bot's cast (an interrupt such as Kick, a target that is gone), the bot goes on at once.
+# 1 = when the server breaks off a bot's cast (an interrupt such as Kick, a target that is gone), the bot goes on at its next
+# update: within 0.4 seconds in a fight, up to 3 seconds outside one.
 # 0 = as before: it stands idle for the rest of the cast's time. 2 = only bots whose id divided by 2 is even, to compare.
 # Live on `.reload config`.
 # AiPlayerbot.CutCastEndsWait = 0

@@ -781,8 +781,6 @@ bool MovementAction::LaunchLandWalk(Player* bot, const WorldPosition& endPos, bo
     return true;
 }
 
-// Counts each stop of a bot on land once, by the walk that brought it there, and names those that end above the floor.
-// A stop in shallow water, or under a bridge or dock, is counted apart, and named when the bot is under the ground there.
 bool MovementAction::StopReachInRange(PlayerbotAI* ai, Unit* target, float range, bool moving)
 {
     Player* const bot = ai->GetBot();
@@ -794,7 +792,7 @@ bool MovementAction::StopReachInRange(PlayerbotAI* ai, Unit* target, float range
     return true;
 }
 
-void MovementAction::StopCasterInRange(PlayerbotAI* ai, LastMovement const& lastMove)
+void MovementAction::StopCasterInRange(PlayerbotAI* ai, LastMovement& lastMove)
 {
     std::uint32_t const mode = CasterStop::Mode().load(std::memory_order_relaxed);
     Player* const bot = ai->GetBot();
@@ -814,14 +812,19 @@ void MovementAction::StopCasterInRange(PlayerbotAI* ai, LastMovement const& last
         return;
     Unit* const target = ai->GetAiObjectContext()->GetValue<Unit*>("current target")->Get();
     if (!target || !lastMove.chase.Runs(motion->GetCurrent(), target->GetObjectGuid().GetRawValue()) ||
-        !sServerFacade.IsAlive(target) || !sServerFacade.IsHostileTo(bot, target))
+        !sServerFacade.IsAlive(target) || sServerFacade.IsFriendlyTo(bot, target)) // a neutral beast is prey too
         return;
     if (!ai->IsRanged(bot) && !PlayerbotAI::IsHeal(bot))
         return;
     if (StopReachInRange(ai, target, lastMove.chase.range, true))
+    {
+        lastMove.chase = CasterStop::Chase();
         TortoiseBots::CasterMoveStuckLog::NoteStop(bot);
+    }
 }
 
+// Counts each stop of a bot on land once, by the walk that brought it there, and names those that end above the floor.
+// A stop in shallow water, or under a bridge or dock, is counted apart, and named when the bot is under the ground there.
 void MovementAction::NoteFloorAtRest(Player* bot, LastMovement& lastMove)
 {
     if (!lastMove.floorMark.NewStop(bot->movespline->GetId(), bot->movespline->Finalized()))
@@ -5126,6 +5129,10 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
         {
             bot->SetTargetGuid(obj->getObjectGuid()); //Needed to keep chase going in combat.
             bot->Attack((Unit*)obj, false); //Needed to keep chase going in combat.
+            // The chase now serves this action: a walk into melee joining it is not stopped at casting range.
+            CasterStop::Chase& chase = AI_VALUE(LastMovement&, "last movement").chase;
+            if (chase.generator == mm.GetCurrent())
+                chase.range = ChaseCastRange();
             return true;
         }
     }

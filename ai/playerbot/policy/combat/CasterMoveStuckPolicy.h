@@ -128,8 +128,10 @@ struct Totals
     // From a cut by the server to the bot's next cast in the same fight: bots that could act, and held ones apart.
     std::uint64_t nextCasts = 0;
     std::uint64_t nextCastMs = 0;
+    std::uint64_t nextLate = 0; // later than kNextLateMs after the wait's own end: in neither of the two above
     std::uint64_t heldNextCasts = 0;
     std::uint64_t heldNextCastMs = 0;
+    std::uint64_t heldNextLate = 0;
     std::uint64_t waitsEnded = 0; // AiPlayerbot.CutCastEndsWait ended the wait
 
     void Add(Totals const& o)
@@ -158,11 +160,16 @@ struct Totals
         stops += o.stops;
         nextCasts += o.nextCasts;
         nextCastMs += o.nextCastMs;
+        nextLate += o.nextLate;
         heldNextCasts += o.heldNextCasts;
         heldNextCastMs += o.heldNextCastMs;
+        heldNextLate += o.heldNextLate;
         waitsEnded += o.waitsEnded;
     }
 };
+
+// A next cast later than this after the wait for a cut cast would have run out is counted apart.
+constexpr std::int64_t kNextLateMs = 3000;
 
 // A time that may not be known.
 struct Mark
@@ -260,6 +267,12 @@ public:
         m_cutFrom = Mark();
         if (!from.set || !m_fight || Gap(nowMs))
             return;
+        // A walk to the next target or a stretch with the wand, not the wait: a few of them would drown the rest.
+        if (from.Ago(nowMs) > m_cutRestMs + kNextLateMs)
+        {
+            ++(m_cutHeld ? totals.heldNextLate : totals.nextLate);
+            return;
+        }
         ++(m_cutHeld ? totals.heldNextCasts : totals.nextCasts);
         (m_cutHeld ? totals.heldNextCastMs : totals.nextCastMs) += static_cast<std::uint64_t>(from.Ago(nowMs));
     }
@@ -313,6 +326,7 @@ public:
         m_cutHeld = state == CutWhile::Held;
         std::int64_t const left = static_cast<std::int64_t>(waitMs) - static_cast<std::int32_t>(sent.ms - m_update.ms);
         std::uint64_t const restMs = left > 0 ? static_cast<std::uint64_t>(left) : 0;
+        m_cutRestMs = static_cast<std::int64_t>(restMs);
         if (state != CutWhile::Free)
         {
             bool const walking = state == CutWhile::Walking;
@@ -496,6 +510,7 @@ private:
     std::uint32_t m_cutSpell = 0;
     Mark m_cutFrom; // the cut the next cast is timed from
     bool m_cutHeld = false;
+    std::int64_t m_cutRestMs = 0; // the wait left at that cut
 };
 
 // "reach spell" -> "reach_spell": one word per field.
@@ -526,7 +541,7 @@ inline std::string TotalsLine(Totals const& t, std::uint32_t sec, std::uint32_t 
         "stucksec=%llu stretches=%llu over10s=%llu casts=%llu instants=%llu cut=%llu deaths=%llu refused=%llu noturn=%llu "
         "linesheldback=%llu servercut=%llu restms=%llu restmaxms=%llu walkcut=%llu walkrestms=%llu "
         "heldcut=%llu heldrestms=%llu stops=%llu "
-        "nextcasts=%llu nextcastms=%llu heldnextcasts=%llu heldnextcastms=%llu waitsended=%llu", kGroups, group, sec,
+        "nextcasts=%llu nextcastms=%llu nextlate=%llu heldnextcasts=%llu heldnextcastms=%llu heldnextlate=%llu waitsended=%llu", kGroups, group, sec,
         static_cast<unsigned long long>(t.fights), static_cast<unsigned long long>(t.fightMs / 1000),
         static_cast<unsigned long long>(t.targetMs / 1000), static_cast<unsigned long long>(t.fleeMs / 1000),
         static_cast<unsigned long long>(t.stuckMs / 1000), static_cast<unsigned long long>(t.stretches),
@@ -539,7 +554,9 @@ inline std::string TotalsLine(Totals const& t, std::uint32_t sec, std::uint32_t 
         static_cast<unsigned long long>(t.walkRestMs), static_cast<unsigned long long>(t.heldCut),
         static_cast<unsigned long long>(t.heldRestMs), static_cast<unsigned long long>(t.stops),
         static_cast<unsigned long long>(t.nextCasts), static_cast<unsigned long long>(t.nextCastMs),
+        static_cast<unsigned long long>(t.nextLate),
         static_cast<unsigned long long>(t.heldNextCasts), static_cast<unsigned long long>(t.heldNextCastMs),
+        static_cast<unsigned long long>(t.heldNextLate),
         static_cast<unsigned long long>(t.waitsEnded));
     return buf;
 }
