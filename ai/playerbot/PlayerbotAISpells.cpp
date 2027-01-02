@@ -30,6 +30,16 @@ using namespace ai;
 
 namespace
 {
+// AiPlayerbot.CutCastEndsWait: the wait that begins with this cast is the cast's own. gcdStartMs: right after
+// NoteSpellGlobalCooldown, which leaves the mark alone for a spell without a global cooldown.
+void NoteCastWait(Player* bot, AiObjectContext* context, SpellEntry const* info, uint32 gcdStartMs)
+{
+    if (!ai::CutCastWait::AppliesTo(ai::CutCastWait::Mode().load(std::memory_order_relaxed), bot->GetGUIDLow()))
+        return;
+    bool const ownGcd = info->StartRecoveryCategory == SPELLCATEGORY_GLOBAL && info->StartRecoveryTime;
+    context->GetValue<LastSpellCast&>("last spell cast")->Get().wait.Begin(info->Id, ownGcd ? gcdStartMs : 0);
+}
+
 // Would Spell::prepare() refuse this cast for lack of power?
 //
 // The throwaway Spell the CanCastSpell probes build never runs prepare(), and
@@ -1436,6 +1446,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, Unit* target, Item* itemTarget, bool
     NoteSpellGlobalCooldown(pSpellInfo);
     C3NoteCast(pSpellInfo, GetSpellCastDuration(spell)); // C3-0 (BOTPERF host on): the cast gap
     TortoiseBots::CasterMoveStuckLog::NoteCast(bot, spell);
+    NoteCastWait(bot, aiObjectContext, pSpellInfo, spellGcdStartMs_);
 
     PlayAttackEmote(6);
 
@@ -1595,6 +1606,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, GameObject* goTarget, Item* itemTarg
     NoteSpellGlobalCooldown(pSpellInfo);
     C3NoteCast(pSpellInfo, GetSpellCastDuration(spell)); // C3-0 (BOTPERF host on): the cast gap
     TortoiseBots::CasterMoveStuckLog::NoteCast(bot, spell);
+    NoteCastWait(bot, aiObjectContext, pSpellInfo, spellGcdStartMs_);
 
     PlayAttackEmote(6);
 
@@ -1747,6 +1759,7 @@ bool PlayerbotAI::CastSpell(uint32 spellId, float x, float y, float z, Item* ite
         return false;
     NoteSpellGlobalCooldown(pSpellInfo);
     TortoiseBots::CasterMoveStuckLog::NoteCast(bot, spell);
+    NoteCastWait(bot, aiObjectContext, pSpellInfo, spellGcdStartMs_);
 
     if (pSpellInfo->Effect[0] == SPELL_EFFECT_OPEN_LOCK ||
         pSpellInfo->Effect[0] == SPELL_EFFECT_SKINNING)

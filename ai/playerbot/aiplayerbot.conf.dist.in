@@ -448,6 +448,11 @@ AiPlayerbot.StuckTravelTeleport = 1
 # compare. Live on `.reload config`.
 # AiPlayerbot.CasterStopsInRange = 0
 
+# 1 = when the server breaks off a bot's cast (an interrupt such as Kick, a target that is gone), the bot goes on at once.
+# 0 = as before: it stands idle for the rest of the cast's time. 2 = only bots whose id divided by 2 is even, to compare.
+# Live on `.reload config`.
+# AiPlayerbot.CutCastEndsWait = 0
+
 # 1 = a bot that walks from dry ground into deep water swims along the surface. 0 = as before: it follows the sea floor first
 # and comes up later. At 1 swimmers also stay up over the last 50 yd before a goal that is not under water. Line every five minutes, also at 0: "ways into deep water ...". Live on `.reload config`.
 # AiPlayerbot.LiftWalkIntoWater = 0

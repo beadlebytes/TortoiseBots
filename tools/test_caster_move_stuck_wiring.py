@@ -24,7 +24,7 @@ HOST = read("host/BotHostAdapter.cpp")
 class CasterMoveStuckWiringTest(unittest.TestCase):
     def test_every_call_leaves_at_once_when_off(self):
         calls = re.findall(r"^void (\w+)\(", HEADER, re.M)
-        self.assertEqual(len(calls), 11)
+        self.assertEqual(len(calls), 12)
         for name in calls:
             self.assertRegex(GLUE, r"\nvoid %s\([^)]*\)\n\{\n    if \(!On\(\)" % name)
 

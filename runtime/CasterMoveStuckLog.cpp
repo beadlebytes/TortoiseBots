@@ -235,6 +235,15 @@ void NoteStop(Player* bot)
     ++shard.totals.stops;
 }
 
+void NoteWaitEnded(Player* bot)
+{
+    if (!On() || !bot)
+        return;
+    Shard& shard = ShardOf(bot->GetGUIDLow());
+    std::lock_guard<std::mutex> const guard(shard.lock);
+    ++shard.totals.waitsEnded;
+}
+
 void NoteRefused(Player* bot)
 {
     if (!On() || !bot)
@@ -263,6 +272,8 @@ void NoteCast(Player* bot, Spell* spell)
     {
         std::lock_guard<std::mutex> const guard(shard.lock);
         auto const it = shard.bots.find(guid);
+        if (it != shard.bots.end() && !spell->IsAutoRepeat())
+            it->second.NoteNextCast(WorldTimer::getMSTime(), shard.totals);
         due = it != shard.bots.end() &&
             it->second.NoteCast(WorldTimer::getMSTime(), spellId, barMs, channelMs, shard.totals, MinMs(), LogEveryMs(), stretch);
     }

@@ -46,6 +46,7 @@
 #include "../runtime/CasterMoveStuckLog.h"
 #include "../ai/playerbot/policy/combat/CasterMoveStuckPolicy.h"
 #include "../ai/playerbot/policy/combat/CasterStopPolicy.h"
+#include "../ai/playerbot/policy/combat/CutCastWaitPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelStandPolicy.h"
 #include "../ai/playerbot/policy/travel/TravelTriggerPolicy.h"
 #include "../ai/playerbot/policy/travel/MoveLegPolicy.h"
@@ -387,6 +388,10 @@ static void ReloadTurnCapKeys()
     if (casterStop != ai::CasterStop::Mode().exchange(casterStop))
         TB_LOG_BASIC("TortoiseBots: casters stop running once their target is in range and in sight (AiPlayerbot.CasterStopsInRange): %u%s",
             casterStop, casterStop == 2 ? " (even ids)" : "");
+    uint32 const cutWait = ai::CutCastWait::ClampMode(ReadLiveConfUint("CutCastEndsWait", "AiPlayerbot.CutCastEndsWait"));
+    if (cutWait != ai::CutCastWait::Mode().exchange(cutWait))
+        TB_LOG_BASIC("TortoiseBots: a cast the server breaks off ends the bot's wait for it (AiPlayerbot.CutCastEndsWait): %u%s",
+            cutWait, cutWait == 2 ? " (id / 2 even)" : "");
     uint32 const holdSec = ai::HoldObject::ClampSec(ReadLiveConfUint("RpgSkipHoldSec", "AiPlayerbot.RpgSkipHoldSec"));
     if (holdSec != ai::HoldObject::LimitSec().exchange(holdSec))
         TB_LOG_BASIC("TortoiseBots: bots leave an object alone whose spell holds the user this long (AiPlayerbot.RpgSkipHoldSec): %u s%s",

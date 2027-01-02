@@ -125,6 +125,12 @@ struct Totals
     std::uint64_t heldCut = 0;
     std::uint64_t heldRestMs = 0;
     std::uint64_t stops = 0; // AiPlayerbot.CasterStopsInRange stopped the bot
+    // From a cut by the server to the bot's next cast in the same fight: bots that could act, and held ones apart.
+    std::uint64_t nextCasts = 0;
+    std::uint64_t nextCastMs = 0;
+    std::uint64_t heldNextCasts = 0;
+    std::uint64_t heldNextCastMs = 0;
+    std::uint64_t waitsEnded = 0; // AiPlayerbot.CutCastEndsWait ended the wait
 
     void Add(Totals const& o)
     {
@@ -150,6 +156,11 @@ struct Totals
         heldCut += o.heldCut;
         heldRestMs += o.heldRestMs;
         stops += o.stops;
+        nextCasts += o.nextCasts;
+        nextCastMs += o.nextCastMs;
+        heldNextCasts += o.heldNextCasts;
+        heldNextCastMs += o.heldNextCastMs;
+        waitsEnded += o.waitsEnded;
     }
 };
 
@@ -242,6 +253,17 @@ public:
         return Close(nowMs, castMs ? End::Cast : End::InstantCast, true, totals, minMs, logEveryMs, out);
     }
 
+    // Any accepted cast but a wand or bow that repeats by itself, before its NoteCast.
+    void NoteNextCast(std::uint32_t nowMs, Totals& totals)
+    {
+        Mark const from = m_cutFrom;
+        m_cutFrom = Mark();
+        if (!from.set || !m_fight || Gap(nowMs))
+            return;
+        ++(m_cutHeld ? totals.heldNextCasts : totals.nextCasts);
+        (m_cutHeld ? totals.heldNextCastMs : totals.nextCastMs) += static_cast<std::uint64_t>(from.Ago(nowMs));
+    }
+
     // The bar ran to its end: a later refusal of the same spell is no cut.
     void NoteDone(std::uint32_t spell)
     {
@@ -287,6 +309,8 @@ public:
         m_cutSent = Mark();
         if (!sent.set || !m_update.set || m_cutCastMs != m_cast.ms)
             return;
+        m_cutFrom = state == CutWhile::Walking ? Mark() : sent;
+        m_cutHeld = state == CutWhile::Held;
         std::int64_t const left = static_cast<std::int64_t>(waitMs) - static_cast<std::int32_t>(sent.ms - m_update.ms);
         std::uint64_t const restMs = left > 0 ? static_cast<std::uint64_t>(left) : 0;
         if (state != CutWhile::Free)
@@ -320,6 +344,7 @@ public:
             m_fight = true;
             ++totals.fights;
             m_walkSeen = false;
+            m_cutFrom = Mark();
         }
         else
         {
@@ -469,6 +494,8 @@ private:
     Mark m_cutSent;
     std::uint32_t m_cutCastMs = 0; // the cast it cut
     std::uint32_t m_cutSpell = 0;
+    Mark m_cutFrom; // the cut the next cast is timed from
+    bool m_cutHeld = false;
 };
 
 // "reach spell" -> "reach_spell": one word per field.
@@ -498,7 +525,8 @@ inline std::string TotalsLine(Totals const& t, std::uint32_t sec, std::uint32_t 
     std::snprintf(buf, sizeof(buf), "caster stuck totals id%%%u=%u: last %u s fights=%llu fightsec=%llu targetsec=%llu fleesec=%llu "
         "stucksec=%llu stretches=%llu over10s=%llu casts=%llu instants=%llu cut=%llu deaths=%llu refused=%llu noturn=%llu "
         "linesheldback=%llu servercut=%llu restms=%llu restmaxms=%llu walkcut=%llu walkrestms=%llu "
-        "heldcut=%llu heldrestms=%llu stops=%llu", kGroups, group, sec,
+        "heldcut=%llu heldrestms=%llu stops=%llu "
+        "nextcasts=%llu nextcastms=%llu heldnextcasts=%llu heldnextcastms=%llu waitsended=%llu", kGroups, group, sec,
         static_cast<unsigned long long>(t.fights), static_cast<unsigned long long>(t.fightMs / 1000),
         static_cast<unsigned long long>(t.targetMs / 1000), static_cast<unsigned long long>(t.fleeMs / 1000),
         static_cast<unsigned long long>(t.stuckMs / 1000), static_cast<unsigned long long>(t.stretches),
@@ -509,7 +537,10 @@ inline std::string TotalsLine(Totals const& t, std::uint32_t sec, std::uint32_t 
         static_cast<unsigned long long>(t.serverCut), static_cast<unsigned long long>(t.restMs),
         static_cast<unsigned long long>(t.restMaxMs), static_cast<unsigned long long>(t.walkCut),
         static_cast<unsigned long long>(t.walkRestMs), static_cast<unsigned long long>(t.heldCut),
-        static_cast<unsigned long long>(t.heldRestMs), static_cast<unsigned long long>(t.stops));
+        static_cast<unsigned long long>(t.heldRestMs), static_cast<unsigned long long>(t.stops),
+        static_cast<unsigned long long>(t.nextCasts), static_cast<unsigned long long>(t.nextCastMs),
+        static_cast<unsigned long long>(t.heldNextCasts), static_cast<unsigned long long>(t.heldNextCastMs),
+        static_cast<unsigned long long>(t.waitsEnded));
     return buf;
 }
 

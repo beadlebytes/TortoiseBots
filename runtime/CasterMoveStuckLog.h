@@ -23,6 +23,8 @@ void NoteKnockback(Player* bot);
 void NoteFlee(Player* bot);
 // AiPlayerbot.CasterStopsInRange stopped the bot.
 void NoteStop(Player* bot);
+// AiPlayerbot.CutCastEndsWait ended the wait for a cast the server cut.
+void NoteWaitEnded(Player* bot);
 // A spell with a cast time was refused because the bot moves. A wish may ask several times.
 void NoteRefused(Player* bot);
 // The core accepted this cast.

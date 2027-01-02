@@ -637,6 +637,19 @@ void PlayerbotAI::HandleBotOutgoingPacket(const WorldPacket& packet)
             }
         }
         TortoiseBots::CasterMoveStuckLog::NoteCastResult(bot, packet, GetAIInternalUpdateDelay());
+        // AiPlayerbot.CutCastEndsWait. Only a note: this may come from inside Spell::cancel, with the cut spell still in its
+        // slot. UpdateAI decides.
+        if (packet.size() >= 6 &&
+            ai::CutCastWait::AppliesTo(ai::CutCastWait::Mode().load(std::memory_order_relaxed), bot->GetGUIDLow()))
+        {
+            WorldPacket p(packet);
+            p.rpos(0);
+            uint32 spellId;
+            uint8 status, reason;
+            p >> spellId >> status >> reason;
+            if (status != 0 && reason == SPELL_FAILED_INTERRUPTED)
+                aiObjectContext->GetValue<LastSpellCast&>("last spell cast")->Get().wait.Cut(spellId, GetAIInternalUpdateDelay());
+        }
         botOutgoingPacketHandlers.AddPacket(packet);
         return;
     }
