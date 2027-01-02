@@ -897,6 +897,23 @@ Jumps have four `S` lines: `travel jump jumped` and `travel jump refused` (tries
 
 `need purpose <name>` (temporary) is the whole question whether a bot needs a trip of that kind (`need purpose Vendor`, `need purpose Repair` and so on; trainer trips are not asked this way). It takes nearly all of the `selfUs` of `need travel purpose`: compare that value's `inclUs` with logs from before. To follow a name that costs little, raise `AiPlayerbot.TurnProfileTop` (200), else it is missing in the windows where it was cheap.
 
+**Standing bots (`STANDING`, `STANDPROF`):** a turn counts as standing when the bot stood there before it, with no fight, dungeon run or master (kind `idle` of `BOTPERF kinds`). What the turn then did is another matter. With `AiPlayerbot.BotPerfHost = 1`, one `STANDING` line per window sorts these turns, each name as turns/microseconds in all/longest turn. A turn goes to one name only:
+
+- `fight`: In a fight, or with a victim, after the turn.
+- `cut`: Stopped at the turn deadline (`AiPlayerbot.BotTurnDeadlineMs`); the work goes on next turn.
+- `route`: Planned a route, or put a finished one from the think pool in place. Any walk whose route was not kept counts, short ones too, so walks to a person to visit are mostly here.
+- `routeWait`: Gave a route to the think pool (`AiPlayerbot.AsyncMovePlan`), or stands waiting for it.
+- `trip`, `noTrip`, `tripEnd`: Searched for, chose or set off on a trip; ended a search without one; its trip arrived, ended or was dropped.
+- `visit`: Chose the next person or thing to visit.
+- `walk`: Moves now (a flight or a jump too), for none of the reasons above.
+- `busy`, `waited`: Held by a cast, a reaction or a wait order; the engine did not run.
+- `cast`, `left`: Started a cast that takes time; not in the world any more (a teleport).
+- `rest`: The engine ran and left none of these traces. That is a bot with nothing to do, but also loot, a quest hand-in, a sale, food or an emote.
+- `turns`, `us`: All of them. `kindTurns`, `kindUs`: The same kind on the `BOTPERF kinds` side, a little more: turns that returned before the AI update and the work around it are in there too.
+- `routeUnread`: Turns run in a parallel phase, where `route` can't be told apart (it is counted for all bots together); they are under another name.
+
+With `AiPlayerbot.TurnProfile = 1` as well, `STANDPROF` lines repeat the `BOTPROF` list for the standing turns alone. `BOTPROF` still holds every turn. Read them with `botprof_summary.py --standing`.
+
 Summarise a log with `python tools/botprof_summary.py <log> --from-min 10 --to-min 15`. The profile costs about 1% of a turn while on and one branch per call while off.
 
 With the profile on, one `BOTPROF graphcache` line per window shows the travel-graph cache lock (the walks between travel nodes, their links and the node routes, shared by all map threads). A walk or link is written on a map thread under a short lock. A move plan that runs on the think pool never writes them: it reads under a hold and keeps its own walks in a scratch that only it sees, which is emptied for the next plan. All counts are for the window:

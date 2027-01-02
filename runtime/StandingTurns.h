@@ -15,50 +15,65 @@
 namespace TortoiseBots {
 namespace StandingTurns {
 
-// What a standing bot's turn did, read from the bot before and after it. One per turn, the first that fits.
+// What a standing bot's turn did, read from the bot before and after it. One per turn, the first that fits; the enum is
+// in the log's order, DidOf() in the order that decides.
 enum Did : uint8_t
 {
-    Fight,   // in a fight or with a victim after the turn
-    Route,   // planned a route (MovementAction::routeRebuildCount)
-    Trip,    // searched for, chose or set off on a trip (travel target now PREPARE, READY or TRAVEL)
-    TripEnd, // its trip arrived, ended or was dropped
-    Visit,   // chose the next person or thing to visit (rpg target)
-    Walk,    // walks now, for none of the reasons above
-    Busy,    // held by a cast, a reaction or a wait order
-    Waited,  // still waiting out its delay: the engine did not run
-    Cast,    // started a cast
-    Nothing, // the engine ran and none of the above came of it
+    Fight,     // in a fight or with a victim after the turn
+    Cut,       // stopped at the turn deadline (AiPlayerbot.BotTurnDeadlineMs): the work goes on next turn
+    Route,     // planned a route, or put one from the think pool in place: any walk whose route was not kept, short ones too
+    RouteWait, // gave a route to the think pool (AiPlayerbot.AsyncMovePlan), or stands waiting for it
+    Trip,      // searched for, chose or set off on a trip (travel target now PREPARE, READY or TRAVEL)
+    NoTrip,    // a trip search ended without a trip
+    TripEnd,   // its trip arrived, ended or was dropped
+    Visit,     // chose the next person or thing to visit (rpg target)
+    Walk,      // moves now (a flight or a jump too), for none of the reasons above
+    Busy,      // held by a cast, a reaction or a wait order
+    Waited,    // the engine did not run: waiting out its delay, or the turn returned before it
+    Cast,      // started a cast that takes time
+    Left,      // not in the world after the turn (a teleport)
+    Rest,      // the engine ran and left none of these traces: nothing to do, but also loot, a quest hand-in, an emote
     DidCount
 };
 
 inline char const* DidName(Did did)
 {
-    static char const* const names[DidCount] = { "fight", "route", "trip", "tripEnd", "visit", "walk", "busy", "waited",
-        "cast", "nothing" };
+    static char const* const names[DidCount] = { "fight", "cut", "route", "routeWait", "trip", "noTrip", "tripEnd",
+        "visit", "walk", "busy", "waited", "cast", "left", "rest" };
     return did < DidCount ? names[did] : "?";
 }
 
 struct Facts
 {
-    bool fighting = false, moving = false, casting = false; // after the turn
+    bool inWorld = true, fighting = false, moving = false, casting = false; // after the turn
+    bool cut = false;            // the deadline stopped it
     bool routePlanned = false;   // during it
+    bool routeLaunched = false;  // a plan is out on the think pool that was not before
+    bool routePending = false;   // one is out
     bool tripChanged = false;    // the travel target's status differs from before the turn
     bool tripOpen = false;       // that status is now PREPARE, READY or TRAVEL
     bool tripSearching = false;  // ... and it is PREPARE: a search goes on, changed or not
+    bool tripSearched = false;   // it was PREPARE before the turn
     bool visitChosen = false;    // another rpg target than before, not none
     bool thought = false, busy = false; // Cadence::TurnOutcome
 };
 
 inline Did DidOf(Facts const& f)
 {
+    if (!f.inWorld)
+        return Left;
     if (f.fighting)
         return Fight;
+    if (f.cut)
+        return Cut;
     if (f.routePlanned)
         return Route;
+    if (f.routeLaunched)
+        return RouteWait;
     if ((f.tripChanged && f.tripOpen) || (f.thought && f.tripSearching))
         return Trip;
     if (f.tripChanged)
-        return TripEnd;
+        return f.tripSearched ? NoTrip : TripEnd;
     if (f.visitChosen)
         return Visit;
     if (f.moving)
@@ -67,7 +82,9 @@ inline Did DidOf(Facts const& f)
         return Busy;
     if (!f.thought)
         return Waited;
-    return f.casting ? Cast : Nothing;
+    if (f.routePending)
+        return RouteWait;
+    return f.casting ? Cast : Rest;
 }
 
 // Atomic: a world phase may run standing turns on runner threads (AiPlayerbot.ParallelWorldTurns 2).
@@ -76,6 +93,7 @@ struct Window
     std::atomic<uint64_t> turns[DidCount];
     std::atomic<uint64_t> us[DidCount];
     std::atomic<uint64_t> maxUs[DidCount];
+    std::atomic<uint64_t> routeUnread{0}; // turns in a parallel phase, where Route can't be told (its count is global)
 
     Window()
     {
@@ -97,9 +115,9 @@ struct Window
         }
     }
 
-    // "STANDING turns= us= kindTurns= kindUs= fight=<turns>/<us>/<longest us> route=.." and start again. Sums, not
+    // "STANDING turns= us= kindTurns= kindUs= routeUnread= fight=<turns>/<us>/<longest us> cut=.." and start again. Sums, not
     // averages, so windows can be added up. kindTurns and kindUs are "BOTPERF kinds"' own numbers for the kind (without
-    // the passive turns its state i adds); kindUs also holds the module's work around the AI update.
+    // the passive turns its state i adds): they also hold turns that returned before the AI update and the work around it.
     std::string TakeLine(uint64_t kindTurns, uint64_t kindUs)
     {
         uint64_t allTurns = 0, allUs = 0;
@@ -115,7 +133,8 @@ struct Window
                 std::to_string(sum) + "/" + std::to_string(longest);
         }
         return "STANDING turns=" + std::to_string(allTurns) + " us=" + std::to_string(allUs) + " kindTurns=" +
-            std::to_string(kindTurns) + " kindUs=" + std::to_string(kindUs) + parts;
+            std::to_string(kindTurns) + " kindUs=" + std::to_string(kindUs) + " routeUnread=" +
+            std::to_string(routeUnread.exchange(0, std::memory_order_relaxed)) + parts;
     }
 };
 

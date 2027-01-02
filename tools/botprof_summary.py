@@ -85,8 +85,9 @@ def main():
 
     names, total_us, turns, windows = read(args.log, args.from_min, args.to_min, args.standing)
     if not windows or not total_us:
-        print("No %s windows in that part of %s (is AiPlayerbot.TurnProfile = 1?)" % (
-            "STANDPROF" if args.standing else "BOTPROF", args.log),
+        print("No %s windows in that part of %s (is AiPlayerbot.TurnProfile = 1%s?)" % (
+            "STANDPROF" if args.standing else "BOTPROF", args.log,
+            " and BotPerfHost = 1" if args.standing else ""),
               file=sys.stderr)
         return 1
 
@@ -97,9 +98,9 @@ def main():
     for (kind, _), item in ranked:
         by_kind[kind] = by_kind.get(kind, 0) + item["self"]
 
-    print("Window: %g min to %s after the first line, %d profile windows (~%.0f s), %d turns" % (
+    print("Window: %g min to %s after the first line, %d profile windows (~%.0f s), %d %s turns" % (
         args.from_min, "end of log" if args.to_min is None else "%g min" % args.to_min,
-        windows, seconds, turns))
+        windows, seconds, turns, "standing" if args.standing else "pool"))
     print("Timed in total: %.1f ms per second of server time; the names below cover %.0f%% of it" % (
         total_us / 1000.0 / seconds, 100.0 * listed_us / total_us))
     print("By kind: " + ", ".join("%s %.0f%%" % (KINDS.get(kind, kind), 100.0 * value / total_us)

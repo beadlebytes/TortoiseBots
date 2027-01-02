@@ -509,6 +509,7 @@ struct StandingBefore
     ai::TravelStatus trip = ai::TravelStatus::TRAVEL_STATUS_NONE;
     uint64_t visit = 0;
     uint32_t routes = 0;
+    void const* plan = nullptr; // the plan out on the think pool, only compared
 };
 StandingBefore StandingSpot(PlayerbotAI* ai)
 {
@@ -519,22 +520,28 @@ StandingBefore StandingSpot(PlayerbotAI* ai)
     if (ai::TravelTarget* const target = context->GetValue<ai::TravelTarget*>("travel target")->Get())
         spot.trip = target->GetStatus();
     spot.visit = context->GetValue<ai::GuidPosition>("rpg target")->Get().GetRawValue();
+    spot.plan = context->GetValue<ai::LastMovement&>("last movement")->Get().asyncPlan.get();
     if (!T4::InParallelBotPhase())
         spot.routes = ai::MovementAction::routeRebuildCount.load(std::memory_order_relaxed);
     return spot;
 }
 TortoiseBots::StandingTurns::Did StandingDid(StandingBefore const& before, StandingBefore const& after,
-    ::Player const* bot, TortoiseBots::Cadence::TurnOutcome outcome)
+    ::Player const* bot, TortoiseBots::Cadence::TurnOutcome outcome, bool cut)
 {
     TortoiseBots::StandingTurns::Facts facts;
+    facts.inWorld = bot != nullptr;
     if (bot)
     {
         facts.fighting = bot->IsInCombat() || bot->GetVictim();
         facts.moving = bot->IsMoving();
         facts.casting = bot->IsNonMeleeSpellCasted(false);
     }
+    facts.cut = cut;
     facts.routePlanned = after.routes != before.routes;
+    facts.routePending = after.plan != nullptr;
+    facts.routeLaunched = after.plan && after.plan != before.plan;
     facts.tripChanged = after.trip != before.trip;
+    facts.tripSearched = before.trip == ai::TravelStatus::TRAVEL_STATUS_PREPARE;
     facts.tripSearching = after.trip == ai::TravelStatus::TRAVEL_STATUS_PREPARE;
     facts.tripOpen = facts.tripSearching || after.trip == ai::TravelStatus::TRAVEL_STATUS_READY ||
         after.trip == ai::TravelStatus::TRAVEL_STATUS_TRAVEL;
@@ -8145,8 +8152,12 @@ void BotManager::UpdateBots(uint32_t diff)
             }
             uint64_t const turnUs = timeTurn ? TortoiseBots::HostPerf::NowUs() - turnStartUs : 0;
             if (standing)
+            {
                 s_standingTurns.Add(StandingDid(standingBefore, StandingSpot(entry.aiAdapter->GetAI()),
-                    sObjectAccessor.FindPlayer(entry.record.characterGuid), turnOutcome), turnUs);
+                    sObjectAccessor.FindPlayer(entry.record.characterGuid), turnOutcome, deadlineAborted), turnUs);
+                if (T4::InParallelBotPhase())
+                    s_standingTurns.routeUnread.fetch_add(1, std::memory_order_relaxed);
+            }
             bool const deadlineOverrun = ai::turndeadline::Overran(deadlineMs, turnUs);
             if (deadlineMs)
             {
@@ -10961,9 +10972,10 @@ void BotManager::UpdateBots(uint32_t diff)
             for (ai::turnprof::ReportLine const& line : standingLines)
                 if (line.kind == 'S' && line.name == "turn")
                     standingTurns = line.calls;
-            TB_LOG_BASIC("TortoiseBots: STANDPROF window totalSelfUs=%llu lines=%u turns=%u",
-                static_cast<unsigned long long>(standingTotalUs), static_cast<uint32_t>(standingLines.size()),
-                static_cast<uint32_t>(standingTurns));
+            if (TortoiseBots::HostPerf::On()) // off: no turn is known to be a standing one
+                TB_LOG_BASIC("TortoiseBots: STANDPROF window totalSelfUs=%llu lines=%u turns=%u",
+                    static_cast<unsigned long long>(standingTotalUs), static_cast<uint32_t>(standingLines.size()),
+                    static_cast<uint32_t>(standingTurns));
             for (ai::turnprof::ReportLine const& line : standingLines)
                 TB_LOG_BASIC("TortoiseBots: STANDPROF kind=%c calls=%llu selfUs=%llu inclUs=%llu maxUs=%llu name=%s",
                     line.kind, static_cast<unsigned long long>(line.calls),

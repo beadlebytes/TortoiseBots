@@ -4792,8 +4792,7 @@ AiPlayerbot.TargetWorldTickMs = 100
 # match COREPROF "scripts" minus BOTPERF passUs), plus firstInstanceCalls= and the global locks' waits (valuesWaits=
 # valuesWaitUs= storageWaits= storageWaitUs=) and the core group map (groups= groupsEmpty= groupsSolo=). Also "BOTPERF kinds" after each BOTPERF: the served turns by kind
 # (combat, passive, run, travel, ordered, idle, other), idlePct, parkedBots and parkHolds. And "STANDING": what the
-# turns of kind idle did (fight, route, trip, tripEnd, visit, walk, busy, waited, cast, nothing), each as
-# <turns>/<us in all>/<longest us>. 0 - off (Default)
+# turns of kind idle did, each as <turns>/<us in all>/<longest us> (docs/server/settings/performance.md). 0 - off (Default)
 # AiPlayerbot.BotPerfHost = 0
 
 # "BOTPERF slow" (needs BotPerfHost 1; read at startup and on .reload config; measurement only). N > 0: for each world

@@ -47,21 +47,31 @@ static void TestDid()
     CHECK(DidOf(f) == Busy);
     f = Facts();
     f.thought = true;
-    CHECK(DidOf(f) == Nothing);
+    CHECK(DidOf(f) == Rest);
     f.casting = true;
     CHECK(DidOf(f) == Cast);
+    f.routePending = true;
+    CHECK(DidOf(f) == RouteWait);
     f.moving = true;
     CHECK(DidOf(f) == Walk);
     f.visitChosen = true;
     CHECK(DidOf(f) == Visit);
     f.tripChanged = true;
     CHECK(DidOf(f) == TripEnd);
+    f.tripSearched = true;
+    CHECK(DidOf(f) == NoTrip);
     f.tripOpen = true;
     CHECK(DidOf(f) == Trip);
+    f.routeLaunched = true;
+    CHECK(DidOf(f) == RouteWait);
     f.routePlanned = true;
     CHECK(DidOf(f) == Route);
+    f.cut = true;
+    CHECK(DidOf(f) == Cut);
     f.fighting = true;
     CHECK(DidOf(f) == Fight);
+    f.inWorld = false;
+    CHECK(DidOf(f) == Left);
     // A search that goes on counts only when the engine ran.
     f = Facts();
     f.tripOpen = f.tripSearching = true;
@@ -75,9 +85,11 @@ static void TestLine()
     Window window;
     window.Add(Route, 500);
     window.Add(Route, 300);
-    window.Add(Nothing, 40);
-    CHECK(window.TakeLine(4, 900) == "STANDING turns=3 us=840 kindTurns=4 kindUs=900 fight=0/0/0 route=2/800/500 "
-        "trip=0/0/0 tripEnd=0/0/0 visit=0/0/0 walk=0/0/0 busy=0/0/0 waited=0/0/0 cast=0/0/0 nothing=1/40/40");
+    window.Add(Rest, 40);
+    window.routeUnread = 2;
+    CHECK(window.TakeLine(4, 900) == "STANDING turns=3 us=840 kindTurns=4 kindUs=900 routeUnread=2 fight=0/0/0 "
+        "cut=0/0/0 route=2/800/500 routeWait=0/0/0 trip=0/0/0 noTrip=0/0/0 tripEnd=0/0/0 visit=0/0/0 walk=0/0/0 "
+        "busy=0/0/0 waited=0/0/0 cast=0/0/0 left=0/0/0 rest=1/40/40");
     CHECK(window.TakeLine(0, 0).find("STANDING turns=0 us=0 ") == 0);
 }
 
