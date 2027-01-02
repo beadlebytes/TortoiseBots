@@ -1,6 +1,6 @@
 #pragma once
-// AiPlayerbot.CasterStopsInRange: a caster that runs towards its target with "reach spell" stops as soon as it stands in
-// range and in sight, also when nothing asks for "reach spell" any more. That walk is a core chase: it goes on for as long
+// AiPlayerbot.CasterStopsInRange: a caster that runs towards its target with "reach spell" stops at its next turn once
+// it stands in range and in sight, also when nothing asks for "reach spell" any more. That walk is a core chase: it goes on for as long
 // as the target comes closer, and a moving bot may not start a spell with a cast time.
 //
 // Plain C++ (tools/test_caster_stop.cpp). The module's side: MovementAction::StopCasterInRange.

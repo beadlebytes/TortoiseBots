@@ -5140,9 +5140,9 @@ bool MovementAction::ChaseTo(WorldObject* obj, float distance, float angle)
         {
             bot->SetTargetGuid(obj->getObjectGuid()); //Needed to keep chase going in combat.
             bot->Attack((Unit*)obj, false); //Needed to keep chase going in combat.
-            // The chase now serves this action: a walk into melee joining it is not stopped at casting range.
+            // The running chase keeps its own distance: an action that joins it may only raise the range it is stopped at.
             CasterStop::Chase& chase = AI_VALUE(LastMovement&, "last movement").chase;
-            if (chase.generator == mm.GetCurrent())
+            if (chase.generator == mm.GetCurrent() && chase.range < ChaseCastRange())
                 chase.range = ChaseCastRange();
             return true;
         }
