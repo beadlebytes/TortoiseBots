@@ -1656,10 +1656,11 @@ std::vector<PathNodePoint>::iterator TravelPath::getNextPoint(WorldPosition star
     if (startP == fullPath.end())
         return startP;
 
-    if (gapCutRule && !onTransport) // GapCutPolicy.h: of points almost on one spot, the one whose step the bot is on
+    if (gapCutRule && !onTransport) // GapCutPolicy.h: before the long step the bot is on, not at a point just before that
         startP = GapCut::StartAt(startP, fullPath.end(), GapCut::MinLegYd().load(std::memory_order_relaxed),
             [&](PathNodePoint const& p) { return p.point.GetMapId() == startPos.GetMapId() && p.IsWalkable(); },
             [&](PathNodePoint const& p) { return p.point.distance(startPos); },
+            [](PathNodePoint const& a, PathNodePoint const& b) { return a.point.distance(b.point); },
             [&](PathNodePoint const& a, PathNodePoint const& b) { return startPos.projectOnSegment(a.point, b.point); });
 
     float moveDist = startP->point.distance(startPos);
@@ -1864,7 +1865,7 @@ void TravelPath::ClipPath(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets,
             endP = p;
         else if (!p->IsWalkable())
             endP = p;
-        else if (prevP != fullPath.begin() && p->point.sqDistance(prevP->point) > 125)
+        else if (prevP != fullPath.begin() && p->point.sqDistance(prevP->point) > GapCut::kLongStepSq)
         {
             // Navmesh legs regularly space waypoints wider than ~11 yd; only a gap
             // after the window start means a broken route. The first hop may simply

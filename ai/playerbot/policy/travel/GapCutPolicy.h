@@ -5,7 +5,7 @@
 // Right behind the move's first point they left a leg of a yard or less: the bot ran to the near side of the step, went on
 // over it, and the next move, begun at the first point again, led back (Booty Bay, 325 to 597, 2027-01-01). The step from a
 // move's very first point was never cut. 0 = as before; the cuts are counted at both.
-// Above 0 a move also starts at the right one of points almost on one spot (StartAt).
+// Above 0 a move also starts before the long step the bot is on, not at a point up to that many yards earlier (StartAt).
 // Only an ordinary move (MovementAction::MoveTo2) asks; the swim hand-offs keep the old rule.
 // Shared by all bots: the setting and the counters are atomics. Tested in tools/test_gap_cut.cpp.
 
@@ -20,7 +20,8 @@ namespace ai
 namespace GapCut
 {
     constexpr float kMaxYd = 20.0f;
-    constexpr float kSameSpotYd = 1.0f; // a point less than this farther off than the nearest lies on the same spot
+    constexpr float kLongStepSq = 125.0f; // over 11.18 yd between two points: a move ends before it
+    constexpr float kOnStepYd = 5.0f; // a bot this close to the line between two points is on the step
     constexpr float kShortYd = 3.0f; // "short" in the line, whatever the setting
 
     inline float ClampYd(float yd)
@@ -49,26 +50,34 @@ namespace GapCut
         return stretchYd < minLegYd;
     }
 
-    // Where a move starts: the route's nearest point, or a later one right behind it that is hardly farther off and whose step
-    // the bot is on. Of points almost on one spot before a long step the first can be the nearest: the move then led back to the
-    // last, and the next one began at the first again. At 0 always the nearest.
-    // usable(p): on the bot's map and walked to. yards(p): the bot to the point. project(a, b): where it is on the step, 0 to 1 on it.
-    template <class It, class Usable, class Yards, class Project>
-    It StartAt(It nearest, It end, float minLegYd, Usable&& usable, Yards&& yards, Project&& project)
+    // Where a move starts: the route's nearest point, or the near side of a long step that follows within minLegYd along the
+    // route, when the bot is on that step. A move goes over such a step, and the next one, begun at the nearest point again, led
+    // back before it. At 0 always the nearest.
+    // usable(p): on the bot's map and walked to. yards(p): the bot to the point. stepYd(a, b): between two points.
+    // project(a, b): where the bot is on the step, 0 to 1 on it.
+    template <class It, class Usable, class Yards, class StepYd, class Project>
+    It StartAt(It nearest, It end, float minLegYd, Usable&& usable, Yards&& yards, StepYd&& stepYd, Project&& project)
     {
-        if (!(minLegYd > 0.0f))
+        if (!(minLegYd > 0.0f) || nearest == end)
             return nearest;
-        It start = nearest;
-        float const limitYd = yards(*nearest) + kSameSpotYd;
-        for (It p = std::next(nearest); p != end && std::next(p) != end; ++p)
+        float stretch = 0.0f;
+        It p = nearest;
+        for (It next = std::next(p); next != end && usable(*next); p = next, ++next)
         {
-            if (!usable(*p) || !usable(*std::next(p)) || yards(*p) >= limitYd)
+            float const step = stepYd(*p, *next);
+            if (step * step > kLongStepSq)
+            {
+                float const t = p != nearest ? project(*p, *next) : 0.0f;
+                if (!(t > 0.0f && t < 1.0f))
+                    return nearest;
+                float const toPoint = yards(*p);
+                return toPoint * toPoint - t * step * t * step < kOnStepYd * kOnStepYd ? p : nearest; // how far off the line
+            }
+            stretch += step;
+            if (!GoesOver(stretch, minLegYd))
                 break;
-            float const t = project(*p, *std::next(p));
-            if (t > 0.0f && t < 1.0f)
-                start = p;
         }
-        return start;
+        return nearest;
     }
 
     struct Stats

@@ -34,7 +34,7 @@ class GapCutTest(unittest.TestCase):
     def test_the_other_ends_stay_first(self):
         clip = body(read(BOT / "TravelNode.cpp"), "void TravelPath::ClipPath(")
         order = ["reactDistance * sPlayerbotAIConfig.reactDistance)", "!p->IsWalkable()",
-                 "prevP != fullPath.begin() && p->point.sqDistance(prevP->point) > 125", "if (gapCutRule)",
+                 "prevP != fullPath.begin() && p->point.sqDistance(prevP->point) > GapCut::kLongStepSq)", "if (gapCutRule)",
                  "GapCut::Stretch(fullPath.begin(), prevP,", "GapCut::GoesOver(stretch, ",
                  "GapCut::Count(", "if (!over)", "prevP = p;"]
         places = [clip.index(text) for text in order]

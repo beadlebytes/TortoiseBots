@@ -33,30 +33,44 @@ int main()
     CHECK(second > 18.5f && second < 18.7f && !GoesOver(second, 3.0f));
 
     // Where a move starts: points along x, the bot at x.
-    std::vector<float> route{ 0.0f, 20.0f, 19.5f, 60.0f, 70.0f };
-    float bot = 30.0f, closed = -1.0f;
+    struct P { float x, y; };
+    std::vector<P> route{ { 0, 0 }, { 20, 0 }, { 19.5f, 0 }, { 60, 0 }, { 70, 0 } };
+    P bot{ 30, 0 };
+    float closed = -1.0f;
+    auto const dist = [](P a, P b) { return std::sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y)); };
     auto const start = [&](std::size_t nearest, float minLegYd)
     {
-        return StartAt(route.begin() + nearest, route.end(), minLegYd, [&](float p) { return p != closed; }, [&](float p) { return yards(p, bot); },
-            [&](float a, float b) { return a == b ? 0.0f : (bot - a) / (b - a); }) - route.begin();
+        return StartAt(route.begin() + nearest, route.end(), minLegYd, [&](P p) { return p.x != closed; }, [&](P p) { return dist(p, bot); }, dist,
+            [&](P a, P b) { float const l = dist(a, b); return l == 0.0f ? 0.0f : ((bot.x - a.x) * (b.x - a.x) + (bot.y - a.y) * (b.y - a.y)) / (l * l); }) - route.begin();
     };
     CHECK(start(1, 0.0f) == 1); // at 0 the nearest point, as before
-    CHECK(start(1, 3.0f) == 2); // the second of two points on one spot, 0.5 yd farther off: the bot is on the step behind it
-    route = { 0.0f, 20.0f, 19.9f, 19.9f, 19.8f, 60.0f };
-    CHECK(start(1, 3.0f) == 4); // four points on one spot
-    route = { 0.0f, 20.0f, 19.5f, 60.0f, 70.0f };
-    route[2] = 18.0f;
-    CHECK(start(1, 3.0f) == 1); // 2 yd farther off: another place
-    route[2] = 19.5f;
-    bot = 15.0f;
-    CHECK(start(2, 3.0f) == 2); // before both: the nearest
-    bot = 30.0f;
+    CHECK(start(1, 3.0f) == 2); // the second of two points on one spot: the bot is on the long step behind it
+    bot = { 30, 4.9f };
+    CHECK(start(1, 3.0f) == 2);
+    bot = { 30, 5.1f };
+    CHECK(start(1, 3.0f) == 1); // not on that step
+    bot = { 15, 0 };
+    CHECK(start(2, 3.0f) == 2 && start(1, 3.0f) == 1); // before both: the nearest
+    bot = { 30, 0 };
     closed = 60.0f;
     CHECK(start(1, 3.0f) == 1); // the step behind it leads to a portal
     closed = 19.5f;
     CHECK(start(1, 3.0f) == 1);
     closed = -1.0f;
     CHECK(start(4, 3.0f) == 4 && start(3, 3.0f) == 3); // the end of the route
+    CHECK(start(0, 3.0f) == 0); // a long step right behind the nearest point
+    route = { { 0, 0 }, { 20, 0 }, { 19.9f, 0 }, { 19.9f, 0 }, { 19.8f, 0 }, { 60, 0 } };
+    CHECK(start(1, 3.0f) == 4); // four points on one spot
+    route = { { 0, 0 }, { 20, 0 }, { 18.05f, 0 }, { 60, 0 } };
+    CHECK(start(1, 3.0f) == 2); // 1.95 yd along, as 875 > 879
+    route[2].x = 16.9f;
+    CHECK(start(1, 3.0f) == 1); // 3.1 yd: the move ends before the long step, as before
+    route = { { 0, 0 }, { 20, 0 }, { 20.5f, 0 }, { 28, 0 }, { 60, 0 } };
+    bot = { 24, 0 };
+    CHECK(start(1, 3.0f) == 1); // no long step: no change
+    route = { { 20, 20 }, { 20, 0 }, { 21, 0 }, { 61, 40 } };
+    bot = { 20, 9 };
+    CHECK(start(1, 3.0f) == 1); // 9 yd before a sharp bend with two points: the long step behind it is not the bot's yet
 
     Stats s;
     CHECK(TakeLine(s, 300, 0.0f) == "moves at a long step of their route (300 s, GapCutMinLegYd 0.0): cut 0, of them under 3 yd long 0, gone over 0");
