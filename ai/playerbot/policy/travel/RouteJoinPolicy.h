@@ -37,7 +37,7 @@ namespace RouteJoin
     constexpr std::size_t kTopPlaces = 5;
     constexpr float kAheadYd = 1.0f;             // a route kept on a step goes on from a point this far ahead on it
     constexpr float kSameStepYd = 1.0f;          // two steps are as close to a bot when they differ by less
-    constexpr float kDefaultMaxYd = 15.0f;       // RouteKeepMaxYd: saved steps are up to 30 yd long, a bot on one is at most half that from an end
+    constexpr float kDefaultMaxYd = 15.0f;       // RouteKeepMaxYd: room for a bot in the middle of a saved step of about 28 yd, up to 5 yd beside it
     constexpr float kPlaceReachedYd = 1.0f;      // beside its route: a path that ends this close to the place has got there. Less than
     constexpr float kPlaceReachedUpYd = 2.0f;    // for a join point, or a path that ends at the near side of a wall would count
     constexpr float kSamePlaceYd = 3.0f;         // a path that ends this close to a point has got to it (isPathTo)
@@ -89,7 +89,7 @@ namespace RouteJoin
     {
         Bad bad = kNone;
         bool kept = false;        // the route was taken up where the bot is on it
-        bool byPath = false;      // kept: a path search led to the route; else the bot was beside it and saw the place
+        float pathYd = -1.0f;     // kept: the path that led to the route; -1 = none, the bot was beside it and saw the place
         bool beside = false;      // the bot is on its route: 1 keeps it when it sees the place or a path gets there
         float straightYd = -1.0f; // the bot to the join point (out of reach: the nearest tried), -1 = none on its map
         float alongYd = -1.0f;   // along the route from the point the bot is at to a far join
@@ -101,16 +101,15 @@ namespace RouteJoin
     struct TakeUp
     {
         std::size_t held = 0;    // the point of the route the bot is at
-        std::size_t at = 0;      // the first point of the route it goes on with: held, or the next one when the bot is past held
+        std::size_t at = 0;      // the first point of the route it goes on with: held, or the next one when the bot is past held or on a step
         bool beside = false;     // on its route: it goes on without a path search when it sees the place (PlaceOnStep)
-        bool onStep = false;     // on a step, away from its ends: the route goes on from the bot's own place to the step's end
+        bool onStep = false;     // on the step that ends at at: the route goes on from the bot's own place to that end
         float nearestSq = 0.0f;  // the bot to the nearest of all points
-        std::size_t next = 0;    // the point the move makes for: at, or the one behind it when the bot is already past at
     };
 
     // usable(i): on the bot's map and walked to; there is at least one. distSq(i): the bot to the point.
     // project(i): where the bot is on the step from i to i + 1, 0 to 1 on it. offStepSq(i, t): the bot to that place of the step.
-    // 1. The last point within closeSq. 2. Else the step the bot is on, of those that pass within closeSq (less kAheadYd): the closest, or the last
+    // 1. The last point within closeSq; when the bot is at it or past it, the step behind it. 2. Else the step the bot is on, of those that pass within closeSq (less kAheadYd): the closest, or the last
     // that is less than kSameStepYd farther off (out and back on one road). The bot's own place and one just ahead on
     // the step go in front then (AheadOnStep): the move picks its start again, from all points, and could leave out the step's end.
     // 3. Else the nearest point, of two as near the later one, or the one behind it when the bot is past it: a bot sent back to a
@@ -155,58 +154,61 @@ namespace RouteJoin
         up.onStep = up.onStep && !isClose;
         up.beside = isClose || up.onStep;
         if (up.onStep)
-            up.held = stepHeld;
-        up.at = up.onStep ? step : up.held;
-        up.next = up.at;
-        if (up.onStep)
-            return up;
-        // As getNextPoint: on from a point at the bot's own place, then to the next point when the bot is past this one.
-        if (distSq(up.next) == 0.0f && up.next + 1 < count && usable(up.next + 1))
-            ++up.next;
-        if (up.next + 1 < count && usable(up.next + 1))
         {
-            float const t = project(up.next);
-            if (t > 0.0f && t < 1.0f)
-                ++up.next;
+            up.held = stepHeld;
+            up.at = step;
+            return up;
         }
-        if (!up.beside)
-            up.at = up.next;
+        up.at = up.held;
+        if (up.held + 1 < count && usable(up.held + 1))
+        {
+            float const t = project(up.held);
+            if ((t > 0.0f && t < 1.0f) || distSq(up.held) == 0.0f)
+            {
+                ++up.at;
+                up.onStep = up.beside;
+            }
+        }
         return up;
     }
 
     // Does the move have a point to go for away from the join point without a path? It ends with the route, at a point that is not
     // walked to and at a long step. Without one the same search would fail again and the bot go straight to the join: such a route
     // is dropped as at 0. By place, not by number: route points can lie on one spot.
-    // Near a point (not onStep) the move's first point is next itself: the map is not asked for that one, and the step behind it never
+    // Before a point (not onStep) the move's first point is at itself: the map is not asked for that one, and the step behind it never
     // ends a move (ClipPath), so the look begins one later. On a step the place just ahead is the first point.
     // usable(i): on the bot's map and walked to. stepSq(i): from i to i + 1. toJoinSq(i): from i to the join point.
     template <class Usable, class StepSq, class ToJoinSq>
     inline bool MoveHasAnotherPoint(std::size_t count, TakeUp const& up, float longStepSq, Usable const& usable, StepSq const& stepSq, ToJoinSq const& toJoinSq)
     {
-        std::size_t const first = !up.onStep && up.next + 1 < count && usable(up.next + 1) ? up.next + 1 : up.next;
+        std::size_t const first = !up.onStep && up.at + 1 < count && usable(up.at + 1) ? up.at + 1 : up.at;
         for (std::size_t i = first; toJoinSq(i) <= kSamePlaceYd * kSamePlaceYd; ++i)
             if (i + 1 >= count || !usable(i + 1) || stepSq(i) > longStepSq)
                 return false;
         return true;
     }
 
-    // The place on a step where the route goes on: kAheadYd ahead of t, 0 to 1. 1 = its end is nearer than that.
+    // The place on a step where the route goes on: kAheadYd ahead of t, 0 to 1, or half the way to the end when that is nearer, so
+    // that a move always starts on the step.
     inline float AheadOnStep(float t, float stepYd)
     {
-        return stepYd > 0.0f ? std::min(1.0f, t + kAheadYd / stepYd) : 1.0f;
+        return stepYd > 0.0f ? t + std::min(kAheadYd / stepYd, (1.0f - t) * 0.5f) : 1.0f;
     }
 
-    // Where a bot beside its route takes it up: this far (0 to 1) along the step that ends at up.next, or, when the answer is not
-    // below 1, at the point up.next itself. Near a point it has passed the bot makes for the next one, so its own place on that step
-    // counts, not the point behind it.
-    // project(i): where the bot is on the step from i to i + 1. stepYd(i): its length.
-    template <class Project, class StepYd>
-    inline float PlaceOnStep(TakeUp const& up, Project const& project, StepYd const& stepYd)
+    // Where a bot beside its route takes it up: this far (0 to 1) along the step that ends at up.at; 1 = that point itself. Near a
+    // point it has passed its own place on the step behind counts, not the point.
+    // t: where the bot is on that step, used only when up.onStep.
+    inline float PlaceOnStep(TakeUp const& up, float t, float stepYd)
     {
-        if (!up.onStep && up.next == up.at)
-            return 1.0f;
-        float const t = std::max(0.0f, std::min(1.0f, project(up.next - 1)));
-        return up.onStep ? AheadOnStep(t, stepYd(up.next - 1)) : t;
+        return up.onStep ? AheadOnStep(std::max(0.0f, std::min(1.0f, t)), stepYd) : 1.0f;
+    }
+
+    // A found path gets one more point on its first stretch, this share of it along. getNextPoint starts at the path's first
+    // point, the bot's own place, and leaves the next one out when the bot is beside the step behind it: without the point more
+    // that was the corner of a way round a wall, and on a road nothing asks the map again.
+    inline float LeadShare(float firstYd)
+    {
+        return firstYd > 0.0f ? std::min(0.5f, kAheadYd / firstYd) : 0.0f;
     }
 
     struct Stats
@@ -321,8 +323,14 @@ namespace RouteJoin
     {
         char text[224];
         std::snprintf(text, sizeof(text), "%s, join %.0f %.0f %.0f, straight %.0f yd, along the route %.0f yd, the point it is at %.1f yd, %s",
-            BadName(r.bad), r.joinX, r.joinY, r.joinZ, r.straightYd, r.alongYd, r.nearestYd, r.kept ? (r.byPath ? "by a path, kept" : "on a step, kept") : "dropped");
-        return text;
+            BadName(r.bad), r.joinX, r.joinY, r.joinZ, r.straightYd, r.alongYd, r.nearestYd, r.kept && r.pathYd < 0.0f ? "on a step, " : "");
+        std::string line = text;
+        if (r.kept && r.pathYd >= 0.0f)
+        {
+            std::snprintf(text, sizeof(text), "by a path of %.0f yd, ", r.pathYd);
+            line += text;
+        }
+        return line + (r.kept ? "kept" : "dropped");
     }
 
     // The five-minute line; takes (clears) every counter.

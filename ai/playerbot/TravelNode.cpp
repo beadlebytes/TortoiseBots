@@ -1515,7 +1515,7 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
             if (fullPath[i].isWalkable() && fullPath[i + 1].isWalkable())
                 badJoin.alongYd += fullPath[i].point.distance(fullPath[i + 1].point);
 
-        // up.at == joinAt: the search to that very point has just failed. On its route the bot needs none.
+        // up.at == joinAt: the search to that very point has just failed. On its route the bot looks first, then searches to its own place.
         bool const another = RouteJoin::MoveHasAnotherPoint(fullPath.size(), up, GapCut::kLongStepSq, // ClipPath ends a move at a long step
             [&](std::size_t i) { return fullPath[i].point.GetMapId() == startPos.GetMapId() && fullPath[i].isWalkable(); },
             [&](std::size_t i) { return fullPath[i].point.sqDistance(fullPath[i + 1].point); },
@@ -1525,58 +1525,56 @@ void TravelPath::makeShortCut(WorldPosition startPos, float maxDist, Unit* bot, 
         if (mayKeep && RouteJoin::On().load(std::memory_order_relaxed))
         {
             WorldPosition const upPos = fullPath[up.at].point;
-            toPath.clear();
-            std::optional<PathNodePoint> ahead;
-            std::size_t from = up.at;
-            bool there = false;
-            if (up.beside)
+            auto const between = [](WorldPosition a, WorldPosition const& b, float t)
             {
-                // The place where the bot takes the route up. It can lie behind a wall: seen from the bot, or a path gets there.
-                float const t = RouteJoin::PlaceOnStep(up,
-                    [&](std::size_t i) { return startPos.projectOnSegment(fullPath[i].point, fullPath[i + 1].point); },
-                    [&](std::size_t i) { return fullPath[i].point.distance(fullPath[i + 1].point); });
-                WorldPosition place = fullPath[up.next].point;
+                a.setX(a.getX() + (b.getX() - a.getX()) * t);
+                a.setY(a.getY() + (b.getY() - a.getY()) * t);
+                a.setZ(a.getZ() + (b.getZ() - a.getZ()) * t);
+                return a;
+            };
+            // The place where the bot takes the route up, a point just ahead of it on its step.
+            std::optional<PathNodePoint> ahead;
+            if (up.onStep)
+            {
+                PathNodePoint const& a = fullPath[up.at - 1];
+                PathNodePoint const& b = fullPath[up.at];
+                float const t = RouteJoin::PlaceOnStep(up, startPos.projectOnSegment(a.point, b.point), a.point.distance(b.point));
                 if (t < 1.0f)
                 {
-                    PathNodePoint const& a = fullPath[up.next - 1];
-                    PathNodePoint const& b = fullPath[up.next];
-                    place = a.point;
-                    place.setX(place.getX() + (b.point.getX() - place.getX()) * t);
-                    place.setY(place.getY() + (b.point.getY() - place.getY()) * t);
-                    place.setZ(place.getZ() + (b.point.getZ() - place.getZ()) * t);
-                    if (up.onStep)
-                    {
-                        auto const isRoad = [](PathNodePoint const& p) { return p.type == PathNodeType::NODE_PATH && p.entry == kKeptPointEntry; };
-                        bool const road = isRoad(a) && isRoad(b); // walked as stored; not the step that leaves the road
-                        ahead = PathNodePoint{ place, PathNodeType::NODE_PATH, road ? kKeptPointEntry : 0u };
-                    }
+                    auto const isRoad = [](PathNodePoint const& p) { return p.type == PathNodeType::NODE_PATH && p.entry == kKeptPointEntry; };
+                    bool const road = isRoad(a) && isRoad(b); // walked as stored; not the step that leaves the road
+                    ahead = PathNodePoint{ between(a.point, b.point, t), PathNodeType::NODE_PATH, road ? kKeptPointEntry : kLeadPointEntry };
                 }
-                there = InstanceReads::Los(startPos, place, dynamic_cast<Player*>(bot));
-                if (!there)
-                {
-                    // A search that finds nothing hands back the bot's own place alone. Past the route's point the path leads to the
-                    // step behind it, so the route goes on with the step's end.
-                    toPath = startPos.GetPathTo(place, bot);
-                    there = toPath.size() > 1 && place.isPathTo(toPath, RouteJoin::kPlaceReachedYd, RouteJoin::kPlaceReachedUpYd);
-                    badJoin.byPath = there;
-                    from = up.next;
-                }
-                // getNextPoint picks its own start. The bot's place in front: no later point is nearer, behind a wall. A point just
-                // ahead on the step: it doesn't look past the step's end, where a sharp bend would make it leave that end out.
-                else if (up.onStep)
-                    toPath.push_back(startPos);
             }
-            else
-            {
-                toPath = startPos.GetPathTo(upPos, bot);
-                there = badJoin.byPath = upPos.isPathTo(toPath, 3.0f, 5.0f);
-            }
+            WorldPosition const place = ahead ? ahead->point : upPos;
+            // A wall can lie between: the bot beside its route must see the place, or a path must get there.
+            bool const seen = up.beside && InstanceReads::Los(startPos, place, dynamic_cast<Player*>(bot));
+            toPath.clear();
+            if (!seen)
+                toPath = startPos.GetPathTo(place, bot);
+            // A search that finds nothing hands back the bot's own place alone.
+            bool const there = seen || (toPath.size() > 1 && (up.beside ?
+                place.isPathTo(toPath, RouteJoin::kPlaceReachedYd, RouteJoin::kPlaceReachedUpYd) : place.isPathTo(toPath, 3.0f, 5.0f)));
             if (there)
             {
                 badJoin.kept = true;
-                newPath.assign(fullPath.begin() + from, fullPath.end());
+                newPath.assign(fullPath.begin() + up.at, fullPath.end());
                 fullPath.clear();
-                addPath(toPath);
+                // getNextPoint picks its own start. The bot's place in front: no later point is nearer, behind a wall. Then a point
+                // just ahead: it doesn't look past the end of that step, where a sharp bend would make it leave that end out.
+                if (!seen)
+                {
+                    badJoin.pathYd = startPos.GetPathLength(toPath);
+                    addPoint(toPath.front());
+                    if (float const t = RouteJoin::LeadShare(toPath[0].distance(toPath[1])); t > 0.0f)
+                        addPoint(between(toPath[0], toPath[1], t), PathNodeType::NODE_PATH, kLeadPointEntry);
+                    toPath.erase(toPath.begin());
+                    addPath(toPath);
+                }
+                else if (up.onStep)
+                    addPoint(startPos);
+                else if (!newPath.front().entry)
+                    newPath.front().entry = kLeadPointEntry; // the point it saw is not skipped
                 if (ahead)
                     addPoint(*ahead);
                 addPath(newPath);

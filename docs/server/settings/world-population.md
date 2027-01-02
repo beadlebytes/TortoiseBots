@@ -1096,7 +1096,7 @@ At every move a bot looks for the point of its route to go on from. That may be 
 How far a bot may be from its route when `AiPlayerbot.RouteKeepOnBadJoin` keeps it.
 **Default:** `15` · **Values:** `0` (no limit) to `1000`, in yards · **Restart:** not needed, `.reload config`
 
-It counts from the bot to the point of the route it is at, the distance at the end of the `bad join` line. A route farther off is dropped and planned again, as without `RouteKeepOnBadJoin`. A bot on the line between two points that lie more than twice this far apart can be over the limit at both.
+It counts from the bot to the point of the route it is at, `the point it is at` in the `bad join` line. A route farther off is dropped and planned again, as without `RouteKeepOnBadJoin`. A bot in the middle of a stretch of more than about 28 yards between two points can be over the default at both ends.
 
 ### `AiPlayerbot.KeepPartOverNoPath`
 Whether a path search that fails may replace the part of the way already found.

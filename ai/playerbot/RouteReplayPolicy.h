@@ -30,6 +30,9 @@ namespace ai
     // PathNodePoint::entry of a NODE_PATH point that is walked as stored (a road, TravelRoads.cpp): the mesh's shortest way
     // to a point further on would cut the bends. Those points are fresh walks of this server's mesh, not shipped data.
     constexpr std::uint32_t kKeptPointEntry = 1;
+    // A leg that starts with a walkable point of this entry: the bot walks to that point first, also when the map has no path and
+    // the leg is walked as stored. Without its own place in front the launch would skip the point (RouteJoinPolicy.h).
+    constexpr std::uint32_t kLeadPointEntry = 2;
 
     // A bot this near the first kept point stands on the kept line (its points are up to 8 yd apart), unless it is on
     // another floor: under the bridge.
