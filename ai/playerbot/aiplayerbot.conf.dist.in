@@ -4791,7 +4791,9 @@ AiPlayerbot.TargetWorldTickMs = 100
 # adapters): "items=<name>:<calls>/<avgUs>/<maxUs>", and the tick's totalAvgUs, passAvgUs and nonPassAvgUs (should
 # match COREPROF "scripts" minus BOTPERF passUs), plus firstInstanceCalls= and the global locks' waits (valuesWaits=
 # valuesWaitUs= storageWaits= storageWaitUs=) and the core group map (groups= groupsEmpty= groupsSolo=). Also "BOTPERF kinds" after each BOTPERF: the served turns by kind
-# (combat, passive, run, travel, ordered, idle, other), idlePct, parkedBots and parkHolds. 0 - off (Default)
+# (combat, passive, run, travel, ordered, idle, other), idlePct, parkedBots and parkHolds. And "STANDING": what the
+# turns of kind idle did (fight, route, trip, tripEnd, visit, walk, busy, waited, cast, nothing), each as
+# <turns>/<us in all>/<longest us>. 0 - off (Default)
 # AiPlayerbot.BotPerfHost = 0
 
 # "BOTPERF slow" (needs BotPerfHost 1; read at startup and on .reload config; measurement only). N > 0: for each world
@@ -5399,6 +5401,8 @@ AiPlayerbot.PerfMonEnabled = 0
 #       about 0.2 s long, so raise it only for a while: this one is read at
 #       startup and on .reload config. "rpg eval rpg craft", "nearest
 #       friendly players" and "possible rpg targets" are always listed.
+# With BotPerfHost 1 the same list for the turns of standing bots alone comes
+# as STANDPROF lines, as long again (botprof_summary.py --standing).
 AiPlayerbot.TurnProfile = 0
 AiPlayerbot.TurnProfileTop = 40
 

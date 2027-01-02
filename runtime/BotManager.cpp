@@ -58,6 +58,7 @@
 #include "CombatQueuePerf.h"
 #include "BandWaitProof.h"
 #include "TurnKind.h"
+#include "StandingTurns.h"
 #include "../host/WorldTurnPerfAdapter.h"
 #include "GridDefines.h"
 #include "ThinkPool.h"
@@ -499,6 +500,49 @@ uint32_t s_zoneSampleMs = 0;
 // "BOTPERF kinds" (on the BOTPERF host switch): each due turn's kind, set at the scan and read when it is served.
 TortoiseBots::TurnKinds::Window s_turnKinds;
 std::unordered_map<uint32_t, uint8_t> s_turnKindOf;
+// "STANDING" and "STANDPROF" (StandingTurns.h): what the standing turns did, and their own turn profile.
+TortoiseBots::StandingTurns::Window s_standingTurns;
+TortoiseBots::StandingTurns::Profile s_standingProfile;
+// What a standing turn is compared with afterwards. The route count is global: read only outside a parallel phase.
+struct StandingBefore
+{
+    ai::TravelStatus trip = ai::TravelStatus::TRAVEL_STATUS_NONE;
+    uint64_t visit = 0;
+    uint32_t routes = 0;
+};
+StandingBefore StandingSpot(PlayerbotAI* ai)
+{
+    StandingBefore spot;
+    auto* const context = ai ? ai->GetAiObjectContext() : nullptr;
+    if (!context)
+        return spot;
+    if (ai::TravelTarget* const target = context->GetValue<ai::TravelTarget*>("travel target")->Get())
+        spot.trip = target->GetStatus();
+    spot.visit = context->GetValue<ai::GuidPosition>("rpg target")->Get().GetRawValue();
+    if (!T4::InParallelBotPhase())
+        spot.routes = ai::MovementAction::routeRebuildCount.load(std::memory_order_relaxed);
+    return spot;
+}
+TortoiseBots::StandingTurns::Did StandingDid(StandingBefore const& before, StandingBefore const& after,
+    ::Player const* bot, TortoiseBots::Cadence::TurnOutcome outcome)
+{
+    TortoiseBots::StandingTurns::Facts facts;
+    if (bot)
+    {
+        facts.fighting = bot->IsInCombat() || bot->GetVictim();
+        facts.moving = bot->IsMoving();
+        facts.casting = bot->IsNonMeleeSpellCasted(false);
+    }
+    facts.routePlanned = after.routes != before.routes;
+    facts.tripChanged = after.trip != before.trip;
+    facts.tripSearching = after.trip == ai::TravelStatus::TRAVEL_STATUS_PREPARE;
+    facts.tripOpen = facts.tripSearching || after.trip == ai::TravelStatus::TRAVEL_STATUS_READY ||
+        after.trip == ai::TravelStatus::TRAVEL_STATUS_TRAVEL;
+    facts.visitChosen = after.visit && after.visit != before.visit;
+    facts.thought = outcome == TortoiseBots::Cadence::TurnThought;
+    facts.busy = outcome == TortoiseBots::Cadence::TurnBusy;
+    return TortoiseBots::StandingTurns::DidOf(facts);
+}
 // C3 "BOTPERF bandWait" (on the BOTPERF host switch): per band (near / run / far), the latest served turn as a multiple
 // of its situation cap, and the bots still due at pass end. World thread only (noteTurn and the pass end).
 TortoiseBots::BandWait::Proof s_bandWait;
@@ -8073,7 +8117,16 @@ void BotManager::UpdateBots(uint32_t diff)
                 ai::turndeadline::Stats& deadlineStats = ai::turndeadline::TheStats();
                 (deadlineCapped ? deadlineStats.cappedTurns : deadlineStats.graceTurns).fetch_add(1, std::memory_order_relaxed);
             }
-            bool const timeTurn = slowOn || deadlineMs;
+            // A pool bot the scan saw standing (the map is only read between the scans).
+            bool standing = false;
+            if (pool && TortoiseBots::HostPerf::On())
+            {
+                auto const kind = s_turnKindOf.find(guidLow);
+                standing = kind != s_turnKindOf.end() && kind->second == TortoiseBots::TurnKinds::Idle;
+            }
+            StandingBefore const standingBefore = standing ? StandingSpot(entry.aiAdapter->GetAI()) : StandingBefore{};
+            TortoiseBots::Cadence::TurnOutcome turnOutcome = TortoiseBots::Cadence::TurnNone;
+            bool const timeTurn = slowOn || deadlineMs || standing;
             uint64_t const turnStartUs = timeTurn ? TortoiseBots::HostPerf::NowUs() : 0;
             bool deadlineAborted = false;
             {
@@ -8082,13 +8135,18 @@ void BotManager::UpdateBots(uint32_t diff)
                     ai::turndeadline::GraceMs().load(std::memory_order_relaxed), deadlineCapped));
                 ai::turndeadline::GraceScope graceTurn(deadlineMs != 0 && !deadlineCapped); // "grace=1" on a slow turn line
                 static uint16_t turnSlot = 0;
+                TortoiseBots::StandingTurns::ProfileScope standingProfile(s_standingProfile, standing);
                 ai::turnprof::SectionScope profile(turnSlot, "turn");
                 TortoiseBots::Cadence::TheTurn() = TortoiseBots::Cadence::TurnNone;
                 entry.aiAdapter->Update(elapsed);
-                TortoiseBots::Cadence::AnswerWake(entry.wakeSeenMs, nowMs, TortoiseBots::Cadence::TheTurn());
+                turnOutcome = TortoiseBots::Cadence::TheTurn();
+                TortoiseBots::Cadence::AnswerWake(entry.wakeSeenMs, nowMs, turnOutcome);
                 deadlineAborted = deadlineTurn.Finish().aborted;
             }
             uint64_t const turnUs = timeTurn ? TortoiseBots::HostPerf::NowUs() - turnStartUs : 0;
+            if (standing)
+                s_standingTurns.Add(StandingDid(standingBefore, StandingSpot(entry.aiAdapter->GetAI()),
+                    sObjectAccessor.FindPlayer(entry.record.characterGuid), turnOutcome), turnUs);
             bool const deadlineOverrun = ai::turndeadline::Overran(deadlineMs, turnUs);
             if (deadlineMs)
             {
@@ -10846,6 +10904,8 @@ void BotManager::UpdateBots(uint32_t diff)
             std::string const pickTimes = ai::actionpick::TakeTimeLine();
             if (!pickTimes.empty())
                 TB_LOG_BASIC("TortoiseBots: %s", pickTimes.c_str());
+            TB_LOG_BASIC("TortoiseBots: %s", s_standingTurns.TakeLine(s_turnKinds.turns[TortoiseBots::TurnKinds::Idle],
+                s_turnKinds.turnUs[TortoiseBots::TurnKinds::Idle]).c_str());
             s_turnKinds.Reset();
         }
         TB_LOG_BASIC("TortoiseBots: BOTPERF passUs=%llu playerBots=%u ownedBots=%u masterBots=%u poolBots=%u poolProcessed=%u due=%u budgetHit=%u maxUs=%llu ticks=%u poolBudgetUs=%llu combatBudgetUs=%llu turnLateAvgMs=%u turnLateMaxMs=%u turns=%u usPerTurn=%u coreMs=%u combatTurns=%u combatLateAvgMs=%u otherTurns=%u otherLateAvgMs=%u routeReuse=%u routeRebuild=%u keepoutScans=%u keepoutBudgetMiss=%u realPlayers=%u nearYd=%u lateP95Ms=%u combatLateP95Ms=%u nearTurns=%u nearLateAvgMs=%u nearLateP95Ms=%u nearLateMaxMs=%u farTurns=%u farLateAvgMs=%u farLateP95Ms=%u dueAvg=%u unservedAvg=%u nearUnservedAvg=%u unservedLateMaxMs=%u passiveBots=%u passiveTurns=%u wakeRequests=%u cruisingBots=%u targetMs=%u lodNearUs=%llu lodMidUs=%llu lodFarUs=%llu lodNearCombatUs=%llu lodMidCombatUs=%llu lodFarCombatUs=%llu lodNearRunUs=%llu lodMidRunUs=%llu lodFarRunUs=%llu parked=%u",
@@ -10894,6 +10954,21 @@ void BotManager::UpdateBots(uint32_t diff)
         // The three lookups that grow with the crowd are always listed, so runs can be compared.
         if (sPlayerbotAIConfig.turnProfile)
         {
+            // The standing turns first: taking their lines adds them to the whole below.
+            uint64_t standingTotalUs = 0, standingTurns = 0;
+            std::vector<ai::turnprof::ReportLine> const standingLines =
+                s_standingProfile.Take(sPlayerbotAIConfig.turnProfileTop, standingTotalUs);
+            for (ai::turnprof::ReportLine const& line : standingLines)
+                if (line.kind == 'S' && line.name == "turn")
+                    standingTurns = line.calls;
+            TB_LOG_BASIC("TortoiseBots: STANDPROF window totalSelfUs=%llu lines=%u turns=%u",
+                static_cast<unsigned long long>(standingTotalUs), static_cast<uint32_t>(standingLines.size()),
+                static_cast<uint32_t>(standingTurns));
+            for (ai::turnprof::ReportLine const& line : standingLines)
+                TB_LOG_BASIC("TortoiseBots: STANDPROF kind=%c calls=%llu selfUs=%llu inclUs=%llu maxUs=%llu name=%s",
+                    line.kind, static_cast<unsigned long long>(line.calls),
+                    static_cast<unsigned long long>(line.selfUs), static_cast<unsigned long long>(line.inclusiveUs),
+                    static_cast<unsigned long long>(line.maxUs), line.name.c_str());
             uint64_t profTotalUs = 0;
             std::vector<ai::turnprof::ReportLine> const profLines =
                 ai::turnprof::TakeReport(sPlayerbotAIConfig.turnProfileTop, profTotalUs,
