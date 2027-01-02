@@ -1356,8 +1356,9 @@ namespace
     // kMaxWaitUs, it is done but older than kMaxReadyAgeUs or no longer fits the bot, or the pool dropped it (each
     // falls back to a plan in this turn); wait while it runs; use it when done.
     // With none out: launch one for a travel move (YieldScope) of the bot itself on maps 0/1.
+    // why: the reason of a plan made now; a plan that was out on the pool brings back the one it was launched for.
     AsyncPlanStep AsyncMovePlanStep(Player* bot, bool moverIsBot, WorldPosition const& start, WorldPosition const& end,
-        float maxDistChange, LastMovement& lastMove, TravelPath& out)
+        float maxDistChange, LastMovement& lastMove, TravelPath& out, char const*& why)
     {
         namespace ap = ai::asyncplan;
         if (!AsyncMovePlanMode() || !bot)
@@ -1429,6 +1430,7 @@ namespace
                 return AsyncPlanStep::Missed;
             }
             uint32 const waitTurns = slot.waitTurns;
+            why = slot.why;
             lastMove.asyncPlan.reset();
 
             out = std::move(result.path);
@@ -1494,6 +1496,7 @@ namespace
         slot->alive = snap.isAlive;
         slot->homeBind = snap.homeBind;
         slot->misses = misses;
+        slot->why = why;
         if (misses)
             stats.relaunched.fetch_add(1, std::memory_order_relaxed);
         lastMove.asyncPlan = std::move(slot);
@@ -1963,8 +1966,9 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
         {
         // AiPlayerbot.AsyncMovePlan: the plan is out on the think pool (the bot waits in place, the caller ends
         // the move like a deadline abort), or a finished one is used here; otherwise it is planned here as before.
+        char const* why = TravelReplanWhy(static_cast<TravelRouteCacheVerdict>(profCache));
         AsyncPlanStep const asyncStep = AsyncMovePlanStep(bot, mover == bot, startPosition, endPosition, maxDistChange,
-            lastMove, outMovePath);
+            lastMove, outMovePath, why);
         if (asyncStep == AsyncPlanStep::Pending)
         {
             TravelNodeMap::LastRouteFail() = "pending";
@@ -1982,6 +1986,7 @@ TravelPath MovementAction::ResolveMovePath(const WorldPosition& startPosition, c
         {
             TravelTrigger::PlanNote& note = TravelNodeMap::LastPlanNote();
             note.made = true;
+            note.why = why;
             for (PathNodePoint const& point : outMovePath.GetPath())
                 if (point.type == PathNodeType::NODE_AREA_TRIGGER && point.entry && (note.triggers.empty() || note.triggers.back() != point.entry))
                     note.triggers.push_back(point.entry);
@@ -3423,7 +3428,7 @@ bool MovementAction::SwimStallTarget(const WorldPosition& startPos, const WorldP
     {
         static uint16_t profSlot = 0;
         ai::turnprof::SectionScope profSection(profSlot, "move clip path");
-        movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold);
+        movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold, true);
     }
 
     WorldPosition magmaAt;

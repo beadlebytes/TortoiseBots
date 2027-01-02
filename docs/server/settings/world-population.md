@@ -91,6 +91,7 @@ These settings configure autonomous random bots roaming the open world, includin
 | [`AiPlayerbot.LandWalkFloor`](#aiplayerbotlandwalkfloor) | `0` | Short walks go on the floor instead of half a yard above it. |
 | [`AiPlayerbot.PathFloorLookUpYd`](#aiplayerbotpathfloorlookupyd) | `2` | How far above a path point the search for its floor starts, in yards. |
 | [`AiPlayerbot.PathFloorMaxUpYd`](#aiplayerbotpathfloormaxupyd) | `0` | How far above a path point its floor may lie, in yards; 0 = no limit. |
+| [`AiPlayerbot.GapCutMinLegYd`](#aiplayerbotgapcutminlegyd) | `0` | A move does not end at a long step of its route when it would end right behind its first point. |
 | [`AiPlayerbot.KeepPartOverNoPath`](#aiplayerbotkeeppartovernopath) | `0` | A path search that fails does not replace the part of the way already found. |
 | [`AiPlayerbot.LongSearchNodes`](#aiplayerbotlongsearchnodes) | `0` | Room for a second try when the direct way of a travel plan ends short. |
 | [`AiPlayerbot.LongSearchAreas`](#aiplayerbotlongsearchareas) | (empty) | Its own room for that second try in single zones and subzones. |
@@ -1076,6 +1077,12 @@ How far above a path point its floor may lie, in yards.
 **Default:** `0` (no limit, as before) · **Values:** `0`, or `2.5` and more, try `4`; over 0 and below 2.5 counts as 2.5 · **Restart:** not needed, `.reload config`
 
 Under a wall set into a hill there is no building floor. The core then answers the hill's surface, up to 100 yards above, and the bot climbed into the air and came down again. With `4` a floor more than 4 yards above the point is not taken, and the point keeps the walking map's height. On stairs, bridges and ordinary slopes the floor lies nearer to the point than that, so they stay as they are. In dungeons nothing changes, such points are only counted: one that lies in magma or slime has to be lifted out. It holds for the main walk, and for the short walks while `AiPlayerbot.LandWalkFloor` is `1`; other places that ask the core for a height are not touched. See the path floor line in [Logging](logging.md).
+
+### `AiPlayerbot.GapCutMinLegYd`
+How short a move may get, in yards, before it goes on over a long step of its route.
+**Default:** `0` (as before) · **Values:** `0` to `20`, try `3` · **Restart:** not needed, `.reload config`
+
+Saved paths have a point every few yards, but nearly all of them also have steps of more than 11 yards. A move ends before such a step, unless it is the step from its very first point. When the long step comes right behind the first point, the move is a yard long or less. At the harbour of Booty Bay the bot then ran on over the step, the next move began at that first point again, and the bot went to and fro for over a minute. With `3` a move goes on over a long step that comes less than 3 yards along the route from its first point; the next long step ends it as usual. Enemies, hazards and the length limit end a move as before. Swimming moves that go straight to their goal keep the old rule. See the long step line in [Logging](logging.md).
 
 ### `AiPlayerbot.KeepPartOverNoPath`
 Whether a path search that fails may replace the part of the way already found.

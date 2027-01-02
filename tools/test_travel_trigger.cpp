@@ -147,27 +147,38 @@ int main()
     // The third plan for one target gets a line, then one a minute; another target or a long pause starts again.
     {
         Replans r;
+        int asked = 0;
+        auto const normal = [&asked]() { ++asked; return false; };
+        auto const test = []() { return true; };
         Point const a{ 0, 10, 10, 0 }, b{ 0, 400, 10, 0 };
         std::uint32_t ms = 4294960000u; // the clock runs over on the way
-        Replans::Due due = r.Plan(a, 11, ms);
+        Replans::Due due = r.Plan(a, 11, ms, normal);
         CHECK(!due.line && due.plan == 1 && due.lastFrom == 0);
-        due = r.Plan(a, 12, ms += 5000);
+        due = r.Plan(a, 12, ms += 5000, normal);
         CHECK(!due.line && due.plan == 2 && due.lastFrom == 11);
-        due = r.Plan(a, 13, ms += 5000);
+        due = r.Plan(a, 13, ms += 5000, normal);
         CHECK(due.line && due.plan == 3 && due.lastFrom == 12);
-        due = r.Plan(a, 12, ms += 59999);
+        due = r.Plan(a, 12, ms += 59999, normal);
         CHECK(!due.line && due.plan == 4 && due.lastFrom == 13);
-        due = r.Plan(a, 13, ms += 1);
+        due = r.Plan(a, 13, ms += 1, normal);
         CHECK(due.line && due.plan == 5 && due.lastFrom == 12);
-        due = r.Plan(b, 20, ms += 5000);
+        due = r.Plan(b, 20, ms += 5000, normal);
         CHECK(!due.line && due.plan == 1 && due.lastFrom == 0);
-        r.Plan(b, 21, ms += 100);
-        due = r.Plan(b, 22, ms += 100); // one line a minute per bot, not per target
+        r.Plan(b, 21, ms += 100, normal);
+        due = r.Plan(b, 22, ms += 100, normal); // one line a minute per bot, not per target
         CHECK(!due.line && due.plan == 3);
-        due = r.Plan(b, 23, ms += 600000);
+        due = r.Plan(b, 23, ms += 600000, normal);
         CHECK(!due.line && due.plan == 1);
-        due = r.Plan({ 1, 400, 10, 0 }, 23, ms += 100);
+        due = r.Plan({ 1, 400, 10, 0 }, 23, ms += 100, normal);
         CHECK(due.plan == 1);
+        CHECK(asked == 1); // at a second plan only, and not when this minute had its line
+
+        Replans w; // a bot of the walk test: from the second plan on, still one line a minute
+        CHECK(!w.Plan(a, 11, ms, test).line);
+        due = w.Plan(a, 12, ms += 5000, test);
+        CHECK(due.line && due.plan == 2 && due.lastFrom == 11);
+        CHECK(!w.Plan(a, 13, ms += 5000, test).line);
+        CHECK(w.Plan(a, 13, ms += 60000, test).line);
     }
 
     std::cout << "test_travel_trigger: " << (s_failed ? "FAILED" : std::to_string(s_checks) + " checks passed") << "\n";

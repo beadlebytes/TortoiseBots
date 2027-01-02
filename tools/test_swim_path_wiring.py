@@ -141,7 +141,7 @@ class SwimHandoffWiringTest(unittest.TestCase):
         # shortcut-empty), so the travel budget fills and the drop/rescue
         # machinery runs; a swim handoff still reports Moving.
         self.assertLess(second, self.move2.index("lastMove.moveFailReason = MOVE_FAIL_SHORTCUT_EMPTY;"))
-        self.assertLess(second, self.move2.index("movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold);"))
+        self.assertLess(second, self.move2.index("movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold, true);"))
 
     def test_handoff_guards_and_dispatch(self):
         h = self.hand

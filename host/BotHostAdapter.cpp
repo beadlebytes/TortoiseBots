@@ -36,6 +36,7 @@
 #include "../ai/playerbot/policy/travel/BlindWalkPolicy.h"
 #include "../ai/playerbot/policy/travel/TripClockPolicy.h"
 #include "../ai/playerbot/policy/gear/TrainerListPolicy.h"
+#include "../ai/playerbot/policy/travel/GapCutPolicy.h"
 #include "../ai/playerbot/policy/travel/KeepPartPolicy.h"
 #include "../ai/playerbot/policy/travel/LongSearchPolicy.h"
 #include "../ai/playerbot/policy/travel/PathFloorLookPolicy.h"
@@ -336,6 +337,10 @@ static void ReloadTurnCapKeys()
     if (floorMaxUp != ai::PathFloorLook::MaxUpYd().exchange(floorMaxUp))
         TB_LOG_BASIC("TortoiseBots: a path point takes no floor farther above it than this (AiPlayerbot.PathFloorMaxUpYd): %.2f yd%s",
             floorMaxUp, floorMaxUp > 0.0f ? "" : " (no limit)");
+    float const gapCutYd = ai::GapCut::ClampYd(ReadLiveConfFloat("GapCutMinLegYd", "AiPlayerbot.GapCutMinLegYd", 0.0f));
+    if (gapCutYd != ai::GapCut::MinLegYd().exchange(gapCutYd))
+        TB_LOG_BASIC("TortoiseBots: a move goes on over a long step of its route that comes sooner than this (AiPlayerbot.GapCutMinLegYd): %.1f yd%s",
+            gapCutYd, gapCutYd > 0.0f ? "" : " (off)");
     uint32 const keepPart = ReadLiveConfUint("KeepPartOverNoPath", "AiPlayerbot.KeepPartOverNoPath") ? 1 : 0;
     if (keepPart != ai::KeepPart::On().exchange(keepPart))
         TB_LOG_BASIC("TortoiseBots: a failed second path search does not replace the part found (AiPlayerbot.KeepPartOverNoPath): %u", keepPart);
@@ -782,6 +787,9 @@ void BotHostAdapter::OnUpdate(uint32 diff)
                 namespace TT = ai::TravelTrigger;
                 std::string const routeLine = TT::TakeLine(TT::Counters(), sinceMs / 1000, TT::Check().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", routeLine.c_str());
+                namespace GC = ai::GapCut;
+                std::string const gapLine = GC::TakeLine(GC::Counters(), sinceMs / 1000, GC::MinLegYd().load(std::memory_order_relaxed));
+                TB_LOG_BASIC("TortoiseBots: %s", gapLine.c_str());
                 namespace FP = ai::FlightPlanGoal;
                 std::string const planLine = FP::TakeLine(FP::Counters(), sinceMs / 1000, FP::GoalYd().load(std::memory_order_relaxed));
                 TB_LOG_BASIC("TortoiseBots: %s", planLine.c_str());

@@ -33,6 +33,7 @@ namespace TravelTrigger
 {
     constexpr float kStubYd = 20.0f;               // a walk link whose stored path ends further than this from its node
     constexpr std::uint32_t kReplanFrom = 3;       // the first plan for one target that gets a line
+    constexpr std::uint32_t kReplanFromTest = 2;   // the same for a bot of the walk test
     constexpr std::uint32_t kReplanLineMs = 60000; // one line per bot in this time
     constexpr std::uint32_t kReplanGapMs = 600000; // no plan for this long: the count starts again
     constexpr float kSameTargetYd = 1.0f;
@@ -83,6 +84,7 @@ namespace TravelTrigger
     {
         bool made = false;                   // a plan was finished for this move (not a kept route, not cut short)
         bool refused = false;                // the search met a trigger the bot may not use
+        char const* why = "-";               // why the plan was made (TravelReplanWhy, string literals only)
         std::uint32_t fromNode = 0;          // the first node of the route, 0 when it is not a stored one
         std::string fromName;                // empty: no route over the nodes
         std::vector<Link> stubs;             // stub links on the route
@@ -202,7 +204,9 @@ namespace TravelTrigger
             std::uint32_t lastFrom = 0; // the first node of the plan before
         };
 
-        Due Plan(Point const& goal, std::uint32_t fromNode, std::uint32_t nowMs)
+        // testBot(): a bot of the walk test? Asked at the second plan only.
+        template <class TestBot>
+        Due Plan(Point const& goal, std::uint32_t fromNode, std::uint32_t nowMs, TestBot&& testBot)
         {
             if (!plans || goal.map != target.map || goal.Yards(target) > kSameTargetYd || nowMs - planMs >= kReplanGapMs)
             {
@@ -213,7 +217,8 @@ namespace TravelTrigger
             Due due;
             due.plan = ++plans;
             due.lastFrom = from;
-            due.line = plans >= kReplanFrom && (!hasLine || nowMs - lineMs >= kReplanLineMs);
+            due.line = (!hasLine || nowMs - lineMs >= kReplanLineMs) &&
+                (plans >= kReplanFrom || (plans >= kReplanFromTest && testBot()));
             if (due.line)
             {
                 hasLine = true;

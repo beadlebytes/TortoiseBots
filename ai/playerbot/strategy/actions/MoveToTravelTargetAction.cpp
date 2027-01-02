@@ -1784,7 +1784,12 @@ void MoveToTravelTargetAction::NoteTravelPlan(WorldPosition const& at, WorldPosi
     {
         return TT::Point{ pos.getMapId(), pos.getX(), pos.getY(), pos.getZ(), jump };
     };
-    TT::Replans::Due const due = replans.Plan(point(location), note.fromNode, WorldTimer::getMSTime());
+    TT::Replans::Due const due = replans.Plan(point(location), note.fromNode, WorldTimer::getMSTime(), [this]()
+    {
+        TortoiseBots::Overrides::Record record;
+        return TortoiseBots::Overrides::Service::Instance().Find(bot->GetGUIDLow(), record) &&
+            record.owner == TortoiseBots::Overrides::Owner::WalkTest;
+    });
     if (!due.line)
         return;
 
@@ -1792,10 +1797,10 @@ void MoveToTravelTargetAction::NoteTravelPlan(WorldPosition const& at, WorldPosi
     for (PathNodePoint const& step : AI_VALUE(LastMovement&, "last movement").lastPath.GetPath())
         route.push_back(point(step.point, step.type == PathNodeType::NODE_AREA_TRIGGER || step.type == PathNodeType::NODE_TELEPORT ||
             step.type == PathNodeType::NODE_STATIC_PORTAL));
-    TB_LOG_BASIC("TortoiseBots: travel replan %s: target %.0f %.0f %.0f, plan %u, from node %u %s, last from %u, at %.0f %.0f %.0f, route left %.0f",
+    TB_LOG_BASIC("TortoiseBots: travel replan %s: target %.0f %.0f %.0f, plan %u, from node %u %s, last from %u, at %.0f %.0f %.0f, route left %.0f, why %s",
         bot->GetName(), location.getX(), location.getY(), location.getZ(), due.plan, note.fromNode,
         note.fromName.empty() ? "-" : note.fromName.c_str(), due.lastFrom, at.getX(), at.getY(), at.getZ(),
-        TT::RouteLeft(route, point(at), point(location)));
+        TT::RouteLeft(route, point(at), point(location)), note.why);
 }
 
 bool MoveToTravelTargetAction::isUseful()

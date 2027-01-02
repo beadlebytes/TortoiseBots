@@ -76,6 +76,15 @@ int main()
     CHECK(Ask(e, 10100, 0.f, 0, 1000.f, 5, 200.f + TRAVEL_ROUTE_CACHE_BACK_TOLERANCE + 0.5f) == TravelRouteCacheVerdict::MissRouteSwap);
     std::cout << "  [PASS] consumed or replaced route misses\n";
 
+    // The words of the "travel replan" line: one for each verdict, all different; 7 = the bot held no route.
+    for (int i = 0; i <= 7; ++i)
+        for (int k = 0; k < i; ++k)
+            CHECK(std::string(TravelReplanWhy(static_cast<TravelRouteCacheVerdict>(i))) !=
+                TravelReplanWhy(static_cast<TravelRouteCacheVerdict>(k)));
+    CHECK(std::string(TravelReplanWhy(static_cast<TravelRouteCacheVerdict>(7))) == "no route held");
+    CHECK(std::string(TravelReplanWhy(Ask(e, 10100, 0.f, 0, 1000.f, 1))) == "consumed");
+    std::cout << "  [PASS] every reason of a new plan has its own word\n";
+
     // A rebuild replaces the entry: new window, new start.
     TravelRouteCacheEntry second = TravelRouteCacheStamp(30000, 0, 25.f, 0.f, 0.f, 0, 1000.f, 0.f, 0.f, 0, 300.f, 0.f, 0.f, "");
     CHECK(TravelRouteCacheDecide(second, 30100, 0, 25.f, 0.f, 0.f, 0, 1000.f, 0.f, 0.f, 4, 0, 300.f, 0.f, 0.f)

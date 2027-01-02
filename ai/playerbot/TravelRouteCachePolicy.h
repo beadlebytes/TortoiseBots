@@ -106,6 +106,22 @@ namespace ai
         MissRouteSwap,   // lastPath is no longer the cached route
     };
 
+    // Why a new plan was made, for the "travel replan" line. Anything past the verdicts: the bot held no route at all.
+    inline char const* TravelReplanWhy(TravelRouteCacheVerdict verdict)
+    {
+        switch (verdict)
+        {
+            case TravelRouteCacheVerdict::MissNoEntry:     return "no entry";
+            case TravelRouteCacheVerdict::MissDestination: return "destination";
+            case TravelRouteCacheVerdict::MissExpired:     return "expired";
+            case TravelRouteCacheVerdict::MissMoved:       return "moved";
+            case TravelRouteCacheVerdict::MissConsumed:    return "consumed";
+            case TravelRouteCacheVerdict::MissRouteSwap:   return "route swap";
+            case TravelRouteCacheVerdict::Reuse:           return "reuse"; // no plan is made then
+            default:                                       return "no route held";
+        }
+    }
+
     inline float TravelRouteCacheDist(float ax, float ay, float az, float bx, float by, float bz)
     {
         float const dx = ax - bx, dy = ay - by, dz = az - bz;

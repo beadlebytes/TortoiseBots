@@ -19,6 +19,7 @@
 #include "playerbot/TravelMgr.h"
 #include "playerbot/TurnProfile.h"
 #include "playerbot/policy/travel/BlindWalkPolicy.h"
+#include "playerbot/policy/travel/GapCutPolicy.h"
 #include "playerbot/policy/travel/KeepPartPolicy.h"
 #include "playerbot/policy/travel/LongSearchPolicy.h"
 #include "playerbot/policy/travel/TurnDeadlinePolicy.h"
@@ -1715,7 +1716,7 @@ bool TravelPath::UpcommingSpecialMovement(WorldPosition startPos, float maxDist,
     return false;
 }
 
-void TravelPath::ClipPath(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets, PackHoldResult* packHold)
+void TravelPath::ClipPath(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets, PackHoldResult* packHold, bool gapCutRule)
 {
     auto startP = getNextPoint(mover, 0.0f, false);
 
@@ -1788,7 +1789,17 @@ void TravelPath::ClipPath(PlayerbotAI* ai, Unit* mover, bool ignoreEnemyTargets,
             // after the window start means a broken route. The first hop may simply
             // start sparse, and cutting there left a single point that the dispatch
             // below could not launch.
-            endP = prevP;
+            bool over = false;
+            if (gapCutRule) // GapCutPolicy.h: a leg that would end right behind its first point goes on over the gap
+            {
+                float stretch = 0.0f;
+                for (auto q = fullPath.begin(); q != prevP; ++q)
+                    stretch += std::next(q)->point.distance(q->point);
+                over = GapCut::GoesOver(stretch, GapCut::MinLegYd().load(std::memory_order_relaxed));
+                GapCut::Count(GapCut::Counters(), stretch, over);
+            }
+            if (!over)
+                endP = prevP;
         }
 
 
