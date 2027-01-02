@@ -152,14 +152,17 @@ namespace RouteJoin
         return up;
     }
 
-    // Does the move that starts at next (TakeUp::next) have a point away from the join point without a path? It ends with the route, at
-    // a point that is not walked to and at a long step. Without one the same search would fail again and the bot go straight to the
-    // join: such a route is dropped as at 0. By place, not by number: route points can lie on one spot.
+    // Does the move have a point to go for away from the join point without a path? It ends with the route, at a point that is not
+    // walked to and at a long step. Without one the same search would fail again and the bot go straight to the join: such a route
+    // is dropped as at 0. By place, not by number: route points can lie on one spot.
+    // Near a point (not onStep) the move's first point is next itself: the map is not asked for that one, and the step behind it never
+    // ends a move (ClipPath), so the look begins one later. On a step the place just ahead is the first point.
     // usable(i): on the bot's map and walked to. stepSq(i): from i to i + 1. toJoinSq(i): from i to the join point.
     template <class Usable, class StepSq, class ToJoinSq>
-    inline bool MoveHasAnotherPoint(std::size_t count, std::size_t next, float longStepSq, Usable const& usable, StepSq const& stepSq, ToJoinSq const& toJoinSq)
+    inline bool MoveHasAnotherPoint(std::size_t count, TakeUp const& up, float longStepSq, Usable const& usable, StepSq const& stepSq, ToJoinSq const& toJoinSq)
     {
-        for (std::size_t i = next; toJoinSq(i) <= kSamePlaceYd * kSamePlaceYd; ++i)
+        std::size_t const first = !up.onStep && up.next + 1 < count && usable(up.next + 1) ? up.next + 1 : up.next;
+        for (std::size_t i = first; toJoinSq(i) <= kSamePlaceYd * kSamePlaceYd; ++i)
             if (i + 1 >= count || !usable(i + 1) || stepSq(i) > longStepSq)
                 return false;
         return true;

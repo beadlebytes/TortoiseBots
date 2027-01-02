@@ -98,6 +98,7 @@ int main()
     };
     TakeUp up;
     auto const onWay = [&](std::size_t i, float t) { return P{ way[i].x + (way[i + 1].x - way[i].x) * t, way[i].y + (way[i + 1].y - way[i].y) * t }; };
+    std::size_t startAt = 0; // moveStart's answer as an index into way
     // Where the move starts on the kept route: makeShortCut, then getNextPoint with maxDist 0.
     auto const moveStart = [&]
     {
@@ -123,7 +124,8 @@ int main()
         if (sq(way[first]) == 0.0f && first + 1 < way.size()) // shouldMoveToNextPoint: on from a point at the bot's own place
             ++first;
         float const t = along(first);
-        return way[t > 0.0f && t < 1.0f ? first + 1 : first];
+        startAt = t > 0.0f && t < 1.0f ? first + 1 : first;
+        return way[startAt];
     };
     auto const isAt = [](P a, float x, float y) { return std::fabs(a.x - x) < 0.01f && std::fabs(a.y - y) < 0.01f; };
     way = { { -40, 0 }, { -30, 0 }, { 30, 0 }, { 40, 0 }, { 40, 60 }, { 0, 60 }, { 0, 12 }, { 0, 70 } };
@@ -143,10 +145,17 @@ int main()
 
     std::size_t closed = 99;
     auto const apart = [](P a, P b) { return (a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y); };
-    auto const another = [&](std::size_t next, P join)
+    auto const has = [&](TakeUp const& u, P join)
     {
-        return MoveHasAnotherPoint(way.size(), next, 125.0f, [&](std::size_t i) { return i != closed; },
+        return MoveHasAnotherPoint(way.size(), u, 125.0f, [&](std::size_t i) { return i != closed; },
             [&](std::size_t i) { return apart(way[i], way[i + 1]); }, [&](std::size_t i) { return apart(way[i], join); });
+    };
+    auto const another = [&](std::size_t next, P join) // the bot on the step that ends at next
+    {
+        TakeUp u;
+        u.onStep = true;
+        u.next = next;
+        return has(u, join);
     };
     way = { { 0, 0 }, { 60, 0 } };
     CHECK(!another(1, { 60, 0 })); // the route ends at the point without a path: dropped
@@ -168,15 +177,21 @@ int main()
     bot = { 4.5f, 0 };
     moveStart();
     CHECK(up.beside && !up.onStep && up.at == 1 && up.next == 2); // close to the point it has just left: it makes for the next one
-    bot = { -4, 0 };
+    way = { { -10, 0 }, { 0, 0 }, { 14, 0 }, { 40, 0 } };
+    CHECK(has(up, { 14, 0 })); // near a point the move goes over the step behind the one it makes for
+    way = { { -10, 0 }, { 0, 0 }, { 14, 0 }, { 14.8f, 0 }, { 40, 0 } };
+    CHECK(!has(up, { 14, 0 })); // not over the one after that
     way = { { -10, 0 }, { 0, 0 }, { 14, 0 } };
+    CHECK(!has(up, { 14, 0 }) && has(up, { 40, 0 })); // one point left: the join, or not
+    bot = { -4, 0 };
     moveStart();
     CHECK(up.at == 1 && up.next == 1); // close to the point before it
 
-    // Any short route, bot and join point without a path: a kept route never gives a move that has only points at that join.
+    // Any short route, bot and join point without a path, against the move itself: getNextPoint's start, ClipPath's end (the first
+    // step is never too long), and the map is asked for any point but the first. Kept when one of those lies away from the join.
     unsigned seed = 7;
     auto const roll = [&](unsigned n) { seed = seed * 1103515245u + 12345u; return static_cast<float>((seed >> 16) % n); };
-    int kept = 0, blind = 0, dropped = 0, elsewhere = 0;
+    int kept = 0, dropped = 0, keptBlind = 0, droppedGood = 0;
     for (int round = 0; round < 200000; ++round)
     {
         static float const steps[] = { 0.0f, 0.8f, 2.0f, 6.0f, 10.0f, 14.0f, 30.0f };
@@ -186,33 +201,31 @@ int main()
             float const turn = roll(8) * 0.785398f, len = steps[static_cast<int>(roll(7))];
             way.push_back({ way.back().x + std::cos(turn) * len, way.back().y + std::sin(turn) * len });
         }
-        P const near = way[static_cast<std::size_t>(roll(6))];
-        bot = { near.x + roll(21) - 10.0f, near.y + roll(21) - 10.0f };
+        P const by = way[static_cast<std::size_t>(roll(6))];
+        bot = { by.x + roll(21) - 10.0f, by.y + roll(21) - 10.0f };
         std::vector<P> const all = way;
         P const join = all[static_cast<std::size_t>(roll(6))];
         if (sq(join) < 25.0f)
             continue; // the bot is at it: no search
-        P const start = moveStart(); // cuts way, sets up
+        moveStart(); // cuts way, sets up and startAt
         if (!up.beside)
             continue; // needs a path of its own
+        std::vector<P> move{ way[startAt] };
+        for (std::size_t i = startAt + 1; i < way.size() && (i == startAt + 1 || apart(way[i - 1], way[i]) <= 125.0f); ++i)
+            move.push_back(way[i]);
+        bool away = move.size() == 1 && apart(move[0], join) > 9.0f; // a move of one point: a search to that
+        for (std::size_t i = 1; i < move.size(); ++i)
+            away = away || apart(move[i], join) > 9.0f;
         way = all;
-        if (!another(up.next, join))
-        {
-            ++dropped;
-            continue;
-        }
-        ++kept;
-        std::size_t i = up.next;
-        elsewhere += !up.onStep && !isAt(start, all[i].x, all[i].y); // the move makes for another point than next
-        bool other = apart(join, all[i]) > 9.0f;
-        for (; !other && i + 1 < all.size() && apart(all[i], all[i + 1]) <= 125.0f; ++i)
-            other = apart(join, all[i + 1]) > 9.0f;
-        blind += !other;
+        bool const keep = has(up, join);
+        ++(keep ? kept : dropped);
+        keptBlind += keep && !away;
+        droppedGood += !keep && away;
     }
     CHECK(kept > 1000 && dropped > 1000);
-    CHECK(blind == 0 && elsewhere == 0);
-    if (blind || elsewhere)
-        std::cout << blind << " blind, " << elsewhere << " elsewhere of " << kept << "\n";
+    CHECK(keptBlind == 0 && droppedGood == 0);
+    if (keptBlind || droppedGood)
+        std::cout << keptBlind << " blind of " << kept << " kept, " << droppedGood << " good of " << dropped << " dropped\n";
 
     Stats s;
     Result r;
