@@ -297,7 +297,7 @@ Whether a caster, healer or hunter stops running at its next turn once its targe
 
 A bot out of range runs to its target with the action `reach spell`. In the open that is a chase of the core: it follows the target until the bot is told otherwise. `reach spell` has a rule that stops it at the right distance, but that rule is only asked while the target is out of range. When the target itself comes closer, nothing asks it any more, the chase runs on, and a moving bot may not start a spell with a cast time.
 
-With the setting on, the same rule is asked at the start of each of the bot's turns in a fight, for the chase that `reach spell` began and as long as its target is still the bot's target, hostile or neutral. The next turn can come up to 3 seconds after the walk began. The stop distance is the same: 3 yards inside the range. Nothing else is stopped: fleeing, spreading out, jumps, knockbacks, walks to a point (also most walks into range inside dungeons), melee and walks to a friend to heal.
+With the setting on, the same rule is asked at the start of each of the bot's turns in a fight, for the chase that `reach spell` began or joined and as long as its target is still the bot's target, hostile or neutral. The next turn can come up to 3 seconds after the walk began. The stop distance is the same: 3 yards inside the range. Nothing else is stopped: fleeing, spreading out, jumps, knockbacks, walks to a point (also most walks into range inside dungeons), melee and walks to a friend to heal. A walk into melee that joins such a chase can be stopped once; its next walk is its own.
 
 The line `caster stuck totals` counts the stops (`stops=`) while [`AiPlayerbot.CasterMoveStuckLog`](logging.md#aiplayerbotcastermovestucklog) is on.
 
