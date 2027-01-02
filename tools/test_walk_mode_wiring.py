@@ -48,7 +48,7 @@ class WalkModeWiringTest(unittest.TestCase):
 
     def test_dispatch_walks_for_either_walk_source(self):
         body = self.load("strategy/actions/MovementActions.cpp")
-        i = body.index("bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking)\n{")
+        i = body.index("bool MovementAction::DispatchMovement(TravelPath movePath, bool generatePath, bool masterWalking, WorldPosition const& tripEnd)\n{")
         fn = body[i:body.index("bool MovementAction::MoveTo(uint32 mapId", i)]
         self.assertIn("ai::WalkModePolicy::DispatchWalks(masterWalking, bot->m_movementInfo.HasMovementFlag(MOVEFLAG_WALK_MODE))", fn)
 

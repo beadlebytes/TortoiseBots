@@ -57,7 +57,7 @@ class MagmaGuardWiringTest(unittest.TestCase):
         end = at(f, "ai::MagmaMoveProbe const endMove = ai::MagmaAtMoveZ(bot, endPos.getX()")
         clip = at(f, "movePath.ClipPath(ai, mover, ignoreEnemyTargets, packHold, true);")
         route = at(f, "RouteEntersMagma(bot, startPos, movePath, magmaAt)")
-        dispatch = at(f, "DispatchMovement(movePath, generatePath, masterWalking)")
+        dispatch = at(f, "DispatchMovement(movePath, generatePath, masterWalking, endPos)")
         teleport = at(f, "bot->TeleportTo(teleportPosition.GetMapId(),")
         self.assertTrue(guard < memory < end < clip < route < teleport < dispatch)
 
