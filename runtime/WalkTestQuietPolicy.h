@@ -15,7 +15,11 @@ namespace WalkTestQuiet
 
 constexpr uint32_t kDefaultWakesPerTick = 4;
 constexpr uint32_t kMaxWakesPerTick = 20;             // each one puts a bot into the world twice: at its paper spot and at A
+constexpr uint32_t kBackPerTick = 4;                  // lent bots that go back on paper in one world update when a run ends
+constexpr uint32_t kLendLooks = 500;                  // parked bots looked up for one walk before one that fits less will do
 constexpr uint32_t kMinuteMs = 60 * 1000;             // the count line, this often
+constexpr uint32_t kAfterMs = 10 * 60 * 1000;         // ... and so long after the end, to see the crowd come back
+constexpr uint32_t kOwedHoldMs = 10 * 60 * 1000;      // a walker out of the world for this long is no longer held for the test
 constexpr uint32_t kNobodyWalksMs = 10 * 60 * 1000;   // a run that has nobody to walk for this long ends, and the crowd wakes
 
 struct Settings
@@ -74,15 +78,31 @@ struct Counts
 {
     uint32_t lent = 0;   // walks started with a bot that was parked
     uint32_t wakes = 0;  // parked bots woken for a walk
-    uint32_t missed = 0; // tries that left no bot to walk: nowhere unseen to land, or not in the world after it
+    // Parked bots picked that could not walk: nowhere unseen to land, not in the world after it, or its lease refused. No
+    // parked bot to pick at all is no miss: it shows as walking below asked.
+    uint32_t missed = 0;
 };
 
-// crowdAwake: bots in the world that do not walk for the test. owed: walkers still to be given back, out of the world now.
-inline std::string Line(char const* at, Counts const& c, uint32_t crowdAwake, uint32_t owed)
+// What the line says of this moment. asked: the bots at once of the start. crowdAwake: bots in the world that do not walk
+// for the test and are not owed. owed: walkers still to be given back: waiting their turn, or out of the world now.
+struct Moment
 {
-    return "quiet=1 parkedLent=" + std::to_string(c.lent) + " crowdAwake=" + std::to_string(crowdAwake) + " wakes=" +
-        std::to_string(c.wakes) + " missed=" + std::to_string(c.missed) + " owed=" + std::to_string(owed) + " at=" + at;
+    uint32_t asked = 0;
+    uint32_t walking = 0;
+    uint32_t crowdAwake = 0;
+    uint32_t owed = 0;
+};
+
+// at: start, minute, end; then after (each minute, up to kAfterMs or until nobody is owed) and back (nobody is owed any more).
+inline std::string Line(char const* at, Counts const& c, Moment const& m)
+{
+    return "quiet=1 asked=" + std::to_string(m.asked) + " walking=" + std::to_string(m.walking) + " parkedLent=" +
+        std::to_string(c.lent) + " crowdAwake=" + std::to_string(m.crowdAwake) + " wakes=" + std::to_string(c.wakes) + " missed=" +
+        std::to_string(c.missed) + " owed=" + std::to_string(m.owed) + " at=" + at;
 }
+
+// After a run: lines go on for kAfterMs, and longer while a walker is owed.
+inline bool LinesGoOn(uint32_t endMs, uint32_t nowMs, uint32_t owed) { return owed || nowMs - endMs < kAfterMs; }
 
 } // namespace WalkTestQuiet
 } // namespace TortoiseBots
