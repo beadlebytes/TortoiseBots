@@ -4,7 +4,7 @@
 mages without a Rune of Teleportation planned the same teleport for up to two hours. This pins:
 - the one check counts real items and knows no cheat;
 - each place that plans or casts a teleport asks it, and none asks "has reagents for";
-- the craft check uses it too, so the loop exists once.
+- the craft check and the teleports share one loop.
 """
 import pathlib
 import unittest

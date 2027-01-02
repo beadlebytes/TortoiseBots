@@ -113,8 +113,8 @@ bool CanCraftSpellValue::Calculate()
     // A craft needs its reagents in the bags even under the item cheat: the
     // core's Spell::CheckItems refuses the cast without them
     // (SPELL_FAILED_ITEM_NOT_READY) and nothing mints craft reagents.
-    // "has reagents for" answers 1 for every spell under the cheat (the class
-    // reagents it serves are minted elsewhere), so a cheat bot picked recipes
+    // "has reagents for" answers 1 for every spell under the cheat (class
+    // reagents come only with PlayerbotFactory::InitReagents), so a cheat bot picked recipes
     // it held nothing for and every "rpg craft" cast failed quietly.
     if (ai->HasCheat(BotCheatMask::item))
         return CarriesSpellReagents(bot, spellId);
