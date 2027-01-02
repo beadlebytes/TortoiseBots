@@ -30,7 +30,7 @@ class PlaceUnstickWiring(unittest.TestCase):
         # route type of this try (movePathType) was stamped, and before it returns false.
         move = body(MOVEMENT, "bool MovementAction::MoveTo2(const WorldPosition& endPos")
         stamp = move.index("lastMove.movePathType = WorldPosition::LastPathStepType();")
-        fail = move.index("if (!DispatchMovement(movePath, generatePath, masterWalking))")
+        fail = move.index("if (!DispatchMovement(movePath, generatePath, masterWalking, endPos))")
         branch = move[fail:move.index("return false;", fail)]
         self.assertLess(stamp, fail)
         self.assertIn("TryPlaceUnstick(lastMove);", branch)
@@ -53,7 +53,7 @@ class PlaceUnstickWiring(unittest.TestCase):
 
     def test_a_launched_move_resets_the_clock(self):
         move = body(MOVEMENT, "bool MovementAction::MoveTo2(const WorldPosition& endPos")
-        fail = move.index("if (!DispatchMovement(movePath, generatePath, masterWalking))")
+        fail = move.index("if (!DispatchMovement(movePath, generatePath, masterWalking, endPos))")
         tail = move[fail:]
         self.assertIn(
             "ai::PlaceUnstickOnMoveResult(lastMove.placeUnstick, WorldTimer::getMSTime(), true, MOVE_FAIL_NONE, 0,",
